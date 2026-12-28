@@ -4,7 +4,7 @@ End a database query with `.live()`, and every screen that shows it stays up to 
 
 It's your own database, with the library you already use for it. There's no service to sign up for and no paid version, and without `.live()` the same query is a normal one again.
 
-It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 14 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, Cloudflare D1).
+It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 14 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, Cloudflare D1, and `node:sqlite` with Prisma).
 
 With another database, tell the open pages yourself: return a <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link>, publish to it after each write, and load the list again when a message arrives.
 
@@ -102,7 +102,8 @@ await db.orm.public.Todo.where({ done: false }).aggregate((todo) => ({ open: tod
 // Drizzle
 await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
 await db.$count(todos, eq(todos.done, false)).live()
-await db.execute(sql`select * from todos`).live()
+await db.execute(sql`select * from todos`).live() // on Postgres
+await db.all(sql`select * from todos`).live() // on D1
 // Kysely
 await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
 await sql`select * from todos`.execute(db).live()
@@ -129,7 +130,7 @@ function TodoList({ userId }: { userId: string }) {
 }
 ```
 
-Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`.
+Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`. It also takes a function that a telefunction returned: `watch(board.getTasks)`.
 
 Without TanStack Query, read `data` and listen for changes:
 
