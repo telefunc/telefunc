@@ -110,7 +110,12 @@ function testRxjs(lane: LaneView) {
 
     await autoRetry(async () => {
       const result = await getResult('#rxjs-result')
-      expect(result).deep.equal({ observedAfterUnsubscribe: false, observedAgain: true, completed: true })
+      expect(result).deep.equal({
+        observedAfterUnsubscribe: false,
+        observedAgain: true,
+        completed: true,
+        observedAfterThrownAway: false,
+      })
     })
   })
 

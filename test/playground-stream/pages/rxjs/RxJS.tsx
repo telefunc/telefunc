@@ -445,10 +445,14 @@ function RxJSDemo() {
           subject.subscribe({ complete: () => (completed = true) })
           const observedAgain = await isObserved()
           await close(returned)
-          setResult(JSON.stringify({ observedAfterUnsubscribe, observedAgain, completed }))
+          const thrownAway = await onSubjectObserved()
+          await new Promise((resolve) => thrownAway.subject.subscribe(resolve))
+          thrownAway.subject.unsubscribe()
+          const observedAfterThrownAway = await thrownAway.isObserved()
+          setResult(JSON.stringify({ observedAfterUnsubscribe, observedAgain, completed, observedAfterThrownAway }))
         }}
       >
-        Subject unsubscribe, then close()
+        Subject unsubscribe, close(), then thrown away
       </button>
 
       {/* Shield: all three data-flow paths (Subject arg, Subject return, Observable arg) */}

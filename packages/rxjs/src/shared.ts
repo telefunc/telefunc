@@ -140,8 +140,9 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
 function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators) {
   /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach the app. */
   const wire: WireState = { closing: false }
-  const subject = new ProxySubject(channel, wire, validators)
-  return { subject, ...wireLifetime(channel, wire) }
+  const lifetime = wireLifetime(channel, wire)
+  const subject = new ProxySubject(channel, wire, lifetime.close, validators)
+  return { subject, ...lifetime }
 }
 
 /** Sends what the app emits, asks for the other end's values while the app is subscribed, and ends as the channel does. */
@@ -153,7 +154,12 @@ class ProxySubject extends Subject<unknown> {
   /** Asks the other end for its values, or to stop. It keeps the channel out of the fields, which `close()` walks. */
   private readonly ask: (t: typeof MSG.SUBSCRIBE | typeof MSG.UNSUBSCRIBE) => void
 
-  constructor(channel: SubjectChannel, wire: WireState, validators?: ShieldValidators) {
+  constructor(
+    channel: SubjectChannel,
+    wire: WireState,
+    private readonly closeChannel: () => Promise<void>,
+    validators?: ShieldValidators,
+  ) {
     super()
     this.ask = (t) => {
       if (!channel.isClosed) channel.send({ t })
@@ -161,8 +167,12 @@ class ProxySubject extends Subject<unknown> {
     this.outgoing.subscribe(sendTo(channel))
     const incoming: Observer<unknown> = {
       next: (value) => super.next(value),
-      error: (err) => super.error(err),
-      complete: () => super.complete(),
+      error: (err) => {
+        if (!this.closed) super.error(err)
+      },
+      complete: () => {
+        if (!this.closed) super.complete()
+      },
     }
     channel.listen(receiveInto(incoming, channel, wire, validators))
     channel.onClose((err) => end(incoming, err))
@@ -186,6 +196,7 @@ class ProxySubject extends Subject<unknown> {
   override unsubscribe() {
     this.outgoing.unsubscribe()
     super.unsubscribe()
+    void this.closeChannel()
   }
 
   // `pipe()` and `asObservable()` subscribe through it too
