@@ -3,17 +3,19 @@ import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
 import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
-import type { DocContract } from './contracts.js'
+import type { DocContract, Edits } from './contracts.js'
 import { keepLost, takeLost } from './lostDocs.js'
 import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
+
+type Channel = ReturnType<ClientReviverContext['createChannel']>
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
   revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
     let pageEdits = takeLost(guid, edits)
-    if (pageEdits) pageEdits.reconnect(channel, edits, update)
+    if (pageEdits) reconnect(pageEdits, channel, edits, update)
     else pageEdits = new PageEdits(new Doc(guid), channel, edits)
     const { doc } = pageEdits
     Y.applyUpdate(doc, update, channel)
@@ -49,6 +51,17 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       onEnd: (callback) => channel.onClose(callback),
     }
   },
+}
+
+/** Where the page's doc can't go on, the call of the telefunction fails, and the doc waits for the next call. */
+function reconnect(pageEdits: PageEdits, channel: Channel, edits: Edits, update: Uint8Array): void {
+  try {
+    pageEdits.reconnect(channel, edits, update)
+  } catch (error) {
+    keepLost(pageEdits)
+    channel.abort()
+    throw error
+  }
 }
 
 config.extensions.push({

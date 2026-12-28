@@ -204,35 +204,38 @@ test('what was written without a connection arrives, or is undone where it is re
   expect(errors).toBe(1)
 })
 
-test('edits made without a connection arrive, except one that is too large by itself', async () => {
+test('an edit made without a connection is undone at once where it is too large', async () => {
   const server = new Doc('doc')
   const page = openPage(server)
   let errors = 0
   page.doc.onError(() => errors++)
   await page.loseConnection()
   page.connection.channel.isClosed = true
-  const photos = page.doc.getArray<string>('photos')
-  for (const photo of ['a', 'b', 'c']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
-  photos.push(['d'.repeat(2 * MAX_BYTES)])
+  const text = page.doc.getText('text')
+  text.insert(0, 'milk')
+  text.insert(4, 'x'.repeat(2 * MAX_BYTES))
   await Promise.resolve()
-  expect([photos.length, errors]).toEqual([3, 1])
-  photos.push(['e'])
+  expect([text.toString(), errors]).toEqual(['milk', 1])
+  text.insert(4, ' and eggs')
   page.reconnect('asked')
   await exchange(page)
-  expect(server.getArray('photos').toArray()).toEqual(photos.toArray())
-  expect([photos.length, errors]).toEqual([4, 1])
+  for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('milk and eggs')
+  expect(errors).toBe(1)
 })
 
 test('a page keeps its doc where a server that lost it accepts no message as large', async () => {
-  const page = openPage(new Doc('doc'))
-  let errors = 0
-  page.doc.onError(() => errors++)
+  const server = new Doc('doc')
+  const page = openPage(server)
   const photos = page.doc.getArray<string>('photos')
   for (const photo of ['a', 'b']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
   await exchange(page)
   await page.loseConnection()
-  page.reconnect('asked', new Doc('doc'))
-  expect([photos.length, errors, page.connection.channel.isClosed]).toEqual([2, 1, true])
+  expect(() => page.reconnect('asked', new Doc('doc'))).toThrow('Too large')
+  expect(photos.length).toBe(2)
+  photos.push(['c'])
+  page.reconnect('asked', server)
+  await exchange(page)
+  expect(server.getArray('photos').toArray()).toEqual(photos.toArray())
 })
 
 test('a page that is not allowed to edit is told once, and not again when it opens the doc again', async () => {
@@ -334,7 +337,6 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
   const channel = {
     isClosed: false,
     isConnected: true,
-    _maxMessageBytes: MAX_BYTES,
     _assertFits(message: Uint8Array) {
       if (message.byteLength > MAX_BYTES) throw new Error('Too large')
     },
@@ -343,10 +345,6 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
       this._assertFits(message)
       if (this.isConnected) void toServer.send(message)
       return Promise.resolve()
-    },
-    abort() {
-      this.isClosed = true
-      this.isConnected = false
     },
   }
   return { channel, serverChannel, serverEnd, toServer, toPage }

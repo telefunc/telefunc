@@ -155,12 +155,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.stopped
   }
 
-  /** @internal The largest binary message the server accepts. */
-  get _maxMessageBytes(): number {
-    return this.connection.maxMessageBytes(this)
-  }
-
-  /** @internal Throws where `data` is larger than that, as sending it would. */
+  /** @internal Throws where `data` is larger than the server accepts, as sending it would. */
   _assertFits(data: Uint8Array): void {
     this.connection.assertFits(this, HEADER + data.byteLength)
   }
