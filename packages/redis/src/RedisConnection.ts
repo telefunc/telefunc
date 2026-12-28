@@ -10,6 +10,7 @@ import {
   lastFailure,
   nextReady,
   sendRequest,
+  servingNode,
   StoreRequest,
   type RedisClient,
   type SubscriberSocket,
@@ -68,11 +69,12 @@ class RedisConnection {
     return this.commands
   }
 
-  /** From here on, what the command client's lost connections sent either ran or never will. */
-  async endLostConnections(): Promise<void> {
+  /** From here on, what the command client's lost connections sent for `key` either ran or never will. */
+  async endLostConnections(key: string): Promise<void> {
+    if (this.lost.none) return
     const client = this.commands
     try {
-      await this.lost.end(client)
+      await this.lost.end(await servingNode(client, key))
     } catch (error) {
       throw redisFailure(error, client, false)
     }

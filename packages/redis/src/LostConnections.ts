@@ -1,10 +1,16 @@
 export { LostConnections }
 
 import type { Redis } from 'ioredis'
-import { isCluster, isReplyError, type RedisClient } from './ioredis.js'
+import { isCluster, isReplyError, nodeAddress, type RedisClient } from './ioredis.js'
 
 /** A connection as its node knows it: ids start again with each run of a node. */
-type NodeConnection = { address: string; run: string; id: string }
+type NodeConnection = {
+  address: string
+  run: string
+  id: string
+  /** Settles once it is ended, null while nobody does. */
+  ending: Promise<void> | null
+}
 
 /** How many lost connections are remembered: Redis is long done with an older one. */
 const REMEMBERED = 16
@@ -17,18 +23,23 @@ const REMEMBERED = 16
 class LostConnections {
   private lost: NodeConnection[] = []
 
+  get none(): boolean {
+    return this.lost.length === 0
+  }
+
   watch(client: RedisClient): void {
     if (isCluster(client)) client.on('+node', (node: Redis) => this.watchNode(node))
     else this.watchNode(client)
   }
 
-  /** Has Redis end them, with what it didn't run yet, told on `client`. Rejects where that is cut too. */
-  async end(client: RedisClient): Promise<void> {
-    if (this.lost.length === 0) return
-    const lost = this.lost
-    this.lost = []
-    const nodes = nodesOf(client)
-    await Promise.all(lost.map((connection) => this.endOne(nodes, connection)))
+  /** Has `node` end those it had, with what it didn't run yet. Rejects where it is lost too. */
+  async end(node: Redis): Promise<void> {
+    const address = nodeAddress(node.options)
+    const ending: Promise<void>[] = []
+    for (const lost of this.lost) {
+      if (lost.address === address) ending.push((lost.ending ??= this.endOne(node, lost)))
+    }
+    await Promise.all(ending)
   }
 
   private watchNode(node: Redis): void {
@@ -49,36 +60,25 @@ class LostConnections {
     if (this.lost.length > REMEMBERED) this.lost.shift()
   }
 
-  private async endOne(nodes: readonly Redis[], connection: NodeConnection): Promise<void> {
-    const node = nodes.find((node) => nodeAddress(node) === connection.address)
-    // Its node left the Cluster.
-    if (node === undefined) return
-    // A node that is still away may have what it sent, and none of our looks reach it.
-    if (node.status !== 'ready') {
-      this.lost.push(connection)
-      return
-    }
+  private async endOne(node: Redis, lost: NodeConnection): Promise<void> {
     try {
-      if ((await runOf(node)) === connection.run) await node.call('CLIENT', 'KILL', 'ID', connection.id)
+      if ((await runOf(node)) === lost.run) await node.call('CLIENT', 'KILL', 'ID', lost.id)
     } catch (error) {
       // A refusal, as by the user's ACL, stands.
-      if (isReplyError(error)) return
-      this.lost.push(connection)
-      throw error
+      if (!isReplyError(error)) {
+        lost.ending = null
+        throw error
+      }
     }
+    this.lost = this.lost.filter((other) => other !== lost)
   }
-}
-
-function nodesOf(client: RedisClient): Redis[] {
-  if (isCluster(client)) return client.nodes('all')
-  return [client]
 }
 
 /** Null where the node doesn't say, or was lost before it did. */
 async function connectionOf(node: Redis): Promise<NodeConnection | null> {
   try {
     const [run, id] = await Promise.all([runOf(node), node.call('CLIENT', 'ID')])
-    return { address: nodeAddress(node), run, id: String(id) }
+    return { address: nodeAddress(node.options), run, id: String(id), ending: null }
   } catch {
     return null
   }
@@ -89,8 +89,4 @@ async function runOf(node: Redis): Promise<string> {
   const run = /^run_id:(\w+)/m.exec(info)?.[1]
   if (run === undefined) throw new Error('INFO names no run_id')
   return run
-}
-
-function nodeAddress({ options }: Redis): string {
-  return `${options.host}:${options.port}`
 }

@@ -275,7 +275,7 @@ class WaitingSends {
       sends.set(waiting.kept.id.readBigUInt64BE(), waiting)
       ids.push(waiting.kept.id)
     }
-    await this.connection.endLostConnections()
+    await this.connection.endLostConnections(lane.order.key)
     const keepMs = getBroadcastConfig().reconnectTimeout
     const kept = await this.connection.run(REDIS_COMMANDS.keptOrderings, { lane, ids, keepMs })
     const completeSince = performance.now() - kept.completeForMs

@@ -23,6 +23,8 @@ export {
   commandTimeoutOf,
   lastClusterReply,
   slotOf,
+  servingNode,
+  nodeAddress,
   formerMaster,
   REDIRECTION,
 }
@@ -462,6 +464,16 @@ function recordAttempts(client: RedisClient): void {
 /** A key's Cluster slot. */
 function slotOf(key: string): number {
   return new Command('exists', [key]).getSlot()
+}
+
+/** The node that serves `key`, connected: a Cluster connects to a node with its first command. */
+async function servingNode(client: RedisClient, key: string): Promise<Redis> {
+  if (!isCluster(client)) return client
+  await client.exists(key)
+  const [address] = client.slots[slotOf(key)] ?? []
+  const node = client.nodes('master').find(({ options }) => nodeAddress(options) === address)
+  if (node === undefined) throw new Error('Connection is closed.')
+  return node
 }
 
 /** Replication evidence from a Cluster node that used to serve a slot. A partial resync
