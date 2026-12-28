@@ -138,6 +138,7 @@ class LiveReads {
       ...AS_SENT,
       succeeded: () => {
         applyPlan(plan, session)
+        session.readMade(() => read.read.undone())
         read.resolve(undefined)
         return []
       },

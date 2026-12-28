@@ -636,6 +636,25 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it('announces the rollback of a transaction that changed the schema to the reads made in it', async () => {
+    const { db } = open(TWO_ROWS)
+    await watch(db, 'select * from t')
+    db.exec("begin; update t set x = 'c' where id = 1; create index by_x on t (x)")
+    const stale = await watch(db, 'select * from t')
+    db.exec('rollback')
+    expect(await stale()).toBe(1)
+  })
+
+  it('leaves changes() as the app wrote it once another connection changed the schema', () => {
+    const { db, path } = open(`pragma journal_mode = wal; ${TWO_ROWS}`)
+    const other = connect(path)
+    db.exec('begin')
+    for (let i = 0; i < 19; i++) db.exec('insert into t default values')
+    other.exec('create temp table added (id integer)')
+    db.exec('insert into t default values')
+    expect(db.prepare('select changes() as n').all()).toEqual([{ n: 1 }])
+  })
+
   it('writes on a connection opened after another program changed the schema', () => {
     const { db, path } = open(`${TWO_ROWS}; create table dropped (id integer primary key)`)
     db.exec('insert into dropped values (1)')
