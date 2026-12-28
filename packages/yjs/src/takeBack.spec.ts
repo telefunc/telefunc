@@ -295,6 +295,7 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
     },
     listenBinary: (listener: Listener) => toServer.listen(listener),
     abort() {},
+    async close() {},
   }
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
   const serverEnd = new DocPage(server, serverChannel, permissions[edits])

@@ -1,6 +1,7 @@
-export { DocLife, NOTHING, SAVE_AT_MOST_MS }
+export { DocLife, NOTHING }
 
 import { openLife, type CellMutation, type Life, type StoredCells } from '@telefunc/room/__internal/server'
+import { raceTimeout } from 'telefunc/__internal'
 
 // What the servers share of a doc from its first opening until nobody has it open: each server that has it open,
 // whether it was closed, which server saves, and the edits that aren't saved yet. Each is a cell of the doc's life.
@@ -94,8 +95,12 @@ class DocLife {
     return kept === 'committed'
   }
 
-  /** Calls `write` with the edits that aren't saved, if there are any and no other server saves. It has `SAVE_AT_MOST_MS`. */
-  async save(write: (unsaved: Uint8Array[]) => Promise<void>): Promise<SaveOutcome> {
+  /** Calls `write` with the edits that aren't saved, if there are any and no other server saves. `onLate` gets a write
+   *  that took too long, and may still end. */
+  async save(
+    write: (unsaved: Uint8Array[]) => Promise<void>,
+    onLate: (writing: Promise<void>) => void,
+  ): Promise<SaveOutcome> {
     const found = await this.life.read({ prefix: '' })
     if (!found || found.cells.has(CLOSED)) return 'over'
     const edits = editsOf(found)
@@ -107,8 +112,13 @@ class DocLife {
       mutations: [{ key: SAVER, bytes: bytesOf(this.server), lapsesInMs: SAVER_LAPSES_MS }],
     })
     if (claimed !== 'committed') return 'busy'
+    const writing = write([...edits.values()])
     try {
-      await write([...edits.values()])
+      // No server saves or closes the doc meanwhile, so one that hangs would block them all
+      await raceTimeout(writing, SAVE_AT_MOST_MS, () => {
+        onLate(writing)
+        throw new Error('[@telefunc/yjs] Doc.open() save took over 30 seconds, so it runs again')
+      })
     } catch (error) {
       await this.endSave([])
       throw error

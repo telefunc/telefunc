@@ -107,6 +107,24 @@ test('a save that hangs is given up after 30 seconds', async () => {
   expect(isClosed).toBe(true)
 })
 
+test('a save that ends after it was given up does not replace a newer one', async () => {
+  const app = appStore()
+  const server = await openOnServer('late', app)
+  app.beforeSave = () => {
+    app.beforeSave = async () => {}
+    return sleep(40_000)
+  }
+  server.write('Milk')
+  await vi.advanceTimersByTimeAsync(3_000)
+  server.write(', eggs')
+  await vi.advanceTimersByTimeAsync(35_000)
+  expect(app.saved).toEqual(['Milk, eggs'])
+  expect(server.storage.isSaving).toBe(true)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(app.saved).toEqual(['Milk, eggs', 'Milk', 'Milk, eggs'])
+  expect(server.storage.isSaving).toBe(false)
+})
+
 test('a doc opened before the app deleted it, and edited after, is not saved again', async () => {
   const app = appStore()
   const before = await openOnServer('deleted', app)

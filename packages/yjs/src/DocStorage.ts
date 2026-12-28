@@ -28,7 +28,9 @@ class DocStorage {
   /** Whether there may be an edit that the last save lacks. */
   private hasUnsaved = false
   /** From an edit until everything is saved. */
-  isSaving = false
+  private isBusy = false
+  /** How many saves took too long and may still end. */
+  private lateSaves = 0
   private isOver = false
   private endPause = () => {}
 
@@ -48,6 +50,11 @@ class DocStorage {
     const joined = await joinLife(doc, store)
     if (!joined) return null
     return new DocStorage(doc, store, owner, joined)
+  }
+
+  /** Whether the app's store may lack an edit. */
+  get isSaving(): boolean {
+    return this.isBusy || this.lateSaves > 0
   }
 
   /** An edit of a page here, or of the app's code. */
@@ -72,7 +79,7 @@ class DocStorage {
   /** There is an edit, made here or on another server: one of the servers saves it. */
   saveSoon(): void {
     this.hasUnsaved = true
-    if (!this.isSaving) void this.saveEdits()
+    if (!this.isBusy) void this.saveEdits()
   }
 
   /** The last page left, and the server may be stopped soon. */
@@ -81,7 +88,7 @@ class DocStorage {
   }
 
   private async saveEdits(): Promise<void> {
-    this.isSaving = true
+    this.isBusy = true
     let wait = SAVE_AFTER_MS
     while (this.hasUnsaved || this.unkept.length > 0) {
       await this.pause(wait)
@@ -96,7 +103,7 @@ class DocStorage {
         wait = Math.min(2 * wait, TRY_AGAIN_AT_MOST_MS)
       }
     }
-    this.isSaving = false
+    this.isBusy = false
     this.owner.onSaved()
   }
 
@@ -117,7 +124,10 @@ class DocStorage {
       if ((await this.store.load()) === 'deleted') return this.owner.onClosed()
       this.life.mayBeDeleted = false
     }
-    const outcome = await this.life.save((unsaved) => this.write(unsaved))
+    const outcome = await this.life.save(
+      (unsaved) => this.write(unsaved),
+      (writing) => void this.saveAfter(writing),
+    )
     if (outcome === 'busy') this.hasUnsaved = true
     if (outcome === 'over') await this.goOn()
   }
@@ -126,6 +136,14 @@ class DocStorage {
     // A server that is gone may have kept an edit without telling the others
     for (const edit of unsaved) Y.applyUpdate(this.doc, edit, DocStorage)
     await this.store.save(Y.encodeStateAsUpdate(this.doc))
+  }
+
+  /** A save that took too long may still end, and replace what was saved meanwhile: the doc is saved again after it. */
+  private async saveAfter(late: Promise<void>): Promise<void> {
+    this.lateSaves++
+    await late.catch(() => {})
+    this.lateSaves--
+    this.keep(NOTHING)
   }
 
   /** The life is over. Where the store only lost it, a new one begins with what this server's doc holds. */
