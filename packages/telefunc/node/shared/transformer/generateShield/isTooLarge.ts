@@ -3,7 +3,7 @@ export { isTooLarge }
 import { ts } from 'ts-morph'
 import { isObjectType } from './isObjectType.js'
 
-/** A real type isn't this deep: `Map<string, Box<number>>` has a depth of 2. */
+/** How deep the arguments of a type may be nested: `Map<string, Box<number>>` has a depth of 2. */
 const MAX_DEPTH = 10
 /** Real types have fewer types inside: the largest input of a Prisma client of 300 models has 18,000. */
 const MAX_TYPES = 50_000

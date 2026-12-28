@@ -8,6 +8,7 @@ import { Project, SourceFile, getCompilerOptionsFromTsConfig, ts } from 'ts-morp
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { assertModuleScope } from '../../../../utils/assertModuleScope.js'
 import { genRandomId } from '../../../../utils/genRandomId.js'
+import { unique } from '../../../../utils/unique.js'
 import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
 import { getMember } from './getMember.js'
@@ -197,9 +198,10 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
     `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}, because its type is ${pc.cyan('any')}: give it a function type. See https://telefunc.com/shield#typescript-automatic for more information.`,
     { onlyOnce: false },
   )
+  const incompleteFiles = unique(incomplete.map(({ telefuncFilePath }) => path.relative(appRootDir, telefuncFilePath)))
   assertWarning(
     incomplete.length === 0,
-    `The types of ${formatGeneratedShields(incomplete, appRootDir)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
+    `The types used in ${formatList(incompleteFiles)} are too large to check all of them: the generated shield() accepts any value for the rest. See https://telefunc.com/shield#typescript-automatic for more information.`,
     { onlyOnce: false },
   )
   generatedShields.length = 0
