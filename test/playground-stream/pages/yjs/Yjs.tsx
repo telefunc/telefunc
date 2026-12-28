@@ -59,7 +59,7 @@ function YjsDemo() {
     const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
     const user = params.get('user') ?? 'Alice'
     const previous = sessionRef.current
-    // React's Strict Mode opens it twice, and the page ignores the first answer
+    // The page left an earlier one without closing it
     if (!previous) ignoredRef.current = await onOpenDoc(guid, user)
     const session = await openDoc(guid, user)
     const isSame = session.doc === previous?.doc && session.awareness === previous.awareness

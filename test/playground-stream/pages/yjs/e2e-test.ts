@@ -116,6 +116,7 @@ function testYjsLostConnection() {
       await navigate(`${url}&user=Bob&write=${encodeURIComponent('eggs ')}`, undefined, pageB)
       await page.click('#test-yjs-join')
       await pageB.click('#test-yjs-join')
+      await autoRetry(async () => expect((await getResult('#yjs-result')).peers).deep.equal(['Alice', 'Bob']))
       await page.click('#test-yjs-write')
       await autoRetry(async () => expect((await getPageResult(pageB)).text).toBe('milk '))
 
