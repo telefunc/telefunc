@@ -5,7 +5,7 @@ Two people type in the same sentence at the same moment, and nothing gets lost. 
 ## Install
 
 ```bash
-npm install @telefunc/yjs yjs y-protocols
+npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
 If you use Telefunc without a plugin, as with Angular or React Native, also <Link href="/install#add-on-packages">import the package yourself</Link>.
@@ -53,7 +53,7 @@ export async function mountEditor(docId: string) {
 
 ## Show who's writing
 
-To show everyone's caret and name, install <Link href="/room">`@telefunc/room`</Link>, join a room, and return it with the document:
+To show everyone's caret and name, join a <Link href="/room">room</Link>, and return it with the document:
 
 ```ts
 // Editor.telefunc.ts
@@ -112,15 +112,14 @@ type Presence = {
 }
 ```
 
-## Load and save documents
+## Save a document
 
-Load what you saved before returning the document, and save each update:
+Open the document with `Doc.open()`, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
 import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
@@ -128,15 +127,31 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Doc(`doc:${docId}`)
+  const doc = await Doc.open(`doc:${docId}`, {
+    load: () => db.docs.getBytes(docId), // Returns null for a new document
+    save: (bytes) => db.docs.setBytes(docId, bytes)
+  })
   Doc.allow(doc, { edit: true })
-  for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
-  doc.on('update', (update) => db.docUpdates.add(docId, update))
   return doc
 }
 ```
 
-An edit can be saved twice, when several people have the document open. That does no harm: Yjs ignores the copy.
+`save` gets the whole document, about two seconds after an edit and when the last person leaves. One row per document is enough.
+
+Before you delete a document, close it for everyone who has it open:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
+
+  await Doc.close(`doc:${docId}`)
+  await db.docs.delete(docId)
+}
+```
 
 ## Use it with TipTap
 
