@@ -158,8 +158,8 @@ const telefunc = new Telefunc({
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request: Request) {
+    const response = await telefunc.serve({ request })
     if (response) return response
 
     return new Response('Not found', { status: 404 })
@@ -169,7 +169,7 @@ export default {
 
 > On Cloudflare the `context` is set in a separate function from the request handler. (Because the `context` function runs in a Durable Object, whereas the request handler doesn't.)
 
-In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add the compatibility flags and the Durable Object binding. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
+Declare the Durable Object in `cloudflare.config.ts` or `wrangler.jsonc`, with a compatibility date of `2026-11-17` or later. See <Link href="/stream/cloudflare" /> for the setup and `new Telefunc` options.
 
 
 :::
@@ -184,7 +184,7 @@ In `wrangler.jsonc`, set `compatibility_date` to `2026-11-17` or later and add t
 
 | Method | Runtime | Description |
 |---|---|---|
-| `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, `{ request, env }`, …) and return type vary by runtime — see <Link href="#return" />. |
+| `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, …) and return type vary by runtime — see <Link href="#return" />. |
 | `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
