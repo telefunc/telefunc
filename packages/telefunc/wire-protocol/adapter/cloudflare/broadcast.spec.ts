@@ -989,6 +989,19 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
     })
 
+    it('a connection that ends 10 s after it opened is open again 100 ms later', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(Math, 'random').mockReturnValue(1)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { inObject, dropConnections, takers } = worker()
+      const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+      await vi.advanceTimersByTimeAsync(9_950)
+      dropConnections()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(takers()).toEqual(['telefunc-shard-weur-0'])
+      subscriber()
+    })
+
     // A page that navigates away and back.
     it('a subscriber that leaves and comes back within a second finds its connection open', async () => {
       vi.useFakeTimers()

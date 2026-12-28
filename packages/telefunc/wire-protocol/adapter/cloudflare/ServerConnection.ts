@@ -73,8 +73,10 @@ class ServerConnection {
   private readonly options: ServerConnectionOptions
   private readonly attempts = new Map<string, ScopeAttempt>()
   private current: Opened | null = null
-  /** The attempts to open it in the last `CLOUDFLARE_RETRY_WINDOW_MS`, null after a run of failures. */
+  /** The attempts to open it in one `CLOUDFLARE_RETRY_WINDOW_MS`, null after a run of failures. */
   private retry: TransientRetry | null = null
+  /** Whether it opened in that window: then the next one follows it, where a first opening gives up. */
+  private openedInWindow = false
   private reopenTimer: ReturnType<typeof setTimeout> | undefined
   private unwantedTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -178,7 +180,10 @@ class ServerConnection {
   /** Opens it with the first scope wanted, and takes the others once it is open. */
   private open(): Opened {
     clearTimeout(this.reopenTimer)
-    this.retry ??= new TransientRetry()
+    if (this.retry === null || (this.openedInWindow && Date.now() >= this.retry.deadline)) {
+      this.retry = new TransientRetry()
+      this.openedInWindow = false
+    }
     const { links, target, extension, newName, connect } = this.options
     const scopes = this.wantedScopes()
     const name = newName()
@@ -216,6 +221,7 @@ class ServerConnection {
     }
     if (this.current !== opened) return
     opened.established = true
+    this.openedInWindow = true
     if (first !== undefined) this.took(opened, [first])
     if (others.length > 0) await this.takeScopes(opened, others)
   }
@@ -270,10 +276,7 @@ class ServerConnection {
     this.current = null
     void closeOnceOpen(opened, REPLACED, 'replaced')
     for (const attempt of [...this.attempts.values()]) attempt.lost()
-    if (this.retry === null || (opened.established && Date.now() >= this.retry.deadline)) {
-      this.retry = null
-      return this.reopen()
-    }
+    if (this.retry === null || (opened.established && Date.now() >= this.retry.deadline)) return this.reopen()
     const reason = this.retry.reasonFor(error)
     let delay = this.retry.delayAfter(error)
     if (delay === null) {
