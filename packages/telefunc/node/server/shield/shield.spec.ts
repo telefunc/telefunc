@@ -355,6 +355,7 @@ describe('shield', () => {
 
     expect(isAccepted({})).toBe(true)
     expect(isAccepted({ user: { ...guest, at: { x: 2 } } })).toBe(true)
+    expect(isAccepted({ user: { ...guest, kind: 'host', at: { y: 1 } } })).toBe(true)
     expect(isAccepted({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })).toBe(true)
     expect(isAccepted({ id: 2 })).toBe(false)
     expect(isAccepted({ isAdmin: true })).toBe(false)

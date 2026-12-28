@@ -26,7 +26,7 @@ Return a room from a telefunction:
 import { Room } from '@telefunc/room'
 
 type RoomMeta = { topic?: string }
-type MemberMeta = { name: string }
+type MemberMeta = { name: string; status?: string }
 type Message = { text: string }
 type Presence = { cursor?: { x: number; y: number } }
 

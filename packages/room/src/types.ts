@@ -188,7 +188,7 @@ type RoomGetOptions = {
 }
 
 type JoinMeta<P extends ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. `{}` where you may leave it out. */
+  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
   meta: P
 }
 /** Options for `join()`, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */

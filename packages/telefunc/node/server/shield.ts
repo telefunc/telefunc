@@ -109,8 +109,8 @@ function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): Shi
 /** A shield validator — returns `true` on success, or a formatted error string on failure. */
 type ShieldValidator = {
   (...values: unknown[]): true | string
-  /** Also accepts a field that the type doesn't declare, if an object of that type in `previous` has it with the same
-   *  value. */
+  /** Also accepts a field that the type doesn't declare, if `previous` has it with the same value, where an object of that
+   *  type may be. */
   change(value: unknown, previous: unknown): true | string
 }
 /** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
@@ -361,7 +361,7 @@ function verifyObject(
   return true
 }
 
-/** Never `true`: each member of a union then lists the fields that it doesn't declare. */
+/** Notes the fields that `obj` doesn't declare, for `isKept()`. Never `true`, so that a union asks each of its members. */
 function listFields(
   obj: Record<string, unknown>,
   arg: Record<string, unknown>,

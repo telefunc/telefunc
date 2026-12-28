@@ -706,12 +706,12 @@ function testRoom(lane: LaneView) {
     received: string[]
     presence: unknown[]
     tooLarge: boolean
-  }>('shield', 'room: the declared message and presence types are shielded at runtime', (r) => {
+  }>('shield', 'room: the declared types are shielded at runtime', (r) => {
     expect(r.guest).deep.equal({ name: 'Renamed', id: 'u1' })
     expect(r.okAck).toBe(true)
-    // The generated shield rejects malformed ingress through the publish promise.
     expect(r.joinBadError).toBe('ShieldValidationError')
     expect(r.metaBadError).toBe('ShieldValidationError')
+    // The generated shield rejects malformed ingress through the publish promise.
     expect(r.badError).toBe('ShieldValidationError')
     expect(r.trackBadError).toBe('ShieldValidationError')
     expect(r.received).deep.equal(['hi'])

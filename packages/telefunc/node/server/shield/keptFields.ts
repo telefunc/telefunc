@@ -4,9 +4,13 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 
+/** The values that one field had. Their texts are written when an object first asks for the field, as a value can contain
+ *  those of every level below it. */
+type KeptField = { values: unknown[]; texts?: Set<string> }
+
 const state = getGlobalObject('shield/keptFields.ts', {
   /** While `verifyChange()` runs: the fields of the previous value that an object type doesn't declare, by that type. */
-  kept: new Map<object, Set<string>>(),
+  kept: new Map<object, Map<string, KeptField>>(),
   isListing: false,
 })
 
@@ -29,10 +33,14 @@ function isListing(): boolean {
 }
 
 function addKept(type: object, key: string, value: unknown): void {
-  getOrCreate(state.kept, type, () => new Set()).add(stringify([key, value]))
+  const fields = getOrCreate(state.kept, type, () => new Map<string, KeptField>())
+  getOrCreate(fields, key, () => ({ values: [] })).values.push(value)
 }
 
 /** Whether an object of this type had the field before, with the same value: an item of a list may have moved. */
 function isKept(type: object, key: string, value: unknown): boolean {
-  return state.kept.get(type)?.has(stringify([key, value])) ?? false
+  const field = state.kept.get(type)?.get(key)
+  if (!field) return false
+  field.texts ??= new Set(field.values.map((previous) => stringify(previous)))
+  return field.texts.has(stringify(value))
 }
