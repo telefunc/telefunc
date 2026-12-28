@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: client.
 
-A stream closes by itself: when it's done, when the visitor leaves, and a few seconds after your code stopped using it. Close it yourself when you want that to happen at once, for example when a component goes away:
+A stream closes by itself when it's done, and when the visitor leaves. If you listen to it, it stays open until then, so close it once you don't need it anymore, for example when a component goes away:
 
 ```tsx
 // Chat.tsx

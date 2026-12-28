@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Two people type in the same sentence at the same moment, and nothing gets lost. [Yjs](https://yjs.dev) merges the text, and Telefunc carries it: return a `Y.Doc` from a telefunction, and everyone who opened it edits the same document.
+Two people type in the same sentence at the same moment, and nothing gets lost. [Yjs](https://yjs.dev) merges the text, and Telefunc carries it: return a document from a telefunction, and everyone who opened it edits the same one.
 
 ## Install
 
@@ -12,20 +12,22 @@ If you use Telefunc without a plugin, as with Angular or React Native, also <Lin
 
 ## Open a document together
 
-Return a new `Y.Doc` with the `guid` of the document. Everyone who gets the same `guid` edits the same text:
+Return a `Doc` with an ID. It's a Yjs document, and everyone who gets the same ID edits the same text:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  return new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
+  return doc
 }
 ```
 
@@ -57,7 +59,7 @@ To show everyone's caret and name, install <Link href="/room">`@telefunc/room`</
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
+import { Doc } from '@telefunc/yjs'
 import { Room } from '@telefunc/room'
 import { Abort, getContext } from 'telefunc'
 
@@ -65,7 +67,8 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
   const room = await Room.getOrCreate(`doc:${docId}`)
   Room.allow(room, { presence: true })
   const me = await room.join({
@@ -118,13 +121,15 @@ Load what you saved before returning the document, and save each update:
 // Environment: server
 
 import * as Y from 'yjs'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
   for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
   doc.on('update', (update) => db.docUpdates.add(docId, update))
   return doc
@@ -185,38 +190,52 @@ function Editor({ doc, me }: Opened) {
 
 ## Decide who may read and edit
 
-Everyone you return a document to can read and edit it. To limit that, call `allow()` before you return it:
+A page can read the document you return, and edit it only if you allow that:
 
 ```ts
-// Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
-import { allow } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
-  allow(doc, { // [!code highlight]
-    read: () => canOpen(user, docId),
-    edit: () => canEdit(user, docId),
-  })
-  return doc
-}
+Doc.allow(doc, { edit: user.canEdit })
 ```
 
-Your server asks `read` before it sends a change to the page, and `edit` before it applies a change from the page. So if you take someone's access away while they have the document open, it closes on their page at the next change.
+To take someone's access away while they have the document open, pass functions:
 
-If someone may only read, use `allow(doc, { read: true })`. They see every change as it happens, and your server ignores what they send.
+```ts
+// Environment: server
+
+Doc.allow(doc, {
+  read: () => canOpen(user, docId),
+  edit: () => canEdit(user, docId),
+})
+```
+
+Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page.
+
+A change that's refused, or larger than <Link href="/config#maxpayloadsize">`maxPayloadSize`</Link>, is undone on the page. To tell the user:
+
+```ts
+// Environment: client
+
+doc.onError(() => toast('Your last change was undone'))
+```
+
+## Come back after losing the connection
+
+When your server restarts, or someone is offline for more than a minute, their document emits `sync` with `false`. They can go on writing. Call your function again to connect it:
+
+```ts
+// Environment: client
+
+doc.on('sync', (isSynced) => {
+  if (!isSynced) showButton('Reconnect', () => onOpenDoc(docId))
+})
+```
+
+You get the same document back, so your editor stays as it is, and what they wrote meanwhile is sent. If you show carets, call `me.awareness(doc)` again with the new `me`.
 
 ## Close a document
 
 Call <Link href="/close">`close()`</Link> with what your function returned, as in the first example. It sends the last edits, and the others see that the person left.
-
-The document emits `destroy` when it's no longer in sync: after `close()`, when `allow()` closes it, or after more than a minute without a connection. Make the editor read-only then, and call your function again to open the document.
 
 ## Put it online
 

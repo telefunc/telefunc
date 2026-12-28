@@ -95,7 +95,8 @@ Return a Yjs document. Everyone who opens the same card gets the same one:
 openTask: shield(z.string(), async (id) => {
   const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
   if (!row) throw Abort('This task was deleted or reset.')
-  const doc = new Y.Doc({ guid: `kanban:${row.boardId}:${row.id}` })
+  const doc = new Doc(`kanban:${row.boardId}:${row.id}`)
+  Doc.allow(doc, { edit: true })
   seedTaskDoc(doc, row)
   return doc // [!code highlight]
 }),
