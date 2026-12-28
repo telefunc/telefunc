@@ -113,7 +113,7 @@ function addExtensionImports(
   )
   const extensionImports = getExtensionImports(id, imported, extensions, false)
   if (extensionImports.length === 0) return
-  path.unshiftContainer(
+  path.pushContainer(
     'body',
     extensionImports.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
   )

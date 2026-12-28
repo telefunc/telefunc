@@ -6,19 +6,18 @@ import { getMagicString } from './getMagicString.js'
 import { parseModule } from './parseModule.js'
 
 /**
- * Prepend the extension imports that the module's imports of Telefunc call for, see `getExtensionImports()`.
- * They are added to the first line of code, so that the module's lines don't move.
+ * Append the extension imports that the module's imports of Telefunc call for, see `getExtensionImports()`.
+ * At the end, neither the module's lines move nor what it imports loads in another order.
  */
 function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
   if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
     return undefined
   }
-  const file = parseModule(code, id)
-  const extensionImports = getExtensionImports(id, getImports(file), extensions, isServerCompile)
+  const imports = getImports(parseModule(code, id))
+  const extensionImports = getExtensionImports(id, imports, extensions, isServerCompile)
   if (extensionImports.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
-  const imports = extensionImports.map((specifier) => `import '${specifier}';`).join('')
-  magicString.appendLeft(getCodeStart(file), imports)
+  for (const specifier of extensionImports) magicString.append(`\nimport '${specifier}';`)
   return getMagicStringResult()
 }
 
@@ -38,16 +37,16 @@ function getImports(file: ts.SourceFile): string[] {
 }
 
 function getSpecifier(node: ts.Node): ts.Expression | undefined {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier
+  if (ts.isImportDeclaration(node) && !isErased(node.importClause)) return node.moduleSpecifier
+  if (ts.isExportDeclaration(node) && !node.isTypeOnly) return node.moduleSpecifier
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0]
 }
 
-/** After the hashbang, comments and directives (e.g. 'use client') that must stay at the top of the module. */
-function getCodeStart(file: ts.SourceFile): number {
-  const statement = file.statements.find((statement) => !isDirective(statement))
-  return statement?.getStart(file) ?? file.end
-}
-
-function isDirective(statement: ts.Statement): boolean {
-  return ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression)
+/** Whether TypeScript removes the import, as with `import type { A }` and `import { type A }`. */
+function isErased(clause: ts.ImportClause | undefined): boolean {
+  if (!clause) return false
+  if (clause.isTypeOnly) return true
+  const { name, namedBindings } = clause
+  if (name || !namedBindings || !ts.isNamedImports(namedBindings)) return false
+  return namedBindings.elements.every(({ isTypeOnly }) => isTypeOnly)
 }

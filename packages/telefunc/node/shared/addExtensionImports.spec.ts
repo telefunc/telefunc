@@ -13,18 +13,21 @@ function add(code: string, isServerCompile = false, moduleId = id) {
 }
 
 describe('addExtensionImports()', () => {
-  it('keeps the hashbang, comments and directives first', () => {
-    expect(add("#!/usr/bin/env node\n'use strict';\nimport 'telefunc/client'")).toBe(
-      "#!/usr/bin/env node\n'use strict';\nimport '@telefunc/a/client';import '@telefunc/b/client';import 'telefunc/client'",
+  it('adds them after the code', () => {
+    expect(add('"use client"\nimport "./setup"\nimport "telefunc/client" // last')).toBe(
+      '"use client"\nimport "./setup"\nimport "telefunc/client" // last\nimport \'@telefunc/a/client\';\nimport \'@telefunc/b/client\';',
     )
-    expect(add('/* banner */\n"use client"\nimport "telefunc/client"')).toBe(
-      '/* banner */\n"use client"\nimport \'@telefunc/a/client\';import \'@telefunc/b/client\';import "telefunc/client"',
-    )
+  })
+
+  it('adds none for an import that TypeScript removes', () => {
+    expect(add("import type { Config } from 'telefunc/client'")).toBe(undefined)
+    expect(add("import { type Config } from 'telefunc/client'")).toBe(undefined)
+    expect(add("export type { Config } from 'telefunc/client'")).toBe(undefined)
   })
 
   it('adds the server side to server modules only', () => {
     expect(add("import { Telefunc } from 'telefunc/node'", true)).toBe(
-      "import '@telefunc/a/server';import { Telefunc } from 'telefunc/node'",
+      "import { Telefunc } from 'telefunc/node'\nimport '@telefunc/a/server';",
     )
     expect(add("import { useGenerator } from 'telefunc/react'")).toBe(undefined)
   })
@@ -32,7 +35,7 @@ describe('addExtensionImports()', () => {
   it("leaves the extensions' own modules alone", () => {
     expect(add("import { config } from 'telefunc/client'", true, '/repo/packages/b/dist/shared.js')).toBe(undefined)
     expect(add("import { config } from 'telefunc/client'", true, '/repo/packages/bb/dist/shared.js')).toBe(
-      "import '@telefunc/a/client';import '@telefunc/b/client';import { config } from 'telefunc/client'",
+      "import { config } from 'telefunc/client'\nimport '@telefunc/a/client';\nimport '@telefunc/b/client';",
     )
   })
 })
