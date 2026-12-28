@@ -7,18 +7,21 @@ import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
 import { readMessage, stateVectorMessage } from './syncMessages.js'
 
+// The IDs of servers start at 2
 const EVERY_SERVER = 0
-/** In the place of the server a message is from, whose IDs start at 1: `Doc.close()` was called. */
+/** Every server, from one that doesn't store the doc: who stores it keeps the edit. */
+const EVERY_SERVER_TO_KEEP = 1
+/** In the place of the server a message is from: `Doc.close()` was called. */
 const CLOSED = 0
 const LEFT = new Uint8Array()
 
 /** The other servers that have a doc open, over a broadcast. A server alone with its doc publishes no edits. An edit of
- *  another server is applied to the doc with `Broadcast` as its origin, and with this class as its origin where this
- *  server had missed it and asked for it.
+ *  another server is applied to the doc with `Broadcast` as its origin where that server keeps it, else with this class
+ *  as its origin. So is an edit that this server had missed and asked for.
  *
  *  Only an edit and the subscription's opening make a server ask the others: a failed publish never causes another. */
 class OtherServers {
-  private readonly id = 1 + Math.floor(Math.random() * 0xffffffff)
+  private readonly id = 2 + Math.floor(Math.random() * 0xfffffffe)
   private readonly known = new Set<number>()
   /** Whether a publish failed since this server last asked, so the others may lack some of its edits. */
   private behind = false
@@ -46,8 +49,10 @@ class OtherServers {
     await Broadcast.publishBinary(keyOf(id), Uint8Array.of(CLOSED))
   }
 
-  publish(edits: Uint8Array): void {
-    if (this.known.size > 0) void this.send(EVERY_SERVER, edits)
+  publish(edits: Uint8Array, { isKept }: { isKept: boolean }): void {
+    let to = EVERY_SERVER_TO_KEEP
+    if (isKept) to = EVERY_SERVER
+    if (this.known.size > 0) void this.send(to, edits)
     if (this.behind) this.askEveryone()
   }
 
@@ -65,20 +70,21 @@ class OtherServers {
       return
     }
     const to = decoding.readVarUint(decoder)
-    if (from === this.id || (to !== EVERY_SERVER && to !== this.id)) return
+    const isToEveryone = to === EVERY_SERVER || to === EVERY_SERVER_TO_KEEP
+    if (from === this.id || (!isToEveryone && to !== this.id)) return
     if (!decoding.hasContent(decoder)) {
       this.known.delete(from)
       return
     }
     this.known.add(from)
-    let origin: unknown = Broadcast
-    if (to === this.id) origin = OtherServers
+    let origin: unknown = OtherServers
+    if (to === EVERY_SERVER) origin = Broadcast
     const answer = readMessage(this.doc, decoder, { origin })
     if (answer) {
       void this.send(from, answer)
       // A server that asks everyone may hold edits this one lacks
-      if (to === EVERY_SERVER) void this.send(from, stateVectorMessage(this.doc))
-    } else if (to === EVERY_SERVER && this.behind) {
+      if (isToEveryone) void this.send(from, stateVectorMessage(this.doc))
+    } else if (isToEveryone && this.behind) {
       // An edit made on another server
       this.askEveryone()
     }

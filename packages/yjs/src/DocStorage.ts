@@ -3,6 +3,7 @@ export { DocStorage }
 import { handleCallbackBug } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { AppStore } from './AppStore.js'
+import { holdsMore, snapshotOf } from './compare.js'
 import { DocLife, NOTHING } from './DocLife.js'
 
 const SAVE_AFTER_MS = 2_000
@@ -155,14 +156,19 @@ async function joinLife(doc: Y.Doc, store: AppStore): Promise<Joined | null> {
       return null
     }
     const stored = Y.mergeUpdates([loaded ?? NOTHING, ...life.unsaved])
-    const unkept: Uint8Array[] = []
-    if (doc.store.clients.size > 0) {
-      unkept.push(Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(stored)))
-    }
+    const unkept = missingIn(stored, doc)
     Y.applyUpdate(doc, stored, DocStorage)
     return { life, unkept }
   } catch (error) {
     await life.leave()
     throw error
   }
+}
+
+/** What `doc` holds and `stored` lacks: edits that this server got before it opened the doc. */
+function missingIn(stored: Uint8Array, doc: Y.Doc): Uint8Array[] {
+  if (doc.store.clients.size === 0) return []
+  const snapshot = snapshotOf(stored)
+  if (!holdsMore(doc, snapshot)) return []
+  return [Y.encodeStateAsUpdate(doc, Y.encodeStateVector(snapshot.sv))]
 }

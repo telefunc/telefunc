@@ -1,3 +1,5 @@
+// The storage of `Doc.open()` on Cloudflare
+import '@telefunc/room/server'
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'

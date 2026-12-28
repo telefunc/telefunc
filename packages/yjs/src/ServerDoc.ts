@@ -101,11 +101,12 @@ class ServerDoc {
       else if (senders.size > 1) page.send(mergedMessage(edits.filter(({ origin }) => origin !== page)))
     }
     const local = edits.filter(({ origin }) => origin !== Broadcast && origin !== OtherServers)
-    if (local.length > 0) this.otherServers.publish(mergedMessage(local))
+    if (local.length > 0) this.otherServers.publish(mergedMessage(local), { isKept: this.storage !== null })
     if (this.storage) this.keep(edits, this.storage)
   }
 
-  /** An edit of `Broadcast` was kept by its own server. One of `OtherServers` too, but the last save may lack it. */
+  /** An edit of `Broadcast` was kept by its own server. One of `OtherServers` may not have been, or the last save may
+   *  lack it. */
   private keep(edits: Edit[], storage: DocStorage): void {
     const unkept = edits.filter(({ origin }) => origin !== Broadcast && origin !== DocStorage)
     if (unkept.length > 0) storage.keep(merged(unkept))
