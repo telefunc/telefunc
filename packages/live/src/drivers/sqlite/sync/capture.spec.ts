@@ -612,6 +612,18 @@ describe('SQLite capture', () => {
     expect(await stale()).toBe(1)
   })
 
+  it('rebuilds a table in a transaction, as migrations do, after another program dropped one', () => {
+    const { db, path } = open(`${TWO_ROWS}; create table dropped (id integer primary key)`)
+    db.exec('insert into dropped values (1)')
+    const other = new Database(path)
+    other.exec('drop table dropped')
+    other.close()
+    db.exec("update t set x = 'c' where id = 1")
+    db.exec('begin; create table rebuilt (id integer primary key, x text not null)')
+    db.exec('insert into rebuilt select id, x from t; drop table t; alter table rebuilt rename to t; commit')
+    expect(db.prepare('select x from t').all()).toEqual([{ x: 'c' }, { x: 'b' }])
+  })
+
   it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
     const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
       create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)
