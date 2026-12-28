@@ -1,12 +1,9 @@
-import * as decoding from 'lib0/decoding'
-import * as encoding from 'lib0/encoding'
-import { Broadcast } from 'telefunc'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AppStore, type DocStore } from './AppStore.js'
 import { Doc } from './Doc.js'
 import { DocStorage } from './DocStorage.js'
-import { updateMessage } from './syncMessages.js'
+import { OtherServers } from './OtherServers.js'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -88,7 +85,7 @@ test('opening a doc on another server saves nothing', async () => {
   expect(app.saved).toEqual(['Milk'])
 })
 
-test('a save that hangs is given up after a minute', async () => {
+test('a save that hangs is given up after 30 seconds', async () => {
   const app = appStore()
   const server = await openOnServer('hanging', app)
   const other = await openOnServer('hanging', app)
@@ -99,7 +96,7 @@ test('a save that hangs is given up after a minute', async () => {
   server.write('Milk')
   await vi.advanceTimersByTimeAsync(3_000)
   other.write('Eggs')
-  await vi.advanceTimersByTimeAsync(55_000)
+  await vi.advanceTimersByTimeAsync(25_000)
   expect(app.saved).toEqual([])
   await vi.advanceTimersByTimeAsync(10_000)
   expect(app.saved.at(-1)).toContain('Milk')
@@ -110,37 +107,28 @@ test('a save that hangs is given up after a minute', async () => {
   expect(isClosed).toBe(true)
 })
 
-test('an edit that a server missed and then asked for is saved, as its last save may lack it', async () => {
+test('a doc opened before the app deleted it, and edited after, is not saved again', async () => {
   const app = appStore()
-  let asking = 0
-  Broadcast.subscribeBinary('yjs:missed', (message) => {
-    asking = decoding.readVarUint(decoding.createDecoder(message))
-  })
-  await Doc.open('missed', app)
-  await publishEdit('missed', { to: asking })
-  await vi.advanceTimersByTimeAsync(3_000)
+  const before = await openOnServer('deleted', app)
+  before.write('Milk')
+  await vi.advanceTimersByTimeAsync(2_100)
+  await Doc.close('deleted')
+  const after = await openOnServer('deleted', app)
+  app.load = () => null
+  after.write(', eggs')
+  await vi.advanceTimersByTimeAsync(5_000)
   expect(app.saved).toEqual(['Milk'])
 })
 
 test('an edit is saved that came from a server that does not store the doc', async () => {
   const app = appStore()
   await Doc.open('elsewhere', app)
-  await publishEdit('elsewhere', { to: 1 })
+  const onOtherServer = new Y.Doc({ guid: 'elsewhere' })
+  onOtherServer.getText().insert(0, 'Milk')
+  new OtherServers(onOtherServer, { onUnreachable: () => {}, onClosed: () => {} })
   await vi.advanceTimersByTimeAsync(3_000)
   expect(app.saved).toEqual(['Milk'])
 })
-
-/** As another server sends it. */
-async function publishEdit(id: string, { to }: { to: number }): Promise<void> {
-  const onOtherServer = new Y.Doc()
-  onOtherServer.getText().insert(0, 'Milk')
-  const message = encoding.encode((encoder) => {
-    encoding.writeVarUint(encoder, 2)
-    encoding.writeVarUint(encoder, to)
-    encoding.writeUint8Array(encoder, updateMessage(Y.encodeStateAsUpdate(onOtherServer)))
-  })
-  await Broadcast.publishBinary(`yjs:${id}`, message)
-}
 
 type App = DocStore & { saved: string[]; beforeSave: () => Promise<void> }
 

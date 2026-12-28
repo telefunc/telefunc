@@ -1,7 +1,6 @@
-export { DocLife, NOTHING }
+export { DocLife, NOTHING, SAVE_AT_MOST_MS }
 
 import { openLife, type CellMutation, type Life, type StoredCells } from '@telefunc/room/__internal/server'
-import { unrefTimer } from 'telefunc/__internal'
 
 // What the servers share of a doc from its first opening until nobody has it open: each server that has it open,
 // whether it was closed, which server saves, and the edits that aren't saved yet. Each is a cell of the doc's life.
@@ -15,8 +14,8 @@ const SAVER = 'saver'
 /** The server that saved last. Until it lapses, no other server saves. */
 const SAVED_BY = 'saved-by'
 
-const SAVER_LAPSES_MS = 15_000
-const RENEW_SAVER_MS = 5_000
+const SAVE_AT_MOST_MS = 30_000
+const SAVER_LAPSES_MS = SAVE_AT_MOST_MS + 5_000
 const SAVES_APART_MS = 2_000
 const LOOK_AGAIN_MS = 100
 
@@ -95,7 +94,7 @@ class DocLife {
     return kept === 'committed'
   }
 
-  /** Calls `write` with the edits that aren't saved, if there are any and no other server saves. */
+  /** Calls `write` with the edits that aren't saved, if there are any and no other server saves. It has `SAVE_AT_MOST_MS`. */
   async save(write: (unsaved: Uint8Array[]) => Promise<void>): Promise<SaveOutcome> {
     const found = await this.life.read({ prefix: '' })
     if (!found || found.cells.has(CLOSED)) return 'over'
@@ -105,27 +104,17 @@ class DocLife {
     if (isLive(found, SAVED_BY) && textOf(found, SAVED_BY) !== this.server) return 'busy'
     const claimed = await this.life.exchange({
       expect: [absent(CLOSED), unchanged(found, SAVER)],
-      mutations: [this.saver()],
+      mutations: [{ key: SAVER, bytes: bytesOf(this.server), lapsesInMs: SAVER_LAPSES_MS }],
     })
     if (claimed !== 'committed') return 'busy'
-
-    const renewal = unrefTimer(setInterval(() => void this.renewSaver().catch(() => {}), RENEW_SAVER_MS))
     try {
       await write([...edits.values()])
     } catch (error) {
       await this.endSave([])
       throw error
-    } finally {
-      clearInterval(renewal)
     }
     const savedBy = { key: SAVED_BY, bytes: bytesOf(this.server), lapsesInMs: SAVES_APART_MS }
     return await this.endSave([savedBy, ...[...edits.keys()].map(deleted)])
-  }
-
-  private async renewSaver(): Promise<void> {
-    const found = await this.life.read({ keys: [SAVER] })
-    if (!found || textOf(found, SAVER) !== this.server) return
-    await this.life.exchange({ expect: [unchanged(found, SAVER)], mutations: [this.saver()] })
   }
 
   private async endSave(changes: CellMutation[]): Promise<SaveOutcome> {
@@ -143,10 +132,6 @@ class DocLife {
       })
       if (ended === 'committed') return 'saved'
     }
-  }
-
-  private saver(): CellMutation {
-    return { key: SAVER, bytes: bytesOf(this.server), lapsesInMs: SAVER_LAPSES_MS }
   }
 
   /** This server no longer has the doc open. The last one to leave ends the life. */

@@ -3,17 +3,16 @@ export type { DocStore, StoredDoc }
 
 import { raceTimeout } from 'telefunc/__internal'
 import type * as Y from 'yjs'
+import { SAVE_AT_MOST_MS } from './DocLife.js'
 import { assertUsage } from './permissions.js'
 import { withoutContext } from './withoutContext.js'
-
-const SAVE_AT_MOST_MS = 60_000
 
 /** Where your app stores a doc. The `load` and `save` of one user run for everyone who has the doc open, so
  *  `getContext()` isn't available in them. */
 type DocStore = {
   /** Returns what `save` stored last, or `null` if there is nothing yet. */
   load: () => Uint8Array | null | Promise<Uint8Array | null>
-  /** Stores `bytes`, the whole doc. If it throws or takes over a minute, it runs again later. */
+  /** Stores `bytes`, the whole doc. If it throws or takes over 30 seconds, it runs again later. */
   save: (bytes: Uint8Array) => unknown
 }
 
@@ -32,7 +31,7 @@ class AppStore {
   }
 
   async load(): Promise<Uint8Array | null | 'deleted'> {
-    const bytes = await withoutContext(this.store.load)
+    const bytes = await withoutContext(() => this.store.load())
     assertUsage(
       bytes === null || bytes instanceof Uint8Array,
       'Doc.open() load should return the bytes that save stored, or null if there are none',
@@ -46,7 +45,7 @@ class AppStore {
     const saved = withoutContext(() => this.store.save(bytes))
     // No server saves or closes the doc meanwhile, so one that hangs would block them all
     await raceTimeout(saved, SAVE_AT_MOST_MS, () => {
-      throw new Error('[@telefunc/yjs] Doc.open() save took over a minute, so it runs again')
+      throw new Error('[@telefunc/yjs] Doc.open() save took over 30 seconds, so it runs again')
     })
     this.wasStored = true
   }

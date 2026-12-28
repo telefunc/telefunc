@@ -11,8 +11,8 @@ function keepLost(pageEdits: PageEdits): void {
   lostDocs.unshift(new WeakRef(pageEdits))
 }
 
-/** The doc of `guid` that is to go on. Where the page has several, an editor and a preview each keep their own, and one
- *  that the app left without closing it is older than the one in use. */
+/** The lost doc of `guid` that goes on. A page can have several: an editor and a preview differ in `edits`, and of two
+ *  alike, the last one lost is the one in use. */
 function takeLost(guid: string, edits: Edits): PageEdits | undefined {
   const lost = lostDocs.flatMap((ref) => ref.deref() ?? []).filter(({ doc }) => !doc.isDestroyed)
   const waiting = lost.filter(({ doc }) => doc.guid === guid)

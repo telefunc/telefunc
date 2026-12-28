@@ -136,7 +136,6 @@ class DocStorage {
     this.life = joined.life
     this.unkept.push(...joined.unkept)
     this.hasUnsaved = true
-    if (this.isOver) await this.life.leave()
   }
 
   async leave(): Promise<void> {
