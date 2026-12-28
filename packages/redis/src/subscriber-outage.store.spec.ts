@@ -3,6 +3,8 @@
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
 // - Nothing happened: the view receives what is published after.
+// - Its server's lease lapsed, as nothing reached the store for long: the server renews it before it reads who is
+//   there, so its participant stays.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
 import { execFile } from 'node:child_process'
@@ -179,6 +181,33 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         await vi.waitFor(() => expect(topics).toContain('after'), { timeout: 10_000 })
       } finally {
         stop()
+        errors.mockRestore()
+        await Room.close(id)
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
+    it(`${store.name}: its server's lease lapsed meanwhile: its participant stays once it is back`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-lease`
+      const view = await Room.create(id)
+      const member = await view.join()
+      const [lapses] = await at.admin.keys(`tf:0:room:{${id}}:g:*:lapses`)
+      if (lapses === undefined) throw new Error(`room ${id} has no lease`)
+      const [lease] = (await at.admin.hkeys(lapses)).filter((key) => key.startsWith('session:'))
+      if (lease === undefined) throw new Error(`no lease hosts ${member.id}`)
+
+      const reports: string[] = []
+      const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
+      try {
+        at.subscriber.to('')
+        await vi.waitFor(() => expect(reports).not.toEqual([]), { timeout: 10_000 })
+        await at.admin.hset(lapses, lease, '0')
+        at.subscriber.to(at.host)
+        await vi.waitFor(async () => expect(await at.admin.hget(lapses, lease)).not.toBe('0'), { timeout: 10_000 })
+        const listed = await Room.getParticipants(id)
+        expect(listed.map((each) => each.id)).toEqual([member.id])
+      } finally {
         errors.mockRestore()
         await Room.close(id)
         at.admin.disconnect()

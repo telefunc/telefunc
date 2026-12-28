@@ -14,7 +14,7 @@ import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
 import { readLeaveCauses, reapAndReadRoster } from '../store/roster.js'
-import { dropReplacedMetaGenerations, readRoomMeta, readRoomMetaSeq, type StoredRoomMeta } from '../store/meta.js'
+import { readRoomMeta, readRoomMetaSeq, type StoredRoomMeta } from '../store/meta.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 import type { RosterStream } from './RosterStream.js'
 assertIsNotBrowser()
@@ -96,10 +96,7 @@ class AuthoritySync {
 
   async reconcileAuthority(): Promise<void> {
     if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    await Promise.all([
-      getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
-      this.refreshMembers(),
-    ])
+    await this.refreshMembers()
   }
 
   /** The control seq this view covers, which a check takes before it reads the authority's. */
