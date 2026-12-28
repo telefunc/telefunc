@@ -29,7 +29,7 @@ class RequestContext {
   constructor(
     /** The current Web Request for this telefunc execution. */
     readonly request: Request,
-    /** The POST request's AbortSignal. */
+    /** The POST request's AbortSignal, or the `signal` of the telefunction whose returned function runs. */
     readonly abortSignal = request.signal,
   ) {}
 

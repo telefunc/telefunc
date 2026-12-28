@@ -1,4 +1,4 @@
-export { readLive, startRead, currentQuery, rowsAreRead, isReadRunning, withoutCurrentQuery }
+export { readLive, startRead, currentQuery, markRowsRead, isReadRunning, withoutCurrentQuery }
 export type { LiveQuery, QueryWatch, LiveResult }
 
 // The `Live` it resolves to can be sent.
@@ -143,8 +143,8 @@ function currentQuery(): LiveQuery | undefined {
   return running.getStore()?.live
 }
 
-/** The statement planned now reads rows for the read running, if any. */
-function rowsAreRead(): void {
+/** Marks the read running, if any, as one whose rows are read by the statement planned now. */
+function markRowsRead(): void {
   const read = running.getStore()
   if (read) read.hasReadRows = true
 }
