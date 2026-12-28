@@ -102,8 +102,8 @@ class AuthoritySync {
     ])
   }
 
-  /** The heartbeat's check, after the meta and the lapsed leases: the
-   *  roster read again only once the control lane committed past what this
+  /** The heartbeat's check, after the meta and the lapsed leases, and a refused unique
+   *  join's: the roster read again only once the control lane committed past what this
    *  view covers, or doesn't deliver to it. */
   async checkCoverage(): Promise<void> {
     const before = this.covered
