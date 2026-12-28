@@ -52,6 +52,10 @@
     "./__internal": {
       "types": "./dist/__internal.d.ts",
       "default": "./dist/__internal.js"
+    },
+    "./__internal/server": {
+      "types": "./dist/__internalServer.d.ts",
+      "default": "./dist/__internalServer.js"
     }
   },
   "files": [
