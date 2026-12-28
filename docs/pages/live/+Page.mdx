@@ -52,7 +52,7 @@ function TodoList({ userId }: { userId: number }) {
 
 That's it: each `onAddTodo(text)` call refetches this user's list on every client showing it. Adding a todo for someone else leaves this list alone, and every refetch runs `onGetTodos()` again with your <Link href="/permissions">permission checks</Link>.
 
-> A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+> A live telefunction runs again whenever its data changes, so keep it read-only.
 
 The same read on SQLite, and with Drizzle and Kysely:
 
@@ -125,8 +125,6 @@ liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), poo
 liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
 ```
 
-> Without a bundler plugin (<Link href="/createClient" />) or `watch()`, add `import '@telefunc/live/wire'` to your client entry.
-
 ### Cloudflare Workers
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
@@ -136,8 +134,6 @@ For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyp
 {/* spellcheck-ignore:on */}
 ```bash
 npx wrangler hyperdrive create app-db --connection-string="<your database's URL>" --caching-disabled
-# Or, if you already have a configuration
-npx wrangler hyperdrive update <your hyperdrive config id> --caching-disabled
 ```
 ```jsonc
 // wrangler.jsonc
@@ -186,13 +182,13 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
-> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
+> With Kysely, pass the D1 binding: `liveKysely(db, env.DB)`.
 
 ## Usage
 
 ### TanStack Query
 
-Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. It also takes a function that a telefunction returned: `watch(board.getTasks)`. Use TanStack Query's `select` to transform the data.
+Pass `watch()` directly as `queryFn`, with any arguments after the telefunction. Use TanStack Query's `select` to transform the data.
 
 ```tsx
 const { data: titles } = useQuery({
@@ -275,13 +271,9 @@ installRedis(new IORedis('redis://localhost:6379'))
 
 On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
 
-> To use another transport, pass a <Link href="/broadcast-config">`BroadcastTransport`</Link>: `livePrisma(prisma, pool, { transport })`. It can carry entire rows, so keep it between your servers.
-
 ## Limitations
 
 Only writes through your wrapped database refetch: a write from another app, a migration or `psql` isn't seen.
-
-On Postgres and D1, restart your servers after a migration that adds a trigger, a function or an `on delete` action: a running server doesn't know what they write.
 
 ## See also
 
