@@ -67,12 +67,16 @@ function YjsDemo() {
     sync()
   }
 
-  function runWrite() {
+  async function runWrite() {
     const session = sessionRef.current
     if (!session) return
     const textToAdd = new URLSearchParams(location.search).get('write') ?? 'hello'
     const text = session.doc.getText('content')
-    if (textToAdd === 'hello') text.insert(0, tooLarge)
+    if (textToAdd === 'hello') {
+      const { length } = text
+      text.insert(0, tooLarge)
+      await waitFor(() => text.length === length)
+    }
     text.insert(text.length, textToAdd)
     if (textToAdd === 'hello') session.awareness.setLocalStateField('user', { name: 'Alice (editing)' })
   }
