@@ -1,11 +1,4 @@
-export {
-  reapAndReadRoster,
-  readLeaveCauses,
-  reapAndReadMembersById,
-  reapAndCountRoster,
-  reapAndResolveIdentity,
-  reapAndReadIdentityIds,
-}
+export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCountRoster, reapAndResolveIdentity }
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
@@ -57,11 +50,13 @@ async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promi
   return await reapAndRead(store, room, () => readRoster(store, room))
 }
 
-/** What `read` reads, or reads again once a lapsed lease was reaped. The leases are read
- *  after it, so it leaves out no member whose lease isn't reaped here. */
+/** What `read` reads, or reads again once each lapsed lease had its last call or was
+ *  ended. The leases are read first: one that another server gives its last call between
+ *  the two reads hosts in the second. */
 async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () => Promise<T>): Promise<T> {
-  const [value, { lapsed }] = await Promise.all([read(), readPrefixAt(store, room, LEASE_CELL_PREFIX)])
-  if (!(await reapLeases(store, room, lapsed))) return value
+  const [{ lapsed }, value] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), read()])
+  if (lapsed.size === 0) return value
+  await reapLeases(store, room, lapsed)
   return await read()
 }
 
@@ -182,18 +177,6 @@ async function countRoster(store: RoomStore, room: RoomIncarnation): Promise<num
   return count
 }
 
-/** The ids of its tabs, also of those on a lapsed lease that may still be renewed: they
- *  hold the identity until they are removed. */
-async function reapAndReadIdentityIds(store: RoomStore, room: RoomIncarnation, identity: string): Promise<string[]> {
-  return await reapAndRead(store, room, () => readIdentityIds(store, room, identity))
-}
-
-async function readIdentityIds(store: RoomStore, room: RoomIncarnation, identity: string): Promise<string[]> {
-  const prefix = identityCellPrefix(identity)
-  const markers = await readPrefix(store, room, prefix)
-  return Array.from(markers.keys(), (key) => key.slice(prefix.length))
-}
-
 /** Its tabs, as `reapAndReadMembersById` reads them, with
  *  `checkBeforeWriting` run as it runs it. */
 async function reapAndResolveIdentity(
@@ -202,7 +185,9 @@ async function reapAndResolveIdentity(
   identity: string,
   checkBeforeWriting?: CommitFitsBeforeWriting,
 ): Promise<MemberSnapshot[]> {
-  const ids = await readIdentityIds(store, room, identity)
+  const prefix = identityCellPrefix(identity)
+  const markers = await readPrefix(store, room, prefix)
+  const ids = Array.from(markers.keys(), (key) => key.slice(prefix.length))
   const members = await reapAndReadMembersById(store, room, ids, checkBeforeWriting)
   // A member and its identity marker are written and removed in one compare-exchange.
   assert(members.every((member) => member.identity === identity))

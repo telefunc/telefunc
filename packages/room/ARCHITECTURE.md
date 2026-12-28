@@ -61,7 +61,7 @@ A room in one process (`server/`):
 | wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
-| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. A process that finds it lapsed ends it, so its owner can't renew it, removes its members and views, then the lease (`store/lease.ts`); several may do so at once. One that was out of touch with the store itself ends none until a check-in interval after it is back, as an outage keeps every process from renewing (`trustsLapses()`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
+| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. An outage of the store keeps every process from renewing, so one that finds a lease lapsed gives it a last call, about a heartbeat long, in which its owner renews it as usual. One that finds the last call lapsed ends the lease, so its owner can't renew it, removes its members and views, then the ended lease (`store/lease.ts`); several may do so at once. A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
 | hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
 | page | one tab's Room ends in a process: its views' and participants' stubs (`PageIndex`). An end is at the page of the response that returned it, which core names by the session the page's client sends with every call (`context.page`), so one page holds the ends of all its calls and connections; a request that names no session is a page of its own. Each server-side room is its own page. No end of a page gets back the messages of a participant it holds that joined with `selfDelivery: false`, and a removal closes the views of each page that held the removed participant and holds no other one of the room. A delivery asks the page as it is then, so what such a participant published before the response that placed it reaches the page's other ends only if it arrives first: on one server it does, through Redis or another Durable Object it may not. |
@@ -92,10 +92,10 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. A read lists it among
   `lapsed` and gives no `beside` target that lapsed; a plan sees it through `tx.lapsed()`. Room's leases are such
   cells, so the store, not Room, judges when one lapsed.
-- `checkIn()` is a server's one call at each heartbeat: at one authority time it moves the lapse of the cell the server
-  keeps, its lease, while that cell holds the bytes it was written with, and answers the head, the cells asked for, the
-  lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations plan
-  outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
+- `checkIn()` is a server's one call at each heartbeat: at one authority time it writes the cell the server keeps, its
+  lease, again while that is there, and answers the head, the cells asked for, the lapsed keys under a prefix and the
+  control lane's last seq (`store/checkIn.ts`). A driver whose operations plan outside the step writes the kept cell at
+  a new version, so a plan that read it lapsed plans again.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room
   wrote it before. A list, a due read and `directoryGet()` read an entry with its version, and `directoryDelete()`
   deletes it only while it is at the version given, so a repair from an earlier read deletes nothing a put wrote

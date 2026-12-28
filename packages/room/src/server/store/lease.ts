@@ -1,8 +1,10 @@
 export { HOLD_VIEWS, REMOVE_VIEW, END_LEASE, REMOVE_LEASE, holdViews, removeView, reapLeases }
 
 // A server's lease in one room incarnation, on the store's clock: the members it joined
-// and the pages' views it holds name it, and its server renews it. Once it lapsed, any
-// server that wasn't out of touch itself ends it, removes what it hosted, then the lease.
+// and the pages' views it holds name it, and its server renews it. An outage of the store
+// keeps every server from renewing, so whoever finds a lease lapsed first gives it a last
+// call, which its server, if it lives, answers with its next check-in or write. Once that
+// lapsed too, any server ends the lease, removes what it hosted, then the ended lease.
 // Several may do so at once, as each step finds what another did, and one that stops
 // halfway leaves the ended lease to the next.
 
@@ -11,21 +13,20 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_OUT_OF_TOUCH_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
-import { leaseCellKey, lastIdOfCellKey, leaseMemberCellPrefix, leaseViewCellPrefix, viewCellKey } from './cells.js'
+import {
+  endedLeaseCellKey,
+  lastIdOfCellKey,
+  leaseCellKey,
+  leaseMemberCellPrefix,
+  leaseViewCellPrefix,
+  viewCellKey,
+} from './cells.js'
 import { readPrefix } from './cellStore.js'
 import { eachInFlight, failingAfter } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
-import {
-  endedLeaseMutation,
-  isEndedLease,
-  leaseHosting,
-  runHosted,
-  type LeaseState,
-  type RoomLease,
-} from './RoomLease.js'
+import { isLastCall, lastCallMutation, leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 assertIsNotBrowser()
 
 type HoldViewsArgs = { lease: LeaseState; ids: string[]; hold: HoldConfig }
@@ -65,15 +66,22 @@ const REMOVE_VIEW: RoomOperation<
   },
 }
 
-/** Ends a lapsed lease: its server can't renew it, and hosts nothing more under it. False
- *  where it was renewed or removed. */
+/** Ends a lease whose last call lapsed: its server can't renew it, and hosts nothing more
+ *  under it. A lease that lapsed without one gets its last call. True once it is ended. */
 const END_LEASE: RoomOperation<'endLease', { id: string }, boolean> = {
   name: 'endLease',
   plan(tx, { id }) {
     const key = leaseCellKey(id)
     const raw = tx.cell(key)
-    if (raw === undefined || !tx.lapsed(key)) return false
-    if (!isEndedLease(raw)) tx.write(endedLeaseMutation(id))
+    const endedKey = endedLeaseCellKey(id)
+    if (raw === undefined) return tx.cell(endedKey) !== undefined
+    if (!tx.lapsed(key)) return false
+    if (!isLastCall(raw)) {
+      tx.write(lastCallMutation(id))
+      return false
+    }
+    tx.write({ key, bytes: null })
+    tx.write({ key: endedKey, bytes: new Uint8Array(), lapsesInMs: -1 })
     return true
   },
 }
@@ -82,9 +90,8 @@ const END_LEASE: RoomOperation<'endLease', { id: string }, boolean> = {
 const REMOVE_LEASE: RoomOperation<'removeLease', { id: string }, void> = {
   name: 'removeLease',
   plan(tx, { id }) {
-    const key = leaseCellKey(id)
-    const raw = tx.cell(key)
-    if (raw !== undefined && isEndedLease(raw)) tx.write({ key, bytes: null })
+    const key = endedLeaseCellKey(id)
+    if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
   },
 }
 
@@ -106,27 +113,10 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
   if (removed) afterHoldChange(room, holdDelta(room.hold, -1).after(counters))
 }
 
-const LEASES_HEARD = Symbol('telefunc.room.leasesHeard')
-
-/** Asked at each answer of the store about a room's leases: whether a lapsed one tells
- *  that its server is gone. An outage of the store keeps every server from renewing, and
- *  a server that was frozen can't tell. So one that heard nothing for
- *  `ROOM_OUT_OF_TOUCH_MS` trusts no lapse until a check-in interval after it heard again:
- *  by then each server that lives has renewed its lease. */
-function trustsLapses(): boolean {
-  const heard = hostLocal(LEASES_HEARD, () => ({ at: Infinity, trustedFrom: 0 }))
-  const now = Date.now()
-  if (now - heard.at > ROOM_OUT_OF_TOUCH_MS) heard.trustedFrom = now + ROOM_HEARTBEAT_INTERVAL_MS
-  heard.at = now
-  return now >= heard.trustedFrom
-}
-
-/** Given the lapsed leases of an answer, by their cells' keys: ends each and removes what
- *  it hosted. False where it left them as they were (`trustsLapses()`) or there were none. */
-async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
-  if (!trustsLapses() || lapsed.size === 0) return false
+/** Given the lapsed leases of an answer, by their cells' keys: gives each its last call, or
+ *  ends it and removes what it hosted. */
+async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<void> {
   await eachInFlight(lapsed, (key) => reapOnce(store, room, lastIdOfCellKey(key)))
-  return true
 }
 
 type Reap = { store: RoomStore; done: Promise<void> }

@@ -20,7 +20,14 @@ import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
+import {
+  atAnotherServer,
+  hostingLease,
+  incarnationOf,
+  joinedByAnotherServer,
+  lapsedLease,
+  lapseLease,
+} from '../test/servers.js'
 import { endReached, reached, runs, snapshot, STORES } from '../test/stores.js'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { RedisConnection } from './RedisConnection.js'
@@ -203,6 +210,12 @@ async function listedByAnotherServer(host: string, id: string): Promise<string[]
   return listed.slice('listed:'.length).split(',').filter(Boolean)
 }
 
+/** How many cells `lease` still has among `values`: its own, or once it ended the one in its place. */
+async function leaseCells(admin: Redis, values: string, lease: string): Promise<number> {
+  const keys = await admin.hkeys(values)
+  return keys.filter((key) => key.startsWith('session:') && key.endsWith(`:${lease}`)).length
+}
+
 describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: refused after the reap, may have run`, async () => {
@@ -214,9 +227,8 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       expect((await Room.getParticipants(room.id)).map((participant) => participant.id)).toEqual([member])
       await Room.get(room.id)
       const { values, lease } = await hostingLease(admin, id, member)
-      const incarnation = values.slice(0, -':values'.length)
-      // The other server's lease lapses.
-      await admin.hset(`${incarnation}:lapses`, `session:${lease}`, '0')
+      const incarnation = incarnationOf(values)
+      await lapseLease(admin, values, lease)
       // GET is refused on the departing records alone: the refresh reads the member's after its reap removed it.
       await admin.call(
         'ACL',
@@ -230,7 +242,7 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
         (error: unknown) => error,
       )
       const reaped = {
-        lease: await admin.hexists(values, `session:${lease}`),
+        lease: await leaseCells(admin, values, lease),
         member: await admin.hexists(values, `m:${member}`),
       }
       admin.disconnect()
@@ -252,7 +264,7 @@ async function lapsedWithViews(
 ): Promise<{ values: string; lease: string; member: string; held: number }> {
   const member = await joinedByAnotherServer(String(admin.options.host), id)
   const { values, lease } = await hostingLease(admin, id, member)
-  const incarnation = values.slice(0, -':values'.length)
+  const incarnation = incarnationOf(values)
   const views = Array.from({ length: 300 }, (_, n) => `v:${lease}:view-${n}`)
   for (const view of views) {
     await admin.zadd(`${incarnation}:cells`, 0, view)
@@ -263,7 +275,7 @@ async function lapsedWithViews(
   const held = /"value":(\d+)/.exec(holds)?.[1]
   if (held === undefined) throw new Error(`room ${id} counts no holds`)
   await admin.hset(values, 'holds', holds.replace(/"value":\d+/, `"value":${Number(held) + views.length}`))
-  await admin.hset(`${incarnation}:lapses`, `session:${lease}`, '0')
+  await lapseLease(admin, values, lease)
   return { values, lease, member, held: Number(held) }
 }
 
@@ -276,7 +288,7 @@ async function reapedOnce(
 ) {
   return {
     viewsLeft: (await admin.hkeys(values)).filter((key) => key.startsWith(`v:${lease}:`)).length,
-    leaseLeft: await admin.hexists(values, `session:${lease}`),
+    leaseLeft: await leaseCells(admin, values, lease),
     memberListed: (await Room.getParticipants(id)).some((participant) => participant.id === member),
     holds: Number(/"value":(\d+)/.exec((await admin.hget(values, 'holds')) ?? '')?.[1]),
   }

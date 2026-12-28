@@ -547,20 +547,15 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
   )
 }
 
-/** Writes the lapse of the cell a server keeps, while it holds its bytes; `'gone'` where
- *  it doesn't, `'revived'` where it had lapsed. */
+/** Writes the cell a server keeps again; `'gone'` where it isn't there, `'revived'` where
+ *  it had lapsed. */
 function keepCell(sql: SqlStore, inc: string, cell: KeptCell, now: number): 'gone' | 'extended' | 'revived' {
   const { key, bytes, lapsesInMs } = cell
   const row = cellRow(sql, inc, key)
-  if (row === undefined || !holdsBytes(row, bytes)) return 'gone'
-  sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
+  if (row === undefined) return 'gone'
+  sql.exec('UPDATE cell SET bytes = ?, lapses_at = ? WHERE inc = ? AND key = ?', bytes, now + lapsesInMs, inc, key)
   if (rowLapsed(row, now)) return 'revived'
   return 'extended'
-}
-
-function holdsBytes(row: CellRow, bytes: Uint8Array): boolean {
-  const stored = new Uint8Array(row.bytes)
-  return stored.length === bytes.length && stored.every((byte, index) => byte === bytes[index])
 }
 
 /** Deletes the incarnation's cells under `prefix`. */
