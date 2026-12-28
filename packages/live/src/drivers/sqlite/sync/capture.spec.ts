@@ -583,6 +583,18 @@ describe('SQLite capture', () => {
     expect(() => db.prepare('select * from stale').all()).toThrow('no such table: main.old')
   })
 
+  it('announces the writes to a table that one connection dropped and another made again', async () => {
+    const create = 'create table t (id integer primary key)'
+    const { db, path } = open(create)
+    const other = connect(path)
+    for (const connection of [db, other]) connection.prepare('insert into t default values').run()
+    other.exec('drop table t')
+    db.exec(create)
+    const count = await watch(db, 'select count(*) from t')
+    db.prepare('insert into t default values').run()
+    expect(await count()).toBe(1)
+  })
+
   it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
     const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
       create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)

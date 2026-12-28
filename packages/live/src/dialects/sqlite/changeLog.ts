@@ -123,14 +123,20 @@ class SqliteChangeLog implements ChangeLog {
     for (const name of triggers) this.connection.exec(`DROP TRIGGER IF EXISTS temp.${quote(name)}`)
   }
 
+  /** The schema's version is in their names: SQLite keeps a trigger whose table another connection dropped, and none can
+   *  be made under its name. */
   private triggersOf(table: Table): string[] {
     const { length } = loggedColumns(table)
     const [olds, news] = [imageColumns(OLD, length), imageColumns(NEW, length)]
-    const trigger = (kind: Change['kind'], columns: string[], row: string[]) =>
-      `CREATE TEMP TRIGGER ${quote(`__live_${table.id}_${kind}`)} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
-      `INSERT INTO ${this.table} ("id", "table", "kind", ${columns.join(', ')}) ` +
-      `VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${row.join(', ')}); ` +
-      `DELETE FROM ${this.table} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`
+    const trigger = (kind: Change['kind'], columns: string[], row: string[]) => {
+      const name = quote(`__live_${this.openedAt}_${table.id}_${kind}`)
+      return (
+        `CREATE TEMP TRIGGER ${name} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
+        `INSERT INTO ${this.table} ("id", "table", "kind", ${columns.join(', ')}) ` +
+        `VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${row.join(', ')}); ` +
+        `DELETE FROM ${this.table} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`
+      )
+    }
     return [
       trigger('insert', news, valuesOf('NEW', table)),
       trigger('update', [...olds, ...news], [...valuesOf('OLD', table), ...valuesOf('NEW', table, 'OLD')]),
