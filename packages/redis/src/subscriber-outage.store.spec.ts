@@ -204,10 +204,10 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
 })
 
 // A broadcast whose subscriber connection is down: what subscribes meanwhile waits until it is back, while what took
-// effect before stays so.
+// effect before stays so and gets what it missed.
 describe.runIf(runs)("a broadcast's subscriber connection that is down a moment", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: a subscription made meanwhile takes effect once it is back, and one that took effect stays so`, async () => {
+    it(`${store.name}: a subscription made meanwhile takes effect once it is back, and one that took effect stays so and gets what it missed`, async () => {
       const at = await rows.reached(store)
       const key = `outage-broadcast-${i}`
       const channel = new BroadcastChannel<string>({ key })
@@ -215,7 +215,8 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
       const page = channel
       if (!('_onPageSubscription' in page) || typeof page._onPageSubscription !== 'function')
         throw new Error('the channel takes no page subscription')
-      const first = channel.subscribe(() => {})
+      const received: string[] = []
+      const first = channel.subscribe((message) => void received.push(message))
       await first.opened
       await page._onPageSubscription('binary', true)
 
@@ -248,6 +249,8 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
         await vi.waitFor(() => expect(settled.sort()).toEqual(['first', 'fresh', 'later', 'pageBinary', 'pageText']), {
           timeout: 10_000,
         })
+        await channel.publish('after')
+        await vi.waitFor(() => expect(received).toEqual(['meanwhile', 'after']), { timeout: 10_000 })
       } finally {
         for (const remove of removers) remove()
         page._onPageSubscription('text', false)

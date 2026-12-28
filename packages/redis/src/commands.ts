@@ -46,6 +46,7 @@ import {
   type Starts,
 } from './orderRecord.js'
 import {
+  broadcastKeptKeys,
   broadcastPublishKeys,
   broadcastSequenceKey,
   cellIndexKey,
@@ -270,11 +271,11 @@ end
 
 // Order records, packed little-endian, which `decodeOrderRecord()` reads: a Room lane's
 // '<dc8d>', its last commit's place and id, and the place of its last reliable one, which a
-// server that missed it reads later; a Broadcast key's '<dddc8c8>', its seq, each kind's
-// place, and the id of each kind's last publish. An id is the 8 bytes its publisher drew,
-// all zero for none. A record Telefunc didn't write, or one whose next count would pass
-// 2^53 - 1, is refused before the script's first write, as any value Telefunc didn't write
-// is (`refuseLua`).
+// server that missed it reads later; a Broadcast key's '<dddc8c8dd>', its seq, each kind's
+// place, the id of each kind's last publish, and the place of each kind's last reliable one.
+// An id is the 8 bytes its publisher drew, all zero for none. A record Telefunc didn't
+// write, or one whose next count would pass 2^53 - 1, is refused before the script's first
+// write, as any value Telefunc didn't write is (`refuseLua`).
 const orderRefusal = (key: string) =>
   refuseLua('ERR', `${key} .. " holds no order record Telefunc writes, or one at the last safe integer"`)
 const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} < ${TF_MAX_INTEGER}`
@@ -402,38 +403,48 @@ return missed
 // Broadcast publish: next per-key seq, then one PUBLISH of this publish's place among the
 // key's publishes of its kind (two u32 big-endian words, from 1) and the ordering frame,
 // with its id and its kind's last publish's.
-//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) [2]=channel ARGV: [1]=payload
-//   [2]=kind ('text'|'binary') [3]=its id
+//   KEYS: [1]=order (ORDER_RECORD_LUA's Broadcast record) [2]=channel [3]=kept [4]=kept
+//   older ARGV: [1]=payload [2]=kind ('text'|'binary') [3]=its id [4]=keep_ms
+//   [5]=list_bytes, as KEEP_CHECKS_LUA reads them
 // It runs on every publish, so it defines no function: its parts are built in.
 const PUBLISH_LUA = `
+local kept_key, kept_older_key, keep_ms, list_bytes = KEYS[3], KEYS[4], ARGV[4], tonumber(ARGV[5])
 local t = redis.call('TIME')
-local ts = ${msOfTime('t')}
+local now = ${msOfTime('t')}
 -- The key's record, or a missing one's start.
 local no_id = string.rep('\\0', 8)
 local seq, text, binary, text_id, binary_id = ${firstSeqOf('t')}, 0, 0, no_id, no_id
+local text_reliable, binary_reliable = 0, 0
 ${heldCallLua('local raw', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
 if raw then
-  if #raw ~= 40 then ${orderRefusal('KEYS[1]')} end
-  seq, text, binary, text_id, binary_id = struct.unpack('<dddc8c8', raw)
+  if #raw ~= 56 then ${orderRefusal('KEYS[1]')} end
+  seq, text, binary, text_id, binary_id, text_reliable, binary_reliable = struct.unpack('<dddc8c8dd', raw)
   if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
+    and ${countOk('text_reliable')} and ${countOk('binary_reliable')}
     and (text == 0) == (text_id == no_id) and (binary == 0) == (binary_id == no_id)) then
     ${orderRefusal('KEYS[1]')}
   end
 end
 seq = seq + 1
-local place, prev
+local place, prev, reliable
 if ARGV[2] == 'text' then
   text, prev, text_id = text + 1, text_id, ARGV[3]
-  place = text
+  place, reliable = text, text_reliable
+  if keep_ms ~= '' then text_reliable = text end
 else
   binary, prev, binary_id = binary + 1, binary_id, ARGV[3]
-  place = binary
+  place, reliable = binary, binary_reliable
+  if keep_ms ~= '' then binary_reliable = binary end
 end
+local frame = struct.pack('>I4I4I4I4I4I4', ${u64Words('place')}, ${u64Words('seq')}, ${u64Words('now')})
+  .. ARGV[3] .. prev .. ARGV[1]
 ${allowedCall("'PUBLISH', KEYS[2], ''")}
-redis.call('SET', KEYS[1], struct.pack('<dddc8c8', seq, text, binary, text_id, binary_id))
-redis.call('PUBLISH', KEYS[2],
-  struct.pack('>I4I4I4I4I4I4', ${u64Words('place')}, ${u64Words('seq')}, ${u64Words('ts')}) .. ARGV[3] .. prev .. ARGV[1])
-return {seq, ts}
+${KEEP_CHECKS_LUA}
+redis.call('SET', KEYS[1],
+  struct.pack('<dddc8c8dd', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable))
+${KEEP_LUA}
+redis.call('PUBLISH', KEYS[2], frame)
+return {seq, now}
 `
 
 // Writes a cell at `version`, lapsing at `lapses_at` (authority time) or never with none,
@@ -774,7 +785,7 @@ ${heldCallLua('local raw', 'string', `'GET', KEYS[1]`, 'KEYS[1]')}
 if raw or tf_former then return {authority, raw or ''} end
 local t = redis.call('TIME')
 local no_id = string.rep('\\0', 8)
-raw = struct.pack('<dddc8c8', ${firstSeqOf('t')}, 0, 0, no_id, no_id)
+raw = struct.pack('<dddc8c8dd', ${firstSeqOf('t')}, 0, 0, no_id, no_id, 0, 0)
 redis.call('SET', KEYS[1], raw)
 return {authority, raw}
 `
@@ -1409,6 +1420,8 @@ type CommitInput = RoomInc & {
   kit: RoomPlaneKit
 }
 
+type PublishInput = { route: BroadcastRoute; payload: BroadcastPayload; keep: Keep | null }
+
 /** The commit script's JSON reply: a required cell that doesn't hold by its index among them. */
 type CommitReply =
   | StaleIncarnation
@@ -1473,8 +1486,8 @@ const REDIS_COMMANDS = {
   publish: command({
     writes: true,
     script: scriptOf(PUBLISH_LUA),
-    numberOfKeys: 2,
-    invoke: (prefix, { route, payload }: { route: BroadcastRoute; payload: BroadcastPayload }) => {
+    numberOfKeys: 4,
+    invoke: (prefix, { route, payload, keep }: PublishInput) => {
       const data = publishedData(payload)
       if (typeof data === 'string') assertPublishable(Buffer.byteLength(data))
       else assertPublishable(data.byteLength)
@@ -1483,8 +1496,8 @@ const REDIS_COMMANDS = {
       if (typeof payload === 'string') sent = payload
       else sent = toBuffer(payload)
       return {
-        keys: broadcastPublishKeys(prefix, route),
-        argv: [sent, route.kind, toBuffer(drawCommitId())],
+        keys: [...broadcastPublishKeys(prefix, route), ...broadcastKeptKeys(prefix, route)],
+        argv: [sent, route.kind, toBuffer(drawCommitId()), ...keepArgv(keep)],
       }
     },
     parse: (reply) => {

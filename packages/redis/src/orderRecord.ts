@@ -75,16 +75,18 @@ function decodeLaneOrder(record: Uint8Array, where: string): LaneRecord {
   throw orderRecordRefusal(where)
 }
 
-/** Where a Broadcast key's `kind` stands, from its `<dddc8c8>` record: the kinds share
+/** Where a Broadcast key's `kind` stands, from its `<dddc8c8dd>` record: the kinds share
  *  the seq, and each counts its own places. */
 function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: string): LaneRecord {
-  if (record.byteLength === 40) {
+  if (record.byteLength === 56) {
     const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
     const seq = view.getFloat64(0, true)
-    const textPlace = view.getFloat64(8, true)
-    const binaryPlace = view.getFloat64(16, true)
-    const text = { place: textPlace, id: view.getBigUint64(24), reliable: textPlace }
-    const binary = { place: binaryPlace, id: view.getBigUint64(32), reliable: binaryPlace }
+    const text = { place: view.getFloat64(8, true), id: view.getBigUint64(24), reliable: view.getFloat64(40, true) }
+    const binary = {
+      place: view.getFloat64(16, true),
+      id: view.getBigUint64(32),
+      reliable: view.getFloat64(48, true),
+    }
     if (isCount(seq) && seq >= text.place + binary.place && isRecord(text) && isRecord(binary)) {
       if (kind === 'text') return text
       return binary

@@ -22,6 +22,7 @@ export {
   channelKey,
   commitRoute,
   keptKeys,
+  broadcastKeptKeys,
   incarnationInvalidationChannel,
   directoryIndexKey,
   directoryTagsKey,
@@ -86,6 +87,10 @@ function channelOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): s
   let kindTag = 'b'
   if (kind === 'text') kindTag = 't'
   return `${prefix}${kindTag}:${tag}`
+}
+function broadcastKeptKeys(prefix: string, { key, kind }: BroadcastRoute): KeptKeys {
+  const tag = broadcastTag(key)
+  return [`${prefix}kept:${kind}:${tag}`, `${prefix}kept-older:${kind}:${tag}`]
 }
 
 function roomTag(prefix: string, roomId: string): string {

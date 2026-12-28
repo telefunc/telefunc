@@ -35,7 +35,7 @@ export type { BroadcastEndOwner, ServerBroadcastEnd } from '../../wire-protocol/
 export type { BroadcastKind } from '../../wire-protocol/wire/payloads.js'
 export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/channel/channel.js'
 
-export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
+export { isLossy, publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 export {
   ProtocolViolationError,

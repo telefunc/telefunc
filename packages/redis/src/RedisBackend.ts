@@ -8,10 +8,11 @@ import type {
   DriverAttempt,
   PublishResult,
 } from 'telefunc/__internal'
-import { planeKey, reportBroadcastDeliveryLost, servePlane } from 'telefunc/__internal'
+import { isLossy, planeKey, reportBroadcastDeliveryLost, servePlane } from 'telefunc/__internal'
 import type { RoomPlaneKey } from '@telefunc/room/backend'
 import { REDIS_COMMANDS } from './commands.js'
-import { broadcastChannel } from './keys.js'
+import type { Keep } from './KeepBudget.js'
+import { broadcastChannel, broadcastKeptKeys } from './keys.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { NO_LONGER_KEPT } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
@@ -39,7 +40,9 @@ class RedisBackend implements BroadcastDriver {
   }
 
   private send(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
-    return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
+    let keep: Keep | null = null
+    if (!isLossy(payload)) keep = this.connection.kept.keep(Buffer.byteLength(payload))
+    return this.connection.run(REDIS_COMMANDS.publish, { route, payload, keep })
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver, holder: string): DriverAttempt {
@@ -55,7 +58,11 @@ class RedisBackend implements BroadcastDriver {
       },
       laneChannel: null,
       ordering: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
-      readKept: () => Promise.resolve(null),
+      readKept: (_lane, after) =>
+        this.connection.run(REDIS_COMMANDS.keptAfter, {
+          keys: broadcastKeptKeys(this.connection.prefix, route),
+          after,
+        }),
       receiver,
       reportGap: () => reportBroadcastDeliveryLost(route.key, NO_LONGER_KEPT),
       holder,
