@@ -40,7 +40,7 @@ Your server answers at any URL. If it routes requests by path, send the new one 
 
 ### `headers`
 
-Most often, an authentication token. If you sign people in with a cookie, you don't need it: the browser sends cookies by itself. Only if your server is on another domain, ask for it, and allow credentials in your CORS settings:
+Most often, an authentication token. If you sign people in with a cookie, you don't need one. Only if your server is on another domain, tell the browser to send the cookie, and allow credentials in your CORS settings:
 
 ```ts
 // Environment: client
@@ -93,7 +93,7 @@ Write it as text, such as `'64k'` or `'4m'`, or as a number of bytes.
 
 **Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
 
-Your server logs each call whose arguments don't fit. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
+Your server logs each call whose arguments have the wrong <Link href="/validation">type</Link>. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
 
 A schema's own error messages are logged in production too. If yours repeat what the user typed, turn it off there:
 
@@ -115,20 +115,9 @@ Telefunc reminds you when a telefunction's name doesn't start with `on`. The nam
 config.disableNamingConvention = true
 ```
 
-### `root` and `telefuncFiles`
-
-`config.telefuncFiles` is deprecated: pass your functions to <Link href="/install#without-transformer">`new Telefunc({ telefunctions })`</Link>. If you still use it, set `config.root` to the folder of your frontend (the one with your `vite.config.ts`):
-
-```ts
-// Environment: server
-
-config.telefuncFiles = [require.resolve('./hello.telefunc.mjs')]
-config.root = __dirname
-```
-
 ## In your bundler's config
 
-This one works while your app is built, so it's set where you configure Vite or Next.js:
+`config.shield` works while your app is built, so set it where you configure Vite or Next.js:
 
 ```ts
 // vite.config.ts or next.config.ts

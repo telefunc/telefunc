@@ -8,7 +8,7 @@ Two people type in the same sentence at the same moment, and nothing gets lost. 
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
-If you use Telefunc without a plugin, as with Angular or React Native, also <Link href="/install#add-on-packages">import the package yourself</Link>.
+If you use Telefunc without a plugin, as with Angular or React Native, also <Link href="/install#add-on-packages">import `@telefunc/yjs` and `@telefunc/room` yourself</Link>.
 
 ## Open a document together
 
@@ -44,7 +44,7 @@ export async function mountEditor(docId: string) {
 
   render(text.toString())
   text.observe(() => render(text.toString()))
-  text.insert(0, 'Hello')
+  button.onclick = () => text.insert(0, 'Hello ')
 
   // Return a cleanup callback for component unmount:
   return () => close(doc)
@@ -92,8 +92,6 @@ const { doc, room, me } = await onOpenDoc(docId)
 const awareness = me.awareness(doc) // [!code highlight]
 ```
 
-`me.awareness()` is the only link between the room and the document. The rest is an ordinary room: for a chat next to the text, for example, add `publish: true` to `Room.allow()`, and use `me.publish()` and `room.subscribe()`. See <Link href="/room" />.
-
 ### Many documents in one room
 
 On a board where each card has its own text, join one room for the board, and call `me.awareness(doc)` for each card you open.
@@ -114,7 +112,7 @@ type Presence = {
 
 ## Save a document
 
-Open the document with `Doc.open()`, and say how your app loads and saves it:
+Open the document with `Doc.open()` in place of `new Doc()`, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
@@ -129,14 +127,14 @@ export async function onOpenDoc(docId: string) {
 
   const doc = await Doc.open(`doc:${docId}`, {
     load: () => db.docs.getBytes(docId), // Returns null for a new document
-    save: (bytes) => db.docs.setBytes(docId, bytes)
+    save: (bytes) => db.docs.setBytes(docId, bytes) // Adds the row, or replaces its bytes
   })
   Doc.allow(doc, { edit: true })
   return doc
 }
 ```
 
-`save` gets the whole document, about two seconds after an edit and when the last person leaves. One row per document is enough.
+`save` gets the whole document as a `Uint8Array`, about two seconds after an edit and when the last person leaves. One row per document is enough.
 
 Before you delete a document, close it for everyone who has it open:
 
@@ -155,7 +153,13 @@ export async function onDeleteDoc(docId: string) {
 
 ## Use it with TipTap
 
-[TipTap](https://tiptap.dev) is a ready-made text editor. Give it the document and `me.awareness(doc)`:
+[TipTap](https://tiptap.dev) is a ready-made text editor:
+
+```bash
+npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
+```
+
+Give it the document and `me.awareness(doc)`, here with React:
 
 ```tsx
 // RichEditor.tsx
