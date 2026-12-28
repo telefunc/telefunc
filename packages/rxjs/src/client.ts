@@ -31,10 +31,7 @@ import { isObject } from './isObject.js'
 // error-handling semantics in the browser.
 const prevOnUnhandledError = rxjsConfig.onUnhandledError
 rxjsConfig.onUnhandledError = (err) => {
-  if (isObject(err) && swallowedErrors.has(err)) {
-    swallowedErrors.delete(err)
-    return
-  }
+  if (isObject(err) && swallowedErrors.has(err)) return
   if (prevOnUnhandledError) prevOnUnhandledError(err)
   else throw err
 }
