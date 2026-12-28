@@ -6,7 +6,7 @@ import * as Y from 'yjs'
 import type { Edits } from './contracts.js'
 import type { Doc } from './Doc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
-import { blankUpdate, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
+import { blankUpdate, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'sendBinary'>
 
@@ -69,6 +69,7 @@ class PageEdits {
   }
 
   private send(update: Uint8Array, edit: Y.Transaction): void {
+    if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
     const { store, clientID } = this.doc
     const blank = blankUpdate(clientID, this.sentClock, edit.beforeState.get(clientID) ?? 0)
     if (blank) update = Y.mergeUpdates([blank, update])

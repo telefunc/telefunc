@@ -1,4 +1,4 @@
-export { takeBack, onlyOnPage, blankUpdate, skipTakenBack }
+export { takeBack, isOfTakenBack, onlyOnPage, blankUpdate, skipTakenBack }
 export type { Ranges }
 
 import * as Y from 'yjs'
@@ -94,6 +94,19 @@ function forgetCopies({ store }: Y.Doc, insertions: Ranges): void {
   for (const item of [...store.clients.values()].flat()) {
     if (item instanceof Y.Item && item.redone && Y.isDeleted(insertions, item.redone)) item.redone = null
   }
+}
+
+/** Whether it inserts into a nested type that a take-back removed, which an app or an editor may still hold. The server
+ *  can't place what is in a type that it doesn't know. */
+function isOfTakenBack(edit: Y.Transaction): boolean {
+  const { store } = edit.doc
+  let isLost = false
+  Y.iterateDeletedStructs(edit, insertedSince(edit.doc, edit.beforeState), (item) => {
+    if (!(item instanceof Y.Item)) return
+    const holder = parentOf(item)._item
+    if (holder && holder.id.clock >= Y.getState(store, holder.id.client)) isLost = true
+  })
+  return isLost
 }
 
 function unlink(item: Y.Item): void {
