@@ -80,16 +80,16 @@ class ShieldWriter {
   /** The shield of the arguments of a function, given as its `__telefunc_Type`. */
   writeParameters(callable: ts.Type): string {
     const parameters = getMember(callable, 'parameters', this.checker)
-    const lists = this.getLists(getMember(parameters, 'type', this.checker))
+    const lists = this.writeLists(getMember(parameters, 'type', this.checker))
     const [list] = lists
-    if (lists.length === 1 && list && list.rest === null) return `[${list.first.join(', ')}]`
+    if (lists.length === 1 && list?.rest === null) return `[${list.first.join(', ')}]`
     return writeOr(lists.map(writeTuple))
   }
 
   /** Several for a union, as in `...args: [string] | [number, number]`. */
-  private getLists(type: ts.Type): Elements[] {
-    if (type.isUnion()) return type.types.flatMap((member) => this.getLists(member))
-    if (isTuple(type, this.checker)) return [this.getElements(type)]
+  private writeLists(type: ts.Type): Elements[] {
+    if (type.isUnion()) return type.types.flatMap((member) => this.writeLists(member))
+    if (isTuple(type, this.checker)) return [this.writeElements(type)]
     return [{ first: [], rest: this.write(this.getElement(type)), last: [] }]
   }
 
@@ -147,7 +147,7 @@ class ShieldWriter {
 
   private writeStructure(type: ts.Type): string {
     if (type.isUnion()) return this.writeUnion(type.types)
-    if (isTuple(type, this.checker)) return writeOr(this.getLists(type).map(writeTuple))
+    if (isTuple(type, this.checker)) return writeOr(this.writeLists(type).map(writeTuple))
     const name = this.findName(type)
     if (name === 'array') return `__telefunc_t.array(${this.write(this.getElement(type))})`
     if (name === 'map' || name === 'set') return this.writeEntries(type, name)
@@ -171,7 +171,7 @@ class ShieldWriter {
     return found.name
   }
 
-  private getElements(tuple: ts.TupleTypeReference): Elements {
+  private writeElements(tuple: ts.TupleTypeReference): Elements {
     const types = this.checker.getTypeArguments(tuple)
     const { fixedLength, elementFlags } = tuple.target
     const first = types.slice(0, fixedLength).map((type) => this.write(type))
