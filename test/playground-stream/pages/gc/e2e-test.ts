@@ -70,13 +70,14 @@ function testGc(lane: LaneView) {
     test(`gc: ${gcCase.title}, which the page lets go of without close(), is collected and cleaned up on both ends`, () =>
       collectAndCheck(lane, gcCase))
   }
-  test('gc: a channel and an Observable the page only listens to stay open until it stops listening', async () => {
+  test('gc: a channel and Observables that are only listened to stay open until the page stops listening', async () => {
     await navigate(`${getServerUrl()}/gc`)
     await resetServerState()
     await page.click('#gc-listen')
     await expectTicksAfter({ channel: 0, observable: 0 })
     const cdp = await newCDPSession()
     await cdp.send('HeapProfiler.collectGarbage')
+    await forceServerGc(lane)
     // A value the pass collected closes right after it, so it would have closed by now.
     await sleep(1000)
     await expectTicksAfter(await getResult<GcTicks>('#gc-ticks'))
@@ -84,6 +85,7 @@ function testGc(lane: LaneView) {
     await autoRetry(
       async () => {
         await cdp.send('HeapProfiler.collectGarbage')
+        await forceServerGc(lane)
         expect((await serverState()).gc_listened_contextOnClose).toBe('fired')
       },
       { timeout: 10_000 },

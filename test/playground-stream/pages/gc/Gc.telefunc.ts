@@ -27,7 +27,7 @@ export {
 }
 
 import { BroadcastChannel, Channel, download, getContext } from 'telefunc'
-import { Observable, Subject, firstValueFrom, interval } from 'rxjs'
+import { Observable, Subject, filter, firstValueFrom, interval } from 'rxjs'
 import { cleanupState } from '../../cleanup-state'
 import { sleep } from '../../sleep'
 
@@ -190,11 +190,11 @@ async function onGcObservable() {
   return new Observable<string>(() => {})
 }
 
-/** A channel and an Observable that each send every 100 ms. */
-async function onGcListened() {
+/** A channel that passes on what the page's Observable emits, and an Observable that emits every 100 ms. */
+async function onGcListened(fromPage: Observable<number>) {
   recordContextClose('listened')
   const channel = new Channel<never, (tick: number) => void>()
-  const timer = setInterval(() => channel.send(Date.now()), 100)
-  channel.onClose(() => clearInterval(timer))
+  const subscription = fromPage.pipe(filter(() => true)).subscribe((tick) => channel.send(tick))
+  channel.onClose(() => subscription.unsubscribe())
   return { channel, observable: interval(100) }
 }

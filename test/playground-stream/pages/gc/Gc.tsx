@@ -2,7 +2,7 @@ export { Gc }
 export type { GcResult, GcTicks }
 
 import React, { useEffect, useRef, useState } from 'react'
-import { Subject, filter, of } from 'rxjs'
+import { Subject, filter, interval, of } from 'rxjs'
 import { withContext } from 'telefunc/client'
 import {
   onGcStreamArg,
@@ -162,7 +162,7 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
 
 /** Listens to what the call returned and keeps nothing of it: not even what removes the listeners, but weakly. */
 async function listen(onTick: (value: keyof GcTicks) => void): Promise<(() => void)[]> {
-  const { channel, observable } = await onGcListened()
+  const { channel, observable } = await onGcListened(interval(100))
   const unlisten = new WeakRef(channel.listen(() => onTick('channel')))
   const subscription = new WeakRef(observable.pipe(filter(() => true)).subscribe(() => onTick('observable')))
   return [() => unlisten.deref()?.(), () => subscription.deref()?.unsubscribe()]

@@ -21,6 +21,7 @@ export type {
 
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
+import { tetherTo, untether } from 'telefunc/__internal'
 import type { Subject, Subscriber } from 'rxjs'
 import { Observable, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
@@ -116,12 +117,10 @@ function wireSubject(
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
   let localSubscriberCount = 0
-  // Read here: the page's `holdWhileSubscribed()` replaces it for the app's subscriptions only.
-  const subscribe = subject.subscribe.bind(subject)
 
   const remoteSubscribe = () => {
     if (wire.remoteSub) return
-    wire.remoteSub = subscribe({
+    wire.remoteSub = subject.subscribe({
       next(v) {
         if (channel.isClosed || isProcessingRemote) return
         channel.send({ t: MSG.NEXT, v })
@@ -142,6 +141,7 @@ function wireSubject(
         void channel.close()
       },
     })
+    untether(wire.remoteSub) // only the app's subscriptions hold the Subject
   }
 
   const remoteUnsubscribe = () => {
@@ -154,6 +154,7 @@ function wireSubject(
     const subscription = origInternalSubscribe(subscriber)
     if (subscription.closed) return subscription
 
+    tetherTo(subscriber, subject) // also one made through `pipe()`
     localSubscriberCount++
     if (localSubscriberCount === 1 && !channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
 
@@ -338,6 +339,7 @@ function wireProxyObservable(
   const observable = new Observable<unknown>((subscriber) => {
     const id = nextId++
     subscribers.set(id, subscriber)
+    tetherTo(subscriber, observable) // also one made through `pipe()`
     if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
     return () => {
       subscribers.delete(id)
