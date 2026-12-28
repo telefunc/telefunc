@@ -5,7 +5,7 @@ import { isObjectType } from './isObjectType.js'
 
 /** How deep the arguments of a type may be nested: `Map<string, Box<number>>` has a depth of 2. */
 const MAX_DEPTH = 10
-/** Real types have fewer types inside: the largest input of a Prisma client of 300 models has 18,000. */
+/** The largest input of a Prisma client of 300 models has 18,000 types inside. */
 const MAX_TYPES = 50_000
 
 /** A generic type can contain larger and larger instances of itself, without an end.

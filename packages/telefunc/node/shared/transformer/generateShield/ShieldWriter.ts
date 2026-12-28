@@ -12,7 +12,6 @@ const { TypeFlags } = ts
 
 /** A longer union, for example of 100 icon names, is only written once. */
 const MAX_INLINE_LENGTH = 80
-/** The named types that have other types inside. */
 const COLLECTIONS = ['array', 'map', 'set']
 
 type ShieldTypes = {
@@ -39,7 +38,6 @@ class ShieldWriter {
     readonly shieldTypes: ShieldTypes,
   ) {}
 
-  /** The variables that the code written so far uses. */
   writeVariables(): string[] {
     const declarations: string[] = []
     // This loop also goes over the variables that `writeStructure()` adds
@@ -182,18 +180,21 @@ class ShieldWriter {
   private writeEntries(collection: ts.Type, name: 'map' | 'set'): string {
     const forEach = this.checker.getPropertyOfType(collection, 'forEach')
     assert(forEach)
-    const [callback] = this.getParameterTypes(this.checker.getTypeOfSymbol(forEach))
-    assert(callback)
-    const [value, key] = this.getParameterTypes(callback)
+    const callbacks = this.getSignatures(this.checker.getTypeOfSymbol(forEach)).flatMap(([callback]) => callback ?? [])
+    // A type may have further signatures, for example one that only passes the value
+    const passed = callbacks.flatMap((callback) => this.getSignatures(callback)).find((types) => types.length > 1)
+    assert(passed)
+    const [value, key] = passed
     assert(value && key)
     if (name === 'set') return call('set', this.write(value))
     return call('map', this.write(key), this.write(value))
   }
 
-  private getParameterTypes(type: ts.Type): ts.Type[] {
-    const [signature] = this.checker.getSignaturesOfType(type, ts.SignatureKind.Call)
-    const parameters = signature?.getParameters() ?? []
-    return parameters.map((parameter) => this.checker.getTypeOfSymbol(parameter))
+  /** The types of the parameters of each signature. */
+  private getSignatures(type: ts.Type): ts.Type[][] {
+    return this.checker
+      .getSignaturesOfType(type, ts.SignatureKind.Call)
+      .map((signature) => signature.getParameters().map((parameter) => this.checker.getTypeOfSymbol(parameter)))
   }
 
   private writeObject(type: ts.Type): string {

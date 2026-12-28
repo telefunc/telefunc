@@ -10,16 +10,14 @@ function isOfTemplate(str: string, texts: string[], placeholders: string[]): boo
   const tail = separators.pop() ?? ''
   if (str.length < head.length + tail.length || !str.startsWith(head) || !str.endsWith(tail)) return false
   let rest = str.slice(head.length, str.length - tail.length)
-  const values: string[] = []
-  for (const separator of separators) {
+  for (const [i, separator] of separators.entries()) {
     let end = rest.indexOf(separator)
     if (separator === '') end = 1
     if (end === -1 || end > rest.length) return false
-    values.push(rest.slice(0, end))
+    if (!isOfPlaceholder(rest.slice(0, end), placeholders[i])) return false
     rest = rest.slice(end + separator.length)
   }
-  values.push(rest)
-  return values.every((value, i) => isOfPlaceholder(value, placeholders[i]))
+  return isOfPlaceholder(rest, placeholders.at(-1))
 }
 
 function isOfPlaceholder(value: string, placeholder: string | undefined): boolean {

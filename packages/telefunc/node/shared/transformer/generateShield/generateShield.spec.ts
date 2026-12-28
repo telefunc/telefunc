@@ -709,7 +709,10 @@ export function onCall<K extends keyof Row, C extends string, T extends Row>(
     {
       name: 'types that extend Map and Set',
       code: `interface Scores extends Map<string, number> {}
-interface Ids extends ReadonlySet<number> {}
+interface Ids extends ReadonlySet<number> {
+  forEach(visit: (id: number) => void): void
+  forEach(visit: (id: number, sameId: number, ids: ReadonlySet<number>) => void, thisArg?: unknown): void
+}
 export function onCall(a: Scores, b: Ids) {}`,
       accepted: ["new Map([['a', 1]]), new Set([1])"],
       refused: ["new Map([['a', 'b']]), new Set([1])", "new Map(), new Set(['a'])"],
