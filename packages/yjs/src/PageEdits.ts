@@ -35,8 +35,7 @@ class PageEdits {
         return
       }
       // `takeBack()` also takes back what an app or an editor changes in answer to it, or the two would never end
-      if (this.channel.isClosed || this.isTakingBack) return
-      this.onEdit(update, edit)
+      if (!this.isTakingBack) this.onEdit(update, edit)
     })
   }
 
@@ -88,6 +87,8 @@ class PageEdits {
 
   private send(update: Uint8Array, edit: Y.Transaction): void {
     if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
+    // Without a connection, `reconnect()` sends it
+    if (this.channel.isClosed) return
     const { store, clientID } = this.doc
     const blank = blankUpdate(clientID, this.sentClock, edit.beforeState.get(clientID) ?? 0)
     if (blank) update = Y.mergeUpdates([blank, update])

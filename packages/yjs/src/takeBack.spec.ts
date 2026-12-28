@@ -49,9 +49,9 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
     }
   }
   for (const page of pages) if (!page.connection.channel.isConnected) page.reconnect(pick(PAGES, random))
-  while (pages.some(({ connection }) => connection.toServer.queue.length + connection.toPage.queue.length > 0)) {
+  do {
     for (const page of pages) await exchange(page)
-  }
+  } while (pages.some(({ connection }) => connection.toServer.queue.length + connection.toPage.queue.length > 0))
 
   const accepted = contentOf(server)
   for (const { doc, editor } of pages) {
@@ -225,7 +225,12 @@ test('typing into a text whose file was refused holds back no later edit', async
   page.may.edit = true
   refused.insert(0, 'a')
   await exchange(page)
+  await page.loseConnection()
+  page.connection.channel.isClosed = true
+  refused.insert(0, 'b')
+  await exchange(page)
   page.doc.getText('text').insert(0, 'later')
+  page.reconnect('applied')
   await exchange(page)
   expect(server.getText('text').toString()).toBe('later')
 })
@@ -295,6 +300,7 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
     isClosed: false,
     isConnected: true,
     sendBinary(message: Uint8Array) {
+      if (this.isClosed) throw new Error('Closed')
       if (message.byteLength > MAX_BYTES) throw new Error('Too large')
       if (this.isConnected) void toServer.send(message)
       return Promise.resolve()
