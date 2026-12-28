@@ -244,7 +244,8 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   vi.useRealTimers()
   await settled
   await after
-  const stillStored = (await replyField()) !== undefined
+  // The sender is told first, then the store drops the reply.
+  const stillStored = !(await until(async () => (await replyField()) === undefined, 30_000))
   return { skipped: Object.keys(records).length === 1, sender, waited, repliesRead, stillStored }
 }
 
