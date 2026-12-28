@@ -1,5 +1,5 @@
 export { ShieldWriter }
-export { isTuple }
+export { COLLECTIONS, isTuple, isPublicField, writeKey }
 export type { ShieldTypes }
 
 import { ts } from 'ts-morph'
@@ -34,6 +34,7 @@ class ShieldWriter {
   private readonly variables = new Map<ts.Type, string>()
 
   constructor(
+    readonly program: ts.Program,
     readonly checker: ts.TypeChecker,
     readonly shieldTypes: ShieldTypes,
   ) {}
@@ -152,7 +153,7 @@ class ShieldWriter {
   }
 
   /** The most specific one: a `File` is also a `Blob`. */
-  private findName(type: ts.Type): string | null {
+  findName(type: ts.Type): string | null {
     let found: NamedType | null = null
     for (const namedType of this.shieldTypes.named) {
       if (!this.checker.isTypeAssignableTo(type, namedType.type)) continue

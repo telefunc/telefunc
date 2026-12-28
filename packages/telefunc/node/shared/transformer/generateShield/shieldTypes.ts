@@ -22,6 +22,16 @@ declare global {
       ? __telefunc_Type<__telefunc_Result<Result>>
       : never
     inside: { [Key in keyof T]-?: __telefunc_Type<T[Key]> }
+    // What iterating a list, a `Map` or a `Set` gives
+    entries: T extends readonly (infer Element)[]
+      ? __telefunc_Type<Element>
+      : T extends ReadonlyMap<infer Key, infer Value>
+        ? __telefunc_Type<[Key, Value]>
+        : T extends ReadonlySet<infer Element>
+          ? __telefunc_Type<Element>
+          : __telefunc_Type<unknown>
+    // One `__telefunc_Type` for each object of a union: none for `any`, which can be anything
+    shapes: unknown extends T ? never : T extends object ? __telefunc_Type<T> : never
   }
 
   /** `unknown` for `void`: TypeScript lets a function that returns a value be passed as `() => void`. */

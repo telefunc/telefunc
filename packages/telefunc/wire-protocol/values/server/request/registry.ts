@@ -51,13 +51,12 @@ function createRequestReviver(extensionTypes: ReviverType<TypeContract, ServerRe
   return { reviver, deferreds }
 }
 
-/** Runs each deferred `revive` with a per-path ServerReviverContext, then writes the result
- *  back to its slot in `args`. `getContext` receives the raw key segments; it's the caller's job
- *  to translate them into whatever lookup key its shield metadata uses. */
+/** Runs each deferred `revive` with a ServerReviverContext of its own, then writes the result
+ *  back to its slot in `args`. `getContext` receives the placeholder that is still in the slot. */
 function resolveDeferredRevivals(
   args: unknown[],
   deferreds: DeferredRevival[],
-  getContext: (segments: string[]) => ServerReviverContext,
+  getContext: (placeholder: DeferredRevival) => ServerReviverContext,
   handOut: (revived: {
     value: unknown
     close: () => Promise<void> | void
@@ -71,7 +70,7 @@ function resolveDeferredRevivals(
     )
     const subPath = entry.path.slice(1)
     assertProtocol(get(args, subPath) === entry, `deferred revival slot mismatch: ${entry.path.join('.')}`)
-    const revived = entry.type.revive(entry.metadata as never, getContext(subPath))
+    const revived = entry.type.revive(entry.metadata as never, getContext(entry))
     set(args, subPath, handOut(revived))
   }
 }

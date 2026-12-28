@@ -13,7 +13,7 @@ import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
 import { getMember } from './getMember.js'
 import { ShieldWriter, type ShieldTypes } from './ShieldWriter.js'
-import { writeArgumentShields, writeReturnShields } from './writeNestedShields.js'
+import { writeArgumentShields, writeReturnShields, type Telefunction } from './writeNestedShields.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import pc from '@brillout/picocolors'
@@ -117,8 +117,10 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     exportList.map(({ localName }, i) => `type ${getAliasName(i)} = __telefunc_Type<typeof ${localName}>;`),
   )
   const checker = project.getTypeChecker().compilerObject
-  const writer = new ShieldWriter(checker, getShieldTypes(project, checker))
+  const program = project.getProgram().compilerObject
+  const writer = new ShieldWriter(program, checker, getShieldTypes(project, checker))
   const statements: string[] = []
+  const telefunctions: Telefunction[] = []
   const generated: string[] = []
   // All exports of `.telefunc.js` files must be functions, thus we generate a shield() for each export.
   // If an export isn't a function then the error message is a bit ugly: https://github.com/telefunc/telefunc/issues/142
@@ -133,13 +135,11 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
     assert(localName !== null)
     statements.push(`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`)
-    const returnShields = writeReturnShields(telefunction, writer)
-    if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
-    const argumentShields = writeArgumentShields(telefunction, writer)
-    if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
+    telefunctions.push({ localName, type: telefunction })
     generated.push(exportName)
   }
   if (statements.length === 0) return ''
+  statements.push(...writeReturnShields(telefunctions, writer), ...writeArgumentShields(telefunctions, writer))
   const code = [
     'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
     'const __telefunc_t = __telefunc_shield.type;',

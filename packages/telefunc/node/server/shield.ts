@@ -8,7 +8,7 @@ export { registerShieldType }
 export { logShieldError }
 export { buildShieldValidators }
 export { logInvalidData }
-export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, getArgumentShields }
+export { __applyReturnShields, __applyArgumentShields, resolveReturnShields, resolveArgumentShields }
 export type { ShieldValidator, ShieldValidators, ValueShields, ShieldLogConfig, ShieldValidatorCtx }
 export type { BuiltinShield }
 
@@ -23,10 +23,8 @@ import { isPlainObject } from '../../utils/isPlainObject.js'
 import { isProduction } from '../../utils/isProduction.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { unique } from '../../utils/unique.js'
-import { get } from '../../utils/get.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { isOfTemplate } from '../../utils/isOfTemplate.js'
-import { fromPathKey } from '../../utils/pathKey.js'
 import { isLazyFile, isLazyBlob } from '../../wire-protocol/values/LazyFile.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
@@ -87,14 +85,18 @@ function logInvalidData(name: string, wrongType: string, ctx: ShieldValidatorCtx
   )
 }
 
-/** Turn `{ name: shieldExpr }` entries into a `ShieldValidators` map where each validator
+/** Turn the `{ name: shieldExpr }` entries of a value's places into a `ShieldValidators` map where each validator
  *  runs `verifyOuter` and auto-logs on failure. Single source for per-call validator building
  *  — used by both the request-side reviver path and the response-side replacer path. */
-function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): ShieldValidators {
+function buildShieldValidators(places: Iterable<Place>, ctx: ShieldValidatorCtx): ShieldValidators {
+  const shieldsByName = new Map<string, TelefunctionShield[]>()
+  for (const { shields = {} } of places) {
+    for (const [name, shield] of Object.entries(shields)) getOrCreate(shieldsByName, name, () => []).push(shield)
+  }
   const validators: ShieldValidators = new Map()
-  for (const [name, shield] of Object.entries(entries)) {
+  for (const [name, shields] of shieldsByName) {
     validators.set(name, (...values) => {
-      const res = verifyOuter(shield, values)
+      const res = verifyAny(shields, values)
       if (res !== true) logInvalidData(name, res, ctx)
       return res
     })
@@ -102,12 +104,22 @@ function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): Shi
   return validators
 }
 
+/** A function at several places accepts what one of its types accepts. */
+function verifyAny(shields: TelefunctionShield[], values: unknown[]): true | string {
+  let res: true | string = true
+  for (const shield of shields) {
+    res = verifyOuter(shield, values)
+    if (res === true) break
+  }
+  return res
+}
+
 /** A shield validator — returns `true` on success, or a formatted error string on failure. */
 type ShieldValidator = (...values: unknown[]) => true | string
 /** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
 type ShieldValidators = Map<string, ShieldValidator>
-/** Request-local binding: per-value shield maps. Built once per request by walking the return value. */
-type ValueShields = WeakMap<object, ShieldMap>
+/** Request-local binding: the places at which a value has each of its objects and functions. */
+type ValueShields = Map<object, Set<Place>>
 /** Raw shield metadata, per named entry. */
 type ShieldMap = Record<string, TelefunctionShield>
 
@@ -243,8 +255,8 @@ function __applyShield(telefunction: Telefunction, telefunctionShield: Telefunct
 type Telefunction = Function
 type ShieldedFunction = Telefunction & {
   [shieldKey]?: TelefunctionShield
-  [returnShieldsKey]?: Record<string, ShieldMap>
-  [argumentShieldsKey]?: Record<string, ShieldMap>
+  [returnShieldsKey]?: Place
+  [argumentShieldsKey]?: Place
 }
 
 function shieldIsMissing(telefunction: Telefunction): boolean {
@@ -755,33 +767,76 @@ function getTypeName(thing: unknown): string {
 
 // === Return & argument shields ===
 
-/** Called by generated code at module load — stores return shield metadata on the telefunction.
- *  `shields` maps each shielded path in the return value to a named map of shields. */
-function __applyReturnShields(fn: Function, shields: Record<string, ShieldMap>) {
-  ;(fn as ShieldedFunction)[returnShieldsKey] = shields
+/** Where a value holds functions, or objects such as channels, whose data needs shields. Generated code defines it. */
+type Place = {
+  /** The value is such a function or object */
+  shields?: ShieldMap
+  /** The value is one of several objects */
+  shapes?: Shape[]
+  fields?: Record<string, PlaceReference>
+  /** What `fields` doesn't list: the elements of a list, a `Map` or a `Set`, or the values of a dictionary */
+  others?: PlaceReference[]
+}
+/** `when` checks the fields that tell the shapes apart. */
+type Shape = { when: Record<string, unknown>; place: PlaceReference }
+/** A function, because a type can contain itself */
+type PlaceReference = () => Place
+
+/** Called by generated code at module load */
+function __applyReturnShields(telefunction: ShieldedFunction, place: Place) {
+  telefunction[returnShieldsKey] = place
 }
 
-/** Called by generated code at module load — stores argument shield metadata on the telefunction.
- *  `shields` maps each shielded path in the arguments (rooted at arg index) to a named map of shields. */
-function __applyArgumentShields(fn: Function, shields: Record<string, ShieldMap>) {
-  ;(fn as ShieldedFunction)[argumentShieldsKey] = shields
+/** Called by generated code at module load */
+function __applyArgumentShields(telefunction: ShieldedFunction, place: Place) {
+  telefunction[argumentShieldsKey] = place
 }
 
-/** Called at runtime after a telefunction returns — walks the return tree and resolves the telefunction's
- *  shield metadata into per-value bindings. The serializer looks up values in this map during replacement. */
-function resolveReturnShields(result: unknown, telefunction: Function): ValueShields {
-  const valueShields: ValueShields = new WeakMap()
-  const shields = (telefunction as ShieldedFunction)[returnShieldsKey]
-  if (!shields) return valueShields
-  for (const [pathKey, shieldMap] of Object.entries(shields)) {
-    const target = pathKey === '' ? result : get(result, fromPathKey(pathKey))
-    if (isObjectOrFunction(target)) valueShields.set(target, shieldMap)
-  }
+/** Called after a telefunction returns: the serializer looks its functions and channels up in the result. */
+function resolveReturnShields(result: unknown, telefunction: ShieldedFunction): ValueShields {
+  return resolveShields(result, telefunction[returnShieldsKey])
+}
+
+/** Called while `args` hold a placeholder for each function: the reviver looks the placeholders up in the result. */
+function resolveArgumentShields(args: unknown[], telefunction: ShieldedFunction): ValueShields {
+  return resolveShields(args, telefunction[argumentShieldsKey])
+}
+
+function resolveShields(root: unknown, rootPlace: Place | undefined): ValueShields {
+  const valueShields: ValueShields = new Map()
+  if (rootPlace) addPlace(root, rootPlace, valueShields)
   return valueShields
 }
 
-/** Returns the telefunction's argument shield map (path → ShieldMap), or undefined if none declared.
- *  Consumed by the request-side reviver to build per-path validators at revive time. */
-function getArgumentShields(telefunction: Function): Record<string, ShieldMap> | undefined {
-  return (telefunction as ShieldedFunction)[argumentShieldsKey]
+function addPlace(value: unknown, place: Place, valueShields: ValueShields): void {
+  if (!isObjectOrFunction(value)) return
+  const places = getOrCreate(valueShields, value, () => new Set())
+  // An object can be at several places, and it can contain itself
+  if (places.has(place)) return
+  places.add(place)
+  const { shapes = [], fields = {}, others = [] } = place
+  for (const shape of findShapes(value, shapes)) addPlace(value, shape.place(), valueShields)
+  for (const [key, field] of Object.entries(fields)) {
+    if (Object.hasOwn(value, key)) addPlace(Reflect.get(value, key), field(), valueShields)
+  }
+  for (const other of others) {
+    for (const element of readOthers(value, fields)) addPlace(element, other(), valueShields)
+  }
+}
+
+/** All shapes if `value` has none of them: a function never goes without a check. */
+function findShapes(value: object, shapes: Shape[]): Shape[] {
+  const found = shapes.filter(({ when }) =>
+    Object.entries(when).every(([key, verifier]) => {
+      return verifyRecursive(verifier, Reflect.get(value, key), '[root]') === true
+    }),
+  )
+  if (found.length === 0) return shapes
+  return found
+}
+
+function readOthers(value: object, fields: object): unknown[] {
+  if (value instanceof Map || value instanceof Set) return [...value]
+  const others = Object.entries(value).filter(([key]) => !Object.hasOwn(fields, key))
+  return others.map(([, other]) => other)
 }

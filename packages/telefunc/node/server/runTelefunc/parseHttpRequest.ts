@@ -30,8 +30,7 @@ import { handleSseChannelRequest } from '../../../wire-protocol/channel/server/s
 import { handleChannelLeaveRequest } from '../../../wire-protocol/channel/server/leave.js'
 import type { ChannelHttpResponse } from '../../../wire-protocol/channel/server/channelHttpResponse.js'
 import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
-import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from '../shield.js'
-import { toPathKey } from '../../../utils/pathKey.js'
+import { buildShieldValidators, resolveArgumentShields, type ShieldLogConfig } from '../shield.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
 
@@ -141,9 +140,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       const { reviver, deferreds } = createRequestReviver(requestTypes)
       const resolvedEnvelope = transformEnvelope(envelope.raw, reviver, runContext)
       if (resolvedEnvelope.isMalformedRequest) return resolvedEnvelope
-      // Shield metadata is attached by the generated code at module load. It's absent only when
-      // the telefunction has no declared shields — in that case we revive without validators.
-      const shields = getArgumentShields(telefunction) ?? {}
+      const valueShields = resolveArgumentShields(resolvedEnvelope.args, telefunction)
       const shieldCtx = {
         telefunctionName: resolvedEnvelope.telefunctionName,
         telefuncFilePath: resolvedEnvelope.telefuncFilePath,
@@ -153,16 +150,10 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
         resolveDeferredRevivals(
           resolvedEnvelope.args,
           deferreds,
-          (segments) => {
-            const shieldKey = toPathKey(segments)
-            return {
-              ...baseContext,
-              validators: buildShieldValidators(
-                Object.hasOwn(shields, shieldKey) ? shields[shieldKey]! : {},
-                shieldCtx,
-              ),
-            }
-          },
+          (placeholder) => ({
+            ...baseContext,
+            validators: buildShieldValidators(valueShields.get(placeholder) ?? [], shieldCtx),
+          }),
           ({ value, close, abort }) => {
             assert(isObjectOrFunction(value))
             // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
