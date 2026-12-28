@@ -74,7 +74,8 @@ await db.orm.public.Todo.where({ done: false }).aggregate((todo) => ({ open: tod
 // Drizzle
 await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
 await db.$count(todos, eq(todos.done, false)).live()
-await db.execute(sql`select * from todos`).live()
+await db.execute(sql`select * from todos`).live() // on Postgres
+await db.all(sql`select * from todos`).live() // on D1
 // Kysely
 await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
 await sql`select * from todos`.execute(db).live()
@@ -88,9 +89,9 @@ npm install @telefunc/live
 
 Wrap your database where your app creates it, with the entry for your ORM and database:
 
-| ORM | Postgres 14+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, `node:sqlite`, D1 |
+| ORM | Postgres 14+: `pg`, `postgres.js`, PGlite | SQLite: `better-sqlite3`, `bun:sqlite`, D1 |
 |---|---|---|
-| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file |
+| Prisma 8 | `@telefunc/live/prisma/postgres` | `@telefunc/live/prisma/sqlite`, on a database file with `node:sqlite` |
 | Drizzle | `@telefunc/live/drizzle/postgres` | `@telefunc/live/drizzle/sqlite` |
 | Kysely | `@telefunc/live/kysely/postgres` | `@telefunc/live/kysely/sqlite` |
 
