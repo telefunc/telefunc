@@ -1,6 +1,7 @@
 import { testGenerateShield } from './generateShield.js'
 import * as telefunc from '../../../server/index.js'
 import { shieldApply } from '../../../server/shield.js'
+import { Project, ts } from 'ts-morph'
 import { expect, describe, it } from 'vitest'
 
 describe('generateShield', () => {
@@ -597,71 +598,64 @@ export type Y = string`
 })
 
 describe('generated checks', () => {
-  const nest = (innermost: { type: string }, levels: number) => {
-    let node: object = innermost
-    for (let i = 0; i < levels; i++) node = { child: node, type: 'a' }
-    return node
-  }
-  const checks: { name: string; code: string; accepted: unknown[][]; refused: unknown[][] }[] = [
+  const nest = (innermost: string, levels: number) =>
+    `${'{ child: '.repeat(levels)}${innermost}${", type: 'a' }".repeat(levels)}`
+  // Each entry of `accepted` and `refused` is the TypeScript code of a list of arguments
+  const checks: Check[] = [
     {
       name: 'recursive types',
       code: `type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 interface Comment { text: string; replyTo?: Comment; replies: Comment[] }
 export function onCall(a: Json, b: Comment) {}`,
-      accepted: [[{ a: [1, { b: null }] }, { text: 'a', replies: [{ text: 'b', replies: [] }] }]],
+      accepted: ["{ a: [1, { b: null }] }, { text: 'a', replies: [{ text: 'b', replies: [] }] }"],
       refused: [
-        [{ a: [1, { b: undefined }] }, { text: 'a', replies: [] }],
-        [null, { text: 'a', replies: [{ text: 1, replies: [] }] }],
+        "{ a: [1, { b: undefined }] }, { text: 'a', replies: [] }",
+        "null, { text: 'a', replies: [{ text: 1, replies: [] }] }",
       ],
     },
     {
       name: 'a union nested 50 levels deep, once per level',
       code: `type Node = { child?: Node; type: 'a' } | { child?: Node; type: 'b' }
 export function onCall(a: Node) {}`,
-      accepted: [[nest({ type: 'b' }, 50)]],
-      refused: [[nest({ type: 'c' }, 50)]],
+      accepted: [nest("{ type: 'b' }", 50)],
+      refused: [nest("{ type: 'c' }", 50)],
     },
     {
       name: 'rest parameters and tuples',
       code: `export function onCall(a: [string, ...number[]], ...b: [boolean, ...string[]]) {}`,
-      accepted: [
-        [['a'], true],
-        [['a', 1, 2], true, 'b', 'c'],
-      ],
-      refused: [[[1], true], [['a', 'b'], true], [['a']], [['a'], true, 1]],
+      accepted: ["['a'], true", "['a', 1, 2], true, 'b', 'c'"],
+      refused: ['[1], true', "['a', 'b'], true", "['a']", "['a'], true, 1"],
     },
     {
       name: 'optional and default parameters',
       code: `export function onCall(a: string, b?: string, c: number = 1) {}`,
-      accepted: [['a'], ['a', undefined, 2], ['a', 'b', undefined]],
-      refused: [[], ['a', 1], ['a', 'b', 'c'], ['a', 'b', null]],
+      accepted: ["'a'", "'a', undefined, 2", "'a', 'b', undefined"],
+      refused: ['', "'a', 1", "'a', 'b', 'c'", "'a', 'b', null"],
     },
     {
       name: 'elements after a rest element',
       code: `export function onCall(a: [...number[], string], ...b: [string, ...number[], boolean, 'end']) {}`,
-      accepted: [
-        [['kg'], 'a', true, 'end'],
-        [[1, 2, 'kg'], 'a', 1, 2, true, 'end'],
-      ],
+      accepted: ["['kg'], 'a', true, 'end'", "[1, 2, 'kg'], 'a', 1, 2, true, 'end'"],
       refused: [
-        [[1, 2], 'a', true, 'end'],
-        [['kg', 1], 'a', true, 'end'],
-        [['kg'], 'a', 1, 'end'],
-        [['kg'], 'a', true, 1, 'end'],
-        [['kg'], 'a'],
+        "[1, 2], 'a', true, 'end'",
+        "['kg', 1], 'a', true, 'end'",
+        "['kg'], 'a', 1, 'end'",
+        "['kg'], 'a', true, 1, 'end'",
+        "['kg'], 'a'",
       ],
     },
     {
       name: 'generic and alternative rest parameters',
       code: `export function onCall<T extends string[]>(...args: [1, ...T] | [2]) {}`,
-      accepted: [[1, 'a', 'b'], [2]],
-      refused: [[], [1, 2], [2, 'a']],
+      typeArguments: '<string[]>',
+      accepted: ["1, 'a', 'b'", '2'],
+      refused: ['', '1, 2', "2, 'a'"],
     },
     {
       name: 'readonly rest parameters',
       code: `export function onCall<T extends readonly string[]>(...a: T) {}`,
-      accepted: [[], ['a', 'b']],
-      refused: [[1], ['a', 1]],
+      accepted: ['', "'a', 'b'"],
+      refused: ['1', "'a', 1"],
     },
     {
       name: 'one of two functions',
@@ -669,22 +663,15 @@ export function onCall(a: Node) {}`,
 const send = async (to: string, text?: string) => ({ id: 1 })
 const sendFake = async (to: string) => ({ ok: true })
 export const onCall = isTest ? sendFake : send`,
-      accepted: [['a'], ['a', 'b']],
-      refused: [[], [1], ['a', 1]],
+      accepted: ["'a'", "'a', 'b'"],
+      refused: ['', '1', "'a', 1"],
     },
     {
       name: 'generic tuples',
       code: `export function onCall<T extends [string, number?]>(a: [1, ...T], ...b: [boolean, ...T]) {}`,
-      accepted: [
-        [[1, 'a'], true, 'b'],
-        [[1, 'a', 1], true, 'b', 2],
-      ],
-      refused: [
-        [[1, 'a'], true],
-        [[1], true, 'b'],
-        [[1, 2, 'a'], true, 'b'],
-        [[1, 'a'], true, 'b', 2, 3],
-      ],
+      typeArguments: '<[string, number?]>',
+      accepted: ["[1, 'a'], true, 'b'", "[1, 'a', 1], true, 'b', 2"],
+      refused: ["[1, 'a'], true", "[1], true, 'b'", "[1, 2, 'a'], true, 'b'", "[1, 'a'], true, 'b', 2, 3"],
     },
     {
       name: 'type parameters, as their constraints',
@@ -692,14 +679,15 @@ export const onCall = isTest ? sendFake : send`,
 export function onCall<K extends keyof Row, C extends string, T extends Row>(
   a: Pick<Row, K>, b: Record<C, number>, c: T[], d: keyof T,
 ) {}`,
-      accepted: [[{ id: 1, name: 'a' }, { x: 1 }, [{ id: 1, name: 'a' }], 'name']],
+      typeArguments: '<keyof Row, string, Row>',
+      accepted: ["{ id: 1, name: 'a' }, { x: 1 }, [{ id: 1, name: 'a' }], 'name'"],
       refused: [
-        [{ id: 1, name: { $ne: 1 } }, {}, [], 'name'],
-        [{ admin: true }, {}, [], 'name'],
-        ['a', {}, [], 'name'],
-        [{ id: 1, name: 'a' }, { x: 'a' }, [], 'name'],
-        [{ id: 1, name: 'a' }, 'a', [], 'name'],
-        [{ id: 1, name: 'a' }, {}, [], 'name; DROP TABLE'],
+        "{ id: 1, name: { $ne: 1 } }, {}, [], 'name'",
+        "{ admin: true }, {}, [], 'name'",
+        "'a', {}, [], 'name'",
+        "{ id: 1, name: 'a' }, { x: 'a' }, [], 'name'",
+        "{ id: 1, name: 'a' }, 'a', [], 'name'",
+        "{ id: 1, name: 'a' }, {}, [], 'name; DROP TABLE'",
       ],
     },
     {
@@ -707,74 +695,80 @@ export function onCall<K extends keyof Row, C extends string, T extends Row>(
       code: `interface Scores extends Map<string, number> {}
 interface Ids extends ReadonlySet<number> {}
 export function onCall(a: Scores, b: Ids) {}`,
-      accepted: [[new Map([['a', 1]]), new Set([1])]],
-      refused: [
-        [new Map([['a', 'b']]), new Set([1])],
-        [new Map(), new Set(['a'])],
-      ],
+      accepted: ["new Map([['a', 1]]), new Set([1])"],
+      refused: ["new Map([['a', 'b']]), new Set([1])", "new Map(), new Set(['a'])"],
     },
     {
       name: 'an index signature, alone and with fields',
       code: `export function onCall(a: Record<string, number>, b: { id: string; [key: string]: unknown }) {}`,
-      accepted: [[{ x: 1 }, { id: 'a', y: [1] }]],
-      refused: [
-        [{ x: 'a' }, { id: 'a' }],
-        [{}, { id: 1 }],
-        [{}, { y: 1 }],
-      ],
+      accepted: ["{ x: 1 }, { id: 'a', y: [1] }"],
+      refused: ["{ x: 'a' }, { id: 'a' }", '{}, { id: 1 }', '{}, { y: 1 }'],
     },
     {
       name: 'branded and template literal types',
-      code: `type Email = \`\${string}@\${string}.\${string}\`
-export function onCall(a: string & { __brand: 'UserId' }, b: \`tool-\${string}\`, c: \`\${number}px\`, d?: Email) {}`,
-      accepted: [
-        ['a', 'tool-', '1.5px'],
-        ['a', 'tool-x', '-1px', 'a@b.c.d'],
-      ],
+      code: `type UserId = string & { __brand: 'UserId' }
+type Email = \`\${string}@\${string}.\${string}\`
+export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d?: Email) {}`,
+      accepted: ["'a' as UserId, 'tool-', '1.5px'", "'a' as UserId, 'tool-x', '-1px', 'a@b.c.d'"],
       refused: [
-        [1, 'tool-x', '1px'],
-        ['a', 'tool', '1px'],
-        ['a', 'tool-x', 'px'],
-        ['a', 'tool-x', 'apx'],
-        ['a', 'tool-x', '1px', 'a.b@c'],
+        "1, 'tool-x', '1px'",
+        "'a' as UserId, 'tool', '1px'",
+        "'a' as UserId, 'tool-x', 'px'",
+        "'a' as UserId, 'tool-x', 'apx'",
+        "'a' as UserId, 'tool-x', '1px', 'a.b@c'",
       ],
     },
     {
       name: 'a bigint in a template literal type',
       code: 'export function onCall(a: `id-${bigint}`) {}',
-      accepted: [['id-0'], ['id--12'], ['id-0x1f'], [`id-${'9'.repeat(310)}`]],
-      refused: [['id-'], ['id-1.5'], ['id-1n']],
+      accepted: ["'id-0'", "'id--12'", "'id-0x1f'", `'id-${'9'.repeat(310)}'`],
+      refused: ["'id-'", "'id-1.5'", "'id-1n'"],
     },
     {
       name: 'strings and keys with special characters',
       code: String.raw`export function onCall(a: "it's" | 'back\\slash' | 'line\nbreak', b: { 5: 1; 'x-"y"': 1; __proto__: 1 }) {}`,
       accepted: [
-        ["it's", JSON.parse('{ "5": 1, "x-\\"y\\"": 1, "__proto__": 1 }')],
-        ['back\\slash', JSON.parse('{ "5": 1, "x-\\"y\\"": 1, "__proto__": 1 }')],
-        ['line\nbreak', JSON.parse('{ "5": 1, "x-\\"y\\"": 1, "__proto__": 1 }')],
+        `"it's", { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
+        String.raw`'back\\slash', { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
+        String.raw`'line\nbreak', { 5: 1, 'x-"y"': 1, ['__proto__']: 1 }`,
       ],
-      refused: [["it's", JSON.parse('{ "5": 1, "x-\\"y\\"": 1, "__proto__": 2 }')]],
+      refused: [`"it's", { 5: 1, 'x-"y"': 1, ['__proto__']: 2 }`],
     },
     {
       name: '{}, object, type parameters and never',
       code: `export function onCall<T>(a: {}, b: object, c: T, d?: never) {}`,
-      accepted: [
-        [{ x: 1 }, [1], 'a'],
-        ['a', {}, null],
-      ],
-      refused: [
-        [null, {}, 1],
-        [{}, 'a', 1],
-        [{}, {}, 1, 1],
-      ],
+      accepted: ["{ x: 1 }, [1], 'a'", "'a', {}, null"],
+      refused: ['null, {}, 1', "{}, 'a', 1", '{}, {}, 1, 1'],
     },
   ]
+
+  it('TypeScript accepts and refuses the same arguments', () => {
+    const project = new Project({
+      compilerOptions: { strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext },
+      useInMemoryFileSystem: true,
+    })
+    for (const check of checks) project.createSourceFile(`${check.name}.ts`, writeCalls(check))
+    expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('')
+  }, 30_000)
+
   it.each(checks)('$name', async ({ code, accepted, refused }) => {
     const onCall = () => {}
     const shieldCode = (await testGenerateShield(code)).replace(/^import .*$/m, '')
     const { __applyShield, shield } = telefunc
     new Function('__applyShield', '__telefunc_shield', 'onCall', shieldCode)(__applyShield, shield, onCall)
-    for (const args of accepted) expect(shieldApply(onCall, args)).toBe(true)
-    for (const args of refused) expect(shieldApply(onCall, args)).toBeTypeOf('string')
+    for (const args of accepted) expect(shieldApply(onCall, evaluate(args)), args).toBe(true)
+    for (const args of refused) expect(shieldApply(onCall, evaluate(args)), args).toBeTypeOf('string')
   })
 })
+
+type Check = { name: string; code: string; typeArguments?: string; accepted: string[]; refused: string[] }
+
+function writeCalls({ code, typeArguments = '', accepted, refused }: Check): string {
+  const writeCall = (args: string) => `onCall${typeArguments}(${args})`
+  const refusedCalls = refused.map((args) => `// @ts-expect-error\n${writeCall(args)}`)
+  return [code, ...accepted.map(writeCall), ...refusedCalls].join('\n')
+}
+
+function evaluate(args: string): unknown[] {
+  return new Function(ts.transpile(`return [${args}]`, { target: ts.ScriptTarget.ESNext }))()
+}
