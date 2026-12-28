@@ -6,7 +6,8 @@ import type {
   ClientReplacerContext,
   ClientReviverContext,
 } from 'telefunc/client'
-import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
+import { tetherTo } from 'telefunc/__internal'
+import { Observable, Subject, isObservable, config as rxjsConfig, type Subscription } from 'rxjs'
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
@@ -46,6 +47,7 @@ const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ channelId: metadata.channelId })
     const subject = new Subject<unknown>()
     const wire = wireSubject(subject, channel)
+    holdWhileSubscribed(subject)
 
     // Proxy side: Subject is per-request (created here). Propagate abort errors
     // to local subscribers so the user's `subscribe({ error })` fires.
@@ -69,6 +71,7 @@ const observableReviver: ReviverType<ObservableContract, ClientReviverContext> =
   revive(metadata, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ channelId: metadata.channelId })
     const wire = wireProxyObservable(channel)
+    holdWhileSubscribed(wire.observable)
 
     return {
       value: wire.observable,
@@ -76,6 +79,16 @@ const observableReviver: ReviverType<ObservableContract, ClientReviverContext> =
       abort: wire.abort,
     }
   },
+}
+
+/** Each subscription holds `source` open until it ends, one made through `source.pipe()` too. */
+function holdWhileSubscribed(source: Observable<unknown>): void {
+  const subscribe: (...args: any[]) => Subscription = source.subscribe.bind(source)
+  source.subscribe = (...args: any[]) => {
+    const subscription = subscribe(...args)
+    tetherTo(subscription, source)
+    return subscription
+  }
 }
 
 // === Client→server replacers ===

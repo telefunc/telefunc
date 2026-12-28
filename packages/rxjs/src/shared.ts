@@ -116,10 +116,12 @@ function wireSubject(
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
   let localSubscriberCount = 0
+  // Read here: the page's `holdWhileSubscribed()` replaces it for the app's subscriptions only.
+  const subscribe = subject.subscribe.bind(subject)
 
   const remoteSubscribe = () => {
     if (wire.remoteSub) return
-    wire.remoteSub = subject.subscribe({
+    wire.remoteSub = subscribe({
       next(v) {
         if (channel.isClosed || isProcessingRemote) return
         channel.send({ t: MSG.NEXT, v })
