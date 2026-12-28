@@ -119,7 +119,7 @@ type ShieldValidator = (...values: unknown[]) => true | string
 /** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
 type ShieldValidators = Map<string, ShieldValidator>
 /** Request-local binding: the places at which a value has each of its objects and functions. */
-type ValueShields = Map<object, Set<Place>>
+type ValueShields = WeakMap<object, Set<Place>>
 /** Raw shield metadata, per named entry. */
 type ShieldMap = Record<string, TelefunctionShield>
 
@@ -803,17 +803,18 @@ function resolveArgumentShields(args: unknown[], telefunction: ShieldedFunction)
 }
 
 function resolveShields(root: unknown, rootPlace: Place | undefined): ValueShields {
-  const valueShields: ValueShields = new Map()
+  const valueShields: ValueShields = new WeakMap()
   if (rootPlace) addPlace(root, rootPlace, valueShields)
   return valueShields
 }
 
 function addPlace(value: unknown, place: Place, valueShields: ValueShields): void {
   if (!isObjectOrFunction(value)) return
-  const places = getOrCreate(valueShields, value, () => new Set())
+  const places = valueShields.get(value) ?? new Set<Place>()
   // An object can be at several places, and it can contain itself
   if (places.has(place)) return
   places.add(place)
+  valueShields.set(value, places)
   const { shapes = [], fields = {}, others = [] } = place
   for (const shape of findShapes(value, shapes)) addPlace(value, shape.place(), valueShields)
   for (const [key, field] of Object.entries(fields)) {
