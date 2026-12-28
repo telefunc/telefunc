@@ -37,9 +37,9 @@ const CHANGE_COUNT = 'SELECT total_changes()'
 /** A count SQLite keeps of the schema's changes, whoever makes them. */
 const SCHEMA_VERSION = 'PRAGMA schema_version'
 
-/** The same, read with the schema: SQLite then loads what other connections changed of it, which it doesn't for a
+/** The same as a `SELECT`: SQLite then loads what other connections changed of the schema, which it doesn't for a
  *  `PRAGMA`, nor for a trigger made on a table they changed. */
-const LOADED_SCHEMA_VERSION = 'SELECT schema_version, EXISTS (SELECT 1 FROM sqlite_schema) FROM pragma_schema_version'
+const LOADED_SCHEMA_VERSION = 'SELECT schema_version FROM pragma_schema_version'
 
 /** The names of the triggers of the connection's logs, as JSON. */
 const TRIGGERS = `SELECT json_group_array(name) FROM temp.sqlite_schema
@@ -135,11 +135,15 @@ class SqliteChangeLog implements ChangeLog {
   private triggersOf(table: Table): string[] {
     const { length } = loggedColumns(table)
     const [olds, news] = [imageColumns(OLD, length), imageColumns(NEW, length)]
-    const trigger = (kind: Change['kind'], columns: string[], row: string[]) =>
-      `CREATE TEMP TRIGGER ${quote(`__live_${table.id}_${kind}`)} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
-      `INSERT INTO ${this.table} ("id", "table", "kind", ${columns.join(', ')}) ` +
-      `VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${row.join(', ')}); ` +
-      `DELETE FROM ${this.table} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`
+    const trigger = (kind: Change['kind'], columns: string[], row: string[]) => {
+      const name = quote(`__live_${table.id}_${kind}`)
+      return (
+        `CREATE TEMP TRIGGER ${name} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
+        `INSERT INTO ${this.table} ("id", "table", "kind", ${columns.join(', ')}) ` +
+        `VALUES (total_changes() + 1, ${sqlString(table.id)}, '${kind}', ${row.join(', ')}); ` +
+        `DELETE FROM ${this.table} WHERE "id" <= total_changes() - ${LOGGED_CHANGES}; END`
+      )
+    }
     return [
       trigger('insert', news, valuesOf('NEW', table)),
       trigger('update', [...olds, ...news], [...valuesOf('OLD', table), ...valuesOf('NEW', table, 'OLD')]),
