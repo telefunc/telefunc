@@ -33,7 +33,7 @@ function pluginTransformTelefuncFiles(): Plugin[] {
         filter: {
           id: '**/*.telefunc.*',
         },
-        async handler(code, id, options) {
+        handler(code, id, options) {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) {

@@ -9,14 +9,13 @@ import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 import { getServerConfig } from '../server/serverConfig.js'
 import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../shared/fileSelectors.js'
+import { filesModule } from './writeFilesModule.js'
 
 type Turbopack = NextConfig['turbopack']
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const loader = path.join(directory, 'turbopackLoader.js')
 const filesLoader = path.join(directory, 'turbopackFilesLoader.js')
-// Turbopack matches a file's path from the app's folder, never its absolute path
-const filesModule = '**/telefunc/dist/node/server/runTelefunc/loadTelefuncFilesUsingBundler.js'
 const TELEFUNC_RE = /telefunc/
 
 function addTurbopackRules(turbopack: Turbopack): Turbopack {
@@ -31,26 +30,25 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
   // Turbopack keeps a loader's output on disk until its options change
   const version = projectInfo.projectVersion
   const options = { version, shield: getServerConfig().shield }
+  const browserRule = {
+    condition: { all: ['browser' as const, ...appModules] },
+    loaders: [{ loader, options: { isServerSide: false, ...options } }],
+  }
+  const serverRule = {
+    condition: { all: [{ not: 'browser' as const }, ...appModules] },
+    loaders: [{ loader, options: { isServerSide: true, ...options } }],
+  }
+  const filesRule = {
+    // Turbopack matches a file's path from the app's folder, never its absolute path
+    condition: { path: `**/telefunc/${filesModule}` },
+    loaders: [{ loader: filesLoader, options: { version } }],
+  }
   const rules = turbopack?.rules ?? {}
   return {
     ...turbopack,
     rules: {
       ...rules,
-      '*': [
-        {
-          condition: { all: ['browser' as const, ...appModules] },
-          loaders: [{ loader, options: { isServerSide: false, ...options } }],
-        },
-        {
-          condition: { all: [{ not: 'browser' as const }, ...appModules] },
-          loaders: [{ loader, options: { isServerSide: true, ...options } }],
-        },
-        {
-          condition: { path: filesModule },
-          loaders: [{ loader: filesLoader, options: { version } }],
-        },
-        ...[rules['*'] ?? []].flat(),
-      ],
+      '*': [browserRule, serverRule, filesRule, ...[rules['*'] ?? []].flat()],
     },
   }
 }

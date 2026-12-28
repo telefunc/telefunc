@@ -6,11 +6,12 @@ import type { NextConfig } from 'next'
 import { assertUsage } from '../../utils/assert.js'
 import { install } from '../webpack/install.js'
 import { addTurbopackRules } from './addTurbopackRules.js'
+import { filesModule } from './writeFilesModule.js'
 import pc from '@brillout/picocolors'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const filesLoader = path.join(directory, 'webpackFilesLoader.js')
-const filesModule = path.join(directory, '../server/runTelefunc/loadTelefuncFilesUsingBundler.js')
+const packageDir = path.join(directory, '../../..')
 
 // We don't use the type `NextConfig` to avoid version mismatches
 function telefuncPlugin<T>(nextConfig: T): T {
@@ -27,7 +28,7 @@ function telefuncPlugin<T>(nextConfig: T): T {
     webpack: (config, options) => {
       install(config, `${pc.green(pc.bold(' ✓'))}`)
       config.module.rules.push({
-        resource: filesModule,
+        resource: path.join(packageDir, filesModule),
         use: [{ loader: filesLoader }],
       })
       if (typeof nextConfig_.webpack === 'function') {

@@ -2,8 +2,8 @@ import { assert } from '../../utils/assert.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { toPosixPath } from '../../utils/path.js'
 import { getExtensions, type Extensions } from '../shared/extensionImports.js'
-import { transformModule } from '../shared/transformer/transformModule.js'
-import type { SourceMap, WebpackLoader } from './types.js'
+import { transformModule, type SourceMap } from '../shared/transformer/transformModule.js'
+import type { WebpackLoader } from './types.js'
 import { getInfo } from './getInfo.js'
 
 // Computed once per root, lazily on first use, then reused.

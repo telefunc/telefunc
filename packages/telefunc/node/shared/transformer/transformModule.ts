@@ -1,9 +1,9 @@
 export { transformModule }
+export type { SourceMap }
 
 import path from 'node:path'
 import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'
-import type { SourceMap } from '../../webpack/types.js'
 import { addExtensionImports } from '../addExtensionImports.js'
 import type { Extensions } from '../extensionImports.js'
 import { transformTelefuncFileClientSide } from './transformTelefuncFileClientSide.js'
@@ -17,6 +17,24 @@ type ModuleInfo = {
   extensions: Extensions
   /** The bundler keeps the result between builds, until one of the files it came from changes. */
   addDependency: (file: string) => void
+}
+
+// Subset of:
+// ```ts
+// declare interface SourceMap {
+// 	version: number;
+// 	sources: string[];
+// 	mappings: string;
+// 	file?: string;
+// 	sourceRoot?: string;
+// 	sourcesContent?: string[];
+// 	names?: string[];
+// 	debugId?: string;
+// }
+// ```
+// https://github.com/webpack/webpack/blob/79c5575cfc85f5edd76a5b07c52311d87d1d77a5/types.d.ts#L14365-L14374
+type SourceMap = {
+  mappings: string
 }
 
 type Transformed = { code: string; map?: SourceMap }

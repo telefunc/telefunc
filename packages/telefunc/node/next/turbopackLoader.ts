@@ -5,8 +5,8 @@ import { toPosixPath } from '../../utils/path.js'
 import { config } from '../server/serverConfig.js'
 import { getExtensions } from '../shared/extensionImports.js'
 import { logShieldFailures } from '../shared/transformer/generateShield/generateShield.js'
-import { transformModule } from '../shared/transformer/transformModule.js'
-import type { Loader, SourceMap } from '../webpack/types.js'
+import { transformModule, type SourceMap } from '../shared/transformer/transformModule.js'
+import type { Loader } from '../webpack/types.js'
 
 export default function (this: Loader, input: string, inputMap?: SourceMap): void {
   const options = this.getOptions()
