@@ -13,7 +13,7 @@ import { OtherServers } from './OtherServers.js'
 import { updateMessage } from './syncMessages.js'
 
 type Channel = ReturnType<ServerReplacerContext['createChannel']>
-/** An edit, and where it came from: the page, `Broadcast`, `DocStorage`, or the app's own code. */
+/** An edit, and where it came from: the page, `Broadcast` or `OtherServers`, `DocStorage`, or the app's own code. */
 type Edit = { update: Uint8Array; origin: unknown }
 
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
@@ -100,11 +100,12 @@ class ServerDoc {
       if (!senders.has(page)) page.send(everyEdit)
       else if (senders.size > 1) page.send(mergedMessage(edits.filter(({ origin }) => origin !== page)))
     }
-    const local = edits.filter(({ origin }) => origin !== Broadcast)
+    const local = edits.filter(({ origin }) => origin !== Broadcast && origin !== OtherServers)
     if (local.length > 0) this.otherServers.publish(mergedMessage(local))
     if (this.storage) this.keep(edits, this.storage)
   }
 
+  /** An edit of `Broadcast` was kept by its own server. One of `OtherServers` too, but the last save may lack it. */
   private keep(edits: Edit[], storage: DocStorage): void {
     const unkept = edits.filter(({ origin }) => origin !== Broadcast && origin !== DocStorage)
     if (unkept.length > 0) storage.keep(merged(unkept))

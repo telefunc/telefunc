@@ -1,8 +1,12 @@
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
+import { Broadcast } from 'telefunc'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AppStore, type DocStore } from './AppStore.js'
 import { Doc } from './Doc.js'
 import { DocStorage } from './DocStorage.js'
+import { updateMessage } from './syncMessages.js'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -68,6 +72,25 @@ test('a doc opened on another server while the last save runs holds the last edi
   expect(app.saved).toEqual([])
   const other = await openOnServer('handed over', app)
   expect(other.doc.getText().toString()).toBe('Milk')
+})
+
+test('an edit that a server missed and then asked for is saved, as its last save may lack it', async () => {
+  const app = appStore()
+  let asking = 0
+  Broadcast.subscribeBinary('yjs:missed', (message) => {
+    asking = decoding.readVarUint(decoding.createDecoder(message))
+  })
+  await Doc.open('missed', app)
+  const onOtherServer = new Y.Doc()
+  onOtherServer.getText().insert(0, 'Milk')
+  const answer = encoding.encode((encoder) => {
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarUint(encoder, asking)
+    encoding.writeUint8Array(encoder, updateMessage(Y.encodeStateAsUpdate(onOtherServer)))
+  })
+  await Broadcast.publishBinary('yjs:missed', answer)
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(app.saved).toEqual(['Milk'])
 })
 
 type App = DocStore & { saved: string[]; beforeSave: () => Promise<void> }

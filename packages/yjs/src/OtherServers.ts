@@ -12,7 +12,9 @@ const EVERY_SERVER = 0
 const CLOSED = 0
 const LEFT = new Uint8Array()
 
-/** The other servers that have a doc open, over a broadcast. A server alone with its doc publishes no edits.
+/** The other servers that have a doc open, over a broadcast. A server alone with its doc publishes no edits. An edit of
+ *  another server is applied to the doc with `Broadcast` as its origin, and with this class as its origin where this
+ *  server had missed it and asked for it.
  *
  *  Only an edit and the subscription's opening make a server ask the others: a failed publish never causes another. */
 class OtherServers {
@@ -69,7 +71,9 @@ class OtherServers {
       return
     }
     this.known.add(from)
-    const answer = readMessage(this.doc, decoder, { origin: Broadcast })
+    let origin: unknown = Broadcast
+    if (to === this.id) origin = OtherServers
+    const answer = readMessage(this.doc, decoder, { origin })
     if (answer) {
       void this.send(from, answer)
       // A server that asks everyone may hold edits this one lacks
