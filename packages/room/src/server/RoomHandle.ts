@@ -6,7 +6,12 @@ import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
 import { roomClosedError } from '../shared/errors.js'
-import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
+import {
+  normalizeJoinOptions,
+  ownMetadata,
+  type GivenJoinOptions,
+  type NormalizedJoinOptions,
+} from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
   type RoomDmEnvelope,
@@ -40,7 +45,7 @@ import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions } from '../types.js'
+import type { LeaveCause, LocalParticipant, RoomPermissions } from '../types.js'
 import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
@@ -134,29 +139,34 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.declaredPermissions = permissions
   }
 
-  async join(options?: JoinOptions): Promise<LocalParticipant> {
+  async join(options?: GivenJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
     const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
+    if (joining === null) {
+      await this.replica.catchUpMembers()
+      return null
+    }
     return await this.finishJoin(joining)
   }
 
   /** A server participant's join, as steps of the call `store` is of; `finishJoin()`
-   *  finishes it once that call answered. */
+   *  finishes it once that call answered. Null for a unique one whose identity is taken. */
   async admitParticipant(
     store: RoomStore,
-    { meta, selfDelivery, identity, hidden }: NormalizedJoinOptions,
-  ): Promise<ServerJoin> {
+    { meta, selfDelivery, identity, hidden, unique }: NormalizedJoinOptions,
+  ): Promise<ServerJoin | null> {
     this.assertNotKnownClosed()
-    const admission = new Admission({ actor: 'server', meta, identity, hidden })
+    const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
     const participant = new ServerLocalParticipant({
       room: this,
       participant: { id: admission.id, meta, selfDelivery, identity },
       incomingDemand: this.incomingDemand,
     })
-    await this.admissions.admit(store, admission, () => {
+    const joined = await this.admissions.admit(store, admission, () => {
       this.localParticipants.set(admission.id, participant)
       this.replica.own(admission.id, this)
     })
+    if (!joined) return null
     return { admission, participant }
   }
 
@@ -370,7 +380,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     req: Extract<RoomRequest, { __r: 'req-join' }>,
   ): Promise<{ id: string; joinedAt: number }> {
     this.assertNotKnownClosed()
-    const admission = new Admission({ actor: 'page', meta: ownMetadata(req.meta), identity: null, hidden: false })
+    const admission = new Admission({
+      actor: 'page',
+      meta: ownMetadata(req.meta),
+      identity: null,
+      hidden: false,
+      unique: false,
+    })
     await getRoomPlane().call((store) =>
       this.admissions.admit(store, admission, () => {
         stub.addMember(req.reqId, admission.id, req.selfDelivery)

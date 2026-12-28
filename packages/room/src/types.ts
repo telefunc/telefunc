@@ -5,6 +5,7 @@ export type {
   RoomMeta,
   RoomGetOptions,
   JoinOptions,
+  UniqueJoinOptions,
   PublishOptions,
   ParticipantMeta,
   PresenceState,
@@ -199,6 +200,14 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   hidden?: boolean
 }
 
+/** Options for a `join()` that asks to be the only one with its `identity`. Server-only. */
+type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta> = JoinOptions<P> & {
+  identity: string
+  /** Join only if no participant has this `identity`, on any server; otherwise `join()`
+   *  returns `null`, and `getParticipants()` shows who has it. */
+  unique: boolean
+}
+
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
   M extends RoomMeta = RoomMeta,
@@ -313,6 +322,7 @@ type Room<
 
   /** Join the room, optionally with your participant `meta`. Returns your
    *  own participant handle. */
+  join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
   join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */

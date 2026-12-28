@@ -16,7 +16,7 @@ export {
   ownParticipantRef,
   recipientId,
 }
-export type { NormalizedJoinOptions, OwnedParticipantRef }
+export type { GivenJoinOptions, NormalizedJoinOptions, OwnedParticipantRef }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { isObject } from 'telefunc/__internal'
@@ -110,16 +110,18 @@ function assertKnownOptions(options: object | null | undefined, known: readonly 
     assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
   }
 }
+type GivenJoinOptions = JoinOptions & { unique?: boolean }
 type NormalizedJoinOptions = {
   meta: ParticipantMeta
   selfDelivery: boolean
   identity: string | null
   hidden: boolean
+  unique: boolean
 }
 /** Validates `join(options)` and resolves each option's default. */
-function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinOptions {
+function normalizeJoinOptions(options: GivenJoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
-  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden'], 'join()')
+  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden', 'unique'], 'join()')
   const meta = options?.meta ?? {}
   assertUsage(isRecord(meta), 'join() options.meta should be an object')
   assertUsage(
@@ -133,11 +135,17 @@ function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinO
     options?.hidden === undefined || typeof options.hidden === 'boolean',
     'join() options.hidden should be a boolean',
   )
+  assertUsage(
+    options?.unique === undefined || typeof options.unique === 'boolean',
+    'join() options.unique should be a boolean',
+  )
+  assertUsage(!options?.unique || options.identity !== undefined, 'join() options.unique needs options.identity')
   return {
     meta: ownMetadata(meta),
     selfDelivery: options?.selfDelivery !== false,
     identity: options?.identity ?? null,
     hidden: options?.hidden ?? false,
+    unique: options?.unique ?? false,
   }
 }
 

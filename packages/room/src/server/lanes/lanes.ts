@@ -240,6 +240,7 @@ function memberRecordOf(bytes: Uint8Array): RoomMemberRecord {
   }
   const identity = optionalText(fields.identity, "A member's identity")
   if (identity !== undefined) record.identity = identity
+  if (fields.unique === true) record.unique = true
   if (fields.hidden !== undefined) {
     assert(typeof fields.hidden === 'boolean', "A member's hidden flag is not a boolean")
     record.hidden = fields.hidden

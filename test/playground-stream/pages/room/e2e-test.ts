@@ -1474,6 +1474,13 @@ function testRoom(lane: LaneView) {
       expect(r.alone).deep.equal({ cause: { type: 'closed' }, closed: true })
     },
   )
+  testRoomScenario<{ joined: number; listed: boolean[][]; beside: boolean; after: boolean }>(
+    'unique-join',
+    'room: of two joins at once with `unique: true` and one identity, one joins, both rooms list it, and the identity is free again once it left',
+    (r) => {
+      expect(r).deep.equal({ joined: 1, listed: [[true], [true]], beside: false, after: true })
+    },
+  )
   testRoomScenario<{ names: string[]; count: number; causes: Array<string | null>; listed: boolean[] }>(
     'departed-returned',
     'room: a member returned after it left, held across an await, from an older snapshot or hidden, has left on the page too',

@@ -320,6 +320,13 @@ export async function onJoinMatch(matchId: string) {
 
 Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. They can message only the host, which needs no permission as your server runs it. The host stays hidden from the participant list.
 
+With `unique: true`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
+
+```ts
+const host = await room.join({ identity: 'host', hidden: true, unique: true })
+if (host) startMatch(room, host)
+```
+
 ## Stream audio or video
 
 Publish frames as `Uint8Array` and subscribe to the tracks you show.
@@ -465,7 +472,7 @@ Server-side.
 | `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -485,7 +492,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
-| `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. With `unique: true`, returns `null` if a participant already has the `identity`. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |

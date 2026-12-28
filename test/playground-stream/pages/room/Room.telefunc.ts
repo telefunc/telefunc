@@ -43,6 +43,7 @@ export {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
+  onJoinUnique,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -612,6 +613,24 @@ async function onReturnDeparted(roomId: string) {
   ]
   await Promise.all([held.leave(), old.leave(), hidden.leave()])
   return { room, members }
+}
+
+/** Two unique joins of one identity at once, one more beside the winner, and one after it left. */
+async function onJoinUnique(roomId: string) {
+  const rooms = await Promise.all([Room.get(roomId), Room.get(roomId)])
+  const host = { identity: 'host', hidden: true, unique: true }
+  const atOnce = await Promise.all(rooms.map((room) => room.join(host)))
+  const winner = atOnce.find((each) => each !== null)
+  const listed = rooms.map((room) => room.getParticipants({ hidden: true }).map(({ id }) => id === winner?.id))
+  const beside = await Room.join(roomId, host)
+  await winner?.leave()
+  const after = await Room.join(roomId, host)
+  return {
+    joined: atOnce.filter((each) => each !== null).length,
+    listed,
+    beside: beside !== null,
+    after: after !== null,
+  }
 }
 
 async function onHiddenSetMeta(roomId: string, name: string) {

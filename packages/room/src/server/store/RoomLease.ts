@@ -69,10 +69,11 @@ async function runHosted<Value>(
   for (;;) {
     const id = lease.id
     const { value, counters } = await run({ id, created: lease.created })
-    if (value !== 'lease-lost') {
-      lease.hosted(id)
-      return { value, counters }
+    if (value === 'lease-lost') {
+      lease.lost(id)
+      continue
     }
-    lease.lost(id)
+    if (value !== 'identity-taken') lease.hosted(id)
+    return { value, counters }
   }
 }
