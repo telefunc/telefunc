@@ -749,7 +749,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     const { place, id } = history.position
     if (record.place > place) {
       if (record.reliable <= place) return true
-      const missed = await this.readFrames(readKept, laneKey, place)
+      const missed = await this.readFrames(readKept, laneKey, place, record.place)
       const [next] = missed
       if (next === undefined) return false
       if (next.place > place + 1 || next.prev === id) {
@@ -758,22 +758,23 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
       }
     }
     // A failover took back some of what the lane got: it goes on after the last it still shares.
-    const replaced = await this.readFrames(readKept, laneKey, history.oldestPlace)
+    const replaced = await this.readFrames(readKept, laneKey, history.oldestPlace, record.place)
     const next = replaced.findLastIndex((frame) => history.knows({ place: frame.place - 1, id: frame.prev }))
     if (next === -1) return false
     for (const frame of replaced.slice(next)) this.holdEarly(frame)
     return true
   }
 
-  /** A lane's kept messages after `place`, none where one of them is gone. */
-  private async readFrames(readKept: ReadKept, laneKey: string, place: number): Promise<LaneFrame[]> {
+  /** A lane's kept messages after `place`, none where one of them is gone. Those after `upTo`
+   *  reach the new subscription. */
+  private async readFrames(readKept: ReadKept, laneKey: string, place: number, upTo: number): Promise<LaneFrame[]> {
     const kept = await readKept(laneKey, place)
     const { placed } = this.frames
     const frames: LaneFrame[] = []
     for (const message of kept ?? []) {
       const frame = decodeLaneFrame(message, { fanIn: false, placed }, this)
       assert(frame !== null, 'A message Redis keeps is not in the form Telefunc publishes')
-      frames.push({ ...frame, lane: laneKey })
+      if (frame.place <= upTo) frames.push({ ...frame, lane: laneKey })
     }
     return frames
   }

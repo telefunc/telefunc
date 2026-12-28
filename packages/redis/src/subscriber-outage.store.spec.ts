@@ -2,7 +2,8 @@
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
-// - Messages were published: the view receives each once, in order, then what is published after.
+// - Messages were published, before its return or as it reads them: the view receives each once, in order, then what is
+//   published after.
 // - Messages were published that Redis doesn't keep: the view closes as disconnected.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
@@ -17,11 +18,36 @@ import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { runs, STORES } from '../test/stores.js'
+import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
+import { RedisConnection } from './RedisConnection.js'
 
 const CLOSED = 'Backend subscription closed'
 
 const rows = standaloneRows()
 afterAll(() => rows.end())
+
+/** More messages than a lane remembers. */
+const MANY = Array.from({ length: 50 }, (_, i) => `message ${i}`)
+
+/** Runs `then` once, right before the backend reads what a lane missed; resolves after that read. */
+function beforeTheMissedRead(then: () => Promise<unknown>): Promise<void> {
+  const { run } = RedisConnection.prototype
+  const spy = vi.spyOn(RedisConnection.prototype, 'run')
+  const read = Promise.withResolvers<void>()
+  spy.mockImplementation(async function <Input, Output>(
+    this: RedisConnection,
+    command: RedisCommand<Input, Output>,
+    input: Input,
+  ): Promise<Output> {
+    if (!Object.is(command, REDIS_COMMANDS.keptAfter)) return await run.bind(this)(command, input)
+    spy.mockRestore()
+    await then()
+    const missed = await run.bind(this)(command, input)
+    read.resolve()
+    return missed
+  })
+  return read.promise
+}
 
 const publishMeanwhile = async (_at: StandaloneRow, id: string) => {
   await Room.publish(id, 'one')
@@ -60,6 +86,24 @@ const OUTAGES = [
     during: publishMeanwhile,
     closes: null,
     receives: ['one', 'two'],
+    reported: false,
+  },
+  {
+    name: 'messages were published, and more while it reads them: the view receives each once and in order, and no lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await publishMeanwhile(at, id)
+      const read = beforeTheMissedRead(async () => {
+        // They reach the view's subscription only after the read.
+        at.subscriber.hold('toClient')
+        await Promise.all(MANY.map((text) => Room.publish(id, text)))
+      })
+      at.subscriber.to(at.host)
+      await read
+      at.subscriber.flow('toClient')
+    },
+    closes: null,
+    receives: ['one', 'two', ...MANY],
+    bringsBack: true,
     reported: false,
   },
   {
@@ -125,7 +169,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         try {
           at.subscriber.to('')
           await outage.during(at, id)
-          at.subscriber.to(at.host)
+          if (!outage.bringsBack) at.subscriber.to(at.host)
           if (outage.closes !== null) {
             await vi.waitFor(() => expect(causes).toEqual([outage.closes]), { timeout: 10_000 })
             // The room the outage created again, if any.
