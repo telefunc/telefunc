@@ -5,7 +5,7 @@ import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
 import { createDecoder } from 'lib0/decoding'
 import type * as Y from 'yjs'
-import { assertUsage, type DocPermissions, type Rule } from './allow.js'
+import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
 import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
 
 type Channel = Pick<

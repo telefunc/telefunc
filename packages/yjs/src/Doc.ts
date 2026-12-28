@@ -1,7 +1,7 @@
 export { Doc }
 
 import * as Y from 'yjs'
-import { allow, assertUsage, PERMISSIONS, type DocPermissions } from './allow.js'
+import { assertUsage, PERMISSIONS, type DocPermissions } from './permissions.js'
 
 /** A Yjs doc that a telefunction can return: every page and server that has a doc of the same `id` open shares it. */
 class Doc extends Y.Doc {
@@ -15,11 +15,20 @@ class Doc extends Y.Doc {
   }
 
   /** Says what the page you return `doc` to may do. Call it before you return `doc`. */
-  static allow(doc: Doc, permissions: DocPermissions): void {
-    allow(doc, permissions)
+  static allow(doc: Doc, { edit, read }: DocPermissions): void {
+    assertUsage(
+      edit === undefined || typeof edit === 'boolean' || typeof edit === 'function',
+      'Doc.allow() edit should be a boolean or a function',
+    )
+    assertUsage(read === undefined || typeof read === 'function', 'Doc.allow() read should be a function')
+    assertUsage(
+      !doc[PERMISSIONS],
+      'Call Doc.allow() once, before you return the doc: make a `new Doc(id)` in each call of your telefunction',
+    )
+    doc[PERMISSIONS] = { edit, read }
   }
 
-  /** Calls `callback` when an edit of this page failed and was taken back. */
+  /** Calls `callback` when a change of this page was undone: refused by the `edit` function, or too large to send. */
   onError(callback: (error: unknown) => void): () => void {
     this.errorListeners.add(callback)
     return () => void this.errorListeners.delete(callback)
