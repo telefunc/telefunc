@@ -595,6 +595,23 @@ describe('SQLite capture', () => {
     expect(await count()).toBe(1)
   })
 
+  it('announces a write after a rollback of the first transaction since another program changed the schema', async () => {
+    const { db, path } = open(`${TWO_ROWS}; create table wide (a, b, c)`)
+    const update = () => db.exec("update t set x = x || 'c' where id = 1")
+    update()
+    const other = new Database(path)
+    other.exec('alter table wide add column d')
+    update()
+    other.exec('alter table wide drop column d')
+    other.close()
+    db.exec('begin')
+    update()
+    db.exec('rollback')
+    const stale = await watch(db, 'select * from t where id = 1')
+    update()
+    expect(await stale()).toBe(1)
+  })
+
   it('announces a write to a table whose trigger fills a full-text index, to the reads of the index', async () => {
     const { db } = open(`create table t (id integer primary key, x text); create virtual table search using fts5(x);
       create trigger filled after insert on t begin insert into search (rowid, x) values (new.id, new.x); end`)

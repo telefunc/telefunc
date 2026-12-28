@@ -22,6 +22,9 @@ type SessionOwner = {
   takeSnapshot(): Snapshot
 }
 
+/** A connection's change log (`Engine.openChangeLog()`), opened for the catalog of `generation`. */
+type OpenedLog = { generation: number; log: ChangeLog }
+
 /** A connection's role before any statement changed it. */
 const LOGIN = Symbol('login')
 
@@ -92,8 +95,8 @@ type OpenTransaction = Part & {
  * while it's the latest, so a transaction holds the rows of at most that many changes.
  */
 class ConnectionSession {
-  /** The connection's change log (`Engine.openChangeLog()`), once opened for the catalog of `generation`. */
-  changeLog: { generation: number; log: ChangeLog } | undefined
+  /** The connection's change log, once opened. */
+  changeLog: OpenedLog | undefined
   /** The settings committed on the connection. */
   private committed: { settings: Settings } = { settings: START }
   private transaction: OpenTransaction | undefined
@@ -144,13 +147,22 @@ class ConnectionSession {
     return this.transaction !== undefined
   }
 
+  /** The connection opened its change log. Undoing the part of the transaction it was opened in undoes its triggers: it
+   *  is then opened again, before the next statement. */
+  logOpened(changeLog: OpenedLog): void {
+    this.changeLog = changeLog
+    if (!this.transaction) return
+    latestPartOf(this.transaction).undone.push(() => {
+      this.changeLog = undefined
+    })
+  }
+
   /** A read ran in the open transaction: once it changed rows, which the read may have returned, `undone` is called
    *  when the part of the transaction the read ran in is undone. */
   readMade(undone: () => void): void {
     const transaction = this.transaction
     if (!transaction || partsOf(transaction).every((part) => part.changes.length === 0)) return
-    const latest = transaction.savepoints.at(-1) ?? transaction
-    latest.undone.push(undone)
+    latestPartOf(transaction).undone.push(undone)
   }
 
   /** The role the connection's statements run as now; `null` when unknown. */
@@ -207,8 +219,7 @@ class ConnectionSession {
       return
     }
     const parts = partsOf(transaction)
-    const latest = parts.at(-1)
-    assert(latest)
+    const latest = latestPartOf(transaction)
     latest.generation = Math.min(latest.generation, generation)
     if (parts.reduce((count, part) => count + part.changes.length, changes.length) > PRECISION_BUDGET)
       latest.changes = coarsen(latest.changes.concat(changes))
@@ -476,6 +487,10 @@ function undo(part: Part): void {
 /** `transaction`'s changes, before its first savepoint and after each. */
 function partsOf(transaction: OpenTransaction): Part[] {
   return [transaction, ...transaction.savepoints]
+}
+
+function latestPartOf(transaction: OpenTransaction): Part {
+  return transaction.savepoints.at(-1) ?? transaction
 }
 
 /** `changes`, with the tables its transaction locked (`locked`) for `UNNAMED`: every row of each may have

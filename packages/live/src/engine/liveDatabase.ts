@@ -125,7 +125,7 @@ class LiveDatabase {
     const { catalog, generation } = this.schema.loaded()
     if (session.changeLog?.generation === generation) return
     const log = this.engine.openChangeLog(ours, catalog)
-    if (log) session.changeLog = { generation, log }
+    if (log) session.logOpened({ generation, log })
     else this.loadChangedSchema(connection, ours)
   }
 
