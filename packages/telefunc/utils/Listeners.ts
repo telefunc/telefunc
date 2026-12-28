@@ -45,7 +45,9 @@ class Listeners<T> {
     const registration: Entry<T> = { listener, remove }
     registrations.add(registration)
     this.snapshot = undefined
-    signal?.addEventListener('abort', remove, { once: true })
+    if (signal) {
+      signal.addEventListener('abort', remove, { once: true })
+    }
     return remove
   }
 

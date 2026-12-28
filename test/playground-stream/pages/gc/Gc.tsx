@@ -126,7 +126,11 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
     reader.releaseLock()
     return [stream]
   },
-  channel: async () => [await onGcChannel()],
+  channel: async () => {
+    const channel = await onGcChannel()
+    channel.onClose(() => {})
+    return [channel]
+  },
   broadcast: async () => [await onGcBroadcast()],
   function: async () => {
     const fn = await onGcFunction()

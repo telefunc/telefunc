@@ -117,7 +117,6 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
       case MSG.SUBSCRIBE:
         if (wire.closing || wire.remoteSub) break
         wire.remoteSub = subject.subscribe(sendTo(channel, isEcho))
-        untether(wire.remoteSub) // only the app's subscriptions hold the Subject
         break
       case MSG.UNSUBSCRIBE:
         stopForwarding(wire)
@@ -198,14 +197,15 @@ class ProxySubject extends Subject<unknown> {
     }
     if (subscription.closed) return subscription
 
-    tetherTo(subscription, this)
     this.subscriberCount++
     if (this.subscriberCount === 1) this.ask(MSG.SUBSCRIBE)
-    subscription.add(() => {
-      untether(subscription)
+    const stop = () => {
+      untether(subscription) // the app may keep it
       this.subscriberCount--
       if (this.subscriberCount === 0) this.ask(MSG.UNSUBSCRIBE)
-    })
+    }
+    tetherTo(stop, this)
+    subscription.add(stop)
     return subscription
   }
 }
@@ -379,15 +379,16 @@ function wireProxyObservable(
   const observable = new Observable<unknown>((subscriber) => {
     const id = nextId++
     subscribers.set(id, subscriber)
-    tetherTo(subscriber, observable) // also one made through `pipe()`
     if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
     const unlisten = channel.onClose((err) => end(subscriber, err)) // at once if it's closed already
-    return () => {
-      untether(subscriber)
+    const stop = () => {
+      untether(subscriber) // the app may keep it
       subscribers.delete(id)
       unlisten()
       if (!channel.isClosed) channel.send({ t: OBS_MSG.UNSUBSCRIBE, id })
     }
+    tetherTo(stop, observable) // also one made through `pipe()`
+    return stop
   })
 
   return { observable, ...wireLifetime(channel, wire) }

@@ -240,9 +240,12 @@ class ChannelLifecycle {
 
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void {
     if (this.cleanup === 'idle') {
-      const remove = this.closeListeners.add(callback, { ...options, onRemove: () => untether(unlisten) })
+      const remove = this.closeListeners.add(callback, options)
       // A function of its own: unlike a message listener, a close listener doesn't hold the channel open.
-      const unlisten = () => void remove()
+      const unlisten = () => {
+        untether(unlisten)
+        remove()
+      }
       return unlisten
     }
     if (!options?.signal?.aborted) void this.invokeCloseCallback(callback, this.outcome)
