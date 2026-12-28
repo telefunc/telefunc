@@ -262,6 +262,19 @@ test('a page that keeps old versions still has what it deleted', async () => {
   expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
 })
 
+test('an edit that builds on one the server lacks is dropped', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  const other = new Y.Doc()
+  const text = other.getText('text')
+  text.insert(0, 'milk')
+  const missing = Y.encodeStateVector(other)
+  text.insert(4, ' and eggs')
+  void page.connection.channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(other, missing)))
+  await exchange(page)
+  expect([...Y.encodeStateAsUpdate(server)]).toEqual([0, 0])
+})
+
 type Page = ReturnType<typeof openPage>
 
 /** A page that has the doc open. */

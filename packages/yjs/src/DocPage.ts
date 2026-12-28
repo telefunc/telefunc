@@ -60,8 +60,16 @@ class DocPage {
     this.send(refusalMessage(this.doc))
   }
 
+  /** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
   private apply(message: Uint8Array): void {
+    const { store } = this.doc
+    // Those of other servers, whose missing edits are on their way
+    const { pendingStructs, pendingDs } = store
+    store.pendingStructs = null
+    store.pendingDs = null
     readMessage(this.doc, createDecoder(message), { origin: this })
+    store.pendingStructs = pendingStructs
+    store.pendingDs = pendingDs
   }
 
   send(message: Uint8Array): void {
