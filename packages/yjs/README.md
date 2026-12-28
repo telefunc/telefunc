@@ -59,7 +59,7 @@ const awareness = me.awareness(doc)
 
 On a single server, documents with the same `guid` synchronize automatically across connected clients. On multiple Node servers, install `@telefunc/redis` and configure sticky sessions. On Cloudflare, follow the Workers setup.
 
-To limit what a page may do with the document, call `allow()` before you return it. Your telefunction checks who may open the document. From then on, your server runs `read` before it sends changes to the page, and `edit` before it applies the page's changes:
+To limit what a page may do with the document, call `allow()` before you return it. Your server runs `read` before it sends changes to the page, and `edit` before it applies the page's changes:
 
 ```ts
 import * as Y from 'yjs'

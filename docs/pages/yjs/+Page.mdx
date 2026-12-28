@@ -188,7 +188,7 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 ## Decide who can read and edit
 
-Without `allow()`, everyone you return the document to can read and edit it. Use `allow()` to limit that, before you return it:
+Call `allow()` before you return the document:
 
 ```ts
 // Editor.telefunc.ts
@@ -207,19 +207,13 @@ export async function onOpenDoc(docId: string) {
     read: () => canOpen(user, docId),
     edit: () => canEdit(user, docId)
   })
-  return { doc, canEdit: await canEdit(user, docId) }
+  return doc
 }
 ```
 
-Your telefunction checks who may open the document. From then on, your server runs `read` before it sends changes to the page, and `edit` before it applies a change the page made. So it also stops someone who loses access while they have the document open.
+Your server runs `read` before it sends changes to the page, and `edit` before it applies the page's changes. If one returns `false`, the document closes on that page.
 
-When a function returns `false`, the change is dropped and the document closes on that page: it emits `destroy`. Call your telefunction again to open it with the current permissions.
-
-If `canEdit` is `false`, make the editor read-only, e.g. Tiptap's `editable: canEdit`. Otherwise the user's first keystroke closes the document.
-
-For a document that someone can only read, leave `edit` out: `allow(doc, { read: true })`. Your server then ignores the changes that page makes.
-
-> Both run often while people type, so keep them fast.
+For a read-only document, leave `edit` out: `allow(doc, { read: true })`.
 
 
 ## Run on multiple servers
