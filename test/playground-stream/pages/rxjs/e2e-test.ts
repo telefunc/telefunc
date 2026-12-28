@@ -121,8 +121,7 @@ function testRxjs(lane: LaneView) {
 
     await autoRetry(async () => {
       const result = await getResult('#rxjs-result')
-      expect(result.received).toContain('ping')
-      expect(result.received).toContain('echo:ping')
+      expect(result.received).deep.equal(['ping', 'pong', 'echo:ping', 'echo:pong'])
     })
   })
 

@@ -104,24 +104,30 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
   const receive = receiveInto(subject, channel, wire, validators)
-  let isReceiving = false
+  /** What came from the remote side, until the Subject emits it: that isn't sent back, but what the app answers is. */
+  let received: SubjectMessage | null = null
+  const isEcho = (msg: SubjectMessage) => {
+    if (!received || !isSame(received, msg)) return false
+    received = null
+    return true
+  }
 
   channel.listen((msg) => {
     switch (msg.t) {
       case MSG.SUBSCRIBE:
         if (wire.closing || wire.remoteSub) break
-        wire.remoteSub = subject.subscribe(sendTo(channel, () => isReceiving))
+        wire.remoteSub = subject.subscribe(sendTo(channel, isEcho))
         untether(wire.remoteSub) // only the app's subscriptions hold the Subject
         break
       case MSG.UNSUBSCRIBE:
         stopForwarding(wire)
         break
       default:
-        isReceiving = true
+        received = msg
         try {
           receive(msg)
         } finally {
-          isReceiving = false
+          received = null
         }
     }
   })
@@ -141,7 +147,8 @@ function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators
 
 /** Sends what the app emits, asks for the other end's values while the app is subscribed, and ends as the channel does. */
 class ProxySubject extends Subject<unknown> {
-  /** What the app emits: a send that throws is an unhandled rxjs error, as in any subscriber. */
+  /** What the app emits, before its subscribers get it: what they emit in turn is sent after it. A send that throws is an
+   *  unhandled rxjs error, as in any subscriber. */
   private readonly outgoing = new Subject<unknown>()
   private subscriberCount = 0
   /** Asks the other end for its values, or to stop. It keeps the channel out of the fields, which `close()` walks. */
@@ -163,18 +170,18 @@ class ProxySubject extends Subject<unknown> {
   }
 
   override next(value: unknown) {
-    super.next(value)
     this.outgoing.next(value)
+    super.next(value)
   }
 
   override error(err: unknown) {
-    super.error(err)
     this.outgoing.error(err)
+    super.error(err)
   }
 
   override complete() {
-    super.complete()
     this.outgoing.complete()
+    super.complete()
   }
 
   // `pipe()` and `asObservable()` subscribe through it too
@@ -203,15 +210,15 @@ class ProxySubject extends Subject<unknown> {
   }
 }
 
-/** Sends the other end what a Subject emits, but not while `isReceiving()`: that came from there. */
-function sendTo(channel: SubjectChannel, isReceiving = () => false): Observer<unknown> {
+/** Sends the other end what a Subject emits, except for an `isEcho()` of what came from there. */
+function sendTo(channel: SubjectChannel, isEcho = (_: SubjectMessage) => false): Observer<unknown> {
   return {
     next(v) {
-      if (channel.isClosed || isReceiving()) return
+      if (channel.isClosed || isEcho({ t: MSG.NEXT, v })) return
       channel.send({ t: MSG.NEXT, v })
     },
     error(err) {
-      if (channel.isClosed || isReceiving()) return
+      if (channel.isClosed || isEcho({ t: MSG.ERROR })) return
       if (err instanceof Abort) {
         channel.abort(err.abortValue, err.message)
         return
@@ -221,11 +228,16 @@ function sendTo(channel: SubjectChannel, isReceiving = () => false): Observer<un
       void channel.close()
     },
     complete() {
-      if (channel.isClosed || isReceiving()) return
+      if (channel.isClosed || isEcho({ t: MSG.COMPLETE })) return
       channel.send({ t: MSG.COMPLETE })
       void channel.close()
     },
   }
+}
+
+function isSame(a: SubjectMessage, b: SubjectMessage): boolean {
+  if (a.t === MSG.NEXT && b.t === MSG.NEXT) return Object.is(a.v, b.v)
+  return a.t === b.t
 }
 
 /** Passes on to `target` what the other end emits. */

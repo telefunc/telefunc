@@ -180,6 +180,7 @@ function RxJSDemo() {
           subject.subscribe((v) => {
             received.push(v)
             setResult(JSON.stringify({ received: [...received] }))
+            if (v === 'ping') subject.next('pong')
           })
           subject.next('ping')
         }}

@@ -109,18 +109,11 @@ async function onObservableFromClient(input$: Observable<string>) {
 }
 
 // === Subject: echo (server subscribes + sends back) ===
-//
-// Uses setTimeout to defer the echo call. The wire's re-entrancy guard blocks
-// sends on the SAME channel while processing an incoming MSG.NEXT — so a
-// synchronous `subject.next('echo:' + v)` inside the subscribe callback would
-// be silently dropped (still in the outer handler's sync stack). Deferring to
-// a fresh task breaks out of the re-entrant window and the send goes through.
+
 async function onSubjectEcho() {
   const subject = new Subject<string>()
   subject.subscribe((v) => {
-    if (!v.startsWith('echo:')) {
-      setTimeout(() => subject.next(`echo:${v}`), 0)
-    }
+    if (!v.startsWith('echo:')) subject.next(`echo:${v}`)
   })
   return subject
 }
@@ -233,14 +226,13 @@ async function onShieldObservableArg(input$: Observable<number>) {
   })
 }
 
-// Server returns a Subject, subscribes to it with NO error handler, and errors it once the page's message reached it.
+// Server returns a Subject, subscribes to it with NO error handler, and errors it when the page's message comes.
 // Server must not crash (onUnhandledError swallows).
 async function onSubjectNoHandler() {
   const subject = new Subject<string>()
   subject.subscribe((v) => {
     cleanupState.noHandlerReceived = v
-    // Once the wire handed the page's message over: it doesn't send the page what the subject does inside that.
-    queueMicrotask(() => subject.error(new Error('no-handler-error')))
+    subject.error(new Error('no-handler-error'))
   })
   const { onClose } = getContext()
   onClose(() => {
