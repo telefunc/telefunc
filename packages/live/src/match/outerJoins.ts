@@ -1,5 +1,5 @@
-export { asInnerJoins, extendedSides, testedItems, unpairFilteredSides, mayUse, pastJoins, pageOrder }
-export type { OuterJoin, ExtendedSide, JoinSide }
+export { asInnerJoins, extendedSides, testedItems, unpairFilteredSides, mayUse, pastJoins, pageOrder, refusesNulls }
+export type { OuterJoin, ExtendedSide, JoinSide, JoinedItems }
 
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
@@ -21,6 +21,10 @@ type ExtendedSide = { names: string[]; needed: string[] }
 /** A side of a join: its `FROM` item, and the names it adds to the scope. */
 type JoinSide = { item: Node; names: string[] }
 
+/** What a scope's joins tell of its items: the conditions, the null-extended sides, and the items of those that another
+ *  outer join's `ON` tests, as a `WHERE` would (`tested`). */
+type JoinedItems = { scope: Scope; filters: Filter[]; extendedSides: ExtendedSide[]; tested: Set<string> }
+
 /** `a LEFT JOIN b … WHERE b.x = 1` refuses an `a` row without a match in `b`, as an inner join does: read as one. Its
  *  `ON` then refuses the rows without a match in the joins before it. */
 function asInnerJoins(joins: OuterJoin[], filters: Filter[], scope: Scope, operands: Operands): void {
@@ -40,22 +44,33 @@ function refusesNulls(conjunct: Node, alias: Scoped, scope: Scope, operands: Ope
 }
 
 /** The null-extended sides of a join of `type`, itself on one when `nullable`; `on`: its conditions, `undefined` for one
- *  that can't be told. */
+ *  that can't be told. `extended`: the items a join inside a side null-extends. */
 function extendedSides(
   { type, nullable, on }: { type: string; nullable: boolean; on: (Node | undefined)[] },
   left: JoinSide,
   right: JoinSide,
-  scope: Scope,
+  { scope, extended }: { scope: Scope; extended: ReadonlySet<string> },
 ): ExtendedSide[] {
-  const both = [...left.names, ...right.names]
-  const extended = ({ item, names }: JoinSide, among: string[]): ExtendedSide => {
+  const usedBy = ({ item }: JoinSide, names: string[]) => {
     const uses = [...on, ...lateralItems(item)]
-    return { names, needed: among.filter((name) => mayUse(uses, name, scope)) }
+    return names.filter((name) => mayUse(uses, name, scope))
   }
-  if (type === 'JOIN_LEFT') return [extended(right, both)]
-  if (type === 'JOIN_RIGHT') return [extended(left, both)]
-  // A row of either side is there without the other.
-  if (type === 'JOIN_FULL') return [extended(left, left.names), extended(right, right.names)]
+  /** The rows of `side` are there only with one of `other`: any, when the `ON` uses none of its columns. */
+  const attachedTo = (side: JoinSide, other: JoinSide) => {
+    const used = usedBy(side, other.names)
+    if (used.length === 0) return other.names
+    return used
+  }
+  /** The rows of `side` are there without `other`, whose rows meet others of `side` once an item of theirs is `NULL`s. */
+  const meeting = (side: JoinSide, other: JoinSide) => usedBy(side, other.names).filter((name) => extended.has(name))
+  const extendedSide = (side: JoinSide, others: string[]): ExtendedSide => ({
+    names: side.names,
+    needed: [...usedBy(side, side.names), ...others],
+  })
+  if (type === 'JOIN_LEFT') return [extendedSide(right, attachedTo(right, left))]
+  if (type === 'JOIN_RIGHT') return [extendedSide(left, attachedTo(left, right))]
+  if (type === 'JOIN_FULL') return [extendedSide(left, meeting(left, right)), extendedSide(right, meeting(right, left))]
+  const both = [...left.names, ...right.names]
   if (nullable) return [{ names: both, needed: both }]
   return []
 }
@@ -72,34 +87,30 @@ function lateralItems(item: Node): Node[] {
 /** A null-extended side tested past its join's `ON` (in the `WHERE`, an inner join's `ON`, or the order of a page) may
  *  take the outer rows it attaches to out of the result, or bring them in, and so may the rows it needs: they are
  *  judged by their condition alone, not by those rows, but for an anti join's (`antiJoin()`). `order`: `pageOrder()`. */
-function unpairFilteredSides(
-  filters: Filter[],
-  order: (Node | undefined)[],
-  sides: ExtendedSide[],
-  scope: Scope,
-): void {
+function unpairFilteredSides(joined: JoinedItems, order: (Node | undefined)[]): void {
+  const { scope, filters } = joined
   const tests = [...pastJoins(filters), ...order]
   for (const [name, alias] of scope.aliases) {
     if (!alias.nullable || alias.role !== 'top') continue
     const testing = tests.filter((test) => mayUse([test], name, scope))
-    if (testing.length === 0) continue
+    if (testing.length === 0 || joined.tested.has(name)) continue
     alias.role = 'other'
     const edge = antiJoin(alias, testing, filters, scope)
     if (edge) filtersOuter(edge, 'anti', scope)
   }
-  for (const name of testedItems(tests, sides, scope)) {
+  for (const name of testedItems(tests, joined)) {
     const alias = scope.aliases.get(name)
     if (alias?.nullable && alias.role === 'top') alias.role = 'other'
   }
 }
 
 /** The items of null-extended sides `tests` may use, and those they need, which these need in turn. */
-function testedItems(tests: (Node | undefined)[], sides: ExtendedSide[], scope: Scope): Set<string> {
-  const extended = sides.flatMap(({ names }) => names)
-  const tested = new Set(extended.filter((name) => mayUse(tests, name, scope)))
+function testedItems(tests: (Node | undefined)[], joined: JoinedItems): Set<string> {
+  const extended = joined.extendedSides.flatMap(({ names }) => names)
+  const tested = new Set([...joined.tested, ...extended.filter((name) => mayUse(tests, name, joined.scope))])
   // A `Set` gives the names added while it's iterated too.
   for (const name of tested) {
-    for (const { names, needed } of sides) {
+    for (const { names, needed } of joined.extendedSides) {
       if (names.includes(name)) for (const each of needed) tested.add(each)
     }
   }

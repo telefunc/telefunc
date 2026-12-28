@@ -15,6 +15,7 @@ import {
   mayUse,
   pageOrder,
   pastJoins,
+  refusesNulls,
   testedItems,
   type ExtendedSide,
   type JoinSide,
@@ -40,6 +41,10 @@ type FromItems = {
   filters: Filter[]
   outerJoins: OuterJoin[]
   extendedSides: ExtendedSide[]
+  /** The items a join added so far null-extends. */
+  extended: Set<string>
+  /** Those of them another outer join's `ON` tests, as a `WHERE` would (`testedByOn()`). */
+  tested: Set<string>
   subqueries: (() => void)[]
   flags: Flags
   /** Analyzes a subquery of an item, in the scope around it. */
@@ -153,20 +158,27 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const { scope } = from
   const type = join.jointype as string
   const unlisted = scope.opaque.size
-  const leftNullable = nullable || type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
+  const extendsLeft = type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
+  const extendsRight = type === 'JOIN_LEFT' || type === 'JOIN_FULL'
   // spellcheck-ignore: `larg` is the parse tree's name
-  const [left, leftSide] = addSide(join.larg, leftNullable, from)
-  const rightNullable = nullable || type === 'JOIN_LEFT' || type === 'JOIN_FULL'
-  const [right, rightSide] = addSide(join.rarg, rightNullable, from)
-  const filtered = filteredByOn(type, nullable, left, right)
-  const conditions = joinConditions(join, left, right, scope.opaque.size === unlisted)
-  from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, leftSide, rightSide, scope))
-  const conjuncts = conditions.filter((conjunct) => conjunct !== undefined)
-  const on = conjuncts.map((conjunct): Filter => ({ conjunct, nullableOnly: filtered }))
+  const left = addSide(join.larg, nullable || extendsLeft, from)
+  const right = addSide(join.rarg, nullable || extendsRight, from)
+  const conditions = joinConditions(join, left.aliases, right.aliases, scope.opaque.size === unlisted)
+  from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, left, right, from))
+  const filtered = filteredByOn(type, nullable, left.aliases, right.aliases)
+  const mayBeOut = namesMayBeOut(type, nullable, left, right)
+  const on: Filter[] = []
+  for (const conjunct of conditions) {
+    const tested = testedByOn(conjunct, mayBeOut, from)
+    for (const name of tested) from.tested.add(name)
+    if (conjunct) on.push({ conjunct, nullableOnly: filtered?.filter((alias) => !tested.has(alias.name)) })
+  }
   from.filters.push(...on)
+  if (extendsLeft) for (const name of left.names) from.extended.add(name)
+  if (extendsRight) for (const name of right.names) from.extended.add(name)
   const [side, ...more] = filtered ?? []
   if (side && more.length === 0 && !nullable) from.outerJoins.push({ side, on })
-  return [...left, ...right]
+  return [...left.aliases, ...right.aliases]
 }
 
 /** The tables whose rows a join's `ON` filters: those of the null-extended side, as the other side's rows appear
@@ -179,11 +191,32 @@ function filteredByOn(type: string, nullable: boolean, left: Scoped[], right: Sc
   return undefined
 }
 
+/** The items of an outer join whose rows its `ON` may keep out of the result: those of the null-extended side, and of
+ *  both when the join is itself on such a side. */
+function namesMayBeOut(type: string, nullable: boolean, left: JoinSide, right: JoinSide): string[] {
+  if (nullable) return [...left.names, ...right.names]
+  if (type === 'JOIN_LEFT') return right.names
+  if (type === 'JOIN_RIGHT') return left.names
+  return []
+}
+
+/** The items of `names` that a join inside theirs null-extends and `conjunct` tests: when it may be true for their
+ *  `NULL`s, a row it refuses still matters, as the rows it attaches to may pass without it. */
+function testedByOn(conjunct: Node | undefined, names: string[], from: FromItems): Set<string> {
+  const { scope, analysis, extended } = from
+  const tests = (name: string) => {
+    if (!extended.has(name) || !mayUse([conjunct], name, scope)) return false
+    const alias = scope.aliases.get(name)
+    return !conjunct || !alias || !refusesNulls(conjunct, alias, scope, analysis.operands)
+  }
+  return new Set(names.filter(tests))
+}
+
 /** Adds a side of a join to the scope: its tables, and the names it adds. */
-function addSide(item: Node, nullable: boolean, from: FromItems): [Scoped[], JoinSide] {
+function addSide(item: Node, nullable: boolean, from: FromItems): JoinSide & { aliases: Scoped[] } {
   const before = new Set(namesIn(from.scope))
   const aliases = addFromItem(item, nullable, from)
-  return [aliases, { item, names: namesIn(from.scope).filter((name) => !before.has(name)) }]
+  return { item, aliases, names: namesIn(from.scope).filter((name) => !before.has(name)) }
 }
 
 function namesIn({ aliases, opaque }: Scope): string[] {
@@ -252,10 +285,10 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
 /** Whether a null-extended `LATERAL` subquery of the outer `FROM` only fills columns of the outer rows: nothing past
  *  the joins tests its columns, and before an `OFFSET` it joins each outer row to one row at most. */
 function onlyFills(sub: Node, from: FromItems): boolean {
-  const { select, scope, filters, extendedSides } = from
+  const { select, scope } = from
   const name = sub.alias?.aliasname
-  const tests = [...pastJoins(filters), ...pageOrder(select, scope)]
-  if (mayUse(tests, name, scope) || testedItems(tests, extendedSides, scope).has(name)) return false
+  const tests = [...pastJoins(from.filters), ...pageOrder(select, scope)]
+  if (mayUse(tests, name, scope) || testedItems(tests, from).has(name)) return false
   // An outer row skipped as several rows moves the page.
   return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt)
 }

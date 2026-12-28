@@ -1427,6 +1427,18 @@ describe('a live read of a table and a child table of it', () => {
       'delete from c where id = 10',
     ],
     [
+      'the side of a left join the ON of a right join after it tests',
+      'select p.id, q.id as q from p left join c on p.id = c.pid right join p q on q.id = p.id and c.id is null order by q.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
+      'the side of a left join the ON of a full join after it uses, whose other side the WHERE tests',
+      'select p.id from p left join c on p.id = c.pid full join p q on q.id = c.v where q.id is null order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
       'the side of a left join a page is ordered by',
       'select p.id from p left join c on p.id = c.pid order by c.v nulls first, p.id limit 1',
       'update c set w = 1',

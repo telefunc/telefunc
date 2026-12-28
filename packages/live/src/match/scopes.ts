@@ -39,6 +39,8 @@ function analyzeSelect(
     filters: [],
     outerJoins: [],
     extendedSides: [],
+    extended: new Set(),
+    tested: new Set(),
     subqueries: [],
     flags,
     analyzeSelect,
@@ -64,7 +66,7 @@ function analyzeSelect(
   for (const clause of [stmt.groupClause, stmt.havingClause, stmt.distinctClause, stmt.windowClause, stmt.valuesLists])
     analyzeExpression(clause, scope, analysis, { outputOnly: flags.outputOnly })
   analyzeOrdering(stmt, scope, analysis)
-  if (flags.top) unpairFilteredSides(from.filters, ordered, from.extendedSides, scope)
+  if (flags.top) unpairFilteredSides(from, ordered)
   tieAliases(edges, flags)
   return scope
 }
