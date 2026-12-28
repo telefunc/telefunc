@@ -1,0 +1,12 @@
+{
+  "scripts": {
+    "dev": "wrangler dev --port 3000"
+  },
+  "dependencies": {
+    "telefunc": "0.4.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  },
+  "type": "module"
+}

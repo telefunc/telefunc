@@ -129,20 +129,23 @@ liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), d
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link>, which exports `TelefuncDurableObject`.
 
-For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) with its query cache turned off, as the cache returns rows up to 75 seconds old:
+For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/), and turn off its query cache, which returns rows up to 75 seconds old:
 
-{/* spellcheck-ignore:on */}
 ```bash
-npx wrangler hyperdrive create app-db --connection-string="<your database's URL>" --caching-disabled
+npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
 ```
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<your hyperdrive config id>" }]
+
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  compatibilityFlags: ['nodejs_compat'],
+  env: {
+    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
+  },
 }
 ```
-{/* spellcheck-ignore:off */}
 
 A Worker can't keep a database connection between requests, so export a function that connects, and call it in each telefunction:
 
@@ -161,15 +164,16 @@ export function connect() {
 
 For D1, use Drizzle or Kysely, and wrap `env.DB` once:
 
-{/* spellcheck-ignore:on */}
-```jsonc
-// wrangler.jsonc
-{
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
-  "d1_databases": [{ "binding": "DB", "database_name": "app", "database_id": "<your database's id>" }]
+```ts ts-only
+// cloudflare.config.ts
+
+worker: {
+  // ...
+  env: {
+    DB: bindings.d1({ name: 'app' }),
+  },
 }
 ```
-{/* spellcheck-ignore:off */}
 
 ```ts
 // database.ts
