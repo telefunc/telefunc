@@ -4,7 +4,8 @@ import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract } from './contracts.js'
-import { readMessage, updateMessage } from './syncMessages.js'
+import { sendEdits } from './sendEdits.js'
+import { readMessage } from './syncMessages.js'
 import { whileHeld } from './whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
@@ -14,16 +15,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     const channel = context.createChannel({ channelId, maxFrameBytes })
     Y.applyUpdate(doc, update, channel)
 
-    doc.on('update', (update, origin) => {
-      if (origin === channel || channel.isClosed) return
-      try {
-        void channel.sendBinary(updateMessage(update))
-      } catch (err) {
-        // Too large to send: the page's later edits build on this one, so none would arrive
-        channel.abort()
-        throw err
-      }
-    })
+    sendEdits(doc, channel)
     channel.listenBinary(
       whileHeld(doc, (doc, message) => {
         readMessage(doc, createDecoder(message), { origin: channel })

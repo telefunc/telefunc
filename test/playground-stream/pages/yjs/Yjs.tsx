@@ -7,6 +7,9 @@ import { close } from 'telefunc/client'
 import '@telefunc/yjs/awareness'
 import { onOpenDoc, onOpenReadOnly } from './Yjs.telefunc'
 
+/** Over the `config.maxPayloadSize` of every lane */
+const tooLarge = 'x'.repeat(5 * 2 ** 20)
+
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
 async function openDoc(guid: string, userName: string) {
@@ -78,6 +81,7 @@ function YjsDemo() {
     if (!session) return
     const textToAdd = new URLSearchParams(location.search).get('write') ?? 'hello'
     const text = session.doc.getText('content')
+    if (textToAdd === 'hello') text.insert(0, tooLarge)
     text.insert(text.length, textToAdd)
     if (textToAdd === 'hello') session.awareness.setLocalStateField('user', { name: 'Alice (editing)' })
   }
