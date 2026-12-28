@@ -364,19 +364,16 @@ function wireProxyObservable(
     }
   })
 
-  channel.onClose((err) => {
-    for (const sub of subscribers.values()) end(sub, err)
-    subscribers.clear()
-  })
-
   const observable = new Observable<unknown>((subscriber) => {
     const id = nextId++
     subscribers.set(id, subscriber)
     tetherTo(subscriber, observable) // also one made through `pipe()`
     if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
+    const unlisten = channel.onClose((err) => end(subscriber, err)) // at once if it's closed already
     return () => {
       untether(subscriber)
       subscribers.delete(id)
+      unlisten()
       if (!channel.isClosed) channel.send({ t: OBS_MSG.UNSUBSCRIBE, id })
     }
   })

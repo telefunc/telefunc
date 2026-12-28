@@ -1,7 +1,7 @@
 import { Subject } from 'rxjs'
 import type { ChannelBase } from 'telefunc'
-import { expect, test } from 'vitest'
-import { wireSourceSubject, type SubjectMessage } from './shared.js'
+import { describe, expect, test } from 'vitest'
+import { wireProxyObservable, wireProxySubject, wireSourceSubject, type SubjectMessage } from './shared.js'
 
 /** One end of a channel: `receive()` is the other end's message, `end()` what ends the channel. */
 function channelEnd() {
@@ -53,4 +53,25 @@ test('a Subject returned to 10,000 pages one after another still reaches the nex
   page.receive({ t: 's' })
   cursors.next('moved')
   expect(page.sent).toEqual([{ t: 'n', v: 'moved' }])
+})
+
+describe('a subscription made after the channel ended', () => {
+  const error = new Error('connection lost')
+  test.each([
+    { how: 'completes after a close', err: null, expected: ['complete'] },
+    { how: 'gets the error the channel ended with', err: error, expected: [error] },
+  ])('$how', ({ err, expected }) => {
+    const subjectEnd = channelEnd()
+    const observableEnd = channelEnd()
+    const { subject } = wireProxySubject(subjectEnd.channel)
+    const { observable } = wireProxyObservable(observableEnd.channel)
+    subjectEnd.end(err)
+    observableEnd.end(err)
+
+    for (const returned of [subject, observable]) {
+      const events: unknown[] = []
+      returned.subscribe({ error: (e) => events.push(e), complete: () => events.push('complete') })
+      expect(events).toEqual(expected)
+    }
+  })
 })
