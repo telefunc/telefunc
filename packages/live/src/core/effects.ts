@@ -74,7 +74,7 @@ function actionOf(key: ForeignKey, write: Write, assigned?: string[]): 'delete' 
 function tablesChangedBy(written: Written[], catalog: Catalog): TableSet {
   const reached = new Set<string>()
   const seen = new Set<string>()
-  /** Whether the catalog names every table writing `id` changes; the last effect is visited first. */
+  /** Whether the catalog names every table writing `id` changes. */
   const visit = ([id, write]: Written): boolean => {
     const key = `${write}\0${id}`
     if (seen.has(key)) return true
@@ -84,9 +84,9 @@ function tablesChangedBy(written: Written[], catalog: Catalog): TableSet {
     if (!table) return true
     const effects = sideEffects(table, write)
     if (effects === 'all') return false
-    return effects.toReversed().every(visit)
+    return effects.every(visit)
   }
-  if (!written.toReversed().every(visit)) return 'all'
+  if (!written.every(visit)) return 'all'
   return reached
 }
 

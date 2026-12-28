@@ -121,11 +121,11 @@ function columnsUsed(table: Table, policies: (Node[] | null)[]): Set<string> {
  *  its descendants changes besides their rows: a write to it reaches theirs. */
 function inherit(rows: CatalogRow['tables'], tables: Map<string, Table>): void {
   const parentsOf = new Map(rows.map((t) => [`${t.schema}.${t.name}`, t.parents ?? []]))
-  /** Adds the ancestors of `table` reached through the parents of `child`, the last parent first. */
+  /** Adds the ancestors of `table` reached through the parents of `child`. */
   const addAncestors = (table: Table, child: Table): void => {
     const parents = parentsOf.get(child.id)
     assert(parents)
-    for (const id of parents.toReversed()) {
+    for (const id of parents) {
       const ancestor = tables.get(id)
       if (!ancestor || table.ancestors.includes(ancestor.id)) continue
       table.ancestors.push(ancestor.id)
