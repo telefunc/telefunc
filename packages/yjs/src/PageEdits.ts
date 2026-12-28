@@ -3,19 +3,26 @@ export { PageEdits }
 import type { ClientReviverContext } from 'telefunc/client'
 import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
-import type { Edits } from './contracts.js'
+import { SERVER_FELL_BEHIND, type Edits } from './contracts.js'
 import type { Doc } from './Doc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
 import { blankUpdate, holdsMore, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
 
-type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
+type Channel = Pick<
+  ReturnType<ClientReviverContext['createChannel']>,
+  'isClosed' | 'isConnected' | 'sendBinary' | 'abort' | '_assertFits' | '_maxMessageBytes'
+>
+
+/** What the server may lack once the page is back: the doc as of the first edit without a connection, and each later one. */
+type Offline = { doc: Uint8Array; edits: Uint8Array[] }
 
 /** Sends the page's edits of `doc`, and takes back those that fail: too large to send, or refused by the server. */
 class PageEdits {
   /** The edits that weren't sent, until they are taken back at the end of the current turn. */
   private unsent: Y.Transaction[] = []
   private error: unknown
-  /** How much of what this page inserted was sent. */
+  private offline: Offline | null = null
+  /** How much of what this page inserted was sent, or waits in `offline`. */
   private sentClock = 0
   private isTakingBack = false
 
@@ -39,26 +46,22 @@ class PageEdits {
     })
   }
 
-  /** Goes on over another channel, to a server whose doc holds `update`. What the page wrote without a connection is one
-   *  edit. */
+  /** Goes on over another channel, to a server whose doc holds `update`, and sends what that doc lacks. */
   reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
     this.takeBackUnsent()
-    const { doc } = this
     const couldEdit = this.edits !== 'refused'
     this.channel = channel
     this.edits = edits
     const server = snapshotOf(update)
-    this.sentClock = server.sv.get(doc.clientID) ?? 0
-    if (!holdsMore(doc, server)) return
-    try {
-      if (edits === 'refused') throw refusedError()
-      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
-      this.sentClock = Y.getState(doc.store, doc.clientID)
-    } catch (error) {
-      this.returnTo(server)
-      // Else a server that restarted with an older copy lacks what others wrote
-      if (couldEdit) doc._fail(error)
+    const isMissing = holdsMore(this.doc, server)
+    if (isMissing && edits !== 'refused') {
+      this.sendMissing(server)
+      return
     }
+    this.offline = null
+    this.returnTo(server)
+    // Else a server that restarted with an older copy lacks what others wrote
+    if (isMissing && couldEdit) this.doc._fail(refusedError())
   }
 
   receive(message: Uint8Array): void {
@@ -90,14 +93,41 @@ class PageEdits {
 
   private send(update: Uint8Array, edit: Y.Transaction): void {
     if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
-    // Without a connection, `reconnect()` sends it
-    if (this.channel.isClosed) return
     const { store, clientID } = this.doc
     const blank = blankUpdate(clientID, this.sentClock, edit.beforeState.get(clientID) ?? 0)
     if (blank) update = Y.mergeUpdates([blank, update])
-    void this.channel.sendBinary(updateMessage(update))
+    const message = updateMessage(update)
+    this.channel._assertFits(message)
+    if (this.channel.isConnected) this.offline = null
+    else this.keepOffline(update)
+    if (!this.channel.isClosed) void this.channel.sendBinary(message)
     this.sentClock = Y.getState(store, clientID)
     this.forgetDeleted(edit)
+  }
+
+  private keepOffline(update: Uint8Array): void {
+    if (this.offline) this.offline.edits.push(update)
+    else this.offline = { doc: Y.encodeStateAsUpdate(this.doc), edits: [] }
+  }
+
+  private sendMissing(server: Y.Snapshot): void {
+    const { doc, channel } = this
+    if (!this.offline) {
+      this.offline = { doc: Y.encodeStateAsUpdate(doc), edits: [] }
+      this.sentClock = Y.getState(doc.store, doc.clientID)
+    }
+    const missing = [Y.diffUpdate(this.offline.doc, Y.encodeStateVector(server.sv)), ...this.offline.edits]
+    try {
+      const together = updateMessage(Y.mergeUpdates(missing))
+      let messages = [together]
+      if (together.byteLength > channel._maxMessageBytes) messages = missing.map((update) => updateMessage(update))
+      for (const message of messages) void channel.sendBinary(message)
+      this.offline = null
+    } catch (error) {
+      // Each edit had passed by itself, so nothing is undone
+      channel.abort(SERVER_FELL_BEHIND)
+      doc._fail(error)
+    }
   }
 
   private takeBackUnsent(): void {

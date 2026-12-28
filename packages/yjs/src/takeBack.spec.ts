@@ -204,6 +204,37 @@ test('what was written without a connection arrives, or is undone where it is re
   expect(errors).toBe(1)
 })
 
+test('edits made without a connection arrive, except one that is too large by itself', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  let errors = 0
+  page.doc.onError(() => errors++)
+  await page.loseConnection()
+  page.connection.channel.isClosed = true
+  const photos = page.doc.getArray<string>('photos')
+  for (const photo of ['a', 'b', 'c']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
+  photos.push(['d'.repeat(2 * MAX_BYTES)])
+  await Promise.resolve()
+  expect([photos.length, errors]).toEqual([3, 1])
+  photos.push(['e'])
+  page.reconnect('asked')
+  await exchange(page)
+  expect(server.getArray('photos').toArray()).toEqual(photos.toArray())
+  expect([photos.length, errors]).toEqual([4, 1])
+})
+
+test('a page keeps its doc where a server that lost it accepts no message as large', async () => {
+  const page = openPage(new Doc('doc'))
+  let errors = 0
+  page.doc.onError(() => errors++)
+  const photos = page.doc.getArray<string>('photos')
+  for (const photo of ['a', 'b']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
+  await exchange(page)
+  await page.loseConnection()
+  page.reconnect('asked', new Doc('doc'))
+  expect([photos.length, errors, page.connection.channel.isClosed]).toEqual([2, 1, true])
+})
+
 test('a page that is not allowed to edit is told once, and not again when it opens the doc again', async () => {
   const page = openPage(new Doc('doc'))
   page.may.edit = false
@@ -272,8 +303,9 @@ function openPage(server: Doc, edits: Edits = 'asked') {
       channel.isConnected = false
       for (const { queue } of [toServer, toPage]) queue.length = 0
     },
-    reconnect(newEdits: Edits) {
+    reconnect(newEdits: Edits, newServer = server) {
       edits = newEdits
+      server = newServer
       this.connection.serverChannel.isClosed = true
       const update = Y.encodeStateAsUpdate(server)
       this.connection = openConnection(server, edits, may)
@@ -302,11 +334,19 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
   const channel = {
     isClosed: false,
     isConnected: true,
+    _maxMessageBytes: MAX_BYTES,
+    _assertFits(message: Uint8Array) {
+      if (message.byteLength > MAX_BYTES) throw new Error('Too large')
+    },
     sendBinary(message: Uint8Array) {
       if (this.isClosed) throw new Error('Closed')
-      if (message.byteLength > MAX_BYTES) throw new Error('Too large')
+      this._assertFits(message)
       if (this.isConnected) void toServer.send(message)
       return Promise.resolve()
+    },
+    abort() {
+      this.isClosed = true
+      this.isConnected = false
     },
   }
   return { channel, serverChannel, serverEnd, toServer, toPage }
