@@ -4,7 +4,7 @@ import { expect, describe, it } from 'vitest'
 const filePath = '/root/server/foo.telefunc.js'
 
 describe('getExportList()', () => {
-  it('returns the export list', async () => {
+  it('returns the export list', () => {
     const src = [
       "import { db } from './db.js'",
       'export function onFoo() {}',
@@ -12,20 +12,20 @@ describe('getExportList()', () => {
       'export { sendBar }',
       'export const onBaz = async () => db.query()',
     ].join('\n')
-    expect(await getExportList(src, filePath)).toEqual([
+    expect(getExportList(src, filePath)).toEqual([
       { exportName: 'onFoo', localName: 'onFoo' },
       { exportName: 'sendBar', localName: 'sendBar' },
       { exportName: 'onBaz', localName: 'onBaz' },
     ])
   })
 
-  it("re-exports are forbidden — there's no local binding the generated code could reference", async () => {
-    await expect(getExportList("export { onFoo } from './x.js'", filePath)).rejects.toThrowError(
+  it("re-exports are forbidden — there's no local binding the generated code could reference", () => {
+    expect(() => getExportList("export { onFoo } from './x.js'", filePath)).toThrowError(
       "The telefunc file /root/server/foo.telefunc.js contains `export { onFoo } from './x.js'` which isn't supported",
     )
   })
 
-  it('all re-export forms are caught', async () => {
+  it('all re-export forms are caught', () => {
     const srcs = [
       "export { origName as onFoo } from './x.js'",
       "export * from './x.js'",
@@ -33,17 +33,31 @@ describe('getExportList()', () => {
       "export{onFoo}from'./x.js'",
     ]
     for (const src of srcs) {
-      await expect(getExportList(src, filePath), src).rejects.toThrowError("which isn't supported")
+      expect(() => getExportList(src, filePath), src).toThrowError("which isn't supported")
     }
   })
 
-  it("type-only re-exports are fine — they're erased at compile time", async () => {
+  it("type-only re-exports are fine — they're erased at compile time", () => {
     const src = ["export type { SomeType } from './x.js'", 'export function onFoo() {}'].join('\n')
-    expect(await getExportList(src, filePath)).toEqual([{ exportName: 'onFoo', localName: 'onFoo' }])
+    expect(getExportList(src, filePath)).toEqual([{ exportName: 'onFoo', localName: 'onFoo' }])
   })
-  it('a file with JSX', async () => {
+
+  it('several names in one statement, types, and an overloaded function', () => {
+    const src = [
+      'export const { onA, b: onB } = getTelefunctions(), onC = async () => {}',
+      'export { type Todo, onD as onE }',
+      'export declare function onF(): void',
+      'export function onG(id: string): Todo',
+      'export function onG(id: number): Todo',
+      'export function onG(id: unknown) {}',
+    ].join('\n')
+    const names = getExportList(src, '/root/server/foo.telefunc.ts').map(({ exportName }) => exportName)
+    expect(names).toEqual(['onA', 'onB', 'onC', 'onE', 'onG'])
+  })
+
+  it('a file with JSX', () => {
     const src = "export async function onInvite() { return send(<p>You're <b>invited</b></p>) }"
     const exports = [{ exportName: 'onInvite', localName: 'onInvite' }]
-    expect(await getExportList(src, '/root/server/foo.telefunc.tsx')).toEqual(exports)
+    expect(getExportList(src, '/root/server/foo.telefunc.tsx')).toEqual(exports)
   })
 })

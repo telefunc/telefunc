@@ -16,7 +16,6 @@
     "@brillout/picocolors": "^1.0.28",
     "@brillout/vite-plugin-server-entry": "^0.7.25",
     "crossws": "^0.4.17",
-    "es-module-lexer": "^1.7.0",
     "magic-string": "^0.30.17",
     "ts-morph": "^26.0.0"
   },

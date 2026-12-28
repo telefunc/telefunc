@@ -1,0 +1,42 @@
+export { transformModule }
+
+import path from 'node:path'
+import { assert } from '../../../utils/assert.js'
+import { toPosixPath } from '../../../utils/path.js'
+import type { SourceMap } from '../../webpack/types.js'
+import { addExtensionImports } from '../addExtensionImports.js'
+import type { Extensions } from '../extensionImports.js'
+import { transformTelefuncFileClientSide } from './transformTelefuncFileClientSide.js'
+import { transformTelefuncFileServerSide } from './transformTelefuncFileServerSide.js'
+
+type ModuleInfo = {
+  id: string
+  root: string
+  isServerSide: boolean
+  isDev: boolean
+  extensions: Extensions
+  /** The bundler keeps the result between builds, until one of the files it came from changes. */
+  addDependency: (file: string) => void
+}
+
+type Transformed = { code: string; map?: SourceMap }
+
+/** What webpack and Turbopack do to a module of the app. */
+function transformModule(code: string, map: SourceMap | undefined, module: ModuleInfo): Transformed {
+  const id = toPosixPath(module.id)
+  const root = toPosixPath(module.root)
+  const { isServerSide, isDev, extensions, addDependency } = module
+  // The extensions are the app's `@telefunc/*` dependencies
+  addDependency(path.join(module.root, 'package.json'))
+
+  let res: Transformed | undefined = { code, map }
+  if (id.includes('.telefunc.')) {
+    const addDependencies = (files: string[]) => files.forEach((file) => addDependency(path.normalize(file)))
+    if (isServerSide) res = transformTelefuncFileServerSide(code, id, root, isDev, addDependencies)
+    else res = transformTelefuncFileClientSide(code, id, root)
+    assert(res)
+  }
+  // The extension imports go on the first line of code, so the source map's lines stay valid
+  const withExtensions = addExtensionImports(res.code, id, extensions, isServerSide)
+  return { code: withExtensions?.code ?? res.code, map: res.map }
+}

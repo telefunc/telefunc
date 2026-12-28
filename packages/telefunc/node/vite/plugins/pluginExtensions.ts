@@ -2,7 +2,8 @@ export { pluginExtensions }
 
 import { isCSSRequest, type Plugin } from 'vite'
 import path from 'node:path'
-import { addExtensionImports, getExtensions, type Extensions } from '../../shared/extensionImports.js'
+import { addExtensionImports } from '../../shared/addExtensionImports.js'
+import { getExtensions, type Extensions } from '../../shared/extensionImports.js'
 import { toPosixPath } from '../../../utils/path.js'
 
 function pluginExtensions(): Plugin[] {
@@ -23,10 +24,10 @@ function pluginExtensions(): Plugin[] {
       },
       transform: {
         filter: { code: 'telefunc', id: { exclude: /node_modules/ } },
-        async handler(code, id, options) {
+        handler(code, id, options) {
           // Vite serves `<link>` stylesheets as raw CSS (`?direct`) in dev, which is not JavaScript
           if (isCSSRequest(id)) return
-          return await addExtensionImports(code, id, extensions, Boolean(options?.ssr))
+          return addExtensionImports(code, id, extensions, Boolean(options?.ssr))
         },
       },
     },

@@ -37,9 +37,9 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) {
-            return await transformTelefuncFileClientSide(code, id, root)
+            return transformTelefuncFileClientSide(code, id, root)
           } else {
-            return await transformTelefuncFileServerSide(code, id, root, isDev)
+            return transformTelefuncFileServerSide(code, id, root, isDev)
           }
         },
       },

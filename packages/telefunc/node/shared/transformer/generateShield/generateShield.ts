@@ -47,14 +47,18 @@ function generateShield(
   const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
   // Before getProject(), which fails on a wrong config
   if (tsConfigFilePath) addDependencies?.(getTsConfigFiles(tsConfigFilePath))
-  const project = getProject(telefuncFilePath, telefuncFileCode, appRootDir)
+  const project = getProject(telefuncFilePath, telefuncFileCode, appRootDir, tsConfigFilePath)
   const shieldCode = generateShieldCode(project, telefuncFilePath, exportList)
   addDependencies?.(getTypeFiles(project.getSourceFileOrThrow(telefuncFilePath), project))
   return shieldCode
 }
 
-function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootDir: string, isTest?: true): Project {
-  const tsConfigFilePath = isTest ? null : findTsConfig(telefuncFilePath, appRootDir)
+function getProject(
+  telefuncFilePath: string,
+  telefuncFileCode: string,
+  appRootDir: string,
+  tsConfigFilePath: string | null,
+): Project {
   const key = tsConfigFilePath ?? '__no_tsconfig'
   const compilerOptions = {
     // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
@@ -181,8 +185,8 @@ function getShieldTypes(project: Project, checker: ts.TypeChecker): ShieldTypes 
 
 async function testGenerateShield(telefuncFileCode: string): Promise<string> {
   const telefuncFilePath = path.join(__dirname_, `virtual-${genRandomId()}.telefunc.ts`)
-  const project = getProject(telefuncFilePath, telefuncFileCode, '/fake-user-root-dir/', true)
-  const exportList = await getExportList(telefuncFileCode, telefuncFilePath)
+  const project = getProject(telefuncFilePath, telefuncFileCode, '/fake-user-root-dir/', null)
+  const exportList = getExportList(telefuncFileCode, telefuncFilePath)
   return generateShieldCode(project, telefuncFilePath, exportList)
 }
 

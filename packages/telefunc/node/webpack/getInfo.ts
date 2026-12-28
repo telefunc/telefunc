@@ -1,10 +1,10 @@
 export { getInfo }
 export { getRoot }
 
-import type { Loader, Compiler } from './types.js'
+import type { WebpackLoader, Compiler } from './types.js'
 import { assert } from '../../utils/assert.js'
 
-function getInfo(loader: Loader): {
+function getInfo(loader: WebpackLoader): {
   id: string
   root: string
   isClientSide: boolean

@@ -13,7 +13,7 @@ import path from 'node:path'
 const TYPESCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts']
 
 /** `addDependencies()` gets the other files that decide the result, for a bundler that keeps it between builds. */
-async function transformTelefuncFileServerSide(
+function transformTelefuncFileServerSide(
   src: string,
   id: string,
   appRootDir: string,
@@ -23,7 +23,7 @@ async function transformTelefuncFileServerSide(
   assertPosixPath(id)
   assertPosixPath(appRootDir)
 
-  const exportList = await getExportList(src, id)
+  const exportList = getExportList(src, id)
   const codeDecoration = decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)
 
   let codeShield: string | undefined
