@@ -14,7 +14,7 @@ Server-side.
 | `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -32,7 +32,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
-| `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="/room#run-a-game-or-a-bot-on-the-server">hidden participant</Link>. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="/room#run-a-game-or-a-bot-on-the-server">hidden participant</Link>. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |

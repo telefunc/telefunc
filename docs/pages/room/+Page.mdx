@@ -300,6 +300,13 @@ onKeyPress((key) => me.send(host, { key }))
 
 A *track* keeps one kind of message apart from the others. `lossy: true` lets a slow player skip to the newest state.
 
+With `unique: 'reject'`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
+
+```ts
+const host = await room.join({ identity: 'host', hidden: true, unique: 'reject' })
+if (host) startMatch(room, host)
+```
+
 ## Stream audio or video
 
 ```js
