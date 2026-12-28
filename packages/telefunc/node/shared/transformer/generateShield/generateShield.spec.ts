@@ -356,6 +356,20 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     `)
   })
 
+  it('callback beside types that contain each other over countless paths', async () => {
+    const filters = Array.from(
+      { length: 27 },
+      (_, i) => `type Filter${i} = { id?: number; next?: Filter${i + 1}; far?: Filter${i + 2} }`,
+    )
+    const code = `${filters.join('\n')}
+type Filter27 = { id?: number }
+type Filter28 = { id?: number }
+export function onWide(a: { filter: Filter0; onProgress: () => Promise<string> }) {}`
+    expect(await testGenerateShield(code)).toContain(
+      '__applyArgumentShields(onWide, { "0.onProgress": { return: [__telefunc_t.string] } });',
+    )
+  })
+
   it('callback inside a NAMED interface is NOT recursed → no sub-shield (only anonymous and mapped objects descend)', async () => {
     const code = `interface NamedOpts { onProgress: (n: number) => void }
 export function onNamedOpts(opts: NamedOpts) {}`

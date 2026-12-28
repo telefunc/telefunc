@@ -4,6 +4,7 @@ import { ts } from 'ts-morph'
 import { toPathKey } from '../../../../utils/pathKey.js'
 import { getMember } from './getMember.js'
 import { isObjectType } from './isObjectType.js'
+import { isTooLarge } from './isTooLarge.js'
 import { isTuple, type ShieldWriter } from './ShieldWriter.js'
 
 /** A generic type can contain larger and larger instances of itself: at most this many are searched inside each other. */
@@ -29,17 +30,12 @@ function writeArgumentShields(telefunction: ts.Type, writer: ShieldWriter): stri
   })
 }
 
-/** Descends into tuples, mapped types and anonymous objects only: named types and arrays have no nested shields.
- *  `value` is a `__telefunc_Type`. */
+/** `value` is a `__telefunc_Type`. */
 function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, parents: ts.Type[] = []): Site[] {
-  const { checker, shieldTypes } = writer
-  const path = toPathKey(segments)
-  // `onProgress?: () => void` is `undefined` or a function
-  const type = checker.getNonNullableType(getMember(value, 'type', checker))
-  const isCallable = checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0
-  if (isCallable) return [{ path, callable: value, shields: [] }]
-  const marker = checker.getPropertiesOfType(type).find((property) => property.escapedName === shieldTypes.markerName)
-  if (marker) return [{ path, shields: checker.getPropertiesOfType(checker.getTypeOfSymbol(marker)) }]
+  const { checker } = writer
+  const site = readSite(value, writer)
+  if (site) return [{ path: toPathKey(segments), ...site }]
+  const type = readType(value, checker)
   // The type contains itself
   if (parents.includes(type)) return []
   // The instances of a generic type share its symbol
@@ -47,15 +43,51 @@ function findSites(value: ts.Type, segments: string[], writer: ShieldWriter, par
     writer.isIncomplete = true
     return []
   }
-  const findInside = (child: ts.Type, segment: string) =>
-    findSites(child, [...segments, segment], writer, [...parents, type])
+  if (!searchSite(value, writer)) return []
+  return readInside(value, checker).flatMap(({ segment, inside }) =>
+    findSites(inside, [...segments, segment], writer, [...parents, type]),
+  )
+}
+
+/** Whether there is a site inside: this reads each type once, while there can be countless paths to a type. */
+function searchSite(value: ts.Type, writer: ShieldWriter): boolean {
+  const { checker } = writer
+  const values = new Map([[readType(value, checker), value]])
+  // This loop also goes over the values that it adds
+  for (const [type, found] of values) {
+    if (readSite(found, writer)) return true
+    if (isTooLarge(type, values.size, checker)) {
+      writer.isIncomplete = true
+      continue
+    }
+    for (const { inside } of readInside(found, checker)) values.set(readType(inside, checker), inside)
+  }
+  return false
+}
+
+function readSite(value: ts.Type, { checker, shieldTypes }: ShieldWriter): Omit<Site, 'path'> | null {
+  const type = readType(value, checker)
+  if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0) return { callable: value, shields: [] }
+  const marker = checker.getPropertiesOfType(type).find((property) => property.escapedName === shieldTypes.markerName)
+  if (marker) return { shields: checker.getPropertiesOfType(checker.getTypeOfSymbol(marker)) }
+  return null
+}
+
+/** Only of tuples, mapped types and anonymous objects: named types and arrays have no nested shields. */
+function readInside(value: ts.Type, checker: ts.TypeChecker): { segment: string; inside: ts.Type }[] {
   const inside = checker.getNonNullableType(getMember(value, 'inside', checker))
   if (isTuple(inside, checker)) {
-    return checker.getTypeArguments(inside).flatMap((element, i) => findInside(element, String(i)))
+    return checker.getTypeArguments(inside).map((element, i) => ({ segment: String(i), inside: element }))
   }
-  if (!isAnonymousOrMapped(type)) return []
-  const properties = checker.getPropertiesOfType(inside)
-  return properties.flatMap((property) => findInside(checker.getTypeOfSymbol(property), property.name))
+  if (!isAnonymousOrMapped(readType(value, checker))) return []
+  return checker
+    .getPropertiesOfType(inside)
+    .map((property) => ({ segment: property.name, inside: checker.getTypeOfSymbol(property) }))
+}
+
+/** `onProgress?: () => void` is `undefined` or a function: this is the function. */
+function readType(value: ts.Type, checker: ts.TypeChecker): ts.Type {
+  return checker.getNonNullableType(getMember(value, 'type', checker))
 }
 
 function isAnonymousOrMapped(type: ts.Type): boolean {
