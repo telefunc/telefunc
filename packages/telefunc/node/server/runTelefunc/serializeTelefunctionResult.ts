@@ -246,7 +246,6 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
   const { telefunctionName, telefuncFilePath, context: ofTelefunction, requestContext: ofRequest } = run
   const { streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
-  const types = getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers)
   return async (call) => {
     const requestContext = new RequestContext(ofRequest.request, ofRequest.signal)
     const context = { ...ofTelefunction, [REQUEST_CONTEXT]: requestContext }
@@ -256,7 +255,7 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
       const replacer = createReplacer(
         (value) => values.contextFor(value),
         (replaced) => values.onReplaced(replaced),
-        types,
+        getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers),
       )
       const text = stringifyValue(answer, 'answer', answer, replacer)
       values.finish(text)
