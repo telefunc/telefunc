@@ -14,6 +14,7 @@ export {
   onSharedSubjectOneErrors,
   onSubjectNoHandler,
   onSubjectPageLeaves,
+  onSubjectObserved,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
@@ -255,4 +256,10 @@ async function onSubjectPageLeaves(input$: Subject<string>) {
     cleanupState.pageLeavesReceived = v
   })
   input$.subscribe({ error: (err: Error) => (cleanupState.pageLeavesErrored = err.name) })
+}
+
+// Returns a Subject, and whether the server still has a subscriber to send its values to.
+async function onSubjectObserved() {
+  const subject = await onSubject()
+  return { subject, isObserved: async () => subject.observed }
 }

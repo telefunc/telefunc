@@ -17,11 +17,12 @@ import {
   onSharedSubjectOneErrors,
   onSubjectNoHandler,
   onSubjectPageLeaves,
+  onSubjectObserved,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
 } from './RxJS.telefunc'
-import { Subject as RxSubject, Observable as RxObservable } from 'rxjs'
+import { Subject as RxSubject, Observable as RxObservable, firstValueFrom } from 'rxjs'
 import { close } from 'telefunc/client'
 
 function RxJSDemo() {
@@ -180,9 +181,7 @@ function RxJSDemo() {
             received.push(v)
             setResult(JSON.stringify({ received: [...received] }))
           })
-          // Delay: both sides need the MSG.SUBSCRIBE roundtrip to complete
-          // before values flow bidirectionally.
-          setTimeout(() => subject.next('ping'), 200)
+          subject.next('ping')
         }}
       >
         Subject echo
@@ -404,18 +403,15 @@ function RxJSDemo() {
           setResult('')
           const subject = await onSubjectNoHandler()
           const received: string[] = []
-          // Sent until the server errors the subject: the page's subject sends nothing before the server's subscription
-          // reached it.
-          const sending = setInterval(() => subject.next('hello-from-client'), 100)
           subject.subscribe({
             next(v) {
               received.push(v)
             },
             error(err) {
-              clearInterval(sending)
               setResult(JSON.stringify({ received, error: String(err?.message ?? err) }))
             },
           })
+          subject.next('hello-from-client')
         }}
       >
         Subject no-handler (server survives)
@@ -433,6 +429,25 @@ function RxJSDemo() {
         }}
       >
         Subject whose page leaves
+      </button>
+
+      {/* Subject: unsubscribing stops the server's values, and close() completes whoever is still subscribed */}
+      <button
+        id="test-subject-unsubscribe"
+        onClick={async () => {
+          setResult('')
+          const returned = await onSubjectObserved()
+          const { subject, isObserved } = returned
+          await firstValueFrom(subject)
+          const observedAfterUnsubscribe = await isObserved()
+          let completed = false
+          subject.subscribe({ complete: () => (completed = true) })
+          const observedAgain = await isObserved()
+          await close(returned)
+          setResult(JSON.stringify({ observedAfterUnsubscribe, observedAgain, completed }))
+        }}
+      >
+        Subject unsubscribe, then close()
       </button>
 
       {/* Shield: all three data-flow paths (Subject arg, Subject return, Observable arg) */}

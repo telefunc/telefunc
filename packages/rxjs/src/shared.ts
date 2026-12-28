@@ -3,7 +3,8 @@ export {
   SERIALIZER_PREFIX_SUBJECT,
   MSG,
   OBS_MSG,
-  wireSubject,
+  wireSourceSubject,
+  wireProxySubject,
   wireSourceObservable,
   wireProxyObservable,
   swallowedErrors,
@@ -22,8 +23,7 @@ export type {
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import { tetherTo, untether } from 'telefunc/__internal'
-import type { Subject, Subscriber } from 'rxjs'
-import { Observable, isObservable, type Subscription } from 'rxjs'
+import { Observable, Subject, isObservable, type Observer, type Subscriber, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
 import { assert } from './assert.js'
 
@@ -91,129 +91,172 @@ type ObservableMessage =
 
 // === Subject wiring ===
 
+type SubjectChannel = ChannelBase<SubjectMessage, SubjectMessage>
+
 /**
- * Wire a Subject to a channel. Symmetric — both sides use the same function.
+ * Wire the SOURCE Subject (replacer side — owns the original Subject).
  *
- * - Overrides `_subscribe` to send MSG.SUBSCRIBE/MSG.UNSUBSCRIBE when local
- *   code subscribes/unsubscribes.
- * - On MSG.SUBSCRIBE from remote: creates a real `subject.subscribe()` that
- *   forwards values to the channel.
- * - On MSG.NEXT/ERROR/COMPLETE from remote: calls `subject.next/error/complete`
- *   directly. The re-entrancy guard prevents the forwarding subscription from
- *   echoing back to the originating channel.
- * - On channel close: just unsubscribes. Does NOT error the Subject — that's
- *   the caller's responsibility (reviver/replacer) because only they know
- *   whether the Subject is safe to terminate (per-request vs potentially shared).
+ * It gets what the remote side emits, and one subscription forwards its values while the remote side is subscribed.
+ * On channel close, only that subscription ends: other channels can share the Subject, so whether an error ends it too
+ * is up to the caller.
  */
-function wireSubject(
-  subject: Subject<unknown>,
-  channel: ChannelBase<SubjectMessage, SubjectMessage>,
-  validators?: ShieldValidators,
-) {
-  // Only populated on the server side — see subjectReplacer/subjectReviver in server.ts.
-  // Client side passes `undefined` since the server's emissions are trusted.
-  const validateNext = validators?.get('next')
-  let isProcessingRemote = false
+function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
-  let localSubscriberCount = 0
-
-  const remoteSubscribe = () => {
-    if (wire.remoteSub) return
-    wire.remoteSub = subject.subscribe({
-      next(v) {
-        if (channel.isClosed || isProcessingRemote) return
-        channel.send({ t: MSG.NEXT, v })
-      },
-      error(err) {
-        if (channel.isClosed || isProcessingRemote) return
-        if (err instanceof Abort) {
-          channel.abort(err.abortValue, err.message)
-          return
-        }
-        console.error('[telefunc:rxjs] Subject error:', err)
-        channel.send({ t: MSG.ERROR })
-        void channel.close()
-      },
-      complete() {
-        if (channel.isClosed || isProcessingRemote) return
-        channel.send({ t: MSG.COMPLETE })
-        void channel.close()
-      },
-    })
-    untether(wire.remoteSub) // only the app's subscriptions hold the Subject
-  }
-
-  const remoteUnsubscribe = () => {
-    wire.remoteSub?.unsubscribe()
-    wire.remoteSub = null
-  }
-
-  const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
-  ;(subject as any)._subscribe = function (subscriber: any) {
-    const subscription = origInternalSubscribe(subscriber)
-    if (subscription.closed) return subscription
-
-    tetherTo(subscriber, subject) // also one made through `pipe()`
-    localSubscriberCount++
-    if (localSubscriberCount === 1 && !channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
-
-    subscription.add(() => {
-      untether(subscriber)
-      localSubscriberCount--
-      if (localSubscriberCount === 0 && !channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
-    })
-
-    return subscription
-  }
-
-  // If the Subject already has observers (subscribed before wiring), notify
-  // the remote so it creates a remoteSub and starts forwarding values.
-  if (subject.observed && !channel.isClosed) {
-    localSubscriberCount = 1
-    channel.send({ t: MSG.SUBSCRIBE })
-  }
+  const receive = receiveInto(subject, channel, wire, validators)
+  let isProcessingRemote = false
 
   channel.listen((msg) => {
-    if (wire.closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
     isProcessingRemote = true
     try {
       switch (msg.t) {
         case MSG.SUBSCRIBE:
-          remoteSubscribe()
+          if (wire.closing || wire.remoteSub) break
+          wire.remoteSub = subject.subscribe(sendTo(channel, () => isProcessingRemote))
+          untether(wire.remoteSub) // only the app's subscriptions hold the Subject
           break
         case MSG.UNSUBSCRIBE:
-          remoteUnsubscribe()
+          stopForwarding(wire)
           break
-        case MSG.NEXT:
-          // Shield fail = silent drop (validator auto-logs). We deliberately don't throw a
-          // `ShieldValidationError` into the Subject here: the Subject may be shared across
-          // subscribers and terminating it on one bad client value would be disproportionate.
-          if (validateNext && validateNext(msg.v) !== true) break
-          subject.next(msg.v)
-          break
-        case MSG.ERROR: {
-          const err = new Error('Internal error — see logs')
-          markSwallowed(err)
-          subject.error(err)
-          void channel.close()
-          break
-        }
-        case MSG.COMPLETE:
-          subject.complete()
-          void channel.close()
-          break
+        default:
+          receive(msg)
       }
     } finally {
       isProcessingRemote = false
     }
   })
 
-  channel.onClose(() => {
-    remoteUnsubscribe()
-  })
+  channel.onClose(() => stopForwarding(wire))
 
   return wireLifetime(channel, wire)
+}
+
+/** Wire the PROXY Subject (reviver side — stands for the Subject at the channel's other end). */
+function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators) {
+  /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach the app. */
+  const wire: WireState = { closing: false }
+  const subject = new ProxySubject(channel, wire, validators)
+  return { subject, ...wireLifetime(channel, wire) }
+}
+
+/** Sends what the app emits, asks for the other end's values while the app is subscribed, and ends as the channel does. */
+class ProxySubject extends Subject<unknown> {
+  /** What the app emits: a send that throws is an unhandled rxjs error, as in any subscriber. */
+  private readonly outgoing = new Subject<unknown>()
+  private subscriberCount = 0
+  /** Asks the other end for its values, or to stop. It keeps the channel out of the fields, which `close()` walks. */
+  private readonly ask: (t: typeof MSG.SUBSCRIBE | typeof MSG.UNSUBSCRIBE) => void
+
+  constructor(channel: SubjectChannel, wire: WireState, validators?: ShieldValidators) {
+    super()
+    this.ask = (t) => {
+      if (!channel.isClosed) channel.send({ t })
+    }
+    this.outgoing.subscribe(sendTo(channel))
+    const incoming: Observer<unknown> = {
+      next: (value) => super.next(value),
+      error: (err) => super.error(err),
+      complete: () => super.complete(),
+    }
+    channel.listen(receiveInto(incoming, channel, wire, validators))
+    channel.onClose((err) => end(incoming, err))
+  }
+
+  override next(value: unknown) {
+    super.next(value)
+    this.outgoing.next(value)
+  }
+
+  override error(err: unknown) {
+    super.error(err)
+    this.outgoing.error(err)
+  }
+
+  override complete() {
+    super.complete()
+    this.outgoing.complete()
+  }
+
+  // `pipe()` and `asObservable()` subscribe through it too
+  override subscribe(
+    observerOrNext?: Partial<Observer<unknown>> | ((value: unknown) => void) | null,
+    error?: ((err: unknown) => void) | null,
+    complete?: (() => void) | null,
+  ): Subscription {
+    let subscription: Subscription
+    if (!observerOrNext || typeof observerOrNext === 'function') {
+      subscription = super.subscribe(observerOrNext, error, complete)
+    } else {
+      subscription = super.subscribe(observerOrNext)
+    }
+    if (subscription.closed) return subscription
+
+    tetherTo(subscription, this)
+    this.subscriberCount++
+    if (this.subscriberCount === 1) this.ask(MSG.SUBSCRIBE)
+    subscription.add(() => {
+      untether(subscription)
+      this.subscriberCount--
+      if (this.subscriberCount === 0) this.ask(MSG.UNSUBSCRIBE)
+    })
+    return subscription
+  }
+}
+
+/** Sends the other end what a Subject emits, all but what `isRemote` says came from there. */
+function sendTo(channel: SubjectChannel, isRemote = () => false): Observer<unknown> {
+  return {
+    next(v) {
+      if (channel.isClosed || isRemote()) return
+      channel.send({ t: MSG.NEXT, v })
+    },
+    error(err) {
+      if (channel.isClosed || isRemote()) return
+      if (err instanceof Abort) {
+        channel.abort(err.abortValue, err.message)
+        return
+      }
+      console.error('[telefunc:rxjs] Subject error:', err)
+      channel.send({ t: MSG.ERROR })
+      void channel.close()
+    },
+    complete() {
+      if (channel.isClosed || isRemote()) return
+      channel.send({ t: MSG.COMPLETE })
+      void channel.close()
+    },
+  }
+}
+
+/** Passes on to `target` what the other end emits. */
+function receiveInto(
+  target: Observer<unknown>,
+  channel: SubjectChannel,
+  wire: WireState,
+  validators?: ShieldValidators,
+) {
+  // Only populated on the server side — see subjectReplacer/subjectReviver in server.ts.
+  // Client side passes `undefined` since the server's emissions are trusted.
+  const validateNext = validators?.get('next')
+  return (msg: SubjectMessage) => {
+    switch (msg.t) {
+      case MSG.NEXT:
+        // Shield fail = silent drop (validator auto-logs). We deliberately don't throw a
+        // `ShieldValidationError` into the Subject here: the Subject may be shared across
+        // subscribers and terminating it on one bad client value would be disproportionate.
+        if (wire.closing || (validateNext && validateNext(msg.v) !== true)) break
+        target.next(msg.v)
+        break
+      case MSG.ERROR:
+        end(target, new Error('Internal error — see logs'))
+        void channel.close()
+        break
+      case MSG.COMPLETE:
+        target.complete()
+        void channel.close()
+        break
+    }
+  }
 }
 
 // === Observable wiring ===
@@ -305,18 +348,15 @@ function wireProxyObservable(
     if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
       case OBS_MSG.NEXT:
-        // Shield fail = silent drop (validator auto-logs). Same rationale as wireSubject:
+        // Shield fail = silent drop (validator auto-logs). Same rationale as receiveInto():
         // an Observable subscription shouldn't terminate on a single bad value.
         if (validateNext && validateNext(msg.v) !== true) break
         sub.next(msg.v)
         break
-      case OBS_MSG.ERROR: {
-        const err = new Error('Internal error — see logs')
-        markSwallowed(err)
-        sub.error(err)
+      case OBS_MSG.ERROR:
+        end(sub, new Error('Internal error — see logs'))
         subscribers.delete(msg.id)
         break
-      }
       case OBS_MSG.COMPLETE:
         sub.complete()
         subscribers.delete(msg.id)
@@ -325,15 +365,7 @@ function wireProxyObservable(
   })
 
   channel.onClose((err) => {
-    if (subscribers.size === 0) return
-    for (const sub of subscribers.values()) {
-      if (err) {
-        markSwallowed(err)
-        sub.error(err)
-      } else {
-        sub.complete()
-      }
-    }
+    for (const sub of subscribers.values()) end(sub, err)
     subscribers.clear()
   })
 
@@ -352,6 +384,21 @@ function wireProxyObservable(
   return { observable, ...wireLifetime(channel, wire) }
 }
 
+/** Ends `observer` the way the other end or the channel ended. */
+function end(observer: Observer<unknown>, err: Error | null) {
+  if (err) {
+    markSwallowed(err)
+    observer.error(err)
+  } else {
+    observer.complete()
+  }
+}
+
+function stopForwarding(wire: WireState) {
+  wire.remoteSub?.unsubscribe()
+  wire.remoteSub = null
+}
+
 type WireState = {
   closing: boolean
   /** A Subject's subscription that forwards its values to the remote side. */
@@ -364,8 +411,7 @@ function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
   return {
     async close() {
       wire.closing = true
-      wire.remoteSub?.unsubscribe()
-      wire.remoteSub = null
+      stopForwarding(wire)
       await channel.close()
     },
     abort(abortError: { abortValue: unknown }) {

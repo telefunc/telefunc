@@ -6,11 +6,12 @@ import type {
   ClientReplacerContext,
   ClientReviverContext,
 } from 'telefunc/client'
-import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
+import { type Observable, type Subject, isObservable, config as rxjsConfig } from 'rxjs'
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
-  wireSubject,
+  wireSourceSubject,
+  wireProxySubject,
   wireSourceObservable,
   wireProxyObservable,
   swallowedErrors,
@@ -44,20 +45,10 @@ const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   revive(metadata, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ channelId: metadata.channelId })
-    const subject = new Subject<unknown>()
-    const wire = wireSubject(subject, channel)
-
-    // Proxy side: Subject is per-request (created here). Propagate abort errors
-    // to local subscribers so the user's `subscribe({ error })` fires.
-    channel.onClose((err) => {
-      if (err) {
-        markSwallowed(err)
-        subject.error(err)
-      }
-    })
+    const wire = wireProxySubject(channel)
 
     return {
-      value: subject,
+      value: wire.subject,
       close: wire.close,
       abort: wire.abort,
     }
@@ -89,7 +80,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
     const metadata: SubjectMetadata = { channelId: channel.id }
 
-    const wire = wireSubject(subject, channel)
+    const wire = wireSourceSubject(subject, channel)
 
     // Source side on client: the Subject is owned by this call. If the server
     // aborts, terminate the Subject so local subscribers see the error.

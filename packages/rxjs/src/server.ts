@@ -7,12 +7,13 @@ import type {
   ServerReviverContext,
 } from 'telefunc'
 import { isPeerGone, type TELEFUNC_SHIELDS } from 'telefunc/__internal'
-import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
+import { type Observable, type Subject, isObservable, config as rxjsConfig } from 'rxjs'
 
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
-  wireSubject,
+  wireSourceSubject,
+  wireProxySubject,
   wireSourceObservable,
   wireProxyObservable,
   isRxSubject,
@@ -26,7 +27,7 @@ import {
 
 /** Module augmentation: declares inbound-data shields for rxjs values.
  *  The generateShield walker descends into `[TELEFUNC_SHIELDS]` to emit a `next` validator
- *  that fires on the server side where client-sent `msg.v` arrives (wireSubject / wireProxyObservable).
+ *  that fires on the server side where client-sent `msg.v` arrives (receiveInto / wireProxyObservable).
  *  Type-only — the property is never read at runtime — and server-only, because the shield generator
  *  runs server-side and no client code depends on the marker. */
 declare module 'rxjs' {
@@ -56,9 +57,9 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
     const metadata: SubjectMetadata = { channelId: channel.id }
 
-    // Server-returned Subject: client calls `.next()` on its proxy → the server's `wireSubject`
+    // Server-returned Subject: client calls `.next()` on its proxy → the server's `wireSourceSubject`
     // receives those values via `msg.v`. Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
+    const wire = wireSourceSubject(subject, channel, context.validators)
 
     return {
       metadata,
@@ -93,19 +94,12 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
   revive(metadata, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ id: metadata.channelId })
 
-    const subject = new Subject<unknown>()
     // Client-passed Subject arg: the client owns the Subject; server receives `msg.v` from it.
     // Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
-
-    // Proxy side: Subject is per-request (created here). Propagate abort errors
-    // to local subscribers so the server function sees the error.
-    channel.onClose((err) => {
-      if (err) subject.error(err)
-    })
+    const wire = wireProxySubject(channel, context.validators)
 
     return {
-      value: subject,
+      value: wire.subject,
       close: wire.close,
       abort: wire.abort,
     }
