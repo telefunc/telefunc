@@ -85,7 +85,7 @@ config.maxPayloadSize = '4m'
 
 **Default**: `'1m'{:ts}`
 
-The most a browser may send at once: the arguments of a call, a message on a channel or in a room, or an edit of a Yjs document. Your server refuses anything larger without reading it. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
+The most a browser may send at once: the arguments of a call, a message on a channel or in a room, or an edit of a Yjs document, where all that a user wrote offline counts as one. Your server refuses anything larger without reading it. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
 
 Write it as text, such as `'64k'` or `'4m'`, or as a number of bytes.
 
