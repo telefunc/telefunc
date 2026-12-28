@@ -15,7 +15,7 @@ import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { eachInFlight } from './store/inFlight.js'
 import { evictMember, joinMember } from './store/members.js'
-import { reapAndResolveIdentity } from './store/roster.js'
+import { reapAndReadIdentityIds } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
@@ -146,10 +146,10 @@ class Admissions {
     if (unique === null) return true
     assert(identity !== null)
     const { incarnation } = this.replica
-    const members = await reapAndResolveIdentity(store, incarnation, identity)
-    if (unique === 'reject') return members.length === 0
+    const ids = await reapAndReadIdentityIds(store, incarnation, identity)
+    if (unique === 'reject') return ids.length === 0
     const cause = { type: 'removed', reason: 'replaced' } as const
-    await eachInFlight(members, ({ id }) => evictMember(store, incarnation, id, cause))
+    await eachInFlight(ids, (id) => evictMember(store, incarnation, id, cause))
     return true
   }
 

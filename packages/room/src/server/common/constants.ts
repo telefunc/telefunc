@@ -4,6 +4,7 @@ export {
   ROOM_CLOUDFLARE_PREFIX,
   ROOM_HEARTBEAT_INTERVAL_MS,
   ROOM_LEASE_TTL_MS,
+  ROOM_OUT_OF_TOUCH_MS,
   ROOM_REPLAY_HOLD_BYTES_MAX,
   ROOM_REPLAY_HOLD_ENTRY_BYTES,
   ROOM_TAIL_ATTACH_TIMEOUT_MS,
@@ -29,6 +30,10 @@ const ROOM_HEARTBEAT_INTERVAL_MS = 30_000
 // Four heartbeats: a server's lease in a room lapses only after several
 // renewals in a row were missed.
 const ROOM_LEASE_TTL_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
+// A server that heard nothing of the leases for this long may have been in an outage of
+// the store with all the others. A shorter one lets no lease lapse, not even one whose
+// server had missed a renewal before it.
+const ROOM_OUT_OF_TOUCH_MS = ROOM_HEARTBEAT_INTERVAL_MS * 2
 // The live frames a holder's replays hold back; past it they go out at once, and a
 // retained frame read later goes out only on a lane the holder got nothing on meanwhile.
 const ROOM_REPLAY_HOLD_BYTES_MAX = 1024 * 1024

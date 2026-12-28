@@ -2,14 +2,16 @@ export { HOLD_VIEWS, REMOVE_VIEW, END_LEASE, REMOVE_LEASE, holdViews, removeView
 
 // A server's lease in one room incarnation, on the store's clock: the members it joined
 // and the pages' views it holds name it, and its server renews it. Once it lapsed, any
-// server ends it, removes what it hosted, then the lease. Several may do so at once, as
-// each step finds what another did, and one that stops halfway leaves the ended lease to
-// the next.
+// server that wasn't out of touch itself ends it, removes what it hosted, then the lease.
+// Several may do so at once, as each step finds what another did, and one that stops
+// halfway leaves the ended lease to the next.
 
+import { hostLocal } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_OUT_OF_TOUCH_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { leaseCellKey, lastIdOfCellKey, leaseMemberCellPrefix, leaseViewCellPrefix, viewCellKey } from './cells.js'
 import { readPrefix } from './cellStore.js'
@@ -104,9 +106,27 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
   if (removed) afterHoldChange(room, holdDelta(room.hold, -1).after(counters))
 }
 
-/** Ends each lapsed lease, by its cell's key, and removes what it hosted. */
-async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<void> {
+const LEASES_HEARD = Symbol('telefunc.room.leasesHeard')
+
+/** Asked at each answer of the store about a room's leases: whether a lapsed one tells
+ *  that its server is gone. An outage of the store keeps every server from renewing, and
+ *  a server that was frozen can't tell. So one that heard nothing for
+ *  `ROOM_OUT_OF_TOUCH_MS` trusts no lapse until a check-in interval after it heard again:
+ *  by then each server that lives has renewed its lease. */
+function trustsLapses(): boolean {
+  const heard = hostLocal(LEASES_HEARD, () => ({ at: Infinity, trustedFrom: 0 }))
+  const now = Date.now()
+  if (now - heard.at > ROOM_OUT_OF_TOUCH_MS) heard.trustedFrom = now + ROOM_HEARTBEAT_INTERVAL_MS
+  heard.at = now
+  return now >= heard.trustedFrom
+}
+
+/** Given the lapsed leases of an answer, by their cells' keys: ends each and removes what
+ *  it hosted. False where it left them as they were (`trustsLapses()`) or there were none. */
+async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
+  if (!trustsLapses() || lapsed.size === 0) return false
   await eachInFlight(lapsed, (key) => reapLease(store, room, lastIdOfCellKey(key)))
+  return true
 }
 
 /** The lease goes last: while it is there, a check-in finds what a reap that failed left. */

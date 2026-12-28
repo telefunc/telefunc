@@ -78,7 +78,9 @@ class RoomHeartbeat {
     }
   }
 
-  private async checkIn(): Promise<void> {
+  /** At each beat, and once a lane that was lost delivers again: this server's lease may
+   *  have lapsed meanwhile, and what the lane dropped is found as any lost event is. */
+  async checkIn(): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const check = await this.hosting.checkIn()
@@ -105,7 +107,6 @@ class RoomHeartbeat {
 
   /** What servers that stopped hosted. */
   private async reap({ lapsed }: RoomCheck): Promise<void> {
-    if (lapsed.size === 0) return
     await getRoomPlane().call((store) => reapLeases(store, this.incarnation, lapsed))
   }
 }

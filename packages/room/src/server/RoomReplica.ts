@@ -560,21 +560,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
       case 'deliveries-lost':
-        return void this.recoverDeliveries().catch(reportRoomError)
+        return void this.heartbeat.checkIn().catch(reportRoomError)
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
       case 'control-subscribed':
         return this.authority.controlSubscribed()
     }
-  }
-
-  /** Checks in first: this server's lease may have lapsed while it couldn't reach the
-   *  room, and a roster read ends a lapsed one. */
-  private async recoverDeliveries(): Promise<void> {
-    if (this.model.closed) return
-    await this.hosting.checkIn()
-    await this.authority.reconcileAuthority()
   }
 
   private onControl(serialized: string, info: OrderingInfo): void {

@@ -18,6 +18,9 @@ import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { runs, STORES } from '../test/stores.js'
 
+/** Longer than a server's lease lasts (packages/room/src/server/common/constants.ts). */
+const OUTAGE_MS = 126_000
+
 const CLOSED = 'Backend subscription closed'
 
 const rows = standaloneRows()
@@ -203,11 +206,15 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         at.subscriber.to('')
         await vi.waitFor(() => expect(reports).not.toEqual([]), { timeout: 10_000 })
         await at.admin.hset(lapses, lease, '0')
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + OUTAGE_MS })
+        // A read before the server could renew its lease leaves its participant there.
+        await Room.getParticipants(id)
         at.subscriber.to(at.host)
         await vi.waitFor(async () => expect(await at.admin.hget(lapses, lease)).not.toBe('0'), { timeout: 10_000 })
         const listed = await Room.getParticipants(id)
         expect(listed.map((each) => each.id)).toEqual([member.id])
       } finally {
+        vi.useRealTimers()
         errors.mockRestore()
         await Room.close(id)
         at.admin.disconnect()
