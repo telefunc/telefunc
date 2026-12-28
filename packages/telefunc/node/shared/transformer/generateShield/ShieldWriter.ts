@@ -191,8 +191,8 @@ class ShieldWriter {
   }
 
   private getParameterTypes(type: ts.Type): ts.Type[] {
-    const signatures = this.checker.getSignaturesOfType(type, ts.SignatureKind.Call)
-    const parameters = signatures.at(-1)?.getParameters() ?? []
+    const [signature] = this.checker.getSignaturesOfType(type, ts.SignatureKind.Call)
+    const parameters = signature?.getParameters() ?? []
     return parameters.map((parameter) => this.checker.getTypeOfSymbol(parameter))
   }
 

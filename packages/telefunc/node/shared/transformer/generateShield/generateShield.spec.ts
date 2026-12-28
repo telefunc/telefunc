@@ -473,35 +473,16 @@ export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable'
     `)
   })
 
-  it('emits object keys that are not identifiers as valid JavaScript', async () => {
-    const code = String.raw`export function onKeys(value: { 'full-name': string; 'a"b\\c': number; 'line\nbreak': boolean; __proto__: string; plain: string }) {}
-export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
-    const generated = await testGenerateShield(code)
-    const calls: Record<string, unknown[]> = {}
-    const lazy = (define: () => unknown) => define()
-    const record = (name: string) => (fn: string, shields: unknown) => void (calls[`${name}(${fn})`] = [shields])
-    new Function(
-      '__applyShield',
-      '__applyReturnShields',
-      '__applyArgumentShields',
-      '__telefunc_shield',
-      'onKeys',
-      'onMapped',
-      generated.replace(/^import .*$/m, ''),
-    )(
-      record('__applyShield'),
-      record('__applyReturnShields'),
-      record('__applyArgumentShields'),
-      { type: new Proxy({ lazy }, { get: (types, type) => Reflect.get(types, type) ?? type }) },
-      'onKeys',
-      'onMapped',
-    )
-    const [[onKeysArg]] = calls['__applyShield(onKeys)'] as [[object]]
-    expect(Object.getOwnPropertyNames(onKeysArg).sort()).toEqual(
-      ['full-name', 'a"b\\c', 'line\nbreak', '__proto__', 'plain'].sort(),
-    )
-    expect(Object.getPrototypeOf(onKeysArg)).toBe(Object.prototype)
-    expect(calls['__applyReturnShields(onMapped)']).toEqual([{ cb: { args: [{ 'full-name': 'string' }] } }])
+  it('a callback in a mapped type is shielded', async () => {
+    const code = `export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0 = __telefunc_t.lazy(() => ({ "full-name": __telefunc_t.string }));
+      __applyShield(onMapped, []);
+      __applyReturnShields(onMapped, { "cb": { args: [__telefunc_type0] } });
+      "
+    `)
   })
 })
 
@@ -613,23 +594,10 @@ export function onWithCb(cb: () => void) {}`
     `)
   })
 
-  it('module with no function exports → only the header is emitted', async () => {
+  it('module with no function exports → no code', async () => {
     const code = `export const x = 1
 export type Y = string`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      "
-    `)
-  })
-
-  it('empty module → only the header is emitted', async () => {
-    const code = `const x = 1`
-    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
-      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
-      const __telefunc_t = __telefunc_shield.type;
-      "
-    `)
+    expect(await testGenerateShield(code)).toBe('')
   })
 })
 

@@ -400,10 +400,7 @@ function tupleVerifier<T = unknown>(
     const errorMessages = getVerifiers(input)
       .map((element, i) => verifyRecursive(element, input[i], `${breadcrumbs} > [tuple: element ${i}]`))
       .filter((res) => res !== true)
-    if (errorMessages.length === 0) {
-      return true
-    }
-    return errorMessages[0]!
+    return errorMessages[0] ?? true
   }
   verifier.parse = (input, breadcrumbs) => {
     if (!Array.isArray(input)) return verifier(input, breadcrumbs)

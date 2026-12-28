@@ -133,6 +133,7 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
     generated.push(exportName)
   }
+  if (statements.length === 0) return ''
   const code = [
     'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
     'const __telefunc_t = __telefunc_shield.type;',

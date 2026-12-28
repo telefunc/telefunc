@@ -3,7 +3,8 @@ export { isOfTemplate }
 /** Whether `str` is of the template literal type that has `placeholders` between `texts`: `user_${number}` is
  *  `['user_', '']` and `['number']`.
  *
- *  As in TypeScript, a placeholder ends where the text after it first occurs, or after one character without such a text. */
+ *  As in TypeScript, a placeholder ends where the text after it first occurs, or after one character if another
+ *  placeholder follows it. */
 function isOfTemplate(str: string, texts: string[], placeholders: string[]): boolean {
   const [head = '', ...separators] = texts
   const tail = separators.pop() ?? ''
