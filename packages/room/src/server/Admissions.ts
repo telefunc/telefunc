@@ -5,6 +5,7 @@ import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
+import type { NormalizedJoinOptions } from '../shared/arguments.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
@@ -20,13 +21,7 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
-type AdmissionOptions = {
-  actor: Actor
-  meta: ParticipantMeta
-  identity: string | null
-  hidden: boolean
-  unique: Unique | null
-}
+type AdmissionOptions = Omit<NormalizedJoinOptions, 'selfDelivery'> & { actor: Actor }
 
 /** A join through one handle: the page's rule running, then under way once its holder took the
  *  member, until its join applies or it is given up, as the member left, its holder
