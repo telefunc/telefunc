@@ -186,12 +186,10 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
   const incomplete = generatedShields.filter((shield) => shield.isIncomplete)
   const generated = generatedShields.filter((shield) => !shield.isMissing)
   if (generated.length > 0) {
+    let noun = 'telefunction'
+    if (generated.length > 1) noun += 's'
     console.log(
-      [
-        logSuccessPrefix,
-        `shield() generated for the telefunction${generated.length === 1 ? '' : 's'}`,
-        formatGeneratedShields(generated, appRootDir),
-      ].join(' '),
+      `${logSuccessPrefix} shield() generated for the ${noun} ${formatGeneratedShields(generated, appRootDir)}`,
     )
   }
   assertWarning(

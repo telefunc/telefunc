@@ -6,13 +6,13 @@ import { ts } from 'ts-morph'
 import { assert } from '../../../../utils/assert.js'
 import { unique } from '../../../../utils/unique.js'
 import { getMember } from './getMember.js'
+import { getTypeArguments } from './getTypeArguments.js'
 import { isTooLarge } from './isTooLarge.js'
 
 const { TypeFlags } = ts
 
 /** A longer union, for example of 100 icon names, is only written once. */
 const MAX_INLINE_LENGTH = 80
-/** The named types that have other types inside. */
 const COLLECTIONS = ['array', 'map', 'set']
 
 type ShieldTypes = {
@@ -39,7 +39,6 @@ class ShieldWriter {
     readonly shieldTypes: ShieldTypes,
   ) {}
 
-  /** The variables that the code written so far uses. */
   writeVariables(): string[] {
     const declarations: string[] = []
     // This loop also goes over the variables that `writeStructure()` adds
@@ -178,22 +177,18 @@ class ShieldWriter {
     return this.checker.getIndexTypeOfType(array, ts.IndexKind.Number) ?? this.checker.getAnyType()
   }
 
-  /** What `forEach((value, key) => {})` passes for a `Map`, a `Set`, or a type that extends them. */
+  /** A `Map`, a `Set`, or a type that extends them: its `entries()` returns an iterator of `[key, value]`. */
   private writeEntries(collection: ts.Type, name: 'map' | 'set'): string {
-    const forEach = this.checker.getPropertyOfType(collection, 'forEach')
-    assert(forEach)
-    const [callback] = this.getParameterTypes(this.checker.getTypeOfSymbol(forEach))
-    assert(callback)
-    const [value, key] = this.getParameterTypes(callback)
-    assert(value && key)
+    const entries = this.checker.getPropertyOfType(collection, 'entries')
+    assert(entries)
+    const [signature] = this.checker.getSignaturesOfType(this.checker.getTypeOfSymbol(entries), ts.SignatureKind.Call)
+    assert(signature)
+    const [entry] = getTypeArguments(signature.getReturnType(), this.checker)
+    assert(entry)
+    const [key, value] = getTypeArguments(entry, this.checker)
+    assert(key && value)
     if (name === 'set') return call('set', this.write(value))
     return call('map', this.write(key), this.write(value))
-  }
-
-  private getParameterTypes(type: ts.Type): ts.Type[] {
-    const [signature] = this.checker.getSignaturesOfType(type, ts.SignatureKind.Call)
-    const parameters = signature?.getParameters() ?? []
-    return parameters.map((parameter) => this.checker.getTypeOfSymbol(parameter))
   }
 
   private writeObject(type: ts.Type): string {
