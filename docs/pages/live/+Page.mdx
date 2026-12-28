@@ -130,6 +130,17 @@ function TodoList({ userId }: { userId: string }) {
 
 Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`.
 
+In an infinite query, your function gets the page's parameter last, and only the pages that changed load again:
+
+```tsx
+const { data, fetchNextPage } = useInfiniteQuery({
+  queryKey: ['posts', topic],
+  queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
+  initialPageParam: null,
+  getNextPageParam: (posts) => posts.at(-1)?.id,
+})
+```
+
 Without TanStack Query, read `data` and listen for changes:
 
 ```ts
@@ -143,7 +154,7 @@ render(todos.data)
 todos.onChange(() => render(todos.data))
 ```
 
-In React, that's `useSyncExternalStore(todos.onChange, () => todos.data)`. For Angular's signals, see <Link href="/angular#live-data" />. Use `todos.onClose()` to hear when the connection is lost for good, and `todos.close()` to stop early.
+In React, that's `useSyncExternalStore(todos.onChange, () => todos.data)`. For Angular's signals, see <Link href="/angular#live-data" />. To load the data yourself, use `todos.onStale()` in place of `onChange()`. Use `todos.onClose()` to hear when the connection is lost for good, and `todos.close()` to stop early.
 
 ## Return several queries as one
 
@@ -193,6 +204,7 @@ Add Hyperdrive to `cloudflare.config.ts`:
 
 worker: {
   // ...
+  compatibilityFlags: ['nodejs_compat'],
   env: {
     HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
   },
