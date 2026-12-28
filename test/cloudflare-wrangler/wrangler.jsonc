@@ -1,0 +1,9 @@
+{
+  // spellcheck-ignore
+  "name": "telefunc_test_cloudflare-wrangler",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-17",
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
+  ]
+}

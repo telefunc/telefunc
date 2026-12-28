@@ -3,7 +3,7 @@
 export { Telefunc }
 export type { CloudflareOptions }
 
-import { DurableObject, env as workerEnv } from 'cloudflare:workers'
+import { DurableObject, exports as workerExports } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
@@ -65,7 +65,7 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
 
 type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
-  bindingName?: string
+  className?: string
   instanceName?: string
   context?: (request: Request, env: Cloudflare.Env) => TelefuncNamespace.Context | Promise<TelefuncNamespace.Context>
   scale?: CloudflareScale
@@ -77,7 +77,7 @@ type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   client?: Client<NoInfer<T>>
 }
 
-/** The Telefunc Durable Object binding, typed by the RPC methods its roles call on one another. */
+/** The Telefunc Durable Object's namespace, typed by the RPC methods its roles call on one another. */
 type TelefuncDurableObjectNamespace = {
   idFromName(name: string): DurableObjectId
   idFromString(id: string): DurableObjectId
@@ -90,7 +90,6 @@ type TelefuncDurableObjectNamespace = {
 
 type ServeInput = {
   request: Request
-  env: Cloudflare.Env
 }
 
 interface TelefuncServe {
@@ -107,7 +106,7 @@ class Telefunc<T extends Telefunctions<T> = Telefunctions> {
 
 function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): TelefuncServe {
   setAdapterLimits({ maxFrameBytes: DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES, maxMemory: DURABLE_OBJECT_MAX_MEMORY })
-  const bindingName = options?.bindingName ?? 'TelefuncDurableObject'
+  const className = options?.className ?? 'TelefuncDurableObject'
   const baseInstanceName = options?.instanceName ?? 'telefunc'
   const scale = options?.scale
   const locationFallback = options?.locationFallback ?? 'weur'
@@ -116,16 +115,17 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   const telefunctions = options?.telefunctions
   bindTelefunctions({ telefunctions, client: options?.client })
 
-  const crosswsAdapter = crossws({
-    bindingName,
-    instanceName: baseInstanceName,
-    ...getTelefuncChannelOptions({ bufferedAmount: () => undefined, copiesOnSend: true }),
-  })
-  function telefuncNamespace(env: Cloudflare.Env): TelefuncDurableObjectNamespace {
-    // The binding is named at runtime, by `bindingName`, and the app's `Env` has
-    // no index signature: no type reaches it.
-    const namespace = (env as Record<string, TelefuncDurableObjectNamespace | undefined>)[bindingName]
-    assertUsage(namespace, `Missing Cloudflare Durable Object binding "${bindingName}". Add it to your wrangler.jsonc.`)
+  const crosswsAdapter = crossws(getTelefuncChannelOptions({ bufferedAmount: () => undefined, copiesOnSend: true }))
+  function telefuncNamespace(): TelefuncDurableObjectNamespace {
+    // `className` is a runtime value: no type of the Worker's exports reaches it.
+    const namespaces: Partial<Record<string, TelefuncDurableObjectNamespace>> = workerExports
+    const namespace = namespaces[className]
+    // An exported class that the Worker's settings don't declare is there too, without a namespace's methods.
+    assertUsage(
+      namespace?.idFromName,
+      `Cloudflare doesn't know the Durable Object "${className}": export it from your Worker, ` +
+        `and declare it in your Worker's settings. See https://telefunc.com/stream/cloudflare`,
+    )
     if (!jurisdiction) return namespace
     return namespace.jurisdiction(jurisdiction)
   }
@@ -135,16 +135,9 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
         baseInstanceName,
         scale,
         locationFallback,
-        getNamespace: () => telefuncNamespace(workerEnv),
+        getNamespace: telefuncNamespace,
       }),
-    [
-      'cloudflare',
-      bindingName,
-      baseInstanceName,
-      JSON.stringify(scale ?? null),
-      locationFallback,
-      jurisdiction ?? null,
-    ],
+    ['cloudflare', className, baseInstanceName, JSON.stringify(scale ?? null), locationFallback, jurisdiction ?? null],
   )
 
   const getContext = options?.context
@@ -271,12 +264,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   }
 
   return {
-    async serve({ request, env }: ServeInput): Promise<Response | undefined> {
+    async serve({ request }: ServeInput): Promise<Response | undefined> {
       // A Fetch `Request` has an absolute URL without credentials.
       const url = new URL(request.url)
       if (!isTelefuncRequest(request)) return undefined
 
-      const binding = telefuncNamespace(env)
+      const namespace = telefuncNamespace()
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest) {
@@ -313,8 +306,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       forwardedHeaders.set(TELEFUNC_BROADCAST_BUCKET_HEADER, locationBucket)
       const forwardedRequest = new Request(request, { headers: forwardedHeaders })
 
-      return binding
-        .get(binding.idFromName(sessionInstanceName), { locationHint: locationBucket })
+      return namespace
+        .get(namespace.idFromName(sessionInstanceName), { locationHint: locationBucket })
         .fetch(forwardedRequest)
     },
     TelefuncDurableObject,
