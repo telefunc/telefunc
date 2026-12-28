@@ -65,6 +65,8 @@ import {
   onHiddenSetMeta,
   onJoinUniqueReject,
   onJoinUniqueReplace,
+  onOpenGame,
+  onHandOverGame,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -3105,6 +3107,24 @@ function Room() {
         const rejected = await onJoinUniqueReject(roomId)
         const replaced = await onJoinUniqueReplace(roomId)
         setResult(JSON.stringify({ rejected, replaced }))
+      })}
+
+      {scenario('host', 'Hosted rooms', 'A host answers across its runs', async () => {
+        const roomId = `host-${crypto.randomUUID()}`
+        const { room, host, isSame } = await onOpenGame(roomId)
+        const me = await room.join()
+        const move = () => me.send(host, 'move', { ack: true }).catch(() => 'refused')
+        const answers = [await move()]
+        const handedOver = await onHandOverGame(roomId)
+        answers.push(await move())
+        await onOpenGame(roomId)
+        answers.push(await move())
+        await onHandOverGame(roomId)
+        await onOpenGame(roomId)
+        await pollUntil(async () => ({ done: (await move()) === 'refused' }))
+        await onOpenGame(roomId)
+        answers.push(await move())
+        setResult(JSON.stringify({ isSame, answers, handedOver, isHostListed: room.getParticipant(host.id) !== null }))
       })}
 
       {scenario('hidden', 'Hidden participants', 'Hidden member handed to one page', async () => {
