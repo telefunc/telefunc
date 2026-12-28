@@ -270,7 +270,7 @@ class ConnectionSession {
     if (this.transaction) for (const part of partsOf(this.transaction)) part.changes = named(part.changes, locked)
   }
 
-  /** Whether the open transaction sees a schema of its own. */
+  /** Whether the open transaction changed the schema. */
   hasChangedSchema(): boolean {
     return this.transaction !== undefined && partsOf(this.transaction).some((part) => part.changedSchema)
   }

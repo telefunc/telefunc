@@ -88,19 +88,17 @@ function lateralItems(item: Node): Node[] {
  *  take the outer rows it attaches to out of the result, or bring them in, and so may the rows it needs: they are
  *  judged by their condition alone, not by those rows, but for an anti join's (`antiJoin()`). `order`: `pageOrder()`. */
 function unpairFilteredSides(joined: JoinedItems, order: (Node | undefined)[]): void {
-  const { scope, filters } = joined
+  const { scope, filters, tested } = joined
   const tests = [...pastJoins(filters), ...order]
-  for (const [name, alias] of scope.aliases) {
-    if (!alias.nullable || alias.role !== 'top') continue
-    const testing = tests.filter((test) => mayUse([test], name, scope))
-    if (testing.length === 0 || joined.tested.has(name)) continue
-    alias.role = 'other'
-    const edge = antiJoin(alias, testing, filters, scope)
-    if (edge) filtersOuter(edge, 'anti', scope)
-  }
   for (const name of testedItems(tests, joined)) {
     const alias = scope.aliases.get(name)
-    if (alias?.nullable && alias.role === 'top') alias.role = 'other'
+    if (!alias?.nullable || alias.role !== 'top') continue
+    alias.role = 'other'
+    const testing = tests.filter((test) => mayUse([test], name, scope))
+    // One that another join's `ON` tests decides more than whether its own outer row shows.
+    if (testing.length === 0 || tested.has(name)) continue
+    const edge = antiJoin(alias, testing, filters, scope)
+    if (edge) filtersOuter(edge, 'anti', scope)
   }
 }
 
