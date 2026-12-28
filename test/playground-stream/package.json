@@ -16,7 +16,7 @@
     "test:docker:redis-cluster": "COMPOSE_FILE=compose.yaml:compose.redis-cluster.yaml pnpm run test:docker"
   },
   "dependencies": {
-    "@cloudflare/vite-plugin": "^1.49.0",
+    "@cloudflare/vite-plugin": "^1.72.4",
     "@cloudflare/workers-types": "^5.20260730.1",
     "@tailwindcss/vite": "^4.2.1",
     "@tanstack/ai": "^0.13.0",
@@ -42,7 +42,7 @@
     "vike": "^0.4.268",
     "vike-react": "^0.6.21",
     "vite": "^8.0.16",
-    "wrangler": "^4.116.0",
+    "wrangler": "^4.177.0",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   },
