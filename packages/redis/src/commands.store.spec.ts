@@ -169,8 +169,7 @@ function anotherType(call: Recorded): Fault[] {
 }
 
 /** Each string and each hash of the store before the call in turn holding text that is no JSON, number or order
- *  Telefunc writes, and each list such a first item; an integer at a counter Redis increments at its largest; a counter
- *  cell whose count is no number. */
+ *  Telefunc writes; an integer at a counter Redis increments at its largest; a counter cell whose count is no number. */
 function corrupted(call: Recorded): Fault[] {
   const faults: Fault[] = []
   for (const [key, { type, content }] of call.before) {
@@ -185,12 +184,6 @@ function corrupted(call: Recorded): Fault[] {
           plant: async (admin) => void (await admin.set(key, '9223372036854775807')),
         })
       }
-    }
-    if (type === 'list') {
-      faults.push({
-        name: `${key} starts with an item Telefunc didn't write`,
-        plant: async (admin) => void (await admin.lset(key, 0, 'x{')),
-      })
     }
     if (type === 'hash') {
       const fields = content.map((pair) => Buffer.from(pair.split('=')[0] ?? '', 'hex'))

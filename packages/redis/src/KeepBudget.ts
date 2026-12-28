@@ -11,7 +11,7 @@ type Keep = { ms: number; listBytes: number }
 const FRAME_BYTES = 40
 
 /** What this server put aside in Redis within `config.broadcast.reconnectTimeout`, all keys together, counted here as
- *  Redis has no cheap total over its keys. It turns as a key's two lists do (`KEEP_CHECKS_LUA`). */
+ *  Redis has no cheap total over its keys. It turns as a key's two lists do (`KEEP_LUA`). */
 class KeepBudget {
   private recent = 0
   private older = 0

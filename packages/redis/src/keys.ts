@@ -42,7 +42,7 @@ type CommitChannels = { lane: string; everyTrack: string | null; everyMember: st
 /** A commit's lane key and the channels it is published on. */
 type CommitRoute = { laneKey: string; channels: CommitChannels }
 
-/** The two lists of a lane's kept messages (`KEEP_CHECKS_LUA`). They aren't in an incarnation's
+/** The two lists of a lane's kept messages (`KEEP_LUA`). They aren't in an incarnation's
  *  manifest: they expire by themselves. */
 type KeptKeys = [recent: string, older: string]
 
