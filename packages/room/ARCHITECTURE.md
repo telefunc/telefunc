@@ -61,7 +61,7 @@ A room in one process (`server/`):
 | wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
-| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. A process that finds it lapsed ends it, so its owner can't renew it, removes its members and views, then the lease (`store/lease.ts`); several may do so at once. One that was out of touch with the store itself ends none until a check-in interval after it is back, as an outage keeps every process from renewing (`trustsLapses()`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
+| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. An outage of the store keeps every process from renewing, so one that finds a lease lapsed gives it a last call, about a heartbeat long, in which its owner renews it as usual. One that finds the last call lapsed ends the lease, so its owner can't renew it, removes its members and views, then the ended lease (`store/lease.ts`); several may do so at once. A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
 | host | the hidden member whose id is the incarnation's, which `Room.host()` runs on one server at a time (`store/host.ts`, `lifecycle/RoomHost.ts`). It joins with its first run and stays until the room closes. Each run (`HostRun`) has a room handle and a claim of its own: a cell that every write through that handle requires, and that goes in the step that hands the host to another run, so a former run is refused. A private message to the host names the claim of the run it is for. |
 | hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
@@ -93,10 +93,10 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. A read lists it among
   `lapsed` and gives no `beside` target that lapsed; a plan sees it through `tx.lapsed()`. Room's leases are such
   cells, so the store, not Room, judges when one lapsed.
-- `checkIn()` is a server's one call at each heartbeat: at one authority time it moves the lapse of the cell the server
-  keeps, its lease, while that cell holds the bytes it was written with, and answers the head, the cells asked for, the
-  lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations plan
-  outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
+- `checkIn()` is a server's one call at each heartbeat: at one authority time it writes the cell the server keeps, its
+  lease, again while that is there, and answers the head, the cells asked for, the lapsed keys under a prefix and the
+  control lane's last seq (`store/checkIn.ts`). A driver whose operations plan outside the step writes the kept cell at
+  a new version, so a plan that read it lapsed plans again.
 - `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
   for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
   a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease.

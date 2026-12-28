@@ -315,7 +315,7 @@ type KeptCell = { key: string; bytes: Uint8Array; lapsesInMs: number }
 
 /** A server's check-in with a room: what it keeps there, and what it asks. */
 type CheckIn = {
-  /** Lapses `lapsesInMs` from now, lapsed or not, while it holds `bytes`. */
+  /** Written again, lapsed or not, while it is there. */
   keep?: KeptCell
   /** The cells to read. */
   keys: string[]
@@ -327,7 +327,7 @@ type CheckIn = {
 type CheckedIn =
   | {
       kind: 'checked-in'
-      /** Whether the cell to keep held its bytes. */
+      /** Whether the cell to keep was there. */
       kept: boolean
       head: RoomHead
       cells: Map<string, Uint8Array>

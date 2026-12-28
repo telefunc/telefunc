@@ -13,6 +13,7 @@ export {
   HOLD_CELL_KEYS,
   LEASE_CELL_PREFIX,
   leaseCellKey,
+  endedLeaseCellKey,
   hostedMembers,
   HOST_CELL_KEY,
   hostClaimCellKey,
@@ -89,6 +90,11 @@ const HOLD_CELL_KEYS = [HOLDS_CELL_KEY, JOINS_CELL_KEY]
 const LEASE_CELL_PREFIX = 'session:'
 function leaseCellKey(lease: string): string {
   return LEASE_CELL_PREFIX + lease
+}
+/** In place of its lease's cell once that ended, lapsed from the start, until what the
+ *  lease hosted is removed. */
+function endedLeaseCellKey(lease: string): string {
+  return `${LEASE_CELL_PREFIX}ended:${lease}`
 }
 /** Beside each member's record, the cell of the lease it joined under, which
  *  a read gives only while it is live. */

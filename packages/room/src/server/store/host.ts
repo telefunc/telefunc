@@ -8,7 +8,7 @@ import type { RoomIncarnationId, RoomMemberRecord } from '../common/protocol.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
 import { HOST_CELL_KEY, hostClaimCellKey, leaseCellKey, memberCellKey, memberLeaseCellKey } from './cells.js'
 import { runOperation } from './operations.js'
-import { isEndedLease, leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
+import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 
 // A room's host is a hidden member whose id is the incarnation's: it joins with its first
 // run and stays until the room closes. Who runs it changes in one step with its claim, the
@@ -60,8 +60,7 @@ const TAKE_HOST: RoomOperation<'takeHost', TakeHostArgs, HostRecord | 'lease-los
 
 function isLive(tx: OperationTx, lease: string): boolean {
   const key = leaseCellKey(lease)
-  const raw = tx.cell(key)
-  return raw !== undefined && !isEndedLease(raw) && !tx.lapsed(key)
+  return tx.cell(key) !== undefined && !tx.lapsed(key)
 }
 
 function hostChanged(tx: OperationTx, record: HostRecord): HostRecord {
