@@ -1,14 +1,15 @@
 export { ServerDoc }
 
 import { Broadcast } from 'telefunc'
+import type { ServerReplacerContext } from 'telefunc'
 import { hostLocal, Tick } from 'telefunc/__internal'
-import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
 import type { DocPermissions } from './allow.js'
-import { DocPage, type Channel } from './DocPage.js'
+import { DocPage } from './DocPage.js'
 import { OtherServers } from './OtherServers.js'
-import { readMessage, updateMessage } from './syncMessages.js'
+import { updateMessage } from './syncMessages.js'
 
+type Channel = ReturnType<ServerReplacerContext['createChannel']>
 /** An edit, and where it came from: the page, `Broadcast`, or the app's own code. */
 type Edit = { update: Uint8Array; origin: unknown }
 
@@ -75,9 +76,9 @@ class ServerDoc {
 
   /** Keeps the page at `channel` in step, as far as `permissions` let it. */
   connect(channel: Channel, permissions: DocPermissions): void {
-    const page = new DocPage(channel, permissions)
+    const page = new DocPage(this.doc, channel, permissions)
     this.pages.add(page)
-    page.onEdit((message) => void readMessage(this.doc, createDecoder(message), { origin: page }))
+    page.listen()
     channel.onClose(async () => {
       // The last edits of a page that closed may still wait for their rule
       await page.decided

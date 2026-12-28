@@ -1,16 +1,22 @@
 export { DocPage }
-export type { Channel }
 
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
+import { createDecoder } from 'lib0/decoding'
+import type * as Y from 'yjs'
 import { assertUsage, type DocPermissions, type Rule } from './allow.js'
+import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
 
-type Channel = ReturnType<ServerReplacerContext['createChannel']>
+type Channel = Pick<
+  ReturnType<ServerReplacerContext['createChannel']>,
+  'isClosed' | 'sendBinary' | 'listenBinary' | 'abort'
+>
 
-/** A page that has a doc open, held to what `allow()` lets it do. */
+/** A page that has a doc open, held to what `Doc.allow()` lets it do. */
 class DocPage {
-  private isRefused = false
+  /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
+  private isTakingBack = false
   /** The messages that wait for the `read` rule. */
   private unsent: Uint8Array[] = []
   private isAskingToRead = false
@@ -18,31 +24,48 @@ class DocPage {
   decided: Promise<void> = Promise.resolve()
 
   constructor(
+    private readonly doc: Y.Doc,
     readonly channel: Channel,
     private readonly permissions: DocPermissions,
   ) {}
 
-  /** Calls `apply` with each edit the page may make, in the order they arrive. */
-  onEdit(apply: (message: Uint8Array) => void): void {
+  /** Applies the edits the page may make, in the order they arrive. */
+  listen(): void {
     const { edit } = this.permissions
     if (!edit) return
     if (edit === true) {
-      this.channel.listenBinary(apply)
+      this.channel.listenBinary((message) => this.apply(message))
       return
     }
     this.channel.listenBinary((message) => {
-      const applied = this.decided.then(async () => {
-        if (await this.ask(edit)) apply(message)
-      })
+      const applied = this.decided.then(() => this.applyAllowed(message, edit))
       this.decided = applied.catch(() => {})
       return applied
     })
   }
 
+  private async applyAllowed(message: Uint8Array, edit: Rule): Promise<void> {
+    if (isTakenBack(message)) {
+      this.isTakingBack = false
+      return
+    }
+    if (this.isTakingBack) return
+    if (await isAllowed(edit)) {
+      this.apply(message)
+      return
+    }
+    this.isTakingBack = true
+    this.send(refusalMessage(this.doc))
+  }
+
+  private apply(message: Uint8Array): void {
+    readMessage(this.doc, createDecoder(message), { origin: this })
+  }
+
   send(message: Uint8Array): void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
-    if (read === true) {
+    if (!read) {
       void this.deliver(message)
       return
     }
@@ -56,9 +79,11 @@ class DocPage {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
-      if (await this.ask(read)) {
-        for (const message of messages) void this.deliver(message)
+      if (!(await isAllowed(read))) {
+        this.channel.abort()
+        break
       }
+      for (const message of messages) void this.deliver(message)
     }
     this.isAskingToRead = false
   }
@@ -72,19 +97,16 @@ class DocPage {
       if (!this.channel.isClosed) this.channel.abort()
     }
   }
+}
 
-  /** Asks `rule`. Where it refuses, the doc closes on the page, which may hold edits that no one else has. */
-  private async ask(rule: Rule): Promise<boolean> {
-    if (this.isRefused) return false
-    try {
-      const answer = await askWithoutContext(rule)
-      assertUsage(typeof answer === 'boolean', 'a function should return true or false')
-      if (answer) return !this.isRefused
-    } catch (err) {
-      if (!(err instanceof Abort)) handleCallbackBug(err)
-    }
-    this.isRefused = true
-    this.channel.abort()
+/** A rule that throws allows nothing. */
+async function isAllowed(rule: Rule): Promise<boolean> {
+  try {
+    const answer = await askWithoutContext(rule)
+    assertUsage(typeof answer === 'boolean', 'A function of Doc.allow() should return true or false')
+    return answer
+  } catch (err) {
+    if (!(err instanceof Abort)) handleCallbackBug(err)
     return false
   }
 }
