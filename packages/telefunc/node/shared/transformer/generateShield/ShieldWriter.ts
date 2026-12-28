@@ -1,6 +1,6 @@
 export { ShieldWriter }
-export { isTuple }
-export type { ShieldTypes }
+export { isTuple, js, separate }
+export type { Code, ShieldTypes }
 
 import { ts } from 'ts-morph'
 import { assert } from '../../../../utils/assert.js'
@@ -9,9 +9,6 @@ import { getMember } from './getMember.js'
 
 const { TypeFlags } = ts
 
-/** In the code of a validator, `\uE000<index>\uE000` is a reference to another one: a character that no type contains. */
-const MARK = '\uE000'
-const REFERENCES = new RegExp(`${MARK}(\\d+)${MARK}`, 'g')
 /** A generic type can contain larger and larger instances of itself: beyond this number of types, any value is accepted. */
 const MAX_TYPES = 5000
 /** Deeper validators go into variables. */
@@ -27,13 +24,15 @@ type ShieldTypes = {
 }
 type NamedType = { name: string; type: ts.Type }
 /** The validators of a tuple's elements: `rest` checks each of those between `first` and `last`. */
-type Elements = { first: string[]; rest: string | null; last: string[] }
-type Validator = { type: ts.Type; index: number; code: string; uses: number; variable: string | null }
+type Elements = { first: Code[]; rest: Code | null; last: Code[] }
+type Validator = { type: ts.Type; code: Code; uses: number; variable: string | null }
+/** JavaScript code: a `Validator` stands for its code, or for its variable. */
+type Code = string | Validator | Code[]
 
 /** Writes the JavaScript code of validators that check values against TypeScript types.
  *
  *  A type can contain itself, and types can refer to each other over thousands of levels. Thus the code written for a
- *  type only has references to the types inside it: `finish()` replaces them with their code, or with a variable. */
+ *  type only refers to the validators of the types inside it: `finish()` replaces each with its code or a variable. */
 class ShieldWriter {
   isIncomplete = false
 
@@ -48,7 +47,7 @@ class ShieldWriter {
   ) {}
 
   /** The statements, after the declarations of the variables that they use. */
-  finish(statements: string[]): string[] {
+  finish(statements: Code[]): string[] {
     // These loops also go over what they add to `validators` and `variables`
     for (const [index, validator] of this.validators.entries()) {
       if (index === MAX_TYPES) {
@@ -65,24 +64,22 @@ class ShieldWriter {
     return [...declarations, ...resolved]
   }
 
-  private resolve(code: string, depth: number): string {
-    return code.replace(REFERENCES, (_, index) => {
-      const validator = this.validators[index]
-      assert(validator)
-      if (validator.variable !== null) return validator.variable
-      if (isInline(validator) && depth < MAX_DEPTH) return this.resolve(validator.code, depth + 1)
-      validator.variable = `${this.variablePrefix}${this.variables.length}`
-      this.variables.push(validator)
-      return validator.variable
-    })
+  private resolve(code: Code, depth: number): string {
+    if (typeof code === 'string') return code
+    if (Array.isArray(code)) return code.map((part) => this.resolve(part, depth)).join('')
+    if (code.variable !== null) return code.variable
+    if (isInline(code) && depth < MAX_DEPTH) return this.resolve(code.code, depth + 1)
+    code.variable = `${this.variablePrefix}${this.variables.length}`
+    this.variables.push(code)
+    return code.variable
   }
 
   /** The shield of the arguments of a function, given as its `__telefunc_Type`. */
-  writeParameters(callable: ts.Type): string {
+  writeParameters(callable: ts.Type): Code {
     const parameters = getMember(callable, 'parameters', this.checker)
     const lists = this.writeLists(getMember(parameters, 'type', this.checker))
     const [list] = lists
-    if (lists.length === 1 && list?.rest === null) return `[${list.first.join(', ')}]`
+    if (lists.length === 1 && list?.rest === null) return js`[${separate(list.first)}]`
     return writeOr(lists.map(writeTuple))
   }
 
@@ -93,7 +90,7 @@ class ShieldWriter {
     return [{ first: [], rest: this.write(this.getElement(type)), last: [] }]
   }
 
-  write(type: ts.Type): string {
+  write(type: ts.Type): Code {
     const { flags } = type
     if (flags & (TypeFlags.Any | TypeFlags.Unknown)) return '__telefunc_t.any'
     if (flags & TypeFlags.NonPrimitive) return '__telefunc_t.nonPrimitive'
@@ -116,48 +113,48 @@ class ShieldWriter {
     return '__telefunc_t.never'
   }
 
-  private writeNullable(type: ts.UnionType): string {
+  private writeNullable(type: ts.UnionType): Code {
     const nonNullable = this.checker.getNonNullableType(type)
     if (nonNullable === type) return this.refer(type)
     let code = this.write(nonNullable)
-    if (type.types.some((member) => member.flags & TypeFlags.Null)) code = `__telefunc_t.nullable(${code})`
+    if (type.types.some((member) => member.flags & TypeFlags.Null)) code = call('nullable', code)
     if (type.types.some((member) => member.flags & (TypeFlags.Undefined | TypeFlags.Void))) {
-      code = `__telefunc_t.optional(${code})`
+      code = call('optional', code)
     }
     return code
   }
 
   /** Type parameters are already replaced: what's left is, for example, `NoInfer<User>`. */
-  private writeConstraint(type: ts.Type): string {
+  private writeConstraint(type: ts.Type): Code {
     const constraint = this.checker.getBaseConstraintOfType(type)
     if (!constraint) return '__telefunc_t.any'
     return this.write(constraint)
   }
 
-  private refer(type: ts.Type): string {
+  private refer(type: ts.Type): Validator {
     let validator = this.byType.get(type)
     if (!validator) {
-      validator = { type, index: this.validators.length, code: '__telefunc_t.any', uses: 0, variable: null }
+      validator = { type, code: '__telefunc_t.any', uses: 0, variable: null }
       this.byType.set(type, validator)
       this.validators.push(validator)
     }
     validator.uses++
-    return `${MARK}${validator.index}${MARK}`
+    return validator
   }
 
-  private writeStructure(type: ts.Type): string {
+  private writeStructure(type: ts.Type): Code {
     if (type.isUnion()) return this.writeUnion(type.types)
     if (isTuple(type, this.checker)) return writeOr(this.writeLists(type).map(writeTuple))
     const name = this.findName(type)
-    if (name === 'array') return `__telefunc_t.array(${this.write(this.getElement(type))})`
+    if (name === 'array') return call('array', this.write(this.getElement(type)))
     if (name === 'map' || name === 'set') return this.writeEntries(type, name)
     if (name) return `__telefunc_t.${name}`
     if (type.isIntersection()) return this.writeIntersection(type)
     return this.writeObject(type)
   }
 
-  private writeUnion(types: readonly ts.Type[]): string {
-    return writeOr(types.map((type) => this.write(type)))
+  private writeUnion(types: ts.Type[]): Code {
+    return writeOr(unique(types).map((type) => this.write(type)))
   }
 
   /** The most specific one: a `File` is also a `Blob`. */
@@ -186,15 +183,15 @@ class ShieldWriter {
   }
 
   /** What `forEach((value, key) => {})` passes for a `Map`, a `Set`, or a type that extends them. */
-  private writeEntries(collection: ts.Type, name: 'map' | 'set'): string {
+  private writeEntries(collection: ts.Type, name: 'map' | 'set'): Code {
     const forEach = this.checker.getPropertyOfType(collection, 'forEach')
     assert(forEach)
     const [callback] = this.getParameterTypes(this.checker.getTypeOfSymbol(forEach))
     assert(callback)
     const [value, key] = this.getParameterTypes(callback)
     assert(value && key)
-    if (name === 'set') return `__telefunc_t.set(${this.write(value)})`
-    return `__telefunc_t.map(${this.write(key)}, ${this.write(value)})`
+    if (name === 'set') return call('set', this.write(value))
+    return call('map', this.write(key), this.write(value))
   }
 
   private getParameterTypes(type: ts.Type): ts.Type[] {
@@ -203,7 +200,7 @@ class ShieldWriter {
     return parameters.map((parameter) => this.checker.getTypeOfSymbol(parameter))
   }
 
-  private writeIntersection(type: ts.IntersectionType): string {
+  private writeIntersection(type: ts.IntersectionType): Code {
     const constraint = this.checker.getBaseConstraintOfType(type)
     if (constraint !== type) return this.writeConstraint(type)
     // `string & { __brand: 'UserId' }` is a string
@@ -212,36 +209,55 @@ class ShieldWriter {
     return this.writeObject(type)
   }
 
-  private writeObject(type: ts.Type): string {
+  private writeObject(type: ts.Type): Code {
     const fields = this.checker
       .getPropertiesOfType(type)
       .filter(isPublicField)
-      .map((property) => `${writeKey(property.name)}: ${this.write(this.checker.getTypeOfSymbol(property))}`)
-    const object = `{ ${fields.join(', ')} }`
+      .map((property) => js`${writeKey(property.name)}: ${this.write(this.checker.getTypeOfSymbol(property))}`)
+    const object = js`{ ${separate(fields)} }`
     const indexTypes = this.checker.getIndexInfosOfType(type).map((index) => index.type)
     if (indexTypes.length === 0 && fields.length > 0) return object
     if (indexTypes.length === 0) return '__telefunc_t.nonNullish'
     const others = this.writeUnion(indexTypes)
-    if (fields.length === 0) return `__telefunc_t.object(${others})`
-    return `__telefunc_t.openObject(${object}, ${others})`
+    if (fields.length === 0) return call('object', others)
+    return call('openObject', object, others)
   }
 }
 
 function isInline({ code, uses }: Validator): boolean {
   if (uses === 1) return true
-  return code.length <= MAX_REPEATED_LENGTH && !code.includes(MARK)
+  return typeof code === 'string' && code.length <= MAX_REPEATED_LENGTH
 }
 
-function writeOr(validators: string[]): string {
+/** Tags a template that contains code: a plain template can't contain a `Validator`. */
+function js(texts: TemplateStringsArray, ...codes: Code[]): Code {
+  return join(texts.flatMap((text, i) => [text, codes[i] ?? '']))
+}
+
+function separate(codes: Code[]): Code {
+  return join(codes.flatMap((code) => [', ', code]).slice(1))
+}
+
+/** A string, unless a part refers to a validator. */
+function join(parts: Code[]): Code {
+  if (parts.every((part) => typeof part === 'string')) return parts.join('')
+  return parts
+}
+
+function call(name: string, ...args: Code[]): Code {
+  return js`__telefunc_t.${name}(${separate(args)})`
+}
+
+function writeOr(validators: Code[]): Code {
   const different = unique(validators)
-  const list = different.join(', ')
+  const list = separate(different)
   if (different.length === 1) return list
-  return `__telefunc_t.or(${list})`
+  return call('or', list)
 }
 
-function writeTuple({ first, rest, last }: Elements): string {
-  if (rest === null) return `__telefunc_t.tuple(${first.join(', ')})`
-  return `__telefunc_t.openTuple([${first.join(', ')}], ${rest}, [${last.join(', ')}])`
+function writeTuple({ first, rest, last }: Elements): Code {
+  if (rest === null) return call('tuple', ...first)
+  return call('openTuple', js`[${separate(first)}]`, rest, js`[${separate(last)}]`)
 }
 
 function isTemplateLiteral(type: ts.Type): type is ts.TemplateLiteralType {
@@ -267,7 +283,8 @@ function isTuple(type: ts.Type, checker: ts.TypeChecker): type is ts.TupleTypeRe
 
 function isPublicField({ escapedName, declarations = [] }: ts.Symbol): boolean {
   // The names of symbol keys start with `__@`, and those of `#private` fields with `__#`
-  if (/^__[@#]/.test(escapedName.toString())) return false
+  const name = escapedName.toString()
+  if (name.startsWith('__@') || name.startsWith('__#')) return false
   return !declarations.some(
     (declaration) => ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.NonPublicAccessibilityModifier,
   )
@@ -276,6 +293,5 @@ function isPublicField({ escapedName, declarations = [] }: ts.Symbol): boolean {
 function writeKey(name: string): string {
   // `{ __proto__: value }` sets the prototype
   if (name === '__proto__') return '["__proto__"]'
-  if (/^[a-z_$][\w$]*$/i.test(name)) return name
   return JSON.stringify(name)
 }

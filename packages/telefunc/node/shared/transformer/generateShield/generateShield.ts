@@ -11,7 +11,7 @@ import { genRandomId } from '../../../../utils/genRandomId.js'
 import { type ExportList, getExportList } from '../getExportList.js'
 import { findTsConfig } from './findTsConfig.js'
 import { getMember } from './getMember.js'
-import { ShieldWriter, type ShieldTypes } from './ShieldWriter.js'
+import { js, ShieldWriter, type ShieldTypes } from './ShieldWriter.js'
 import { writeArgumentShields, writeReturnShields } from './writeNestedShields.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -125,12 +125,13 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
       continue
     }
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
+    assert(localName !== null)
     const writer = new ShieldWriter(checker, shieldTypes, `${getAliasName(i)}_`)
-    const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
+    const statements = [js`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
     const returnShields = writeReturnShields(telefunction, writer)
-    if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
+    if (returnShields) statements.push(js`__applyReturnShields(${localName}, { ${returnShields} });`)
     const argumentShields = writeArgumentShields(telefunction, writer)
-    if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
+    if (argumentShields) statements.push(js`__applyArgumentShields(${localName}, { ${argumentShields} });`)
     code.push(...writer.finish(statements))
     const { isIncomplete } = writer
     addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: false, isIncomplete })

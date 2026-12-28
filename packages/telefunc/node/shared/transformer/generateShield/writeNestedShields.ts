@@ -3,7 +3,7 @@ export { writeReturnShields, writeArgumentShields }
 import { ts } from 'ts-morph'
 import { toPathKey } from '../../../../utils/pathKey.js'
 import { getMember } from './getMember.js'
-import { isTuple, type ShieldWriter } from './ShieldWriter.js'
+import { isTuple, js, separate, type Code, type ShieldWriter } from './ShieldWriter.js'
 
 /** A generic type can contain larger and larger instances of itself: at most this many are searched inside each other. */
 const MAX_INSTANCES = 16
@@ -13,18 +13,18 @@ const MAX_INSTANCES = 16
 type Site = { path: string; callable?: ts.Type; shields: ts.Symbol[] }
 
 /** The shields of what a telefunction returns: they check the arguments that the client passes to a returned function. */
-function writeReturnShields(telefunction: ts.Type, writer: ShieldWriter): string {
+function writeReturnShields(telefunction: ts.Type, writer: ShieldWriter): Code {
   const sites = findSites(getMember(telefunction, 'result', writer.checker), [], writer)
-  return writeSites(sites, writer, (callable) => `args: ${writer.writeParameters(callable)}`)
+  return writeSites(sites, writer, (callable) => js`args: ${writer.writeParameters(callable)}`)
 }
 
 /** The shields of a telefunction's arguments: they check what a function passed by the client returns. */
-function writeArgumentShields(telefunction: ts.Type, writer: ShieldWriter): string {
+function writeArgumentShields(telefunction: ts.Type, writer: ShieldWriter): Code {
   const { checker } = writer
   const sites = findSites(getMember(telefunction, 'parameters', checker), [], writer)
   return writeSites(sites, writer, (callable) => {
     const result = getMember(callable, 'result', checker)
-    return `return: [${writer.write(getMember(result, 'type', checker))}]`
+    return js`return: [${writer.write(getMember(result, 'type', checker))}]`
   })
 }
 
@@ -66,13 +66,13 @@ function isObjectType(type: ts.Type): type is ts.ObjectType {
   return (type.flags & ts.TypeFlags.Object) !== 0
 }
 
-function writeSites(sites: Site[], writer: ShieldWriter, writeCallable: (callable: ts.Type) => string): string {
+function writeSites(sites: Site[], writer: ShieldWriter, writeCallable: (callable: ts.Type) => Code): Code {
   const entries = sites.map(({ path, callable, shields }) => {
     const validators = shields.map(
-      (shield) => `${shield.name}: [${writer.write(writer.checker.getTypeOfSymbol(shield))}]`,
+      (shield) => js`${shield.name}: [${writer.write(writer.checker.getTypeOfSymbol(shield))}]`,
     )
     if (callable) validators.push(writeCallable(callable))
-    return `${JSON.stringify(path)}: { ${validators.join(', ')} }`
+    return js`${JSON.stringify(path)}: { ${separate(validators)} }`
   })
-  return entries.join(', ')
+  return separate(entries)
 }

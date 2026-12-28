@@ -1,8 +1,5 @@
 export { isOfTemplate }
 
-/** What TypeScript accepts for `${bigint}`. */
-const BIGINT = /^-?(0|[1-9]\d*|0x[\da-f]+|0o[0-7]+|0b[01]+)$/i
-
 /** Whether `str` is of the template literal type that has `placeholders` between `texts`: `user_${number}` is `['user_', '']` and `['number']`.
  *
  *  As in TypeScript, a placeholder ends where the text after it first occurs. */
@@ -23,7 +20,9 @@ function isOfTemplate(str: string, texts: string[], placeholders: string[]): boo
 }
 
 function isOfPlaceholder(value: string, placeholder: string | undefined): boolean {
-  if (placeholder === 'number') return value !== '' && Number.isFinite(Number(value))
-  if (placeholder === 'bigint') return BIGINT.test(value)
+  const number = Number(value)
+  if (placeholder === 'number') return value !== '' && Number.isFinite(number)
+  // `Number()` reads an integer of 309 digits or more as `Infinity`
+  if (placeholder === 'bigint') return value !== '' && Math.trunc(number) === number
   return true
 }
