@@ -47,13 +47,11 @@ function route(log: string[]) {
     history: null,
     deliver: (frame, rewound) => void log.push(`${name(frame)}${rewound ? ' rewound' : ''}`),
     dropped: () => {},
-    reportMissed: (count) => void log.push(`lost ${count}`),
     forked(frame) {
       log.push(`forked ${name(frame)}`)
       reading ??= []
       reading.push({ ...frame })
     },
-    waitEnded: () => {},
     pass(frame) {
       const before = passed
       passed = Math.max(passed, frame.place)
@@ -150,7 +148,7 @@ describe('LaneHistory', () => {
     }
   })
 
-  it('tells a rewind deeper than the ring once, from its routes’ reads, and delivers every new frame once, on two routes', () => {
+  it('reads a rewind deeper than the ring once per route, and delivers every new frame once, on two routes', () => {
     const log: string[] = []
     const E = route(log)
     const M = route(log)
@@ -169,15 +167,14 @@ describe('LaneHistory', () => {
       }
     }
     expect(log.filter((entry) => entry.startsWith('forked'))).toEqual(['forked b1', 'forked b1'])
-    expect(log.filter((entry) => entry.startsWith('lost'))).toEqual(['lost null'])
-    const delivered = log.filter((entry) => !entry.startsWith('lost') && !entry.startsWith('forked'))
+    const delivered = log.filter((entry) => !entry.startsWith('forked'))
     expect(delivered.map((entry) => entry.split(' ')[0])).toEqual([
       ...Array.from({ length: 40 }, (_, i) => `a${i + 1}`),
       ...Array.from({ length: 40 }, (_, i) => `b${i + 1}`),
     ])
   })
 
-  it('drops a copy that reaches it after its first copy left the ring, with no report where its route’s read shows the lane current', () => {
+  it('drops a copy that reaches it after its first copy left the ring, where its route’s read shows the lane current', () => {
     const log: string[] = []
     const E = route(log)
     const M = route(log)
@@ -192,7 +189,7 @@ describe('LaneHistory', () => {
     expect(log.slice(34)).toEqual(['forked x1'])
   })
 
-  it('counts a hole once its wait ends, and drops its late original', async () => {
+  it('has the route read a hole once its wait ends, and drops its late original', async () => {
     const log: string[] = []
     const E = route(log)
     const A = new Node()
@@ -205,18 +202,9 @@ describe('LaneHistory', () => {
     E.offer(history, x3)
     await new Promise((resolve) => setTimeout(resolve, 1_050))
     E.offer(history, x2)
-    expect(log).toEqual(['x1', 'x3', 'lost 1'])
-  })
-
-  it('on a resume, counts only what it missed of a lane its first live frame started', () => {
-    const log: string[] = []
-    const E = route(log)
-    const A = new Node()
-    const history = lane(E)
-    for (const i of [1, 2, 3]) E.offer(history, A.commit(`x${i}`, E))
-    A.commit('x4', E)
-    history.establish(E, { start: A.start(), early: [], resuming: true, passed: E.pass })
-    expect(log).toEqual(['x1', 'x2', 'x3', 'lost 1'])
+    E.read(history, A.start())
+    E.offer(history, x2)
+    expect(log).toEqual(['x1', 'forked x3', 'x2', 'x3'])
   })
 
   it('on a resume to a history it never saw, delivers that history’s commits once, its start’s own commit too', () => {
@@ -234,7 +222,7 @@ describe('LaneHistory', () => {
       if (arrives === 'live') E.offer(history, y1)
       E.offer(history, y1)
       E.offer(history, B.commit('y2', E))
-      expect(log).toEqual(['x1', 'lost null', 'y1 rewound', 'y2'])
+      expect(log).toEqual(['x1', 'y1 rewound', 'y2'])
     }
   })
 
@@ -250,10 +238,10 @@ describe('LaneHistory', () => {
     const early = [B.commit('y1', E), B.commit('y2', E)]
     history.establish(E, { start: B.start(), early, resuming: true, passed: E.pass })
     E.offer(history, B.commit('y3', E))
-    expect(log).toEqual(['x1', 'lost null', 'y1 rewound', 'y2', 'y3'])
+    expect(log).toEqual(['x1', 'y1 rewound', 'y2', 'y3'])
   })
 
-  it('on a resume from another authority, counts nothing and reports nothing itself, at the tip, ahead or behind', () => {
+  it('on a resume from another authority, goes on at the tip, ahead or behind', () => {
     for (const form of ['tip', 'ahead', 'behind'] as const) {
       const log: string[] = []
       const E = route(log)
@@ -289,7 +277,7 @@ describe('LaneHistory', () => {
     expect(log).toEqual(['x1', 'x2', 'y1 rewound', 'y2'])
   })
 
-  it('on a resume, counts what it missed ahead, waits at a place it knows, and reports a start it doesn’t', () => {
+  it('on a resume, goes on from a start ahead, at a place it knows, and at a start it doesn’t', () => {
     const log: string[] = []
     const E = route(log)
     const A = new Node()
@@ -298,19 +286,19 @@ describe('LaneHistory', () => {
     for (const i of [1, 2, 3]) E.offer(history, A.commit(`x${i}`, E))
     for (const i of [4, 5]) A.commit(`x${i}`, E)
     history.establish(E, { start: A.start(), early: [], resuming: true, passed: E.pass })
-    expect(log.slice(3)).toEqual(['lost 2'])
+    expect(log.slice(3)).toEqual([])
 
-    // A rollback to a place it delivered: the next frame decides. What y4 replaces was counted, never delivered.
+    // A rollback to a place it delivered: the next frame decides.
     const B = Object.assign(new Node(), { place: 3, last: idOf('x3') })
     history.establish(E, { start: B.start(), early: [], resuming: true, passed: E.pass })
-    expect(log.slice(4)).toEqual([])
+    expect(log.slice(3)).toEqual([])
     E.offer(history, B.commit('y4', E))
-    expect(log.slice(4)).toEqual(['y4 rewound'])
+    expect(log.slice(3)).toEqual(['y4 rewound'])
 
     // A start it never saw, below what it delivered.
     const C = Object.assign(new Node(), { place: 2, last: idOf('z2') })
     history.establish(E, { start: C.start(), early: [], resuming: true, passed: E.pass })
     E.offer(history, C.commit('z3', E))
-    expect(log.slice(5)).toEqual(['lost null', 'z3 rewound'])
+    expect(log.slice(4)).toEqual(['z3 rewound'])
   })
 })

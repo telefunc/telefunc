@@ -21,13 +21,14 @@ export {
   retainedOfTrackKey,
   channelKey,
   commitRoute,
+  keptKeys,
   incarnationInvalidationChannel,
   directoryIndexKey,
   directoryTagsKey,
   expiringCellKey,
   directoryChecksKey,
 }
-export type { CommitChannels, CommitRoute }
+export type { CommitChannels, CommitRoute, KeptKeys }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
@@ -39,6 +40,10 @@ import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
 type CommitChannels = { lane: string; everyTrack: string | null; everyMember: string | null }
 /** A commit's lane key and the channels it is published on. */
 type CommitRoute = { laneKey: string; channels: CommitChannels }
+
+/** The two lists of a lane's kept messages (`KEEP_CHECKS_LUA`). They aren't in an incarnation's
+ *  manifest: they expire by themselves. */
+type KeptKeys = [recent: string, older: string]
 
 const DEFAULT_PREFIX = 'tf:'
 
@@ -151,6 +156,10 @@ function retainedOfKey(prefix: string, roomId: string, inc: string, member: stri
 /** The lane keys of one track's retained binary frames. */
 function retainedOfTrackKey(prefix: string, roomId: string, inc: string, track: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:rtt:${encodeURIComponent(track)}`
+}
+function keptKeys(prefix: string, roomId: string, inc: string, laneKey: string): KeptKeys {
+  const incarnation = incarnationPrefix(prefix, roomId, inc)
+  return [`${incarnation}:kept:${laneKey}`, `${incarnation}:kept-older:${laneKey}`]
 }
 function channelKey(prefix: string, roomId: string, inc: string, laneKey: string): string {
   return channelsPrefix(prefix, roomId, inc) + laneKey

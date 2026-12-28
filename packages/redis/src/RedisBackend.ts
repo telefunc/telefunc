@@ -13,7 +13,7 @@ import type { RoomPlaneKey } from '@telefunc/room/backend'
 import { REDIS_COMMANDS } from './commands.js'
 import { broadcastChannel } from './keys.js'
 import type { RedisConnection } from './RedisConnection.js'
-import { neverReachedSubscription } from './RedisSubscriptions.js'
+import { NO_LONGER_KEPT } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
@@ -32,10 +32,14 @@ class RedisBackend implements BroadcastDriver {
   /** Publishes `payload` as it is at the call. */
   publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const { sends, prefix } = this.connection
-    if (!sends.sendsMayWait) return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
+    if (!sends.sendsMayWait) return this.send(route, payload)
     const waiting = sends.waitTurn(broadcastWaitRule(prefix, route), payload)
-    if (waiting === null) return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
-    return waiting.run((owned) => this.connection.run(REDIS_COMMANDS.publish, { route, payload: owned }))
+    if (waiting === null) return this.send(route, payload)
+    return waiting.run((owned) => this.send(route, owned))
+  }
+
+  private send(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
+    return this.connection.run(REDIS_COMMANDS.publish, { route, payload })
   }
 
   subscribe(route: BroadcastRoute, receiver: BackendReceiver, holder: string): DriverAttempt {
@@ -51,9 +55,9 @@ class RedisBackend implements BroadcastDriver {
       },
       laneChannel: null,
       ordering: (on) => this.connection.run(REDIS_COMMANDS.broadcastStart, route, on),
+      readKept: () => Promise.resolve(null),
       receiver,
-      reportMissed: (count) =>
-        reportBroadcastDeliveryLost(route.key, neverReachedSubscription(count, `${route.kind} message`)),
+      reportGap: () => reportBroadcastDeliveryLost(route.key, NO_LONGER_KEPT),
       holder,
     })
   }

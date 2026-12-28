@@ -2,7 +2,8 @@
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
-// - Nothing happened: the view receives what is published after.
+// - Messages were published: the view receives each once, in order, then what is published after.
+// - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
 import { execFile } from 'node:child_process'
@@ -21,11 +22,16 @@ const CLOSED = 'Backend subscription closed'
 const rows = standaloneRows()
 afterAll(() => rows.end())
 
+const publishMeanwhile = async (_at: StandaloneRow, id: string) => {
+  await Room.publish(id, 'one')
+  await Room.publish(id, 'two')
+}
+
 const OUTAGES = [
   {
     name: 'the room closed on purpose: the view closes, and no lane is reported closed',
     during: (_at: StandaloneRow, id: string) => Room.close(id),
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
@@ -34,7 +40,7 @@ const OUTAGES = [
       await Room.close(id)
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
@@ -45,19 +51,30 @@ const OUTAGES = [
       await Room.close(id)
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
-    name: 'nothing happened: the view receives what is published after, and no lane is reported closed',
-    during: async () => {},
-    closes: false,
+    name: 'messages were published: the view receives each once and in order, and no lane is reported closed',
+    during: publishMeanwhile,
+    closes: null,
+    receives: ['one', 'two'],
+    reported: false,
+  },
+  {
+    name: 'a failover took back the message the view got: the view receives what is published instead, and no lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await at.admin.del(await at.admin.keys(`*{${id}}:*:semantic`))
+      await publishMeanwhile(at, id)
+    },
+    closes: null,
+    receives: ['one', 'two'],
     reported: false,
   },
   {
     name: 'the store lost its data: the view closes, and a lane is reported closed',
     during: (at: StandaloneRow) => at.admin.flushall(),
-    closes: true,
+    closes: 'closed',
     reported: true,
   },
   {
@@ -66,7 +83,7 @@ const OUTAGES = [
       await at.admin.flushall()
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: true,
   },
 ]
@@ -80,7 +97,9 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         const view = await Room.create(id)
         const texts: unknown[] = []
         const frames: number[] = []
+        const causes: string[] = []
         const unsubscribe = [
+          view.onClose((cause) => void causes.push(cause.type)),
           view.subscribe((data) => void texts.push(data)),
           view.subscribeBinary((data) => void frames.push(data[0] ?? -1), { track: 'cam' }),
         ]
@@ -97,17 +116,14 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
           at.subscriber.to('')
           await outage.during(at, id)
           at.subscriber.to(at.host)
-          if (outage.closes) {
-            await vi.waitFor(() => expect(view.isClosed).toBe(true), { timeout: 10_000 })
+          if (outage.closes !== null) {
+            await vi.waitFor(() => expect(causes).toEqual([outage.closes]), { timeout: 10_000 })
             // The room the outage created again, if any.
             await Room.close(id)
           } else {
-            // What is published before the subscriber is subscribed again is lost, as pub/sub keeps nothing.
-            for (let tries = 0; !texts.includes('after') && tries < 50; tries++) {
-              await member.publish('after')
-              await sleep(200)
-            }
-            expect(texts).toContain('after')
+            await member.publish('after')
+            const all = ['before', ...outage.receives, 'after']
+            await vi.waitFor(() => expect(texts).toEqual(all), { timeout: 10_000 })
             for (const stop of unsubscribe) stop()
             await member.leave()
           }

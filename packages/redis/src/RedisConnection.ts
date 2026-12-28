@@ -13,6 +13,7 @@ import {
   type RedisClient,
   type SubscriberSocket,
 } from './ioredis.js'
+import { KeepBudget } from './KeepBudget.js'
 import { assertKeyPrefix } from './keys.js'
 import type { RawCommand } from './rawCommands.js'
 import { redisFailure } from './redisFailure.js'
@@ -30,6 +31,8 @@ class RedisConnection {
   readonly subscriptions: RedisSubscriptions
   /** Broadcast's and Room's: their queues and budgets are channel names, which never collide. */
   readonly sends: NewSubscriptionWait
+  /** Broadcast's and Room's: one server's messages. */
+  readonly kept = new KeepBudget()
   private commands: RedisClient
   /** The app client `commands` was made from. */
   private source: RedisClient

@@ -1,5 +1,5 @@
 export { NO_ID, drawCommitId, decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf }
-export type { LaneStart, StartRead, Starts }
+export type { LaneRecord, LaneStart, StartRead, Starts }
 
 import type { BroadcastKind } from 'telefunc/__internal'
 import { assert } from './assert.js'
@@ -7,6 +7,10 @@ import { orderRecordRefusal } from './redisFailure.js'
 
 /** Where a lane stands: its last commit's place and id, `NO_ID` before its first. */
 type LaneStart = { place: number; id: bigint }
+
+/** A lane's order record: where it stands, and `reliable`, the place of its last commit that a
+ *  server which missed it reads later, 0 before its first. */
+type LaneRecord = LaneStart & { reliable: number }
 
 /** What a start script read, with the history it read it from: the node's replication
  *  id, and on a Cluster its config epoch. Another history than a route's last start
@@ -21,7 +25,7 @@ function historyOf(authority: string): string {
 }
 
 /** Where each lane of a route starts, by its lane key, and the history that says so. */
-type Starts = { authority: string; starts: Map<string, LaneStart> }
+type Starts = { authority: string; starts: Map<string, LaneRecord> }
 
 /** The id of no commit, which a lane's first commit names as before it. */
 const NO_ID = BigInt(0)
@@ -51,9 +55,9 @@ function isCount(n: number): boolean {
   return Number.isSafeInteger(n) && n >= 0
 }
 
-/** `start` is one the scripts write: an id exactly where a commit was counted. */
-function isStart({ place, id }: LaneStart): boolean {
-  return isCount(place) && (place === 0) === (id === NO_ID)
+/** `record` is one the scripts write: an id exactly where a commit was counted. */
+function isRecord({ place, id, reliable }: LaneRecord): boolean {
+  return isCount(place) && (place === 0) === (id === NO_ID) && isCount(reliable) && reliable <= place
 }
 
 /** A Room lane's record, as a refusal names it. */
@@ -61,25 +65,27 @@ function laneWhere(roomId: string, laneKey: string): string {
   return `lane ${laneKey} of the room '${roomId}'`
 }
 
-/** A Room lane's record, `<dc8>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
-function decodeLaneOrder(record: Uint8Array, where: string): LaneStart {
-  if (record.byteLength === 16) {
+/** A Room lane's record, `<dc8d>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
+function decodeLaneOrder(record: Uint8Array, where: string): LaneRecord {
+  if (record.byteLength === 24) {
     const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
-    const start = { place: view.getFloat64(0, true), id: view.getBigUint64(8) }
-    if (isStart(start)) return start
+    const lane = { place: view.getFloat64(0, true), id: view.getBigUint64(8), reliable: view.getFloat64(16, true) }
+    if (isRecord(lane)) return lane
   }
   throw orderRecordRefusal(where)
 }
 
 /** Where a Broadcast key's `kind` stands, from its `<dddc8c8>` record: the kinds share
  *  the seq, and each counts its own places. */
-function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: string): LaneStart {
+function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: string): LaneRecord {
   if (record.byteLength === 40) {
     const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
     const seq = view.getFloat64(0, true)
-    const text = { place: view.getFloat64(8, true), id: view.getBigUint64(24) }
-    const binary = { place: view.getFloat64(16, true), id: view.getBigUint64(32) }
-    if (isCount(seq) && seq >= text.place + binary.place && isStart(text) && isStart(binary)) {
+    const textPlace = view.getFloat64(8, true)
+    const binaryPlace = view.getFloat64(16, true)
+    const text = { place: textPlace, id: view.getBigUint64(24), reliable: textPlace }
+    const binary = { place: binaryPlace, id: view.getBigUint64(32), reliable: binaryPlace }
+    if (isCount(seq) && seq >= text.place + binary.place && isRecord(text) && isRecord(binary)) {
       if (kind === 'text') return text
       return binary
     }

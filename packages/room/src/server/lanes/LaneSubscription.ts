@@ -83,7 +83,7 @@ class LaneSubscription {
     this.subscription = subscription
     if (subscription.state() === 'ready') this.settleReady()
     this.unobserve = subscription.onStateChange((state) => {
-      if (state === 'lost') {
+      if (state === 'away' || state === 'lost') {
         this.ensurePendingReady()
       } else if (state === 'ready') {
         // Delivering already, it was lost since.

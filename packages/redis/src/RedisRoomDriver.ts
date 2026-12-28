@@ -40,12 +40,14 @@ import type {
 import { decodeRetainedFrame } from './orderingFrame.js'
 import { addressOf, isCluster, type RedisClient } from './ioredis.js'
 import { staleStart } from './redisFailure.js'
+import type { Keep } from './KeepBudget.js'
 import {
   channelKey,
   directoryIndexKey,
   directoryTagsKey,
   incarnationInvalidationChannel,
   incarnationKeysKey,
+  keptKeys,
   memberOrderKey,
   orderKey,
   retainedKey,
@@ -57,10 +59,10 @@ import {
   type CommitRoute,
 } from './keys.js'
 import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable } from './commands.js'
-import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
-import { neverReachedSubscription, type DeliveryFence, type Ordering } from './RedisSubscriptions.js'
+import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
 import type { WaitRule } from './NewSubscriptionWait.js'
 
@@ -334,6 +336,8 @@ class RedisRoomDriver implements RoomDriver {
     if (fanIn) laneChannel = (laneKey) => channelKey(prefix, roomId, inc, laneKey)
     let ordering: Ordering = (on) => this.readStarts(source, on)
     if (kind === 'presence') ordering = 'relay'
+    let readKept: ReadKept | null = null
+    if (isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
@@ -345,9 +349,9 @@ class RedisRoomDriver implements RoomDriver {
       },
       laneChannel,
       ordering,
+      readKept,
       receiver,
-      reportMissed: (count) =>
-        this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),
+      reportGap: () => this.kit.reportLaneLost(source.roomId, source.lane, NO_LONGER_KEPT),
       holder,
     })
   }
@@ -363,6 +367,14 @@ class RedisRoomDriver implements RoomDriver {
     if (lane.kind === 'binary-track') return this.trackLaneStarts(roomId, inc, lane.track, on)
     const laneKey = this.kit.encodeLaneKey(lane)
     return this.connection.run(REDIS_COMMANDS.laneStart, { ...source, laneKey }, on)
+  }
+
+  /** On a fan-in channel, of the lane `fanInKey` names; on another, of the source's own. */
+  private readKept({ roomId, inc, lane }: RoomSubscriptionSource, fanInKey: string, after: number) {
+    let laneKey = fanInKey
+    if (laneKey === '') laneKey = this.kit.encodeLaneKey(lane)
+    const keys = keptKeys(this.connection.prefix, roomId, inc, laneKey)
+    return this.connection.run(REDIS_COMMANDS.keptAfter, { keys, after })
   }
 
   /** A fan-in start reads page by page: every page from the history of the
@@ -403,6 +415,8 @@ class RedisRoomDriver implements RoomDriver {
     if (lane.kind === 'inbox' || lane.kind === 'control') {
       fence = this.connection.subscriptions.prepareFence(channels.lane)
     }
+    let keep: Keep | null = null
+    if (isMessageLane(lane) && opts?.lossy !== true) keep = this.connection.kept.keep(payload.byteLength)
     let reply
     try {
       reply = await this.connection.run(REDIS_COMMANDS.commit, {
@@ -413,6 +427,7 @@ class RedisRoomDriver implements RoomDriver {
         channels,
         payload,
         retain: opts?.retain === true,
+        keep,
         owner: opts?.owner,
         closingLease: opts?.closingLease,
         required: opts?.required,
@@ -563,7 +578,7 @@ class RedisRoomDriver implements RoomDriver {
     member: string,
     on?: RedisClient,
   ): Promise<Starts | 'ended' | null> {
-    const starts = new Map<string, LaneStart>()
+    const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
     let cursor = '0'
     do {
@@ -586,7 +601,7 @@ class RedisRoomDriver implements RoomDriver {
     track: string,
     on?: RedisClient,
   ): Promise<Starts | 'ended' | null> {
-    const starts = new Map<string, LaneStart>()
+    const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
     let cursor = '0'
     do {
@@ -608,6 +623,11 @@ class RedisRoomDriver implements RoomDriver {
     } while (cursor !== '0')
     return { authority, starts }
   }
+}
+
+/** Whether the lane carries an app's messages. What Room says on the others is read or asked for again whole. */
+function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
+  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
 }
 
 /** A binary commit also reaches its member's every-track and its track's every-member
