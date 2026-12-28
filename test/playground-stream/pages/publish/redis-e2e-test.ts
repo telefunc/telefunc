@@ -105,39 +105,48 @@ function testBroadcastRedisPublishLimit() {
 }
 
 function testBroadcastRedisSubscriberDropped() {
-  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: what didn't arrive is reported, count for count, per kind", async () => {
+  type Dropped = { received: { text: number; binary: number }; opened: number; bugs: string[] }
+
+  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: each arrives, once", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-subscriber-dropped')
     await autoRetry(
       async () => {
-        type Counts = { published: number; publishedWhileDown: number; received: number; reported: number }
-        const { text, binary, bugs } = await getResult<{ text: Counts; binary: Counts; bugs: string[] }>(
-          '#redis-subscriber-dropped-result',
-        )
-        expect(bugs).deep.equal(['binary', 'text'])
-        for (const [kind, { published, publishedWhileDown, received, reported }] of Object.entries({ text, binary })) {
-          expect({ kind, published, publishedWhileDown }).deep.equal({ kind, published: 300, publishedWhileDown: 100 })
-          // What was published while the connection was down can't have arrived: the row can't pass with nothing lost.
-          expect({ kind, reportedWhileDown: reported >= publishedWhileDown }).deep.equal({
-            kind,
-            reportedWhileDown: true,
-          })
-          expect({ kind, accounted: received + reported }).deep.equal({ kind, accounted: published })
-        }
+        expect(await getResult<Dropped>('#redis-subscriber-dropped-result')).deep.equal({
+          received: { text: 300, binary: 300 },
+          opened: 2,
+          bugs: [],
+        })
       },
       { timeout: 15_000 },
     )
     expectLog('Redis subscriber connection closed')
   })
 
-  test("broadcast: a subscriber connection goes silent, its socket still open: it's taken for lost, what it missed is reported, and later publishes arrive", async () => {
+  test("broadcast: Redis drops a server's subscriber connection during publishes it doesn't keep: each kind reports the loss and runs its onOpen again, and later publishes arrive", async () => {
+    await navigate(`${getServerUrl()}/publish`)
+    await page.click('#test-redis-subscriber-dropped-not-kept')
+    await autoRetry(
+      async () => {
+        expect(await getResult<Dropped>('#redis-subscriber-dropped-result')).deep.equal({
+          received: { text: 200, binary: 200 },
+          opened: 4,
+          bugs: ['rejected', 'thrown'],
+        })
+      },
+      { timeout: 15_000 },
+    )
+    expectLog('Redis subscriber connection closed')
+  })
+
+  test("broadcast: a subscriber connection goes silent, its socket still open: it's taken for lost, and what it missed arrives", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-silent')
     await autoRetry(
       async () => {
         expect(await getResult('#redis-silent-result')).deep.equal({
-          received: ['before', 'after'],
-          reported: ["1 text message never reached this server's Redis subscription"],
+          received: ['before', 'missed', 'after'],
+          reported: [],
           connections: 2,
         })
       },

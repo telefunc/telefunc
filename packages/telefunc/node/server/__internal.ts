@@ -63,6 +63,7 @@ export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { assertDriverOrdering, isOrdering, nextOrdering } from '../../wire-protocol/backend/driverOrdering.js'
+export { getBroadcastConfig } from './serverConfig.js'
 export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
 export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {

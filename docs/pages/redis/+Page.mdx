@@ -102,7 +102,7 @@ Retry a read or a call with `outcome: 'not-run'` after resolving the error. With
 
 ## Subscriptions
 
-For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/channel#delivery" /> for messages missed during a disconnect.
+For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/broadcast-config" /> for messages missed during a disconnect.
 
 ## Limitations
 

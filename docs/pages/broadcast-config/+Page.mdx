@@ -13,12 +13,19 @@ Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on 
 
 import { config } from 'telefunc'
 
-config.broadcast.onDeliveryLost = ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`)
+config.broadcast = {
+  reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis (ms)
+  maxMemory: '64m',          // Redis memory for the messages this server publishes (bytes or e.g. '64m')
+  maxKeyMemory: '4m',        // Redis memory per key or room, within maxMemory
+  onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
+}
 ```
+
+> With Redis, a server that is disconnected for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and `maxKeyMemory`. These settings also apply to <Link href="/room">rooms</Link>.
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
 
-> Use `onDeliveryLost` to refresh state after Redis misses messages or Cloudflare detects an expired subscription during renewal. By default, Telefunc logs the loss.
+> Use `onDeliveryLost` to refresh state after messages are lost for good or Cloudflare detects an expired subscription during renewal. By default, Telefunc logs the loss.
 
 <ConfigWhereServer />
 

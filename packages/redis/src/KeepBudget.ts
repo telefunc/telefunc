@@ -1,18 +1,40 @@
 export { KeepBudget }
 export type { Keep }
 
+import { getBroadcastConfig } from 'telefunc/__internal'
+
 /** How Redis keeps a message for the servers that miss it: for at least `ms`, in a list of at most `listBytes`,
  *  0 where it isn't kept. */
 type Keep = { ms: number; listBytes: number }
 
 /** What a message takes beside its payload, at most: its place, its ordering and its ids. */
 const FRAME_BYTES = 40
-const KEPT: Keep = { ms: 60_000, listBytes: 2 * 1024 * 1024 }
 
+/** What this server put aside in Redis within `config.broadcast.reconnectTimeout`, all keys together, counted here as
+ *  Redis has no cheap total over its keys. It turns as a key's two lists do (`KEEP_CHECKS_LUA`). */
 class KeepBudget {
-  /** How a message with `payloadBytes` is kept. */
+  private recent = 0
+  private older = 0
+  private startedAt = 0
+
+  /** How a message with `payloadBytes` is kept, which it counts. */
   keep(payloadBytes: number): Keep {
-    if (payloadBytes + FRAME_BYTES > KEPT.listBytes) return { ...KEPT, listBytes: 0 }
-    return KEPT
+    const { reconnectTimeout: ms, maxMemory, maxKeyMemory } = getBroadcastConfig()
+    this.turn(ms)
+    const bytes = payloadBytes + FRAME_BYTES
+    const listBytes = Math.floor(maxKeyMemory / 2)
+    if (bytes > listBytes || this.recent + this.older + bytes > maxMemory) return { ms, listBytes: 0 }
+    this.recent += bytes
+    return { ms, listBytes }
+  }
+
+  private turn(ms: number): void {
+    const now = performance.now()
+    const age = now - this.startedAt
+    if (age < ms) return
+    if (age < 2 * ms) this.older = this.recent
+    else this.older = 0
+    this.recent = 0
+    this.startedAt = now
   }
 }

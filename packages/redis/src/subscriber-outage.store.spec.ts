@@ -3,6 +3,7 @@
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
 // - Messages were published: the view receives each once, in order, then what is published after.
+// - Messages were published that Redis doesn't keep: the view closes as disconnected.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
@@ -11,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { Broadcast, BroadcastChannel } from 'telefunc'
+import { Broadcast, BroadcastChannel, config } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
@@ -59,6 +60,15 @@ const OUTAGES = [
     during: publishMeanwhile,
     closes: null,
     receives: ['one', 'two'],
+    reported: false,
+  },
+  {
+    name: "messages were published that Redis doesn't keep: the view closes as disconnected, and no lane is reported closed",
+    during: async (at: StandaloneRow, id: string) => {
+      config.broadcast.maxMemory = 0
+      await publishMeanwhile(at, id)
+    },
+    closes: 'disconnected',
     reported: false,
   },
   {
@@ -128,6 +138,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
             await member.leave()
           }
         } finally {
+          config.broadcast = {}
           errors.mockRestore()
           at.admin.disconnect()
         }
