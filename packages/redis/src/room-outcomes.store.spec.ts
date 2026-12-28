@@ -308,7 +308,7 @@ function holdingReap(id: string) {
     return await runOperation.bind(this)(roomId, inc, operation, args, options)
   }
   vi.spyOn(RedisRoomDriver.prototype, 'runOperation').mockImplementation(holdingRemovals)
-  return { allHeld: allHeld.promise, release: released.resolve }
+  return { allHeld: allHeld.promise, started: () => holding, release: released.resolve }
 }
 
 describe.runIf(runs)('two reaps of one lapsed lease at once', () => {
@@ -318,19 +318,25 @@ describe.runIf(runs)('two reaps of one lapsed lease at once', () => {
       const room = await Room.create(`reaped-twice-${i}`)
       const { values, lease, member, held } = await lapsedWithViews(admin, room.id)
       const reap = holdingReap(room.id)
-      const reaping = Room.getParticipants(room.id)
+      const reaping = [Room.getParticipants(room.id), Room.getParticipants(room.id)]
       await reap.allHeld
       // While this reap's removals are held, another server's read removes it all.
       const removed = !(await listedByAnotherServer(String(admin.options.host), room.id)).includes(member)
       const afterOther = await reapedOnce(admin, { id: room.id, values, lease, member })
+      const started = reap.started()
       reap.release()
-      await reaping
+      await Promise.all(reaping)
       vi.restoreAllMocks()
       const afterBoth = await reapedOnce(admin, { id: room.id, values, lease, member })
       admin.disconnect()
 
       const once = { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 }
-      expect({ removed, afterOther, afterBoth }).toEqual({ removed: true, afterOther: once, afterBoth: once })
+      expect({ started, removed, afterOther, afterBoth }).toEqual({
+        started: REAP_REMOVALS_HELD, // this server's two reads share one reap
+        removed: true,
+        afterOther: once,
+        afterBoth: once,
+      })
     }, 60_000)
   }
 })

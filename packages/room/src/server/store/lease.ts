@@ -125,8 +125,26 @@ function trustsLapses(): boolean {
  *  it hosted. False where it left them as they were (`trustsLapses()`) or there were none. */
 async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
   if (!trustsLapses() || lapsed.size === 0) return false
-  await eachInFlight(lapsed, (key) => reapLease(store, room, lastIdOfCellKey(key)))
+  await eachInFlight(lapsed, (key) => reapOnce(store, room, lastIdOfCellKey(key)))
   return true
+}
+
+type Reap = { store: RoomStore; done: Promise<void> }
+
+const REAPS = Symbol('telefunc.room.reaps')
+
+/** One reap of a lease at a time in this server: whoever finds it under way waits for it. */
+async function reapOnce(store: RoomStore, room: RoomIncarnation, id: string): Promise<void> {
+  const reaps = hostLocal(REAPS, () => new Map<string, Reap>())
+  const underWay = reaps.get(id)
+  if (underWay !== undefined) return await store.join(underWay.store, underWay.done)
+  const done = reapLease(store, room, id)
+  reaps.set(id, { store, done })
+  try {
+    await done
+  } finally {
+    reaps.delete(id)
+  }
 }
 
 /** The lease goes last: while it is there, a check-in finds what a reap that failed left. */
