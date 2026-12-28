@@ -214,6 +214,22 @@ test('a page that only reads opens the doc again without an error', async () => 
   expect(errors).toBe(0)
 })
 
+test('typing into a text whose file was refused holds back no later edit', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  page.may.edit = false
+  Y.applyUpdate(page.doc, savedCopy(1, 1))
+  const refused = page.doc.getArray<Y.Text>('cards').get(0)
+  await exchange(page)
+
+  page.may.edit = true
+  refused.insert(0, 'a')
+  await exchange(page)
+  page.doc.getText('text').insert(0, 'later')
+  await exchange(page)
+  expect(server.getText('text').toString()).toBe('later')
+})
+
 test('a page that keeps old versions still has what it deleted', async () => {
   const page = openPage(new Doc('doc'), 'applied')
   page.undoManager.destroy()
@@ -293,10 +309,11 @@ function useDoc(doc: Doc) {
   const text = doc.getText('text')
   const cards = doc.getArray<Y.Text>('cards')
   const editor = new Y.Doc().getText()
-  const shown: { cards: Y.Text[] } = { cards: [] }
+  const shown: { cards: Y.Text[]; earlier: Y.Text[] } = { cards: [], earlier: [] }
   text.observe(({ delta }) => editor.applyDelta(delta, { sanitize: false }))
   cards.observe(() => {
     if (cards.length > MAX_CARDS) cards.delete(MAX_CARDS, cards.length - MAX_CARDS)
+    shown.earlier.push(...shown.cards)
     shown.cards = Array.from({ length: cards.length }, (_, i) => cards.get(i))
   })
   const undoManager = new Y.UndoManager([text, doc.getMap('map'), cards], { captureTimeout: 0 })
@@ -347,6 +364,7 @@ function edit({ doc, shown, undoManager }: Page, value: string, random: () => nu
     () => cards.insert(0, [new Y.Text(value)]),
     () => cards.length > 0 && cards.delete(card),
     () => shown.cards[card]?.insert(0, value),
+    () => shown.earlier.length > 0 && pick(shown.earlier, random).insert(0, value),
     () => Y.applyUpdate(doc, savedCopy(pick([1, 2, 3], random), pick([1, 2, 3], random))),
     () => undoManager.undo(),
     () => undoManager.redo(),
