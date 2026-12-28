@@ -36,7 +36,7 @@ import {
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
-import { createRequestContext, type RequestContext } from './context/requestContext.js'
+import { RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
@@ -270,7 +270,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
   // sync access guarded by `useNodeStream`).
   await loadStreamNodeModuleOnce()
-  const requestContext = createRequestContext(httpRequestResolved.request)
+  const requestContext = new RequestContext(httpRequestResolved.request)
   let response: HttpResponseParts | undefined
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)

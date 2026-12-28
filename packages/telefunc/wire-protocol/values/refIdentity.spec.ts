@@ -10,7 +10,7 @@ import { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js'
 import { wrapProxy } from '../../utils/wrapProxy.js'
 import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
-import { createRequestContext } from '../../node/server/context/requestContext.js'
+import { RequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
 import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
@@ -447,7 +447,7 @@ async function roundTrip(
     config.extensions.push({ name: extensionName, responseTypes: opts.serverExtensions })
   }
   try {
-    const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+    const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
     const result = serializeTelefunctionResult({
       telefunctionReturn,
       telefunctionName: 'testFn',
@@ -667,7 +667,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       body,
       headers: { 'x-telefunc-request': 'txt' },
     })
-    const requestContext = createRequestContext(request)
+    const requestContext = new RequestContext(request)
 
     const parsed = await parseHttpRequest({
       request,
@@ -698,7 +698,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
     const requestStartConfig = getServerConfig()
     registerExtension()
     try {
-      const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+      const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
 
       const result = serializeTelefunctionResult({
         telefunctionReturn: { __lateResponse: true, mark: 'response-mark' },

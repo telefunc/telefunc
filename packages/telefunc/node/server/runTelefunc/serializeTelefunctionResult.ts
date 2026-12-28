@@ -29,7 +29,7 @@ import type {
   StreamingValueServer,
 } from '../../../wire-protocol/values/types.js'
 import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
-import { createRequestContext, REQUEST_CONTEXT, type RequestContext } from '../context/requestContext.js'
+import { REQUEST_CONTEXT, RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
@@ -249,7 +249,7 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
   const { streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
   return async (call) => {
-    const requestContext = createRequestContext(ofRequest.request, ofRequest.signal)
+    const requestContext = new RequestContext(ofRequest.request, ofRequest.signal)
     const context = { ...ofTelefunction, [REQUEST_CONTEXT]: requestContext }
     try {
       const answer = await restoreContext(context, call)
