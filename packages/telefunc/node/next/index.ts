@@ -3,26 +3,33 @@ export default telefuncPlugin
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
-import { install, NODE_MODULES_RE, SCRIPT_FILE_RE } from '../webpack/install.js'
+import { assertUsage } from '../../utils/assert.js'
+import { install } from '../webpack/install.js'
 import { addTurbopackRules } from './addTurbopackRules.js'
 import pc from '@brillout/picocolors'
 
-const webpackLoader = path.join(path.dirname(fileURLToPath(import.meta.url)), 'webpackLoader.js')
+const directory = path.dirname(fileURLToPath(import.meta.url))
+const filesLoader = path.join(directory, 'webpackFilesLoader.js')
+const filesModule = path.join(directory, '../server/runTelefunc/getTelefuncFiles.js')
 
 // We don't use the type `NextConfig` to avoid version mismatches
 function telefuncPlugin<T>(nextConfig: T): T {
   const nextConfig_ = nextConfig as NextConfig
+  const { serverExternalPackages, transpilePackages = [] } = nextConfig_
+  assertUsage(
+    !serverExternalPackages?.includes('telefunc'),
+    "Remove 'telefunc' from serverExternalPackages in your Next.js config: Next.js needs to bundle Telefunc.",
+  )
   return Object.assign({}, nextConfig, {
     turbopack: addTurbopackRules(nextConfig_.turbopack),
+    // Without it, the Pages Router doesn't bundle Telefunc
+    transpilePackages: [...transpilePackages, 'telefunc'],
     webpack: (config, options) => {
       install(config, `${pc.green(pc.bold(' ✓'))}`)
-      if (options.isServer) {
-        config.module.rules.push({
-          test: SCRIPT_FILE_RE,
-          exclude: NODE_MODULES_RE,
-          use: [{ loader: webpackLoader }],
-        })
-      }
+      config.module.rules.push({
+        resource: filesModule,
+        use: [{ loader: filesLoader }],
+      })
       if (typeof nextConfig_.webpack === 'function') {
         return nextConfig_.webpack(config, options)
       }

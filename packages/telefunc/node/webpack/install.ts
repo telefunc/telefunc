@@ -1,5 +1,5 @@
 export { install }
-export { SCRIPT_FILE_RE, TELEFUNC_FILE_RE, NODE_MODULES_RE }
+export { SCRIPT_FILE_RE, TELEFUNC_FILE_RE, TELEFUNC_SCRIPT_RE, NODE_MODULES_RE }
 
 import path, { resolve } from 'node:path'
 import { logResult } from '../shared/transformer/generateShield/generateShield.js'
@@ -13,6 +13,7 @@ const loader = resolve(__dirname_, './loader.js')
 
 const SCRIPT_FILE_RE = /\.[cm]?[jt]sx?$/
 const TELEFUNC_FILE_RE = /\.telefunc\./
+const TELEFUNC_SCRIPT_RE = new RegExp(`\\.telefunc${SCRIPT_FILE_RE.source}`)
 const NODE_MODULES_RE = /node_modules/
 
 function install<T extends any[]>(

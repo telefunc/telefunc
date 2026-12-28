@@ -12,7 +12,11 @@ import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../webpack/install.js'
 
 type Turbopack = NextConfig['turbopack']
 
-const loader = path.join(path.dirname(fileURLToPath(import.meta.url)), 'turbopackLoader.js')
+const directory = path.dirname(fileURLToPath(import.meta.url))
+const loader = path.join(directory, 'turbopackLoader.js')
+const filesLoader = path.join(directory, 'turbopackFilesLoader.js')
+// Turbopack matches a file's path from the app's folder, never its absolute path
+const filesModule = '**/telefunc/dist/node/server/runTelefunc/getTelefuncFiles.js'
 const TELEFUNC_RE = /telefunc/
 
 function addTurbopackRules(turbopack: Turbopack): Turbopack {
@@ -25,7 +29,8 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
     { any: [{ path: TELEFUNC_FILE_RE }, { content: TELEFUNC_RE }] },
   ]
   // Turbopack keeps a loader's output on disk until its options change
-  const options = { version: projectInfo.projectVersion, shield: getServerConfig().shield }
+  const version = projectInfo.projectVersion
+  const options = { version, shield: getServerConfig().shield }
   const rules = turbopack?.rules ?? {}
   return {
     ...turbopack,
@@ -39,6 +44,10 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
         {
           condition: { all: [{ not: 'browser' as const }, ...appModules] },
           loaders: [{ loader, options: { isServerSide: true, ...options } }],
+        },
+        {
+          condition: { path: filesModule },
+          loaders: [{ loader: filesLoader, options: { version } }],
         },
         ...[rules['*'] ?? []].flat(),
       ],

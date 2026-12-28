@@ -1,8 +1,6 @@
-import path from 'node:path'
 import { assert } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
-import { javaScriptFileExtensionPattern } from '../../utils/isScriptFile.js'
 import { toPosixPath } from '../../utils/path.js'
 import { config } from '../server/serverConfig.js'
 import { getExtensions } from '../shared/extensionImports.js'
@@ -10,9 +8,6 @@ import { logShieldFailures } from '../shared/transformer/generateShield/generate
 import { runLoader } from '../webpack/runLoader.js'
 import { transformModule } from '../webpack/transformModule.js'
 import type { Loader, SourceMap } from '../webpack/types.js'
-import { addTelefuncFiles } from './addTelefuncFiles.js'
-
-const patterns = JSON.stringify([`**/*.telefunc.${javaScriptFileExtensionPattern}`, '!**/node_modules/**'])
 
 export default function (this: Loader, input: string, inputMap?: SourceMap): void {
   void runLoader(this, () => load(this, input, inputMap))
@@ -39,10 +34,5 @@ async function load(loader: Loader, input: string, inputMap: SourceMap | undefin
     addDependency: loader.addDependency,
   })
   logShieldFailures(root)
-  if (!isServerSide) return transformed
-  // Turbopack's root can be a parent directory, e.g. in a monorepo
-  const base = toPosixPath(`./${path.relative(path.dirname(loader.resource), root)}`)
-  const telefuncFiles = `import.meta.glob(${patterns}, ${JSON.stringify({ base })})`
-  const code = await addTelefuncFiles(transformed.code, loader.resource, telefuncFiles)
-  return { code, map: transformed.map }
+  return transformed
 }
