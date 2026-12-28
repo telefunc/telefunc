@@ -31,7 +31,7 @@ import type { DurableStorage } from './sqlStorage.js'
 // The types name no Cloudflare global, so that telefunc/__internal
 // type-checks without @cloudflare/workers-types.
 
-/** The Telefunc Durable Object binding, as an extension calls it. */
+/** The Telefunc Durable Object's namespace, as an extension calls it. */
 type TelefuncExtensionNamespace = {
   idFromName(name: string): unknown
   /** `locationHint` places the Durable Object near a bucket on its first `get()`. */
