@@ -5,6 +5,7 @@ import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
 import { createDecoder } from 'lib0/decoding'
 import type * as Y from 'yjs'
+import { SERVER_FELL_BEHIND } from './contracts.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
 import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
 
@@ -88,13 +89,13 @@ class DocPage {
     this.isAskingToRead = false
   }
 
-  /** A page that can't be sent an edit would miss it for good, so it is told that the doc ended. One that closed the
-   *  doc needs no more edits, and an abort would cut off its own last ones. */
+  /** A page that can't be sent an edit would miss it for good, so its connection ends. One that closed the doc needs no
+   *  more edits, and an abort would cut off its own last ones. */
   private async deliver(message: Uint8Array): Promise<void> {
     try {
       await this.channel.sendBinary(message)
     } catch {
-      if (!this.channel.isClosed) this.channel.abort()
+      if (!this.channel.isClosed) this.channel.abort(SERVER_FELL_BEHIND)
     }
   }
 }

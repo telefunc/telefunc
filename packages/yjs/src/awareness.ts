@@ -36,17 +36,27 @@ defineOwnMethod('awareness', function (this: Me, doc: Y.Doc) {
   return awareness
 })
 
+/** By its doc, the awareness that is in use. An editor keeps the one it was given, so the next `me` takes it over. */
+const inUse = new WeakMap<Y.Doc, { awareness: Awareness; letGo: (awareness: Awareness) => void }>()
+const forget = ({ doc }: Awareness) => inUse.delete(doc)
+
 // A page that drops its document without closing it no longer has it open
 const dropped = new FinalizationRegistry<() => void>((stop) => stop())
 
 function createAwareness(me: Me, doc: Y.Doc): Awareness {
-  const awareness = new Awareness(doc)
+  const earlier = inUse.get(doc)
+  earlier?.letGo(earlier.awareness)
+  const awareness = earlier?.awareness ?? new Awareness(doc)
   // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
   clearInterval(awareness._checkInterval)
-  shareLocalState(me, awareness)
 
   const { guid } = doc
   const { clientID } = awareness
+  const shareLocalState = whileHeld(awareness, (awareness, _changes: unknown, origin: unknown) => {
+    if (origin === 'local') share(me, guid, clientID, awareness.getLocalState())
+  })
+  awareness.on('change', shareLocalState)
+  share(me, guid, clientID, awareness.getLocalState())
   const shown = new Map<number, AwarenessState>()
   const stopFollowing = onPresence(
     me,
@@ -65,7 +75,18 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
       show(awareness, shown, inDoc)
     }),
   )
-  const stopOnLeave = me.onLeave(whileHeld(awareness, (awareness) => awareness.destroy()))
+  const letGo = (awareness: Awareness) => {
+    awareness.off('change', shareLocalState)
+    awareness.off('destroy', stop)
+    stop()
+    show(awareness, shown, new Map())
+  }
+  const stopOnLeave = me.onLeave(
+    whileHeld(awareness, (awareness, { type }) => {
+      if (type === 'disconnected') letGo(awareness)
+      else awareness.destroy()
+    }),
+  )
   // Holds no awareness, which would otherwise never be collected
   const stop = () => {
     dropped.unregister(stop)
@@ -74,16 +95,10 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
     share(me, guid, clientID, null)
   }
   awareness.on('destroy', stop)
+  awareness.on('destroy', forget)
   dropped.register(awareness, stop, stop)
+  inUse.set(doc, { awareness, letGo })
   return awareness
-}
-
-function shareLocalState(me: Me, awareness: Awareness): void {
-  const shareNow = () => share(me, awareness.doc.guid, awareness.clientID, awareness.getLocalState())
-  awareness.on('change', (_changes: unknown, origin: unknown) => {
-    if (origin === 'local') shareNow()
-  })
-  shareNow()
 }
 
 function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {

@@ -1,7 +1,8 @@
-export { testYjs }
+export { testYjs, testYjsLostConnection }
 
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
+import { cutWire } from '../../control'
 import { defined, navigate, getResult } from '../../e2e-utils'
 
 async function getPageResult<T = any>(target: Page): Promise<T> {
@@ -92,5 +93,46 @@ function testYjs() {
       expect(result.done).toBe(true)
       expect(result.entries).deep.equal({ k1: 'v1', k2: 'v2', k3: 'v3' })
     })
+  })
+}
+
+/** Needs a short `reconnectTimeout`. */
+function testYjsLostConnection() {
+  test('yjs: a page that was offline for too long opens the doc again: the same object, with what was written meanwhile', async () => {
+    const url = `${getServerUrl()}/yjs?guid=yjs-lost-${Date.now()}`
+    const pageB = await defined(page.context().browser(), 'the browser').newPage()
+    try {
+      await navigate(`${url}&user=Alice&write=${encodeURIComponent('milk ')}`)
+      await navigate(`${url}&user=Bob&write=${encodeURIComponent('eggs ')}`, undefined, pageB)
+      await page.click('#test-yjs-join')
+      await pageB.click('#test-yjs-join')
+      await autoRetry(async () => expect((await getResult('#yjs-result')).peers).deep.equal(['Alice', 'Bob']))
+      await page.click('#test-yjs-write')
+      await autoRetry(async () => expect((await getPageResult(pageB)).text).toBe('milk '))
+
+      await page.context().setOffline(true)
+      await cutWire()
+      await page.click('#test-yjs-write')
+      await autoRetry(async () => expect((await getResult('#yjs-result')).isSynced).toBe(false))
+      await autoRetry(async () => expect((await getPageResult(pageB)).peers).deep.equal(['Bob']))
+      await pageB.click('#test-yjs-write')
+
+      await page.context().setOffline(false)
+      await page.click('#test-yjs-join')
+      await autoRetry(async () => {
+        const [a, b] = [await getResult('#yjs-result'), await getPageResult(pageB)]
+        expect(a.isSame).toBe(true)
+        for (const { text, peers } of [a, b]) {
+          expect([...text.matchAll(/milk|eggs/g)].sort().join()).toBe('eggs,milk,milk')
+          expect(peers).deep.equal(['Alice', 'Bob'])
+        }
+        expect(a.text).toBe(b.text)
+      })
+      await page.click('#test-yjs-leave')
+      await pageB.click('#test-yjs-leave')
+    } finally {
+      await page.context().setOffline(false)
+      await pageB.close()
+    }
   })
 }

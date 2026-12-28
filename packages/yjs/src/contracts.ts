@@ -1,10 +1,13 @@
-export { DOC_PREFIX }
+export { DOC_PREFIX, SERVER_FELL_BEHIND }
 export type { DocContract, Edits }
 
 import type { TypeContract } from 'telefunc/client'
 import type * as Y from 'yjs'
 
 const DOC_PREFIX = '!TelefuncYDoc:'
+
+/** The server's abort value where it can't keep a page in step, which may still open the doc again. */
+const SERVER_FELL_BEHIND = '@telefunc/yjs: the server fell behind'
 
 /** What becomes of the page's edits: the server applies them, asks the `edit` rule about each, or takes none. */
 type Edits = 'applied' | 'asked' | 'refused'

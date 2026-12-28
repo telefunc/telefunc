@@ -42,14 +42,16 @@ function YjsDemo() {
   const [result, setResult] = useState('')
   const [hydrated, setHydrated] = useState(false)
   const sessionRef = useRef<OpenedSession | null>(null)
+  const ignoredRef = useRef<unknown>(null)
   useEffect(() => setHydrated(true), [])
 
-  function publishTabState(session: OpenedSession, closed = false) {
+  function publishTabState(session: OpenedSession, state: { closed?: true; isSame?: boolean } = {}) {
     setResult(
       JSON.stringify({
         peers: peerNames(session.awareness),
         text: session.doc.getText('content').toString(),
-        closed,
+        isSynced: session.doc.isSynced,
+        ...state,
       }),
     )
   }
@@ -59,11 +61,16 @@ function YjsDemo() {
     const params = new URLSearchParams(location.search)
     const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
     const user = params.get('user') ?? 'Alice'
+    const previous = sessionRef.current
+    // The page left an earlier one without closing it
+    if (!previous) ignoredRef.current = await onOpenDoc(guid, user)
     const session = await openDoc(guid, user)
+    const isSame = session.doc === previous?.doc && session.awareness === previous.awareness
     sessionRef.current = session
-    const sync = () => publishTabState(session)
+    const sync = () => publishTabState(session, { isSame })
     session.doc.getText('content').observe(sync)
     session.awareness.on('change', sync)
+    session.doc.on('sync', sync)
     sync()
   }
 
@@ -86,7 +93,7 @@ function YjsDemo() {
     if (!session) return
     sessionRef.current = null
     await close(session)
-    publishTabState(session, true)
+    publishTabState(session, { closed: true })
   }
 
   async function runReadOnly() {
