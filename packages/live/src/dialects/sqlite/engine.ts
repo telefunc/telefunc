@@ -3,7 +3,7 @@ export { LOGGED_SQLITE_ENGINE, D1_ENGINE }
 import type { Engine } from '../../engine/engine.js'
 import { catalogOf } from './catalog/catalogOf.js'
 import { catalogQuery } from './catalog/query.js'
-import { SqliteChangeLog } from './changeLog.js'
+import { LOADED_SCHEMA_VERSION, SqliteChangeLog } from './changeLog.js'
 import { splitSqlite } from './parser.js'
 import { planStatement } from './plan/planStatement.js'
 
@@ -21,7 +21,10 @@ const D1_ENGINE: Engine = {
 const LOGGED_SQLITE_ENGINE: Engine = {
   loadCatalog: async (query) => catalogOf(await query(catalogQuery(true)), true),
   loadCatalogSync: (query) => catalogOf(query(catalogQuery(true)), true),
-  openChangeLog: (connection, catalog) => new SqliteChangeLog(connection, catalog),
+  openChangeLog: (connection, catalog) => {
+    if (connection.value(LOADED_SCHEMA_VERSION) !== catalog.schemaVersion) return undefined
+    return new SqliteChangeLog(connection, catalog)
+  },
   plan: planStatement,
   split: splitSqlite,
   failureAbortsTransaction: false,

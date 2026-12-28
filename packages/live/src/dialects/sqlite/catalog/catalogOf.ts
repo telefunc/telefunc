@@ -118,6 +118,7 @@ function withoutTables(row: CatalogRow, changeLog: boolean): Catalog {
     describesSchema: ({ schemaname = 'main', relname }) =>
       schemaname === 'main' && ['sqlite_schema', 'sqlite_master'].includes(relname),
     changeLog,
+    schemaVersion: row.schemaVersion?.toString(),
   }
 }
 

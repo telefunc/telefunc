@@ -182,6 +182,8 @@ type Catalog = {
   temporary?: ReadonlySet<string>
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
+  /** SQLite: `PRAGMA schema_version` as the catalog loaded. */
+  schemaVersion?: string
 }
 
 /** Whether each statement of a transaction sees what committed before it (`read committed`), or all of them what had

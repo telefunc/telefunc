@@ -1,4 +1,4 @@
-export { SqliteChangeLog }
+export { SqliteChangeLog, LOADED_SCHEMA_VERSION }
 
 // The rows each connection's statements change, logged by temporary triggers into a temporary table.
 
@@ -37,6 +37,10 @@ const CHANGE_COUNT = 'SELECT total_changes()'
 /** A count SQLite keeps of the schema's changes, whoever makes them. */
 const SCHEMA_VERSION = 'PRAGMA schema_version'
 
+/** The same, read with the schema: SQLite then loads what other connections changed of it, which it doesn't for a
+ *  `PRAGMA`, nor for a trigger made on a table they changed. */
+const LOADED_SCHEMA_VERSION = 'SELECT schema_version, EXISTS (SELECT 1 FROM sqlite_schema) FROM pragma_schema_version'
+
 /** The names of the triggers of the connection's logs, as JSON. */
 const TRIGGERS = `SELECT json_group_array(name) FROM temp.sqlite_schema
   WHERE type = 'trigger' AND name LIKE '\\_\\_live\\_%' ESCAPE '\\'`
@@ -64,8 +68,6 @@ class SqliteChangeLog implements ChangeLog {
   /** How many of its rows were read. */
   private readRows = 0
   private readonly schemaVersion: () => string
-  /** Its triggers are of the tables as of this version. */
-  private readonly openedAt: string
 
   constructor(connection: SyncConnection, catalog: Catalog) {
     this.connection = connection
@@ -87,7 +89,6 @@ class SqliteChangeLog implements ChangeLog {
     this.close()
     const readVersion = connection.prepare(SCHEMA_VERSION)
     this.schemaVersion = () => String(readVersion([])[0]?.[0])
-    this.openedAt = this.schemaVersion()
     for (const table of tables) for (const trigger of this.triggersOf(table)) connection.exec(trigger)
     this.logged = connection.prepare(
       `SELECT "id", "table", total_changes() FROM temp.${this.table} WHERE "id" > ? ORDER BY "id"`,
@@ -116,7 +117,7 @@ class SqliteChangeLog implements ChangeLog {
   }
 
   isOutdated(): boolean {
-    return this.schemaVersion() !== this.openedAt
+    return this.schemaVersion() !== this.catalog.schemaVersion
   }
 
   close(): void {
@@ -130,7 +131,7 @@ class SqliteChangeLog implements ChangeLog {
     const { length } = loggedColumns(table)
     const [olds, news] = [imageColumns(OLD, length), imageColumns(NEW, length)]
     const trigger = (kind: Change['kind'], columns: string[], row: string[]) => {
-      const name = quote(`__live_${this.openedAt}_${table.id}_${kind}`)
+      const name = quote(`__live_${this.catalog.schemaVersion}_${table.id}_${kind}`)
       return (
         `CREATE TEMP TRIGGER ${name} AFTER ${kind.toUpperCase()} ON ${table.sqlName} BEGIN ` +
         `INSERT INTO ${this.table} ("id", "table", "kind", ${columns.join(', ')}) ` +

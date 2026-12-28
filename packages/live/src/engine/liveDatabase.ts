@@ -124,7 +124,9 @@ class LiveDatabase {
     const session = this.session(connection)
     const { catalog, generation } = this.schema.loaded()
     if (session.changeLog?.generation === generation) return
-    session.changeLog = { generation, log: this.engine.openChangeLog(ours, catalog) }
+    const log = this.engine.openChangeLog(ours, catalog)
+    if (log) session.changeLog = { generation, log }
+    else this.loadChangedSchema(connection, ours)
   }
 
   /** After `readySync()`, before a write on `connection`: ends its change log for one that `changesSchema`, and opens it
@@ -141,9 +143,15 @@ class LiveDatabase {
    *  opened again. */
   schemaChangedElsewhere(connection: object, ours: SyncConnection): boolean {
     if (!this.session(connection).changeLog?.log.isOutdated()) return false
+    this.loadChangedSchema(connection, ours)
+    return true
+  }
+
+  /** Another connection changed the schema since the catalog loaded: tells the reads, loads it again, and opens the change
+   *  log of `connection` for it. */
+  private loadChangedSchema(connection: object, ours: SyncConnection): void {
     this.hosts.announce([SCHEMA_CHANGE], this.schema.generation)
     this.readySync(connection, ours)
-    return true
   }
 
   /** The statements of `text`, once `isReady()`, when running them one by one does what `text` does: `independent`,

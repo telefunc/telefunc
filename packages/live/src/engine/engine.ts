@@ -20,7 +20,7 @@ type ChangeLog = {
   /** Empties the log of the rows read once they slow the writes. Called before a write of the app's: after it, SQLite's
    *  `changes()` would count ours. */
   clear(): void
-  /** Whether another connection changed the schema since the log was opened: writes to the tables it changed may
+  /** Whether another connection changed the schema since the log's catalog loaded: writes to the tables it changed may
    *  fail. */
   isOutdated(): boolean
   /** Ends the log, for the connection to change the schema: SQLite drops no column the log's triggers name. */
@@ -33,8 +33,9 @@ type Engine = {
   loadCatalog(query: (text: string) => Promise<string>): Promise<Catalog>
   /** The same, on a driver that answers at once. */
   loadCatalogSync?(query: (text: string) => string): Catalog
-  /** Makes `connection` log the rows its statements change (SQLite), for the tables of `catalog`. */
-  openChangeLog?(connection: SyncConnection, catalog: Catalog): ChangeLog
+  /** Makes `connection` log the rows its statements change (SQLite), for the tables of `catalog`; `undefined` when the
+   *  schema changed since it loaded. */
+  openChangeLog?(connection: SyncConnection, catalog: Catalog): ChangeLog | undefined
   /** `searchPath`: the `search_path` of the session sending `text`; `undefined` when unknown. */
   plan(text: string, catalog: Catalog, searchPath: readonly string[] | undefined): Plan
   /** The statements of text that may hold several, each its own text; `undefined` when the parser can't read it. */

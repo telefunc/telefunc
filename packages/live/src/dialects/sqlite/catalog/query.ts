@@ -3,6 +3,8 @@ export type { CatalogRow }
 
 type CatalogRow = {
   file: string | null
+  /** `null` on D1. */
+  schemaVersion: number | null
   foreignKeys: number
   tables: {
     name: string
@@ -42,16 +44,17 @@ const TABLES = `json((with listed as materialized (select name, type, ncol from 
   where m.type in ('table', 'view')
     and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_cf\\_%' escape '\\'))`
 
-/** What `pragma_database_list` and `pragma_function_list` tell. */
+/** What only the database's own pragmas tell. */
 const INTROSPECTED = {
   file: `(select file from pragma_database_list where name = 'main')`,
+  schemaVersion: '(select schema_version from pragma_schema_version)',
   aggregates: `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))`,
   functions: `json((select json_group_array(distinct name) from pragma_function_list
     where not builtin and name <> 'like'))`,
 }
 
 /** The same on D1, which refuses them. */
-const NOT_INTROSPECTED = { file: 'null', aggregates: 'null', functions: 'null' }
+const NOT_INTROSPECTED = { file: 'null', schemaVersion: 'null', aggregates: 'null', functions: 'null' }
 
 /** One query answering everything the catalog needs; `introspects`: the database isn't D1. */
 function catalogQuery(introspects: boolean): string {
@@ -60,8 +63,9 @@ function catalogQuery(introspects: boolean): string {
 }
 
 /** A subquery's JSON is embedded through `json()`: SQLite 3.54 embeds it as a string otherwise. */
-const catalogQueryWith = ({ file, aggregates, functions }: typeof INTROSPECTED) => `select json_object(
+const catalogQueryWith = ({ file, schemaVersion, aggregates, functions }: typeof INTROSPECTED) => `select json_object(
   'file', ${file},
+  'schemaVersion', ${schemaVersion},
   'foreignKeys', (select foreign_keys from pragma_foreign_keys),
   'tables', ${TABLES},
   'triggers', json((select json_group_array(json_array(tbl_name, sql)) from sqlite_schema where type = 'trigger')),
