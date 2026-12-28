@@ -347,10 +347,6 @@ type RoomSubscriptionSource = {
   registeredBy?: 'operation'
 }
 
-/** What a backend implements for Room: durable heads, cells, lanes and retained frames,
- *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
- *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
- *  incarnation that isn't open is a refusal. */
 /** `bytes`: what it counts as while it waits. `step` can run more than once, `send` runs once. */
 type SteppedMessage<Done, Sent> = {
   bytes: () => number
@@ -358,6 +354,10 @@ type SteppedMessage<Done, Sent> = {
   send: (done: Done) => Promise<Sent>
 }
 
+/** What a backend implements for Room: durable heads, cells, lanes and retained frames,
+ *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
+ *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
+ *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
