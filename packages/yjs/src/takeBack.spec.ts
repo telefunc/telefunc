@@ -180,7 +180,9 @@ test('what an app deletes in answer to a take-back comes back', async () => {
 
 test('what was written without a connection arrives, or is undone where it is refused', async () => {
   const server = new Doc('doc')
-  const page = openPage(server)
+  const page = openPage(server, 'applied')
+  // It keeps what was deleted, which not every app does
+  page.undoManager.destroy()
   const text = page.doc.getText('text')
   text.insert(0, 'milk')
   await exchange(page)
@@ -188,15 +190,14 @@ test('what was written without a connection arrives, or is undone where it is re
   await page.loseConnection()
   text.insert(4, ' and eggs')
   server.getText('text').insert(0, 'buy ')
-  page.reconnect('asked')
+  page.reconnect('applied')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
 
   await page.loseConnection()
   text.delete(0, 4)
   text.insert(0, 'steal ')
-  page.may.edit = false
-  page.reconnect('asked')
+  page.reconnect('refused')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
 })
