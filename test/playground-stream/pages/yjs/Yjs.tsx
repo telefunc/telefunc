@@ -83,43 +83,47 @@ function YjsDemo() {
 
   async function runReadOnly() {
     setResult('')
-    const guid = `yjs-readonly-${crypto.randomUUID()}`
-    const session = await onOpenReadOnly(guid)
+    const session = await onOpenReadOnly(`yjs-readonly-${crypto.randomUUID()}`)
     try {
-      const initialText = session.doc.getText('content').toString()
-      session.doc.getText('content').insert(0, 'blocked-')
+      const text = session.doc.getText('content')
+      const initialText = text.toString()
+      text.insert(0, 'blocked-')
       await session.pushFromServer()
-      await waitFor(() => session.doc.getText('content').toString().includes('server'))
+      await waitFor(() => text.toString().includes('server'))
       const serverText = await session.readServerText()
-      const clientReceivedServerUpdate = session.doc.getText('content').toString().includes('server')
-      setResult(JSON.stringify({ initialText, serverText, clientReceivedServerUpdate, done: true }))
+      setResult(JSON.stringify({ initialText, serverText, pageText: text.toString(), done: true }))
     } finally {
       await close(session)
     }
   }
 
-  /** Loses the right to edit in one doc, and to read in another. */
+  /** Loses the right to edit in one doc and gets it back, and loses the right to read in another. */
   async function runRevoke() {
     setResult('')
     const editor = await onOpenChecked(`yjs-revoke-edit-${crypto.randomUUID()}`)
     const reader = await onOpenChecked(`yjs-revoke-read-${crypto.randomUUID()}`)
     try {
-      const closed = { editor: false, reader: false }
-      editor.doc.on('destroy', () => (closed.editor = true))
-      reader.doc.on('destroy', () => (closed.reader = true))
-
       const text = editor.doc.getText('content')
+      const errors: unknown[] = []
+      editor.doc.onError((error) => errors.push(error))
       text.insert(0, 'allowed')
       await waitFor(async () => (await editor.readServerText()) === 'allowed')
-      await editor.revoke('edit')
-      text.insert(0, 'refused ')
-      await waitFor(() => closed.editor)
+      await editor.setRights({ edit: false })
+      text.insert(7, ' refused')
+      await waitFor(() => errors.length > 0)
+      const textAfterRefusal = text.toString()
+      await editor.setRights({ edit: true })
+      text.insert(7, ' again')
+      await waitFor(async () => (await editor.readServerText()) !== 'allowed')
       const serverText = await editor.readServerText()
 
-      await reader.revoke('read')
+      let isReaderClosed = false
+      reader.doc.on('destroy', () => (isReaderClosed = true))
+      await reader.setRights({ read: false })
       await reader.pushFromServer()
-      await waitFor(() => closed.reader)
-      setResult(JSON.stringify({ serverText, readerText: reader.doc.getText('content').toString(), done: true }))
+      await waitFor(() => isReaderClosed)
+      const readerText = reader.doc.getText('content').toString()
+      setResult(JSON.stringify({ textAfterRefusal, errors: errors.length, serverText, readerText, done: true }))
     } finally {
       await close(editor)
       await close(reader)

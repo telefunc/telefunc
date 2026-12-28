@@ -58,7 +58,7 @@ function testYjs() {
     }
   })
 
-  test('yjs: allow(doc, { read: true }) streams server updates and ignores client writes', async () => {
+  test('yjs: a page gets the changes of a doc without Doc.allow(), and its own are undone', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-readonly')
     await autoRetry(async () => {
@@ -66,17 +66,19 @@ function testYjs() {
       expect(result.done).toBe(true)
       expect(result.initialText).toBe('initial')
       expect(result.serverText).toBe('initial server')
-      expect(result.clientReceivedServerUpdate).toBe(true)
+      expect(result.pageText).toBe('initial server')
     })
   })
 
-  test('yjs: a page that lost a right in allow() gets no change, changes nothing, and its doc closes', async () => {
+  test('yjs: a refused change is undone and the next allowed one arrives, and a doc closes once its page may not read it', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-revoke')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
       expect(result.done).toBe(true)
-      expect(result.serverText).toBe('allowed')
+      expect(result.textAfterRefusal).toBe('allowed')
+      expect(result.errors).toBe(1)
+      expect(result.serverText).toBe('allowed again')
       expect(result.readerText).toBe('')
     })
   })

@@ -1,21 +1,20 @@
 export { onOpenDoc, onOpenReadOnly, onOpenChecked }
 
-import * as Y from 'yjs'
 import { Room } from '@telefunc/room'
-import { allow } from '@telefunc/yjs'
+import { Doc } from '@telefunc/yjs'
 
-async function onOpenDoc(guid: string, userName: string) {
-  const doc = new Y.Doc({ guid })
-  const room = await Room.getOrCreate(guid)
+async function onOpenDoc(id: string, userName: string) {
+  const doc = new Doc(id)
+  Doc.allow(doc, { edit: true })
+  const room = await Room.getOrCreate(id)
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name: userName } })
   return { doc, me }
 }
 
-async function onOpenReadOnly(guid: string) {
-  const doc = new Y.Doc({ guid })
+async function onOpenReadOnly(id: string) {
+  const doc = new Doc(id)
   doc.getText('content').insert(0, 'initial')
-  allow(doc, { read: true })
   return {
     doc,
     pushFromServer() {
@@ -28,15 +27,15 @@ async function onOpenReadOnly(guid: string) {
   }
 }
 
-/** A doc whose page may read and edit it until `revoke()`. */
-async function onOpenChecked(guid: string) {
+/** A doc whose page may read and edit it until `setRights()` says otherwise. */
+async function onOpenChecked(id: string) {
   const may = { read: true, edit: true }
-  const doc = new Y.Doc({ guid })
-  allow(doc, { read: () => may.read, edit: async () => may.edit })
+  const doc = new Doc(id)
+  Doc.allow(doc, { read: () => may.read, edit: async () => may.edit })
   return {
     doc,
-    revoke(right: 'read' | 'edit') {
-      may[right] = false
+    setRights(rights: { read?: boolean; edit?: boolean }) {
+      Object.assign(may, rights)
     },
     pushFromServer() {
       doc.getText('content').insert(0, 'secret ')
