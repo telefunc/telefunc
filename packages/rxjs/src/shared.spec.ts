@@ -1,4 +1,4 @@
-import { Subject } from 'rxjs'
+import { BehaviorSubject, Subject } from 'rxjs'
 import type { ChannelBase } from 'telefunc'
 import { describe, expect, test } from 'vitest'
 import { wireProxyObservable, wireProxySubject, wireSourceSubject, type SubjectMessage } from './shared.js'
@@ -53,6 +53,19 @@ test('a Subject returned to 10,000 pages one after another still reaches the nex
   page.receive({ t: 's' })
   cursors.next('moved')
   expect(page.sent).toEqual([{ t: 'n', v: 'moved' }])
+})
+
+test('a page that subscribes gets the current value of a BehaviorSubject, also one it sent before', () => {
+  const page = channelEnd()
+  wireSourceSubject(new BehaviorSubject<unknown>('first'), page.channel)
+  page.receive({ t: 's' })
+  page.receive({ t: 'n', v: 'second' })
+  page.receive({ t: 'u' })
+  page.receive({ t: 's' })
+  expect(page.sent).toEqual([
+    { t: 'n', v: 'first' },
+    { t: 'n', v: 'second' },
+  ])
 })
 
 describe('a subscription made after the channel ended', () => {

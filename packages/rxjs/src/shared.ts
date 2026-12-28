@@ -104,25 +104,25 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
   const receive = receiveInto(subject, channel, wire, validators)
-  let isProcessingRemote = false
+  let isReceiving = false
 
   channel.listen((msg) => {
-    isProcessingRemote = true
-    try {
-      switch (msg.t) {
-        case MSG.SUBSCRIBE:
-          if (wire.closing || wire.remoteSub) break
-          wire.remoteSub = subject.subscribe(sendTo(channel, () => isProcessingRemote))
-          untether(wire.remoteSub) // only the app's subscriptions hold the Subject
-          break
-        case MSG.UNSUBSCRIBE:
-          stopForwarding(wire)
-          break
-        default:
+    switch (msg.t) {
+      case MSG.SUBSCRIBE:
+        if (wire.closing || wire.remoteSub) break
+        wire.remoteSub = subject.subscribe(sendTo(channel, () => isReceiving))
+        untether(wire.remoteSub) // only the app's subscriptions hold the Subject
+        break
+      case MSG.UNSUBSCRIBE:
+        stopForwarding(wire)
+        break
+      default:
+        isReceiving = true
+        try {
           receive(msg)
-      }
-    } finally {
-      isProcessingRemote = false
+        } finally {
+          isReceiving = false
+        }
     }
   })
 
@@ -203,15 +203,15 @@ class ProxySubject extends Subject<unknown> {
   }
 }
 
-/** Sends the other end what a Subject emits, all but what `isRemote` says came from there. */
-function sendTo(channel: SubjectChannel, isRemote = () => false): Observer<unknown> {
+/** Sends the other end what a Subject emits, but not while `isReceiving()`: that came from there. */
+function sendTo(channel: SubjectChannel, isReceiving = () => false): Observer<unknown> {
   return {
     next(v) {
-      if (channel.isClosed || isRemote()) return
+      if (channel.isClosed || isReceiving()) return
       channel.send({ t: MSG.NEXT, v })
     },
     error(err) {
-      if (channel.isClosed || isRemote()) return
+      if (channel.isClosed || isReceiving()) return
       if (err instanceof Abort) {
         channel.abort(err.abortValue, err.message)
         return
@@ -221,7 +221,7 @@ function sendTo(channel: SubjectChannel, isRemote = () => false): Observer<unkno
       void channel.close()
     },
     complete() {
-      if (channel.isClosed || isRemote()) return
+      if (channel.isClosed || isReceiving()) return
       channel.send({ t: MSG.COMPLETE })
       void channel.close()
     },
