@@ -1,4 +1,4 @@
-export { onOpenDoc, onOpenReadOnly, onOpenChecked }
+export { onOpenDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onIsStored, onDeleteStored }
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
@@ -10,6 +10,26 @@ async function onOpenDoc(id: string, userName: string) {
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name: userName } })
   return { doc, me }
+}
+
+const stored = new Map<string, Uint8Array>()
+
+async function onOpenStored(id: string) {
+  const doc = await Doc.open(id, {
+    load: () => stored.get(id) ?? null,
+    save: (bytes) => stored.set(id, bytes),
+  })
+  Doc.allow(doc, { edit: true })
+  return doc
+}
+
+async function onIsStored(id: string) {
+  return stored.has(id)
+}
+
+async function onDeleteStored(id: string) {
+  await Doc.close(id)
+  stored.delete(id)
 }
 
 async function onOpenReadOnly(id: string) {

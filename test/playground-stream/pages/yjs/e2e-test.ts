@@ -84,6 +84,17 @@ function testYjs() {
     })
   })
 
+  test('yjs: a stored doc holds what was written before it was closed, and closes on the page once it is deleted', async () => {
+    await navigate(`${getServerUrl()}/yjs`)
+    await page.click('#test-yjs-stored')
+    await autoRetry(async () => {
+      const result = await getResult('#yjs-result')
+      expect(result.done).toBe(true)
+      expect(result.reopenedText).toBe('Milk')
+      expect(result.isStored).toBe(false)
+    })
+  })
+
   test('yjs: an undo on the whole doc and queued updates flush before immediate close()', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-flush-close')

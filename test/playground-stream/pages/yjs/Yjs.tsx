@@ -5,7 +5,7 @@ import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { close } from 'telefunc/client'
 import '@telefunc/yjs/awareness'
-import { onOpenDoc, onOpenReadOnly, onOpenChecked } from './Yjs.telefunc'
+import { onOpenDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onIsStored, onDeleteStored } from './Yjs.telefunc'
 import { sleep } from '../../sleep'
 
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
@@ -137,6 +137,23 @@ function YjsDemo() {
     }
   }
 
+  async function runStored() {
+    setResult('')
+    const id = `yjs-stored-${crypto.randomUUID()}`
+    const written = await onOpenStored(id)
+    written.getText('content').insert(0, 'Milk')
+    await close(written)
+    await waitFor(() => onIsStored(id))
+
+    const reopened = await onOpenStored(id)
+    const reopenedText = reopened.getText('content').toString()
+    let isDestroyed = false
+    reopened.on('destroy', () => (isDestroyed = true))
+    await onDeleteStored(id)
+    await waitFor(() => isDestroyed)
+    setResult(JSON.stringify({ reopenedText, isStored: await onIsStored(id), done: true }))
+  }
+
   async function runFlushClose() {
     setResult('')
     const guid = `yjs-flush-${crypto.randomUUID()}`
@@ -186,6 +203,10 @@ function YjsDemo() {
 
       <button id="test-yjs-revoke" onClick={() => void runRevoke()}>
         Revoke access
+      </button>
+
+      <button id="test-yjs-stored" onClick={() => void runStored()}>
+        Stored doc
       </button>
 
       <button id="test-yjs-flush-close" onClick={() => void runFlushClose()}>
