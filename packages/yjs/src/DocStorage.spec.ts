@@ -1,3 +1,4 @@
+import { openLife } from '@telefunc/room/__internal/server'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AppStore, type DocStore } from './AppStore.js'
@@ -69,6 +70,18 @@ test('a doc opened on another server while the last save runs holds the last edi
   expect(app.saved).toEqual([])
   const other = await openOnServer('handed over', app)
   expect(other.doc.getText().toString()).toBe('Milk')
+})
+
+test('two servers that leave at the same time keep nothing of the doc', async () => {
+  const app = appStore()
+  const server = await openOnServer('left', app)
+  const other = await openOnServer('left', app)
+  server.write('Milk')
+  await vi.advanceTimersByTimeAsync(2_100)
+  await Promise.all([server.storage.leave(), other.storage.leave()])
+  const life = await openLife('left')
+  const found = await life.read({ prefix: '' })
+  expect(found?.cells.size).toBe(0)
 })
 
 test('opening a doc on another server saves nothing', async () => {

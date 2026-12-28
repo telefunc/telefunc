@@ -146,12 +146,19 @@ class DocLife {
 
   /** This server no longer has the doc open. The last one to leave ends the life. */
   async leave(): Promise<void> {
-    const found = await this.life.read({ prefix: '' })
-    if (!found || found.cells.has(CLOSED)) return
     const own = HOLDER_PREFIX + this.server
-    const others = [...found.cells.keys()].filter((key) => key.startsWith(HOLDER_PREFIX) && key !== own)
-    if (others.length === 0 && editsOf(found).size === 0) await this.life.end({ isClosed: false })
-    else await this.life.exchange({ expect: [], mutations: [deleted(own)] })
+    for (;;) {
+      const found = await this.life.read({ prefix: '' })
+      if (!found || found.cells.has(CLOSED)) return
+      const others = [...found.cells.keys()].filter((key) => key.startsWith(HOLDER_PREFIX) && key !== own)
+      if (others.length === 0 && editsOf(found).size === 0) return await this.life.end({ isClosed: false })
+      const left = await this.life.exchange({
+        // Where they leave at the same time, this server may be the last
+        expect: others.map((key) => unchanged(found, key)),
+        mutations: [deleted(own)],
+      })
+      if (left === 'committed') return
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 export { DocStorage }
 
-import { handleCallbackBug } from 'telefunc/__internal'
+import { handleCallbackBug, markHandled } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { AppStore } from './AppStore.js'
 import { holdsMore, snapshotOf } from './compare.js'
@@ -60,20 +60,17 @@ class DocStorage {
   /** An edit of a page here, or of the app's code. */
   keep(edit: Uint8Array): void {
     this.unkept.push(edit)
-    this.kept = this.keepEdits(this.kept)
+    // Where it fails, the next save tries again
+    this.kept = markHandled(this.keepEdits(this.kept))
     this.saveSoon()
   }
 
   /** One write at a time: the edits made meanwhile go together in the next. */
   private async keepEdits(before: Promise<void>): Promise<void> {
-    await before
+    await before.catch(() => {})
     const { length } = this.unkept
     if (length === 0) return
-    try {
-      if (await this.life.keep(Y.mergeUpdates(this.unkept))) this.unkept.splice(0, length)
-    } catch {
-      // The next save tries again
-    }
+    if (await this.life.keep(Y.mergeUpdates(this.unkept))) this.unkept.splice(0, length)
   }
 
   /** There is an edit, made here or on another server: one of the servers saves it. */
