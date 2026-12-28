@@ -17,11 +17,14 @@ import { conflictTargetOf, conflictingRows, writtenRows } from './writtenRows.js
 function planWrite(statement: Ast, text: string | undefined, catalog: Catalog): Plan {
   const target = writeTarget(statement)
   const table = target && catalog.find(target, catalog.defaultSearchPath)
-  const [, write] = variant(statement)
   // A write to a table the catalog can't name may write any.
-  let whole: TableSet = 'all'
-  if (table) whole = tablesChangedBy([[table.id, undefined]], catalog)
-  const replaces = write.or === 'Replace' || !table || table.conflictReplace === true
+  if (!table) {
+    if (catalog.changeLog) return { kind: 'logged', tables: 'all', also: 'all' }
+    return { kind: 'unknownWrite', tables: 'all', schemaChange: false }
+  }
+  const [, write] = variant(statement)
+  const whole = tablesChangedBy([[table.id, undefined]], catalog)
+  const replaces = write.or === 'Replace' || table.conflictReplace === true
   if (catalog.changeLog) {
     let also = whole
     if (!replaces && !table.virtual) also = unloggedBy(whole, catalog)

@@ -126,8 +126,8 @@ class LiveDatabase {
     else this.loadChangedSchema(connection, ours)
   }
 
-  /** Whether the open transaction of `session` sees a schema no other connection's next statement does: it changed the
-   *  schema, or reads a snapshot from before a change, which the log it has is for (`Schema.differsFor()`). */
+  /** Whether the open transaction of `session` sees another schema than the other connections: it changed the schema,
+   *  or began before another connection changed it (`Schema.differsFor()`). */
   private seesOwnSchema(session: ConnectionSession): boolean {
     if (!session.isOpen()) return false
     if (session.hasChangedSchema()) return true
