@@ -19,7 +19,7 @@ import type {
 import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
-import { isObject } from 'telefunc/__internal'
+import { isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -146,7 +146,12 @@ async function removeParticipant(id: string, target: ParticipantRef & { reason?:
   await withStatics((statics) => statics.removeParticipant(id, ref, cause))
 }
 
-async function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
+/** Not awaited, its failure leaves no unhandled rejection, as `Broadcast.publish()`'s: Redis can
+ *  be away. So does `send()`'s. */
+function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
+  return markHandled(publishOwned(id, data))
+}
+async function publishOwned(id: string, data: unknown): Promise<RoomSendReceipt> {
   // Loaded, the server code encodes the message at the call.
   let message = data
   if (loadedRoomServer() === undefined) message = ownMessage(data)
@@ -157,7 +162,14 @@ async function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
  *  in the order they were delivered. */
 function send(id: string, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
 function send(id: string, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
-async function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
+function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
+  return markHandled(sendOwned(id, target, data))
+}
+async function sendOwned(
+  id: string,
+  target: ParticipantRef,
+  data: unknown,
+): Promise<RoomSendReceipt | RoomSendReceipt[]> {
   const ref = ownParticipantRef(target)
   const message = ownMessage(data)
   return await withStatics((statics) => statics.send(id, ref, message))
