@@ -63,6 +63,8 @@ import {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
+  onJoinUniqueReject,
+  onJoinUniqueReplace,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -3118,6 +3120,13 @@ function Room() {
           }
         })
         releasePubView()
+      })}
+
+      {scenario('unique-join', 'Unique participants', 'Two joins at once with one identity', async () => {
+        const [roomId] = await createRoom('unique-join')
+        const rejected = await onJoinUniqueReject(roomId)
+        const replaced = await onJoinUniqueReplace(roomId)
+        setResult(JSON.stringify({ rejected, replaced }))
       })}
 
       {scenario('hidden', 'Hidden participants', 'Hidden member handed to one page', async () => {
