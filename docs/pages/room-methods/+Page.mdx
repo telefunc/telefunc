@@ -135,8 +135,6 @@ A message can arrive while your telefunction is still loading the history. With 
 const room = await Room.getOrCreate('lobby', { tail: true })
 ```
 
-Return the room within 60 seconds, and subscribe in the browser within another 60. The messages count toward the <Link href="/channel-config">memory limit</Link>; when it's reached, the room drops the oldest ones and logs it.
-
 ## Timeouts
 
 A room closes on its own once nobody has it open. Change how long it waits:

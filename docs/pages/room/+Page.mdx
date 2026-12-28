@@ -317,8 +317,6 @@ room.subscribeBinary((frame, { from, meta }) => {
 
 Someone who falls behind skips to the latest frame, and someone who joins later starts with the last keyframe, because of `retain`.
 
-For large calls, use a WebRTC media server for the video, and a room for the chat.
-
 ## Put it online
 
 On one server, there's nothing to set up. With several, add <Link href="/redis">Redis</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.

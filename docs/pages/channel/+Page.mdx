@@ -98,8 +98,6 @@ for (const frame of frames) {
 }
 ```
 
-For an update now and then, you don't have to wait.
-
 ### Only the newest
 
 For something like a pointer's position, an old message has no use once a newer one exists. With `lossy: true`, a side that falls behind skips to the newest:
@@ -221,9 +219,9 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 
 Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`, and `seq` counts up by one, so a gap tells you that something is missing.
 
-To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`. A telefunction you call after `subscribe()` already runs after that.
+To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
 
-With several servers, broadcasts need <Link href="/redis">Redis</Link>. A message published while a server has lost its connection to Redis doesn't reach that server's subscribers. To load the data again then, see <Link href="/broadcast-config">`onDeliveryLost`</Link>.
+With several servers, broadcasts need <Link href="/redis">Redis</Link>.
 
 ## When the connection drops {#reconnection}
 

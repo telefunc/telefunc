@@ -38,8 +38,6 @@ Give Telefunc a prefix of its own. The default is `tf:`.
 installRedis(redis, { prefix: 'my-app:' })
 ```
 
-Use this instead of ioredis's `keyPrefix`. The prefix can't contain `{`.
-
 ## Redis Cluster
 
 ```ts
@@ -63,7 +61,7 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
 ```
 
-`name` is the group that Sentinel watches. If they ask for a password, `password` is the one for Redis, and `sentinelPassword` the one for Sentinel.
+`name` is the group that Sentinel watches.
 
 Use Cluster or Sentinel if Redis should keep working when one of its servers fails.
 
@@ -87,8 +85,6 @@ import { installRedis } from '@telefunc/redis'
 const redis = new IORedis('redis://telefunc:your-password@localhost:6379')
 installRedis(redis, { prefix: 'tf:' })
 ```
-
-To change the password while your app runs, call `installRedis()` again with a new client.
 
 ## Errors
 
@@ -115,8 +111,6 @@ try {
 | `failed` | Redis returned another error. |
 
 `err.outcome` tells you whether to try again. With `'not-run'`, nothing happened, so you can. With `'may-have-run'`, the message may have been sent already.
-
-A message can be 28 MiB at most. For something larger, send a link to it.
 
 ## See also
 

@@ -17,7 +17,7 @@ const redirects = {
   '/event-based': '/best-practices',
   '/abort-vs-error': '/error-handling#error-flows',
   '/form-validation': '/validation',
-  '/multiple-clients': '/createClient#several-servers',
+  '/multiple-clients': '/createClient',
   '/tanstack-query': '/live',
   '/room-config': '/room-methods#timeouts',
   '/telefuncUrl': '/config#telefuncurl',

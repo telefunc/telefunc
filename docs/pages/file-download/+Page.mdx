@@ -78,7 +78,7 @@ const file = await video.saveToMemory()
 player.src = URL.createObjectURL(file)
 ```
 
-`total` is the `size` you gave on the server. After `cancel()`, the pending `saveToMemory()` rejects.
+`total` is the `size` you gave on the server.
 
 ## Choose where it goes
 
@@ -89,7 +89,7 @@ player.src = URL.createObjectURL(file)
 | `saveToOpfs(path?)` | [Storage of your site](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) that the user doesn't see | Large files your app uses again |
 | `stream()`, `bytes()`, `arrayBuffer()`, `text()`, `slice()` | Your code | Reading the content yourself |
 
-The three `saveTo…()` methods return the saved file. A download arrives once, so save it once and use that file from then on.
+The three `saveTo…()` methods return the saved file.
 
 `saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files in every browser, call `saveToDisk({ mode: 'opfs' })`, which collects it on the disk. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
 

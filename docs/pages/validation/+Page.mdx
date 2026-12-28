@@ -81,7 +81,7 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 
 Your function gets the parsed value, so `text` is already trimmed. TypeScript takes its type from the schema, and you don't write it twice.
 
-Any library that follows [Standard Schema](https://standardschema.dev) works here. Zod, Valibot and ArkType do.
+Any library that follows [Standard Schema](https://standardschema.dev) works here.
 
 ## Several arguments, and objects
 
@@ -112,8 +112,6 @@ export const onNewTodo = shield(Todo, async ({ text, due, priority }) => {
   // ...
 })
 ```
-
-Without a schema library, Telefunc's own types do the same for shapes: `shield({ text: shield.type.string }, …)`. See <Link href="/shield#built-in-types" />.
 
 ## Show the message in your form
 

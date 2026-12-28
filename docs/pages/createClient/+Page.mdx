@@ -144,42 +144,6 @@ worker: {
 }
 ```
 
-## Several servers
-
-Each client has its own URL, headers, and `fetch`, so an app can call several sets of telefunctions. Serve each set at a URL of its own, as Telefunc answers at <Link href="/config#telefuncurl">any URL</Link>:
-
-```ts
-// api.ts
-// Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server/telefunctions'
-import type { AdminTelefunctions } from './server/admin/telefunctions'
-
-export const api = createClient<Telefunctions>()
-export const adminApi = createClient<AdminTelefunctions>({ url: '/admin/_telefunc' })
-```
-
-```ts
-// server/index.ts
-// Environment: server
-
-import { Hono } from 'hono'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions'
-import { adminTelefunctions } from './admin/telefunctions'
-
-const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-const adminTelefunc = new Telefunc({ telefunctions: adminTelefunctions })
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-app.all('/admin/_telefunc', async (c) => (await adminTelefunc.serve({ request: c.req.raw })) ?? c.notFound())
-```
-
 ## See also
 
 - <Link href="/Telefunc" />

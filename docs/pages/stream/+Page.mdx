@@ -163,8 +163,6 @@ const blob = await new Response(compressed).blob()
 
 To send files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
 
-If one call returns several streams, read them at the same time, or cancel those you don't need. An unread stream holds back the others after 1 MiB.
-
 ## Clean up {#cleanup}
 
 A stream closes by itself when it's done, and when the visitor leaves. If you started something for it, such as a timer or a subscription, stop it in `onClose()`. Otherwise it runs forever:
@@ -181,8 +179,6 @@ export async function onWatchPrice(symbol: string, onPrice: (price: number) => v
   onClose(unsubscribe) // [!code highlight]
 }
 ```
-
-An `async function*` that waits for something, such as `fetch()` or a database, can pass it `signal`. See <Link href="/onClose" />.
 
 To close a stream from the browser before it's done, see <Link href="/close" />.
 

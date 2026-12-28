@@ -186,14 +186,13 @@ For Postgres, connect through [Hyperdrive](https://developers.cloudflare.com/hyp
 npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
 ```
 
-Add Hyperdrive and two flags to `cloudflare.config.ts`:
+Add Hyperdrive to `cloudflare.config.ts`:
 
 ```ts ts-only
 // cloudflare.config.ts
 
 worker: {
   // ...
-  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
   env: {
     HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
   },
@@ -236,7 +235,6 @@ For [D1](https://developers.cloudflare.com/d1/), use Drizzle or Kysely, because 
 
 worker: {
   // ...
-  compatibilityFlags: ['enable_request_signal'],
   env: {
     DB: bindings.d1({ name: 'app' }),
   },

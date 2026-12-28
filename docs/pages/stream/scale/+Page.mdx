@@ -78,12 +78,6 @@ example.com {
 
 In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
 
-### Check it
-
-Add a response header with the server's name. In your browser's network tab, all `/_telefunc` requests should show the same one, also after you went offline for a moment.
-
-If you see `502` errors now and then, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) higher than your load balancer's idle timeout.
-
 ## See also
 
 - <Link href="/redis" />

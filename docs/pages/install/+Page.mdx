@@ -330,8 +330,6 @@ Deno.serve({ port: 3000 }, async (request, info) => {
   return response ?? new Response('Not found', { status: 404 })
 })
 ```
-
-Add `"unstable": ["no-legacy-abort"]` to your `deno.json`, so that Deno doesn't log [a warning](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
 :::
 
 :::Choice{#Cloudflare}
@@ -414,5 +412,3 @@ import '@telefunc/room/server'
 
 import '@telefunc/room/client'
 ```
-
-Do the same in a monorepo, if the package is a dependency of another package than your app.

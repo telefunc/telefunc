@@ -89,7 +89,7 @@ export function Upload() {
 
 ## Upload several files
 
-Pass them as separate arguments, or in an array. They arrive one after the other, so read them in the order you passed them, or start reading them all at once:
+Pass them as separate arguments, or in an array, and read them all at once:
 
 ```ts
 // Environment: server
@@ -98,13 +98,6 @@ export async function onUploadPhotos(photos: File[]) {
   await Promise.all(photos.map((photo) => savePhoto(photo.stream())))
 }
 ```
-
-Each file can be read once. If you need its content twice, keep it in a variable.
-
-## Send something other than a file
-
-- Video or audio that's still being recorded: pass a <Link href="/stream#readable-stream">`ReadableStream`</Link>.
-- Many small binary messages: use a <Link href="/channel#binary-data">channel</Link>.
 
 {/*
 TODO/after-merge: remove & update TO-DO
