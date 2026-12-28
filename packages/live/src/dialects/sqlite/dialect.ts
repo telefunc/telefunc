@@ -77,7 +77,8 @@ const SQLITE: Dialect = {
       if (as?.category === 'S')
         return `CASE WHEN typeof(${expression}) IN ('null', 'text') THEN ${expression} ELSE 0 END`
       if (as?.category !== 'N') return undefined
-      return `CASE WHEN typeof(${expression}) IN ('null', 'integer', 'real') THEN ${numberText(`(${expression})`)} ELSE 0 END`
+      const text = numberText(`(${expression})`)
+      return `CASE WHEN typeof(${expression}) IN ('null', 'integer', 'real') THEN ${text} ELSE 0 END`
     }
     if (as?.sqlType === 'blob') return blobText(`(${expression})`)
     if (!as || !NUMBER_TYPES.has(as.sqlType)) return castText(`(${expression})`)
@@ -85,7 +86,8 @@ const SQLITE: Dialect = {
     // the operand as the column does. Text it leaves as text equals no number: it comes as `0`, which the matcher takes
     // as unknown.
     const number = `CAST((${expression}) AS NUMERIC)`
-    return `CASE WHEN (${expression}) IS NULL THEN NULL WHEN (${expression}) = ${number} THEN ${numberText(number)} ELSE 0 END`
+    const equal = `WHEN (${expression}) = ${number} THEN ${numberText(number)}`
+    return `CASE WHEN (${expression}) IS NULL THEN NULL ${equal} ELSE 0 END`
   },
 }
 

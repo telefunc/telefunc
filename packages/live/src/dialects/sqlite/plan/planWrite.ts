@@ -76,7 +76,8 @@ function widenedWrite(statement: Ast, text: string, table: Table, catalog: Catal
   const also = alsoWrites(table, writes, assigned, catalog)
   if (also === 'all') return undefined
   // `UPDATE t AS a … RETURNING a.x` fails: the image names its columns bare.
-  const image = `json_array(${table.columns.map((c) => SQLITE.text(quote(c.name), c)).join(', ')}) AS "${HIDDEN_PREFIX}0"`
+  const texts = table.columns.map((c) => SQLITE.text(quote(c.name), c))
+  const image = `json_array(${texts.join(', ')}) AS "${HIDDEN_PREFIX}0"`
   let where: string | undefined
   if (written !== 'insert') where = writtenRows(statement, text, table, catalog)
   else if (update) where = conflictingRows(write, table)

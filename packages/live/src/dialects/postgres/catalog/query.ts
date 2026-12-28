@@ -123,12 +123,14 @@ select json_build_object(
   'collate', d.datcollate,
   'locale', coalesce(to_jsonb(d) ->> 'datlocale', to_jsonb(d) ->> 'daticulocale', d.datctype),
   'lowerI', lower('I'),
-  'functions', (select coalesce(json_agg(json_build_object('name', p.proname, 'writing', ${WRITING}, 'committing', ${COMMITTING},
+  'functions', (select coalesce(json_agg(json_build_object(
+      'name', p.proname, 'writing', ${WRITING}, 'committing', ${COMMITTING},
       'defaults', pg_get_expr(p.proargdefaults, 0), 'argumentNames', p.proargnames, 'argumentModes', p.proargmodes,
       'inputCount', p.pronargs, 'variadic', p.provariadic <> 0, 'language', l.lanname,
       'definition', case when l.lanname = 'plpgsql' or l.lanname = 'sql' and p.prokind in ('f', 'p')
         then pg_get_functiondef(p.oid) end,
-      'returns', (select json_build_array(tn.nspname, t.typname) from pg_type t join pg_namespace tn on tn.oid = t.typnamespace
+      'returns', (select json_build_array(tn.nspname, t.typname)
+        from pg_type t join pg_namespace tn on tn.oid = t.typnamespace
         where t.oid = p.prorettype),
       'support', (select json_agg(json_build_object('name', s.proname,
           'ownC', sn.nspname = 'pg_catalog' and sl.lanname in ('internal', 'c'), 'volatile', s.provolatile = 'v'))
@@ -157,8 +159,10 @@ select json_build_object(
         coalesce(co.collisdeterministic, true), a.attnotnull, a.attgenerated <> '', bn.nspname, bt.typname,
         case when t.typtype = 'd' then db.typmod else a.atttypmod end, cn.nspname, co.collprovider,
         coalesce(to_jsonb(co) ->> 'colllocale', to_jsonb(co) ->> 'colliculocale', co.collctype),
-        (select json_build_array(e.typcategory, e.typname, quote_ident(en.nspname) || '.' || quote_ident(e.typname), en.nspname)
-          from pg_type e join pg_namespace en on en.oid = e.typnamespace where bt.typcategory = 'A' and e.oid = bt.typelem),
+        (select json_build_array(e.typcategory, e.typname,
+            quote_ident(en.nspname) || '.' || quote_ident(e.typname), en.nspname)
+          from pg_type e join pg_namespace en on en.oid = e.typnamespace
+          where bt.typcategory = 'A' and e.oid = bt.typelem),
         (select json_agg(e.enumlabel order by e.enumsortorder) from pg_enum e where e.enumtypid = bt.oid)
         ) order by a.attnum), '[]')
       from pg_attribute a join pg_type t on t.oid = a.atttypid join pg_namespace tn on tn.oid = t.typnamespace
@@ -179,7 +183,8 @@ select json_build_object(
     'rules', (select json_agg(json_build_array(r.ev_type, pg_get_ruledef(r.oid))) from pg_rewrite r
       where r.ev_class = c.oid and r.ev_type <> '1'),
     'defaultCalls', (select json_agg(p.proname) from pg_attrdef d
-      join pg_depend dp on dp.classid = 'pg_attrdef'::regclass and dp.objid = d.oid and dp.refclassid = 'pg_proc'::regclass
+      join pg_depend dp on dp.classid = 'pg_attrdef'::regclass and dp.objid = d.oid
+        and dp.refclassid = 'pg_proc'::regclass
       join pg_proc p on p.oid = dp.refobjid join pg_namespace ns on ns.oid = p.pronamespace
       where d.adrelid = c.oid and ns.nspname not in ('pg_catalog', 'information_schema')),
     'referencedBy', (select json_agg(json_build_array(rn.nspname || '.' || rc.relname,

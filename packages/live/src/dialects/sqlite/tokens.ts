@@ -62,9 +62,21 @@ function* paramsOf(text: string): Generator<{ token: Token; number: number }> {
 
 type Token = { text: string; start: number; end: number; word?: string; param?: true }
 
-// Comments and whitespace (skipped), quoted strings and names, blobs, parameters, numbers, words, any other character.
-const TOKEN =
-  /\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`(?:[^`]|``)*`?|\[[^\]]*\]?|[xX]'[^']*'?|\?\d*|[:@$][\p{L}\p{N}_$]+|\d[\d.]*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_$]*|[\s\S]/uy
+const TOKENS = [
+  // Whitespace and comments, which are skipped.
+  /\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/u,
+  // Quoted strings and names.
+  /'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`(?:[^`]|``)*`?|\[[^\]]*\]?/u,
+  // Blobs.
+  /[xX]'[^']*'?/u,
+  // Parameters.
+  /\?\d*|[:@$][\p{L}\p{N}_$]+/u,
+  // Numbers.
+  /\d[\d.]*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?/u,
+  // Words, then any other character.
+  /[\p{L}_][\p{L}\p{N}_$]*|[\s\S]/u,
+]
+const TOKEN = new RegExp(TOKENS.map(({ source }) => source).join('|'), 'uy')
 
 const WHITESPACE = /\s/
 

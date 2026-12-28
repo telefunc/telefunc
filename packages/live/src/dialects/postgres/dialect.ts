@@ -48,7 +48,8 @@ function postgresOperand(
     else if (as) array = `(${expression})::${as.sqlType}[]`
     else return undefined
     // Each element's text form, cast or not; a `NULL` array gives no row: `NULL`.
-    return `(SELECT to_json(array(SELECT "v"::text FROM unnest("a") AS "v"))::text FROM (SELECT ${array} AS "a") AS "l" WHERE "a" IS NOT NULL)`
+    const texts = 'to_json(array(SELECT "v"::text FROM unnest("a") AS "v"))::text'
+    return `(SELECT ${texts} FROM (SELECT ${array} AS "a") AS "l" WHERE "a" IS NOT NULL)`
   }
   if (type && (!as || isTypeOf(type, as, 0, catalog))) return `(${expression})::text`
   if (!as || (type && !convertsTo(type, as))) return undefined

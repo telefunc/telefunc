@@ -46,7 +46,8 @@ const TABLES = `json((with listed as materialized (select name, type, ncol from 
 const INTROSPECTED = {
   file: `(select file from pragma_database_list where name = 'main')`,
   aggregates: `json((select json_group_array(distinct name) from pragma_function_list where type in ('a', 'w')))`,
-  functions: `json((select json_group_array(distinct name) from pragma_function_list where not builtin and name <> 'like'))`,
+  functions: `json((select json_group_array(distinct name) from pragma_function_list
+    where not builtin and name <> 'like'))`,
 }
 
 /** The same on D1, which refuses them. */

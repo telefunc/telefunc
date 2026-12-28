@@ -38,7 +38,8 @@ const CHANGE_COUNT = 'SELECT total_changes()'
 const SCHEMA_VERSION = 'PRAGMA schema_version'
 
 /** The names of the triggers of the connection's logs, as JSON. */
-const TRIGGERS = `SELECT json_group_array(name) FROM temp.sqlite_schema WHERE type = 'trigger' AND name LIKE '\\_\\_live\\_%' ESCAPE '\\'`
+const TRIGGERS = `SELECT json_group_array(name) FROM temp.sqlite_schema
+  WHERE type = 'trigger' AND name LIKE '\\_\\_live\\_%' ESCAPE '\\'`
 
 /** The log's columns holding the values a row had, and those it has, by the position of the table's columns. */
 const OLD = 'old'
@@ -163,7 +164,8 @@ class SqliteChangeLog implements ChangeLog {
     const texts = [olds, news].flatMap((image) => image.map((value, i) => SQLITE.text(value, columns[i])))
     const same = columns.map((_, i) => `iif(${olds[i]} IS ${news[i]}, '1', '0')`)
     const rows = this.connection.prepare(
-      `SELECT "id", "kind", ${[...texts, ...same].join(', ')} FROM temp.${this.table} WHERE "id" > ? AND "table" = ${sqlString(table.id)}`,
+      `SELECT "id", "kind", ${[...texts, ...same].join(', ')} FROM temp.${this.table} ` +
+        `WHERE "id" > ? AND "table" = ${sqlString(table.id)}`,
     )
     return (after) =>
       rows([after]).map(([id, kind, ...values]) => {
