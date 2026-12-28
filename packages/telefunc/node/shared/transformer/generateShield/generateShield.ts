@@ -23,6 +23,7 @@ const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 type GeneratedShield = {
   telefuncFilePath: string
   telefunctionName: string
+  project: Project
   /** A telefunction of type `any` has no shield */
   isMissing: boolean
   /** The types of its file are too large to check all of them */
@@ -51,6 +52,7 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
   const compilerOptions = {
     // When shield() generation fails, avoid showing unrelated errors in TypeScript diagnostics
     skipLibCheck: true,
+    noUnusedLocals: false,
     // Without it, TypeScript reads `string | null` as `string`
     strict: true,
     strictNullChecks: true,
@@ -96,6 +98,9 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
     )
   }
 
+  // A file created since the project was loaded, in dev or while a build watches
+  if (tsConfigFilePath && !project.getSourceFile(telefuncFilePath)) project.addSourceFilesFromTsConfig(tsConfigFilePath)
+
   const telefuncFileSource = project.getSourceFile(telefuncFilePath)
   assertTelefuncFilesSource(telefuncFileSource, { project, telefuncFilePath, tsConfigFilePath, appRootDir })
   // The code written in the file at `telefuncFilePath` isn't equal `telefuncFileCode` because of transforms
@@ -121,7 +126,8 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     const telefunction = telefuncFile.getTypeAliasOrThrow(getAliasName(i)).getType().compilerType
     const type = getMember(telefunction, 'type', checker)
     if (type.flags & ts.TypeFlags.Any) {
-      addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: true, isIncomplete: false })
+      const telefunctionName = exportName
+      addGeneratedShield({ telefuncFilePath, telefunctionName, project, isMissing: true, isIncomplete: false })
       continue
     }
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
@@ -142,7 +148,7 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
   ]
   const { isIncomplete } = writer
   for (const telefunctionName of generated) {
-    addGeneratedShield({ telefuncFilePath, telefunctionName, isMissing: false, isIncomplete })
+    addGeneratedShield({ telefuncFilePath, telefunctionName, project, isMissing: false, isIncomplete })
   }
   return `${code.join('\n')}\n`
 }
@@ -192,11 +198,7 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
       `${logSuccessPrefix} shield() generated for the ${noun} ${formatGeneratedShields(generated, appRootDir)}`,
     )
   }
-  assertWarning(
-    missing.length === 0,
-    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}, because its type is ${pc.cyan('any')}: give it a function type. See https://telefunc.com/shield#typescript-automatic for more information.`,
-    { onlyOnce: false },
-  )
+  if (missing.length > 0) warnMissing(missing, appRootDir)
   const incompleteFiles = unique(incomplete.map(({ telefuncFilePath }) => path.relative(appRootDir, telefuncFilePath)))
   assertWarning(
     incomplete.length === 0,
@@ -204,6 +206,27 @@ function logResult(appRootDir: string, logSuccessPrefix: string, logIntro: null 
     { onlyOnce: false },
   )
   generatedShields.length = 0
+}
+
+function warnMissing(missing: GeneratedShield[], appRootDir: string): void {
+  let reason = `its type is ${pc.cyan('any')}: give it a function type`
+  // An import that TypeScript can't resolve is `any` too
+  const errors = unique(missing.map(({ project }) => project))
+    .map(getTypeScriptErrors)
+    .join('')
+  if (errors) {
+    console.log(errors)
+    reason += ', or fix the TypeScript errors printed above'
+  }
+  assertWarning(
+    false,
+    `Failed to generate shield() for ${formatGeneratedShields(missing, appRootDir)}, because ${reason}. See https://telefunc.com/shield#typescript-automatic for more information.`,
+    { onlyOnce: false },
+  )
+}
+
+function getTypeScriptErrors(project: Project): string {
+  return project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())
 }
 
 function formatGeneratedShields(generatedShields: GeneratedShield[], appRootDir: string) {
