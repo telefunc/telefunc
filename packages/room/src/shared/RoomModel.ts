@@ -26,14 +26,12 @@ type MembershipEvent =
   | { kind: 'meta'; id: string; update: MemberMetaUpdate }
 
 /** A roster as read: its members; why each member that left recently left (a server reads
- *  its departing records); `leaving`, the members a server's read left out as their lease
- *  can't host, whose removal is under way; and `behind` while this side's delivery hadn't
- *  reached what the read covers: a leave event may still be on its way. */
+ *  its departing records); and `leaving`, the members a server's read left out as their
+ *  lease can't host, whose removal is under way. */
 type RosterRead = {
   members: MemberSnapshot[]
   departing?: ReadonlyMap<string, LeaveCause>
   leaving?: ReadonlySet<string>
-  behind?: boolean
 }
 
 type MemberEntry = {
@@ -517,12 +515,11 @@ class RoomModel {
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
-        // Without one, a model behind the read, or a member whose removal is under way,
-        // is kept for its event. Any other missed the leave while it didn't follow the
-        // room, and the record expired since: its cause is `unknown`.
-        const kept = roster.behind === true || roster.leaving?.has(id) === true
+        // Without one, a member whose removal is under way is kept for its event. Any
+        // other left while this model didn't follow the room, and the record expired
+        // since: its cause is `unknown`.
         let cause = departing.get(id)
-        if (cause === undefined && !kept) cause = unknownLeaveCause()
+        if (cause === undefined && !roster.leaving?.has(id)) cause = unknownLeaveCause()
         if (cause !== undefined) {
           this.applyLeave(id, cause)
           narratedDrift = true

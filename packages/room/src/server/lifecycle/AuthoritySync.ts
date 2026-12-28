@@ -7,7 +7,7 @@ import { createDeferred, raceTimeout, unrefTimer, type OrderingInfo } from 'tele
 import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomHead } from '../../backend/contract.js'
-import { ROOM_HORIZON_MS, ROOM_META_REPAIR_MS } from '../common/constants.js'
+import { ROOM_META_REPAIR_MS } from '../common/constants.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
@@ -58,7 +58,7 @@ class AuthoritySync {
   /** The highest control seq delivered, and the first of the delivered run that ends at it. */
   private received = 0
   private runStart = 0
-  /** The waits for delivery to reach a seq, each settled once it does or past Room's horizon. */
+  /** The waits for delivery to reach a seq, each settled once it does or given up. */
   private readonly waiters = new Set<{ seq: number; reached: () => void }>()
   /** The control lane's mark once its current subscription was ready: what it committed
    *  up to then never arrives on it, so a roster read settles it. Null until read. */
@@ -247,23 +247,20 @@ class AuthoritySync {
     }
   }
 
-  /** Whether frames the current control subscription will deliver are still in
-   *  flight past Room's horizon, behind what a roster read just covered. A leave the
-   *  read no longer lists may then be on its way, and only its event or its
-   *  departing record ends that member. Until delivery reaches the lane's order
-   *  after the read, the read waits for it, and for the leave events it brings. What
-   *  the lane committed before the subscription is history, which never arrives: the
-   *  read settles it at once. A view the lane doesn't deliver to, or a first roster,
-   *  which narrates nothing, waits for nothing. */
-  private async deliveryBehind(): Promise<boolean> {
-    if (!this.current()) return false
+  /** Waits for the frames on their way behind a roster read, so that they tell what they
+   *  carry themselves: at most `ROOM_META_REPAIR_MS`, past which they are lost and the
+   *  read tells it. What the lane committed before the current subscription never
+   *  arrives. A view the lane doesn't deliver to, or a first roster, which narrates
+   *  nothing, waits for nothing. */
+  private async framesUnderWay(): Promise<void> {
+    if (!this.current()) return
     const [mark, baseline] = await Promise.all([this.controlMark(getRoomPlane().direct), this.subscriptionBaseline()])
-    if (mark <= Math.max(baseline, this.received)) return false
-    const reached = createDeferred<boolean>()
-    const waiter = { seq: mark, reached: () => reached.resolve(true) }
+    if (mark <= Math.max(baseline, this.received, this.covered)) return
+    const reached = createDeferred<void>()
+    const waiter = { seq: mark, reached: () => reached.resolve() }
     this.waiters.add(waiter)
     try {
-      return !(await raceTimeout(reached.promise, ROOM_HORIZON_MS, () => false))
+      await raceTimeout(reached.promise, ROOM_META_REPAIR_MS, () => {})
     } finally {
       this.waiters.delete(waiter)
     }
@@ -324,17 +321,11 @@ class AuthoritySync {
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
-      const [departing, behind] = await Promise.all([
-        readLeaveCauses(store, this.incarnation, unlisted),
-        this.deliveryBehind(),
-      ])
-      if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing, behind }, events))) {
+      const [departing] = await Promise.all([readLeaveCauses(store, this.incarnation, unlisted), this.framesUnderWay()])
+      if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing }, events))) {
         return
       }
       this.lanePlan.rosterReconciled()
-      // A view still behind is covered by the frames in flight, or else by
-      // the next heartbeat's read.
-      if (behind) return
     } finally {
       this.model.stopRecordingMembership()
     }

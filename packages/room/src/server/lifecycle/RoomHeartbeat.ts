@@ -38,7 +38,6 @@ class RoomHeartbeat {
   private timer: ReturnType<typeof setInterval> | null = null
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
-  private checkingCoverage = false
 
   private readonly hosting: RoomHosting
   private readonly incarnation: RoomIncarnation
@@ -94,9 +93,8 @@ class RoomHeartbeat {
   /** The view covered the control lane up to `before` as the check-in was sent. */
   private async act(check: RoomCheck, before: number): Promise<void> {
     await Promise.all([this.authority.checkMeta(check.metaSeq), this.dropMeta(check), this.reap(check)])
-    // It reads what the reap left.
-    if (!this.checkingCoverage) void this.checkCoverage(check.controlSeq, before).catch(reportRoomError)
-    await maintainHold(this.incarnation, check)
+    // Both read what the reap left.
+    await Promise.all([this.authority.checkCoverage(check.controlSeq, before), maintainHold(this.incarnation, check)])
   }
 
   /** What a server that stopped after a replace left. */
@@ -109,15 +107,5 @@ class RoomHeartbeat {
   private async reap({ lapsed }: RoomCheck): Promise<void> {
     if (lapsed.size === 0) return
     await getRoomPlane().call((store) => reapLeases(store, this.incarnation, lapsed))
-  }
-
-  /** One at a time, beside the ticks: the roster refresh it may wait for can outlast many. */
-  private async checkCoverage(mark: number, before: number): Promise<void> {
-    this.checkingCoverage = true
-    try {
-      await this.authority.checkCoverage(mark, before)
-    } finally {
-      this.checkingCoverage = false
-    }
   }
 }
