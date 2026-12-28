@@ -16,7 +16,7 @@ const directory = path.dirname(fileURLToPath(import.meta.url))
 const loader = path.join(directory, 'turbopackLoader.js')
 const filesLoader = path.join(directory, 'turbopackFilesLoader.js')
 // Turbopack matches a file's path from the app's folder, never its absolute path
-const filesModule = '**/telefunc/dist/node/server/runTelefunc/getTelefuncFiles.js'
+const filesModule = '**/telefunc/dist/node/server/runTelefunc/loadTelefuncFilesUsingBundler.js'
 const TELEFUNC_RE = /telefunc/
 
 function addTurbopackRules(turbopack: Turbopack): Turbopack {

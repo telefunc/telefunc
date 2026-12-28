@@ -10,7 +10,7 @@ import pc from '@brillout/picocolors'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const filesLoader = path.join(directory, 'webpackFilesLoader.js')
-const filesModule = path.join(directory, '../server/runTelefunc/getTelefuncFiles.js')
+const filesModule = path.join(directory, '../server/runTelefunc/loadTelefuncFilesUsingBundler.js')
 
 // We don't use the type `NextConfig` to avoid version mismatches
 function telefuncPlugin<T>(nextConfig: T): T {
