@@ -544,7 +544,7 @@ Each permission is `true`, or the function below, which returns `true` to allow 
 | `join(member)` | `room.join()`. |
 | `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
 | `send(from, to, message)` | `me.send()`. |
-| `meta(from, meta)` | `room.join({ meta })`, `me.setMeta()` and `me.updateMeta()`, `meta` being all they would have after it. |
+| `meta(from, meta)` | `room.join({ meta })`, `me.setMeta()` and `me.updateMeta()`. `meta` is the new metadata, `from.meta` the current one. |
 | `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
 
 Listening, replying to a private message, clearing your presence and leaving need no permission.
