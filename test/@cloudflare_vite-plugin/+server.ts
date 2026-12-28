@@ -83,8 +83,8 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       }
     }
     if (this.region !== 'wnam') return null
-    // The session in wnam dies on a `killed-session:` key's message 'kill'.
-    const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
+    // The session in wnam dies on the message 'kill' of a `killed-session:` or a `sessions:` key.
+    const killed = delivery.routes.some(({ key }) => /^(killed-session|sessions):/.test(key))
     if (killed && payloadText(delivery).includes('kill')) {
       return () => this.ctx.abort('Test: the session was killed')
     }

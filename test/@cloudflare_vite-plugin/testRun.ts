@@ -59,9 +59,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testResubscribe()
   testRefusedPresence()
   testRefusedDelivery()
-  testKilledSession((active) => {
+  const setKilling = (active: boolean) => {
     killingSession = active
-  })
+  }
+  testKilledSession(setKilling)
+  testRoomKilledSession(setKilling)
   testLossyBurst()
   testEndedConnection()
   testColdPublish()
@@ -558,6 +560,27 @@ function testKilledSession(setKilling: (active: boolean) => void) {
       setKilling(false)
     }
     await regions.close()
+  })
+}
+
+function testRoomKilledSession(setKilling: (active: boolean) => void) {
+  test('Room: a participant whose session dies leaves within seconds', async () => {
+    const id = crypto.randomUUID()
+    const [dying, watching] = await openSessions(id, ['p1', 'p2'], { p1: 'LAX' })
+    for (const page of [dying, watching]) await clickRoomCard(page, 'listen')
+    await clickRoomCard(dying, 'set-presence')
+    const expectPresence = (expected: unknown[]) =>
+      autoRetry(async () => expect(await clickRoomCard(watching, 'presence')).deep.equal(expected))
+    await expectPresence([{ page: 'p1' }])
+    await dying.context().close()
+    setKilling(true)
+    try {
+      await publishFromWorker(`sessions:${id}`, 'kill')
+      await expectPresence([])
+    } finally {
+      setKilling(false)
+    }
+    await watching.context().close()
   })
 }
 
