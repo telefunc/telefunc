@@ -13,8 +13,7 @@ import {
   withNetworkConditions,
   type SessionEndPage,
 } from '../../test/utils'
-import { LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS } from './pages/lapsed-presence/presenceRecords'
-import { fieldOf, listOf, numberAt, numberOf, present, recordOf, textAt, textListOf, textOf } from '../checked'
+import { fieldOf, listOf, numberAt, numberOf, present, textAt, textListOf, textOf } from '../checked'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   const isDev = cmd === 'pnpm run dev'
@@ -26,9 +25,6 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testCloudflareBindings()
   let killingSession = false
   testRunClassic(cmd, {
-    // testLapsedPresence() waits as long as its presence may take to be recorded again, longer than testResubscribe()
-    // waits out a presence's TTL.
-    additionalTimeout: LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
     tolerateError: (log) =>
       log.logText.includes('Detected multiple renderers concurrently rendering') ||
       // The Channel/Chat streaming (SSE) connection surfaces a benign
@@ -39,10 +35,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       // before the request's signal could report it: "Broken pipe" and "Connection reset by peer" are both that write.
       (log.logText.includes('disconnected: ::write(') &&
         (log.logText.includes('Broken pipe') || log.logText.includes('Connection reset by peer'))) ||
-      // testRefusedPresence()'s authority refuses a presence, and the subscription it ended is reported.
+      // testRefusedPresence()'s authority refuses a connection, and the subscription it ended is reported.
+      log.logText.includes('Test: the authority refused the connection') ||
       log.logText.includes('Backend subscription closed: text:refused-presence') ||
-      // testLapsedPresence()'s authority refuses its refreshes, and the route reports it lost.
-      log.logText.includes("Cloudflare Broadcast presence for 'lapsed-presence:") ||
+      // testEndedConnection() resets a key's authority, which workerd reports.
+      log.logText.includes('Test: the object was reset') ||
       // testRoomStorage()'s server listener throws, as a test of what Room does then.
       log.logText.includes('Test: a listener throws') ||
       // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
@@ -66,7 +63,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     killingSession = active
   })
   testLossyBurst()
-  if (!isDev) testLapsedPresence()
+  testEndedConnection()
   testColdPublish()
   testPublishOrder()
   testRoom()
@@ -454,7 +451,7 @@ function testUnsubscribeTwice() {
 }
 
 function testResubscribe() {
-  test("Broadcast: a subscriber that arrives as its key's last one leaves keeps getting publishes past the presence TTL", async () => {
+  test("Broadcast: a subscriber that arrives as its key's last one leaves keeps getting publishes", async () => {
     await page.goto(getServerUrl() + '/resubscribe')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
@@ -463,12 +460,8 @@ function testResubscribe() {
     await autoRetry(async () => {
       expect(fieldOf(await shownJson(page, '#resubscribe-state'), 'subscribed')).toBe(true)
     })
-    // A presence lasts 90 s unless refreshed. The page reads meanwhile, as a page's traffic does: a session Durable
-    // Object nothing calls is evicted 70-140 s after its last request, and the subscription it holds with it.
-    for (let waited = 0; waited < 95_000; waited += 19_000) {
-      await page.waitForTimeout(19_000)
-      await page.click('#read')
-    }
+    // What nobody wants for a second is given up at the key's authority.
+    await page.waitForTimeout(2_000)
     await page.click('#publish')
     await autoRetry(
       async () => {
@@ -502,60 +495,27 @@ function testRefusedPresence() {
   })
 }
 
-function testLapsedPresence() {
-  test("Broadcast: a session whose presence lapsed misses what is published and is told, then either gets what follows once it's recorded again or, evicted, ended its subscription with its object, and a fresh one gets it", async () => {
-    await page.goto(getServerUrl() + '/lapsed-presence')
+function testEndedConnection() {
+  test('Broadcast: a session whose connection to a key ended is told once that it may have missed messages, and gets what follows', async () => {
+    await page.goto(getServerUrl() + '/ended-connection')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
     })
-    const state = async () => recordOf(await shownJson(page, '#lapsed-presence-state'))
+    const state = () => shownJson(page, '#ended-connection-state')
     await page.click('#subscribe')
+    await autoRetry(async () => expect(await state()).deep.equal({ received: [], reported: [] }))
+    const key = await page.locator('#ended-connection-key').innerText()
+    await fetch(`${getServerUrl()}/__reset-key?key=${key}`)
     await autoRetry(async () => {
-      expect((await state()).received).deep.equal(['before'])
+      await page.click('#read')
+      expect(listOf(fieldOf(await state(), 'reported')).length).toBe(1)
     })
-    // The presence's first hold, which starts the refresh timer once answered, went to
-    // the authority ahead of the publish of 'before', through the same link.
-    const recordedAgainBy = Date.now() + LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
-    // A presence lasts 90 s unless refreshed (`LEASE_TTL_MS`), and the authority refuses refreshes until 100 s in.
-    await page.waitForTimeout(95_000)
-    await page.click('#publish-during')
+    await page.click('#publish')
     await autoRetry(async () => {
-      const { published, received, reported } = await state()
-      expect(published).toBe('during')
-      expect(received).not.toContain('during')
-      expect(reported).deep.equal([])
+      await page.click('#read')
+      expect(fieldOf(await state(), 'received')).deep.equal(['after'])
     })
-    expect((await state()).reported).deep.equal([])
-    // Then one of the two outcomes the design allows, whichever comes first, waited on as state:
-    // (a) the session's first refresh once the refusals end finds the presence lapsed, reports it, and records it again;
-    // (b) the session's Durable Object was evicted, which ends its subscription with it (the owner's decision of
-    //     2026-11-21).
-    // The timeout only guards against a hang: it ends no sooner than (a) is due.
-    const outcome = await autoRetry(
-      async () => {
-        await page.click('#read')
-        const { rerecorded, evicted } = await state()
-        expect(rerecorded === true || evicted === true).toBe(true)
-        return evicted === true ? 'evicted' : 'recorded again'
-      },
-      { timeout: recordedAgainBy - Date.now() },
-    )
-    if (outcome === 'evicted') {
-      await page.click('#subscribe')
-      await autoRetry(async () => {
-        const { received, evicted } = await state()
-        expect(evicted).toBe(false)
-        expect(received).deep.equal(['before'])
-      })
-    }
-    await page.click('#publish-after')
-    await autoRetry(async () => {
-      const { received, reported, evicted } = await state()
-      expect(evicted).toBe(false)
-      expect(received).toContain('after')
-      expect(received).not.toContain('during')
-      if (outcome === 'recorded again') expect(listOf(reported).length).toBe(1)
-    })
+    expect(listOf(fieldOf(await state(), 'reported')).length).toBe(1)
   })
 }
 
@@ -752,7 +712,7 @@ function testRoomOrderAcrossSessions() {
 }
 
 function testRoomJoinRoundTrip() {
-  test("Room: a join reaches the room's authority as one write, which stores its inbox's route", async () => {
+  test("Room: a join reaches the room's authority as one write, which takes its inbox", async () => {
     const id = crypto.randomUUID()
     const [session] = await openSessions(id, ['p1'])
     await fetch(`${getServerUrl()}/__room-calls`, { method: 'PUT' })
@@ -762,9 +722,9 @@ function testRoomJoinRoundTrip() {
       const methods = calls
         .filter((call) => textAt(call, 'object') === `__telefunc_room__:join:${id}`)
         .map((call) => textAt(call, 'method'))
-      // The join's own write, and any other write that could carry a join: an operation, or the inbox's route alone.
+      // The join's own write, and any other write that could carry a join: an operation, or the inbox taken alone.
       const writes = methods.filter(
-        (method) => method === 'runJoinWithInbox' || method === 'runOperation' || method === 'registerRoute(inbox)',
+        (method) => method === 'runJoinWithInbox' || method === 'runOperation' || method === 'take(inbox)',
       )
       expect(writes).deep.equal(['runJoinWithInbox'])
     })

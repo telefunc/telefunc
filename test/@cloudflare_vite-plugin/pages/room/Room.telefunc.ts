@@ -258,11 +258,9 @@ async function onTwoRoutes() {
 /** The name of a room's authority, as `telefuncDurableObjectCall` sees it. */
 const authorityOf = (roomId: string) => `__telefunc_room__:${roomId}`
 
-/** A call that registers a member's inbox: its route's registration, or the join that registers it in its own write. */
-function isInboxRegistration(method: string, [route]: unknown[]): boolean {
-  if (method === 'runJoinWithInbox') return true
-  if (method !== 'registerRoute' || typeof route !== 'object' || route === null || !('laneKey' in route)) return false
-  return typeof route.laneKey === 'string' && route.laneKey.startsWith('inbox:')
+/** A call that takes a member's inbox: the join that takes it in its own write, or one of the session's own. */
+function isInboxRegistration(method: string, [, scopes]: unknown[]): boolean {
+  return method === 'runJoinWithInbox' || (method === 'take' && JSON.stringify(scopes).includes('inbox:'))
 }
 
 /** Holds the next call of room `roomId`'s authority that `matches` where it reached the authority, until `release()`. */
@@ -450,8 +448,9 @@ async function onBesideRead() {
 }
 
 // A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
-// clock. A lease lapses 120 s after its server last wrote it (packages/room/src/server/common/constants.ts).
-const PAST_LEASE_MS = 121_000
+// clock. On Cloudflare a lease lapses 61 min after its server last wrote it
+// (packages/room/src/server/common/liveness.ts).
+const PAST_LEASE_MS = 62 * 60_000
 
 /** A commit to a member's inbox. */
 function isInboxCommit(method: string, [target]: unknown[]): boolean {
@@ -467,8 +466,7 @@ function isLeave(method: string, [, request]: unknown[]): boolean {
 }
 
 /** A `Room.send()` by identity whose tab's lease lapses after its lookup, before its inbox commit: its receipts, or
- *  what it was told. The inbox's route lapses too, 90 s after its last renewal, so a commit the authority takes hands
- *  the message to no one and the send is told it may not be delivered. */
+ *  what it was told. */
 async function onSendAfterLapse() {
   return inNewRoom(async (room, id) => {
     await room.join({ identity: 'person' })

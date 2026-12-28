@@ -5,13 +5,8 @@ import { Telefunc } from 'telefunc/cloudflare'
 import { exports, type RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
-import {
-  LAPSED_PRESENCE_REFUSED_FOR_MS,
-  LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
-  lapsedPresences,
-} from './pages/lapsed-presence/presenceRecords'
 import { heldDeliveries } from './pages/refused-delivery/heldDeliveries'
-import { present, textAt } from '../checked'
+import { present } from '../checked'
 
 const tf = new Telefunc({
   scale: 5,
@@ -34,6 +29,11 @@ config.channel = {
 export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject) {
   private region: string | null = null
   override async fetch(request: Request) {
+    const { name } = this.ctx.id
+    if (name?.includes('refused-presence:') && !refusedConnections.has(name)) {
+      refusedConnections.add(name)
+      throw new Error('Test: the authority refused the connection')
+    }
     this.region = request.headers.get('x-telefunc-broadcast-bucket') ?? this.region
     return super.fetch(request)
   }
@@ -96,10 +96,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
   override async telefuncDurableObjectCall(name: string, method: string, args: unknown[]) {
+    if (name === 'test:reset') this.ctx.abort('Test: the object was reset')
     const room = name === 'room-directory' ? args[0] : null
     const object = this.ctx.id.name ?? null
-    const inbox = method === 'registerRoute' && textAt(args[0], 'laneKey').startsWith('inbox:')
-    roomCalls?.push({ object, method: inbox ? 'registerRoute(inbox)' : method, room })
+    const inbox = method === 'take' && JSON.stringify(args[1]).includes('inbox:')
+    roomCalls?.push({ object, method: inbox ? 'take(inbox)' : method, room })
     // Test-only: the next call a test set up for this room is refused, or held until it releases it.
     const next = object !== null ? authorityCalls.get(object) : undefined
     if (object !== null && next !== undefined && next.matches(method, args)) {
@@ -114,48 +115,12 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     // Test-only: the room's authority reads its clock ahead by what a test set, while it serves the call.
     const ahead = object !== null ? authorityClocks.get(object) : undefined
     const call = () => super.telefuncDurableObjectCall(name, method, args)
-    if (name === 'telefunc:broadcast') {
-      return this.tracePresence(method, args[0] as PresenceRequest, call)
-    }
     return ahead === undefined ? await call() : await withClockAhead(ahead, call)
-  }
-
-  private async tracePresence(method: string, request: PresenceRequest, call: () => Promise<unknown>) {
-    if (method === 'telefuncBroadcastHold') {
-      if (request.key.startsWith('refused-presence:') && !refusedPresences.has(request.key)) {
-        refusedPresences.add(request.key)
-        throw new Error('Test: the authority refused the presence')
-      }
-      const held = await call()
-      if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
-      const { key, lease } = request
-      const first = lapsedPresences.get(key)
-      if (first === undefined) {
-        lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
-        // Keep this authority resident so the test measures lapse and recovery in the same run.
-        const delay = LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
-        this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, delay)))
-      } else if (first.lease === lease) {
-        first.rerecorded = true
-      }
-      return held
-    }
-    if (method === 'telefuncBroadcastRenew') {
-      const first = lapsedPresences.get(request.key)
-      if (first?.lease === request.lease) {
-        const sinceRecorded = Date.now() - first.recordedAt
-        if (sinceRecorded < LAPSED_PRESENCE_REFUSED_FOR_MS) {
-          throw new Error('Test: the authority refused the refresh')
-        }
-      }
-    }
-    return call()
   }
 }
 export { TodoListDurableObject } from './database/todoItems'
 
 // The Durable Object's Broadcast RPCs and extension Durable Object RPCs, which its public type doesn't name.
-type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
 type Frame =
   | { kind: 'forward'; delivery: DeliveryRequest; members: string[] }
@@ -195,7 +160,7 @@ async function withClockAhead<T>(ms: number, work: () => Promise<T>): Promise<T>
     if (--callsAhead === 0) Date.now = realNow
   }
 }
-const refusedPresences = new Set<string>()
+const refusedConnections = new Set<string>()
 const refusedDeliveries = new Set<string>()
 let roomCalls: { object: string | null; method: string; room: unknown }[] | null = null
 
@@ -277,6 +242,18 @@ app.all('/__room-call-from-worker', async (c) => {
   await namespace
     .get(namespace.idFromName('__telefunc_room__:x'))
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
+  return c.body(null, 204)
+})
+// Test-only: resets the authority of `?key=`, which ends every connection open to it.
+app.all('/__reset-key', async (c) => {
+  const key = present(c.req.query('key'), 'a key')
+  const namespace = exports.TelefuncDurableObject
+  const authority = namespace.get(namespace.idFromName(`telefunc:broadcast:authority:${key}`))
+  try {
+    await authority.telefuncDurableObjectCall('test:reset', '', [])
+  } catch {
+    // Its reset fails the call.
+  }
   return c.body(null, 204)
 })
 // Test-only: the run the backlog page asked for, as its telefunction recorded it; a POST says the page is stalled.
