@@ -8,7 +8,8 @@ const MAX_DEPTH = 10
 /** Real types have fewer types inside: the largest input of a Prisma client of 300 models has 18,000. */
 const MAX_TYPES = 50_000
 
-/** A generic type can contain larger and larger instances of itself, without an end: `count` is the number of types found so far. */
+/** A generic type can contain larger and larger instances of itself, without an end.
+ *  `count` is the number of types found so far. */
 function isTooLarge(type: ts.Type, count: number, checker: ts.TypeChecker): boolean {
   return count >= MAX_TYPES || isDeep(type, MAX_DEPTH, [], checker)
 }

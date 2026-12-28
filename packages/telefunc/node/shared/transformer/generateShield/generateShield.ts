@@ -24,6 +24,7 @@ type GeneratedShield = {
   telefunctionName: string
   /** A telefunction of type `any` has no shield */
   isMissing: boolean
+  /** The types of its file are too large to check all of them */
   isIncomplete: boolean
 }
 
@@ -110,11 +111,9 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     exportList.map(({ localName }, i) => `type ${getAliasName(i)} = __telefunc_Type<typeof ${localName}>;`),
   )
   const checker = project.getTypeChecker().compilerObject
-  const shieldTypes = getShieldTypes(project, checker)
-  const code = [
-    'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
-    'const __telefunc_t = __telefunc_shield.type;',
-  ]
+  const writer = new ShieldWriter(checker, getShieldTypes(project, checker))
+  const statements: string[] = []
+  const generated: string[] = []
   // All exports of `.telefunc.js` files must be functions, thus we generate a shield() for each export.
   // If an export isn't a function then the error message is a bit ugly: https://github.com/telefunc/telefunc/issues/142
   for (const [i, { exportName, localName }] of exportList.entries()) {
@@ -126,15 +125,22 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     }
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
     assert(localName !== null)
-    const writer = new ShieldWriter(checker, shieldTypes, `${getAliasName(i)}_`)
-    const statements = [`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`]
+    statements.push(`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`)
     const returnShields = writeReturnShields(telefunction, writer)
     if (returnShields) statements.push(`__applyReturnShields(${localName}, { ${returnShields} });`)
     const argumentShields = writeArgumentShields(telefunction, writer)
     if (argumentShields) statements.push(`__applyArgumentShields(${localName}, { ${argumentShields} });`)
-    code.push(...writer.writeVariables(), ...statements)
-    const { isIncomplete } = writer
-    addGeneratedShield({ telefuncFilePath, telefunctionName: exportName, isMissing: false, isIncomplete })
+    generated.push(exportName)
+  }
+  const code = [
+    'import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";',
+    'const __telefunc_t = __telefunc_shield.type;',
+    ...writer.writeVariables(),
+    ...statements,
+  ]
+  const { isIncomplete } = writer
+  for (const telefunctionName of generated) {
+    addGeneratedShield({ telefuncFilePath, telefunctionName, isMissing: false, isIncomplete })
   }
   return `${code.join('\n')}\n`
 }

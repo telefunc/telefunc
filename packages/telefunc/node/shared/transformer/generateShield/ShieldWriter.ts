@@ -25,7 +25,7 @@ type NamedType = { name: string; type: ts.Type }
 /** The validators of a tuple's elements: `rest` checks each of those between `first` and `last`. */
 type Elements = { first: string[]; rest: string | null; last: string[] }
 
-/** Writes the JavaScript code of validators that check values against TypeScript types.
+/** Writes the JavaScript code of the validators of a file, which check values against TypeScript types.
  *
  *  A type can contain itself, and types can refer to each other over thousands of levels. Thus each type that has other
  *  types inside gets a variable: the code of the types that contain it only has the variable's name. */
@@ -37,7 +37,6 @@ class ShieldWriter {
   constructor(
     readonly checker: ts.TypeChecker,
     readonly shieldTypes: ShieldTypes,
-    private readonly variablePrefix: string,
   ) {}
 
   /** The variables that the code written so far uses. */
@@ -140,7 +139,7 @@ class ShieldWriter {
       this.isIncomplete = true
       return '__telefunc_t.any'
     }
-    const variable = `${this.variablePrefix}${this.variables.size}`
+    const variable = `__telefunc_type${this.variables.size}`
     this.variables.set(type, variable)
     return variable
   }
