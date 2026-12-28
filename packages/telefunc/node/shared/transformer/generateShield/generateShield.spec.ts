@@ -570,6 +570,33 @@ export function onWatch(): { watch: Watch } { throw new Error('unavailable') }`
       "
     `)
   })
+
+  it('a method picked from a class is shielded, as any object can have it', async () => {
+    const code = `class Todos { async remove(id: number) {} }
+export async function onTodos(): Promise<Pick<Todos, 'remove'>> { return new Todos() }`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onTodos, []);
+      const __telefunc_returned0 = { fields: { "remove": () => __telefunc_returned1 }, others: [] };
+      const __telefunc_returned1 = { shields: { args: [__telefunc_t.number] } };
+      __applyReturnShields(onTodos, __telefunc_returned0);
+      "
+    `)
+  })
+
+  it('a field that can be anything, beside others that are callables → the field has no shield', async () => {
+    const code = `export async function onRun(done: Function, ...steps: ((n: number) => Promise<number>)[]) {}`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onRun, __telefunc_t.openTuple([__telefunc_t.function], __telefunc_t.function, []));
+      const __telefunc_passed0 = { fields: { "0": () => ({}) }, others: [() => __telefunc_passed1] };
+      const __telefunc_passed1 = { shields: { return: [__telefunc_t.number] } };
+      __applyArgumentShields(onRun, __telefunc_passed0);
+      "
+    `)
+  })
 })
 
 describe('TELEFUNC_SHIELDS marker', () => {

@@ -145,13 +145,13 @@ class PlaceWriter {
   }
 
   /** The methods of a class aren't sent, because its prototype has them, nor is what JavaScript defines, such as the
-   *  `then()` of a promise. */
+   *  `then()` of a promise. For `Pick<Todo, 'save'>`, TypeScript makes a property of the method: any object can have it. */
   private isSent(property: ts.Symbol): boolean {
     if (!isPublicField(property)) return false
-    const { declarations = [] } = property
+    const { declarations = [], flags } = property
     return declarations.every((declaration) => {
       if (this.writer.program.isSourceFileDefaultLibrary(declaration.getSourceFile())) return false
-      return !ts.isClassLike(declaration.parent) || ts.isPropertyDeclaration(declaration)
+      return !ts.isClassLike(declaration.parent) || (flags & ts.SymbolFlags.Property) !== 0
     })
   }
 
@@ -184,14 +184,16 @@ class PlaceWriter {
   private writePlace({ shields, shapes, fields, others }: Place): string {
     if (shields.length > 0) return `{ shields: { ${shields.join(', ')} } }`
     if (shapes.length > 0) return `{ shapes: [${this.writeShapes(shapes)}] }`
-    const fieldHolders = [...fields].filter(([, field]) => this.holders.has(field))
-    const fieldReferences = fieldHolders.map(([name, field]): [string, string] => [name, this.refer(field)])
     const otherReferences = others.filter((other) => this.holders.has(other)).map((other) => this.refer(other))
+    // A field that isn't listed counts as one of the others
+    const listed = [...fields].filter(([, field]) => this.holders.has(field) || otherReferences.length > 0)
+    const fieldReferences = listed.map(([name, field]): [string, string] => [name, this.refer(field)])
     return `{ fields: ${writeObject(fieldReferences)}, others: [${otherReferences.join(', ')}] }`
   }
 
   /** The variable may be declared further down. */
   private refer(place: Place): string {
+    if (!this.holders.has(place)) return '() => ({})'
     return `() => ${this.getVariable(place)}`
   }
 
