@@ -25,7 +25,6 @@ import {
   assertParticipantIdentity,
   isRecord,
   normalizeJoinOptions,
-  type GivenJoinOptions,
   ownMessage,
   ownMetaArgument,
   ownMetadata,
@@ -121,7 +120,7 @@ function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres e
   id: string,
   options?: JoinOptions<P>,
 ): Promise<LocalParticipant<P, Pub, Pres>>
-async function join(id: string, options?: GivenJoinOptions): Promise<LocalParticipant | null> {
+async function join(id: string, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)
   return await withStatics((statics) => statics.join(id, normalized))
 }

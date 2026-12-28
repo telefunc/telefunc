@@ -5,7 +5,7 @@ import { Tick } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import type { ChannelPublishAck, ChannelPublishInfo, ClientBroadcast } from 'telefunc/__internal'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
-import { normalizeJoinOptions, type GivenJoinOptions } from '../shared/arguments.js'
+import { normalizeJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
   leaveCauseFromWire,
@@ -34,7 +34,7 @@ import { ClientParticipant, reportClientCallbackError, type PageLink } from './C
 import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { addRoom, heldPresenceChanged, holdMember, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
-import type { LeaveCause, Sender } from '../types.js'
+import type { JoinOptions, LeaveCause, Sender, UniqueJoinOptions } from '../types.js'
 
 /** What a room's stub relays to its client on the text lane. */
 type ClientRoomEvent =
@@ -128,7 +128,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return this.mirror.model.roomId
   }
 
-  async join(options?: GivenJoinOptions): Promise<ClientParticipant> {
+  async join(options?: JoinOptions | UniqueJoinOptions): Promise<ClientParticipant> {
     assertUsage(
       options?.identity === undefined,
       "join() options.identity is server-only: set it in the telefunction's server-side join()",

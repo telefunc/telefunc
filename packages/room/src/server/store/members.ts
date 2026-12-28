@@ -51,6 +51,7 @@ const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-
   plan(tx, { lease, hold, join, unique }) {
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
+    for (const mutation of leaseWrites) tx.write(mutation)
     const { id, joinedAt, identity, hidden } = join
     const record: RoomMemberRecord = { joinedAt, metaSeq: 0, metaGen: 0, session: lease.id }
     if (unique) {
@@ -60,7 +61,6 @@ const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-
       tx.write({ key, bytes: new Uint8Array() })
       record.unique = true
     }
-    for (const mutation of leaseWrites) tx.write(mutation)
     if (identity !== undefined) record.identity = identity
     if (hidden) record.hidden = true
     tx.write({ key: memberCellKey(id), bytes: encodeRoomRecord(record) })

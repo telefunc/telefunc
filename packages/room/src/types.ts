@@ -215,7 +215,8 @@ type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta, U extends Un
 > & {
   identity: string
   /** Where a participant has this `identity`, `'reject'` returns `null`, and
-   *  `getParticipants()` shows them; `'replace'` removes them, with the reason `'replaced'`. */
+   *  `getParticipants()` shows them (a hidden one with `{ hidden: true }`); `'replace'`
+   *  removes them, with the reason `'replaced'`. */
   unique: U
 }
 

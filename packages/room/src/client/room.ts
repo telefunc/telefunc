@@ -4,8 +4,7 @@ import { assertUsage } from '../utils/assert.js'
 import { assertKnownOptions } from '../shared/arguments.js'
 import { RoomView, type RoomRemotes } from '../shared/RoomView.js'
 import { ClientRoomHandle, type ClientRoomHandleOptions } from './ClientRoomHandle.js'
-import type { GivenJoinOptions } from '../shared/arguments.js'
-import type { LocalParticipant, RemoteParticipant, Room } from '../types.js'
+import type { JoinOptions, LocalParticipant, RemoteParticipant, Room, UniqueJoinOptions } from '../types.js'
 
 /** The user's `Room` for one room a telefunction returned: the public methods, over the
  *  handle that does the work, which Room's own code is given instead. */
@@ -20,7 +19,7 @@ class ClientRoom extends RoomView implements Room {
     this.handle = handle
   }
 
-  join(options?: GivenJoinOptions): Promise<LocalParticipant> {
+  join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant> {
     const joining: Promise<LocalParticipant> = this.handle
       .join(options)
       .then((participant) => participant._handOut(joining))

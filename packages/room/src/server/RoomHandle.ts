@@ -6,12 +6,7 @@ import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { decodeBinaryFrame, decodeFrameMessage, type BinaryWantChange } from '../shared/binary.js'
 import { roomClosedError } from '../shared/errors.js'
-import {
-  normalizeJoinOptions,
-  ownMetadata,
-  type GivenJoinOptions,
-  type NormalizedJoinOptions,
-} from '../shared/arguments.js'
+import { normalizeJoinOptions, ownMetadata, type NormalizedJoinOptions } from '../shared/arguments.js'
 import {
   inboxMessageFromWire,
   type RoomDmEnvelope,
@@ -45,7 +40,7 @@ import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause, LocalParticipant, RoomPermissions } from '../types.js'
+import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
 import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
@@ -139,7 +134,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.declaredPermissions = permissions
   }
 
-  async join(options?: GivenJoinOptions): Promise<LocalParticipant | null> {
+  async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
     const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
     if (joining === null) {

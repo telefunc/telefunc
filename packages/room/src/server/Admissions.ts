@@ -122,8 +122,8 @@ class Admissions {
 
   /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
    *  holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). False where another member has a
-   *  unique one's identity. */
+   *  that call answered (`afterJoin()`). False where the identity of a unique
+   *  one is taken. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
     const { actor, id, meta, identity } = admission
     const rule = pageRule(this.owner, 'join', actor)
@@ -140,8 +140,8 @@ class Admissions {
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
   }
 
-  /** Whether no member has a unique admission's identity, once those of a dead server were
-   *  removed, and those that it replaces. The join itself decides between two that ask at once. */
+  /** Makes way for a unique admission: `'replace'` removes who has its identity. False where
+   *  `'reject'` finds someone. The join itself decides between two that ask at once. */
   private async freeIdentity(store: RoomStore, { identity, unique }: Admission): Promise<boolean> {
     if (unique === null) return true
     assert(identity !== null)

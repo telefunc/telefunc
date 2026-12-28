@@ -16,14 +16,23 @@ export {
   ownParticipantRef,
   recipientId,
 }
-export type { GivenJoinOptions, NormalizedJoinOptions, OwnedParticipantRef }
+export type { NormalizedJoinOptions, OwnedParticipantRef }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { isObject } from 'telefunc/__internal'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertUsage } from '../utils/assert.js'
 import { freezeMeta } from './freezeMeta.js'
-import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender, Unique } from '../types.js'
+import type {
+  JoinOptions,
+  LeaveCause,
+  ParticipantMeta,
+  PublishOptions,
+  RoomMeta,
+  Sender,
+  Unique,
+  UniqueJoinOptions,
+} from '../types.js'
 import { assert } from '../utils/assert.js'
 
 function assertPublishOptions(options: PublishOptions | undefined): void {
@@ -110,7 +119,6 @@ function assertKnownOptions(options: object | null | undefined, known: readonly 
     assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
   }
 }
-type GivenJoinOptions = Omit<JoinOptions, 'unique'> & { unique?: Unique }
 type NormalizedJoinOptions = {
   meta: ParticipantMeta
   selfDelivery: boolean
@@ -119,7 +127,7 @@ type NormalizedJoinOptions = {
   unique: Unique | null
 }
 /** Validates `join(options)` and resolves each option's default. */
-function normalizeJoinOptions(options: GivenJoinOptions | undefined): NormalizedJoinOptions {
+function normalizeJoinOptions(options: JoinOptions | UniqueJoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
   assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden', 'unique'], 'join()')
   const meta = options?.meta ?? {}
