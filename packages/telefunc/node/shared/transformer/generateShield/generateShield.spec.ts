@@ -155,8 +155,8 @@ export function onDogArg(d: { __brand_animal: true; __brand_dog: true }) {}
 // Characterization tests — black-box snapshots of `testGenerateShield()`.
 //
 // These pin the *exact* generated code for every code path of the shield
-// generator (every `walkSites` branch × arg/return side, every leaf type,
-// grouping/path-key shapes, and the failure path). They intentionally test
+// generator (every place of a function × arg/return side, every leaf type,
+// and grouping/path-key shapes). They intentionally test
 // only observable output (source in → shield code out), so they survive an
 // internal refactor and flag any behavioral drift precisely. Where current
 // behavior is subtle or surprising, a comment calls it out.
