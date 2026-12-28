@@ -47,18 +47,17 @@ class PageEdits {
   reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
     this.takeBackUnsent()
     const { doc } = this
-    const server = snapshotOf(update)
-    const isMissing = holdsMore(doc, server)
-    let sentClock = server.sv.get(doc.clientID) ?? 0
-    if (isMissing && edits !== 'refused') {
-      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
-      sentClock = Y.getState(doc.store, doc.clientID)
-    }
     const couldEdit = this.edits !== 'refused'
     this.channel = channel
     this.edits = edits
-    this.sentClock = sentClock
-    if (!isMissing || edits !== 'refused') return
+    const server = snapshotOf(update)
+    this.sentClock = server.sv.get(doc.clientID) ?? 0
+    if (!holdsMore(doc, server)) return
+    if (edits !== 'refused') {
+      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
+      this.sentClock = Y.getState(doc.store, doc.clientID)
+      return
+    }
     this.returnTo(server)
     // Else a server that restarted with an older copy lacks what others wrote
     if (couldEdit) doc._fail(refusedError())

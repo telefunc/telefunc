@@ -14,12 +14,15 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
   revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
-    let pageEdits = takeLost(guid, edits)
-    if (pageEdits) reconnect(pageEdits, channel, edits, update)
-    else pageEdits = new PageEdits(new Doc(guid), channel, edits)
+    const lost = takeLost(guid, edits)
+    const pageEdits = lost ?? new PageEdits(new Doc(guid), channel, edits)
     const { doc } = pageEdits
-    Y.applyUpdate(doc, update, channel)
-    doc.emit('sync', [true, doc])
+    let isSynced = true
+    if (lost) isSynced = reconnect(lost, channel, edits, update)
+    if (isSynced) {
+      Y.applyUpdate(doc, update, channel)
+      doc.emit('sync', [true, doc])
+    }
 
     channel.listenBinary(whileHeld(pageEdits, (pageEdits, message) => pageEdits.receive(message)))
     channel.onClose(
@@ -31,7 +34,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
           return
         }
         keepLost(pageEdits)
-        doc.emit('sync', [false, doc])
+        if (isSynced) doc.emit('sync', [false, doc])
       }),
     )
     const destroy = whileHeld(pageEdits, (pageEdits) => {
@@ -53,14 +56,16 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   },
 }
 
-/** Where the page's doc can't go on, the call of the telefunction fails, and the doc waits for the next call. */
-function reconnect(pageEdits: PageEdits, channel: Channel, edits: Edits, update: Uint8Array): void {
+/** False where the server lacks more of the page's doc than one message can hold. The doc stays as it is, and the next
+ *  call tries again. */
+function reconnect(pageEdits: PageEdits, channel: Channel, edits: Edits, update: Uint8Array): boolean {
   try {
     pageEdits.reconnect(channel, edits, update)
+    return true
   } catch (error) {
-    keepLost(pageEdits)
-    channel.abort()
-    throw error
+    console.error(error)
+    channel.abort(SERVER_FELL_BEHIND)
+    return false
   }
 }
 
