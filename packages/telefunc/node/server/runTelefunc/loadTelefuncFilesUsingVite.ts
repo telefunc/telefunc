@@ -1,4 +1,4 @@
-export { loadTelefuncFilesUsingVite, applyViteBuildConfig, preloadBundledEntry }
+export { loadTelefuncFilesUsingVite, preloadBundledEntry }
 
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -7,11 +7,10 @@ import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
 import { isRunnableDevEnvironment } from '../../../utils/isRunnableDevEnvironment.js'
 import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
-import { applyManifest, loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
+import { loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import { getGlobCatalog, type GlobFiles } from './getGlobCatalog.js'
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
-import { config } from '../serverConfig.js'
 import { handleError } from './handleError.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
@@ -27,20 +26,6 @@ async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
   const res = await loadViteEntry()
   if (!res) return null
   return getGlobCatalog(res.viteProvider, res.entry.telefuncFilesGlob)
-}
-
-/** Loads Vite's build (or non-runnable dev) entry and applies its manifest to `serverConfig`. */
-async function applyViteBuildConfig(): Promise<void> {
-  assert(!getViteDevServer())
-  assert(!config.telefuncFiles)
-  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
-    const moduleExports = await importNonRunnableDevEntry()
-    assert(isObject(moduleExports), { moduleExports })
-    assert(hasProp(moduleExports, 'manifest', 'object'), { moduleExports })
-    applyManifest(moduleExports.manifest)
-    return
-  }
-  await importProductionEntryOnce()
 }
 
 async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
@@ -75,8 +60,7 @@ async function importNonRunnableDevEntry(): Promise<unknown> {
   return __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
 }
 
-/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files and applies
- *  its manifest. */
+/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files. */
 async function importProductionEntryOnce(): Promise<void> {
   globalObject.productionEntry ??= importProductionEntry()
   await globalObject.productionEntry

@@ -3,9 +3,8 @@ import { config } from 'telefunc'
 import { telefunc } from 'telefunc/vite'
 import standaloner from 'standaloner/vite'
 
+// `vite dev` doesn't load `server.ts`
 config.disableNamingConvention = true
-// `test-preview.test.ts` checks that the server applies the build's settings before its first request.
-config.channel = { transports: ['sse'] }
 
 export default defineConfig({
   plugins: [telefunc(), standaloner()],

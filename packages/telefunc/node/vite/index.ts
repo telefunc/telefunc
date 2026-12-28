@@ -11,21 +11,19 @@ import { pluginPreview } from './plugins/pluginPreview.js'
 import { pluginPrintShieldResult } from './plugins/pluginPrintShieldResult.js'
 import { pluginVirtualFileEntry } from './plugins/pluginVirtualFileEntry.js'
 import { pluginBundledEntry } from './plugins/pluginBundledEntry.js'
-import { config } from '../server/serverConfig.js'
+import { pluginServerSettings } from './plugins/pluginServerSettings.js'
+import { assertUsage } from '../../utils/assert.js'
 import type { Plugin } from 'vite'
-import type { ConfigUser } from '../server/serverConfig.js'
 import { pluginReplaceConstantsNonRunnableDev } from './plugins/non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
 import { onLoad } from './onLoad.js'
 onLoad()
 
 // Return as `any` to avoid Plugin type mismatches when there are multiple Vite versions installed
-function plugin(
-  /** @deprecated */
-  configUser?: never,
-): any {
-  // We use this for minimal /examples/* that don't have any server code.
-  // Telefunc users aren't expected to use this. (We expect users to always have server code.)
-  Object.assign(config, configUser as undefined | ConfigUser)
+function plugin(): any {
+  assertUsage(
+    arguments.length === 0,
+    "`telefunc()` takes no settings: set `config` (`import { config } from 'telefunc'`) in your server file, but `config.shield` in your Vite config. If your dev server doesn't load your server file, also set `config.disableNamingConvention` in your Vite config.",
+  )
 
   const plugins: Plugin[] = [
     ...pluginVirtualFileEntry(),
@@ -36,6 +34,7 @@ function plugin(
     ...pluginRetrieveDevServer(),
     ...pluginDistPackageJsonFile(),
     ...pluginBuildEntry(),
+    ...pluginServerSettings(),
     ...pluginPreview(),
     ...pluginPrintShieldResult(),
     ...pluginReplaceConstantsNonRunnableDev(),
