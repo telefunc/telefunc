@@ -83,7 +83,10 @@ function remove(transaction: Y.Transaction, insertions: Ranges): void {
     if (client === clientID) blankEnd += range.len
     if (first && first.id.clock < blankEnd) structs.push(new Y.GC(first.id, blankEnd - first.id.clock))
     if (structs.length === 0) store.clients.delete(client)
+    // At the end, Yjs merges neighbors: it fails if it looks for one that is gone
+    transaction.beforeState.set(client, Y.getState(store, client))
   }
+  transaction._mergeStructs = transaction._mergeStructs.filter(({ id }) => id.clock < Y.getState(store, id.client))
 }
 
 /** Yjs undoes a deletion once, and remembers its copy. A copy that goes is forgotten. */
@@ -115,29 +118,30 @@ function restore(transaction: Y.Transaction, deletions: Ranges): void {
   })
 }
 
-/** Makes `type` the one that `content` holds, with all that is in it. */
+/** Makes `type` the one that `content` holds, with all that is in it. The one it held leaves the doc. */
 function replaceType(content: Y.ContentType, type: NestedType): void {
   const { _item, _map, _start, _length } = content.type
   for (const child of childrenOf(content.type)) child.parent = type
+  Object.assign(content.type, { _item: type._item, _map: new Map(), _start: null, _length: 0 })
   Object.assign(type, { _item, _map, _start, _length })
   content.type = type
 }
 
 function childrenOf({ _start, _map }: NestedType): Y.Item[] {
-  const children = [..._map.values()]
+  const children: Y.Item[] = []
   for (let item = _start; item; item = item.right) children.push(item)
+  for (const value of _map.values()) {
+    // Yjs keeps the earlier values of a key to the left of its last one
+    for (let item: Y.Item | null = value; item; item = item.left) children.push(item)
+  }
   return children
 }
 
 function addLength(item: Y.Item, length: number): void {
   const parent = parentOf(item)
   if (item.countable && item.parentSub === null) parent._length += length
-  forgetPositions(parent)
-}
-
-/** Empties Yjs's cache. */
-function forgetPositions(type: NestedType): void {
-  if (type._searchMarker) type._searchMarker = []
+  // Yjs's cache of positions
+  if (parent._searchMarker) parent._searchMarker = []
 }
 
 function parentOf({ parent }: Y.Item): Y.AbstractType<unknown> {

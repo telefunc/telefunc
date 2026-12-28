@@ -204,13 +204,13 @@ Pass functions to check while the document is open:
 ```ts
 Doc.allow(doc, {
   edit: () => canEdit(user, docId),
-  read: () => canOpen(user, docId)
+  read: () => canOpen(user, docId),
 })
 ```
 
 Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page.
 
-A change that `edit` refuses, or that is too large to send, is undone on the page. To tell the user:
+A change that the `edit` function refuses, or that is too large to send, is undone on the page. To tell the user:
 
 ```ts
 doc.onError(() => toast('Your last change was undone'))

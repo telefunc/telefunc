@@ -24,8 +24,10 @@ class PageEdits {
     public channel: Channel,
     private edits: Edits,
   ) {
-    // Yjs throws away what is deleted, which a take-back needs
-    doc.gcFilter = () => false
+    // A take-back needs what is deleted, except for what the same edit had inserted
+    doc.on('afterTransaction', ({ origin, beforeState }: Y.Transaction) => {
+      doc.gcFilter = ({ id }) => origin !== this.channel && id.clock >= (beforeState.get(id.client) ?? 0)
+    })
     skipTakenBack(doc)
     doc.on('update', (update, origin, _doc, edit) => {
       if (origin === this.channel) {
