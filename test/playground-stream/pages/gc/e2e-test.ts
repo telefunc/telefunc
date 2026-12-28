@@ -5,7 +5,8 @@ import { navigate, getResult } from '../../e2e-utils'
 import { callServer, forceServerGc, resetServerState, serverState } from '../../control'
 import { newCDPSession } from '../../../utils'
 import type { LaneView } from '../../lane'
-import type { GcResult } from './Gc'
+import { sleep } from '../../sleep'
+import type { GcResult, GcTicks } from './Gc'
 
 type Case = {
   /** The page's button, `#gc-<name>`, and the server's records, `gc_<name>_<event>`. */
@@ -69,6 +70,26 @@ function testGc(lane: LaneView) {
     test(`gc: ${gcCase.title}, which the page lets go of without close(), is collected and cleaned up on both ends`, () =>
       collectAndCheck(lane, gcCase))
   }
+  test('gc: a channel and an Observable the page only listens to stay open until it stops listening', async () => {
+    await navigate(`${getServerUrl()}/gc`)
+    await resetServerState()
+    await page.click('#gc-listen')
+    await expectTicksAfter({ channel: 0, observable: 0 })
+    const cdp = await newCDPSession()
+    await cdp.send('HeapProfiler.collectGarbage')
+    // A value the pass collected closes right after it, so it would have closed by now.
+    await sleep(1000)
+    await expectTicksAfter(await getResult<GcTicks>('#gc-ticks'))
+    await page.click('#gc-stop-listening')
+    await autoRetry(
+      async () => {
+        await cdp.send('HeapProfiler.collectGarbage')
+        expect((await serverState()).gc_listened_contextOnClose).toBe('fired')
+      },
+      { timeout: 10_000 },
+    )
+    await cdp.detach()
+  })
   if (lane.runtime !== 'cloudflare') return
   // A Durable Object's GcRegistry cleans up on its own timer: one of another object can't do this object's I/O.
   const functionArg = cases.find(({ name }) => name === 'function-arg')!
@@ -79,6 +100,14 @@ function testGc(lane: LaneView) {
     } finally {
       await callServer('/api/other-object/gc/release')
     }
+  })
+}
+
+async function expectTicksAfter(before: GcTicks) {
+  await autoRetry(async () => {
+    const ticks = await getResult<GcTicks>('#gc-ticks')
+    expect(ticks.channel).above(before.channel)
+    expect(ticks.observable).above(before.observable)
   })
 }
 
