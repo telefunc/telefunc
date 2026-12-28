@@ -1,20 +1,15 @@
 export { install }
-export { SCRIPT_FILE_RE, TELEFUNC_FILE_RE, TELEFUNC_SCRIPT_RE, NODE_MODULES_RE }
 
 import path, { resolve } from 'node:path'
 import { logResult } from '../shared/transformer/generateShield/generateShield.js'
 import { getRoot } from './getInfo.js'
 import { getExtensions } from '../shared/extensionImports.js'
+import { NODE_MODULES_RE, SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../shared/fileSelectors.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 const loader = resolve(__dirname_, './loader.js')
-
-const SCRIPT_FILE_RE = /\.[cm]?[jt]sx?$/
-const TELEFUNC_FILE_RE = /\.telefunc\./
-const TELEFUNC_SCRIPT_RE = new RegExp(`\\.telefunc${SCRIPT_FILE_RE.source}`)
-const NODE_MODULES_RE = /node_modules/
 
 function install<T extends any[]>(
   config: { context?: string; module?: { rules?: T }; plugins?: any },

@@ -8,7 +8,7 @@ import { assert, assertUsage } from '../../utils/assert.js'
 import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
 import { getServerConfig } from '../server/serverConfig.js'
-import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../webpack/install.js'
+import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../shared/fileSelectors.js'
 
 type Turbopack = NextConfig['turbopack']
 
