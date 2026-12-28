@@ -49,10 +49,6 @@ class LiveDatabase {
   private readonly pools = new WeakMap<object, Pool>()
   private readonly owner: SessionOwner = {
     announce: (changes, generation) => this.hosts.announce(changes, generation),
-    // On Postgres, only its own transaction sees the change until it commits (`Hosts.announce()`).
-    forgetSchema: () => {
-      if (!this.engine.session) this.schema.forget()
-    },
     login: () => this.schema.login ?? null,
     snapshotPer: () => this.schema.loaded().catalog.snapshotPer,
     takeSnapshot: () => this.hosts.takeSnapshot(),
@@ -115,18 +111,28 @@ class LiveDatabase {
   /** `ready()` on a driver that answers at once, before each statement on `connection`: opens its change log for the
    *  loaded catalog, once per connection and catalog, again after an opening that failed. `ours` runs our statements. */
   readySync(connection: object, ours: SyncConnection): void {
+    const session = this.session(connection)
+    if (this.seesOwnSchema(session)) return
     if (!this.isReady()) {
       // An engine answering at once loads its catalog at once.
       assert(this.engine.loadCatalogSync)
       this.schema.load(this.engine.loadCatalogSync(ours.value), true)
     }
     if (!this.engine.openChangeLog) return
-    const session = this.session(connection)
     const { catalog, generation } = this.schema.loaded()
     if (session.changeLog?.generation === generation) return
     const log = this.engine.openChangeLog(ours, catalog)
     if (log) session.logOpened({ generation, log })
     else this.loadChangedSchema(connection, ours)
+  }
+
+  /** Whether the open transaction of `session` sees a schema no other connection's next statement does: it changed the
+   *  schema, or reads a snapshot from before a change, which the log it has is for (`Schema.differsFor()`). */
+  private seesOwnSchema(session: ConnectionSession): boolean {
+    if (!session.isOpen()) return false
+    if (session.hasChangedSchema()) return true
+    const { changeLog } = session
+    return changeLog !== undefined && changeLog.generation !== this.schema.generation && !changeLog.log.isOutdated()
   }
 
   /** After `readySync()`, before a write on `connection`: ends its change log for one that `changesSchema`, and opens it
@@ -145,6 +151,15 @@ class LiveDatabase {
     if (!this.session(connection).changeLog?.log.isOutdated()) return false
     this.loadChangedSchema(connection, ours)
     return true
+  }
+
+  /** Whether the change log of `connection` was opened again: a rollback had ended it, or another connection changed the
+   *  schema since. */
+  logReopened(connection: object, ours: SyncConnection): boolean {
+    const session = this.session(connection)
+    if (session.changeLog) return this.schemaChangedElsewhere(connection, ours)
+    this.readySync(connection, ours)
+    return session.changeLog !== undefined
   }
 
   /** Another connection changed the schema since the catalog loaded: tells the reads, loads it again, and opens the change

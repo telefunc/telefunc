@@ -624,6 +624,18 @@ describe('SQLite capture', () => {
     expect(db.prepare('select x from t').all()).toEqual([{ x: 'c' }, { x: 'b' }])
   })
 
+  it('announces a schema change a transaction makes once, when it commits', async () => {
+    const { db, path } = open(`pragma journal_mode = wal; ${TWO_ROWS}`)
+    const migrating = connect(path)
+    const stale = await watch(db, 'select * from t')
+    migrating.exec('begin; create table added (id integer primary key)')
+    db.prepare('select * from t').all()
+    migrating.exec('insert into added values (1)')
+    expect(await stale()).toBe(0)
+    migrating.exec('commit')
+    expect(await stale()).toBe(1)
+  })
+
   it('writes on a connection opened after another program changed the schema', () => {
     const { db, path } = open(`${TWO_ROWS}; create table dropped (id integer primary key)`)
     db.exec('insert into dropped values (1)')

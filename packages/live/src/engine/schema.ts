@@ -104,15 +104,18 @@ class Schema {
     // The text's other statements may name tables by a `search_path` it changes.
     if (searchPath !== undefined && changesPath(plan))
       plan = withSessionSet(this.planOf(text, undefined, temporary), values)
-    if (this.differsFor(session)) return ofUnknownSchema(plan)
+    // A function of SQLite writes nothing by itself.
+    if (this.differsFor(session)) return ofUnknownSchema(plan, { readsMayWrite: this.engine.session !== undefined })
     return plan
   }
 
-  /** Whether the open transaction of `session` may see another schema than the catalog's (Postgres): it changed the
-   *  schema, or the schema changed since. Loading a catalog in it could deadlock with what waits for its locks, fail
-   *  after a statement that failed, or tell the others of a schema only it sees. */
+  /** Whether the open transaction of `session` may see another schema than the catalog's: it changed the schema, or the
+   *  schema changed since. Loading a catalog in it would tell the others of a schema only it sees, and on Postgres could
+   *  deadlock with what waits for its locks, or fail after a statement that failed. */
   private differsFor(session: ConnectionSession): boolean {
-    return this.engine.session !== undefined && session.isOpen() && (!this.isLoaded() || session.hasChangedSchema())
+    if (!session.isOpen()) return false
+    if (!this.isLoaded() || session.hasChangedSchema()) return true
+    return session.changeLog !== undefined && session.changeLog.generation !== this.generation
   }
 
   /** What unqualified names on `session` resolve against; `undefined` when unknown. Postgres skips the schemas of a

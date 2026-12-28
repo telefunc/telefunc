@@ -67,15 +67,16 @@ class Writes {
   }
 
   /** Records the rows the connection's change log holds of a write planned as `plan` with `loaded`: any row of the
-   *  tables it may change when the log can't tell, or was opened again for another catalog while the write ran. */
+   *  tables it may change when the log can't tell, or holds rows for another catalog than `loaded`'s. */
   private readLog(session: ConnectionSession, plan: Plan, loaded: Loaded): void {
     const { changeLog } = session
     let logged: Change[] | undefined
     try {
-      if (changeLog?.generation === loaded.generation) logged = changeLog.log.read()
+      logged = changeLog?.log.read()
     } catch {
       logged = undefined
     }
+    if (logged?.length !== 0 && changeLog?.generation !== loaded.generation) logged = undefined
     this.recorder.changed(session, logged ?? unloggedChanges(plan), loaded)
   }
 

@@ -54,11 +54,10 @@ class SyncCapture {
   /** What `prepare` makes of a statement of the app's: SQLite prepares no write to a table whose columns another
    *  connection changed since the change log was opened, nor one after a rollback brought back such a log. */
   prepared<T>(prepare: () => T): T {
-    this.ready()
     try {
       return prepare()
     } catch (err) {
-      if (!this.live.schemaChangedElsewhere(this.driver.db, this.ours)) throw err
+      if (!this.live.logReopened(this.driver.db, this.ours)) throw err
       return prepare()
     }
   }

@@ -12,8 +12,6 @@ import type { Snapshot } from './snapshot.js'
 type SessionOwner = {
   /** Changes that committed; `generation`: of the oldest schema one was planned with. */
   announce(changes: Change[], generation: number): void
-  /** The connection's statements changed the schema, or rolled a change of it back. */
-  forgetSchema(): void
   /** The role the catalog was loaded as, which every connection starts as; `null` before it loaded. */
   login(): string | null
   /** What the snapshots of the database's transactions are taken for, unless a statement sets it. */
@@ -57,8 +55,9 @@ const UNTOLD = { role: null, searchPath: 'unknown', snapshotPer: 'default', dive
 type Pool = { diverged: number; always: boolean }
 
 /** A part of a transaction: the changes made before its first savepoint, or after a savepoint and before the next
- *  one, `generation` of the oldest schema one was planned with, and what to call when they're undone (`readMade()`). */
-type Part = { changes: Change[]; generation: number; undone: (() => void)[] }
+ *  one, `generation` of the oldest schema one was planned with, whether one changed the schema, and what to call when
+ *  they're undone. */
+type Part = { changes: Change[]; generation: number; changedSchema: boolean; undone: (() => void)[] }
 
 /** A savepoint: the changes made after it, and the settings as they were when it was set, which a `ROLLBACK TO
  *  SAVEPOINT` restores. A `RELEASE` keeps both the changes and the settings. */
@@ -77,8 +76,6 @@ type OpenTransaction = Part & {
   /** The settings as the transaction will commit them, and those set `LOCAL` until it ends. */
   settings: Settings
   local: Partial<Settings>
-  /** It changed the schema: rolled back, the catalog loaded since is wrong. */
-  changedSchema: boolean
   snapshotPer: SnapshotPer | 'default'
   /** The one its statements see, once its first took it. */
   snapshot: Snapshot | undefined
@@ -241,7 +238,7 @@ class ConnectionSession {
   failedMidway({ changes, generation, committed, setsSession }: FailedText): void {
     const transaction = (this.transaction ??= this.opened(undefined))
     for (const savepoint of transaction.savepoints.splice(0)) join(transaction, savepoint)
-    join(transaction, { changes, generation, undone: [] })
+    join(transaction, { ...emptyPart(), changes, generation })
     if (committed) this.owner.announce(transaction.changes, transaction.generation)
     if (setsSession) {
       const settings = { ...UNTOLD, temporary: this.temporary() }
@@ -273,14 +270,14 @@ class ConnectionSession {
     if (this.transaction) for (const part of partsOf(this.transaction)) part.changes = named(part.changes, locked)
   }
 
+  /** Whether the open transaction sees a schema of its own. */
   hasChangedSchema(): boolean {
-    return this.transaction?.changedSchema ?? false
+    return this.transaction !== undefined && partsOf(this.transaction).some((part) => part.changedSchema)
   }
 
   /** A statement changed the schema. */
   schemaChanged(): void {
-    this.owner.forgetSchema()
-    if (this.transaction) this.transaction.changedSchema = true
+    if (this.transaction) latestPartOf(this.transaction).changedSchema = true
   }
 
   /** A `BEGIN` in a transaction does nothing. */
@@ -336,8 +333,6 @@ class ConnectionSession {
     Object.assign(savepoint, emptyPart())
     transaction.settings = savepoint.settings
     transaction.local = savepoint.local
-    // The schema may be as before the savepoint again; the transaction rolled back would undo it all the same.
-    if (transaction.changedSchema) this.owner.forgetSchema()
   }
 
   /** After a statement, for a driver that tells whether the connection is in a transaction (`open`): SQLite rolls one
@@ -435,7 +430,6 @@ class ConnectionSession {
     if (transaction) {
       let ended = action
       if (transaction.failed) ended = 'rollback'
-      if (transaction.changedSchema && ended === 'rollback') this.owner.forgetSchema()
       if (ended === 'commit') {
         this.commitSettings(transaction.settings)
         const parts = partsOf(transaction)
@@ -461,7 +455,6 @@ class ConnectionSession {
       savepointBegan: savepoint !== undefined,
       settings,
       local: {},
-      changedSchema: false,
       snapshotPer: settings.snapshotPer,
       snapshot: undefined,
     }
@@ -469,17 +462,18 @@ class ConnectionSession {
 }
 
 function emptyPart(): Part {
-  return { changes: [], generation: Number.POSITIVE_INFINITY, undone: [] }
+  return { changes: [], generation: Number.POSITIVE_INFINITY, changedSchema: false, undone: [] }
 }
 
 /** `part`, right after `before`, is no longer told apart from it. */
 function join(before: Part, part: Part): void {
   before.changes = before.changes.concat(part.changes)
   before.generation = Math.min(before.generation, part.generation)
+  before.changedSchema ||= part.changedSchema
   for (const undone of part.undone) before.undone.push(undone)
 }
 
-/** What `part` did is undone: the reads made in it are told (`ConnectionSession.readMade()`). */
+/** What `part` did is undone: the reads made in it are told, and a change log opened in it is forgotten. */
 function undo(part: Part): void {
   for (const undone of part.undone.splice(0)) undone()
 }

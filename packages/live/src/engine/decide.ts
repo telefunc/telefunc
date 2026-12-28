@@ -4,7 +4,7 @@ export type { Decision, Facts }
 import type { RoleAccess } from '../core/catalog.js'
 import type { ConnectionSession } from './connection.js'
 import type { LiveQuery } from './liveQuery.js'
-import type { Plan, ReadPlan, UnknownWritePlan, WritePlan } from './plan.js'
+import type { ChangedTables, Plan, ReadPlan, UnknownWritePlan, WritePlan } from './plan.js'
 import { sessionChangeOf } from './planEffects.js'
 
 /** What `decide()` knows besides the statement's plan and its connection's session. */
@@ -66,19 +66,22 @@ function decide(plan: Plan, session: ConnectionSession, facts: Facts): Decision 
   }
 }
 
-/** `plan` for a transaction that may see another schema than the one it was planned with (Postgres): what it reads isn't
- *  known, nor what it writes, which the transaction's locks name. */
-function ofUnknownSchema(plan: Plan): Plan {
+/** `plan` for a transaction that may see another schema than the one it was planned with: what it reads isn't known, nor
+ *  what it writes, which the transaction's locks name (Postgres). `readsMayWrite`: by the functions they call. */
+function ofUnknownSchema(plan: Plan, { readsMayWrite }: { readsMayWrite: boolean }): Plan {
   switch (plan.kind) {
-    case 'read':
-      return { ...sessionChangeOf(plan), kind: 'unknownWrite', tables: 'unnamed', schemaChange: false, unread: true }
+    case 'read': {
+      let tables: ChangedTables = new Set<string>()
+      if (readsMayWrite) tables = 'unnamed'
+      return { ...sessionChangeOf(plan), kind: 'unknownWrite', tables, schemaChange: false, unread: true }
+    }
     case 'write':
       return { kind: 'unknownWrite', tables: 'unnamed', schemaChange: false }
     case 'unknownWrite':
       if (plan.schemaChange) return plan
       return { ...plan, tables: 'unnamed' }
     case 'several':
-      return { ...plan, plans: plan.plans.map(ofUnknownSchema) }
+      return { ...plan, plans: plan.plans.map((each) => ofUnknownSchema(each, { readsMayWrite })) }
     case 'transaction':
     case 'session':
     case 'none':
