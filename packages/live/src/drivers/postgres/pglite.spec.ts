@@ -1445,6 +1445,12 @@ describe('a live read of a table and a child table of it', () => {
       'delete from c where id = 10',
     ],
     [
+      'the side of a left join a natural join of an aggregate tests',
+      'select p.id from p left join c on p.id = c.pid and c.id < 100 natural join (select max(id) as w from p) n order by p.id',
+      'insert into c values (100, 3, 1, 4)',
+      'insert into c values (12, 3, 1, 4)',
+    ],
+    [
       'the side of a left join a page is ordered by',
       'select p.id from p left join c on p.id = c.pid order by c.v nulls first, p.id limit 1',
       'update c set w = 1',

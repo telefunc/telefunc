@@ -1,5 +1,5 @@
 export { asInnerJoins, extendedSides, testedItems, unpairFilteredSides, mayUse, pastJoins, pageOrder, refusesNulls }
-export type { OuterJoin, ExtendedSide, JoinSide, JoinedItems }
+export type { OuterJoin, JoinSide, JoinedItems }
 
 // What tests the null-extended side of an outer join decides what its rows do to the result.
 
@@ -43,10 +43,10 @@ function refusesNulls(conjunct: Node, alias: Scoped, scope: Scope, operands: Ope
   return !mayBeTrue(compileCondition(conjunct, resolve, operands)(nulls, []))
 }
 
-/** The null-extended sides of a join of `type`, itself on one when `nullable`; `on`: its conditions, `undefined` for one
- *  that can't be told. `extended`: the items a join inside a side null-extends. */
+/** The null-extended sides of a join of `type`, itself on one when `nullable`; `on`: its conditions. `extended`: the
+ *  items a join inside a side null-extends. */
 function extendedSides(
-  { type, nullable, on }: { type: string; nullable: boolean; on: (Node | undefined)[] },
+  { type, nullable, on }: { type: string; nullable: boolean; on: Node[] },
   left: JoinSide,
   right: JoinSide,
   { scope, extended }: { scope: Scope; extended: ReadonlySet<string> },

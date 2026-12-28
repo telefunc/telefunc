@@ -2,31 +2,24 @@ export { joinConditions }
 
 // The conditions a join pairs its sides' rows by.
 
-import { comparison, namesOf, splitAnd, type Node, type RangeVar } from '../core/tree.js'
-import { cteNamed, mayList, referencesAll } from './columns.js'
+import { comparison, namesOf, splitAnd, type Node } from '../core/tree.js'
+import { cteNamed, mayList } from './columns.js'
 import type { Analysis, Scope, Scoped } from './readShape.js'
 
-/** `known`: the columns of each item of both sides are. */
+/** A side of a join: the names it adds to the scope, and its tables. */
+type Side = { names: string[]; aliases: Scoped[] }
+
+/** `known`: whether the columns of every item of both sides are. */
 type Context = { known: boolean; scope: Scope; analysis: Analysis }
 
-/** The conjuncts of a join's `ON`, and the equalities of its `USING` or `NATURAL`: `undefined` for one that can't be
- *  told. */
-function joinConditions(join: Node, left: Scoped[], right: Scoped[], context: Context): (Node | undefined)[] {
-  const columns = joinedColumns(join, left, right, context)
-  // Also those of a side joined to one whose columns aren't known here.
-  for (const { columns: listed, referenced } of [...left, ...right])
-    for (const name of columns) if (listed.has(name)) referenced.add(listed.get(name)?.name ?? name)
-  if (join.isNatural && !context.known) return [undefined]
-  return [...splitAnd(join.quals), ...columns.map((column) => usingEquality(column, join, context))]
-}
-
-/** The columns a join's `USING` names, or those both sides of a `NATURAL` join have. A side whose columns aren't all
- *  `known` may have any column in common with the other: every column of both sides counts as used. */
-function joinedColumns(join: Node, left: Scoped[], right: Scoped[], { known }: Context): string[] {
-  if (!join.isNatural) return namesOf(join.usingClause)
-  if (known) return commonColumns(left, right)
-  for (const alias of [...left, ...right]) referencesAll(alias)
-  return []
+/** The conjuncts of a join's `ON`, and the equalities of its `USING` or `NATURAL`. */
+function joinConditions(join: Node, left: Side, right: Side, context: Context): Node[] {
+  const names = [...left.names, ...right.names]
+  // Either side may have any column in common with the other.
+  if (join.isNatural && !context.known) return [unknownConditionOn(names, { A_Star: {} })]
+  let columns = namesOf(join.usingClause)
+  if (join.isNatural) columns = commonColumns(left.aliases, right.aliases)
+  return [...splitAnd(join.quals), ...columns.map((column) => usingEquality(column, join, names, context))]
 }
 
 /** The names of the columns both sides of a `NATURAL` join have. */
@@ -35,11 +28,26 @@ function commonColumns(left: Scoped[], right: Scoped[]): string[] {
   return left.flatMap((alias) => [...alias.columns.keys()]).filter((name) => has(right, name))
 }
 
-function usingEquality(column: string, join: Node, context: Context): Node | undefined {
+/** `names`: the items of the join. */
+function usingEquality(column: string, join: Node, names: string[], context: Context): Node {
   const left = sourcesOf(column, join.larg, true, context)
   const right = sourcesOf(column, join.rarg, true, context)
-  if (!left?.length || !right?.length) return undefined
-  return comparison('AEXPR_OP', '=', firstNotNull(left), firstNotNull(right))
+  if (left?.length && right?.length) return comparison('AEXPR_OP', '=', firstNotNull(left), firstNotNull(right))
+  const mayHave = (name: string) => context.scope.aliases.get(name)?.columns.has(column) ?? true
+  return unknownConditionOn(names.filter(mayHave), nameNode(column))
+}
+
+/** A condition on `column` of the items `names`, whose outcome can't be told from their rows. */
+function unknownConditionOn(names: string[], column: Node): Node {
+  return { RowExpr: { args: names.map((name) => columnRef(name, column)) } }
+}
+
+function columnRef(item: string, column: Node): Node {
+  return { ColumnRef: { fields: [nameNode(item), column] } }
+}
+
+function nameNode(sval: string): Node {
+  return { String: { sval } }
 }
 
 function firstNotNull(columns: Node[]): Node | undefined {
@@ -75,8 +83,7 @@ function columnOfItem(column: string, item: Node, paired: boolean, context: Cont
   const name = range.alias?.aliasname ?? range.relname
   const alias = scope.aliases.get(name)
   if (alias && !alias.columns.has(column)) return []
-  if (name && (alias || paired))
-    return [{ ColumnRef: { fields: [name, column].map((sval) => ({ String: { sval } })) } }]
+  if (name && (alias || paired)) return [columnRef(name, nameNode(column))]
   const select = selectOf(item, scope)
   if (select && !mayList(select, column, analysis.scopes.get(select))) return []
   return undefined
@@ -84,8 +91,7 @@ function columnOfItem(column: string, item: Node, paired: boolean, context: Cont
 
 /** The query whose select list names the columns of `item`, a subquery or a `WITH` query. */
 function selectOf({ RangeVar: rv, RangeSubselect: sub }: Node, scope: Scope): Node | undefined {
-  const { alias } = (rv ?? sub ?? {}) as Pick<RangeVar, 'alias'>
-  if (alias?.colnames) return undefined
+  if ((rv ?? sub)?.alias?.colnames) return undefined
   if (rv && !rv.schemaname) return cteNamed(rv.relname, scope)?.select
   return sub?.subquery.SelectStmt
 }

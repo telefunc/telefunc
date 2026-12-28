@@ -160,7 +160,7 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   const left = addSide(join.larg, nullable || extendsLeft, from)
   const right = addSide(join.rarg, nullable || extendsRight, from)
   const known = scope.opaque.size === unlisted
-  const conditions = joinConditions(join, left.aliases, right.aliases, { known, scope, analysis })
+  const conditions = joinConditions(join, left, right, { known, scope, analysis })
   from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, left, right, from))
   const filtered = filteredByOn(type, nullable, left.aliases, right.aliases)
   const mayBeOut = namesMayBeOut(type, nullable, left, right)
@@ -168,7 +168,7 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   for (const conjunct of conditions) {
     const tested = testedByOn(conjunct, mayBeOut, from)
     for (const name of tested) from.tested.add(name)
-    if (conjunct) on.push({ conjunct, nullableOnly: filtered?.filter((alias) => !tested.has(alias.name)) })
+    on.push({ conjunct, nullableOnly: filtered?.filter((alias) => !tested.has(alias.name)) })
   }
   from.filters.push(...on)
   if (extendsLeft) for (const name of left.names) from.extended.add(name)
@@ -199,12 +199,12 @@ function namesMayBeOut(type: string, nullable: boolean, left: JoinSide, right: J
 
 /** The items of `names` that a join inside theirs null-extends and `conjunct` tests: when it may be true for their
  *  `NULL`s, a row it refuses still matters, as the rows it attaches to may pass without it. */
-function testedByOn(conjunct: Node | undefined, names: string[], from: FromItems): Set<string> {
+function testedByOn(conjunct: Node, names: string[], from: FromItems): Set<string> {
   const { scope, analysis, extended } = from
   const tests = (name: string) => {
     if (!extended.has(name) || !mayUse([conjunct], name, scope)) return false
     const alias = scope.aliases.get(name)
-    return !conjunct || !alias || !refusesNulls(conjunct, alias, scope, analysis.operands)
+    return !alias || !refusesNulls(conjunct, alias, scope, analysis.operands)
   }
   return new Set(names.filter(tests))
 }
