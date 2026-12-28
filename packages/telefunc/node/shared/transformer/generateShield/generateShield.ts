@@ -51,10 +51,11 @@ function generateShield(
   telefuncFilePath: string,
   appRootDir: string,
   exportList: ExportList,
-  addDependencies: (files: string[]) => void,
+  addDependencies?: (files: string[]) => void,
 ): string {
   const tsConfigFilePath = findTsConfig(telefuncFilePath, appRootDir)
-  if (tsConfigFilePath) addDependencies(getTsConfigFiles(tsConfigFilePath))
+  // Before getProject(), which fails on a wrong config
+  if (tsConfigFilePath) addDependencies?.(getTsConfigFiles(tsConfigFilePath))
   const { project, shieldGenSource, shieldsEscapedName } = getProject(telefuncFilePath, telefuncFileCode, appRootDir)
   const shieldCode = generateShieldCode({
     project,
@@ -63,7 +64,7 @@ function generateShield(
     exportList,
     shieldsEscapedName,
   })
-  addDependencies(getTypeFiles(project.getSourceFileOrThrow(telefuncFilePath), project))
+  addDependencies?.(getTypeFiles(project.getSourceFileOrThrow(telefuncFilePath), project))
   return shieldCode
 }
 

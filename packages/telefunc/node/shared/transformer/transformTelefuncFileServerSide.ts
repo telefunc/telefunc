@@ -15,7 +15,7 @@ async function transformTelefuncFileServerSide(
   id: string,
   appRootDir: string,
   isDev: boolean,
-  addDependencies: (files: string[]) => void = () => {},
+  addDependencies?: (files: string[]) => void,
 ) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
