@@ -12,6 +12,8 @@ export {
   nextMaintenanceDeadline,
   compareExchangeHead,
   readCells,
+  storedCells,
+  keepCell,
   heldCell,
   readExpiringCells,
   writeExpiringCell,
@@ -49,6 +51,7 @@ import {
   type CellsRead,
   type ExpiringCell,
   type ExpiringCellsRead,
+  type KeptCell,
   type StaleIncarnation,
   type DirectoryEntry,
 } from '../backend/contract.js'
@@ -438,6 +441,16 @@ function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow
 function readCells(sql: SqlStore, inc: string, sel: CellSelection, now: number): CellsRead {
   const head = readLiveHead(sql, now)
   if (head === null || head.currentInc !== inc) return { kind: 'stale-incarnation' }
+  return storedCells(sql, inc, sel, now)
+}
+
+/** The selected cells of `inc`, which the head names. */
+function storedCells(
+  sql: SqlStore,
+  inc: string,
+  sel: CellSelection,
+  now: number,
+): Extract<CellsRead, { kind: 'read' }> {
   return cellPage(sql, { inc, rows: selectCellRows(sql, inc, sel), now, beside: sel.beside })
 }
 
@@ -539,14 +552,28 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
   )
 }
 
+/** Writes the lapse of the cell a server keeps, while it holds its bytes; `'gone'` where
+ *  it doesn't, `'revived'` where it had lapsed. */
+function keepCell(sql: SqlStore, inc: string, cell: KeptCell, now: number): 'gone' | 'extended' | 'revived' {
+  const { key, bytes, lapsesInMs } = cell
+  const row = cellRow(sql, inc, key)
+  if (row === undefined || !holdsBytes(row, bytes)) return 'gone'
+  sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
+  if (rowLapsed(row, now)) return 'revived'
+  return 'extended'
+}
+
+function holdsBytes(row: CellRow, bytes: Uint8Array): boolean {
+  const stored = new Uint8Array(row.bytes)
+  return stored.length === bytes.length && stored.every((byte, index) => byte === bytes[index])
+}
+
 function extendLapse(sql: SqlStore, inc: string, mutation: CellMutation, now: number): boolean {
   const { key, bytes, lapsesInMs } = mutation
   if (bytes === null || lapsesInMs === undefined) return false
   const row = cellRow(sql, inc, key)
   if (row === undefined || row.lapseMs !== lapsesInMs || rowLapsed(row, now)) return false
-  const stored = new Uint8Array(row.bytes)
-  if (stored.length !== bytes.length) return false
-  if (!stored.every((byte, index) => byte === bytes[index])) return false
+  if (!holdsBytes(row, bytes)) return false
   sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
   return true
 }

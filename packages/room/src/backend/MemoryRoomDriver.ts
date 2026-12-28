@@ -23,6 +23,8 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   CommitAccepted,
   CommitOptions,
   CommitTarget,
@@ -139,6 +141,7 @@ type RoomRecord = {
 const NO_TARGETS = [] as const
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const SEMANTIC_LANE_KEY = encodeLaneKey(SEMANTIC_LANE)
+const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
 
 function copyBytes(bytes: Uint8Array): Uint8Array {
   return new Uint8Array(bytes)
@@ -232,7 +235,12 @@ function takePage(keys: Iterator<string>, seen: Set<string>): string[] {
 
 const referenceDecoder = new TextDecoder()
 
-function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number, beside?: CellsBeside): CellsRead {
+function cellsRead(
+  incarnation: Incarnation,
+  keys: Iterable<string>,
+  now: number,
+  beside?: CellsBeside,
+): Extract<CellsRead, { kind: 'read' }> {
   const cells = new Map<string, Uint8Array>()
   const versions = new Map<string, string>()
   const lapsed = new Set<string>()
@@ -254,6 +262,11 @@ function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number
   }
   if (besides === undefined) return { kind: 'read', cells, versions, now, lapsed }
   return { kind: 'read', cells, versions, now, lapsed, beside: besides }
+}
+
+function holdsBytes(cell: StoredCell | undefined, bytes: Uint8Array): boolean {
+  if (cell === undefined || cell.bytes.byteLength !== bytes.byteLength) return false
+  return cell.bytes.every((byte, i) => byte === bytes[i])
 }
 
 function setCell(incarnation: Incarnation, key: string, cell: StoredCell): void {
@@ -408,6 +421,27 @@ class MemoryRoomDriver implements RoomDriver {
     if (selection.kind === 'keys') keys = selection.keys
     else keys = cellKeysWithPrefix(incarnation, selection.prefix)
     return cellsRead(incarnation, keys, Date.now(), selection.beside)
+  }
+
+  async checkIn(roomId: string, inc: string, { keep, keys, lapsing }: CheckIn): Promise<CheckedIn> {
+    const room = this.rooms.get(roomId)
+    const head = this.liveHead(roomId, room)
+    if (room === undefined || !isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
+    const incarnation = this.incarnation(room, inc)
+    const kept = keep !== undefined && holdsBytes(incarnation.cells.get(keep.key), keep.bytes)
+    if (kept) applyCells(incarnation, [keep], [])
+    const now = Date.now()
+    const { cells } = cellsRead(incarnation, keys, now)
+    const { lapsed } = cellsRead(incarnation, cellKeysWithPrefix(incarnation, lapsing), now)
+    return {
+      kind: 'checked-in',
+      kept,
+      head: publicHead(head, copyBytes(head.config)),
+      cells,
+      lapsed,
+      controlSeq: incarnation.order.get(CONTROL_LANE_KEY)?.seq ?? 0,
+      now,
+    }
   }
 
   /** Skips a key it returned that was removed and added again (see `liveKeysWithPrefix`). */

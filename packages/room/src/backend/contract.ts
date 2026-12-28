@@ -10,6 +10,9 @@ export type {
   CellSelection,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
+  KeptCell,
   ExpiringCell,
   ExpiringCellsRead,
   CommitKept,
@@ -306,6 +309,35 @@ type ExpiringCell = { key: string; bytes: Uint8Array; ttlMs: number }
 /** The expiring cells of the keys read that haven't expired. */
 type ExpiringCellsRead = { kind: 'read'; cells: Map<string, Uint8Array> } | StaleIncarnation
 
+/** The lapsing cell a server keeps in a room, as it writes it. */
+type KeptCell = { key: string; bytes: Uint8Array; lapsesInMs: number }
+
+/** A server's check-in with a room: what it keeps there, and what it asks. */
+type CheckIn = {
+  /** Lapses `lapsesInMs` from now, lapsed or not, while it holds `bytes`. */
+  keep?: KeptCell
+  /** The cells to read. */
+  keys: string[]
+  /** The prefix whose lapsed cells to name. */
+  lapsing: string
+}
+
+/** All at one authority time, once the server's cell was written. */
+type CheckedIn =
+  | {
+      kind: 'checked-in'
+      /** Whether the cell to keep held its bytes. */
+      kept: boolean
+      head: RoomHead
+      cells: Map<string, Uint8Array>
+      /** The keys of the lapsed cells under `lapsing`. */
+      lapsed: Set<string>
+      /** The control lane's last seq, 0 before its first. */
+      controlSeq: number
+      now: number
+    }
+  | StaleIncarnation
+
 /** A pure plan, by the name a Cloudflare room authority runs it by. Its
  *  args and value cross an RPC there. */
 type RoomOperation<Name extends string, Args, Value> = {
@@ -355,6 +387,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>
   readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead>
+  /** Keeps the server's cell and answers what it asks, in one call while `inc` is open. */
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn>
   /** The cells under `prefix`, a bounded page at a time, each page read at once:
    *  - The whole read has one order, which keeps the keys sharing the
    *    prefix's next `:`-ended segment together (key order on Redis and

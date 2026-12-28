@@ -1,5 +1,5 @@
 export { RoomAuthority }
-export type { AcceptedCommitWire, CommitWire, OperationWire, RegisterWire, RenewWire }
+export type { AcceptedCommitWire, CheckInWire, CommitWire, OperationWire, RegisterWire, RenewWire }
 
 // A room's authority owns its time, state and fanout.
 
@@ -17,6 +17,9 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
+  KeptCell,
   CommitOptions,
   CommitTarget,
   RetainedFrame,
@@ -93,6 +96,8 @@ import {
   hasIncarnation,
   nextMaintenanceDeadline,
   readCells,
+  storedCells,
+  keepCell,
   readCellPage,
   readLiveHead,
   readListedEntry,
@@ -205,6 +210,9 @@ type RegisterWire = LeaseRegistered | 'dropped'
 /** A route renewed, lapsed on its own, or deleted with its dropped incarnation. */
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
+/** A check-in's answer, with that of each route it renewed. */
+type CheckInWire = { checked: CheckedIn; renewals: RenewWire[] }
+
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
@@ -283,6 +291,35 @@ class RoomAuthority {
 
   async readCells(inc: string, sel: CellSelector): Promise<CellsRead> {
     return readCells(this.ctx.storage.sql, inc, cellSelection(sel), Date.now())
+  }
+
+  /** A server's check-in, which also renews its routes here. */
+  async checkIn(inc: string, request: CheckIn, routes: RouteInstallation[]): Promise<CheckInWire> {
+    const renewals = await this.renewRoutes(routes)
+    return { checked: this.checkedIn(inc, request, Date.now()), renewals }
+  }
+
+  private checkedIn(inc: string, { keep, keys, lapsing }: CheckIn, now: number): CheckedIn {
+    const { sql } = this.ctx.storage
+    const head = readLiveHead(sql, now)
+    if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
+    const kept = keep !== undefined && this.keepCell(inc, keep, now)
+    return {
+      kind: 'checked-in',
+      kept,
+      head: publicHead(head, head.config),
+      cells: storedCells(sql, inc, cellSelection({ keys }), now).cells,
+      lapsed: storedCells(sql, inc, cellSelection({ prefix: lapsing }), now).lapsed,
+      controlSeq: this.sequences.last(sequenceKey(inc, CONTROL_LANE_KEY))?.seq ?? 0,
+      now,
+    }
+  }
+
+  private keepCell(inc: string, cell: KeptCell, now: number): boolean {
+    const outcome = keepCell(this.ctx.storage.sql, inc, cell, now)
+    // Commits that read it lapsed read it again.
+    if (outcome === 'revived') this.snapshot = undefined
+    return outcome !== 'gone'
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {

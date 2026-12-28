@@ -26,6 +26,8 @@ import type {
   RoomHead,
   RoomSubscriptionSource,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   ExpiringCellsRead,
   RequiredCells,
   RoomPlaneKit,
@@ -549,6 +551,51 @@ if ARGV[6] == 'prefix' then
   keys, first = redis.call('ZRANGEBYLEX', KEYS[2], '[' .. ARGV[7], '(' .. ARGV[7] .. '\\255'), 1
 end
 return tf_cells_reply({'cells', string.format('%.0f', now)}, keys, first, now, ARGV[2], ARGV[3], ARGV[4], ARGV[5])
+`
+
+// A server's check-in (`CheckIn`): its cell written again, at a version of its own, as a
+// plan that read it lapsed expects the version it read; then what the server asked.
+//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses [6]=control order
+//   [7]=rev ARGV: [1]=inc [2..4]=the key of the cell to keep, its bytes and its lapse in
+//   ms ('' three times for none) [5]=the prefix of the lapsed cells [6..]=the cell keys
+//   Reply: {'checked-in', now, '1' where it kept the cell or '0', the head, the control
+//   lane's place, {key, value, ...}, {lapsed key, ...}}
+const CHECK_IN_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${ORDER_RECORD_LUA}
+local now = tf_now()
+${headReadLua('KEYS[1]')}
+local head = tf_live_head(raw_head, KEYS[1], now)
+if not head or head.inc ~= ARGV[1] or head.state ~= 'open' then return {'stale-incarnation'} end
+${heldCallLua('local raw_order', 'string', "'GET', KEYS[6]", 'KEYS[6]')}
+local place = tf_lane_order(raw_order)
+if not place then ${orderRefusal('KEYS[6]')} end
+${holdsCheckLua('KEYS[2]', CELL_HOLDS[3])}
+${holdsCheckLua('KEYS[3]', CELL_HOLDS[4])}
+${holdsCheckLua('KEYS[4]', CELL_HOLDS[5])}
+${holdsCheckLua('KEYS[5]', CELL_HOLDS[6])}
+local kept = ARGV[2] ~= '' and redis.call('HGET', KEYS[3], ARGV[2]) == ARGV[3]
+local lapsed_keys = {}
+for _, key in ipairs(redis.call('ZRANGEBYLEX', KEYS[2], '[' .. ARGV[5], '(' .. ARGV[5] .. '\\255')) do
+  local raw_lapse = redis.call('HGET', KEYS[5], key)
+  ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. key")}
+  if lapsed and not (kept and key == ARGV[2]) then lapsed_keys[#lapsed_keys + 1] = key end
+end
+local cells = {}
+for i = 6, #ARGV do
+  local value = redis.call('HGET', KEYS[3], ARGV[i])
+  if value then
+    cells[#cells + 1] = ARGV[i]
+    cells[#cells + 1] = value
+  end
+end
+if kept then
+  ${incrementableLua('KEYS[7]')}
+  tf_allowed('INCR', KEYS[7])
+  tf_allowed('HSET', KEYS[4], '', '')
+  redis.call('HSET', KEYS[4], ARGV[2], redis.call('INCR', KEYS[7]))
+  redis.call('HSET', KEYS[5], ARGV[2], string.format('%.0f', now + tonumber(ARGV[4])))
+end
+return {'checked-in', string.format('%.0f', now), kept and '1' or '0', raw_head,
+  string.format('%.0f', place), cells, lapsed_keys}
 `
 
 // The expiring cells of the keys that Redis hasn't expired yet, after the
@@ -1445,6 +1492,26 @@ const REDIS_COMMANDS = {
     },
     parse: (reply): CellsRead => cellsRead(reply),
   }),
+  checkIn: command({
+    writes: true,
+    script: scriptOf(CHECK_IN_LUA),
+    numberOfKeys: 7,
+    binaryReply: true,
+    invoke: (prefix, { roomId, inc, laneKey, request }: RoomInc & { laneKey: string; request: CheckIn }) => {
+      const { keep, keys, lapsing } = request
+      let kept: (string | Buffer)[] = ['', '', '']
+      if (keep !== undefined) kept = [keep.key, toBuffer(keep.bytes), String(keep.lapsesInMs)]
+      return {
+        keys: [
+          ...cellReadKeys(prefix, { roomId, inc }),
+          orderKey(prefix, roomId, inc, laneKey),
+          revKey(prefix, roomId, inc),
+        ],
+        argv: [inc, ...kept, lapsing, ...keys],
+      }
+    },
+    parse: (reply): CheckedIn => checkedIn(reply),
+  }),
   readExpiringCells: command({
     writes: false,
     script: scriptOf(READ_EXPIRING_CELLS_LUA),
@@ -1883,6 +1950,22 @@ function encodeNext(next: HeadNext): string {
   }
   if (ttlMs !== undefined) payload.ttlMs = ttlMs
   return JSON.stringify(payload)
+}
+
+function checkedIn(reply: unknown): CheckedIn {
+  const [kind, now, kept, head, controlSeq, cells, lapsed] = list(reply)
+  if (bytes(kind).toString() === 'stale-incarnation') return { kind: 'stale-incarnation' }
+  const read = new Map<string, Uint8Array>()
+  eachPair(list(cells), 0, (key, value) => read.set(bytes(key).toString(), Uint8Array.from(bytes(value))))
+  return {
+    kind: 'checked-in',
+    now: Number(bytes(now).toString()),
+    kept: bytes(kept).toString() === '1',
+    head: publicHead(JSON.parse(bytes(head).toString())),
+    controlSeq: Number(bytes(controlSeq).toString()),
+    cells: read,
+    lapsed: new Set(list(lapsed).map((key) => bytes(key).toString())),
+  }
 }
 
 /** A cells read script's reply: its tag, the time it read at, a full page's last key

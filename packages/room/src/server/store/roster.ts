@@ -52,10 +52,10 @@ async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promi
 
 /** What `read` reads beside the leases, or reads again once a lapsed lease was reaped. */
 async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () => Promise<T>): Promise<T> {
-  const leases = readPrefixAt(store, room, LEASE_CELL_PREFIX)
-  const [found, value] = await Promise.all([leases, read()])
-  if (await reapLeases(store, room, found)) return await read()
-  return value
+  const [{ lapsed }, value] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), read()])
+  if (lapsed.size === 0) return value
+  await reapLeases(store, room, lapsed)
+  return await read()
 }
 
 async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {

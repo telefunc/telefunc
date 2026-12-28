@@ -102,12 +102,27 @@ class AuthoritySync {
     ])
   }
 
-  /** The heartbeat's check, after the meta and the lapsed leases, and a refused unique
-   *  join's: the roster read again only once the control lane committed past what this
-   *  view covers, or doesn't deliver to it. */
-  async checkCoverage(): Promise<void> {
+  /** The control seq this view covers, which a check takes before it reads the authority's. */
+  get coveredSeq(): number {
+    return this.covered
+  }
+
+  /** A check-in found the stored meta at `seq`: read again only once it is past the view's. */
+  async checkMeta(seq: number): Promise<void> {
+    if (seq <= this.model.metaSeq && !this.model.metaWaiting) return
+    await this.reconcileMeta(getRoomPlane().direct)
+  }
+
+  /** A refused unique join's check, which reads the control lane's mark itself. */
+  async catchUpMembers(): Promise<void> {
     const before = this.covered
-    const mark = await this.controlMark(getRoomPlane().direct)
+    await this.checkCoverage(await this.controlMark(getRoomPlane().direct), before)
+  }
+
+  /** The control lane was found at `mark`, once this view covered `before`: the roster is
+   *  read again only where that is past what the view covers, or the lane doesn't deliver
+   *  to it. */
+  async checkCoverage(mark: number, before: number): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
     if (mark < before) {

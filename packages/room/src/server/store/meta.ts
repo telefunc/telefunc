@@ -1,6 +1,7 @@
 export {
   readRoomMeta,
   readRoomMetaSeq,
+  roomMetaSeqOf,
   writeRoomMeta,
   dropReplacedMetaGenerations,
   memberMetaMutations,
@@ -242,7 +243,12 @@ async function readMetaWhole(store: RoomStore, roomId: string, inc: string): Pro
 async function readRoomMetaSeq(store: RoomStore, roomId: string, inc: string): Promise<number | null> {
   const read = await store.reads.readCells(roomId, inc, { keys: [META_SEQ_CELL_KEY] })
   if (read.kind === 'stale-incarnation') return null
-  const seq = read.cells.get(META_SEQ_CELL_KEY)
+  return roomMetaSeqOf(read.cells)
+}
+
+/** How many writes the stored meta reflects, by its counter among `cells`. */
+function roomMetaSeqOf(cells: ReadonlyMap<string, Uint8Array>): number {
+  const seq = cells.get(META_SEQ_CELL_KEY)
   if (seq === undefined) return 0
   return decodeCellCounter(seq).value
 }

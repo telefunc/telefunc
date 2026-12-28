@@ -14,7 +14,8 @@ import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
-import { HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
+import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
+import type { RoomCheck } from '../store/checkIn.js'
 import { closeIncarnation } from './close.js'
 import { EXCHANGE_CONFLICT, retryCompareExchange } from '../store/retryCompareExchange.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -82,13 +83,21 @@ function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounte
 
 /** Null once the incarnation is gone, and for a room without hold
  *  timeouts, which counts nothing. */
-async function readHoldRecord({ id, inc, hold }: RoomIncarnation): Promise<HoldRecord | null> {
-  if (hold === null) return null
-  const read = await getRoomPlane().direct.reads.readCells(id, inc, { keys: [HOLDS_CELL_KEY, JOINS_CELL_KEY] })
-  if (read.kind === 'stale-incarnation' || read.cells.size === 0) return null
+async function readHoldRecord(room: RoomIncarnation): Promise<HoldRecord | null> {
+  if (room.hold === null) return null
+  const read = await getRoomPlane().direct.reads.readCells(room.id, room.inc, { keys: HOLD_CELL_KEYS })
+  if (read.kind === 'stale-incarnation') return null
+  return storedHoldRecord(room.hold, read)
+}
+
+/** The record from the counters among the cells read. */
+function storedHoldRecord(hold: HoldConfig, { cells, now }: Pick<RoomCheck, 'cells' | 'now'>): HoldRecord {
   const counters = new Map<string, CellCounter>()
-  for (const [key, raw] of read.cells) counters.set(key, decodeCellCounter(raw))
-  return holdRecord(hold, counters, read.now)
+  for (const key of HOLD_CELL_KEYS) {
+    const raw = cells.get(key)
+    if (raw !== undefined) counters.set(key, decodeCellCounter(raw))
+  }
+  return holdRecord(hold, counters, now)
 }
 
 function unheldTimeout({ joins, emptyTimeout, departureTimeout }: HoldConfig & HoldCounts): number {
@@ -123,14 +132,13 @@ function scheduleNewRoomClose(room: RoomIncarnation): void {
   }
 }
 
-/** Each heartbeat, after it reaped lapsed leases: keeps a held room's lapse
- *  ahead, or arms the close of an unheld one, whose timer's server may be gone.
- *  `head` is the head the heartbeat read. */
-async function maintainHold(room: RoomIncarnation, head: RoomHead): Promise<void> {
-  const record = await readHoldRecord(room)
-  if (record === null) return
+/** Each check-in keeps a held room's lapse ahead, or arms the close of an unheld one,
+ *  whose timer's server may be gone. */
+async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<void> {
+  if (room.hold === null) return
+  const record = storedHoldRecord(room.hold, check)
   if (record.closesIn !== undefined) scheduleClose(room, record.closesIn)
-  else await extendLapse(room, record, { head })
+  else await extendLapse(room, record, { head: check.head })
 }
 
 /** A held room's head lapses once its holders' leases would have lapsed and its timeout

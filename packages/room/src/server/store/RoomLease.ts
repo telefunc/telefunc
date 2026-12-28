@@ -1,12 +1,12 @@
 export { RoomLease, leaseMutation, leaseHosting, runHosted }
 export type { LeaseState }
 
-import type { CellCounter, CellMutation, OperationTx } from '../../backend/contract.js'
+import type { CellCounter, CellMutation, KeptCell, OperationTx } from '../../backend/contract.js'
 import { ROOM_LEASE_TTL_MS } from '../common/constants.js'
 import { leaseCellKey, leaseClaimCellKey } from './cells.js'
 
 /** The lease's cell, written again: it lapses `ROOM_LEASE_TTL_MS` from now. */
-function leaseMutation(id: string): CellMutation {
+function leaseMutation(id: string): KeptCell {
   return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: ROOM_LEASE_TTL_MS }
 }
 

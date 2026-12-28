@@ -224,7 +224,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The view shows every member that joined until now. */
   async catchUpMembers(): Promise<void> {
-    await this.authority.checkCoverage()
+    await this.authority.catchUpMembers()
     this.staleReads.caughtUp()
   }
 

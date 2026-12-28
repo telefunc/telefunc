@@ -10,6 +10,7 @@ export {
   uniqueCellKey,
   HOLDS_CELL_KEY,
   JOINS_CELL_KEY,
+  HOLD_CELL_KEYS,
   LEASE_CELL_PREFIX,
   leaseCellKey,
   leaseClaimCellKey,
@@ -78,6 +79,7 @@ function uniqueCellKey(identity: string): string {
  *  adds or removes a hold, and its joins. */
 const HOLDS_CELL_KEY = 'holds'
 const JOINS_CELL_KEY = 'joins'
+const HOLD_CELL_KEYS = [HOLDS_CELL_KEY, JOINS_CELL_KEY]
 /** One per server hosting a member or a page's view in the room: its lease (see
  *  `lease.ts`), a cell that lapses unless the server renews it. Once a reap claims
  *  it, its claim is a cell of its own, which names the reaping server and lapses
