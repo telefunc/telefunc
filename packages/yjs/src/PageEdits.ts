@@ -43,6 +43,7 @@ class PageEdits {
   /** Goes on over another channel, to a server whose doc holds `update`. What the page wrote without a connection is one
    *  edit. */
   reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
+    this.takeBackUnsent()
     this.channel = channel
     this.edits = edits
     const server = snapshotOf(update)

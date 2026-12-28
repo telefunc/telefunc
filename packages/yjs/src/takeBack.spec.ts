@@ -40,13 +40,15 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
       await page.connection.toPage.deliver()
     } else if (step < 0.98) {
       page.may.edit = random() < 0.6
-    } else if (page.connection.channel.isClosed) {
-      page.reconnect()
-    } else {
+    } else if (page.connection.channel.isConnected) {
       await page.loseConnection()
+    } else if (page.connection.channel.isClosed) {
+      page.reconnect(pick(PAGES, random))
+    } else {
+      page.connection.channel.isClosed = true
     }
   }
-  for (const page of pages) if (page.connection.channel.isClosed) page.reconnect()
+  for (const page of pages) if (!page.connection.channel.isConnected) page.reconnect(pick(PAGES, random))
   while (pages.some(({ connection }) => connection.toServer.queue.length + connection.toPage.queue.length > 0)) {
     for (const page of pages) await exchange(page)
   }
@@ -186,7 +188,7 @@ test('what was written without a connection arrives, or is undone where it is re
   await page.loseConnection()
   text.insert(4, ' and eggs')
   server.getText('text').insert(0, 'buy ')
-  page.reconnect()
+  page.reconnect('asked')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
 
@@ -194,9 +196,21 @@ test('what was written without a connection arrives, or is undone where it is re
   text.delete(0, 4)
   text.insert(0, 'steal ')
   page.may.edit = false
-  page.reconnect()
+  page.reconnect('asked')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
+})
+
+test('a page that only reads opens the doc again without an error', async () => {
+  const server = new Doc('doc')
+  server.getText('text').insert(0, 'milk')
+  const page = openPage(server, 'refused')
+  Y.applyUpdate(page.doc, Y.encodeStateAsUpdate(server), page.connection.channel)
+  let errors = 0
+  page.doc.onError(() => errors++)
+  await page.loseConnection()
+  page.reconnect('refused')
+  expect(errors).toBe(0)
 })
 
 test('a page that keeps old versions still has what it deleted', async () => {
@@ -228,13 +242,14 @@ function openPage(server: Doc, edits: Edits = 'asked') {
     ...useDoc(doc),
     /** What was on its way is lost, except what Yjs threw away already where edits aren't refused. */
     async loseConnection() {
+      const { channel, toServer, toPage } = this.connection
       if (edits === 'applied') await exchange(this)
-      this.connection.channel.isClosed = true
-      this.connection.serverChannel.isClosed = true
-      this.connection.toServer.queue.length = 0
-      this.connection.toPage.queue.length = 0
+      channel.isConnected = false
+      for (const { queue } of [toServer, toPage]) queue.length = 0
     },
-    reconnect() {
+    reconnect(newEdits: Edits) {
+      edits = newEdits
+      this.connection.serverChannel.isClosed = true
       const update = Y.encodeStateAsUpdate(server)
       this.connection = openConnection(server, edits, may)
       this.connection.toPage.listen((message) => pageEdits.receive(message))
@@ -250,7 +265,9 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
   const toPage = new Direction()
   const serverChannel = {
     isClosed: false,
-    sendBinary: (message: Uint8Array) => toPage.send(message),
+    async sendBinary(message: Uint8Array) {
+      if (channel.isConnected) await toPage.send(message)
+    },
     listenBinary: (listener: Listener) => toServer.listen(listener),
     abort() {},
   }
@@ -262,7 +279,8 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
     isConnected: true,
     sendBinary(message: Uint8Array) {
       if (message.byteLength > MAX_BYTES) throw new Error('Too large')
-      return toServer.send(message)
+      if (this.isConnected) void toServer.send(message)
+      return Promise.resolve()
     },
   }
   return { channel, serverChannel, serverEnd, toServer, toPage }
