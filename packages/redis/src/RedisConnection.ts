@@ -12,6 +12,7 @@ import {
   sendRequest,
   servingNode,
   StoreRequest,
+  wasReady,
   type RedisClient,
   type SubscriberSocket,
 } from './ioredis.js'
@@ -82,6 +83,11 @@ class RedisConnection {
 
   get isReady(): boolean {
     return this.commands.status === 'ready'
+  }
+
+  /** The command client was ready before, so where it isn't now, its connection was lost. */
+  get wasReady(): boolean {
+    return wasReady(this.commands)
   }
 
   /** The app ended the client the commands go out on, which never connects again. */

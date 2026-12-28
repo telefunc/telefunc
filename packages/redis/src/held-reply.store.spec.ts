@@ -2,12 +2,14 @@
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
 // (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
 // with its connection after it ran, and one the store no longer keeps is told it may have run. - One the store
-// answers with BUSY is refused. - A read fails at the deadline and changed nothing. - A
+// answers with BUSY is refused. - While the store is away, a lossy publish and one past `maxMemory` are refused at once,
+// and the others after `reconnectTimeout`, which doesn't limit the wait for a new subscription. - A read fails at the deadline and changed nothing. - A
 // subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
 // publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
-import { afterAll, describe, expect, it, vi } from 'vitest'
-import { Broadcast } from 'telefunc'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { Broadcast, config } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { standaloneRows } from '../test/endpoints.js'
 import { runs, STORES } from '../test/stores.js'
@@ -17,6 +19,9 @@ const HELD = "didn't answer a command of Telefunc's Redis backend within 400 ms"
 
 const rows = standaloneRows({ commandTimeout: 400 })
 afterAll(() => rows.end())
+afterEach(() => {
+  config.broadcast = {}
+})
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
@@ -107,6 +112,52 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       admin.disconnect()
 
       expect(refused).toEqual({ name: 'BackendError', code: 'unavailable', outcome: 'not-run', held: false })
+    }, 60_000)
+
+    it(`${store.name}: a publish made while the store is away goes out only within the limits`, async () => {
+      const { command, admin, host } = await rows.reached(store)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `limits-${i}`
+      const received: unknown[] = []
+      await Broadcast.subscribe(key, (message) => void received.push(message)).opened
+      command.to('')
+      await vi.waitFor(() => expect(Room.get(key)).rejects.toThrow())
+      config.broadcast = { reconnectTimeout: 1_000, maxMemory: 30_000 }
+      const refused: [message: string, unknown][] = []
+      const publish = async (message: string, options?: { lossy: true }) => {
+        await Promise.resolve(Broadcast.publish(key, message, options)).catch((error: unknown) => {
+          refused.push([message, told(error)])
+        })
+      }
+      // Three of them fit: each counts as its bytes and 8 KB.
+      const lossy = publish('lossy', { lossy: true })
+      const waiting = [publish('first'), publish('second')]
+      await Promise.all([lossy, publish('past maxMemory')])
+      // Those refused together with one of these two are in by then.
+      await sleep(0)
+      const atOnce = Object.fromEntries(refused.splice(0))
+      await Promise.all(waiting)
+      command.to(host)
+      config.broadcast = { reconnectTimeout: 0 }
+      await vi.waitFor(() => Broadcast.publish(key, 'after'), { timeout: 10_000 })
+      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 })
+      // Its own new subscription is waited for all the same.
+      Broadcast.subscribe(`${key}-new`, (message) => void received.push(message))
+      await Broadcast.publish(`${key}-new`, 'new')
+      await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 10_000 })
+      logged.mockRestore()
+      admin.disconnect()
+
+      const unreachable = { name: 'BackendError', code: 'unreachable', outcome: 'not-run', held: false }
+      expect(atOnce).toEqual({
+        lossy: unreachable,
+        'past maxMemory': { name: 'ChannelOverflowError', code: 'none', outcome: 'none', held: false },
+      })
+      expect(refused).toEqual([
+        ['first', unreachable],
+        ['second', unreachable],
+      ])
+      expect(received).toEqual(['after', 'new'])
     }, 60_000)
 
     it(`${store.name}: a read fails at the client's commandTimeout, and changed nothing`, async () => {

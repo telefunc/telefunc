@@ -45,7 +45,7 @@ type Send<Result> = {
 interface Waiting {
   /** Its number among the sends made. */
   readonly number: number
-  readonly deadline: number
+  readonly madeAt: number
   readonly place: SendPlace
   readonly bytes: number
   readonly outlastsOutage: boolean
@@ -60,7 +60,7 @@ interface Waiting {
   reject(error: unknown): void
 }
 
-type SendTry = Pick<Waiting, 'number' | 'deadline' | 'triedAt' | 'failure'>
+type SendMade = Pick<Waiting, 'number' | 'madeAt' | 'failure'>
 
 /** The waiting sends of one queue, in the order they were made. */
 type Line = {
@@ -69,26 +69,31 @@ type Line = {
   readonly sends: Waiting[]
   /** Why Redis couldn't take its last try: the next one goes alone. */
   outage: BackendError | null
+  /** Since when it waits for a Redis that is away, null while it doesn't: a first connect isn't one. */
+  awaySince: number | null
   retryDelay: number
 }
 
 /** What a waiting send takes beyond its message, its promises and callbacks, measured and rounded up. A participant's
  *  publish takes the most. */
 const WAITING_SEND_OVERHEAD_BYTES = 8 * 1024
+/** How long a send waits for our own new subscriptions on its channels. */
+const NEW_SUBSCRIPTION_WAIT_MS = 60_000
 const RETRY_DELAY_MIN_MS = 50
 const RETRY_DELAY_MAX_MS = 2_000
 
 /**
  * Where a send waits for its turn, in its queue's order, for one of two reasons:
  * - Redis is away: it goes once Redis is back. One that got no answer may have run, so its id is
- *   first looked for among the messages Redis keeps. Where they don't reach back to its try, it rejects.
+ *   first looked for among the messages Redis keeps; where they don't reach back to its try,
+ *   it rejects.
  * - Our subscription on its channel is new. The SUBSCRIBE goes out on another connection, so the
  *   send could reach Redis before it, and our subscription would miss the message.
  *
- * It waits for `config.broadcast.reconnectTimeout` at most. Past that it rejects where Redis is
- * away, and goes where only a subscription is late, which then reports what it may have missed.
- * What waits takes at most `config.broadcast.maxMemory`, though a send may wait alone whatever
- * its size.
+ * Past `config.broadcast.reconnectTimeout` for a Redis that is away it rejects. Past
+ * `NEW_SUBSCRIPTION_WAIT_MS` for a subscription it goes, and that one reports what it may have
+ * missed. What waits takes at most `config.broadcast.maxMemory`, though a send may wait alone
+ * whatever its size.
  */
 class WaitingSends {
   private readonly lines = new Map<string, Line>()
@@ -103,18 +108,17 @@ class WaitingSends {
   /** What `send` answers, once it had its turn. */
   async send<Result>(send: Send<Result>): Promise<Result> {
     const number = ++this.sendsMade
-    const triedAt = performance.now()
-    const deadline = triedAt + getBroadcastConfig().reconnectTimeout
+    const madeAt = performance.now()
     let failure: BackendError | null = null
     if (this.goesAtOnce(send)) {
       try {
         return await send.run()
       } catch (error) {
-        if (!canGoLater(send, error) || performance.now() >= deadline) throw error
+        if (!canGoLater(send, error)) throw error
         failure = error
       }
     }
-    const waiting = new WaitingSend(send, { number, deadline, triedAt, failure })
+    const waiting = new WaitingSend(send, { number, madeAt, failure })
     this.join(waiting)
     return waiting.answer
   }
@@ -139,7 +143,7 @@ class WaitingSends {
       return waiting.reject(unanswered(waiting) ?? overflowError())
     }
     const known = this.lines.get(queue)
-    const line = known ?? { queue, channels, sends: [], outage: null, retryDelay: RETRY_DELAY_MIN_MS }
+    const line = known ?? { queue, channels, sends: [], outage: null, awaySince: null, retryDelay: RETRY_DELAY_MIN_MS }
     this.heldBytes += bytes
     // One that was on its way can fail after a later one began to wait.
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
@@ -160,7 +164,8 @@ class WaitingSends {
   private async serve(line: Line): Promise<void> {
     while (line.sends.length > 0) {
       try {
-        if (await this.passable(line)) await this.letGo(line)
+        await this.passable(line)
+        await this.letGo(line)
       } catch (error) {
         // Redis refuses the backend, or the app ended its client.
         for (const waiting of [...line.sends]) this.giveUp(line, waiting, error)
@@ -172,38 +177,39 @@ class WaitingSends {
     this.rejections.clear()
   }
 
-  /** Whether the line's sends may go: false where none is left before its deadline. */
-  private async passable(line: Line): Promise<boolean> {
-    const passable = markHandled(this.whenPassable(line))
-    for (;;) {
-      const [first] = line.sends
-      if (first === undefined) return false
-      if (await raceTimeout(passable, first.deadline - performance.now(), () => false)) return true
-      if (line.outage === null && this.connection.isReady) {
-        const passed = line.sends.flatMap(({ place }) => place.failsOn)
-        this.connection.subscriptions.passedBySends(new Set(passed))
-        return true
-      }
-      this.expire(line)
-    }
-  }
-
-  /** Once Redis is back and no subscription is new. */
-  private async whenPassable(line: Line): Promise<true> {
+  /** Once Redis is back and no subscription is new, or none of the line's sends is left. */
+  private async passable(line: Line): Promise<void> {
     if (line.outage !== null) {
-      await sleep(line.retryDelay)
+      await this.untilExpired(line, sleep(line.retryDelay))
       line.retryDelay = Math.min(line.retryDelay * 2, RETRY_DELAY_MAX_MS)
     }
     while (!this.connection.isReady && line.sends.length > 0) {
+      if (this.connection.wasReady) line.awaySince ??= performance.now()
       try {
-        await this.connection.nextReady()
+        await this.untilExpired(line, this.connection.nextReady())
       } catch (error) {
         if (!isAway(error) || this.connection.hasEnded) throw error
         this.foundAway(line, error)
       }
     }
-    await this.subscriptionsReady(line)
-    return true
+    if (line.sends.length === 0) return
+    await raceTimeout(this.subscriptionsReady(line), NEW_SUBSCRIPTION_WAIT_MS, () => {
+      const passed = line.sends.flatMap(({ place }) => place.failsOn)
+      this.connection.subscriptions.passedBySends(new Set(passed))
+    })
+  }
+
+  /** Once `back` settles, or each of the line's sends waited for Redis as long as it may. */
+  private async untilExpired(line: Line, back: Promise<void>): Promise<void> {
+    if (line.awaySince === null) return back
+    const isBack = markHandled(back.then(() => true))
+    for (;;) {
+      const [first] = line.sends
+      if (first === undefined) return
+      const left = expiryOf(first, line.awaySince) - performance.now()
+      if (await raceTimeout(isBack, Math.max(0, left), () => false)) return
+      this.expire(line, line.awaySince)
+    }
   }
 
   /** Once each of our new subscriptions on the line's channels, including ones made meanwhile,
@@ -233,6 +239,7 @@ class WaitingSends {
     if (!(await this.settleUnanswered(line))) return
     const [first] = line.sends
     if (line.outage === null || first === undefined) {
+      line.awaySince = null
       for (const waiting of line.sends.splice(0)) {
         this.heldBytes -= waiting.bytes
         void this.goAgain(waiting)
@@ -243,6 +250,7 @@ class WaitingSends {
     if (failure !== null) return this.foundAway(line, failure)
     this.leave(line, first)
     line.outage = null
+    line.awaySince = null
     line.retryDelay = RETRY_DELAY_MIN_MS
   }
 
@@ -250,8 +258,8 @@ class WaitingSends {
     if ((await waiting.go()) !== null) this.join(waiting)
   }
 
-  /** Settles the sends without an answer, but those that surely didn't run, which can go. False where Redis
-   *  is away again. */
+  /** Settles the sends without an answer, except those that surely didn't run, which can go. False
+   *  where Redis is away again. */
   private async settleUnanswered(line: Line): Promise<boolean> {
     for (;;) {
       const lane = line.sends.find((waiting) => unanswered(waiting) !== null)?.kept?.lane()
@@ -302,12 +310,13 @@ class WaitingSends {
       for (const waiting of [...line.sends]) if (!waiting.outlastsOutage) this.giveUp(line, waiting, failure)
     }
     line.outage = failure
+    line.awaySince ??= performance.now()
   }
 
-  private expire(line: Line): void {
+  private expire(line: Line, awaySince: number): void {
     const now = performance.now()
     for (const waiting of [...line.sends]) {
-      if (waiting.deadline <= now) this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
+      if (expiryOf(waiting, awaySince) <= now) this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
     }
   }
 
@@ -324,7 +333,7 @@ class WaitingSends {
 
 class WaitingSend<Result> implements Waiting {
   readonly number: number
-  readonly deadline: number
+  readonly madeAt: number
   readonly place: SendPlace
   readonly bytes: number
   readonly outlastsOutage: boolean
@@ -335,11 +344,11 @@ class WaitingSend<Result> implements Waiting {
   private readonly send: Send<Result>
   private readonly settled = createDeferred<Result>()
 
-  constructor(send: Send<Result>, { number, deadline, triedAt, failure }: SendTry) {
+  constructor(send: Send<Result>, { number, madeAt, failure }: SendMade) {
     this.send = send
     this.number = number
-    this.deadline = deadline
-    this.triedAt = triedAt
+    this.madeAt = madeAt
+    this.triedAt = madeAt
     this.failure = failure
     this.place = send.place()
     this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
@@ -383,9 +392,15 @@ function unanswered({ failure }: Waiting): BackendError | null {
   return null
 }
 
+/** When `waiting` gave Redis, away since `awaySince`, `config.broadcast.reconnectTimeout`. */
+function expiryOf({ madeAt }: Waiting, awaySince: number): number {
+  return Math.max(madeAt, awaySince) + getBroadcastConfig().reconnectTimeout
+}
+
 function overflowError(): ChannelOverflowError {
   return new ChannelOverflowError(
-    'Publish rejected: the messages waiting for Redis would pass config.broadcast.maxMemory; await each publish',
+    'Publish rejected: the messages waiting for Redis, or for a new subscription, would pass ' +
+      'config.broadcast.maxMemory; await each publish',
   )
 }
 

@@ -11,6 +11,7 @@ export {
   createSubscriberSocket,
   subscriberNodeCount,
   nextReady,
+  wasReady,
   lastFailure,
   ClusterNodesFailed,
   isCluster,
@@ -48,6 +49,7 @@ type ClientState = {
   lastError: unknown
   /** By a Cluster's node: what each answered since the Cluster last read its slots. */
   readonly nodeErrors: Map<string, unknown>
+  wasReady: boolean
   /** The wait for its next `ready` (`nextReady()`). */
   ready: Promise<void> | null
   /** The node a Cluster's subscriber was last duplicated from. */
@@ -444,6 +446,7 @@ function recordAttempts(client: RedisClient): void {
   const state: ClientState = {
     lastError: new Error('Connection is closed.'),
     nodeErrors: new Map(),
+    wasReady: false,
     ready: null,
     subscriberNode: null,
   }
@@ -456,6 +459,7 @@ function recordAttempts(client: RedisClient): void {
     client.on('refresh', () => state.nodeErrors.clear())
   }
   client.on('ready', () => {
+    state.wasReady = true
     state.lastError = new Error('Connection is closed.')
     state.nodeErrors.clear()
   })
@@ -652,6 +656,10 @@ function nextReady(client: RedisClient): Promise<void> {
   state.ready = ready
   if (client.status === 'wait') void client.connect().catch(() => {})
   return ready
+}
+
+function wasReady(client: RedisClient): boolean {
+  return stateOf(client).wasReady
 }
 
 /** What the client's last connection attempt ended with. */
