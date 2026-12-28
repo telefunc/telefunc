@@ -253,7 +253,7 @@ function testRoomGuard() {
     'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
       expect(result.joinError).toBe('blocked join of Banned')
-      expect(result.joinMetaError).toBe('blocked meta of Eve, undefined')
+      expect(result.joinMetaError).toBe('blocked meta of Eve, null')
       expect(result.publishError).toBe('blocked publish from Mallory')
       expect(result.trackError).toBe('blocked publish from Mallory')
       expect(result.sendError).toBe('blocked send from Mallory')

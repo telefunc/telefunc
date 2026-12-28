@@ -10,7 +10,7 @@ import {
   type ServerBroadcastEnd,
   Tick,
 } from 'telefunc/__internal'
-import type { ShieldValidator } from 'telefunc'
+import type { ShieldValidators } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { ServerLocalParticipant } from './ServerLocalParticipant.js'
@@ -64,9 +64,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
-  private readonly metaShield: ShieldValidator | undefined
-  private readonly publishShield: ShieldValidator | undefined
-  private readonly presenceShield: ShieldValidator | undefined
+  private readonly validators: ShieldValidators
   private readonly dmReplies = new PendingDmReplies()
   private readonly presenceTick = new Tick(() => this.flushPresence())
   /** Highest client presence `seq` received from the holding page, stamped
@@ -78,12 +76,10 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
-  constructor({ room, participant, end, metaShield, publishShield, presenceShield }: RoomParticipantStubOptions) {
+  constructor({ room, participant, end, validators }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
-    this.metaShield = metaShield
-    this.publishShield = publishShield
-    this.presenceShield = presenceShield
+    this.validators = validators
     this.end = end
     end.setOwner(this)
     end.listen((message) => receiveFromPage(end, () => this.receive(message)))
@@ -105,7 +101,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   private async publishFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    if (publish.frame.text) assertShield(this.publishShield, publish.message)
+    if (publish.frame.text) assertShield(this.validators.get('data'), publish.message)
     this.assertActive()
     return await this.room.writes.publishBinaryFrame(publish)
   }
@@ -143,10 +139,11 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private takePresence(entries: PresenceEntry[], seq: number | undefined): void {
     const { id } = this.participant
     if (this.left || this.room.model.memberHidden(id) !== false) return
+    const shield = this.validators.get('presence')
     for (const [member, presence] of entries) {
       if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
-      if (!admitsPresence({ writes: this.room.writes, id, presence, shield: this.presenceShield })) continue
+      if (!admitsPresence({ writes: this.room.writes, id, presence, shield })) continue
       this.serverOriginatedPresence = false
       this.presenceTick.stop()
       this.participant._acceptPresence(presence)
@@ -159,7 +156,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     const { id } = this.participant
     switch (req.__r) {
       case 'req-publish':
-        assertShield(this.publishShield, req.data)
+        assertShield(this.validators.get('data'), req.data)
         this.assertActive()
         return await this.room.writes.publishText({ actor: 'page', from: id, data: req.data, retain: req.retain })
       case 'req-leave':
@@ -167,7 +164,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform({ actor: 'page', id, req, metaShield: this.metaShield })
+        return await this.room.perform({ actor: 'page', id, req, metaShield: this.validators.get('meta') })
     }
   }
 

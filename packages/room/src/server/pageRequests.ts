@@ -4,7 +4,7 @@ export type { StubEndpoint }
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { ShieldValidationError, type ShieldValidator } from 'telefunc'
+import { ShieldValidationError, type ShieldValidator, type ShieldValidators } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
@@ -15,9 +15,8 @@ assertIsNotBrowser()
 /** A stub's channel to its page, and the shields of what the page sends on it. */
 type StubEndpoint = {
   end: ServerBroadcastEnd
-  metaShield?: ShieldValidator
-  publishShield?: ShieldValidator
-  presenceShield?: ShieldValidator
+  /** By the names `RoomShield` gives them. */
+  validators: ShieldValidators
 }
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
@@ -93,7 +92,7 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }
 
-/** Validates what a page sends, at ingress only. */
+/** Refuses a value of a page that doesn't fit the room's type. */
 function assertShield(validate: ShieldValidator | undefined, value: unknown): void {
   if (!validate) return
   const result = validate(value)

@@ -101,9 +101,9 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
 ) => boolean | Promise<boolean>
 
 /** Decides the meta a page sets with `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it.
- *  `meta` is the new meta and `from.meta` the current one, which is `null` while they join. */
+ *  `meta` is the whole new meta and `from.meta` the current one, which is `null` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Omit<Sender<P>, 'meta'> & { readonly meta: ReadonlyMeta<P> | null },
+  from: { readonly id: string; readonly meta: ReadonlyMeta<P> | null; readonly identity: string | null },
   meta: ReadonlyMeta<P>,
 ) => boolean | Promise<boolean>
 
@@ -188,7 +188,7 @@ type RoomGetOptions = {
 }
 
 type JoinMeta<P extends ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`. */
+  /** Your participant metadata (e.g. name, score), visible to all observers. `{}` where you may leave it out. */
   meta: P
 }
 /** Options for `join()`, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
