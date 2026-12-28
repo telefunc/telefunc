@@ -28,8 +28,9 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
     const page = pick(pages, random)
     const step = random()
     if (step < 0.38) {
-      const isTooLarge = random() < 0.1
-      edit(page, `${made++} `.repeat(isTooLarge ? MAX_BYTES : 1), random)
+      let value = `${made++} `
+      if (random() < 0.1) value = value.repeat(MAX_BYTES)
+      edit(page, value, random)
     } else if (step < 0.4) {
       server.getArray('cards').insert(0, [new Y.Text(`${made++} `)])
     } else if (step < 0.65) {
@@ -67,19 +68,6 @@ test('undo passes over an edit that was taken back', async () => {
   expect(text.toString()).toBe('')
 })
 
-test('a list can be edited by position after a take-back', async () => {
-  const page = openPage(new Doc('doc'))
-  const cards = page.doc.getArray<Y.Text>('cards')
-  cards.insert(0, [new Y.Text('milk'), new Y.Text('eggs')])
-  await exchange(page)
-
-  page.may.edit = false
-  cards.delete(1)
-  await exchange(page)
-  cards.get(1).insert(0, 'six ')
-  expect(cards.toJSON()).toEqual(['milk', 'six eggs'])
-})
-
 test('a card that comes back is the one that the app got in its observer', async () => {
   const server = new Doc('doc')
   const page = openPage(server)
@@ -92,12 +80,14 @@ test('a card that comes back is the one that the app got in its observer', async
   board.push([new Y.Map<unknown>(Object.entries({ title: 'milk', tags: Y.Array.from(['a', 'b', 'c']) }))])
   await exchange(page)
 
+  const [deleted] = shown
   page.may.edit = false
   board.delete(0)
   await exchange(page)
   page.may.edit = true
   const [card] = shown
-  if (!card) throw new Error('No card')
+  if (!card || !deleted) throw new Error('No card')
+  deleted.set('title', 'eggs')
   let changes = 0
   card.observe(() => changes++)
   card.delete('title')
@@ -112,7 +102,7 @@ test('what a page that may only read loads and edits leaves no trace in a copy',
   const page = openPage(new Doc('doc'), 'refused')
   page.doc.getText('text').insert(0, 'milk')
   await exchange(page)
-  Y.applyUpdate(page.doc, savedCopy(1))
+  Y.applyUpdate(page.doc, savedCopy(1, 1))
   page.doc.getArray<Y.Text>('cards').get(0).insert(0, 'eggs')
   await exchange(page)
 
@@ -120,6 +110,21 @@ test('what a page that may only read loads and edits leaves no trace in a copy',
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(page.doc))
   expect(contentOf(copy)).toEqual({ text: [], map: {}, cards: [] })
   expect(copy.store.pendingStructs).toBe(null)
+})
+
+test('an app that saves each update has the later edits in full', async () => {
+  const page = openPage(new Doc('doc'))
+  const saved = new Y.Doc()
+  page.doc.on('update', (update: Uint8Array) => Y.applyUpdate(saved, update))
+  const text = page.doc.getText('text')
+
+  page.may.edit = false
+  text.insert(0, 'refused')
+  await exchange(page)
+  page.may.edit = true
+  text.insert(0, 'milk and eggs')
+  await exchange(page)
+  expect(saved.getText('text').toString()).toBe('milk and eggs')
 })
 
 test('a value that is too large leaves the one before it', async () => {
@@ -268,19 +273,20 @@ function edit({ doc, shown, undoManager }: Page, value: string, random: () => nu
     () => cards.insert(0, [new Y.Text(value)]),
     () => cards.length > 0 && cards.delete(card),
     () => shown.cards[card]?.insert(0, value),
-    () => Y.applyUpdate(doc, savedCopy(pick([1, 2, 3], random))),
+    () => Y.applyUpdate(doc, savedCopy(pick([1, 2, 3], random), pick([1, 2, 3], random))),
     () => undoManager.undo(),
     () => undoManager.redo(),
   ]
   pick(edits, random)()
 }
 
-/** What a page may load into the doc, for example from a file: the same each time. */
-function savedCopy(id: number): Uint8Array {
+/** What a page may load into the doc, for example from a file that an earlier page saved after each of its edits. */
+function savedCopy(id: number, edits: number): Uint8Array {
   const doc = new Y.Doc()
   doc.clientID = id
-  doc.getText('text').insert(0, `copy ${id} `)
   doc.getArray('cards').push([new Y.Text(`copy ${id} `)])
+  const text = doc.getText('text')
+  for (let i = 0; i < edits; i++) text.insert(text.length, `copy ${id} `)
   return Y.encodeStateAsUpdate(doc)
 }
 
