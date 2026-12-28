@@ -98,6 +98,9 @@ function getProject(telefuncFilePath: string, telefuncFileCode: string, appRootD
     )
   }
 
+  // A file created since the project was loaded, in dev or while a build watches
+  if (tsConfigFilePath && !project.getSourceFile(telefuncFilePath)) project.addSourceFilesFromTsConfig(tsConfigFilePath)
+
   const telefuncFileSource = project.getSourceFile(telefuncFilePath)
   assertTelefuncFilesSource(telefuncFileSource, { project, telefuncFilePath, tsConfigFilePath, appRootDir })
   // The code written in the file at `telefuncFilePath` isn't equal `telefuncFileCode` because of transforms
