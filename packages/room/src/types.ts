@@ -98,8 +98,8 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
 ) => boolean | Promise<boolean>
 
-/** Decides the meta a page gives `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it. `meta`
- *  is the whole meta they would have, and `from.meta` the one they have: `{}` as they join. */
+/** Decides the meta a page sets with `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it.
+ *  `meta` is the new meta and `from.meta` the current one, which is `{}` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
   from: Sender<Partial<P>>,
   meta: ReadonlyMeta<P>,
