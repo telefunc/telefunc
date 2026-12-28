@@ -193,8 +193,8 @@ type JoinMeta<P extends ParticipantMeta> = {
   /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
   meta: P
 }
-/** Options for `join()`, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
-type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
+/** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
+type CommonJoinOptions<P extends ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -203,6 +203,10 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = ({} extends P ? 
   identity?: string
   /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
+}
+
+/** Options for `join()`. */
+type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = CommonJoinOptions<P> & {
   /** Set together with `identity`: see `UniqueJoinOptions`. Server-only. */
   unique?: undefined
 }
@@ -213,10 +217,10 @@ type Unique = 'reject' | 'replace'
 
 /** Options for a `join()` as the only participant with your `identity`, on any server.
  *  Server-only. */
-type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta, U extends Unique = Unique> = Omit<
-  JoinOptions<P>,
-  'unique'
-> & {
+type UniqueJoinOptions<
+  P extends ParticipantMeta = ParticipantMeta,
+  U extends Unique = Unique,
+> = CommonJoinOptions<P> & {
   identity: string
   /** Where a participant has this `identity`, `'reject'` returns `null`, and
    *  `getParticipants()` shows them (a hidden one with `{ hidden: true }`); `'replace'`
