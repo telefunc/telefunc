@@ -65,7 +65,7 @@ type AuthorityCall<T> = {
   options?: CallOptions
 }
 
-/** The Telefunc Durable Object binding, as Broadcast and the extensions' planes call it. */
+/** The Telefunc Durable Object's namespace, as Broadcast and the extensions' planes call it. */
 type CloudflareNamespace = BroadcastNamespace & TelefuncExtensionNamespace
 
 /** A delivery to copy to `members`. With `settled`, a relay answers once its members took

@@ -555,26 +555,18 @@ class SseTransport implements UpgradeSource {
     this.owner.onTransportHeadroom(this)
   }
 
-  /** Fall back to batch POSTs when the upload ends before carrying frames, unless its answer requires a new wire. */
+  /** An upload that ends before it carries frames loses none: its wire goes on in batch POSTs, and the answer only says
+   *  whether the next wire tries one again. The end of one that carries frames ends its wire. */
   private async readUploadEnd(upload: StreamUpload, abortController: AbortController): Promise<void> {
     const answer = await upload.ended
     const state = this.streamRequest
     if (this.transportAbort !== abortController || state.tag === 'idle' || state.tag === 'failed') return
     assert(state.upload === upload)
-    const probeOnly = state.tag !== 'active'
-    // An unanswered probe leaves the next wire free to try streaming again.
-    if (answer === null && probeOnly) {
-      this.streamRequest = { tag: 'idle' }
-      return
-    }
-    const asksAgain =
-      answer === null || telefuncEndOf(answer) !== undefined || (answer.tag === 'refused' && asksLater(answer.status))
-    // An ordinary response to the probe means this connection should keep batching.
-    if (!asksAgain && probeOnly) {
-      this.streamRequest = { tag: 'failed' }
-      return
-    }
-    if (!asksAgain && answer.tag !== 'expected') this.streamRequest = { tag: 'failed' }
+    const carriesFrames = state.tag === 'active'
+    const streamed = carriesFrames && answer?.tag === 'expected'
+    this.streamRequest = { tag: 'failed' }
+    if (streamed || mayPassLater(answer)) this.streamRequest = { tag: 'idle' }
+    if (!carriesFrames) return
     this.abandonActiveTransport()
     this.owner.onTransportClosed(this, endOf(answer))
   }
@@ -1416,6 +1408,13 @@ function endOf(answer: HttpAnswer | null): TransportEnd {
   const end = telefuncEndOf(answer)
   assert(end)
   return end
+}
+
+/** Whether an upload that got `answer` may pass on a later wire: none came, its wire or its body was cut, or the answer
+ *  asks for later. Any other answer would come again. */
+function mayPassLater(answer: HttpAnswer | null): boolean {
+  if (answer === null || answer.tag === 'retry') return true
+  return answer.tag === 'refused' && asksLater(answer.status)
 }
 
 function stalledPostCause(answer: HttpAnswer | null): string | null {

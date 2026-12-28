@@ -11,11 +11,14 @@ import { readRequestUrl } from '../utils/readRequestUrl.js'
 import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
-import { rejectUnclaimedUpgrade, upgradeOthersOnlyForTheirListeners } from '../workarounds/nodeShouldUpgradeCallback.js'
+import {
+  rejectUnclaimedUpgrade,
+  upgradeOthersOnlyForTheirListeners,
+  type HttpServer,
+} from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
 import { prepareWebSocketUpgrade, isTelefuncRequest, toResponse } from './shared.js'
-import { STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { Http2SecureServer } from 'node:http2'
+import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
 
@@ -24,8 +27,6 @@ declare module 'crossws' {
     socket?: Duplex
   }
 }
-
-type HttpServer = Server | Http2SecureServer
 
 type HttpServerOrWrapper = HttpServer | { node?: { server?: HttpServer } }
 type NodeRequest = IncomingMessage & { originalUrl?: string }
