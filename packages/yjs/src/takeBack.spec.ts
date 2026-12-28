@@ -194,24 +194,28 @@ test('what was written without a connection arrives, or is undone where it is re
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
 
+  let errors = 0
+  page.doc.onError(() => errors++)
   await page.loseConnection()
   text.delete(0, 4)
   text.insert(0, 'steal ')
   page.reconnect('refused')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
+  expect(errors).toBe(1)
 })
 
-test('a page that only reads opens the doc again without an error', async () => {
-  const server = new Doc('doc')
-  server.getText('text').insert(0, 'milk')
-  const page = openPage(server, 'refused')
-  Y.applyUpdate(page.doc, Y.encodeStateAsUpdate(server), page.connection.channel)
+test('a page that is not allowed to edit is told once, and not again when it opens the doc again', async () => {
+  const page = openPage(new Doc('doc'))
+  page.may.edit = false
   let errors = 0
   page.doc.onError(() => errors++)
+  page.doc.getText('text').insert(0, 'milk')
+  await exchange(page)
   await page.loseConnection()
-  page.reconnect('refused')
-  expect(errors).toBe(0)
+  page.reconnect('asked')
+  await exchange(page)
+  expect(errors).toBe(1)
 })
 
 test('typing into a text whose file was refused holds back no later edit', async () => {

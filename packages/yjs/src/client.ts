@@ -2,9 +2,9 @@ import { Abort, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
-import { DOC_PREFIX } from './contracts.js'
+import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
 import type { DocContract } from './contracts.js'
-import { dropLost, keepLost, takeLost } from './lostDocs.js'
+import { keepLost, takeLost } from './lostDocs.js'
 import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
 
@@ -12,9 +12,9 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
   revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
-    const lost = takeLost(guid)
-    const pageEdits = lost ?? new PageEdits(new Doc(guid), channel, edits)
-    lost?.reconnect(channel, edits, update)
+    let pageEdits = takeLost(guid, edits)
+    if (pageEdits) pageEdits.reconnect(channel, edits, update)
+    else pageEdits = new PageEdits(new Doc(guid), channel, edits)
     const { doc } = pageEdits
     Y.applyUpdate(doc, update, channel)
     doc.emit('sync', [true, doc])
@@ -23,7 +23,8 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     channel.onClose(
       whileHeld(pageEdits, (pageEdits, err) => {
         const { doc } = pageEdits
-        if (!err || err instanceof Abort) {
+        const hasEnded = !err || (err instanceof Abort && err.abortValue !== SERVER_FELL_BEHIND)
+        if (hasEnded) {
           doc.destroy()
           return
         }
@@ -31,6 +32,10 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
         doc.emit('sync', [false, doc])
       }),
     )
+    const destroy = whileHeld(pageEdits, (pageEdits) => {
+      // Else another call opened the doc again
+      if (pageEdits.channel === channel) pageEdits.doc.destroy()
+    })
 
     return {
       value: doc,
@@ -38,7 +43,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       unwrapped: true,
       async close() {
         await channel.close()
-        dropLost(channel)
+        destroy()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),

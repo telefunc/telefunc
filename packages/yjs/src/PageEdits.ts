@@ -6,7 +6,7 @@ import * as Y from 'yjs'
 import type { Edits } from './contracts.js'
 import type { Doc } from './Doc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
-import { blankUpdate, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
+import { blankUpdate, holdsMore, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
 
@@ -22,7 +22,7 @@ class PageEdits {
   constructor(
     readonly doc: Doc,
     public channel: Channel,
-    private edits: Edits,
+    public edits: Edits,
   ) {
     // A take-back needs what is deleted, except for what the same edit had inserted
     doc.on('afterTransaction', ({ origin, beforeState }: Y.Transaction) => {
@@ -43,18 +43,21 @@ class PageEdits {
    *  edit. */
   reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
     this.takeBackUnsent()
+    const { doc } = this
+    const couldEdit = this.edits !== 'refused'
     this.channel = channel
     this.edits = edits
     const server = snapshotOf(update)
-    const missed = Y.encodeStateAsUpdate(this.doc, Y.encodeStateVectorFromUpdate(update))
-    if (Y.snapshotContainsUpdate(server, missed)) return
+    this.sentClock = server.sv.get(doc.clientID) ?? 0
+    if (!holdsMore(doc, server)) return
     try {
       if (edits === 'refused') throw refusedError()
-      void channel.sendBinary(updateMessage(missed))
-      this.sentClock = Y.getState(this.doc.store, this.doc.clientID)
+      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
+      this.sentClock = Y.getState(doc.store, doc.clientID)
     } catch (error) {
       this.returnTo(server)
-      this.doc._fail(error)
+      // Else a server that restarted with an older copy lacks what others wrote
+      if (couldEdit) doc._fail(error)
     }
   }
 

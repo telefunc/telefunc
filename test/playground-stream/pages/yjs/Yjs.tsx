@@ -39,6 +39,7 @@ function YjsDemo() {
   const [result, setResult] = useState('')
   const [hydrated, setHydrated] = useState(false)
   const sessionRef = useRef<OpenedSession | null>(null)
+  const ignoredRef = useRef<unknown>(null)
   useEffect(() => setHydrated(true), [])
 
   function publishTabState(session: OpenedSession, state: { closed?: true; isSame?: boolean } = {}) {
@@ -57,8 +58,10 @@ function YjsDemo() {
     const params = new URLSearchParams(location.search)
     const guid = params.get('guid') ?? `yjs-collab-${crypto.randomUUID()}`
     const user = params.get('user') ?? 'Alice'
-    const session = await openDoc(guid, user)
     const previous = sessionRef.current
+    // React's Strict Mode opens it twice, and the page ignores the first answer
+    if (!previous) ignoredRef.current = await onOpenDoc(guid, user)
+    const session = await openDoc(guid, user)
     const isSame = session.doc === previous?.doc && session.awareness === previous.awareness
     sessionRef.current = session
     const sync = () => publishTabState(session, { isSame })

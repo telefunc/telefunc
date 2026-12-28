@@ -226,7 +226,7 @@ On a single server, documents with the same ID synchronize automatically across 
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
-When your server restarts, or the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. Call the telefunction again: it returns the same document, so your editor stays as it is, and sends what the user wrote meanwhile.
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. The user can go on writing. Call the telefunction again: it returns the same document, so your editor stays as it is, and sends what the user wrote meanwhile. If you show carets, call `me.awareness(doc)` again with the new `me`.
 
 It emits `destroy` after `close()`, and once `read` returned `false`.
 

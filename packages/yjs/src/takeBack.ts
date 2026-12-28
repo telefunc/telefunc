@@ -1,4 +1,4 @@
-export { takeBack, isOfTakenBack, onlyOnPage, blankUpdate, skipTakenBack }
+export { takeBack, isOfTakenBack, holdsMore, onlyOnPage, blankUpdate, skipTakenBack }
 export type { Ranges }
 
 import * as Y from 'yjs'
@@ -160,6 +160,15 @@ function addLength(item: Y.Item, length: number): void {
 function parentOf({ parent }: Y.Item): Y.AbstractType<unknown> {
   if (!(parent instanceof Y.AbstractType)) throw new Error('A piece of a doc has a parent once it is in the doc')
   return parent
+}
+
+/** Whether `doc` holds a piece or a deletion that a doc at `snapshot` lacks. The blank of a take-back is neither. */
+function holdsMore(doc: Y.Doc, { sv, ds }: Y.Snapshot): boolean {
+  if (onlyOnPage(doc, ds).clients.size > 0) return true
+  return [...doc.store.clients.values()].flat().some((item) => {
+    const { client, clock } = item.id
+    return item instanceof Y.Item && clock + item.length > (sv.get(client) ?? 0)
+  })
 }
 
 /** What is deleted in `doc` and not in `deletions`. */

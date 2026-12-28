@@ -4,6 +4,7 @@ import { Broadcast } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { hostLocal, Tick } from 'telefunc/__internal'
 import * as Y from 'yjs'
+import { SERVER_FELL_BEHIND } from './contracts.js'
 import type { DocPermissions } from './permissions.js'
 import { DocPage } from './DocPage.js'
 import { OtherServers } from './OtherServers.js'
@@ -44,7 +45,7 @@ class ServerDoc {
     doc.on('update', this.onUpdate)
     this.otherServers = new OtherServers(doc, {
       onUnreachable: () => {
-        for (const page of this.pages) page.channel.abort()
+        for (const page of this.pages) page.channel.abort(SERVER_FELL_BEHIND)
       },
     })
   }
