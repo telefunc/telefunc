@@ -1,4 +1,14 @@
-export { resolveColumn, columnOf, aliasesOf, columnSql, sortExpressions, markReferenced, referencesAll }
+export {
+  resolveColumn,
+  columnOf,
+  aliasesOf,
+  columnSql,
+  sortExpressions,
+  mayList,
+  cteNamed,
+  markReferenced,
+  referencesAll,
+}
 
 // The columns a statement's expressions name, and those its `ORDER BY` sorts by.
 
@@ -110,6 +120,25 @@ function wildcardMayList(val: Node, name: string, scope: Scope): boolean {
 function implicitName(node: Node): string | undefined {
   if (node.ColumnRef) return namesOf(node.ColumnRef.fields).at(-1)
   if (node.FuncCall) return namesOf(node.FuncCall.funcname).at(-1)
+  return undefined
+}
+
+/** Whether the rows of `select`, analyzed in `scope` if it already is, may have a column named `name`. */
+function mayList(select: Node, name: string, scope: Scope | undefined): boolean {
+  // The first `SELECT` of a `UNION` names its columns.
+  if (select.larg) return mayList(select.larg, name, undefined)
+  if (!select.targetList) return true
+  return (select.targetList as Node[]).some(({ ResTarget: { name: label, val } }) => {
+    const listed = label ?? implicitName(val)
+    if (listed === '*') return !scope || wildcardMayList(val, name, scope)
+    return listed === undefined || listed === name
+  })
+}
+
+/** The `WITH` query `name` means in `scope`, and the scope around it. */
+function cteNamed(name: string, scope: Scope): { select?: Node | undefined; around: Scope | undefined } | undefined {
+  for (let s: Scope | undefined = scope; s; s = s.parent)
+    if (s.cte?.name === name) return { select: s.cte.select, around: s.parent }
   return undefined
 }
 

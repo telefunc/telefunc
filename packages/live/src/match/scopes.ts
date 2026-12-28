@@ -91,10 +91,10 @@ function analyzeCtes(
   if (recursive) for (const { ctename } of queries) around = { ...scopeIn(around, flags), cte: { name: ctename } }
   for (const { ctename, ctequery, aliascolnames } of queries) {
     const select = ctequery.SelectStmt as Node | undefined
-    const filtersOne = select && !recursive && !aliascolnames?.length && filtersOneTable(select)
+    const isNamed = !recursive && !aliascolnames?.length
     if (!select) readsEverything(analysis)
-    else if (!filtersOne) analyzeSelect(select, around, analysis, { top: false, ...flags })
-    if (!recursive) around = { ...scopeIn(around, flags), cte: { name: ctename, ...(filtersOne && { select }) } }
+    else if (!isNamed || !filtersOneTable(select)) analyzeSelect(select, around, analysis, { top: false, ...flags })
+    if (!recursive) around = { ...scopeIn(around, flags), cte: { name: ctename, ...(isNamed && { select }) } }
   }
   return around
 }

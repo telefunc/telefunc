@@ -1439,6 +1439,12 @@ describe('a live read of a table and a child table of it', () => {
       'delete from c where id = 10',
     ],
     [
+      'the table a USING after a right join compares with the table on its right side',
+      'select p.id from (select id from c where w = 99) n right join p using (id) join (select pid as id, id as cid from c) k using (id) order by p.id',
+      'update c set w = 1',
+      'delete from c where id = 10',
+    ],
+    [
       'the side of a left join a page is ordered by',
       'select p.id from p left join c on p.id = c.pid order by c.v nulls first, p.id limit 1',
       'update c set w = 1',
@@ -1510,6 +1516,12 @@ describe('a live read of a table and a child table of it', () => {
       'select p.id from p left join lateral (select id from c where c.pid = p.id limit 1) child on true where child.id is null order by p.id',
       'update c set w = 1',
       'delete from c where id = 10',
+    ],
+    [
+      'the subquery of a join lateral on the side of a left join',
+      'select p.id, q.id as q from p left join (p q join lateral (select id from c where c.pid = q.id) child on true) on q.id = p.id order by p.id',
+      'update c set w = 1',
+      'insert into c values (12, 3, 1, 0)',
     ],
     [
       'the subquery of a left join lateral before a page, whose ties it returns',

@@ -33,6 +33,9 @@ type Dialect = {
   /** Whether `LIKE` may match differently on each connection: a pattern's value then isn't reused by a read on another
    *  connection. */
   likeVariesByConnection: boolean
+  /** Whether a `USING` takes the first of two columns it may name, which no `USING` before it paired: else the query
+   *  fails. */
+  usingTakesFirst: boolean
   /** The functions, operators (`||`) and casts (`::date`) the matcher computes itself, by name. */
   functions: ReadonlyMap<string, ScalarFunction>
   /** The items of an array from its text form, on a database that has arrays. */

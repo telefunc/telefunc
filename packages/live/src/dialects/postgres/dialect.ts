@@ -20,6 +20,7 @@ const POSTGRES: Dialect = {
   param: (number) => `$${number}`,
   likeEscape: '\\',
   likeVariesByConnection: false,
+  usingTakesFirst: false,
   functions: POSTGRES_FUNCTIONS,
   itemsOf,
   collate: postgresCollate,

@@ -1,9 +1,9 @@
-export { applyFilters, deriveRoutes, usingEquality }
+export { applyFilters, deriveRoutes }
 export type { Filter }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { comparison, namesOf, walk, type Node } from '../core/tree.js'
+import { namesOf, walk, type Node } from '../core/tree.js'
 import { compareAlike } from '../core/types.js'
 import { aliasesOf, columnOf, markReferenced, resolveColumn } from './columns.js'
 import { allOf, arrayItems, compileCondition, inListCondition } from './condition.js'
@@ -27,16 +27,6 @@ function equalityEdges(conjunct: Node, scope: Scope): Edge[] {
     { alias: left.alias, column: left.column, other: right.alias, otherColumn: right.column },
     { alias: right.alias, column: right.column, other: left.alias, otherColumn: left.column },
   ]
-}
-
-function usingEquality(column: string, left: Scoped[], right: Scoped[]): Node | undefined {
-  const l = left.find((a) => a.columns.has(column))
-  const r = right.find((a) => a.columns.has(column))
-  if (!l || !r) return undefined
-  const ref = (alias: string) => ({
-    ColumnRef: { fields: [{ String: { sval: alias } }, { String: { sval: column } }] },
-  })
-  return comparison('AEXPR_OP', '=', ref(l.name), ref(r.name))
 }
 
 // ── Filters ──

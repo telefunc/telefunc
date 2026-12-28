@@ -46,6 +46,7 @@ const SQLITE: Dialect = {
   likeEscape: undefined,
   // `PRAGMA case_sensitive_like`, set on one connection.
   likeVariesByConnection: true,
+  usingTakesFirst: true,
   functions: SQLITE_FUNCTIONS,
   collate: sqliteCollate,
   // A value SQLite stores as another class than its column's affinity gives (a BLOB in a `TEXT` column, text that isn't

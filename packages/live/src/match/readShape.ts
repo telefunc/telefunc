@@ -168,7 +168,7 @@ type Scope = {
   aliases: Map<string, Scoped>
   /** The other names in `FROM`: subqueries, functions, CTEs. Their columns are unknown here. */
   opaque: Set<string>
-  /** The `WITH` query this scope names to those in it; `select`: one that only filters a table. */
+  /** The `WITH` query this scope names to those in it; `select`: one whose select list names its columns. */
   cte?: { name: string; select?: Node | undefined }
   outputOnly: boolean
   /** In a view's query, which reads its tables as the view's owner. */

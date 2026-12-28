@@ -4,12 +4,13 @@ export type { FromItems, Flags, SelectFlags }
 // The tables a `FROM` adds to its scope, and what its joins and subqueries add besides.
 
 import type { Column, Table } from '../core/catalog.js'
-import { namesOf, splitAnd, unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
+import { unqualifiedName, type Node, type RangeVar } from '../core/tree.js'
 import { assert } from '../util/assert.js'
 import { addAlsoReads, readsAny, readsEverything, readsTable } from './alsoReads.js'
-import { columnOf, referencesAll } from './columns.js'
+import { columnOf, cteNamed, referencesAll } from './columns.js'
 import { ANY_ROW, EVERY_ROW, type Condition } from './condition.js'
-import { usingEquality, type Filter } from './filters.js'
+import type { Filter } from './filters.js'
+import { joinConditions } from './joinConditions.js'
 import {
   extendedSides,
   mayUse,
@@ -17,7 +18,7 @@ import {
   pastJoins,
   refusesNulls,
   testedItems,
-  type ExtendedSide,
+  type JoinedItems,
   type JoinSide,
   type OuterJoin,
 } from './outerJoins.js'
@@ -34,17 +35,12 @@ type SelectFlags = Flags & { pulledUp?: boolean; ofView?: boolean }
 
 /** What a scope's `FROM` items add besides its tables: the conditions of their joins, and the subqueries to analyze
  *  once the scope's own tables are known. `select`: the `SELECT` of the scope. */
-type FromItems = {
+type FromItems = JoinedItems & {
   select: Node
-  scope: Scope
   analysis: Analysis
-  filters: Filter[]
   outerJoins: OuterJoin[]
-  extendedSides: ExtendedSide[]
-  /** The items a join added so far null-extends. */
+  /** The items one of the joins added so far null-extends. */
   extended: Set<string>
-  /** Those of them another outer join's `ON` tests, as a `WHERE` would (`testedByOn()`). */
-  tested: Set<string>
   subqueries: (() => void)[]
   flags: Flags
   /** Analyzes a subquery of an item, in the scope around it. */
@@ -155,7 +151,7 @@ function addAlias(
 /** A join's sides; its `ON` and `USING` conditions filter both sides' rows, or the null-extended side's alone. */
 function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   if (join.alias) return addNamedJoin(join, nullable, from)
-  const { scope } = from
+  const { scope, analysis } = from
   const type = join.jointype as string
   const unlisted = scope.opaque.size
   const extendsLeft = type === 'JOIN_RIGHT' || type === 'JOIN_FULL'
@@ -163,7 +159,8 @@ function addJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] {
   // spellcheck-ignore: `larg` is the parse tree's name
   const left = addSide(join.larg, nullable || extendsLeft, from)
   const right = addSide(join.rarg, nullable || extendsRight, from)
-  const conditions = joinConditions(join, left.aliases, right.aliases, scope.opaque.size === unlisted)
+  const known = scope.opaque.size === unlisted
+  const conditions = joinConditions(join, left.aliases, right.aliases, { known, scope, analysis })
   from.extendedSides.push(...extendedSides({ type, nullable, on: conditions }, left, right, from))
   const filtered = filteredByOn(type, nullable, left.aliases, right.aliases)
   const mayBeOut = namesMayBeOut(type, nullable, left, right)
@@ -239,33 +236,6 @@ function addNamedJoin(join: Node, nullable: boolean, from: FromItems): Scoped[] 
   return []
 }
 
-/** The conjuncts of a join's `ON`, and the equalities of its `USING` or `NATURAL`: `undefined` for one that can't be
- *  told. `known`: as for `joinedColumns()`. */
-function joinConditions(join: Node, left: Scoped[], right: Scoped[], known: boolean): (Node | undefined)[] {
-  const columns = joinedColumns(join, left, right, known)
-  // Also those of a side joined to one whose columns aren't known here, which gives no equality.
-  for (const { columns: listed, referenced } of [...left, ...right])
-    for (const name of columns) if (listed.has(name)) referenced.add(listed.get(name)?.name ?? name)
-  const equalities = columns.map((column) => usingEquality(column, left, right))
-  if (join.isNatural && !known) return [undefined]
-  return [...splitAnd(join.quals), ...equalities]
-}
-
-/** The columns a join's `USING` names, or those both sides of a `NATURAL` join have. A side whose columns aren't all
- *  `known` may have any column in common with the other: every column of both sides counts as used. */
-function joinedColumns(join: Node, left: Scoped[], right: Scoped[], known: boolean): string[] {
-  if (!join.isNatural) return namesOf(join.usingClause)
-  if (known) return commonColumns(left, right)
-  for (const alias of [...left, ...right]) referencesAll(alias)
-  return []
-}
-
-/** The names of the columns both sides of a `NATURAL` join have. */
-function commonColumns(left: Scoped[], right: Scoped[]): string[] {
-  const has = (side: Scoped[], name: string) => side.some((alias) => alias.columns.has(name))
-  return left.flatMap((alias) => [...alias.columns.keys()]).filter((name) => has(right, name))
-}
-
 /** A subquery in `FROM`: read as its table when it only filters one, else analyzed once the scope's own tables are
  *  known, its columns unknown here. */
 function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
@@ -283,12 +253,15 @@ function addSubselect(sub: Node, nullable: boolean, from: FromItems): Scoped[] {
 }
 
 /** Whether a null-extended `LATERAL` subquery of the outer `FROM` only fills columns of the outer rows: nothing past
- *  the joins tests its columns, and before an `OFFSET` it joins each outer row to one row at most. */
+ *  the joins tests its columns, no other item needs a row of it, and before an `OFFSET` it joins each outer row to one
+ *  row at most. */
 function onlyFills(sub: Node, from: FromItems): boolean {
   const { select, scope } = from
   const name = sub.alias?.aliasname
   const tests = [...pastJoins(from.filters), ...pageOrder(select, scope)]
   if (mayUse(tests, name, scope) || testedItems(tests, from).has(name)) return false
+  if (from.extendedSides.some(({ names, needed }) => needed.includes(name) && names.some((each) => each !== name)))
+    return false
   // An outer row skipped as several rows moves the page.
   return !select.limitOffset || atMostOneRow(sub.subquery.SelectStmt)
 }
@@ -378,11 +351,4 @@ function columnsOfTarget(
   if (listed === '*') return alias.columns
   const column = columnOf(alias, val, scope)
   return column && [[name ?? listed, column]]
-}
-
-/** The `WITH` query `name` means in `scope`, and the scope around it. */
-function cteNamed(name: string, scope: Scope): { select?: Node | undefined; around: Scope | undefined } | undefined {
-  for (let s: Scope | undefined = scope; s; s = s.parent)
-    if (s.cte?.name === name) return { select: s.cte.select, around: s.parent }
-  return undefined
 }
