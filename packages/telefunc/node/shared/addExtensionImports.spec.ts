@@ -20,9 +20,14 @@ describe('addExtensionImports()', () => {
   })
 
   it('adds none for an import that TypeScript removes', () => {
-    expect(add("import type { Config } from 'telefunc/client'")).toBe(undefined)
-    expect(add("import { type Config } from 'telefunc/client'")).toBe(undefined)
-    expect(add("export type { Config } from 'telefunc/client'")).toBe(undefined)
+    const tsx = '/root/pages/index.tsx'
+    expect(add("import { type Config } from 'telefunc/client'", false, tsx)).toBe(undefined)
+    expect(add("import { Config } from 'telefunc/client'\nexport const config: Config = {}", false, tsx)).toBe(
+      undefined,
+    )
+    expect(add("import { config } from 'telefunc/client'\nconfig.headers = {}", false, tsx)).toContain(
+      '@telefunc/a/client',
+    )
   })
 
   it('adds the server side to server modules only', () => {

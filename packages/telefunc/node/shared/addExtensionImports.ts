@@ -1,5 +1,6 @@
 export { addExtensionImports }
 
+import path from 'node:path'
 import { ts } from 'ts-morph'
 import { getExtensionImports, type Extensions } from './extensionImports.js'
 import { getMagicString } from './getMagicString.js'
@@ -13,7 +14,7 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
   if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
     return undefined
   }
-  const imports = getImports(parseModule(code, id))
+  const imports = getImports(code, id)
   const extensionImports = getExtensionImports(id, imports, extensions, isServerCompile)
   if (extensionImports.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
@@ -21,32 +22,37 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
   return getMagicStringResult()
 }
 
-/** What the module imports, also with `export … from` and `import()`. */
-function getImports(file: ts.SourceFile): string[] {
-  const imports: string[] = []
+/** What the module imports, also with `export … from` and `import()`. In TypeScript, without what only types need. */
+function getImports(code: string, id: string): string[] {
+  if (!['.ts', '.tsx', '.mts', '.cts'].includes(path.extname(id))) return getSpecifiers(parseModule(code, id))
+  let imports: string[] = []
+  const readImports = (file: ts.SourceFile) => {
+    imports = getSpecifiers(file)
+    return file
+  }
+  ts.transpileModule(code, {
+    fileName: id,
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
+    transformers: { after: [() => readImports] },
+  })
+  return imports
+}
+
+function getSpecifiers(file: ts.SourceFile): string[] {
+  const specifiers: string[] = []
   // Not recursive: minified code can nest thousands of expressions
   const nodes: ts.Node[] = [file]
   for (const node of nodes) {
     const specifier = getSpecifier(node)
-    if (specifier && ts.isStringLiteralLike(specifier)) imports.push(specifier.text)
+    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.push(specifier.text)
     ts.forEachChild(node, (child) => {
       nodes.push(child)
     })
   }
-  return imports
+  return specifiers
 }
 
 function getSpecifier(node: ts.Node): ts.Expression | undefined {
-  if (ts.isImportDeclaration(node) && !isErased(node.importClause)) return node.moduleSpecifier
-  if (ts.isExportDeclaration(node) && !node.isTypeOnly) return node.moduleSpecifier
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0]
-}
-
-/** Whether TypeScript removes the import, as with `import type { A }` and `import { type A }`. */
-function isErased(clause: ts.ImportClause | undefined): boolean {
-  if (!clause) return false
-  if (clause.isTypeOnly) return true
-  const { name, namedBindings } = clause
-  if (name || !namedBindings || !ts.isNamedImports(namedBindings)) return false
-  return namedBindings.elements.every(({ isTypeOnly }) => isTypeOnly)
 }
