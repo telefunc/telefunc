@@ -228,6 +228,8 @@ Call <Link href="/close">`close()`</Link> on the returned value when leaving a d
 
 When your server restarts, or the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. Call the telefunction again: it returns the same document, so your editor stays as it is, and sends what the user wrote meanwhile.
 
+It emits `destroy` after `close()`, and once `read` returned `false`.
+
 
 ## See also
 
