@@ -1,7 +1,7 @@
 {
   "name": "@telefunc/yjs",
   "version": "0.1.0",
-  "description": "Yjs for Telefunc: return a Y.Doc from a telefunction and share it between browsers and servers.",
+  "description": "Yjs for Telefunc: return a Doc from a telefunction and share it between browsers and servers.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/yjs#readme",
   "repository": {
     "type": "git",
@@ -57,7 +57,7 @@
     "@telefunc/room": ">=0.1.0",
     "telefunc": ">=0.4.3",
     "y-protocols": ">=1.0.6",
-    "yjs": "^13.6.20"
+    "yjs": "^13.6.26"
   },
   "peerDependenciesMeta": {
     "@telefunc/room": {
