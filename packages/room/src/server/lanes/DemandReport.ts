@@ -1,6 +1,7 @@
 export { DemandReport }
 export type { DemandReportOwner }
 
+import { getRoomPlane } from '../../backend/plane.js'
 import type { DemandEntry, WhoEntry } from '../common/protocol.js'
 import { hasEntry, toggle, toggleEntry } from '../../utils/sets.js'
 
@@ -32,7 +33,7 @@ class DemandSets {
  *  from; and who at each page here receives what. */
 class DemandReport {
   /** The reports of this process carry it, so its own echo is told apart. */
-  readonly instance = crypto.randomUUID()
+  readonly instance = getRoomPlane().serverName()
   /** Its `except` is set whether or not the track is planned. */
   private readonly planned = new DemandSets()
   /** The planned tracks of every member that are fetched by member. */

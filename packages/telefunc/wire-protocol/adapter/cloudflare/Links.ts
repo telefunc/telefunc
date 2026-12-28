@@ -245,6 +245,32 @@ class Links {
     return this.withDeadline(line, entry, deadline)
   }
 
+  /** What `open` opens beside the calls, as a WebSocket: the calls to `target` made from
+   *  here on go once it is open. `onLate` gets one that opened past the deadline. */
+  async openFirst<T>(
+    target: LinkTarget,
+    open: () => Promise<T>,
+    { onLate, ...options }: CallOptions & { onLate: (opened: T) => void },
+  ): Promise<T> {
+    this.checkWanted(target.name, options)
+    let waiting = true
+    const opening = async () => {
+      try {
+        const opened = await open()
+        if (!waiting) onLate(opened)
+        return async () => opened
+      } catch (error) {
+        this.pauseIfOverloaded(target.name, error)
+        throw error
+      }
+    }
+    try {
+      return await this.call(target, opening(), options)
+    } finally {
+      waiting = false
+    }
+  }
+
   private invokeOn<T>(entry: Entry, invoke: Invoke<TelefuncExtensionStub, T>) {
     return (carrier: ActiveCarrier): Promise<T> => {
       if (carrier.kind === 'unary') return invoke(carrier.peer)
@@ -295,6 +321,11 @@ class Links {
     const left = pause.until - Date.now()
     if (left <= 0) this.pauses.delete(target)
     return Math.max(left, 0)
+  }
+
+  private pauseIfOverloaded(target: string, error: unknown): void {
+    if (!isOverloaded(error)) return
+    this.pauses.set(target, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
   }
 
   private sweepPauses(): void {
@@ -513,9 +544,7 @@ class Links {
       this.answerEntry(entry, answer)
     } catch (error) {
       this.rejectEntry(entry, error)
-      if (isOverloaded(error)) {
-        this.pauses.set(line.target.name, { until: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS, error })
-      }
+      this.pauseIfOverloaded(line.target.name, error)
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
         if (carrier.kind === 'open') this.dispose(line, carrier)

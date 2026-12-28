@@ -1,0 +1,237 @@
+export { ConnectedServers, SERVER_LEFT, SERVER_TAG }
+export type { ServerHello, ServerSocket, ServerSocketHost }
+
+import { getOrCreate } from '../../../utils/getOrCreate.js'
+import { hasProp } from '../../../utils/hasProp.js'
+import { assert } from '../../../utils/assert.js'
+import type { MemberPlacement } from './extensions.js'
+import { sessionOf, serverOf } from './serverNames.js'
+import { textColumn, type DurableStorage } from './sqlStorage.js'
+
+// The servers (session Durable Objects) that take messages from this object, each by the
+// one WebSocket it opened to it. The socket stays open while this object sleeps and ends
+// with its server, so a server is connected exactly as long as it can be sent to, and
+// nothing about it is renewed. The types name no Cloudflare global, so that
+// telefunc/__internal type-checks without @cloudflare/workers-types.
+
+/** What a server says as it connects: its connection's name (`serverNames.ts`), the bucket
+ *  its session was placed in, the extension it wants and the first scope it takes. */
+type ServerHello = { connection: string; bucket: string; extension: string | null; scope: string | null }
+
+type ServerSocket = {
+  close(code: number, reason: string): void
+  serializeAttachment(value: unknown): void
+  deserializeAttachment(): unknown
+}
+type ServerSocketHost = {
+  readonly storage: DurableStorage
+  acceptWebSocket(socket: ServerSocket, tags: string[]): void
+  getWebSockets(tag: string): ServerSocket[]
+}
+
+type Connected = {
+  connection: string
+  bucket: string
+  socket: ServerSocket
+  /** The scopes it takes, each with whether its socket's attachment holds it. */
+  scopes: Map<string, 'attached' | 'stored'>
+}
+
+/** Tells a server's socket from a page's. */
+const SERVER_TAG = 'telefunc:server'
+/** The close code of a server that needs nothing more here. */
+const SERVER_LEFT = 1000
+/** The close code of a connection this object gave up: its server opens another if it still runs. */
+const CONNECTION_DROPPED = 4000
+/** The characters of scopes an attachment holds: two bytes each at most, of the 16 KB it may have. */
+const ATTACHED_SCOPES_MAX = 7_500
+
+class ConnectedServers {
+  private readonly host: ServerSocketHost
+  /** By the id of the server's session Durable Object. */
+  private readonly servers = new Map<string, Connected>()
+  /** By scope, the servers that take it, by that id. */
+  private readonly takers = new Map<string, Map<string, MemberPlacement>>()
+
+  constructor(host: ServerSocketHost) {
+    this.host = host
+    const { sql } = host.storage
+    sql.exec(
+      'DROP TABLE IF EXISTS telefunc_lease; DROP TABLE IF EXISTS telefunc_lease_holder; DROP TABLE IF EXISTS telefunc_lease_grant',
+    )
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS telefunc_server_scope ' +
+        '(connection TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (connection, scope)) WITHOUT ROWID',
+    )
+    for (const socket of host.getWebSockets(SERVER_TAG)) {
+      const attached = attachmentOf(socket)
+      if (attached === null) continue
+      const connected = this.add({ ...attached, socket, scopes: new Map() })
+      for (const scope of attached.scopes) this.addScope(connected, scope, 'attached')
+    }
+    for (const row of sql.exec('SELECT connection, scope FROM telefunc_server_scope').toArray()) {
+      const connection = textColumn(row, 'connection')
+      const connected = this.connected(connection)
+      if (connected === undefined) this.deleteStored(connection)
+      else this.addScope(connected, textColumn(row, 'scope'), 'stored')
+    }
+  }
+
+  /** Returns the server this one replaces, if any: an earlier run of the same session
+   *  Durable Object, which is gone. */
+  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello): string | null {
+    this.host.acceptWebSocket(socket, [SERVER_TAG])
+    const earlier = this.servers.get(sessionOf(connection))
+    if (earlier !== undefined) this.drop(earlier)
+    const connected = this.add({ connection, bucket, socket, scopes: new Map() })
+    if (scope === null) attach(connected)
+    else this.take(connection, [scope])
+    if (earlier === undefined || serverOf(earlier.connection) === serverOf(connection)) return null
+    return serverOf(earlier.connection)
+  }
+
+  /** The server whose connection ended, or null where it has another, or was given up here. */
+  closed(socket: ServerSocket): string | null {
+    const connection = attachmentOf(socket)?.connection
+    if (connection === undefined) return null
+    const connected = this.connected(connection)
+    if (connected === undefined) return null
+    this.remove(connected)
+    socket.serializeAttachment(null)
+    return serverOf(connection)
+  }
+
+  /** Whether the connection is open here: a write that names one that isn't changes nothing. */
+  has(connection: string): boolean {
+    return this.connected(connection) !== undefined
+  }
+
+  hasServer(server: string): boolean {
+    const connected = this.servers.get(sessionOf(server))
+    return connected !== undefined && serverOf(connected.connection) === server
+  }
+
+  /** False where the connection isn't open here. */
+  take(connection: string, scopes: readonly string[]): boolean {
+    const connected = this.connected(connection)
+    if (connected === undefined) return false
+    for (const scope of scopes) {
+      if (connected.scopes.has(scope)) continue
+      if (attachedLength(connected) + scope.length <= ATTACHED_SCOPES_MAX) {
+        this.addScope(connected, scope, 'attached')
+        continue
+      }
+      this.host.storage.sql.exec(
+        'INSERT INTO telefunc_server_scope (connection, scope) VALUES (?, ?)',
+        connection,
+        scope,
+      )
+      this.addScope(connected, scope, 'stored')
+    }
+    attach(connected)
+    return true
+  }
+
+  /** False where the connection isn't open here. */
+  release(connection: string, scopes: readonly string[]): boolean {
+    const connected = this.connected(connection)
+    if (connected === undefined) return false
+    const { sql } = this.host.storage
+    for (const scope of scopes) {
+      if (connected.scopes.get(scope) === 'stored') {
+        sql.exec('DELETE FROM telefunc_server_scope WHERE connection = ? AND scope = ?', connection, scope)
+      }
+      connected.scopes.delete(scope)
+      this.removeTaker(connection, scope)
+    }
+    attach(connected)
+    return true
+  }
+
+  /** The session Durable Objects that take one of `scopes`, each once. */
+  takersOf(scopes: readonly string[]): MemberPlacement[] {
+    const placements = new Map<string, MemberPlacement>()
+    for (const scope of scopes) {
+      for (const [session, placement] of this.takers.get(scope) ?? []) placements.set(session, placement)
+    }
+    return [...placements.values()]
+  }
+
+  /** Gives up the connections of the session Durable Objects `sessions`, which missed
+   *  what they had to get: each opens another and looks at what it missed. Returns the
+   *  servers they were of. */
+  reconnect(sessions: readonly string[]): string[] {
+    const servers: string[] = []
+    for (const session of sessions) {
+      const connected = this.servers.get(session)
+      if (connected === undefined) continue
+      this.drop(connected)
+      servers.push(serverOf(connected.connection))
+    }
+    return servers
+  }
+
+  private connected(connection: string): Connected | undefined {
+    const connected = this.servers.get(sessionOf(connection))
+    if (connected?.connection !== connection) return undefined
+    return connected
+  }
+
+  private add(connected: Connected): Connected {
+    this.servers.set(sessionOf(connected.connection), connected)
+    return connected
+  }
+
+  private addScope(connected: Connected, scope: string, kept: 'attached' | 'stored'): void {
+    connected.scopes.set(scope, kept)
+    const session = sessionOf(connected.connection)
+    getOrCreate(this.takers, scope, () => new Map()).set(session, { member: session, bucket: connected.bucket })
+  }
+
+  private removeTaker(connection: string, scope: string): void {
+    const takers = this.takers.get(scope)
+    takers?.delete(sessionOf(connection))
+    if (takers?.size === 0) this.takers.delete(scope)
+  }
+
+  /** Its socket counts as open here until its server answers the close, so its attachment
+   *  goes first: a later run of this object leaves it out. */
+  private drop(connected: Connected): void {
+    this.remove(connected)
+    connected.socket.serializeAttachment(null)
+    connected.socket.close(CONNECTION_DROPPED, 'dropped')
+  }
+
+  private remove({ connection, scopes }: Connected): void {
+    this.servers.delete(sessionOf(connection))
+    for (const scope of scopes.keys()) this.removeTaker(connection, scope)
+    if ([...scopes.values()].includes('stored')) this.deleteStored(connection)
+  }
+
+  private deleteStored(connection: string): void {
+    this.host.storage.sql.exec('DELETE FROM telefunc_server_scope WHERE connection = ?', connection)
+  }
+}
+
+function attach({ socket, connection, bucket, scopes }: Connected): void {
+  socket.serializeAttachment({ connection, bucket, scopes: attachedScopes(scopes) })
+}
+
+function attachedScopes(scopes: Connected['scopes']): string[] {
+  return [...scopes.keys()].filter((scope) => scopes.get(scope) === 'attached')
+}
+
+function attachedLength({ scopes }: Connected): number {
+  let length = 0
+  for (const scope of attachedScopes(scopes)) length += scope.length
+  return length
+}
+
+/** What `attach()` left with a socket; null once this object gave its connection up. */
+function attachmentOf(socket: ServerSocket): { connection: string; bucket: string; scopes: string[] } | null {
+  const value = socket.deserializeAttachment()
+  if (value === null) return null
+  assert(hasProp(value, 'connection', 'string') && hasProp(value, 'bucket', 'string'))
+  assert(hasProp(value, 'scopes', 'string[]'))
+  return value
+}

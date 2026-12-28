@@ -61,6 +61,16 @@ class RoomPlane {
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 
+  /** `RoomDriver.checkInMs`. */
+  get checkInMs(): number {
+    return this.driver.checkInMs
+  }
+
+  /** `RoomDriver.serverName()`, or a new random name where the backend doesn't name servers. */
+  serverName(): string {
+    return this.driver.serverName?.() ?? crypto.randomUUID()
+  }
+
   /** The value of `work`, a public call whose steps go through `store`; its answer is
    *  read at its close (`BackendCall.run`). */
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {

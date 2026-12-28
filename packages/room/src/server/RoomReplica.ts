@@ -151,7 +151,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
-    this.hosting = new RoomHosting({ incarnation })
+    this.hosting = new RoomHosting({ incarnation, onFailed: () => this.heartbeat.sooner() })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,

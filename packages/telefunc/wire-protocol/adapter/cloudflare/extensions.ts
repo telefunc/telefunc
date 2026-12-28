@@ -15,16 +15,19 @@ export type {
   CloudflarePlaneKit,
   CloudflareRegions,
   MemberPlacement,
+  ServerEnd,
   TelefuncExtensionNamespace,
 }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { servePlane } from '../../backend/driver.js'
-import type { BackendReceiver, BroadcastRoute, PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
+import type { PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
 import { currentBroadcastMember } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
-import type { Links } from './Links.js'
+import type { Links, LinkTarget } from './Links.js'
+import type { ConnectedServers } from './ConnectedServers.js'
+import type { ServerConnection } from './ServerConnection.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './linkProtocol.js'
 import type { DurableStorage } from './sqlStorage.js'
 
@@ -59,6 +62,10 @@ type CloudflareLinks = {
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
+  /** The servers with a connection open to this Durable Object, and what each takes. */
+  servers: Pick<ConnectedServers, 'has' | 'hasServer' | 'take' | 'takersOf'>
+  /** Asks a server's session Durable Object whether it still is that run: false starts another. */
+  isHere(server: string): Promise<boolean>
   /** Sends through Broadcast's regions from this Durable Object. */
   regions: CloudflareRegions
   links: CloudflareLinks
@@ -79,20 +86,29 @@ type CloudflareMember = {
   /** The bucket the session was placed in, from the request that reached it; null before
    *  one did. */
   readonly bucket: string | null
-  /** This incarnation of the session DO, as a driver's `hostKey()`. */
+  /** This server, one run of the session DO, as a driver's `hostKey()`. */
   readonly hostKey: string
-  /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a
-   *  sender that keeps its own list of receivers; returns what stops them. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
+  /** This server's one connection to `target`, a Durable Object of the extension. */
+  connectionTo(target: LinkTarget, extension: string): Pick<ServerConnection, 'subscribe' | 'attemptOf' | 'runTaking'>
 }
 
 /** The methods an extension's Durable Object serves, by name, which are
  *  all a call can reach of it. */
 type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
 
-/** An extension's part of a Durable Object: its methods and its alarm. */
+/** How a server's connection ended: it `left`, as it takes nothing more; it is `gone`, as
+ *  another run of its session DO opened one; or the connection `broke`, which leaves open
+ *  whether the server is still there. */
+type ServerEnd = 'left' | 'gone' | 'broke'
+
+/** An extension's part of a Durable Object: its methods, its alarm, and what it has to say
+ *  of the servers that connect to it. */
 type CloudflareExtensionDurableObject = {
   methods: CloudflareExtensionMethods
+  /** Whether anything more comes on `scope`: a server can't take one that ended. */
+  hasScope?(scope: string): boolean
+  /** The server's connection here ended. */
+  serverEnded?(server: string, end: ServerEnd): Promise<void>
   alarm?(): Promise<void>
 }
 

@@ -86,6 +86,7 @@ type RoomPlaneKit = {
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
   publishedBytes: typeof publishedBytes
+  CHECK_IN_MS: number
 }
 
 /** Each lane is its own ordering domain: one semantic, one control, one demand, one per
@@ -381,6 +382,13 @@ type RoomSubscriptionSource = {
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
+  /** How often a server with a room open checks in: it renews its lease there and repairs
+   *  what it missed. A server that died is found once its lease lapses, two check-ins
+   *  later, unless the backend tells before. */
+  readonly checkInMs: number
+  /** Only of a backend that tells when a server is gone: this server's name, which its
+   *  leases and its demand carry, undefined where it can't host. It holds no `:`. */
+  serverName?(): string | undefined
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>

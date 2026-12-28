@@ -73,8 +73,9 @@ type BroadcastForwardRequest = {
   members: string[]
   settled?: true
 }
-/** Count failed member calls and missing owed routes, retaining one cause. */
-type ForwardLoss = { lost: number; reason: CarriedError }
+/** Count failed member calls and missing owed routes, retaining one cause. `failed`: the
+ *  member DOs whose call failed. */
+type ForwardLoss = { lost: number; reason: CarriedError; failed: string[] }
 /** What a delivery lost, of its `total` member DOs, by the time it is answered to its sender. */
 type DeliveryLoss = ForwardLoss & { total: number }
 /** A key's authority's answer to a publish: its `seq`, or what its delivery lost, which

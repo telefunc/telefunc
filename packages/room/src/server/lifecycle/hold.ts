@@ -12,7 +12,8 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS } from '../common/constants.js'
+import { leaseTtlMs } from '../common/liveness.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import type { RoomCheck } from '../store/checkIn.js'
@@ -112,7 +113,19 @@ function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void
   const { before, after } = change
   if (after.closesIn !== undefined) return scheduleClose(room, after.closesIn)
   if (before.holds === 0 || before.joins > 0 !== after.joins > 0) {
-    void extendLapse(room, after, { firstHold: before.holds === 0 }).catch(reportRoomError)
+    void extendLapseUntilDone(room, after, before.holds === 0)
+  }
+}
+
+/** Again while it fails: until it wrote, a held room's head may lapse as an unheld one's. */
+async function extendLapseUntilDone(room: RoomIncarnation, held: HoldRecord, firstHold: boolean): Promise<void> {
+  for (;;) {
+    try {
+      return await extendLapse(room, held, { firstHold })
+    } catch (error) {
+      reportRoomError(error)
+      await new Promise((resolve) => unrefTimer(setTimeout(resolve, ROOM_HEARTBEAT_INTERVAL_MS)))
+    }
   }
 }
 
@@ -142,7 +155,7 @@ async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<vo
 }
 
 /** A held room's head lapses once its holders' leases would have lapsed and its timeout
- *  passed, plus a heartbeat. Each heartbeat pushes it out when less than that is left. A
+ *  passed, plus a check-in. Each check-in pushes it out when less than that is left. A
  *  first hold always writes: the head lapses as a new room's until then. A `head` already
  *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
@@ -162,7 +175,7 @@ async function extendLapse(
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
-    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) {
+    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - getRoomPlane().checkInMs) {
       return
     }
     const result = await direct.compareExchangeHead(
@@ -181,7 +194,7 @@ async function extendLapse(
 /** The `ttlMs` of a held room's head: none where its timeout never ends. */
 function heldHeadTtl(timeout: number): number | undefined {
   if (timeout === Infinity) return undefined
-  return ROOM_LEASE_TTL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
+  return leaseTtlMs() + timeout + 2 * getRoomPlane().checkInMs
 }
 
 /** One close timer per room in this process, with the incarnation it closes; it

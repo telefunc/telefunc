@@ -83,6 +83,7 @@ type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
 /** Room's driver on a Redis backend: its store and lanes on `connection`,
  *  keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
+  readonly checkInMs: number
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
   /** A Cluster's last commit per lane, by the lane's channel. */
@@ -91,6 +92,7 @@ class RedisRoomDriver implements RoomDriver {
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
     this.kit = kit
+    this.checkInMs = kit.CHECK_IN_MS
   }
 
   readHead(roomId: string): Promise<RoomHead | null> {

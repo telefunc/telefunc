@@ -15,14 +15,21 @@ import { GcRegistry } from '../utils/GcRegistry.js'
 import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { preloadBundledEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
-import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
 import {
   CloudflareBroadcast,
-  BROADCAST_LEASE_EXTENSION,
+  SCOPE_REFUSED_STATUS,
+  SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
+import {
+  ConnectedServers,
+  SERVER_LEFT,
+  SERVER_TAG,
+  type ServerHello,
+} from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
+import { SERVERS_EXTENSION, type ServerMethods } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
+import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
 import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
-import type { BroadcastLeaseMethods } from '../wire-protocol/adapter/cloudflare/broadcastRpc.js'
 import {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
   TELEFUNC_SHARD_HEADER,
@@ -37,6 +44,7 @@ import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
+  type ServerEnd,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
 import {
@@ -145,13 +153,15 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   // One class for every role; an instance's name decides which: a session shard, a
   // Broadcast key authority or relay, or an extension's `durableObject`.
   const TelefuncDurableObject = class extends DurableObject<Cloudflare.Env> {
-    private authorityState: CloudflareBroadcastAuthorityState | undefined
+    /** Where servers take messages from this object: those with a connection open to it. */
+    private connectedServers: ConnectedServers | undefined
+    /** Where it is a Broadcast key's authority: the key's `seq`. */
+    private keySequences: SequenceBlocks | undefined
     private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
-    private readonly leases: BroadcastLeaseMethods = {
-      telefuncBroadcastGrant: (member) => this.authority().grant(member),
-      telefuncBroadcastHold: (request) => this.authority().hold(request),
-      telefuncBroadcastRenew: async (request) => this.authority().renew(request),
-      telefuncBroadcastRelease: (request) => this.authority().release(request),
+    private readonly serverMethods: ServerMethods = {
+      take: async (connection, scopes) => this.takeScopes(connection, scopes),
+      release: async (connection, scopes) => this.servers().release(connection, scopes),
+      isHere: async (server) => server === this.member.hostKey,
     }
     private readonly member = broadcast.member(this.ctx.id.toString(), this.links)
     private session: ChannelMux | undefined
@@ -170,8 +180,9 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return this.session
     }
 
-    private authority = (): CloudflareBroadcastAuthorityState =>
-      (this.authorityState ??= new CloudflareBroadcastAuthorityState(this.ctx))
+    private servers = (): ConnectedServers => (this.connectedServers ??= new ConnectedServers(this.ctx))
+
+    private sequences = (): SequenceBlocks => (this.keySequences ??= new SequenceBlocks(this.ctx.storage.sql))
 
     private getStoredExtension = (): string | undefined =>
       (this.storedExtension ??= this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY))
@@ -186,12 +197,76 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           `Telefunc's Vite plugin?`,
       )
       const { links } = this
-      const durableObject = extension.durableObject(this.ctx, { regions: broadcast.regions(links), links })
+      const durableObject = extension.durableObject(this.ctx, {
+        servers: this.servers(),
+        isHere: (server) => broadcast.isHere(links, server),
+        regions: broadcast.regions(links, this.giveUpConnections),
+        links,
+      })
       this.extension = { name, durableObject }
       return durableObject
     }
 
+    /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
+    private claimedBy = (name: string): CloudflareExtensionDurableObject => {
+      const storedName = this.getStoredExtension()
+      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
+      const durableObject = this.getExtensionDurableObject(name)
+      if (storedName === undefined) {
+        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
+        this.storedExtension = name
+      }
+      return durableObject
+    }
+
+    /** A server opens its connection. */
+    private connectServer = (hello: ServerHello): Response => {
+      let durableObject: CloudflareExtensionDurableObject | undefined
+      if (hello.extension !== null) durableObject = this.claimedBy(hello.extension)
+      if (hello.scope !== null && durableObject?.hasScope?.(hello.scope) === false) {
+        return new Response(null, { status: SCOPE_REFUSED_STATUS })
+      }
+      const { 0: theirs, 1: ours } = new WebSocketPair()
+      const replaced = this.servers().open(ours, hello)
+      if (replaced !== null) this.serverEnded(replaced, 'gone')
+      return new Response(null, { status: 101, webSocket: theirs })
+    }
+
+    private takeScopes = (connection: string, scopes: string[]): string[] | null => {
+      const refused: string[] = []
+      const name = this.getStoredExtension()
+      if (name !== undefined) {
+        const durableObject = this.getExtensionDurableObject(name)
+        refused.push(...scopes.filter((scope) => durableObject.hasScope?.(scope) === false))
+      }
+      const taken = scopes.filter((scope) => !refused.includes(scope))
+      if (!this.servers().take(connection, taken)) return null
+      return refused
+    }
+
+    private giveUpConnections = (sessions: string[]): void => {
+      for (const server of this.servers().reconnect(sessions)) this.serverEnded(server, 'broke')
+    }
+
+    private serverEnded = (server: string, end: ServerEnd): void => {
+      const name = this.getStoredExtension()
+      if (name === undefined) return
+      const ending = this.getExtensionDurableObject(name).serverEnded?.(server, end)
+      if (ending !== undefined) this.ctx.waitUntil(ending)
+    }
+
+    private isServerSocket = (ws: WebSocket): boolean => this.ctx.getTags(ws).includes(SERVER_TAG)
+
+    private serverSocketClosed = (ws: WebSocket, code: number): void => {
+      const server = this.servers().closed(ws)
+      if (server === null) return
+      if (code === SERVER_LEFT) this.serverEnded(server, 'left')
+      else this.serverEnded(server, 'broke')
+    }
+
     async fetch(request: Request) {
+      const hello = request.headers.get(SERVER_HELLO_HEADER)
+      if (hello !== null) return this.connectServer(JSON.parse(decodeURIComponent(hello)))
       return this.getSession().runInHost(async () => {
         const target = readForwardedTarget(request)
         if (target) this.member.bucket = target.locationBucket
@@ -217,10 +292,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
+      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, code)
       return this.getSession().runInHost(() => crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean))
     }
 
     webSocketError(ws: WebSocket) {
+      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, 1006)
       return this.getSession().runInHost(() => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
@@ -228,7 +305,11 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return new LinkEnd((frame) => {
         switch (frame.kind) {
           case 'publish':
-            return broadcast.publishToSubscribers(this.authority(), this.links, frame.request)
+            return broadcast.publishToSubscribers(
+              { sequences: this.sequences(), servers: this.servers() },
+              this.links,
+              frame.request,
+            )
           case 'forward':
             return broadcast.forwardToBucket(this.links, frame)
           case 'deliver':
@@ -241,25 +322,14 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** The RPC method every extension's `durableObject` is called through. */
     async telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown> {
-      if (name === BROADCAST_LEASE_EXTENSION) {
-        return durableObjectMethod(this.leases, name, method)(args)
-      }
-      const storedName = this.getStoredExtension()
-      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
-      const call = durableObjectMethod(this.getExtensionDurableObject(name).methods, name, method)
-      if (storedName === undefined) {
-        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
-        this.storedExtension = name
-      }
-      return call(args)
+      if (name === SERVERS_EXTENSION) return durableObjectMethod(this.serverMethods, name, method)(args)
+      return durableObjectMethod(this.claimedBy(name).methods, name, method)(args)
     }
 
-    /** An extension's `durableObject` schedules its alarms; a Broadcast key's authority,
-     *  which belongs to no extension, its sweep. */
+    /** An extension's `durableObject` schedules its alarms. */
     async alarm(): Promise<void> {
       const name = this.getStoredExtension()
-      if (name === undefined) return this.authority().alarm()
-      await this.getExtensionDurableObject(name).alarm?.()
+      if (name !== undefined) await this.getExtensionDurableObject(name).alarm?.()
     }
   }
 
@@ -304,6 +374,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const forwardedHeaders = new Headers(request.headers)
       forwardedHeaders.set(TELEFUNC_SHARD_HEADER, sessionInstanceName)
       forwardedHeaders.set(TELEFUNC_BROADCAST_BUCKET_HEADER, locationBucket)
+      forwardedHeaders.delete(SERVER_HELLO_HEADER)
       const forwardedRequest = new Request(request, { headers: forwardedHeaders })
 
       return namespace

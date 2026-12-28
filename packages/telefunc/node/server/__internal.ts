@@ -88,6 +88,8 @@ export type {
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
+  MemberPlacement,
+  ServerEnd,
   TelefuncExtensionNamespace,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
@@ -96,20 +98,8 @@ export type {
 } from '../../wire-protocol/adapter/cloudflare/linkProtocol.js'
 export { viewedInvoke } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
-export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
-export {
-  HolderGrants,
-  Leases,
-  LEASE_CALL_DEADLINE_MS,
-  LEASE_RENEW_EVERY_MS,
-  renewsAfterPause,
-  leaseRegistered,
-} from '../../wire-protocol/adapter/cloudflare/leases.js'
-export type {
-  LeaseOrder,
-  LeaseRegistered,
-  LeaseRemoved,
-} from '../../wire-protocol/adapter/cloudflare/leases.js'
+export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
+export type { ScopeAttempt } from '../../wire-protocol/adapter/cloudflare/ServerConnection.js'
 export {
   blobColumn,
   integerColumn,

@@ -10,15 +10,6 @@ const mocks = vi.hoisted(() => {
     handleDurableClose: vi.fn(),
   }
 
-  class MockCloudflareBroadcastAuthorityState {
-    readonly state: DurableObjectState
-
-    constructor(state: DurableObjectState) {
-      this.state = state
-      mocks.authorityInstances.push(this)
-    }
-  }
-
   class MockCloudflareBroadcast {
     readonly options: unknown
     readonly links = () =>
@@ -62,8 +53,6 @@ const mocks = vi.hoisted(() => {
     jsonResponse,
     telefuncMock: vi.fn(async () => jsonResponse()),
     transportInstances: new Array<MockCloudflareBroadcast>(),
-    authorityInstances: new Array<MockCloudflareBroadcastAuthorityState>(),
-    MockCloudflareBroadcastAuthorityState,
     MockCloudflareBroadcast,
   }
 })
@@ -106,12 +95,9 @@ vi.mock('../../../node/server/runTelefunc/loadTelefuncFilesUsingVite.js', () => 
   preloadBundledEntry: vi.fn(async () => {}),
 }))
 
-vi.mock('./CloudflareBroadcastAuthorityState.js', () => ({
-  CloudflareBroadcastAuthorityState: mocks.MockCloudflareBroadcastAuthorityState,
-}))
-
 vi.mock('./CloudflareBroadcast.js', () => ({
   CloudflareBroadcast: mocks.MockCloudflareBroadcast,
+  SERVER_HELLO_HEADER: 'x-telefunc-server-hello',
 }))
 
 import { Telefunc } from '../../../serve/cloudflare.js'
@@ -153,7 +139,6 @@ beforeEach(() => {
   mocks.telefuncMock.mockClear()
   mocks.telefuncMock.mockResolvedValue(mocks.jsonResponse())
   mocks.transportInstances.length = 0
-  mocks.authorityInstances.length = 0
 })
 
 afterEach(() => disposeBackend())
@@ -246,7 +231,7 @@ describe('cloudflare adapter entrypoint', () => {
     const env: Cloudflare.Env = {}
     const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })
     const DurableClass = tf.TelefuncDurableObject
-    const ctx = durableObjectState('telefunc-shard-weur-1')
+    const ctx = { ...durableObjectState('telefunc-shard-weur-1'), getTags: () => [] }
     // The class's public type is a `DurableObject`, which names none of the methods Cloudflare calls on it.
     const instance = new DurableClass(ctx, env) as InstanceType<typeof DurableClass> & {
       fetch(request: Request): Promise<Response>
@@ -255,7 +240,6 @@ describe('cloudflare adapter entrypoint', () => {
     }
 
     expect(mocks.crosswsAdapter.handleDurableInit).not.toHaveBeenCalled()
-    expect(mocks.authorityInstances).toHaveLength(0)
 
     mocks.crosswsAdapter.handleDurableUpgrade.mockResolvedValue(new Response('upgrade'))
     const upgradeResponse = await instance.fetch(

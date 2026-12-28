@@ -35,7 +35,9 @@ type RoomHeartbeatOptions = {
  *  finds is acted on, as what this server missed, or what one that crashed left. It runs
  *  while the room is open and this process observes it, owns an inbox, or reports demand. */
 class RoomHeartbeat {
-  private timer: ReturnType<typeof setInterval> | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  /** When `timer` fires. */
+  private dueAt = 0
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
 
@@ -60,10 +62,30 @@ class RoomHeartbeat {
     const { reporting } = this.demandExchange.outgoingDemand
     const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
-      this.timer = unrefTimer(setInterval(() => void this.tick().catch(reportRoomError), ROOM_HEARTBEAT_INTERVAL_MS))
+      this.beatIn(getRoomPlane().checkInMs)
     } else if (!on && this.timer) {
-      clearInterval(this.timer)
+      clearTimeout(this.timer)
       this.timer = null
+    }
+  }
+
+  /** A write failed that the next beat redoes: it comes `ROOM_HEARTBEAT_INTERVAL_MS` from now at the latest. */
+  sooner(): void {
+    if (this.timer && this.dueAt > Date.now() + ROOM_HEARTBEAT_INTERVAL_MS) this.beatIn(ROOM_HEARTBEAT_INTERVAL_MS)
+  }
+
+  private beatIn(delay: number): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.dueAt = Date.now() + delay
+    this.timer = unrefTimer(setTimeout(() => void this.beat().catch(reportRoomError), delay))
+  }
+
+  private async beat(): Promise<void> {
+    this.beatIn(getRoomPlane().checkInMs)
+    try {
+      await this.tick()
+    } finally {
+      if (this.hosting.owes) this.sooner()
     }
   }
 

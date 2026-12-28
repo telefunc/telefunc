@@ -70,6 +70,7 @@ import {
 } from 'telefunc/__internal'
 import { SortedIds, compareCodePoints } from '../utils/SortedIds.js'
 import { TIMER_DELAY_MAX_MS } from '../shared/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
 import { MemoryCommitQueue, type MemoryAttempt } from './MemoryCommitQueue.js'
 import { assert } from '../utils/assert.js'
 
@@ -365,6 +366,7 @@ class EndedAttempt extends DriverAttempt {
 }
 
 class MemoryRoomDriver implements RoomDriver {
+  readonly checkInMs = ROOM_HEARTBEAT_INTERVAL_MS
   private readonly rooms = new Map<string, RoomRecord>()
   /** The ids of the rooms whose head names an incarnation, which are the listing, in
    *  code point order, so a page reads only its own ids. The first list sorts them,
