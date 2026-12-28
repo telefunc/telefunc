@@ -767,6 +767,12 @@ export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d
       ],
     },
     {
+      name: 'placeholders side by side in a template literal type',
+      code: 'export function onCall(a: `id-${number}${number}-end`, b: `${string}${number}`) {}',
+      accepted: ["'id-12-end', 'a1'"],
+      refused: ["'id-xx-end', 'a1'", "'id-1-end', 'a1'", "'id-12-end', 'ab'"],
+    },
+    {
       name: 'a bigint in a template literal type',
       code: 'export function onCall(a: `id-${bigint}`) {}',
       accepted: ["'id-0'", "'id--12'", "'id-0x1f'", `'id-${'9'.repeat(310)}'`],

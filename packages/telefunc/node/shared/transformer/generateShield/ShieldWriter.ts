@@ -238,10 +238,6 @@ function writeTemplate({ texts, types }: ts.TemplateLiteralType): string {
     if (type.flags & TypeFlags.BigIntLike) return 'bigint'
     return 'string'
   })
-  // Between two placeholders without a text between them, any string is accepted
-  if (texts.slice(1, -1).includes('')) {
-    return `__telefunc_t.template(${JSON.stringify([texts[0], texts.at(-1)])}, ["string"])`
-  }
   return `__telefunc_t.template(${JSON.stringify(texts)}, ${JSON.stringify(placeholders)})`
 }
 
