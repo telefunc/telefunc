@@ -1,7 +1,8 @@
 // What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
 // (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
-// with its connection after it ran, and one the store no longer keeps is told it may have run. - A read fails at the deadline and changed nothing. - A
+// with its connection after it ran, and one the store no longer keeps is told it may have run. - One the store
+// answers with BUSY is refused. - A read fails at the deadline and changed nothing. - A
 // subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
 // publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
 import type { Redis } from 'ioredis'
@@ -90,6 +91,22 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
         { message: large, seq: lost.seq + 3 },
         { message: 'last', seq: lost.seq + 4 },
       ])
+    }, 60_000)
+
+    it(`${store.name}: a publish the store refuses while a script keeps it busy didn't run`, async () => {
+      const { admin } = await rows.reached(store)
+      const other = admin.duplicate()
+      await other.ping()
+      await admin.call('CONFIG', 'SET', 'lua-time-limit', '10')
+      const script = admin.call('EVAL', 'while true do end', '0').catch(() => {})
+      await vi.waitFor(async () => expect(await other.ping().catch(String)).toContain('BUSY'), { timeout: 10_000 })
+      const refused = await Promise.resolve(Broadcast.publish(`busy-${i}`, 'refused')).catch(told)
+      await other.call('SCRIPT', 'KILL')
+      await script
+      other.disconnect()
+      admin.disconnect()
+
+      expect(refused).toEqual({ name: 'BackendError', code: 'unavailable', outcome: 'not-run', held: false })
     }, 60_000)
 
     it(`${store.name}: a read fails at the client's commandTimeout, and changed nothing`, async () => {

@@ -64,41 +64,35 @@ const REPLIES: readonly ReplyRow[] = [
 
 /** A reply told by its code, its first word. `notRun`: at top level, or raised by Redis 7
  *  and later inside a script, which they do only until the script writes. A code that
- *  isn't here is `'failed'` and may have run. `away`: Redis can't serve anyone for a moment
- *  (`isAway()`). */
-const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away: boolean; toDo?: string }>> = {
+ *  isn't here is `'failed'` and may have run. `away`: see `isAway()`. */
+const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true; toDo?: string }>> = {
   BUSY: {
     code: 'unavailable',
     notRun: true,
-    away: true,
     toDo: "another client's script keeps Redis busy; end it with SCRIPT KILL",
   },
   LOADING: {
     code: 'unavailable',
     notRun: true,
-    away: true,
     toDo: 'Redis is loading its data; the backend can use it once that ends',
   },
   NOREPLICAS: {
     code: 'unavailable',
     notRun: true,
-    away: true,
     toDo: 'fewer replicas than its min-replicas-to-write have caught up; a later call may succeed once they do',
   },
   OOM: {
     code: 'unavailable',
     notRun: true,
-    away: false,
     toDo: 'Redis reached its maxmemory; a later call may succeed as keys expire, and if it lasts, raise maxmemory, with maxmemory-policy noeviction',
   },
-  MISCONF: { code: 'failed', notRun: true, away: false },
-  MASTERDOWN: { code: 'unavailable', notRun: false, away: true },
+  MISCONF: { code: 'failed', notRun: true },
+  MASTERDOWN: { code: 'unavailable', notRun: false },
   TRYAGAIN: { code: 'unavailable', notRun: false, away: true },
   CLUSTERDOWN: { code: 'unavailable', notRun: false, away: true },
   WRONGTYPE: {
     code: 'failed',
     notRun: false,
-    away: false,
     toDo: "a key under Telefunc's prefix holds a value Telefunc didn't write; keep that prefix to Telefunc",
   },
 }
@@ -243,7 +237,7 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
       message: sentence(row.kind, where, tagged, isCluster(redis)),
     })
     if (row.code === 'denied') refusals.set(failure, row.kind === 'login')
-    else outages.add(failure)
+    else if (isCluster(redis)) outages.add(failure)
     return failure
   }
   let known: (typeof CODES)[string] | undefined
@@ -373,8 +367,10 @@ function isLoginRefusal(error: unknown): error is BackendError {
   return error instanceof BackendError && refusals.get(error) === true
 }
 
-/** Redis is away for a moment: it can't be reached, loads its data, fails over or is busy. Out
- *  of memory it isn't: it answers, and refuses. */
+/** Redis is away for a moment, so a publish waits: it can't be reached, or a Cluster has no
+ *  primary for the slot right now, where ioredis itself sends a command again. At any other
+ *  reply a publish rejects: Redis can run the key's next one right after, so one that waited
+ *  would change places. */
 function isAway(error: unknown): error is BackendError {
   return error instanceof BackendError && outages.has(error)
 }
