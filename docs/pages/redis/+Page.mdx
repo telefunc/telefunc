@@ -59,7 +59,7 @@ installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name
 To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
 
 ```bash
-redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +rpush +rpushx +lindex +llen +lrange +rename +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +cluster\|slots +cluster\|info +asking
+redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +rpush +rpushx +lindex +llen +lrange +rename +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +client\|id +client\|kill +cluster\|slots +cluster\|info +asking
 ```
 
 Then connect as that user, with the same prefix:
@@ -97,6 +97,8 @@ try {
 | `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
+
+While Redis is disconnected or restarting, publishes and private messages (except `lossy` ones) wait until it is back, for up to <Link href="/broadcast-config">`broadcast.reconnectTimeout`</Link>. Each goes out once, in order. Other calls fail right away.
 
 Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
 

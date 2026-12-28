@@ -32,20 +32,20 @@ const NO_ID = BigInt(0)
 
 const ID_BYTES = 8
 const POOL_BYTES = 4096
-let pool = new Uint8Array(0)
+let pool = Buffer.alloc(0)
 let drawn = 0
 
-/** The id of one publish or commit attempt, which its frame carries and its lane's next
- *  commit names as before it. A pool is never refilled: a command ioredis holds still
- *  points into it. All zero means none, so it is never drawn. */
-function drawCommitId(): Uint8Array {
+/** The id of one publish or commit, which its frame carries and its lane's next commit names
+ *  as before it: a message sent again keeps its id. A pool is never refilled: a command
+ *  ioredis holds still points into it. All zero means none, so it is never drawn. */
+function drawCommitId(): Buffer {
   for (;;) {
     if (drawn === pool.byteLength) {
-      pool = crypto.getRandomValues(new Uint8Array(POOL_BYTES))
+      pool = crypto.getRandomValues(Buffer.alloc(POOL_BYTES))
       drawn = 0
     }
     const id = pool.subarray(drawn, (drawn += ID_BYTES))
-    if (new DataView(id.buffer, id.byteOffset, id.byteLength).getBigUint64(0) !== NO_ID) return id
+    if (id.readBigUInt64BE() !== NO_ID) return id
   }
 }
 

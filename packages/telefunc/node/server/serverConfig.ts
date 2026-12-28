@@ -83,7 +83,8 @@ type BroadcastConfigUser = {
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
   /**
    * How long, in milliseconds, a server that lost its connection to Redis can be away and
-   * still receive every message it missed. Also for rooms.
+   * still receive every message it missed, and send every message it published meanwhile.
+   * Also for rooms.
    *
    * https://telefunc.com/broadcast-config
    *
@@ -92,7 +93,7 @@ type BroadcastConfigUser = {
   reconnectTimeout?: number
   /**
    * The maximum memory this server's messages can use in Redis while they are kept for
-   * servers that are away. Also for rooms.
+   * servers that are away, and on this server while they wait for Redis. Also for rooms.
    *
    * https://telefunc.com/broadcast-config
    *

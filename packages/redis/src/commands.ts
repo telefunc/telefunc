@@ -5,11 +5,11 @@ export {
   REDIS_COMMANDS,
   assertCommittable,
 }
-export type { RedisCommand }
+export type { CommitInput, RedisCommand }
 
 // Every Lua script and the one command table that registers and invokes them.
 
-import type { BroadcastPayload, BroadcastRoute } from 'telefunc/__internal'
+import type { BroadcastRoute } from 'telefunc/__internal'
 import { ChannelOverflowError, isObject, publishedData } from 'telefunc/__internal'
 import type {
   CellCount,
@@ -39,7 +39,6 @@ import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts
 import {
   decodeBroadcastOrder,
   decodeLaneOrder,
-  drawCommitId,
   laneWhere,
   type LaneRecord,
   type StartRead,
@@ -389,6 +388,21 @@ if before and before > after then
 end
 if not before or before > after then return false end
 return missed
+`
+
+// The ordering frames, without their payloads, of the messages with the ids asked for that are kept.
+//   KEYS: a lane's kept lists ARGV: [1]=the bytes before a frame's ordering frame [2..]=the ids
+const KEPT_ORDERINGS_LUA = `
+local at = tonumber(ARGV[1])
+local wanted = {}
+for i = 2, #ARGV do wanted[ARGV[i]] = true end
+local found = {}
+for _, key in ipairs(KEYS) do
+  for _, frame in ipairs(redis.call('LRANGE', key, 1, -1)) do
+    if wanted[string.sub(frame, at + 17, at + 24)] then found[#found + 1] = string.sub(frame, at + 1, at + 32) end
+  end
+end
+return found
 `
 
 // Broadcast publish: next per-key seq, then one PUBLISH of this publish's place among the
@@ -923,7 +937,7 @@ const COMMIT_ARGS = {
   laneKey: 6,
   /** The member a retained frame is from, `''` for none. */
   owner: 7,
-  /** The commit's id, `drawCommitId()`'s. */
+  /** The commit's id. */
   id: 8,
   /** The required cells' beside: `'1'`, then its `of`, reference and
    *  target; `''` and three `''` for none. */
@@ -1411,7 +1425,10 @@ type CommitInput = RoomInc & {
   lane: LaneId
   laneKey: string
   channels: CommitChannels
-  payload: Uint8Array
+  /** Its own bytes, as a request can go past the call. */
+  payload: Buffer
+  /** `drawCommitId()`'s. */
+  id: Buffer
   retain: boolean
   /** Null for a commit no server that missed it reads later. */
   keep: Keep | null
@@ -1423,7 +1440,8 @@ type CommitInput = RoomInc & {
   kit: RoomPlaneKit
 }
 
-type PublishInput = { route: BroadcastRoute; payload: BroadcastPayload; keep: Keep | null }
+/** `payload` and `id` as a commit's. */
+type PublishInput = { route: BroadcastRoute; payload: string | Buffer; id: Buffer; keep: Keep | null }
 
 /** The commit script's JSON reply: a required cell that doesn't hold by its index among them. */
 type CommitReply =
@@ -1467,7 +1485,7 @@ type OperationPacket = {
 }
 
 /** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
-type ControlCommit = Pick<CommitInput, 'laneKey' | 'channels' | 'payload' | 'fenceToken'>
+type ControlCommit = Pick<CommitInput, 'laneKey' | 'channels' | 'payload' | 'id' | 'fenceToken'>
 
 /** What OPERATION applies: an operation's writes, the version each cell its plan read was
  *  at ('' while absent), each member it drops with the lanes its order hash had and the
@@ -1490,17 +1508,14 @@ const REDIS_COMMANDS = {
     writes: true,
     script: scriptOf(PUBLISH_LUA),
     numberOfKeys: 4,
-    invoke: (prefix, { route, payload, keep }: PublishInput) => {
+    invoke: (prefix, { route, payload, id, keep }: PublishInput) => {
       const data = publishedData(payload)
       if (typeof data === 'string') assertPublishable(Buffer.byteLength(data))
       else assertPublishable(data.byteLength)
-      // ioredis sends a string as UTF-8.
-      let sent: string | Buffer
-      if (typeof payload === 'string') sent = payload
-      else sent = toBuffer(payload)
       return {
         keys: [...broadcastPublishKeys(prefix, route), ...broadcastKeptKeys(prefix, route)],
-        argv: [sent, route.kind, toBuffer(drawCommitId()), ...keepArgv(keep)],
+        // ioredis sends a string as UTF-8.
+        argv: [payload, route.kind, id, ...keepArgv(keep)],
       }
     },
     parse: (reply) => {
@@ -1750,6 +1765,18 @@ const REDIS_COMMANDS = {
       return bytesList(reply)
     },
   }),
+  keptOrderings: command({
+    writes: false,
+    script: scriptOf(KEPT_ORDERINGS_LUA),
+    numberOfKeys: null,
+    binaryReply: true,
+    invoke: (_prefix, { keys, ids, placed }: { keys: string[]; ids: Buffer[]; placed: boolean }) => {
+      let at = '0'
+      if (placed) at = '8'
+      return { keys, argv: [at, ...ids] }
+    },
+    parse: (reply) => bytesList(reply),
+  }),
   dropPage: command({
     writes: true,
     script: scriptOf(DROP_PAGE_LUA),
@@ -1865,10 +1892,10 @@ const REDIS_COMMANDS = {
       })
       let commitAt: OperationPacket['commit'] = []
       if (commit !== null) {
-        const { laneKey, channels, payload, fenceToken } = commit
+        const { laneKey, channels, payload, id, fenceToken } = commit
         assertCommittable({ lane: kit.OPERATION_COMMIT_LANE, payload, kit })
         commitAt = [keysAt(orderKey(prefix, roomId, inc, laneKey), channels.lane), argv.length + 1]
-        argv.push(toBuffer(payload), fenceToken, toBuffer(drawCommitId()))
+        argv.push(payload, fenceToken, id)
       }
       const packet: OperationPacket = {
         expect: [...reads],
@@ -2134,7 +2161,7 @@ function assertPublishable(bytes: number): void {
 /** A Room commit's ceiling counts what its publisher published, as a
  *  broadcast's does, and bounds what Room puts beside it, which a sender's
  *  meta can make as large as it is. */
-function assertCommittable({ lane, payload, kit }: Pick<CommitInput, 'lane' | 'payload' | 'kit'>): void {
+function assertCommittable({ lane, payload, kit }: { lane: LaneId; payload: Uint8Array; kit: RoomPlaneKit }): void {
   if (payload.byteLength <= PUBLISH_MAX_BYTES) return
   const published = kit.publishedBytes(lane, payload)
   assertPublishable(published)
@@ -2200,7 +2227,7 @@ function commitInvocation(
   argv[COMMIT_ARGS.closingLease] = input.closingLease ?? ''
   if (input.retain) argv[COMMIT_ARGS.retain] = '1'
   else argv[COMMIT_ARGS.retain] = '0'
-  argv[COMMIT_ARGS.payload] = toBuffer(input.payload)
+  argv[COMMIT_ARGS.payload] = input.payload
   argv[COMMIT_ARGS.fenceToken] = input.fenceToken
   argv[COMMIT_ARGS.laneKey] = laneKey
   argv[COMMIT_ARGS.owner] = input.owner ?? ''
@@ -2210,7 +2237,7 @@ function commitInvocation(
   argv[COMMIT_ARGS.requiredOf] = of
   argv[COMMIT_ARGS.requiredReference] = reference
   argv[COMMIT_ARGS.requiredTarget] = target
-  argv[COMMIT_ARGS.id] = toBuffer(drawCommitId())
+  argv[COMMIT_ARGS.id] = input.id
   const [keepMs, listBytes] = keepArgv(input.keep)
   argv[COMMIT_ARGS.keepMs] = keepMs
   argv[COMMIT_ARGS.listBytes] = listBytes

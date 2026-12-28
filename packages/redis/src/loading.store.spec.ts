@@ -1,9 +1,9 @@
-// A store that is loading its data set answers LOADING. Telefunc tells such a call `'not-run'`: here, on Redis and
-// Valkey, each in Docker, every public write made while the store loads is refused, and once the load is over no key of
-// Telefunc's is in the store. A machine without Docker skips them; CI runs them.
+// A store that is loading its data set answers LOADING. Here, on Redis and Valkey, each in Docker, a room created while
+// the store loads is refused as `'not-run'`, and once the load is over no key of it is in the store. A publish made
+// meanwhile goes out once the load is over. A machine without Docker skips them; CI runs them.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Redis } from 'ioredis'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { BackendError, Broadcast } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { installRedis } from './index.js'
@@ -57,7 +57,7 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
   })
 
   for (const store of STORES) {
-    it(`${store.name}: is told 'not-run', and the store holds no key of Telefunc's after the load`, async () => {
+    it(`${store.name}: a publish goes out after the load, and a creation is told 'not-run' and leaves no key`, async () => {
       if (proxy === undefined) {
         proxy = await forwarder()
         app = new Redis({ port: proxy.port, enableReadyCheck: false, retryStrategy: () => 50, lazyConnect: true })
@@ -73,28 +73,20 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
         if (tries > 200) throw new Error(`the backend never reached ${store.name} while it loads`)
         await sleep(10)
       }
-      const started = Date.now()
-      const told = (call: () => Promise<unknown>) =>
-        call().then(
-          () => ({ answered: true, ms: Date.now() - started }),
-          (error: unknown) =>
-            error instanceof BackendError
-              ? { code: error.code, outcome: error.outcome, message: error.message, ms: Date.now() - started }
-              : { notABackendError: String(error) },
-        )
-      const calls = {
-        publish: await told(async () => Broadcast.publish('k', 'while loading')),
-        create: await told(() => Room.create(`r-${store.image}`)),
-      }
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const publish = Broadcast.publish('k', 'while loading')
+      const created = await Room.create(`r-${store.image}`).catch((error: unknown) => error)
       const stillLoading = await loading(admin)
-      while (await loading(admin)) await sleep(50)
-      const keys = await admin.keys('tf:*')
+      await publish
+      const loadingAtTheAnswer = await loading(admin)
+      logged.mockRestore()
+      const keys = await admin.keys('*r-*')
       admin.disconnect()
 
-      const refused = { code: 'unavailable', outcome: 'not-run' }
-      expect({ stillLoading, calls, keys }).toMatchObject({
+      expect(created).toMatchObject({ name: 'BackendError', code: 'unavailable', outcome: 'not-run' })
+      expect({ stillLoading, loadingAtTheAnswer, keys }).toEqual({
         stillLoading: true,
-        calls: { publish: refused, create: refused },
+        loadingAtTheAnswer: false,
         keys: [],
       })
     }, 120_000)

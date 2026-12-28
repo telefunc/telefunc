@@ -1,6 +1,7 @@
 // What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
-// (`... ALL`), for 2 s. - A publish fails at the deadline and may have run; a read fails at it and changed nothing. - A
+// (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
+// with its connection after it ran. - A read fails at the deadline and changed nothing. - A
 // subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
 // publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
 import type { Redis } from 'ioredis'
@@ -38,15 +39,44 @@ async function whilePaused(admin: Redis, mode: 'WRITE' | 'ALL', call: () => Prom
 
 describe.runIf(runs)('a call or a subscription whose reply the store holds', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: a publish fails at the client's commandTimeout, and may have run`, async () => {
+    it(`${store.name}: a publish the store holds past the client's commandTimeout goes out once`, async () => {
       const { admin } = await rows.reached(store)
-      const publish = await whilePaused(admin, 'WRITE', async () => Broadcast.publish(`held-publish-${i}`, 'hello'))
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `held-publish-${i}`
+      const { seq } = await Broadcast.publish(key, 'before')
+      await admin.call('CLIENT', 'PAUSE', String(PAUSE_MS), 'WRITE')
+      const held = await Broadcast.publish(key, 'held')
+      const after = await Broadcast.publish(key, 'after')
+      logged.mockRestore()
       admin.disconnect()
 
-      expect(publish).toEqual({
-        settled: { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
-        beforeTheStoreAnswers: true,
-      })
+      expect([held.seq, after.seq]).toEqual([seq + 1, seq + 2])
+    }, 60_000)
+
+    it(`${store.name}: a publish whose answer is lost after it ran is answered with its place, and went out once`, async () => {
+      const { command, admin, host } = await rows.reached(store)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `lost-answer-${i}`
+      const received: { message: unknown; seq: number }[] = []
+      const subscription = Broadcast.subscribe(key, (message, { seq }) => void received.push({ message, seq }))
+      await subscription.opened
+      command.hold('toClient')
+      const publish = Broadcast.publish(key, 'lost')
+      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 })
+      command.to(host)
+      command.flow('toClient')
+      const lost = await publish
+      const after = await Broadcast.publish(key, 'after')
+      await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 10_000 })
+      subscription()
+      logged.mockRestore()
+      admin.disconnect()
+
+      expect(after.seq).toBe(lost.seq + 1)
+      expect(received).toEqual([
+        { message: 'lost', seq: lost.seq },
+        { message: 'after', seq: after.seq },
+      ])
     }, 60_000)
 
     it(`${store.name}: a read fails at the client's commandTimeout, and changed nothing`, async () => {

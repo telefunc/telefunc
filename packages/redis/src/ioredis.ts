@@ -11,6 +11,7 @@ export {
   createSubscriberSocket,
   subscriberNodeCount,
   nextReady,
+  lastFailure,
   ClusterNodesFailed,
   isCluster,
   deploymentOf,
@@ -639,6 +640,11 @@ function nextReady(client: RedisClient): Promise<void> {
   state.ready = ready
   if (client.status === 'wait') void client.connect().catch(() => {})
   return ready
+}
+
+/** What the client's last connection attempt ended with. */
+function lastFailure(client: RedisClient): unknown {
+  return endedWith(stateOf(client))
 }
 
 /** What the client's last connection attempt ended with (`recordAttempts()`): for a
