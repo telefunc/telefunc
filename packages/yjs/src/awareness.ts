@@ -36,14 +36,18 @@ defineOwnMethod('awareness', function (this: Me, doc: Y.Doc) {
   return awareness
 })
 
+/** By their doc, those whose `me` lost its connection. An editor keeps the one it was given, so the next `me` takes it. */
+const waiting = new WeakMap<Y.Doc, Awareness>()
+
 // A page that drops its document without closing it no longer has it open
 const dropped = new FinalizationRegistry<() => void>((stop) => stop())
 
 function createAwareness(me: Me, doc: Y.Doc): Awareness {
-  const awareness = new Awareness(doc)
+  const awareness = waiting.get(doc) ?? new Awareness(doc)
+  waiting.delete(doc)
   // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
   clearInterval(awareness._checkInterval)
-  shareLocalState(me, awareness)
+  const stopSharing = shareLocalState(me, awareness)
 
   const { guid } = doc
   const { clientID } = awareness
@@ -65,10 +69,22 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
       show(awareness, shown, inDoc)
     }),
   )
-  const stopOnLeave = me.onLeave(whileHeld(awareness, (awareness) => awareness.destroy()))
+  const stopOnLeave = me.onLeave(
+    whileHeld(awareness, (awareness, cause) => {
+      if (cause.type !== 'disconnected') {
+        awareness.destroy()
+        return
+      }
+      awareness.off('destroy', stop)
+      stop()
+      show(awareness, shown, new Map())
+      waiting.set(awareness.doc, awareness)
+    }),
+  )
   // Holds no awareness, which would otherwise never be collected
   const stop = () => {
     dropped.unregister(stop)
+    stopSharing()
     stopFollowing()
     stopOnLeave()
     share(me, guid, clientID, null)
@@ -78,12 +94,14 @@ function createAwareness(me: Me, doc: Y.Doc): Awareness {
   return awareness
 }
 
-function shareLocalState(me: Me, awareness: Awareness): void {
+function shareLocalState(me: Me, awareness: Awareness): () => void {
   const shareNow = () => share(me, awareness.doc.guid, awareness.clientID, awareness.getLocalState())
-  awareness.on('change', (_changes: unknown, origin: unknown) => {
+  const onChange = (_changes: unknown, origin: unknown) => {
     if (origin === 'local') shareNow()
-  })
+  }
+  awareness.on('change', onChange)
   shareNow()
+  return () => awareness.off('change', onChange)
 }
 
 function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {

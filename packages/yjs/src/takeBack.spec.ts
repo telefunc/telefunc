@@ -20,7 +20,8 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
   // Of edits made at once, the ID decides which comes first
   for (const doc of [server, ...pages.map((page) => page.doc)]) doc.clientID = Math.floor(random() * 2 ** 32)
   server.on('update', (update: Uint8Array, origin: unknown) => {
-    for (const { serverEnd } of pages) if (serverEnd !== origin) serverEnd.send(updateMessage(update))
+    for (const { connection } of pages)
+      if (connection.serverEnd !== origin) connection.serverEnd.send(updateMessage(update))
   })
 
   let made = 0
@@ -33,14 +34,19 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
     } else if (step < 0.4) {
       server.getArray('cards').insert(0, [new Y.Text(`${made++} `)])
     } else if (step < 0.65) {
-      await page.toServer.deliver()
-    } else if (step < 0.93) {
-      await page.toPage.deliver()
-    } else {
+      await page.connection.toServer.deliver()
+    } else if (step < 0.92) {
+      await page.connection.toPage.deliver()
+    } else if (step < 0.98) {
       page.may.edit = random() < 0.6
+    } else if (page.connection.channel.isClosed) {
+      page.reconnect()
+    } else {
+      await page.loseConnection()
     }
   }
-  while (pages.some(({ toServer, toPage }) => toServer.queue.length + toPage.queue.length > 0)) {
+  for (const page of pages) if (page.connection.channel.isClosed) page.reconnect()
+  while (pages.some(({ connection }) => connection.toServer.queue.length + connection.toPage.queue.length > 0)) {
     for (const page of pages) await exchange(page)
   }
 
@@ -136,7 +142,7 @@ test('a value that is too large leaves the one before it', async () => {
 test('a refused value leaves the one that another page set meanwhile', async () => {
   const server = new Doc('doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.serverEnd.send(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.send(updateMessage(update)))
   // Of two values set at once, the one of the higher ID wins
   server.clientID = 1
   page.doc.clientID = 2
@@ -144,7 +150,7 @@ test('a refused value leaves the one that another page set meanwhile', async () 
   page.may.edit = false
   page.doc.getMap('map').set('title', 'refused')
   server.getMap('map').set('title', 'Shopping')
-  await page.toPage.deliver()
+  await page.connection.toPage.deliver()
   await exchange(page)
   expect(page.doc.getMap('map').get('title')).toBe('Shopping')
 })
@@ -152,7 +158,7 @@ test('a refused value leaves the one that another page set meanwhile', async () 
 test('what an app deletes in answer to a take-back comes back', async () => {
   const server = new Doc('doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.serverEnd.send(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.send(updateMessage(update)))
   const cards = page.doc.getArray<Y.Text>('cards')
   for (const card of ['a', 'b', 'c']) cards.push([new Y.Text(card)])
   await exchange(page)
@@ -160,9 +166,32 @@ test('what an app deletes in answer to a take-back comes back', async () => {
   page.may.edit = false
   cards.delete(1)
   server.getArray('cards').push([new Y.Text('d')])
-  await page.toPage.deliver()
+  await page.connection.toPage.deliver()
   await exchange(page)
   expect(cards.toJSON()).toEqual(['a', 'b', 'c', 'd'])
+})
+
+test('what was written without a connection arrives, or is undone where it is refused', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  const text = page.doc.getText('text')
+  text.insert(0, 'milk')
+  await exchange(page)
+
+  await page.loseConnection()
+  text.insert(4, ' and eggs')
+  server.getText('text').insert(0, 'buy ')
+  page.reconnect()
+  await exchange(page)
+  for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
+
+  await page.loseConnection()
+  text.delete(0, 4)
+  text.insert(0, 'steal ')
+  page.may.edit = false
+  page.reconnect()
+  await exchange(page)
+  for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
 })
 
 test('a page that keeps old versions still has what it deleted', async () => {
@@ -179,9 +208,39 @@ test('a page that keeps old versions still has what it deleted', async () => {
 
 type Page = ReturnType<typeof openPage>
 
-/** A page that has the doc open, and what is on its way in each direction. */
+/** A page that has the doc open. */
 function openPage(server: Doc, edits: Edits = 'asked') {
   const may = { edit: true }
+  const doc = new Doc('doc')
+  doc.onError(() => {})
+  const connection = openConnection(server, edits, may)
+  const pageEdits = new PageEdits(doc, connection.channel, edits)
+  connection.toPage.listen((message) => pageEdits.receive(message))
+  return {
+    doc,
+    may,
+    connection,
+    ...useDoc(doc),
+    /** What was on its way is lost, except what Yjs threw away already where edits aren't refused. */
+    async loseConnection() {
+      if (edits === 'applied') await exchange(this)
+      this.connection.channel.isClosed = true
+      this.connection.serverChannel.isClosed = true
+      this.connection.toServer.queue.length = 0
+      this.connection.toPage.queue.length = 0
+    },
+    reconnect() {
+      const update = Y.encodeStateAsUpdate(server)
+      this.connection = openConnection(server, edits, may)
+      this.connection.toPage.listen((message) => pageEdits.receive(message))
+      pageEdits.reconnect(this.connection.channel, edits, update)
+      Y.applyUpdate(doc, update, this.connection.channel)
+    },
+  }
+}
+
+/** The two ends of a channel, and what is on its way in each direction. */
+function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
   const toServer = new Direction()
   const toPage = new Direction()
   const serverChannel = {
@@ -193,19 +252,15 @@ function openPage(server: Doc, edits: Edits = 'asked') {
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
   const serverEnd = new DocPage(server, serverChannel, permissions[edits])
   serverEnd.listen()
-
-  const doc = new Doc('doc')
-  doc.onError(() => {})
-  const pageChannel = {
+  const channel = {
     isClosed: false,
+    isConnected: true,
     sendBinary(message: Uint8Array) {
       if (message.byteLength > MAX_BYTES) throw new Error('Too large')
       return toServer.send(message)
     },
   }
-  const pageEdits = new PageEdits(doc, pageChannel, edits)
-  toPage.listen((message) => pageEdits.receive(message))
-  return { doc, may, serverEnd, toServer, toPage, ...useDoc(doc) }
+  return { channel, serverChannel, serverEnd, toServer, toPage }
 }
 
 /** What an app does with a doc: an editor that follows its text, cards that it shows, a rule of its own, and an undo
@@ -225,7 +280,7 @@ function useDoc(doc: Doc) {
 }
 
 /** Delivers the page's edits, and then the server's answers. */
-async function exchange({ toServer, toPage }: Page): Promise<void> {
+async function exchange({ connection: { toServer, toPage } }: { connection: Page['connection'] }): Promise<void> {
   while (toServer.queue.length > 0) await toServer.deliver()
   while (toPage.queue.length > 0) await toPage.deliver()
 }

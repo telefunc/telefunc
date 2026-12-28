@@ -1,23 +1,36 @@
-import { config } from 'telefunc/client'
+import { Abort, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
 import * as Y from 'yjs'
 import { Doc } from './Doc.js'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract } from './contracts.js'
+import { dropLost, keepLost, takeLost } from './lostDocs.js'
 import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
   revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
-    const doc = new Doc(guid)
     const channel = context.createChannel({ channelId, maxFrameBytes })
+    const lost = takeLost(guid)
+    const pageEdits = lost ?? new PageEdits(new Doc(guid), channel, edits)
+    lost?.reconnect(channel, edits, update)
+    const { doc } = pageEdits
     Y.applyUpdate(doc, update, channel)
+    doc.emit('sync', [true, doc])
 
-    const pageEdits = new PageEdits(doc, channel, edits)
     channel.listenBinary(whileHeld(pageEdits, (pageEdits, message) => pageEdits.receive(message)))
-    // How Yjs tells the page that nothing syncs the doc any longer
-    channel.onClose(whileHeld(doc, (doc) => doc.destroy()))
+    channel.onClose(
+      whileHeld(pageEdits, (pageEdits, err) => {
+        const { doc } = pageEdits
+        if (!err || err instanceof Abort) {
+          doc.destroy()
+          return
+        }
+        keepLost(pageEdits)
+        doc.emit('sync', [false, doc])
+      }),
+    )
 
     return {
       value: doc,
@@ -25,6 +38,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       unwrapped: true,
       async close() {
         await channel.close()
+        dropLost(channel)
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),

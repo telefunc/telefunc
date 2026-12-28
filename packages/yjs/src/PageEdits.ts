@@ -8,7 +8,7 @@ import type { Doc } from './Doc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
 import { blankUpdate, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
 
-type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'sendBinary'>
+type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
 
 /** Sends the page's edits of `doc`, and takes back those that fail: too large to send, or refused by the server. */
 class PageEdits {
@@ -20,22 +20,40 @@ class PageEdits {
   private isTakingBack = false
 
   constructor(
-    private readonly doc: Doc,
-    private readonly channel: Channel,
-    private readonly edits: Edits,
+    readonly doc: Doc,
+    public channel: Channel,
+    private edits: Edits,
   ) {
     // Yjs throws away what is deleted, which a take-back needs
     doc.gcFilter = () => false
     skipTakenBack(doc)
     doc.on('update', (update, origin, _doc, edit) => {
-      if (origin === channel) {
+      if (origin === this.channel) {
         this.forgetDeleted(edit)
         return
       }
       // `takeBack()` also takes back what an app or an editor changes in answer to it, or the two would never end
-      if (channel.isClosed || this.isTakingBack) return
+      if (this.channel.isClosed || this.isTakingBack) return
       this.onEdit(update, edit)
     })
+  }
+
+  /** Goes on over another channel, to a server whose doc holds `update`. What the page wrote without a connection is one
+   *  edit. */
+  reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
+    this.channel = channel
+    this.edits = edits
+    const server = snapshotOf(update)
+    const missed = Y.encodeStateAsUpdate(this.doc, Y.encodeStateVectorFromUpdate(update))
+    if (Y.snapshotContainsUpdate(server, missed)) return
+    try {
+      if (edits === 'refused') throw refusedError()
+      void channel.sendBinary(updateMessage(missed))
+      this.sentClock = Y.getState(this.doc.store, this.doc.clientID)
+    } catch (error) {
+      this.returnTo(server)
+      this.doc._fail(error)
+    }
   }
 
   receive(message: Uint8Array): void {
@@ -46,10 +64,9 @@ class PageEdits {
       readMessage(this.doc, createDecoder(message), { origin: this.channel })
       return
     }
-    this.sentClock = accepted.sv.get(this.doc.clientID) ?? 0
-    this.takeBack(accepted.sv, onlyOnPage(this.doc, accepted.ds))
+    this.returnTo(accepted)
     if (!this.channel.isClosed) void this.channel.sendBinary(takenBackMessage())
-    this.doc._fail(new Error('[@telefunc/yjs] The server refused an edit, which was undone: see Doc.allow()'))
+    this.doc._fail(refusedError())
   }
 
   private onEdit(update: Uint8Array, edit: Y.Transaction): void {
@@ -85,6 +102,12 @@ class PageEdits {
     if (error) this.doc._fail(error)
   }
 
+  /** Takes back all that the server's doc doesn't hold. */
+  private returnTo({ sv, ds }: Y.Snapshot): void {
+    this.sentClock = sv.get(this.doc.clientID) ?? 0
+    this.takeBack(sv, onlyOnPage(this.doc, ds))
+  }
+
   private takeBack(before: Map<number, number>, deletions: Ranges): void {
     this.isTakingBack = true
     try {
@@ -96,7 +119,17 @@ class PageEdits {
 
   /** Not where an edit may still be refused: the page's own value of a map's key deletes the one of others. */
   private forgetDeleted({ deleteSet }: Y.Transaction): void {
-    const { doc, edits } = this
-    if (doc.gc && edits !== 'asked') Y.tryGc(deleteSet, doc.store, () => true)
+    const { doc, channel, edits } = this
+    if (doc.gc && channel.isConnected && edits !== 'asked') Y.tryGc(deleteSet, doc.store, () => true)
   }
+}
+
+function snapshotOf(update: Uint8Array): Y.Snapshot {
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, update)
+  return Y.snapshot(doc)
+}
+
+function refusedError(): Error {
+  return new Error('[@telefunc/yjs] The server refused an edit, which was undone: see Doc.allow()')
 }
