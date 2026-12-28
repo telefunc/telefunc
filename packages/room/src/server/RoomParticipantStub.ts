@@ -164,7 +164,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform({ actor: 'page', id, req, metaShield: this.validators.get('meta') })
+        return await this.room.perform({ actor: 'page', id, req, validators: this.validators })
     }
   }
 

@@ -39,7 +39,10 @@ import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'te
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
-    meta: P
+    /** The meta of a member, to which server code may have given more keys than `P` declares. */
+    meta: P & { [key: string]: unknown }
+    /** What a page sends of it. */
+    sentMeta: Partial<P>
     data: Pub
     presence: Pres
   }

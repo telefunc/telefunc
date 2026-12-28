@@ -1,7 +1,7 @@
 export { RoomHandle }
 export type { RoomHandleOptions }
 
-import type { ShieldValidator } from 'telefunc'
+import type { ShieldValidators } from 'telefunc'
 import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -64,8 +64,8 @@ type RoomHandleOptions = {
   hosting: RoomHosting
 }
 
-/** A member's request, and the shield of the meta a page sends. */
-type MemberCall = { actor: Actor; id: string; req: MemberRequest; metaShield?: ShieldValidator }
+/** A member's request, and the shields of what a page sends. */
+type MemberCall = { actor: Actor; id: string; req: MemberRequest; validators?: ShieldValidators }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
@@ -178,14 +178,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async perform({ actor, id, req, metaShield }: MemberCall): Promise<unknown> {
+  async perform({ actor, id, req, validators }: MemberCall): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta }, metaShield })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta }, validators })
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs }, metaShield })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs }, validators })
       case 'req-dm':
         return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':

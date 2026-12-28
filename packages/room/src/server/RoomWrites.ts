@@ -1,7 +1,7 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish }
 
-import type { ShieldValidator } from 'telefunc'
+import type { ShieldValidators } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -60,7 +60,7 @@ import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store
 import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
-import { assertShield } from './pageRequests.js'
+import { assertMetaShields } from './pageRequests.js'
 import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
 import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
@@ -90,7 +90,7 @@ type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; mes
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite; metaShield?: ShieldValidator }
+type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite; validators?: ShieldValidators }
 
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
@@ -196,16 +196,22 @@ class RoomWrites {
     }
   }
 
-  /** The shield and the rule see the meta `write` would leave the member. */
-  private async admitMeta({ actor, id, write, metaShield }: MetaInput): Promise<void> {
+  /** The shields and the rule see the meta `write` would leave the member. */
+  private async admitMeta({ actor, id, write, validators }: MetaInput): Promise<void> {
     if (actor === 'server') return
     const rule = pageRule(this.owner, 'meta', actor)
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(id)
+    let sent: ParticipantMeta
     let meta: ParticipantMeta
-    if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
-    else meta = mergeAttributes(sender.meta, write.merge)
-    assertShield(metaShield, meta)
+    if (hasKey(write, 'replace')) {
+      sent = write.replace
+      meta = freezeMeta(sent)
+    } else {
+      sent = write.merge
+      meta = mergeAttributes(sender.meta, sent)
+    }
+    assertMetaShields({ validators, sent, meta })
     if (rule !== null) await rule(sender, meta)
   }
 
