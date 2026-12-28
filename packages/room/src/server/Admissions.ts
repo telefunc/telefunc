@@ -115,11 +115,11 @@ class Admissions {
    *  hook runs once that call answered (`afterJoin()`). */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<void> {
     const { actor, id, meta, identity } = admission
-    const joinRule = pageRule(this.owner, 'join', actor)
-    if (joinRule !== null) await joinRule({ id, meta, identity })
+    const checkJoin = pageRule(this.owner, 'join', actor)
+    if (checkJoin !== null) await checkJoin({ id, meta, identity })
     if (Object.keys(meta).length > 0) {
-      const metaRule = pageRule(this.owner, 'meta', actor)
-      if (metaRule !== null) await metaRule(senderSnapshot(id, {}, identity), meta)
+      const checkMeta = pageRule(this.owner, 'meta', actor)
+      if (checkMeta !== null) await checkMeta(senderSnapshot(id, {}, identity), meta)
     }
     hold()
     await this.commitAdmission(store, admission)
