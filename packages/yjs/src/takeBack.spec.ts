@@ -1,0 +1,243 @@
+import { expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { Doc } from './Doc.js'
+import { DocPage } from './DocPage.js'
+import { PageEdits } from './PageEdits.js'
+import type { Edits } from './contracts.js'
+import { updateMessage } from './syncMessages.js'
+
+const SEEDS = Array.from({ length: 10 }, (_, seed) => seed)
+/** What the server does with the edits of each page. */
+const PAGES: Edits[] = ['asked', 'asked', 'applied', 'refused']
+const EDITS = 400
+const MAX_CARDS = 3
+const MAX_BYTES = 1000
+
+test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
+  const random = randomOf(seed)
+  const server = new Doc('doc')
+  const pages = PAGES.map((edits) => openPage(server, edits))
+  server.on('update', (update: Uint8Array, origin: unknown) => {
+    for (const { serverEnd } of pages) if (serverEnd !== origin) serverEnd.send(updateMessage(update))
+  })
+
+  let made = 0
+  while (made < EDITS) {
+    const page = pick(pages, random)
+    const step = random()
+    if (step < 0.38) {
+      const isTooLarge = random() < 0.1
+      edit(page, `${made++} `.repeat(isTooLarge ? MAX_BYTES : 1), random)
+    } else if (step < 0.4) {
+      server.getArray('cards').insert(0, [new Y.Text(`${made++} `)])
+    } else if (step < 0.65) {
+      await page.toServer.deliver()
+    } else if (step < 0.93) {
+      await page.toPage.deliver()
+    } else {
+      page.may.edit = random() < 0.6
+    }
+  }
+  while (pages.some(({ toServer, toPage }) => toServer.queue.length + toPage.queue.length > 0)) {
+    for (const page of pages) await exchange(page)
+  }
+
+  const accepted = contentOf(server)
+  for (const { doc, editor } of pages) {
+    expect(contentOf(doc)).toEqual(accepted)
+    expect(charactersOf(editor)).toEqual(charactersOf(doc.getText('text')))
+  }
+  expect(server.store.pendingStructs).toBe(null)
+})
+
+test('undo passes over an edit that was taken back', async () => {
+  const page = openPage(new Doc('doc'))
+  const text = page.doc.getText('text')
+  text.insert(0, 'milk')
+  await exchange(page)
+
+  page.may.edit = false
+  text.delete(0, 4)
+  await exchange(page)
+  expect(text.toString()).toBe('milk')
+
+  page.undoManager.undo()
+  expect(text.toString()).toBe('')
+})
+
+test('a list can be edited by position after a take-back', async () => {
+  const page = openPage(new Doc('doc'))
+  const cards = page.doc.getArray<Y.Text>('cards')
+  cards.insert(0, [new Y.Text('milk'), new Y.Text('eggs')])
+  await exchange(page)
+
+  page.may.edit = false
+  cards.delete(1)
+  await exchange(page)
+  cards.get(1).insert(0, 'six ')
+  expect(cards.toJSON()).toEqual(['milk', 'six eggs'])
+})
+
+test('a value that is too large leaves the one before it', async () => {
+  const page = openPage(new Doc('doc'), 'applied')
+  // It keeps what was deleted, which not every app does
+  page.undoManager.destroy()
+  const map = page.doc.getMap('map')
+  map.set('title', 'Shopping')
+  map.set('title', 'x'.repeat(MAX_BYTES))
+  await exchange(page)
+  expect(map.get('title')).toBe('Shopping')
+})
+
+test('a refused value leaves the one that another page set meanwhile', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  server.on('update', (update: Uint8Array) => page.serverEnd.send(updateMessage(update)))
+  // Of two values set at once, the one of the higher ID wins
+  server.clientID = 1
+  page.doc.clientID = 2
+
+  page.may.edit = false
+  page.doc.getMap('map').set('title', 'refused')
+  server.getMap('map').set('title', 'Shopping')
+  await page.toPage.deliver()
+  await exchange(page)
+  expect(page.doc.getMap('map').get('title')).toBe('Shopping')
+})
+
+test('what an app deletes in answer to a take-back comes back', async () => {
+  const server = new Doc('doc')
+  const page = openPage(server)
+  server.on('update', (update: Uint8Array) => page.serverEnd.send(updateMessage(update)))
+  const cards = page.doc.getArray<Y.Text>('cards')
+  for (const card of ['a', 'b', 'c']) cards.push([new Y.Text(card)])
+  await exchange(page)
+
+  page.may.edit = false
+  cards.delete(1)
+  server.getArray('cards').push([new Y.Text('d')])
+  await page.toPage.deliver()
+  await exchange(page)
+  expect(cards.toJSON()).toEqual(['a', 'b', 'c', 'd'])
+})
+
+type Page = ReturnType<typeof openPage>
+
+/** A page that has the doc open, and what is on its way in each direction. */
+function openPage(server: Doc, edits: Edits = 'asked') {
+  const may = { edit: true }
+  const toServer = new Direction()
+  const toPage = new Direction()
+  const serverChannel = {
+    isClosed: false,
+    sendBinary: (message: Uint8Array) => toPage.send(message),
+    listenBinary: (listener: Listener) => toServer.listen(listener),
+    abort() {},
+  }
+  const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
+  const serverEnd = new DocPage(server, serverChannel, permissions[edits])
+  serverEnd.listen()
+
+  const doc = new Doc('doc')
+  doc.onError(() => {})
+  const pageChannel = {
+    isClosed: false,
+    sendBinary(message: Uint8Array) {
+      if (message.byteLength > MAX_BYTES) throw new Error('Too large')
+      return toServer.send(message)
+    },
+  }
+  const pageEdits = new PageEdits(doc, pageChannel, edits)
+  toPage.listen((message) => pageEdits.receive(message))
+  return { doc, may, serverEnd, toServer, toPage, ...useDoc(doc) }
+}
+
+/** What an app does with a doc: an editor that follows its text, an undo button, and a rule of its own. */
+function useDoc(doc: Doc) {
+  const text = doc.getText('text')
+  const cards = doc.getArray<Y.Text>('cards')
+  const editor = new Y.Doc().getText()
+  text.observe(({ delta }) => editor.applyDelta(delta, { sanitize: false }))
+  cards.observe(() => {
+    if (cards.length > MAX_CARDS) cards.delete(MAX_CARDS, cards.length - MAX_CARDS)
+    for (let i = 0; i < cards.length; i++) cards.get(i)
+  })
+  const undoManager = new Y.UndoManager([text, doc.getMap('map'), cards], { captureTimeout: 0 })
+  return { editor, undoManager }
+}
+
+/** Delivers the page's edits, and then the server's answers. */
+async function exchange({ toServer, toPage }: Page): Promise<void> {
+  while (toServer.queue.length > 0) await toServer.deliver()
+  while (toPage.queue.length > 0) await toPage.deliver()
+}
+
+type Listener = (message: Uint8Array) => unknown
+
+/** Delivers its messages in order, one at a time. */
+class Direction {
+  readonly queue: Uint8Array[] = []
+  private listener: Listener = () => {}
+
+  listen(listener: Listener) {
+    this.listener = listener
+    return Object.assign(() => {}, { opened: Promise.resolve() })
+  }
+
+  async send(message: Uint8Array): Promise<void> {
+    this.queue.push(message)
+  }
+
+  async deliver(): Promise<void> {
+    const message = this.queue.shift()
+    if (message) await this.listener(message)
+  }
+}
+
+function edit({ doc, undoManager }: Page, value: string, random: () => number): void {
+  const text = doc.getText('text')
+  const map = doc.getMap<string>('map')
+  const cards = doc.getArray<Y.Text>('cards')
+  const key = pick(['a', 'b', 'c'], random)
+  const position = Math.floor(random() * text.length)
+  const card = Math.floor(random() * cards.length)
+  const edits = [
+    () => text.insert(position, value),
+    () => text.delete(position, Math.min(3, text.length - position)),
+    () => text.format(position, Math.min(5, text.length - position), { bold: true }),
+    () => map.set(key, value),
+    () => map.delete(key),
+    () => cards.insert(0, [new Y.Text(value)]),
+    () => cards.length > 0 && cards.delete(card),
+    () => cards.length > 0 && cards.get(card).insert(0, value),
+    () => undoManager.undo(),
+    () => undoManager.redo(),
+  ]
+  pick(edits, random)()
+}
+
+function contentOf(doc: Doc): unknown {
+  const cards = doc.getArray<Y.Text>('cards').map((card) => card.toDelta())
+  return { text: doc.getText('text').toDelta(), map: doc.getMap('map').toJSON(), cards }
+}
+
+/** Each character with its format: Yjs may give the same text in more or fewer pieces. */
+function charactersOf(text: Y.Text): unknown[] {
+  const pieces: { insert: string; attributes?: object }[] = text.toDelta()
+  return pieces.flatMap(({ insert, attributes }) => [...insert].map((character) => ({ character, ...attributes })))
+}
+
+function pick<T>(values: T[], random: () => number): T {
+  return values[Math.floor(random() * values.length)] as T
+}
+
+/** The same numbers in each run (mulberry32). */
+function randomOf(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
+  }
+}
