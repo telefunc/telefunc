@@ -332,12 +332,7 @@ class RoomAuthority {
 
   async compareExchangeCells(inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     const now = Date.now()
-    const outcome = this.transaction(
-      (tx) => compareExchangeCells(tx, { inc, exchange, now }),
-      (result) => result.kind === 'extended',
-    )
-    if (outcome.kind === 'extended') return { kind: 'committed', counters: new Map() }
-    return outcome
+    return this.transaction((tx) => compareExchangeCells(tx, { inc, exchange, now }))
   }
 
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
@@ -966,7 +961,7 @@ function applyOperation<Value>(
   if (writes.counts.length > 0) counts = writes.counts
   const exchange = { expect: [], mutations: writes.mutations, counts }
   const exchanged = compareExchangeCells(tx, { inc, exchange, now })
-  assert(exchanged.kind === 'committed' || exchanged.kind === 'extended')
+  assert(exchanged.kind === 'committed')
   for (const member of writes.members) {
     sequences.forget(sequenceKey(inc, encodeLaneKey({ kind: 'inbox', member })), undo)
     sequences.forget(sequencePrefix(inc) + binaryLaneKeyPrefix(member), undo)
@@ -980,21 +975,13 @@ function applyOperation<Value>(
   if (writes.commit !== null) {
     handoff = storeControlHandoff(tx, { inc, payload: writes.commit, now })
   }
-  let counters: Map<string, CellCounter>
-  if (exchanged.kind === 'committed') counters = exchanged.counters
-  else counters = new Map()
   return {
     kind: 'done',
     value,
-    counters,
+    counters: exchanged.counters,
     handoff,
     expiring: writes.expiring.length > 0,
-    wrote:
-      exchanged.kind === 'committed' ||
-      writes.prefixes.length > 0 ||
-      writes.members.length > 0 ||
-      writes.expiring.length > 0 ||
-      handoff !== null,
+    wrote: !writesNothing(writes),
   }
 }
 

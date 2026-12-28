@@ -37,27 +37,23 @@ async function renewLease(admin: Redis, values: string, lease: string) {
   await admin.hset(`${incarnation}:lapses`, `session:${lease}`, String((await storeNow(admin)) + ROOM_LEASE_TTL_MS))
 }
 
-/** Moves `lease` to `cleaner`'s claim, a cell lapsing 15 s from now, as a reap's claim does. */
-async function claimLease(admin: Redis, values: string, lease: string, cleaner: string) {
+/** Ends `lease`, as a reap does before it removes what the lease hosted. */
+async function endLease(admin: Redis, values: string, lease: string) {
   const incarnation = incarnationOf(values)
-  const claim = `session:claim:${lease}`
-  for (const key of [values, `${incarnation}:versions`, `${incarnation}:lapses`])
-    await admin.hdel(key, `session:${lease}`)
-  await admin.zrem(`${incarnation}:cells`, `session:${lease}`)
-  await admin.hset(values, claim, cleaner)
-  await admin.hset(`${incarnation}:versions`, claim, crypto.randomUUID())
-  await admin.zadd(`${incarnation}:cells`, 0, claim)
-  await admin.hset(`${incarnation}:lapses`, claim, String((await storeNow(admin)) + 15_000))
+  const key = `session:${lease}`
+  await admin.hset(values, key, 'ended')
+  await admin.hset(`${incarnation}:versions`, key, crypto.randomUUID())
+  await admin.hset(`${incarnation}:lapses`, key, '0')
 }
 
-/** How a lease stops hosting: it lapses, as once its server stopped renewing it, or a reap claims it. */
-type LeaseEnd = 'lapsed' | 'claimed'
+/** How a lease stops hosting: it lapses, as once its server stopped renewing it, or a reap ended it. */
+type LeaseEnd = 'lapsed' | 'ended'
 
 /** Ends the lease that hosts `member` in room `id` as `end` says. */
 async function endLeaseOf(admin: Redis, id: string, member: string, end: LeaseEnd): Promise<void> {
   const { values, lease } = await hostingLease(admin, id, member)
   if (end === 'lapsed') await lapseLease(admin, values, lease)
-  else await claimLease(admin, values, lease, 'a reap')
+  else await endLease(admin, values, lease)
 }
 
 /** Each commit to `member`'s inbox in room `id` runs `step` first, then commits as it was asked. */
@@ -129,9 +125,9 @@ describe.runIf(runs)('a Room.send() by identity whose tab was looked up while it
 
 describe.runIf(runs)("a participant's send() to a tab its server's view lists", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: is refused once a reap claimed the tab's lease, and tells the tab no leave of its own`, async () => {
+    it(`${store.name}: is refused once a reap ended the tab's lease, and tells the tab no leave of its own`, async () => {
       const admin = await reached(store)
-      const id = `hosting-at-commit-claimed-${i}`
+      const id = `hosting-at-commit-ended-${i}`
       await Room.create(id)
       const old = await Room.join(id, { identity: 'old' })
       const received: unknown[] = []
@@ -141,15 +137,15 @@ describe.runIf(runs)("a participant's send() to a tab its server's view lists", 
       const left: unknown[] = []
       old.onLeave((cause) => left.push(cause))
       const { values, lease } = await hostingLease(admin, id, old.id)
-      await claimLease(admin, values, lease, 'another reap')
+      await endLease(admin, values, lease)
       const sender = await Room.join(id, { identity: 'live' })
-      const listed = (await Room.getParticipants(id)).map((member) => member.id)
       const sent = await sender.send(old.id, 'hello').then(() => 'delivered', told)
-      const leftBeforeClose = [...left]
+      const leftBySend = [...left]
+      const listed = (await Room.getParticipants(id)).map((member) => member.id)
       await Room.close(id)
       admin.disconnect()
 
-      expect({ listed, sent, received, left: leftBeforeClose }).toEqual({
+      expect({ listed, sent, received, left: leftBySend }).toEqual({
         listed: [sender.id],
         sent: 'PARTICIPANT_NOT_FOUND',
         received: [],
@@ -161,7 +157,7 @@ describe.runIf(runs)("a participant's send() to a tab its server's view lists", 
 
 describe.runIf(runs)('a tab whose own lease no longer hosts it', () => {
   for (const [i, store] of STORES.entries()) {
-    for (const end of ['lapsed', 'claimed'] as const) {
+    for (const end of ['lapsed', 'ended'] as const) {
       it(`${store.name}: publishes nothing once its lease ${end}`, async () => {
         const admin = await reached(store)
         const id = `hosting-at-commit-publisher-${end}-${i}`

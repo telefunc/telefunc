@@ -15,7 +15,6 @@
 //   changes nothing, and the call resolves, as the close ended the participant.
 // - `Room.removeParticipant()` by identity whose two leaves the store refuses, the second still on its way when the
 //   first tab's eviction reads the head after its refusal: it didn't run, and the store keeps everything.
-import { setTimeout as sleep } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -161,11 +160,6 @@ describe.runIf(runs)('Room.removeParticipant() by id, called again', () => {
   }
 })
 
-/** The cells' lapses of the incarnation whose cells are `values`. */
-function lapsesOf(values: string): string {
-  return `${values.slice(0, -':values'.length)}:lapses`
-}
-
 describe.runIf(runs)('a Room call refused after it reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
     for (const call of ['Room.removeParticipant()', 'Room.send()'] as const) {
@@ -236,8 +230,7 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
         (error: unknown) => error,
       )
       const reaped = {
-        lease:
-          (await admin.hexists(values, `session:${lease}`)) + (await admin.hexists(values, `session:claim:${lease}`)),
+        lease: await admin.hexists(values, `session:${lease}`),
         member: await admin.hexists(values, `m:${member}`),
       }
       admin.disconnect()
@@ -283,27 +276,23 @@ async function reapedOnce(
 ) {
   return {
     viewsLeft: (await admin.hkeys(values)).filter((key) => key.startsWith(`v:${lease}:`)).length,
-    leaseLeft:
-      (await admin.hexists(values, `session:${lease}`)) + (await admin.hexists(values, `session:claim:${lease}`)),
+    leaseLeft: await admin.hexists(values, `session:${lease}`),
     memberListed: (await Room.getParticipants(id)).some((participant) => participant.id === member),
     holds: Number(/"value":(\d+)/.exec((await admin.hget(values, 'holds')) ?? '')?.[1]),
   }
 }
 
-// The removals a reap starts, and how many it keeps in flight: its member's leave beside the first 64 views'.
-const REAP_REMOVALS = new Set(['leave', 'removeView', 'removeLease'])
+// The removals a reap keeps in flight: its member's leave beside the first 64 views'.
+const REAP_REMOVALS = new Set(['leave', 'removeView'])
 const REAP_REMOVALS_HELD = 65
 
 /** Holds the reap this process runs in room `id` at its first removals, as many as it keeps in flight, until
- *  `release()`. Records the operations the reap starts after the release, and what each renewal of its claim answered. */
+ *  `release()`. */
 function holdingReap(id: string) {
   const { runOperation } = RedisRoomDriver.prototype
   const allHeld = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
-  let isReleased = false
   let holding = 0
-  const startedAfterRelease: string[] = []
-  const renewals: unknown[] = []
   async function holdingRemovals<N extends OperationName>(
     this: RedisRoomDriver,
     roomId: string,
@@ -312,108 +301,36 @@ function holdingReap(id: string) {
     args: OperationArgs[N],
     options?: OperationOptions,
   ): Promise<OperationResult<OperationValue[N]>> {
-    if (roomId === id && isReleased) startedAfterRelease.push(operation.name)
-    else if (roomId === id && REAP_REMOVALS.has(operation.name)) {
+    if (roomId === id && REAP_REMOVALS.has(operation.name)) {
       if (++holding === REAP_REMOVALS_HELD) allHeld.resolve()
       await released.promise
     }
-    const result = await runOperation.bind(this)(roomId, inc, operation, args, options)
-    if (roomId === id && operation.name === 'renewClaim' && result.kind === 'done') renewals.push(result.value)
-    return result
+    return await runOperation.bind(this)(roomId, inc, operation, args, options)
   }
   vi.spyOn(RedisRoomDriver.prototype, 'runOperation').mockImplementation(holdingRemovals)
-  return {
-    allHeld: allHeld.promise,
-    release() {
-      isReleased = true
-      released.resolve()
-    },
-    startedAfterRelease,
-    renewals,
-  }
+  return { allHeld: allHeld.promise, release: released.resolve }
 }
 
-/** Sets this process's clock `ms` ahead, as once its reap ran that long. */
-function clockAhead(ms: number): void {
-  const now = performance.now.bind(performance)
-  vi.spyOn(performance, 'now').mockImplementation(() => now() + ms)
-}
-
-describe.runIf(runs)('a reap of a lapsed lease that runs longer than half its claim', () => {
+describe.runIf(runs)('two reaps of one lapsed lease at once', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: writes its claim again before its next removal, and keeps another server's read from reaping meanwhile`, async () => {
+    it(`${store.name}: remove what it hosted once, and neither waits for the other`, async () => {
       const admin = await reached(store)
-      const room = await Room.create(`renewed-${i}`)
+      const room = await Room.create(`reaped-twice-${i}`)
       const { values, lease, member, held } = await lapsedWithViews(admin, room.id)
       const reap = holdingReap(room.id)
       const reaping = Room.getParticipants(room.id)
       await reap.allHeld
-      const claim = await admin.hget(values, `session:claim:${lease}`)
-      // Another server reads the room while the claim is live: it reaps nothing.
-      await listedByAnotherServer(String(admin.options.host), room.id)
-      const claimKept = (await admin.hget(values, `session:claim:${lease}`)) === claim
-      // Half the claim's 15 s passed by this process's clock.
-      clockAhead(8_000)
+      // While this reap's removals are held, another server's read removes it all.
+      const removed = !(await listedByAnotherServer(String(admin.options.host), room.id)).includes(member)
+      const afterOther = await reapedOnce(admin, { id: room.id, values, lease, member })
       reap.release()
       await reaping
       vi.restoreAllMocks()
-      const afterReap = await reapedOnce(admin, { id: room.id, values, lease, member })
-      admin.disconnect()
-
-      expect({ claimKept, renewals: reap.renewals, afterReap }).toEqual({
-        claimKept: true,
-        renewals: [true],
-        afterReap: { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 },
-      })
-    }, 60_000)
-  }
-})
-
-describe.runIf(runs)('a reap of a lapsed lease that runs longer than its claim', () => {
-  for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: the next reader takes the lease over and removes it all once, and the first reap starts no removal more`, async () => {
-      const admin = await reached(store)
-      const room = await Room.create(`taken-over-${i}`)
-      const { values, lease, member, held } = await lapsedWithViews(admin, room.id)
-      const unhandled: unknown[] = []
-      const onUnhandled = (reason: unknown) => {
-        unhandled.push(reason)
-      }
-      process.on('unhandledRejection', onUnhandled)
-      const reap = holdingReap(room.id)
-      const reaping = Room.getParticipants(room.id).then(
-        () => 'resolved',
-        (error: unknown) => error,
-      )
-      await reap.allHeld
-      // The claim lapses while the reap's removals are held, as once they took longer than it, and another server's
-      // read takes the lease over and reaps it.
-      await admin.hset(lapsesOf(values), `session:claim:${lease}`, '0')
-      const takenOver = !(await listedByAnotherServer(String(admin.options.host), room.id)).includes(member)
-      clockAhead(16_000)
-      reap.release()
-      const reaped = await reaping
-      vi.restoreAllMocks()
-      await sleep(2_000)
-      process.off('unhandledRejection', onUnhandled)
       const afterBoth = await reapedOnce(admin, { id: room.id, values, lease, member })
       admin.disconnect()
 
-      expect({
-        takenOver,
-        reaped,
-        renewals: reap.renewals,
-        startedAfterRelease: reap.startedAfterRelease,
-        unhandled,
-        afterBoth,
-      }).toEqual({
-        takenOver: true,
-        reaped: 'resolved',
-        renewals: [false],
-        startedAfterRelease: ['renewClaim'],
-        unhandled: [],
-        afterBoth: { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 },
-      })
+      const once = { viewsLeft: 0, leaseLeft: 0, memberListed: false, holds: held - 1 }
+      expect({ removed, afterOther, afterBoth }).toEqual({ removed: true, afterOther: once, afterBoth: once })
     }, 60_000)
   }
 })

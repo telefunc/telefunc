@@ -13,7 +13,6 @@ export {
   HOLD_CELL_KEYS,
   LEASE_CELL_PREFIX,
   leaseCellKey,
-  leaseClaimCellKey,
   hostedMembers,
   leaseMemberCellPrefix,
   leaseMemberCellKey,
@@ -81,16 +80,10 @@ const HOLDS_CELL_KEY = 'holds'
 const JOINS_CELL_KEY = 'joins'
 const HOLD_CELL_KEYS = [HOLDS_CELL_KEY, JOINS_CELL_KEY]
 /** One per server hosting a member or a page's view in the room: its lease (see
- *  `lease.ts`), a cell that lapses unless the server renews it. Once a reap claims
- *  it, its claim is a cell of its own, which names the reaping server and lapses
- *  unless that server renews it, and the lease's cell is gone. Lease ids hold no
- *  `:`, so no lease's key is a claim's. */
+ *  `lease.ts`), a cell that lapses unless the server renews it. */
 const LEASE_CELL_PREFIX = 'session:'
 function leaseCellKey(lease: string): string {
   return LEASE_CELL_PREFIX + lease
-}
-function leaseClaimCellKey(lease: string): string {
-  return `${LEASE_CELL_PREFIX}claim:${lease}`
 }
 /** Beside each member's record, the cell of the lease it joined under, which
  *  a read gives only while it is live. */
@@ -100,7 +93,7 @@ const MEMBER_LEASE_BESIDE: CellsBeside = {
   target: LEASE_CELL_PREFIX,
 }
 /** What a commit to or from `ids` requires: each member there, on a lease that can
- *  host it, unclaimed and not lapsed. */
+ *  host it. */
 function hostedMembers(...ids: string[]): RequiredCells {
   return { keys: ids.map(memberCellKey), beside: MEMBER_LEASE_BESIDE }
 }
@@ -178,8 +171,8 @@ function dmReplyCellKey(senderId: string, ackId: string): string {
   return dmReplyCellPrefix(senderId) + ackId
 }
 
-/** The id a cell's key ends with, which holds no `:`: the lease of a lease's or a claim's
- *  key, the member of its mark under a lease, or the `ackId` of a stored reply's. */
+/** The id a cell's key ends with, which holds no `:`: the lease of a lease's key, the
+ *  member of its mark under a lease, or the `ackId` of a stored reply's. */
 function lastIdOfCellKey(cellKey: string): string {
   return cellKey.slice(cellKey.lastIndexOf(':') + 1)
 }

@@ -1,16 +1,27 @@
-export { RoomLease, leaseMutation, leaseHosting, runHosted }
+export { RoomLease, leaseMutation, endedLeaseMutation, isEndedLease, leaseHosting, runHosted }
 export type { LeaseState }
 
 import type { CellCounter, CellMutation, KeptCell, OperationTx } from '../../backend/contract.js'
 import { ROOM_LEASE_TTL_MS } from '../common/constants.js'
-import { leaseCellKey, leaseClaimCellKey } from './cells.js'
+import { leaseCellKey } from './cells.js'
 
 /** The lease's cell, written again: it lapses `ROOM_LEASE_TTL_MS` from now. */
 function leaseMutation(id: string): KeptCell {
   return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: ROOM_LEASE_TTL_MS }
 }
 
-/** One per replica. Its id changes once its cell is lost: claimed, or removed after a claim. */
+const LEASE_ENDED = new TextEncoder().encode('ended')
+
+/** The cell of a lease whose hosting ended: lapsed at once, and for good. */
+function endedLeaseMutation(id: string): CellMutation {
+  return { key: leaseCellKey(id), bytes: LEASE_ENDED, lapsesInMs: -1 }
+}
+
+function isEndedLease(raw: Uint8Array): boolean {
+  return raw.byteLength > 0
+}
+
+/** One per replica. Its id changes once the lease is lost: ended, or removed since. */
 class RoomLease {
   private _id = crypto.randomUUID()
   /** Whether a write hosting something under `_id` committed, so its cell was written. */
@@ -41,17 +52,16 @@ class RoomLease {
 type LeaseState = { id: string; created: boolean }
 
 /** What a write hosting something under `lease` adds, given its plan's read of the
- *  lease's cell: nothing while the cell is live, the lease written again while it lapsed
- *  unclaimed or wasn't created yet, `null` once the lease is lost: a claim took its
- *  cell. A lease not known as created may still have been, by a write whose reply was
- *  lost, so its claim is read with its cell. */
+ *  lease's cell: nothing while it is live, the lease written again where it lapsed or
+ *  wasn't created yet, `null` once it is lost. */
 function leaseHosting({ id, created }: LeaseState, tx: OperationTx): CellMutation[] | null {
   const key = leaseCellKey(id)
-  const claimed = !created && tx.cell(leaseClaimCellKey(id)) !== undefined
-  if (tx.cell(key) === undefined) {
-    if (created || claimed) return null
+  const raw = tx.cell(key)
+  if (raw === undefined) {
+    if (created) return null
     return [leaseMutation(id)]
   }
+  if (isEndedLease(raw)) return null
   if (tx.lapsed(key)) return [leaseMutation(id)]
   return []
 }

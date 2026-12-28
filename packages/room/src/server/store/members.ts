@@ -44,7 +44,7 @@ type JoinArgs = {
 
 /** A join: the member's record under the lease, its mark, its meta's keys and identity
  *  marker, and its join event; a non-hidden member holds the room. `'lease-lost'` once
- *  the lease's cell was claimed or removed; `'identity-taken'` where another unique
+ *  the lease ended; `'identity-taken'` where another unique
  *  join's member has the identity. */
 const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-taken'> = {
   name: 'join',

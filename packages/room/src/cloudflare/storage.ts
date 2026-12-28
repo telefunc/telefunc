@@ -89,7 +89,6 @@ type HeadExchangeOutcome =
 /** A write's SQLite transaction, the sequences it takes numbers of, and what it undoes in
  *  memory where it throws. */
 type Transaction = { sql: SqlStore; sequences: SequenceBlocks; undo: (() => void)[] }
-type CellsExchangeOutcome = CellsExchangeResult | { kind: 'extended' }
 
 function initSchema(sql: SqlStore): void {
   sql.exec(`
@@ -99,8 +98,7 @@ function initSchema(sql: SqlStore): void {
     CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
-       lapse_ms INTEGER, lapses_at INTEGER,
-       PRIMARY KEY (inc, key));
+       lapses_at INTEGER, PRIMARY KEY (inc, key));
     CREATE TABLE IF NOT EXISTS expiring_cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
@@ -345,18 +343,16 @@ type CellRow = {
   key: string
   bytes: ArrayBuffer
   version: number
-  lapseMs: number | null
   lapsesAt: number | null
 }
 
-const CELL_COLUMNS = 'key, bytes, version, lapse_ms, lapses_at'
+const CELL_COLUMNS = 'key, bytes, version, lapses_at'
 
 function cellRecord(row: SqlRow): CellRow {
   return {
     key: textColumn(row, 'key'),
     bytes: blobColumn(row, 'bytes'),
     version: integerColumn(row, 'version'),
-    lapseMs: nullableIntegerColumn(row, 'lapse_ms'),
     lapsesAt: nullableIntegerColumn(row, 'lapses_at'),
   }
 }
@@ -540,14 +536,13 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
   let lapsesAt: number | null = null
   if (lapsesInMs !== undefined) lapsesAt = now + lapsesInMs
   sql.exec(
-    'INSERT INTO cell (inc, key, bytes, version, lapse_ms, lapses_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+    'INSERT INTO cell (inc, key, bytes, version, lapses_at) VALUES (?, ?, ?, ?, ?) ' +
       'ON CONFLICT (inc, key) DO UPDATE SET bytes = excluded.bytes, version = excluded.version, ' +
-      'lapse_ms = excluded.lapse_ms, lapses_at = excluded.lapses_at',
+      'lapses_at = excluded.lapses_at',
     inc,
     key,
     bytes,
     version,
-    lapsesInMs ?? null,
     lapsesAt,
   )
 }
@@ -568,16 +563,6 @@ function holdsBytes(row: CellRow, bytes: Uint8Array): boolean {
   return stored.length === bytes.length && stored.every((byte, index) => byte === bytes[index])
 }
 
-function extendLapse(sql: SqlStore, inc: string, mutation: CellMutation, now: number): boolean {
-  const { key, bytes, lapsesInMs } = mutation
-  if (bytes === null || lapsesInMs === undefined) return false
-  const row = cellRow(sql, inc, key)
-  if (row === undefined || row.lapseMs !== lapsesInMs || rowLapsed(row, now)) return false
-  if (!holdsBytes(row, bytes)) return false
-  sql.exec('UPDATE cell SET lapses_at = ? WHERE inc = ? AND key = ?', now + lapsesInMs, inc, key)
-  return true
-}
-
 /** Deletes the incarnation's cells under `prefix`. */
 function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
   const range = keyRange('key', prefix)
@@ -589,7 +574,7 @@ function dropCellPrefix(sql: SqlStore, inc: string, prefix: string): void {
 function compareExchangeCells(
   { sql, sequences, undo }: Transaction,
   { inc, exchange, now }: { inc: string; exchange: CellsExchange; now: number },
-): CellsExchangeOutcome {
+): CellsExchangeResult {
   const head = readLiveHead(sql, now)
   if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
   const moved = exchange.expect.some(({ key, version }) => cellVersion(sql, inc, key) !== version)
@@ -600,10 +585,7 @@ function compareExchangeCells(
     version ??= sequences.next(sequenceKey(inc, 'ver'), now, { undo }).seq
     writeCell(sql, { inc, mutation, version, now })
   }
-  for (const mutation of exchange.mutations) {
-    if (!extendLapse(sql, inc, mutation, now)) write(mutation)
-  }
-  if (version === undefined && exchange.counts === undefined) return { kind: 'extended' }
+  for (const mutation of exchange.mutations) write(mutation)
   const counters = new Map<string, CellCounter>()
   for (const count of exchange.counts ?? []) {
     const current = cellRow(sql, inc, count.key)

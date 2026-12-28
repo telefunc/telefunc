@@ -25,8 +25,8 @@ import { reapLeases } from './lease.js'
 
 // The room's members as read from its cells, each read after reaping the lapsed
 // leases it found. A member counts only while it hosts: the lease it joined under,
-// read beside its record in the same turn, is live, unclaimed and not lapsed, as
-// the store gives it beside the record.
+// read beside its record in the same turn, is there and not lapsed, as the store
+// gives it beside the record.
 
 /** The members that host, and the ids of those a read left out as their lease
  *  can't: their removal is under way. */
@@ -50,9 +50,10 @@ async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promi
   return await reapAndRead(store, room, () => readRoster(store, room))
 }
 
-/** What `read` reads beside the leases, or reads again once a lapsed lease was reaped. */
+/** What `read` reads, or reads again once a lapsed lease was reaped. The leases are read
+ *  after it, so it leaves out no member whose lease isn't reaped here. */
 async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () => Promise<T>): Promise<T> {
-  const [{ lapsed }, value] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), read()])
+  const [value, { lapsed }] = await Promise.all([read(), readPrefixAt(store, room, LEASE_CELL_PREFIX)])
   if (lapsed.size === 0) return value
   await reapLeases(store, room, lapsed)
   return await read()
