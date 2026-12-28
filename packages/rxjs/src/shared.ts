@@ -283,8 +283,8 @@ function wireSourceObservable(
   channel.listen((msg) => {
     switch (msg.t) {
       case OBS_MSG.SUBSCRIBE: {
-        if (wire.closing) break
         const id = msg.id
+        if (wire.closing || subscriptions.has(id)) break
         const sub = observable.subscribe({
           next(v) {
             if (channel.isClosed) return
