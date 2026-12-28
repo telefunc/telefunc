@@ -31,7 +31,8 @@ export function doSomethingElse(arg: string | number, arg2: { val?: number }) {
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
       __applyShield(doSomething, [__telefunc_t.string]);
-      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.string, __telefunc_t.number), { "val": __telefunc_t.optional(__telefunc_t.number) }]);
+      const __telefunc_type1_0 = __telefunc_t.lazy(() => ({ "val": __telefunc_t.optional(__telefunc_t.number) }));
+      __applyShield(doSomethingElse, [__telefunc_t.or(__telefunc_t.string, __telefunc_t.number), __telefunc_type1_0]);
       "
     `)
   })
@@ -51,7 +52,8 @@ export enum Attending {
     expect(shieldedSrc).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onFoo, [__telefunc_t.string, __telefunc_t.or(__telefunc_t.const("MAYBE"), __telefunc_t.const("ATTENDING"), __telefunc_t.const("NOT_ATTENDING"), __telefunc_t.const("UNKNOWN"))]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.or(__telefunc_t.const("MAYBE"), __telefunc_t.const("ATTENDING"), __telefunc_t.const("NOT_ATTENDING"), __telefunc_t.const("UNKNOWN"))));
+      __applyShield(onFoo, [__telefunc_t.string, __telefunc_type0_0]);
       "
     `)
   })
@@ -67,7 +69,8 @@ const someFunc = async ({ name }: { name: string }) => {
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(someFunc, [{ "name": __telefunc_t.string }]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "name": __telefunc_t.string }));
+      __applyShield(someFunc, [__telefunc_type0_0]);
       "
     `)
   })
@@ -117,7 +120,8 @@ export function onMixed(arg: Payload<string, void>) {}
     expect(codeShield).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMixed, [__telefunc_t.nonNullish]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.nonNullish));
+      __applyShield(onMixed, [__telefunc_type0_0]);
       __applyArgumentShields(onMixed, { "0": { data: [__telefunc_t.string], ack: [__telefunc_t.const(undefined)], empty: [__telefunc_t.never] } });
       "
     `)
@@ -180,7 +184,15 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onCollections, [__telefunc_t.map(__telefunc_t.string, { "id": __telefunc_t.number }), __telefunc_t.map(__telefunc_t.const("x"), __telefunc_t.nullable(__telefunc_t.number)), __telefunc_t.set(__telefunc_t.string), __telefunc_t.set(__telefunc_t.bigint), __telefunc_t.array(__telefunc_t.string), __telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number), __telefunc_t.or(__telefunc_t.map(__telefunc_t.string, __telefunc_t.number), __telefunc_t.set(__telefunc_t.string))]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.string, __telefunc_type0_7)));
+      const __telefunc_type0_1 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.const("x"), __telefunc_t.nullable(__telefunc_t.number))));
+      const __telefunc_type0_2 = __telefunc_t.lazy(() => (__telefunc_t.set(__telefunc_t.string)));
+      const __telefunc_type0_3 = __telefunc_t.lazy(() => (__telefunc_t.set(__telefunc_t.bigint)));
+      const __telefunc_type0_4 = __telefunc_t.lazy(() => (__telefunc_t.array(__telefunc_t.string)));
+      const __telefunc_type0_5 = __telefunc_t.lazy(() => (__telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number)));
+      const __telefunc_type0_6 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.string, __telefunc_t.number)));
+      const __telefunc_type0_7 = __telefunc_t.lazy(() => ({ "id": __telefunc_t.number }));
+      __applyShield(onCollections, [__telefunc_type0_0, __telefunc_type0_1, __telefunc_type0_2, __telefunc_type0_3, __telefunc_type0_4, __telefunc_type0_5, __telefunc_t.or(__telefunc_type0_6, __telefunc_type0_2)]);
       "
     `)
   })
@@ -240,7 +252,8 @@ describe('main shield — scalar & leaf types', () => {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onArray, [__telefunc_t.array(__telefunc_t.function)]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.array(__telefunc_t.function)));
+      __applyShield(onArray, [__telefunc_type0_0]);
       "
     `)
   })
@@ -251,7 +264,8 @@ export function onClassArg(foo: Foo) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onClassArg, [{ "x": __telefunc_t.number }]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "x": __telefunc_t.number }));
+      __applyShield(onClassArg, [__telefunc_type0_0]);
       "
     `)
   })
@@ -288,8 +302,9 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "inner": __telefunc_t.function }));
       __applyShield(onCbNestedReturn, [__telefunc_t.function]);
-      __applyArgumentShields(onCbNestedReturn, { "0": { return: [{ "inner": __telefunc_t.function }] } });
+      __applyArgumentShields(onCbNestedReturn, { "0": { return: [__telefunc_type0_0] } });
       "
     `)
   })
@@ -310,7 +325,8 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onAnonOpts, [{ "onProgress": __telefunc_t.function }]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.function }));
+      __applyShield(onAnonOpts, [__telefunc_type0_0]);
       __applyArgumentShields(onAnonOpts, { "0.onProgress": { return: [__telefunc_t.const(undefined)] } });
       "
     `)
@@ -321,7 +337,8 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onOptional, [__telefunc_t.nullable(__telefunc_t.function), __telefunc_t.optional({ "onProgress": __telefunc_t.optional(__telefunc_t.function) })]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.optional(__telefunc_t.function) }));
+      __applyShield(onOptional, [__telefunc_t.nullable(__telefunc_t.function), __telefunc_t.optional(__telefunc_type0_0)]);
       __applyArgumentShields(onOptional, { "0": { return: [__telefunc_t.number] }, "1.onProgress": { return: [__telefunc_t.string] } });
       "
     `)
@@ -332,7 +349,8 @@ export function onAsyncCb(cb: () => Promise<number>) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onTupleArg, [__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.tuple(__telefunc_t.function, __telefunc_t.string)));
+      __applyShield(onTupleArg, [__telefunc_type0_0]);
       __applyArgumentShields(onTupleArg, { "0.0": { return: [__telefunc_t.any] } });
       "
     `)
@@ -344,7 +362,8 @@ export function onNamedOpts(opts: NamedOpts) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onNamedOpts, [{ "onProgress": __telefunc_t.function }]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "onProgress": __telefunc_t.function }));
+      __applyShield(onNamedOpts, [__telefunc_type0_0]);
       "
     `)
   })
@@ -370,9 +389,10 @@ export function onGeneric(cb: <K extends keyof Row>(key: K) => Pick<Row, K>) {
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => ({ "id": __telefunc_t.number }));
       __applyShield(onGeneric, [__telefunc_t.function]);
-      __applyReturnShields(onGeneric, { "onPatch": { args: [{ "id": __telefunc_t.number }, __telefunc_t.const("id")] } });
-      __applyArgumentShields(onGeneric, { "0": { return: [{ "id": __telefunc_t.number }] } });
+      __applyReturnShields(onGeneric, { "onPatch": { args: [__telefunc_type0_0, __telefunc_t.const("id")] } });
+      __applyArgumentShields(onGeneric, { "0": { return: [__telefunc_type0_0] } });
       "
     `)
   })
@@ -444,6 +464,7 @@ export function onShared(): { a: Opts; b: Opts } { throw new Error('unavailable'
 export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
     const generated = await testGenerateShield(code)
     const calls: Record<string, unknown[]> = {}
+    const lazy = (define: () => unknown) => define()
     const record = (name: string) => (fn: string, shields: unknown) => void (calls[`${name}(${fn})`] = [shields])
     new Function(
       '__applyShield',
@@ -457,7 +478,7 @@ export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': st
       record('__applyShield'),
       record('__applyReturnShields'),
       record('__applyArgumentShields'),
-      { type: new Proxy({}, { get: (_, type) => type }) },
+      { type: new Proxy({ lazy }, { get: (types, type) => Reflect.get(types, type) ?? type }) },
       'onKeys',
       'onMapped',
     )
@@ -491,7 +512,8 @@ export function onMultiMarker(arg: Multi) {}`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
-      __applyShield(onMultiMarker, [__telefunc_t.nonNullish]);
+      const __telefunc_type0_0 = __telefunc_t.lazy(() => (__telefunc_t.nonNullish));
+      __applyShield(onMultiMarker, [__telefunc_type0_0]);
       __applyArgumentShields(onMultiMarker, { "0": { a: [__telefunc_t.string], b: [__telefunc_t.number], c: [__telefunc_t.boolean] } });
       "
     `)
