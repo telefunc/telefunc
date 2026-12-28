@@ -145,7 +145,7 @@ async function record(store: Store): Promise<void> {
   const leases = await direct.reads.readCells(roomId, inc, { prefix: 'session:' })
   if (leases.kind !== 'read') throw new Error('the room closed')
   const [key = ''] = leases.cells.keys()
-  const keep = { key, bytes: new Uint8Array(), lapsesInMs: 120_000 }
+  const keep = { key, bytes: new Uint8Array(), lapsesInMs: 90_000 }
   await direct.checkIn(roomId, inc, { keep, keys: ['holds'], lapsing: 'session:' })
   await alice.publish('from alice')
   await Room.send(roomId, { identity: 'u2' }, 'dm')

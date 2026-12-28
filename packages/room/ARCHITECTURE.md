@@ -61,7 +61,7 @@ A room in one process (`server/`):
 | wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
-| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. A process that finds it lapsed ends it, so its owner can't renew it, removes its members and views, then the lease (`store/lease.ts`); several may do so at once. One that was out of touch with the store itself ends none until a check-in interval after it is back, as an outage keeps every process from renewing (`trustsLapses()`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
+| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. An outage of the store keeps every process from renewing, so one that finds a lease lapsed gives it a last call, about a heartbeat long, in which its owner renews it as usual. One that finds the last call lapsed ends the lease, so its owner can't renew it, removes its members and views, then the ended lease (`store/lease.ts`); several may do so at once. A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
 | connection (Cloudflare) | the one WebSocket a session Durable Object keeps open to a room's while it subscribes to its lanes (telefunc's `ServerConnection.ts` and `ConnectedServers.ts`). The room's object sleeps meanwhile. When it breaks, the room's object asks the session's whether that server still runs, and removes what it hosted if not (`cloudflare/RoomServers.ts`): a lease's id starts with its server's name. |
 | hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
@@ -93,10 +93,10 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. A read lists it among
   `lapsed` and gives no `beside` target that lapsed; a plan sees it through `tx.lapsed()`. Room's leases are such
   cells, so the store, not Room, judges when one lapsed.
-- `checkIn()` is a server's one call at each heartbeat: at one authority time it moves the lapse of the cell the server
-  keeps, its lease, while that cell holds the bytes it was written with, and answers the head, the cells asked for, the
-  lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations plan
-  outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
+- `checkIn()` is a server's one call at each heartbeat: at one authority time it writes the cell the server keeps, its
+  lease, again while that is there, and answers the head, the cells asked for, the lapsed keys under a prefix and the
+  control lane's last seq (`store/checkIn.ts`). A driver whose operations plan outside the step writes the kept cell at
+  a new version, so a plan that read it lapsed plans again.
 - `checkInMs` is how often a server checks in, and the leases' times follow it (`server/common/liveness.ts`). It is short
   where only a missed check-in tells that a server is gone, and half an hour on Cloudflare, whose connections tell it.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room

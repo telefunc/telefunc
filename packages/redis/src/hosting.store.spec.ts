@@ -15,7 +15,14 @@ import type {
   OperationResult,
   OperationValue,
 } from '@telefunc/room/backend'
-import { hostingLease, joinedByAnotherServer, leaveRecordBytes } from '../test/servers.js'
+import {
+  endLease,
+  hostingLease,
+  incarnationOf,
+  joinedByAnotherServer,
+  lapseLease,
+  leaveRecordBytes,
+} from '../test/servers.js'
 import { endReached, reached, runs, STORES, until } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -29,25 +36,6 @@ afterEach(() => {
 const CEILING = 28 * 1024 * 1024
 /** How often a server checks in with its rooms (packages/room/src/server/common/constants.ts). */
 const CHECK_IN_EVERY_MS = 30_000
-
-/** The incarnation whose cells are `values`. */
-function incarnationOf(values: string): string {
-  return values.slice(0, -':values'.length)
-}
-
-/** Lets `lease` of the incarnation whose cells are `values` lapse, as the backend keeps a cell's lapse. */
-async function lapseLease(admin: Redis, values: string, lease: string) {
-  await admin.hset(`${incarnationOf(values)}:lapses`, `session:${lease}`, '0')
-}
-
-/** Ends `lease`, as a reap does before it removes what the lease hosted. */
-async function endLease(admin: Redis, values: string, lease: string) {
-  const incarnation = incarnationOf(values)
-  const key = `session:${lease}`
-  await admin.hset(values, key, 'ended')
-  await admin.hset(`${incarnation}:versions`, key, crypto.randomUUID())
-  await admin.hset(`${incarnation}:lapses`, key, '0')
-}
 
 /** Removes the cell `key` of the incarnation whose cells are `values`, as the backend removes one. */
 async function removeCell(admin: Redis, values: string, key: string) {
@@ -102,13 +90,14 @@ describe.runIf(runs)('a member whose lease a reap ended, and then stopped', () =
       beforeOperation(id, 'leave', refused)
       await Room.getParticipants(id).catch(() => {})
       vi.restoreAllMocks()
-      const stopped = await admin.hget(values, `session:${lease}`)
+      const ended = `session:ended:${lease}`
+      const stopped = await admin.hexists(values, ended)
       const seen = await observed(id, member)
-      const left = [await admin.hexists(values, `m:${member}`), await admin.hexists(values, `session:${lease}`)]
+      const left = [await admin.hexists(values, `m:${member}`), await admin.hexists(values, ended)]
       admin.disconnect()
 
       expect({ stopped, ...seen, left }).toEqual({
-        stopped: 'ended',
+        stopped: 1,
         listed: false,
         count: 0,
         sent: true,
@@ -138,7 +127,7 @@ describe.runIf(runs)("a server whose lease lapsed, as a stopped server's did", (
       await lapseLease(admin, values, own.lease)
       await lapseLease(admin, values, stopped)
       await vi.advanceTimersByTimeAsync(CHECK_IN_EVERY_MS)
-      const removed = await until(async () => (await admin.hexists(values, `session:${stopped}`)) === 0, 10_000)
+      const removed = await until(async () => (await admin.hexists(values, `sm:${stopped}:${theirs}`)) === 0, 10_000)
       await until(async () => left.length > 0, 10_000)
       const renewed = Number(await admin.hget(`${incarnationOf(values)}:lapses`, `session:${own.lease}`)) > Date.now()
       const listed = (await Room.getParticipants(id)).map((each) => each.id)

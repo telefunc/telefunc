@@ -1,24 +1,19 @@
-export { leaseTtlMs, outOfTouchMs, demandTtlMs }
+export { leaseTtlMs, lastCallMs }
 
 import { getRoomPlane } from '../../backend/plane.js'
 
 // How long a server that stays silent counts as there, by how often the backend has it
 // check in (`RoomDriver.checkInMs`).
 
-/** A server's lease in a room lapses only after a check-in was missed, and the next one
- *  is a minute late. */
+/** A server's lease in a room, and what it told of its demand, lapse only after a check-in
+ *  was missed, and the next one is half a minute late. */
 function leaseTtlMs(): number {
-  return getRoomPlane().checkInMs * 2 + 60_000
-}
-
-/** A server that heard nothing of the leases for this long may have been in an outage of
- *  the store with all the others. A shorter one lets no lease lapse that was renewed at
- *  the last check-in before it. */
-function outOfTouchMs(): number {
-  return getRoomPlane().checkInMs + 30_000
-}
-
-/** What a server told of its demand lapses once it missed a check-in, and the next. */
-function demandTtlMs(): number {
   return getRoomPlane().checkInMs * 2 + 30_000
+}
+
+/** What a lapsed lease gets once more before it is ended: time for its server's next
+ *  check-in. A second less than one, so the next check-in of the server that found it
+ *  lapsed ends it, where the whole interval would have it come just too early. */
+function lastCallMs(): number {
+  return getRoomPlane().checkInMs - 1_000
 }

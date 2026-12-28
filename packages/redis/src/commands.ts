@@ -572,7 +572,7 @@ ${holdsCheckLua('KEYS[2]', CELL_HOLDS[3])}
 ${holdsCheckLua('KEYS[3]', CELL_HOLDS[4])}
 ${holdsCheckLua('KEYS[4]', CELL_HOLDS[5])}
 ${holdsCheckLua('KEYS[5]', CELL_HOLDS[6])}
-local kept = ARGV[2] ~= '' and redis.call('HGET', KEYS[3], ARGV[2]) == ARGV[3]
+local kept = ARGV[2] ~= '' and redis.call('HGET', KEYS[3], ARGV[2])
 local lapsed_keys = {}
 for _, key in ipairs(redis.call('ZRANGEBYLEX', KEYS[2], '[' .. ARGV[5], '(' .. ARGV[5] .. '\\255')) do
   local raw_lapse = redis.call('HGET', KEYS[5], key)
@@ -591,6 +591,7 @@ if kept then
   ${incrementableLua('KEYS[7]')}
   tf_allowed('INCR', KEYS[7])
   tf_allowed('HSET', KEYS[4], '', '')
+  if kept ~= ARGV[3] then redis.call('HSET', KEYS[3], ARGV[2], ARGV[3]) end
   redis.call('HSET', KEYS[4], ARGV[2], redis.call('INCR', KEYS[7]))
   redis.call('HSET', KEYS[5], ARGV[2], string.format('%.0f', now + tonumber(ARGV[4])))
 end

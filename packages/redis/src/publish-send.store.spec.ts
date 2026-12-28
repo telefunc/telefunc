@@ -12,7 +12,7 @@ import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
 import { atPage } from '../test/page.js'
-import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
+import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease, lapseLease } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
 import { headKey } from './keys.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
@@ -241,7 +241,7 @@ describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on a l
       const first = await joinedByAnotherServer(String(admin.options.host), id, { identity: 'u1' })
       const left = await Room.join(id, { identity: 'u1' })
       const { values, lease } = await hostingLease(admin, id, first)
-      await admin.hset(`${values.slice(0, -':values'.length)}:lapses`, `session:${lease}`, '0')
+      await lapseLease(admin, values, lease)
       const { assertCommittable } = RedisRoomDriver.prototype
       const checked: string[] = []
       vi.spyOn(RedisRoomDriver.prototype, 'assertCommittable').mockImplementation(function (

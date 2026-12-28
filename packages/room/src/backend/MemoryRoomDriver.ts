@@ -265,11 +265,6 @@ function cellsRead(
   return { kind: 'read', cells, versions, now, lapsed, beside: besides }
 }
 
-function holdsBytes(cell: StoredCell | undefined, bytes: Uint8Array): boolean {
-  if (cell === undefined || cell.bytes.byteLength !== bytes.byteLength) return false
-  return cell.bytes.every((byte, i) => byte === bytes[i])
-}
-
 function setCell(incarnation: Incarnation, key: string, cell: StoredCell): void {
   if (!incarnation.cells.has(key)) {
     for (const prefix of separatorPrefixes(key))
@@ -430,7 +425,7 @@ class MemoryRoomDriver implements RoomDriver {
     const head = this.liveHead(roomId, room)
     if (room === undefined || !isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
     const incarnation = this.incarnation(room, inc)
-    const kept = keep !== undefined && holdsBytes(incarnation.cells.get(keep.key), keep.bytes)
+    const kept = keep !== undefined && incarnation.cells.has(keep.key)
     if (kept) applyCells(incarnation, [keep], [])
     const now = Date.now()
     const { cells } = cellsRead(incarnation, keys, now)

@@ -1,9 +1,9 @@
-export { RoomLease, serverOfLease, leaseMutation, endedLeaseMutation, isEndedLease, leaseHosting, runHosted }
+export { RoomLease, serverOfLease, leaseMutation, lastCallMutation, isLastCall, leaseHosting, runHosted }
 export type { LeaseState }
 
 import type { CellCounter, CellMutation, KeptCell, OperationTx } from '../../backend/contract.js'
 import { getRoomPlane } from '../../backend/plane.js'
-import { leaseTtlMs } from '../common/liveness.js'
+import { lastCallMs, leaseTtlMs } from '../common/liveness.js'
 import { leaseCellKey } from './cells.js'
 
 /** The lease's cell, written again: it lapses `leaseTtlMs()` from now. */
@@ -11,14 +11,15 @@ function leaseMutation(id: string): KeptCell {
   return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: leaseTtlMs() }
 }
 
-const LEASE_ENDED = new TextEncoder().encode('ended')
+const LAST_CALL = new TextEncoder().encode('last-call')
 
-/** The cell of a lease whose hosting ended: lapsed at once, and for good. */
-function endedLeaseMutation(id: string): CellMutation {
-  return { key: leaseCellKey(id), bytes: LEASE_ENDED, lapsesInMs: -1 }
+/** The cell of a lapsed lease as its last call: live again, until `lastCallMs()` from
+ *  now or until its server writes it as `leaseMutation()` does. */
+function lastCallMutation(id: string): CellMutation {
+  return { key: leaseCellKey(id), bytes: LAST_CALL, lapsesInMs: lastCallMs() }
 }
 
-function isEndedLease(raw: Uint8Array): boolean {
+function isLastCall(raw: Uint8Array): boolean {
   return raw.byteLength > 0
 }
 
@@ -63,8 +64,8 @@ class RoomLease {
 type LeaseState = { id: string; created: boolean }
 
 /** What a write hosting something under `lease` adds, given its plan's read of the
- *  lease's cell: nothing while it is live, the lease written again where it lapsed or
- *  wasn't created yet, `null` once it is lost. */
+ *  lease's cell: nothing while it is live, the lease written again where it lapsed, has
+ *  its last call or wasn't created yet, `null` once it is lost. */
 function leaseHosting({ id, created }: LeaseState, tx: OperationTx): CellMutation[] | null {
   const key = leaseCellKey(id)
   const raw = tx.cell(key)
@@ -72,8 +73,7 @@ function leaseHosting({ id, created }: LeaseState, tx: OperationTx): CellMutatio
     if (created) return null
     return [leaseMutation(id)]
   }
-  if (isEndedLease(raw)) return null
-  if (tx.lapsed(key)) return [leaseMutation(id)]
+  if (tx.lapsed(key) || isLastCall(raw)) return [leaseMutation(id)]
   return []
 }
 

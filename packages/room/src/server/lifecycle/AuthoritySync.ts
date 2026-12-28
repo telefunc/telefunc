@@ -6,7 +6,6 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { createDeferred, raceTimeout, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import type { RoomHead } from '../../backend/contract.js'
 import { ROOM_META_REPAIR_MS } from '../common/constants.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
@@ -286,23 +285,23 @@ class AuthoritySync {
   }
 
   /** The stored meta, applied if newer, and read whole only when it holds a write the
-   *  view lacks or one waits. Returns the head it read, null once the room is gone. */
-  async reconcileMeta(store: RoomStore): Promise<RoomHead | null> {
+   *  view lacks or one waits. False once the room is gone. */
+  async reconcileMeta(store: RoomStore): Promise<boolean> {
     const { id, inc } = this.incarnation
     const readingHead = store.reads.readHead(id)
     let readingSeq: Promise<number | null> | null = null
     if (!this.model.metaWaiting) readingSeq = readRoomMetaSeq(store, id, inc)
     const [head, seq] = await Promise.all([readingHead, readingSeq])
     const config = openConfig(head, inc)
-    if (config !== null && seq !== null && seq <= this.model.metaSeq) return head
+    if (config !== null && seq !== null && seq <= this.model.metaSeq) return true
     let stored: StoredRoomMeta | null = null
     if (config !== null) stored = await readRoomMeta(store, id, config)
     if (stored === null) {
       this.owner.applyControl({ __r: 'closed' })
-      return null
+      return false
     }
     this.owner.applyControl({ __r: 'update', seq: stored.seq, meta: stored.entries })
-    return head
+    return true
   }
 
   /** One roster read, with the membership events this view got meanwhile replayed onto

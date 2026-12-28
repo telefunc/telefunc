@@ -13,7 +13,7 @@ import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/c
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS } from '../common/constants.js'
-import { leaseTtlMs } from '../common/liveness.js'
+import { lastCallMs, leaseTtlMs } from '../common/liveness.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import type { RoomCheck } from '../store/checkIn.js'
@@ -194,7 +194,7 @@ async function extendLapse(
 /** The `ttlMs` of a held room's head: none where its timeout never ends. */
 function heldHeadTtl(timeout: number): number | undefined {
   if (timeout === Infinity) return undefined
-  return leaseTtlMs() + timeout + 2 * getRoomPlane().checkInMs
+  return leaseTtlMs() + lastCallMs() + timeout + 2 * getRoomPlane().checkInMs
 }
 
 /** One close timer per room in this process, with the incarnation it closes; it

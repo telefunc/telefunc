@@ -8,7 +8,6 @@ import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
-import type { RoomCheck } from '../store/checkIn.js'
 import { allSettledOrThrow } from '../store/inFlight.js'
 import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
@@ -115,24 +114,19 @@ class RoomHeartbeat {
       await this.authority.reconcileMeta(getRoomPlane().direct)
       return
     }
-    await allSettledOrThrow([this.hosting.maintain(), this.act(check, before)])
-  }
-
-  /** The view covered the control lane up to `before` as the check-in was sent. */
-  private async act(check: RoomCheck, before: number): Promise<void> {
-    await Promise.all([this.authority.checkMeta(check.metaSeq), this.dropMeta(check), this.reap(check)])
-    // Both read what the reap left.
-    await Promise.all([this.authority.checkCoverage(check.controlSeq, before), maintainHold(this.incarnation, check)])
+    await allSettledOrThrow([
+      this.hosting.maintain(),
+      this.authority.checkMeta(check.metaSeq),
+      this.authority.checkCoverage(check.controlSeq, before),
+      maintainHold(this.incarnation, check),
+      getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
+      this.dropReplacedMeta(check.metaDropPending),
+    ])
   }
 
   /** What a server that stopped after a replace left. */
-  private async dropMeta({ metaDropPending }: RoomCheck): Promise<void> {
-    if (!metaDropPending) return
+  private async dropReplacedMeta(pending: boolean): Promise<void> {
+    if (!pending) return
     await getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation))
-  }
-
-  /** What servers that stopped hosted. */
-  private async reap({ lapsed }: RoomCheck): Promise<void> {
-    await getRoomPlane().call((store) => reapLeases(store, this.incarnation, lapsed))
   }
 }

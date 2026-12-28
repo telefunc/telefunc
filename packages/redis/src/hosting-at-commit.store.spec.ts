@@ -4,7 +4,7 @@
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Room, RoomError } from '@telefunc/room'
-import { hostingLease, joinedByAnotherServer } from '../test/servers.js'
+import { endLease, hostingLease, incarnationOf, joinedByAnotherServer, lapseLease } from '../test/servers.js'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
@@ -12,12 +12,7 @@ afterAll(() => endReached())
 afterEach(() => vi.restoreAllMocks())
 
 /** What a lease lives for once written, from packages/room/src/server/common/constants.ts. */
-const ROOM_LEASE_TTL_MS = 120_000
-
-/** The incarnation whose cells are `values`. */
-function incarnationOf(values: string): string {
-  return values.slice(0, -':values'.length)
-}
+const ROOM_LEASE_TTL_MS = 90_000
 
 /** The store's clock, in ms. */
 async function storeNow(admin: Redis): Promise<number> {
@@ -25,25 +20,11 @@ async function storeNow(admin: Redis): Promise<number> {
   return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000)
 }
 
-/** Lets `lease` lapse, as once its server stopped renewing it. */
-async function lapseLease(admin: Redis, values: string, lease: string) {
-  await admin.hset(`${incarnationOf(values)}:lapses`, `session:${lease}`, '0')
-}
-
 /** Writes `lease` again, as its server renews it. */
 async function renewLease(admin: Redis, values: string, lease: string) {
   const incarnation = incarnationOf(values)
   await admin.hset(`${incarnation}:versions`, `session:${lease}`, crypto.randomUUID())
   await admin.hset(`${incarnation}:lapses`, `session:${lease}`, String((await storeNow(admin)) + ROOM_LEASE_TTL_MS))
-}
-
-/** Ends `lease`, as a reap does before it removes what the lease hosted. */
-async function endLease(admin: Redis, values: string, lease: string) {
-  const incarnation = incarnationOf(values)
-  const key = `session:${lease}`
-  await admin.hset(values, key, 'ended')
-  await admin.hset(`${incarnation}:versions`, key, crypto.randomUUID())
-  await admin.hset(`${incarnation}:lapses`, key, '0')
 }
 
 /** How a lease stops hosting: it lapses, as once its server stopped renewing it, or a reap ended it. */
