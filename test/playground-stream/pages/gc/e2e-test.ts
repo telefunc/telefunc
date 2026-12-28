@@ -78,8 +78,11 @@ function testGc(lane: LaneView) {
     const cdp = await newCDPSession()
     await cdp.send('HeapProfiler.collectGarbage')
     await forceServerGc(lane)
-    // A value the pass collected closes right after it, so it would have closed by now.
-    await sleep(1000)
+    // A value the pass collected closes right after it, or on Cloudflare at the next look, one each 5 s: it would have
+    // closed by now.
+    let untilClosed = 1000
+    if (lane.runtime === 'cloudflare') untilClosed = 6000
+    await sleep(untilClosed)
     await expectTicksAfter(await getResult<GcTicks>('#gc-ticks'))
     await page.click('#gc-stop-listening')
     await autoRetry(
