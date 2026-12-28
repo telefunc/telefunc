@@ -336,7 +336,7 @@ describe('shield', () => {
     expect(shieldApply(myTelefunction, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `object`.')
   })
 
-  it('a change may keep what the type does not declare, where it was', () => {
+  it('a change may keep what the type does not declare, in an object of the same type', () => {
     const t = shield.type
     const user = t.or({ kind: t.const('guest'), at: { x: t.number } }, { kind: t.const('host'), at: { y: t.number } })
     const roles = t.optional(t.array({ name: t.string }))
@@ -355,7 +355,7 @@ describe('shield', () => {
 
     expect(isAccepted({})).toBe(true)
     expect(isAccepted({ user: { ...guest, at: { x: 2 } } })).toBe(true)
-    expect(isAccepted({ roles: [{ name: 'b', id: 2 }, { name: 'c' }] })).toBe(true)
+    expect(isAccepted({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })).toBe(true)
     expect(isAccepted({ id: 2 })).toBe(false)
     expect(isAccepted({ isAdmin: true })).toBe(false)
     expect(isAccepted({ user: { ...guest, isAdmin: true } })).toBe(false)
