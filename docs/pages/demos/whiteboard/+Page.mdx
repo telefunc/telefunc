@@ -28,13 +28,27 @@ export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => 
   return {
     room,
     me,
-    doc: readOnly(board.doc),
+    doc: board.doc,
     draw: (elements) => board.draw(elements), // [!code highlight]
   }
 })
 ```
 
 `draw()` checks each shape on the server and adds it to the document. Every page that has the board open gets the change through `doc`.
+
+### Keep the board
+
+```ts ts-only
+// src/server/Board.ts
+// Environment: server
+
+const doc = await Doc.open(boardId, {
+  load: () => storage.load(),
+  save: (bytes) => storage.save(bytes),
+})
+```
+
+The board loads when someone opens it, and is saved about two seconds after a change.
 
 ### Connect the editor
 

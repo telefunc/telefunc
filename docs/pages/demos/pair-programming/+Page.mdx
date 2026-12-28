@@ -11,7 +11,7 @@ One function on the server returns everything the page needs:
 
 | What you see | What the function returns | Package |
 |---|---|---|
-| Code that several people write | A Yjs document | <Link href="/yjs">`@telefunc/yjs`</Link> |
+| Code that several people write | A Yjs document that pages can edit | <Link href="/yjs">`@telefunc/yjs`</Link> |
 | Names and cursors | A room | <Link href="/room">`@telefunc/room`</Link> |
 | Run and Stop, which work for everyone | Functions | <Link href="/stream#returned-functions">`telefunc`</Link> |
 
@@ -25,20 +25,22 @@ openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name } })
-  const doc = await loadCode(roomId)
+  const [doc, progress] = await Promise.all([openDoc(roomId, 'code'), openDoc(roomId, 'progress')])
+  Doc.allow(doc, { edit: true }) // [!code highlight]
 
   return {
     room,
     me,
-    doc, // [!code highlight]
+    doc,
+    progress,
     startRun: shield(ProblemId, async (problemId) => {
-      doc.getMap('runs').set(problemId, { status: 'running', by: me.meta.name })
+      progress.getMap('runs').set(problemId, { status: 'running', by: me.meta.name })
     }),
   }
 }),
 ```
 
-A run is written into the document too, so everyone sees who started it and how it went.
+A run is written into a second document, which only the server edits. Everyone sees who started it and how it went.
 
 ### Connect the editor
 
@@ -52,7 +54,7 @@ const { me, doc } = await api.openRoom({ roomId, name })
 const extension = yCollab(doc.getText(problemId), me.awareness(doc))
 ```
 
-The snippets are shortened. The full code is in <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also checks each edit before it applies it.
+The snippets are shortened. The full code is in <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.
 
 ### Where the code runs
 
