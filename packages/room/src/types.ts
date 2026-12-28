@@ -480,6 +480,8 @@ interface RemoteParticipant<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
 > {
+  /** Type-only: it is sent as a whole, so the shield generator looks for no functions inside it. */
+  readonly [TELEFUNC_SHIELDS]?: {}
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity stamped at join, or `null`. */
