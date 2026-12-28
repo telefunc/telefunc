@@ -16,12 +16,12 @@ import { config } from 'telefunc'
 config.broadcast = {
   reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis (ms)
   maxMemory: '64m',          // Memory for the messages this server publishes, in Redis or waiting for it (bytes or e.g. '64m')
-  maxKeyMemory: '4m',        // Redis memory per key or room, within maxMemory
+  maxKeyMemory: '4m',        // The most of it in Redis for one key's text or binary messages
   onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
 }
 ```
 
-> With Redis, a server that is disconnected for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>.
+> With Redis, a server that is disconnected for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>, where `maxKeyMemory` is for the room's messages, for each track of each participant, and for the private messages to each participant.
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
 

@@ -83,8 +83,8 @@ type BroadcastConfigUser = {
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
   /**
    * How long, in milliseconds, a server that lost its connection to Redis can be away and
-   * still receive every message it missed, and send every message it published meanwhile.
-   * Also for rooms.
+   * still receive every message it missed, and send every message it published meanwhile,
+   * as far as `maxMemory` and `maxKeyMemory` allow. Also for rooms.
    *
    * https://telefunc.com/broadcast-config
    *
@@ -101,8 +101,9 @@ type BroadcastConfigUser = {
    */
   maxMemory?: number | string
   /**
-   * The maximum memory one broadcast key's, or one room's, kept messages can use, within
-   * `maxMemory`.
+   * The maximum memory a broadcast key's text messages can use in Redis, and its binary
+   * messages, each within `maxMemory`. In a room: its messages, each track of each
+   * participant, and the private messages to each participant.
    *
    * https://telefunc.com/broadcast-config
    *
