@@ -6,7 +6,6 @@ import { ts } from 'ts-morph'
 import { assert } from '../../../../utils/assert.js'
 import { unique } from '../../../../utils/unique.js'
 import { getMember } from './getMember.js'
-import { getTypeArguments } from './getTypeArguments.js'
 import { isTooLarge } from './isTooLarge.js'
 
 const { TypeFlags } = ts
@@ -177,18 +176,25 @@ class ShieldWriter {
     return this.checker.getIndexTypeOfType(array, ts.IndexKind.Number) ?? this.checker.getAnyType()
   }
 
-  /** A `Map`, a `Set`, or a type that extends them: its `entries()` returns an iterator of `[key, value]`. */
+  /** What `forEach((value, key) => {})` passes for a `Map`, a `Set`, or a type that extends them. */
   private writeEntries(collection: ts.Type, name: 'map' | 'set'): string {
-    const entries = this.checker.getPropertyOfType(collection, 'entries')
-    assert(entries)
-    const [signature] = this.checker.getSignaturesOfType(this.checker.getTypeOfSymbol(entries), ts.SignatureKind.Call)
-    assert(signature)
-    const [entry] = getTypeArguments(signature.getReturnType(), this.checker)
-    assert(entry)
-    const [key, value] = getTypeArguments(entry, this.checker)
-    assert(key && value)
+    const forEach = this.checker.getPropertyOfType(collection, 'forEach')
+    assert(forEach)
+    const callbacks = this.getSignatures(this.checker.getTypeOfSymbol(forEach)).flatMap(([callback]) => callback ?? [])
+    // A type may have further signatures, for example one that only passes the value
+    const passed = callbacks.flatMap((callback) => this.getSignatures(callback)).find((types) => types.length > 1)
+    assert(passed)
+    const [value, key] = passed
+    assert(value && key)
     if (name === 'set') return call('set', this.write(value))
     return call('map', this.write(key), this.write(value))
+  }
+
+  /** The types of the parameters of each signature. */
+  private getSignatures(type: ts.Type): ts.Type[][] {
+    return this.checker
+      .getSignaturesOfType(type, ts.SignatureKind.Call)
+      .map((signature) => signature.getParameters().map((parameter) => this.checker.getTypeOfSymbol(parameter)))
   }
 
   private writeObject(type: ts.Type): string {

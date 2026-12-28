@@ -1,7 +1,7 @@
 export { isTooLarge }
 
 import { ts } from 'ts-morph'
-import { getTypeArguments } from './getTypeArguments.js'
+import { isObjectType } from './isObjectType.js'
 
 /** How deep the arguments of a type may be nested: `Map<string, Box<number>>` has a depth of 2. */
 const MAX_DEPTH = 10
@@ -19,5 +19,15 @@ function isDeep(type: ts.Type, depth: number, outer: ts.Type[], checker: ts.Type
   if (depth === 0) return true
   // `type Tree = Map<string, Tree>` is an argument of itself
   if (outer.includes(type)) return false
-  return getTypeArguments(type, checker).some((argument) => isDeep(argument, depth - 1, [...outer, type], checker))
+  return getArguments(type, checker).some((argument) => isDeep(argument, depth - 1, [...outer, type], checker))
+}
+
+function getArguments(type: ts.Type, checker: ts.TypeChecker): readonly ts.Type[] {
+  if (type.aliasTypeArguments) return type.aliasTypeArguments
+  if (isReference(type)) return checker.getTypeArguments(type)
+  return []
+}
+
+function isReference(type: ts.Type): type is ts.TypeReference {
+  return isObjectType(type) && (type.objectFlags & ts.ObjectFlags.Reference) !== 0
 }
