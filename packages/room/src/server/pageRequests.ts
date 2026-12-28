@@ -1,4 +1,4 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
+export { PendingDmReplies, roomResult, receiveFromPage, assertShield, admitsPresence, closeAfterReconnectWindow }
 export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -15,6 +15,7 @@ assertIsNotBrowser()
 /** A stub's channel to its page, and the shields of what the page sends on it. */
 type StubEndpoint = {
   end: ServerBroadcastEnd
+  metaShield?: ShieldValidator
   publishShield?: ShieldValidator
   presenceShield?: ShieldValidator
 }
@@ -92,10 +93,10 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }
 
-/** The publish shield validates a page's Room data at ingress only. */
-function assertPublishShield(validate: ShieldValidator | undefined, data: unknown): void {
+/** Validates what a page sends, at ingress only. */
+function assertShield(validate: ShieldValidator | undefined, value: unknown): void {
   if (!validate) return
-  const result = validate(data)
+  const result = validate(value)
   if (result !== true) throw new ShieldValidationError(result)
 }
 

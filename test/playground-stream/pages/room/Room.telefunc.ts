@@ -305,7 +305,7 @@ async function onOpenGuardedRoom(roomId: string) {
       if (data !== 'unanswered') return true
     },
     meta: async (from, meta) => {
-      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta.status}`)
+      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta?.status}`)
       return true
     },
     presence: (_from, presence) => presence.status !== 'forbidden',

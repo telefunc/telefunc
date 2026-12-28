@@ -39,9 +39,10 @@ function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadat
 ) {
   const { validators, page, maxFrameBytes } = context
   const end = context.createBroadcastChannel()
+  const metaShield = validators.get('meta')
   const publishShield = validators.get('data')
   const presenceShield = validators.get('presence')
-  const metadata = open({ end, publishShield, presenceShield, page })
+  const metadata = open({ end, metaShield, publishShield, presenceShield, page })
   if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
   return {
     metadata,

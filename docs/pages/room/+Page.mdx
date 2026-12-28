@@ -90,7 +90,7 @@ await me.updateMeta({ status: 'away' })
 await me.setMeta({ name: 'Alice', status: 'online' })
 ```
 
-Use `updateMeta()` to change selected fields (`undefined` removes a field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
+Use `updateMeta()` to change selected fields (`undefined` removes an optional field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
 
 Let a page choose its metadata, when it joins and later, with `meta: true` in `Room.allow()`.
 
@@ -167,9 +167,9 @@ Your own entry is included (skip `participant.id === me.id` to hide your own cur
 
 > Share up to 4 KiB per participant, serialized. Larger values throw.
 
-## Check the message type
+## Check the types
 
-Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in <Link href="#create-and-join-a-room">the first example</Link>. Client publishes and presence are checked against `Message` and `Presence`, just like telefunction arguments (see <Link href="/shield" />).
+Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in <Link href="#create-and-join-a-room">the first example</Link>. What a page sends is checked against them, just like telefunction arguments (see <Link href="/shield" />): its messages, its presence and its metadata. A page can't join without the metadata your type requires.
 
 ## Send a private message
 
@@ -544,7 +544,7 @@ Each permission is `true`, or the function below, which returns `true` to allow 
 | `join(member)` | `room.join()`. |
 | `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
 | `send(from, to, message)` | `me.send()`. |
-| `meta(from, meta)` | `room.join({ meta })`, `me.setMeta()` and `me.updateMeta()`. `meta` is the new metadata, `from.meta` the current one. |
+| `meta(from, meta)` | `room.join({ meta })`, `me.setMeta()` and `me.updateMeta()`. `meta` is the new metadata, `from.meta` the current one, or `null` when they join. |
 | `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
 
 Listening, replying to a private message, clearing your presence and leaving need no permission.

@@ -757,7 +757,16 @@ function Room() {
       {scenario('shield', null, 'Shielded publish', async () => {
         const roomId = `e2e-shield:${crypto.randomUUID()}`
         const room = await onCreateTypedRoom(roomId)
+        // @ts-expect-error The meta has no `name`.
+        const joinBadError = await room.join().then(
+          () => null,
+          (err: Error) => err.name,
+        )
         const me = await room.join({ meta: { name: 'A' } })
+        const metaBadError = await me.updateMeta({ name: undefined }).then(
+          () => null,
+          (err: Error) => err.name,
+        )
         const received: string[] = []
         room.subscribe((data) => received.push(data.text))
 
@@ -799,7 +808,7 @@ function Room() {
         await pollUntil(async () => {
           const presence = await onGetWatched(`presence:${roomId}`)
           return {
-            result: { okAck, badError, trackBadError, received, presence, tooLarge },
+            result: { joinBadError, metaBadError, okAck, badError, trackBadError, received, presence, tooLarge },
             done: received.length >= 1 && presence.length >= 1,
           }
         })

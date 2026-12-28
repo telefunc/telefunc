@@ -41,7 +41,7 @@ import { reportRoomError } from './common/reportRoomError.js'
 import {
   PendingDmReplies,
   admitsPresence,
-  assertPublishShield,
+  assertShield,
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
@@ -64,6 +64,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   private readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly participant: ServerLocalParticipant
+  private readonly metaShield: ShieldValidator | undefined
   private readonly publishShield: ShieldValidator | undefined
   private readonly presenceShield: ShieldValidator | undefined
   private readonly dmReplies = new PendingDmReplies()
@@ -77,9 +78,10 @@ class RoomParticipantStub implements BroadcastEndOwner {
   /** Whether its participant left, which its page then holds no more. */
   private left = false
 
-  constructor({ room, participant, end, publishShield, presenceShield }: RoomParticipantStubOptions) {
+  constructor({ room, participant, end, metaShield, publishShield, presenceShield }: RoomParticipantStubOptions) {
     this.room = room
     this.participant = participant
+    this.metaShield = metaShield
     this.publishShield = publishShield
     this.presenceShield = presenceShield
     this.end = end
@@ -103,7 +105,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   private async publishFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    if (publish.frame.text) assertShield(this.publishShield, publish.message)
     this.assertActive()
     return await this.room.writes.publishBinaryFrame(publish)
   }
@@ -157,7 +159,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     const { id } = this.participant
     switch (req.__r) {
       case 'req-publish':
-        assertPublishShield(this.publishShield, req.data)
+        assertShield(this.publishShield, req.data)
         this.assertActive()
         return await this.room.writes.publishText({ actor: 'page', from: id, data: req.data, retain: req.retain })
       case 'req-leave':
@@ -165,7 +167,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
         return undefined
       default:
         this.assertActive()
-        return await this.room.perform({ actor: 'page', id, req })
+        return await this.room.perform({ actor: 'page', id, req, metaShield: this.metaShield })
     }
   }
 

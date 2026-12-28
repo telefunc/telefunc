@@ -698,6 +698,8 @@ function testRoom(lane: LaneView) {
   testRoomGuard()
   testRoomScenario<{
     okAck: boolean
+    joinBadError: string | null
+    metaBadError: string | null
     badError: string | null
     trackBadError: string | null
     received: string[]
@@ -706,6 +708,8 @@ function testRoom(lane: LaneView) {
   }>('shield', 'room: the declared message and presence types are shielded at runtime', (r) => {
     expect(r.okAck).toBe(true)
     // The generated shield rejects malformed ingress through the publish promise.
+    expect(r.joinBadError).toBe('ShieldValidationError')
+    expect(r.metaBadError).toBe('ShieldValidationError')
     expect(r.badError).toBe('ShieldValidationError')
     expect(r.trackBadError).toBe('ShieldValidationError')
     expect(r.received).deep.equal(['hi'])

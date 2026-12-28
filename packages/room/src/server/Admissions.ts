@@ -4,7 +4,6 @@ export type { AdmissionsOwner }
 import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { senderSnapshot } from '../shared/arguments.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
@@ -119,7 +118,7 @@ class Admissions {
     if (checkJoin !== null) await checkJoin({ id, meta, identity })
     if (Object.keys(meta).length > 0) {
       const checkMeta = pageRule(this.owner, 'meta', actor)
-      if (checkMeta !== null) await checkMeta(senderSnapshot(id, {}, identity), meta)
+      if (checkMeta !== null) await checkMeta({ id, meta: null, identity }, meta)
     }
     hold()
     await this.commitAdmission(store, admission)

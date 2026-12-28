@@ -4,6 +4,7 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
+  JoinArguments,
   JoinOptions,
   PublishOptions,
   ParticipantMeta,
@@ -35,9 +36,10 @@ export type {
 
 import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only shields, generated from `Pub` and `Pres` and enforced at server ingress. */
-type RoomShield<Pub, Pres> = {
+/** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
+type RoomShield<P, Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
+    meta: P
     data: Pub
     presence: Pres
   }
@@ -99,9 +101,9 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
 ) => boolean | Promise<boolean>
 
 /** Decides the meta a page sets with `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it.
- *  `meta` is the new meta and `from.meta` the current one, which is `{}` while they join. */
+ *  `meta` is the new meta and `from.meta` the current one, which is `null` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Sender<Partial<P>>,
+  from: Omit<Sender<P>, 'meta'> & { readonly meta: ReadonlyMeta<P> | null },
   meta: ReadonlyMeta<P>,
 ) => boolean | Promise<boolean>
 
@@ -185,10 +187,12 @@ type RoomGetOptions = {
   tail?: boolean
 }
 
-/** Options for `join()`; `identity` and `hidden` are server-only. */
-type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
+type JoinMeta<P extends ParticipantMeta> = {
   /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`. */
-  meta?: P
+  meta: P
+}
+/** Options for `join()`, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
+type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -198,6 +202,8 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
 }
+
+type JoinArguments<P extends ParticipantMeta> = {} extends P ? [options?: JoinOptions<P>] : [options: JoinOptions<P>]
 
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
@@ -311,9 +317,9 @@ type Room<
   readonly isEmpty: boolean
   readonly isClosed: boolean
 
-  /** Join the room, optionally with your participant `meta`. Returns your
-   *  own participant handle. */
-  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
+  /** Join the room with your participant `meta`, which may be left out where none of its
+   *  keys is required. Returns your own participant handle. */
+  join(...args: JoinArguments<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
@@ -376,7 +382,7 @@ type Room<
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
   ): () => void
-} & RoomShield<Pub, Pres>
+} & RoomShield<P, Pub, Pres>
 
 /** Your returnable participant handle, returned by `join()`. An interface,
  *  so a package can add the methods it defines. */
@@ -384,7 +390,7 @@ interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-> extends RoomShield<Pub, Pres> {
+> extends RoomShield<P, Pub, Pres> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -421,7 +427,7 @@ interface LocalParticipant<
   /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
-  /** Merge metadata per key; `undefined` deletes a key. */
+  /** Merge metadata per key; `undefined` deletes an optional key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */

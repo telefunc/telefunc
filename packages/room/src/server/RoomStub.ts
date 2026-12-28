@@ -75,7 +75,7 @@ import {
 import {
   PendingDmReplies,
   admitsPresence,
-  assertPublishShield,
+  assertShield,
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
@@ -99,6 +99,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly roster: RosterStream
+  private readonly metaShield: ShieldValidator | undefined
   private readonly publishShield: ShieldValidator | undefined
   private readonly presenceShield: ShieldValidator | undefined
   /** The members its client joined, each with its `selfDelivery`. */
@@ -122,9 +123,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Whether its client attached, before which its tail holds. */
   private attached = false
 
-  constructor({ room, roster, end, publishShield, presenceShield, grantedHidden }: RoomStubOptions) {
+  constructor({ room, roster, end, metaShield, publishShield, presenceShield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
+    this.metaShield = metaShield
     this.publishShield = publishShield
     this.presenceShield = presenceShield
     this.grantedHidden = grantedHidden
@@ -207,8 +209,12 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
-    if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
-    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req })
+    const { metaShield } = this
+    if (req.__r === 'req-join') {
+      assertShield(metaShield, req.meta)
+      return await this.room.joinStubMember(this, req)
+    }
+    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, metaShield })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
@@ -249,13 +255,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private async publishText(publish: RoomDataPublish): Promise<ChannelPublishAck> {
     const { from, data, retain } = publish
     this.requireMember(from)
-    assertPublishShield(this.publishShield, data)
+    assertShield(this.publishShield, data)
     return await this.room.writes.publishText({ actor: 'page', from, data, retain })
   }
 
   private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
     this.requireMember(publish.frame.from)
-    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    if (publish.frame.text) assertShield(this.publishShield, publish.message)
     return await this.room.writes.publishBinaryFrame(publish)
   }
 

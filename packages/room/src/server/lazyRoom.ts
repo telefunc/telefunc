@@ -2,6 +2,7 @@ export { Room }
 export type { NormalizedRoomOptions }
 
 import type {
+  JoinArguments,
   JoinOptions,
   LocalParticipant,
   ParticipantMeta,
@@ -109,7 +110,7 @@ async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): 
 
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   id: string,
-  options?: JoinOptions<P>,
+  ...args: JoinArguments<P>
 ): Promise<LocalParticipant<P, Pub, Pres>>
 async function join(id: string, options?: JoinOptions): Promise<LocalParticipant> {
   const normalized = normalizeJoinOptions(options)
