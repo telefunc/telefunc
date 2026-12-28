@@ -119,7 +119,7 @@ Prisma 8 and Kysely also take the database client they use (a file path for Pris
 livePrisma(sqlite({ contract, path: 'app.db' }), 'app.db')
 // Drizzle
 liveDrizzle(drizzle({ client: pool }))
-liveDrizzle(drizzle({ client: new SQLite('app.db') }))
+liveDrizzle(drizzle({ client: database }))
 // Kysely
 liveKysely(new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool)
 liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), database)
