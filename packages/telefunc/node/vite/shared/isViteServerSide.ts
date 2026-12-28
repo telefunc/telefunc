@@ -1,6 +1,5 @@
 export { isViteServerSide }
 export { isViteServerSide_viteEnvOptional }
-export { isViteServerSide_onlySsrEnv }
 export { isViteServerSide_extraSafe }
 export { isViteServerSide_applyToEnvironment }
 export { isViteServerSide_configEnvironment }
@@ -51,11 +50,6 @@ function isViteServerSide_viteEnvOptional(
   viteEnv?: ViteEnv | undefined,
 ): boolean {
   return isViteServerSide_impl(configGlobal, viteEnv)
-}
-
-// Only `ssr` env: for example don't include `vercel_edge` nor `vercel_node`.
-function isViteServerSide_onlySsrEnv(configGlobal: ResolvedConfig, viteEnv: ViteEnv) {
-  return viteEnv.name ? viteEnv.name === 'ssr' : isViteServerSide(configGlobal, viteEnv)
 }
 
 // Vite is quite messy about setting config.build.ssr — for security purposes, we use an extra safe implementation with lots of assertions, which is needed for the .client.js and .server.js guarantee.
