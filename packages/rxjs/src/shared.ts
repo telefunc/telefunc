@@ -159,7 +159,7 @@ function wireSubject(
     if (localSubscriberCount === 1 && !channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
 
     subscription.add(() => {
-      untether(subscriber)
+      untether(subscriber) // the app may keep it
       localSubscriberCount--
       if (localSubscriberCount === 0 && !channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
     })
@@ -340,13 +340,14 @@ function wireProxyObservable(
   const observable = new Observable<unknown>((subscriber) => {
     const id = nextId++
     subscribers.set(id, subscriber)
-    tetherTo(subscriber, observable) // also one made through `pipe()`
     if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
-    return () => {
-      untether(subscriber)
+    const stop = () => {
+      untether(subscriber) // the app may keep it
       subscribers.delete(id)
       if (!channel.isClosed) channel.send({ t: OBS_MSG.UNSUBSCRIBE, id })
     }
+    tetherTo(stop, observable) // also one made through `pipe()`
+    return stop
   })
 
   return { observable, ...wireLifetime(channel, wire) }
