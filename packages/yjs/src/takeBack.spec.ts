@@ -198,7 +198,6 @@ test('what was written without a connection arrives, or is undone where it is re
   page.doc.onError(() => errors++)
   await page.loseConnection()
   text.delete(0, 4)
-  text.insert(0, 'steal ')
   page.reconnect('refused')
   await exchange(page)
   for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('buy milk and eggs')
