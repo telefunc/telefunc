@@ -32,7 +32,7 @@ export {
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, RoomError, type LeaveCause } from '@telefunc/room'
+import { Room, RoomError, type LeaveCause, type RoomOptions } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -325,9 +325,9 @@ const outcomeOf = (call: Promise<unknown>) =>
     (error: unknown) => (error instanceof Error ? error.name : 'not an Error'),
   )
 
-async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>) {
+async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>, options: RoomOptions = {}) {
   const id = `row-limit:${crypto.randomUUID()}`
-  const room = await Room.create(id)
+  const room = await Room.create(id, options)
   try {
     return await run(room, id)
   } finally {
@@ -448,9 +448,11 @@ async function onBesideRead() {
 }
 
 // A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
-// clock. On Cloudflare a lease lapses 61 min after its server last wrote it
+// clock. On Cloudflare a lease lapses 60.5 min after its server last wrote it, and its last call half an hour later
 // (packages/room/src/server/common/liveness.ts).
 const PAST_LEASE_MS = 62 * 60_000
+/** A room whose clock is set ahead doesn't close by its timeouts. */
+const NEVER_ENDS = { emptyTimeout: Infinity, departureTimeout: Infinity }
 
 /** A commit to a member's inbox. */
 function isInboxCommit(method: string, [target]: unknown[]): boolean {
@@ -484,29 +486,27 @@ async function onSendAfterLapse() {
   })
 }
 
-/** A participant's send to a tab this session's view lists, whose lease lapsed and a reap claimed, while the reap's
- *  leave of the tab waits: what the send is told. */
+/** A participant's send to a tab this session's view lists, whose lease and its last call lapsed and which a reap
+ *  claimed that stopped before the tab's leave: what the send is told. */
 async function onSendToClaimed() {
   return inNewRoom(async (room, id) => {
     const old = await room.join({ identity: 'old' })
-    const leave = holdNextCall(id, isLeave)
     authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    const reading = Room.getParticipants(id).then(
-      () => 'read',
-      (error: unknown) => failureOf(error).message,
-    )
-    await leave.reached
-    authorityClocks.delete(authorityOf(id))
+    await Room.getParticipants(id)
+    authorityClocks.set(authorityOf(id), 2 * PAST_LEASE_MS)
+    authorityCalls.set(authorityOf(id), { matches: isLeave, kind: 'refuse', refusal: 'Test: the reap stopped' })
+    const reaped = await outcomeOf(Room.getParticipants(id))
     const sender = await room.join({ identity: 'live' })
-    const sent = await sender.send(old.id, 'hello').then(
-      () => 'delivered',
-      (error: unknown) =>
-        error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
-          ? 'participant not found'
-          : failureOf(error).message,
-    )
-    leave.release()
-    await reading
-    return { sent }
-  })
+    const sent = await sender
+      .send(old.id, 'hello')
+      .then(
+        () => 'delivered',
+        (error: unknown) =>
+          error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
+            ? 'participant not found'
+            : failureOf(error).message,
+      )
+      .finally(() => authorityClocks.delete(authorityOf(id)))
+    return { reaped, sent }
+  }, NEVER_ENDS)
 }

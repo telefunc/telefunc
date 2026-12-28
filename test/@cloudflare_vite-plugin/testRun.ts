@@ -1005,9 +1005,12 @@ function testRoomHostingAtCommit() {
     expect(await clickRoomCard(page, 'send-after-lapse')).deep.equal({ receipts: 0 })
   })
 
-  test("Room: a participant's send() to a tab its view lists, whose lease a reap claimed, is told the participant is gone", async () => {
+  test("Room: a participant's send() to a tab its view lists, whose lease a reap claimed that stopped halfway, is told the participant is gone", async () => {
     await openRoomPage()
-    expect(await clickRoomCard(page, 'send-to-claimed')).deep.equal({ sent: 'participant not found' })
+    expect(await clickRoomCard(page, 'send-to-claimed')).deep.equal({
+      reaped: 'Error',
+      sent: 'participant not found',
+    })
   })
 }
 
