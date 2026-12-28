@@ -12,6 +12,8 @@ const { TypeFlags } = ts
 
 /** A longer union, for example of 100 icon names, is only written once. */
 const MAX_INLINE_LENGTH = 80
+/** As many as `__telefunc_Signatures` reads: see ./shieldTypes.ts */
+const MAX_SIGNATURES = 8
 const COLLECTIONS = ['array', 'map', 'set']
 
 type ShieldTypes = {
@@ -50,11 +52,29 @@ class ShieldWriter {
 
   /** The shield of the arguments of a function, given as its `__telefunc_Type`. */
   writeParameters(callable: ts.Type): string {
+    if (!this.hasAllSignatures(callable)) return this.acceptAny()
     const parameters = getMember(callable, 'parameters', this.checker)
     const lists = this.writeLists(getMember(parameters, 'type', this.checker))
     const [list] = lists
     if (lists.length === 1 && list?.rest === null) return `[${list.first.join(', ')}]`
     return writeOr(lists.map(writeTuple))
+  }
+
+  /** The validator of what a function answers, given as its `__telefunc_Type`. */
+  writeAnswer(callable: ts.Type): string {
+    if (!this.hasAllSignatures(callable)) return this.acceptAny()
+    const answer = getMember(callable, 'answer', this.checker)
+    return this.write(getMember(answer, 'type', this.checker))
+  }
+
+  /** Whether its `__telefunc_Type` has all overloads of a function. */
+  hasAllSignatures(callable: ts.Type): boolean {
+    return this.getSignatures(getMember(callable, 'type', this.checker)).length <= MAX_SIGNATURES
+  }
+
+  private acceptAny(): string {
+    this.isIncomplete = true
+    return '__telefunc_t.any'
   }
 
   /** Several for a union, as in `...args: [string] | [number, number]`. */
@@ -134,10 +154,7 @@ class ShieldWriter {
   }
 
   private addVariable(type: ts.Type): string {
-    if (isTooLarge(type, this.variables.size, this.checker)) {
-      this.isIncomplete = true
-      return '__telefunc_t.any'
-    }
+    if (isTooLarge(type, this.variables.size, this.checker)) return this.acceptAny()
     const variable = `__telefunc_type${this.variables.size}`
     this.variables.set(type, variable)
     return variable

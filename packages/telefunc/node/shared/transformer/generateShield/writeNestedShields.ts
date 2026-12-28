@@ -38,11 +38,7 @@ function writeReturnShields(telefunctions: Telefunction[], writer: ShieldWriter)
 
 /** The shields of telefunctions' arguments: they check what a function passed by the client returns. */
 function writeArgumentShields(telefunctions: Telefunction[], writer: ShieldWriter): string[] {
-  const { checker } = writer
-  const places = new PlaceWriter(writer, '__telefunc_passed', (callable) => {
-    const result = getMember(callable, 'result', checker)
-    return `return: [${writer.write(getMember(result, 'type', checker))}]`
-  })
+  const places = new PlaceWriter(writer, '__telefunc_passed', (callable) => `return: [${writer.writeAnswer(callable)}]`)
   return places.write(telefunctions, 'parameters', '__applyArgumentShields')
 }
 
@@ -140,10 +136,8 @@ class PlaceWriter {
   /** `null` if a value of this type doesn't pass data later on. */
   private writeShields({ value, type }: Place): string[] | null {
     const { checker, shieldTypes } = this.writer
-    const [signature, overload] = checker.getSignaturesOfType(type, ts.SignatureKind.Call)
-    // TypeScript only infers the parameters of the last overload: checking them would refuse the calls of the others
-    if (overload) return []
-    if (signature) return [this.writeCallable(value)]
+    const signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call)
+    if (signatures.length > 0) return [this.writeCallable(value)]
     const marker = checker.getPropertiesOfType(type).find((property) => property.escapedName === shieldTypes.markerName)
     if (!marker) return null
     const shields = checker.getPropertiesOfType(checker.getTypeOfSymbol(marker))

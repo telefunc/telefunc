@@ -198,7 +198,7 @@ describe('main shield — scalar & leaf types', () => {
       const __telefunc_type5 = __telefunc_t.lazy(() => (__telefunc_t.tuple(__telefunc_t.string, __telefunc_t.number)));
       const __telefunc_type6 = __telefunc_t.lazy(() => (__telefunc_t.map(__telefunc_t.string, __telefunc_t.number)));
       const __telefunc_type7 = __telefunc_t.lazy(() => ({ "id": __telefunc_t.number }));
-      __applyShield(onCollections, [__telefunc_type0, __telefunc_type1, __telefunc_type2, __telefunc_type3, __telefunc_type4, __telefunc_type5, __telefunc_t.or(__telefunc_type6, __telefunc_type2)]);
+      __applyShield(onCollections, [__telefunc_type0, __telefunc_type1, __telefunc_type2, __telefunc_type3, __telefunc_type4, __telefunc_type5, __telefunc_t.or(__telefunc_type2, __telefunc_type6)]);
       "
     `)
   })
@@ -543,6 +543,20 @@ export function onFields(): (TextField | NumberField)[] { return [] }`
     `)
   })
 
+  it('an overloaded function → the arguments of each overload', async () => {
+    const code = `interface Watch { (event: 'count', limit: number): void; (event: 'name', prefix: string): void }
+export function onWatch(): { watch: Watch } { throw new Error('unavailable') }`
+    expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
+      "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
+      const __telefunc_t = __telefunc_shield.type;
+      __applyShield(onWatch, []);
+      const __telefunc_returned0 = { fields: { "watch": () => __telefunc_returned1 }, others: [] };
+      const __telefunc_returned1 = { shields: { args: __telefunc_t.or(__telefunc_t.tuple(__telefunc_t.const("count"), __telefunc_t.number), __telefunc_t.tuple(__telefunc_t.const("name"), __telefunc_t.string)) } };
+      __applyReturnShields(onWatch, __telefunc_returned0);
+      "
+    `)
+  })
+
   it('a callback in a mapped type is shielded', async () => {
     const code = `export async function onMapped(): Promise<Record<'cb', (value: { 'full-name': string }) => Promise<number>>> { throw new Error('unavailable') }`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
@@ -763,6 +777,14 @@ const sendFake = async (to: string) => ({ ok: true })
 export const onCall = isTest ? sendFake : send`,
       accepted: ["'a'", "'a', 'b'"],
       refused: ['', '1', "'a', 1"],
+    },
+    {
+      name: 'overloads',
+      code: `export function onCall(a: string): void
+export function onCall(a: number, b?: boolean): void
+export function onCall(a: unknown, b?: unknown) {}`,
+      accepted: ["'a'", '1', '1, true'],
+      refused: ['', 'true', "'a', true", "1, 'a'"],
     },
     {
       name: 'generic tuples',

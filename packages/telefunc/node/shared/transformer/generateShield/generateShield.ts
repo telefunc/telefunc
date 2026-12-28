@@ -135,7 +135,7 @@ function generateShieldCode(project: Project, telefuncFilePath: string, exportLi
     if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) continue
     assert(localName !== null)
     statements.push(`__applyShield(${localName}, ${writer.writeParameters(telefunction)});`)
-    telefunctions.push({ localName, type: telefunction })
+    if (writer.hasAllSignatures(telefunction)) telefunctions.push({ localName, type: telefunction })
     generated.push(exportName)
   }
   if (statements.length === 0) return ''
