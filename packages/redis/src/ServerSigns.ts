@@ -74,14 +74,13 @@ class RedisServerSigns implements ServerSigns {
   }
 
   private async round(asked: [server: string, watched: Watched][]): Promise<void> {
-    const servers = asked.map(([server]) => server)
     let own: string | null = null
     if (this.showing > 0) own = this.server
-    const signs = { own, recentMs: RECENT_MS, keptMs: KEPT_MS, servers }
-    const shown = await this.connection.run(REDIS_COMMANDS.serverSigns, signs)
-    for (const [i, [, watched]] of asked.entries()) {
+    const signs = { own, recentMs: RECENT_MS, keptMs: KEPT_MS }
+    const there = await this.connection.run(REDIS_COMMANDS.serverSigns, signs)
+    for (const [server, watched] of asked) {
       watched.missed++
-      if (shown[i]) watched.missed = 0
+      if (there.has(server)) watched.missed = 0
       if (watched.missed < ROUNDS_MISSED) continue
       for (const gone of [...watched.gone]) gone()
     }

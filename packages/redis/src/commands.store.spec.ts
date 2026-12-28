@@ -139,6 +139,7 @@ async function record(store: Store): Promise<void> {
   const alice = await Room.join(roomId, { meta: { name: 'alice' }, identity: 'u1' })
   await Room.join(roomId, { meta: { name: 'bob' }, identity: 'u2' })
   await alice.setMeta({ name: 'alice2' })
+  await Room.host(room, () => {})
   // As alice's server checks in at an interval, which keeps the lease she joined under.
   const { direct } = getRoomPlane()
   const inc = (await direct.reads.readHead(roomId))?.currentInc ?? ''

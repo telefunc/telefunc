@@ -1298,26 +1298,19 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 `
 
-// When each server last showed that it is there: writes this server's sign where ARGV[1] names
-// it, then answers for each server from ARGV[4] on whether it showed one within ARGV[2] ms. A
-// sign older than ARGV[3] ms goes.
+// When each server last showed that it is there: shows ARGV[1], unless it is '', and drops the
+// signs older than ARGV[3] ms. Returns the servers that showed one within ARGV[2] ms.
 //   KEYS: [1]=signs
-const SERVER_SIGNS_LUA = `${NOW_LUA}
+const SERVER_SIGNS_LUA = `${ALLOWED_LUA}${NOW_LUA}
 local now = tf_now()
-if ARGV[1] ~= '' then
-  redis.call('ZADD', KEYS[1], string.format('%.0f', now), ARGV[1])
-  redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', string.format('%.0f', now - tonumber(ARGV[3])))
+local kept = string.format('%.0f', now - tonumber(ARGV[3]))
+tf_allowed('ZREM', KEYS[1], '')
+${heldCallLua('local old', 'zset', "'ZRANGEBYSCORE', KEYS[1], '-inf', kept", 'KEYS[1]')}
+if ARGV[1] ~= '' then redis.call('ZADD', KEYS[1], string.format('%.0f', now), ARGV[1]) end
+for _, server in ipairs(old) do
+  if server ~= ARGV[1] then redis.call('ZREM', KEYS[1], server) end
 end
-local shown = {}
-for i = 4, #ARGV do
-  local sign = redis.call('ZSCORE', KEYS[1], ARGV[i])
-  if sign and now - tonumber(sign) <= tonumber(ARGV[2]) then
-    shown[#shown + 1] = 1
-  else
-    shown[#shown + 1] = 0
-  end
-end
-return shown
+return redis.call('ZRANGEBYSCORE', KEYS[1], string.format('%.0f', now - tonumber(ARGV[2])), '+inf')
 `
 
 // Up to ARGV[1] entries due at authority time, earliest first: each room id, then its listing.
@@ -1896,11 +1889,11 @@ const REDIS_COMMANDS = {
     writes: true,
     script: scriptOf(SERVER_SIGNS_LUA),
     numberOfKeys: 1,
-    invoke: (prefix, { own, recentMs, keptMs, servers }: ServerSignsInput) => ({
+    invoke: (prefix, { own, recentMs, keptMs }: ServerSignsInput) => ({
       keys: [serverSignsKey(prefix)],
-      argv: [own ?? '', String(recentMs), String(keptMs), ...servers],
+      argv: [own ?? '', String(recentMs), String(keptMs)],
     }),
-    parse: (reply) => list(reply).map((shown) => number(shown) === 1),
+    parse: (reply) => new Set(list(reply).map(text)),
   }),
   directoryDue: command({
     writes: false,
@@ -2076,10 +2069,9 @@ function directoryWriteKeys(prefix: string): string[] {
 type ServerSignsInput = {
   /** The server that shows its sign, null for one that only asks. */
   own: string | null
+  /** Within how long a sign counts. */
   recentMs: number
   keptMs: number
-  /** The servers it asks for. */
-  servers: string[]
 }
 
 /** Each count as its script's arguments: its key, its delta, and `'1'` where it creates
