@@ -105,7 +105,10 @@ function answerReviver(
       extensionLazyResponseTypes,
       callAgain,
     }
-    return abort.race(parseAnswer(answer, callContext, connection))
+    const revived = parseAnswer(answer, callContext, connection)
+    // Until it answers, only `signal` can abort the call.
+    if (!signal) return revived
+    return abort.race(revived)
   }
 }
 
