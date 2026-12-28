@@ -57,7 +57,7 @@
     "@telefunc/room": ">=0.1.0",
     "telefunc": ">=0.4.3",
     "y-protocols": ">=1.0.6",
-    "yjs": ">=13.6.0"
+    "yjs": "^13.6.20"
   },
   "peerDependenciesMeta": {
     "@telefunc/room": {

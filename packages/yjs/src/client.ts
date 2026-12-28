@@ -1,26 +1,21 @@
 import { config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
-import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
+import { Doc } from './Doc.js'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract } from './contracts.js'
-import { sendEdits } from './sendEdits.js'
-import { readMessage } from './syncMessages.js'
+import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
-  revive({ channelId, guid, update, maxFrameBytes }, context) {
-    const doc = new Y.Doc({ guid })
+  revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
+    const doc = new Doc(guid)
     const channel = context.createChannel({ channelId, maxFrameBytes })
     Y.applyUpdate(doc, update, channel)
 
-    sendEdits(doc, channel)
-    channel.listenBinary(
-      whileHeld(doc, (doc, message) => {
-        readMessage(doc, createDecoder(message), { origin: channel })
-      }),
-    )
+    const pageEdits = new PageEdits(doc, channel, edits)
+    channel.listenBinary(whileHeld(pageEdits, (pageEdits, message) => pageEdits.receive(message)))
     // How Yjs tells the page that nothing syncs the doc any longer
     channel.onClose(whileHeld(doc, (doc) => doc.destroy()))
 

@@ -3,7 +3,7 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) `Y.Doc` from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
+The `@telefunc/yjs` integration lets you return a [Yjs](https://yjs.dev) document from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
 
 <PoweredByTelefuncStream pkg="yjs" />
 
@@ -21,20 +21,22 @@ That's it.
 
 ## Example: collaborative editor
 
-Use `doc.guid` to identify the shared document. Every client that opens the same `guid` stays in sync.
+Return a `Doc`, which is a Yjs `Y.Doc` with an ID. Everyone who opens the same ID edits the same document.
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  return new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
+  return doc
 }
 ```
 
@@ -58,7 +60,7 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-Create a new `Y.Doc` in each call.
+Create a new `Doc` in each call.
 
 
 ## Show carets and pointers
@@ -69,15 +71,16 @@ To show who has the document open, install <Link href="/room">`@telefunc/room`</
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
 import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
   const room = await Room.getOrCreate(`doc:${docId}`)
   Room.allow(room, { presence: true })
   const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
@@ -113,13 +116,15 @@ Load what you saved before returning the document, and save each update:
 // Environment: server
 
 import * as Y from 'yjs'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
+  const doc = new Doc(`doc:${docId}`)
+  Doc.allow(doc, { edit: true })
   for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
   doc.on('update', (update) => db.docUpdates.add(docId, update))
   return doc
@@ -186,33 +191,35 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 ```
 
 
-## Read-only documents
+## Control who can edit
 
-Wrap a `Y.Doc` with `readOnly()` on the server when a user may view live updates without modifying the document. The server ignores any updates sent from that client.
-
-> `readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
+A page can read the document you return. It can edit it only if you allow it:
 
 ```ts
-// Editor.telefunc.ts
-// Environment: server
+Doc.allow(doc, { edit: user.canEdit })
+```
 
-import * as Y from 'yjs'
-import { readOnly } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
+Pass functions to check while the document is open:
 
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
+```ts
+Doc.allow(doc, {
+  edit: () => canEdit(user, docId),
+  read: () => canOpen(user, docId)
+})
+```
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
-  return { doc: user.canEdit ? doc : readOnly(doc), canEdit: user.canEdit }
-}
+Your server runs `edit` before it applies a change, and `read` before it sends one. A change that `edit` refuses is undone on the page. Once `read` returns `false`, the document closes there.
+
+To tell the user that their change was undone:
+
+```ts
+doc.onError(() => toast('You can no longer edit this document'))
 ```
 
 
 ## Run on multiple servers
 
-On a single server, documents with the same `guid` synchronize automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+On a single server, documents with the same ID synchronize automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 
 ## Lifecycle
