@@ -5,6 +5,7 @@ export type {
   RoomMeta,
   RoomGetOptions,
   JoinOptions,
+  Unique,
   UniqueJoinOptions,
   PublishOptions,
   ParticipantMeta,
@@ -198,14 +199,24 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   identity?: string
   /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
+  /** Set together with `identity`: see `UniqueJoinOptions`. Server-only. */
+  unique?: undefined
 }
 
-/** Options for a `join()` that asks to be the only one with its `identity`. Server-only. */
-type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta> = JoinOptions<P> & {
+/** Who stays where a participant already has the `identity`: they (`'reject'`), or you
+ *  (`'replace'`). */
+type Unique = 'reject' | 'replace'
+
+/** Options for a `join()` as the only participant with your `identity`, on any server.
+ *  Server-only. */
+type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta, U extends Unique = Unique> = Omit<
+  JoinOptions<P>,
+  'unique'
+> & {
   identity: string
-  /** Join only if no participant has this `identity`, on any server; otherwise `join()`
-   *  returns `null`, and `getParticipants()` shows who has it. */
-  unique: boolean
+  /** Where a participant has this `identity`, `'reject'` returns `null`, and
+   *  `getParticipants()` shows them; `'replace'` removes them, with the reason `'replaced'`. */
+  unique: U
 }
 
 /** Immutable and reference-stable until the room changes. */
@@ -322,6 +333,7 @@ type Room<
 
   /** Join the room, optionally with your participant `meta`. Returns your
    *  own participant handle. */
+  join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
   join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
   join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
@@ -445,8 +457,9 @@ interface LocalParticipant<
 
   leave(): Promise<void>
   /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the
-   *  kick's `reason`), `'closed'` (the room), `'disconnected'` (the connection died, or
-   *  the server couldn't hold what it had to send you). */
+   *  kick's `reason`, which is `'replaced'` for a join with `unique: 'replace'`),
+   *  `'closed'` (the room), `'disconnected'` (the connection died, or the server couldn't
+   *  hold what it had to send you). */
   onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you can't reach the room; the room keeps you meanwhile. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void

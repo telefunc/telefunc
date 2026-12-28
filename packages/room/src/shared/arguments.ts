@@ -23,7 +23,7 @@ import { isObject } from 'telefunc/__internal'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertUsage } from '../utils/assert.js'
 import { freezeMeta } from './freezeMeta.js'
-import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender } from '../types.js'
+import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender, Unique } from '../types.js'
 import { assert } from '../utils/assert.js'
 
 function assertPublishOptions(options: PublishOptions | undefined): void {
@@ -110,13 +110,13 @@ function assertKnownOptions(options: object | null | undefined, known: readonly 
     assertUsage(known.includes(key), `Unknown ${what} option: ${key}`)
   }
 }
-type GivenJoinOptions = JoinOptions & { unique?: boolean }
+type GivenJoinOptions = Omit<JoinOptions, 'unique'> & { unique?: Unique }
 type NormalizedJoinOptions = {
   meta: ParticipantMeta
   selfDelivery: boolean
   identity: string | null
   hidden: boolean
-  unique: boolean
+  unique: Unique | null
 }
 /** Validates `join(options)` and resolves each option's default. */
 function normalizeJoinOptions(options: GivenJoinOptions | undefined): NormalizedJoinOptions {
@@ -136,16 +136,19 @@ function normalizeJoinOptions(options: GivenJoinOptions | undefined): Normalized
     'join() options.hidden should be a boolean',
   )
   assertUsage(
-    options?.unique === undefined || typeof options.unique === 'boolean',
-    'join() options.unique should be a boolean',
+    options?.unique === undefined || options.unique === 'reject' || options.unique === 'replace',
+    "join() options.unique should be 'reject' or 'replace'",
   )
-  assertUsage(!options?.unique || options.identity !== undefined, 'join() options.unique needs options.identity')
+  assertUsage(
+    options?.unique === undefined || options.identity !== undefined,
+    'join() options.unique needs options.identity',
+  )
   return {
     meta: ownMetadata(meta),
     selfDelivery: options?.selfDelivery !== false,
     identity: options?.identity ?? null,
     hidden: options?.hidden ?? false,
-    unique: options?.unique ?? false,
+    unique: options?.unique ?? null,
   }
 }
 

@@ -43,7 +43,8 @@ export {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
-  onJoinUnique,
+  onJoinUniqueReject,
+  onJoinUniqueReplace,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -615,22 +616,28 @@ async function onReturnDeparted(roomId: string) {
   return { room, members }
 }
 
-/** Two unique joins of one identity at once, one more beside the winner, and one after it left. */
-async function onJoinUnique(roomId: string) {
+/** Two joins at once with one identity that only one can have, then one more, and one after the first left. */
+async function onJoinUniqueReject(roomId: string) {
   const rooms = await Promise.all([Room.get(roomId), Room.get(roomId)])
-  const host = { identity: 'host', hidden: true, unique: true }
-  const atOnce = await Promise.all(rooms.map((room) => room.join(host)))
-  const winner = atOnce.find((each) => each !== null)
-  const listed = rooms.map((room) => room.getParticipants({ hidden: true }).map(({ id }) => id === winner?.id))
-  const beside = await Room.join(roomId, host)
-  await winner?.leave()
-  const after = await Room.join(roomId, host)
-  return {
-    joined: atOnce.filter((each) => each !== null).length,
-    listed,
-    beside: beside !== null,
-    after: after !== null,
-  }
+  const options = { identity: 'host', hidden: true, unique: 'reject' } as const
+  const atOnce = await Promise.all(rooms.map((room) => room.join(options)))
+  const [host, ...others] = atOnce.filter((each) => each !== null)
+  const listed = rooms.map((room) => room.getParticipants({ hidden: true }).map(({ id }) => id === host?.id))
+  const beside = await Room.join(roomId, options)
+  await host?.leave()
+  const after = await Room.join(roomId, options)
+  return { others: others.length, listed, beside, isFreeAgain: after !== null }
+}
+
+/** Two joins at once with one identity that the newest has, beside one that has it already. */
+async function onJoinUniqueReplace(roomId: string) {
+  const options = { identity: 'ann', unique: 'replace' } as const
+  const tabs = [await Room.join(roomId, options)]
+  tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
+  const causes: LeaveCause[] = []
+  for (const tab of tabs) tab.onLeave((cause) => causes.push(cause))
+  const listed = await Room.getParticipants(roomId, { identity: 'ann' })
+  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes }
 }
 
 async function onHiddenSetMeta(roomId: string, name: string) {

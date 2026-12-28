@@ -5,7 +5,14 @@ import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { assertKnownOptions, type GivenJoinOptions } from '../shared/arguments.js'
 import { RoomView, type RoomRemotes } from '../shared/RoomView.js'
 import type { RoomState } from '../shared/RoomState.js'
-import type { JoinOptions, LocalParticipant, RemoteParticipant, Room, UniqueJoinOptions } from '../types.js'
+import type {
+  JoinOptions,
+  LocalParticipant,
+  ParticipantMeta,
+  RemoteParticipant,
+  Room,
+  UniqueJoinOptions,
+} from '../types.js'
 import { RoomHandle, type RoomHandleOptions } from './RoomHandle.js'
 assertIsNotBrowser()
 
@@ -38,6 +45,7 @@ class ServerRoom extends RoomView implements Room {
     return this._remotes
   }
 
+  join(options: UniqueJoinOptions<ParticipantMeta, 'replace'>): Promise<LocalParticipant>
   join(options: UniqueJoinOptions): Promise<LocalParticipant | null>
   join(options?: JoinOptions): Promise<LocalParticipant>
   join(options?: GivenJoinOptions): Promise<LocalParticipant | null> {

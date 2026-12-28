@@ -320,10 +320,10 @@ export async function onJoinMatch(matchId: string) {
 
 Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. They can message only the host, which needs no permission as your server runs it. The host stays hidden from the participant list.
 
-With `unique: true`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
+With `unique: 'reject'`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
 
 ```ts
-const host = await room.join({ identity: 'host', hidden: true, unique: true })
+const host = await room.join({ identity: 'host', hidden: true, unique: 'reject' })
 if (host) startMatch(room, host)
 ```
 
@@ -492,7 +492,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
-| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. With `unique: true`, returns `null` if a participant already has the `identity`. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |

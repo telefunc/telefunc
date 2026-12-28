@@ -63,7 +63,8 @@ import {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
-  onJoinUnique,
+  onJoinUniqueReject,
+  onJoinUniqueReplace,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -3101,7 +3102,9 @@ function Room() {
 
       {scenario('unique-join', 'Unique participants', 'Two joins at once with one identity', async () => {
         const [roomId] = await createRoom('unique-join')
-        setResult(JSON.stringify(await onJoinUnique(roomId)))
+        const rejected = await onJoinUniqueReject(roomId)
+        const replaced = await onJoinUniqueReplace(roomId)
+        setResult(JSON.stringify({ rejected, replaced }))
       })}
 
       {scenario('hidden', 'Hidden participants', 'Hidden member handed to one page', async () => {

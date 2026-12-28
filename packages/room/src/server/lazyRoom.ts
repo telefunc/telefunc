@@ -111,6 +111,10 @@ async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): 
 
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   id: string,
+  options: UniqueJoinOptions<P, 'replace'>,
+): Promise<LocalParticipant<P, Pub, Pres>>
+function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
+  id: string,
   options: UniqueJoinOptions<P>,
 ): Promise<LocalParticipant<P, Pub, Pres> | null>
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(

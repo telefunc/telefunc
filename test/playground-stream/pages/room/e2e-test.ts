@@ -1474,11 +1474,13 @@ function testRoom(lane: LaneView) {
       expect(r.alone).deep.equal({ cause: { type: 'closed' }, closed: true })
     },
   )
-  testRoomScenario<{ joined: number; listed: boolean[][]; beside: boolean; after: boolean }>(
+  testRoomScenario<{ rejected: Record<string, unknown>; replaced: Record<string, unknown> }>(
     'unique-join',
-    'room: of two joins at once with `unique: true` and one identity, one joins, both rooms list it, and the identity is free again once it left',
+    "room: joins at once with one identity: with `unique: 'reject'` one joins, both rooms list it, and the identity is free once it left; with `unique: 'replace'` one stays, and the others were replaced",
     (r) => {
-      expect(r).deep.equal({ joined: 1, listed: [[true], [true]], beside: false, after: true })
+      expect(r.rejected).deep.equal({ others: 0, listed: [[true], [true]], beside: null, isFreeAgain: true })
+      const replaced = { type: 'removed', reason: 'replaced' }
+      expect(r.replaced).deep.equal({ listed: 1, isATab: true, causes: [replaced, replaced] })
     },
   )
   testRoomScenario<{ names: string[]; count: number; causes: Array<string | null>; listed: boolean[] }>(

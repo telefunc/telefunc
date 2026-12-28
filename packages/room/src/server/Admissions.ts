@@ -13,10 +13,11 @@ import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { runAfterHook } from './RoomWrites.js'
 import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
+import { eachInFlight } from './store/inFlight.js'
 import { evictMember, joinMember } from './store/members.js'
 import { reapAndResolveIdentity } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
 type AdmissionOptions = {
@@ -24,8 +25,7 @@ type AdmissionOptions = {
   meta: ParticipantMeta
   identity: string | null
   hidden: boolean
-  /** Joins only while no member has its identity. */
-  unique: boolean
+  unique: Unique | null
 }
 
 /** A join through one handle: the page's rule running, then under way once its holder took the
@@ -38,7 +38,7 @@ class Admission {
   readonly meta: ParticipantMeta
   readonly identity: string | null
   readonly hidden: boolean
-  readonly unique: boolean
+  readonly unique: Unique | null
   private _abandoned = false
 
   constructor({ actor, meta, identity, hidden, unique }: AdmissionOptions) {
@@ -122,12 +122,13 @@ class Admissions {
 
   /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
    *  holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). False for a unique one whose identity is taken. */
+   *  that call answered (`afterJoin()`). False where another member has a
+   *  unique one's identity. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
     const { actor, id, meta, identity } = admission
     const rule = pageRule(this.owner, 'join', actor)
     if (rule !== null) await rule({ id, meta, identity })
-    if (await this.isTaken(store, admission)) return false
+    if (!(await this.freeIdentity(store, admission))) return false
     hold()
     return await this.commitAdmission(store, admission)
   }
@@ -139,12 +140,17 @@ class Admissions {
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
   }
 
-  /** Whether a member has the identity a unique admission asks for, once those of a dead
-   *  server were removed. The join itself decides between two that ask at once. */
-  private async isTaken(store: RoomStore, { identity, unique }: Admission): Promise<boolean> {
-    if (!unique) return false
+  /** Whether no member has a unique admission's identity, once those of a dead server were
+   *  removed, and those that it replaces. The join itself decides between two that ask at once. */
+  private async freeIdentity(store: RoomStore, { identity, unique }: Admission): Promise<boolean> {
+    if (unique === null) return true
     assert(identity !== null)
-    return (await reapAndResolveIdentity(store, this.replica.incarnation, identity)).length > 0
+    const { incarnation } = this.replica
+    const members = await reapAndResolveIdentity(store, incarnation, identity)
+    if (unique === 'reject') return members.length === 0
+    const cause = { type: 'removed', reason: 'replaced' } as const
+    await eachInFlight(members, ({ id }) => evictMember(store, incarnation, id, cause))
+    return true
   }
 
   /** The member's inbox delivers before its record is durable, and the join is
@@ -169,7 +175,13 @@ class Admissions {
       // always follows its join. Not sent once the admission was abandoned,
       // whose own error it then rejects with.
       const options = { inbox, wanted: () => !admission.abandoned }
-      const joining = joinMember(store, this.replica.incarnation, this.hosting.lease, { join, unique }, options)
+      const joining = joinMember(
+        store,
+        this.replica.incarnation,
+        this.hosting.lease,
+        { join, unique: unique !== null },
+        options,
+      )
       const joined = await joining.catch((error: unknown) => {
         admission.assertLive(this.model)
         throw error

@@ -47,7 +47,7 @@ type RoomMemberRecord = {
   /** The `metaSeq` of the replace that wrote the meta's keys, 0 for the join's. */
   metaGen: number
   identity?: string
-  /** Joined with `unique: true`: its `identity`'s cell is its own. */
+  /** Joined with `unique`: its `identity`'s cell is its own. */
   unique?: true
   /** Hidden (`join({ hidden: true })`): routable, but not in the count, the
    *  roster or its events. */
