@@ -70,6 +70,6 @@ Doc.allow(doc, {
 })
 ```
 
-A change that `edit` refuses is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
+A change that `edit` refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
 
 See [telefunc.com/yjs](https://telefunc.com/yjs) for the full documentation.

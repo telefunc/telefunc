@@ -208,12 +208,12 @@ Doc.allow(doc, {
 })
 ```
 
-Your server runs `edit` before it applies a change, and `read` before it sends one. A change that `edit` refuses is undone on the page. Once `read` returns `false`, the document closes there.
+Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page.
 
-To tell the user that their change was undone:
+A change that `edit` refuses, or that is too large to send, is undone on the page. To tell the user:
 
 ```ts
-doc.onError(() => toast('You can no longer edit this document'))
+doc.onError(() => toast('Your last change was undone'))
 ```
 
 
