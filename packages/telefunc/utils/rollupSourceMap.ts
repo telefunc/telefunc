@@ -4,11 +4,10 @@ export { rollupSourceMapPassthrough }
 // https://rollupjs.org/guide/en/#source-code-transformations
 
 /** Remove entire source mapping, to save KBs. */
-function rollupSourceMapRemove(code: string) {
+function rollupSourceMapRemove(code: string): { code: string; map: { mappings: '' } } {
   return {
     code,
-    // Rollup only needs `mappings`, webpack needs the whole map
-    map: { version: 3, sources: [], names: [], mappings: '' },
+    map: { mappings: '' },
   }
 }
 

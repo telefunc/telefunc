@@ -51,10 +51,11 @@ function transformModule(code: string, map: SourceMap | undefined, module: Modul
   if (id.includes('.telefunc.')) {
     const addDependencies = (files: string[]) => files.forEach((file) => addDependency(path.normalize(file)))
     if (isServerSide) res = transformTelefuncFileServerSide(code, id, root, isDev, addDependencies)
-    else res = transformTelefuncFileClientSide(code, id, root)
+    // Rollup's empty map breaks webpack's source maps, and Turbopack's of the module that imports this one
+    else res = { code: transformTelefuncFileClientSide(code, id, root).code }
     assert(res)
   }
-  // The extension imports go on the first line of code, so the source map's lines stay valid
+  // The extension imports go after the code, so the source map stays valid
   const withExtensions = addExtensionImports(res.code, id, extensions, isServerSide)
   return { code: withExtensions?.code ?? res.code, map: res.map }
 }
