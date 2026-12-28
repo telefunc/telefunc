@@ -13,9 +13,9 @@ Manually close <Link href="/stream">Telefunc streams</Link>.
 
 ## When to close
 
-A stream automatically closes itself when the client stops using it. A stream you listen to stays open until you stop listening or close it.
+A stream automatically closes itself when the client stops using it. While you listen to its messages or values, it stays open.
 
-> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it and has no listener on it), the browser's garbage collector clears the stream object and the stream automatically closes itself.
+> **How does it work?** When a `stream` object becomes unreachable (the client drops all references to it and doesn't listen to its messages or values), the browser's garbage collector clears the stream object and the stream automatically closes itself.
 
 You therefore usually don't have to manually close streams yourself.
 
