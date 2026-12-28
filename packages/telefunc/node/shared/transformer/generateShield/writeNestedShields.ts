@@ -144,15 +144,13 @@ class PlaceWriter {
     return shields.map((shield) => `${shield.name}: [${this.writer.write(checker.getTypeOfSymbol(shield))}]`)
   }
 
-  /** The methods of a class aren't sent, because its prototype has them, nor is what JavaScript defines, such as the
-   *  `then()` of a promise. For `Pick<Todo, 'save'>`, TypeScript makes a property of the method: any object can have it. */
+  /** What JavaScript defines isn't sent, such as the `then()` of a promise. A method of a class is only sent if the
+   *  object has it itself, as after `this.save = this.save.bind(this)`: the server looks at the object for that. */
   private isSent(property: ts.Symbol): boolean {
     if (!isPublicField(property)) return false
-    const { declarations = [], flags } = property
-    return declarations.every((declaration) => {
-      if (this.writer.program.isSourceFileDefaultLibrary(declaration.getSourceFile())) return false
-      return !ts.isClassLike(declaration.parent) || (flags & ts.SymbolFlags.Property) !== 0
-    })
+    const { declarations = [] } = property
+    const { program } = this.writer
+    return !declarations.some((declaration) => program.isSourceFileDefaultLibrary(declaration.getSourceFile()))
   }
 
   private findHolders(): void {

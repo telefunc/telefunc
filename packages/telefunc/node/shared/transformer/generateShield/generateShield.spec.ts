@@ -571,9 +571,9 @@ export function onWatch(): { watch: Watch } { throw new Error('unavailable') }`
     `)
   })
 
-  it('a method picked from a class is shielded, as any object can have it', async () => {
+  it('a method of a class is shielded, as an object can have it itself', async () => {
     const code = `class Todos { async remove(id: number) {} }
-export async function onTodos(): Promise<Pick<Todos, 'remove'>> { return new Todos() }`
+export async function onTodos(): Promise<Todos> { return new Todos() }`
     expect(await testGenerateShield(code)).toMatchInlineSnapshot(`
       "import { __applyShield, shield as __telefunc_shield, __applyReturnShields, __applyArgumentShields } from "telefunc";
       const __telefunc_t = __telefunc_shield.type;
