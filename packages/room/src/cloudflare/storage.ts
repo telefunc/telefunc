@@ -97,7 +97,7 @@ function initSchema(sql: SqlStore): void {
     CREATE TABLE IF NOT EXISTS cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
        lapse_ms INTEGER, lapses_at INTEGER,
-       PRIMARY KEY (inc, key));
+       PRIMARY KEY (inc, key)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS expiring_cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
