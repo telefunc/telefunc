@@ -4,7 +4,7 @@ import type { ClientReviverContext } from 'telefunc/client'
 import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
 import type { Edits } from './contracts.js'
-import type { Doc } from './Doc.js'
+import type { PageDoc } from './PageDoc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
 import { blankUpdate, holdsMore, isOfTakenBack, onlyOnPage, skipTakenBack, takeBack, type Ranges } from './takeBack.js'
 
@@ -20,7 +20,7 @@ class PageEdits {
   private isTakingBack = false
 
   constructor(
-    readonly doc: Doc,
+    readonly doc: PageDoc,
     public channel: Channel,
     public edits: Edits,
   ) {

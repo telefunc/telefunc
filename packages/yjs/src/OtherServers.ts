@@ -8,6 +8,8 @@ import * as encoding from 'lib0/encoding'
 import { readMessage, stateVectorMessage } from './syncMessages.js'
 
 const EVERY_SERVER = 0
+/** In the place of the server a message is from, whose IDs start at 1: `Doc.close()` was called. */
+const CLOSED = 0
 const LEFT = new Uint8Array()
 
 /** The other servers that have a doc open, over a broadcast. A server alone with its doc publishes no edits.
@@ -21,18 +23,25 @@ class OtherServers {
   private readonly key: string
   private readonly unsubscribe: () => void
   private readonly onUnreachable: () => void
+  private readonly onClosed: () => void
 
   constructor(
     private readonly doc: Y.Doc,
-    { onUnreachable }: { onUnreachable: () => void },
+    { onUnreachable, onClosed }: { onUnreachable: () => void; onClosed: () => void },
   ) {
     this.onUnreachable = onUnreachable
-    this.key = `yjs:${doc.guid}`
+    this.onClosed = onClosed
+    this.key = keyOf(doc.guid)
     const unsubscribe = Broadcast.subscribeBinary(this.key, (message) => this.receive(message), {
       onOpen: () => this.askEveryone(),
     })
     this.unsubscribe = unsubscribe
     unsubscribe.opened.catch(onUnreachable)
+  }
+
+  /** Tells every server that has the doc open that it was closed. */
+  static async tellClosed(id: string): Promise<void> {
+    await Broadcast.publishBinary(keyOf(id), Uint8Array.of(CLOSED))
   }
 
   publish(edits: Uint8Array): void {
@@ -49,6 +58,10 @@ class OtherServers {
   private receive(message: Uint8Array): void {
     const decoder = decoding.createDecoder(message)
     const from = decoding.readVarUint(decoder)
+    if (from === CLOSED) {
+      this.onClosed()
+      return
+    }
     const to = decoding.readVarUint(decoder)
     if (from === this.id || (to !== EVERY_SERVER && to !== this.id)) return
     if (!decoding.hasContent(decoder)) {
@@ -94,4 +107,8 @@ class OtherServers {
     })
     await Broadcast.publishBinary(this.key, framed)
   }
+}
+
+function keyOf(id: string): string {
+  return `yjs:${id}`
 }

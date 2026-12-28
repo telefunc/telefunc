@@ -1,10 +1,10 @@
 import { Abort, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
 import * as Y from 'yjs'
-import { Doc } from './Doc.js'
 import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
 import type { DocContract } from './contracts.js'
 import { keepLost, takeLost } from './lostDocs.js'
+import { PageDoc } from './PageDoc.js'
 import { PageEdits } from './PageEdits.js'
 import { whileHeld } from './whileHeld.js'
 
@@ -14,7 +14,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     const channel = context.createChannel({ channelId, maxFrameBytes })
     let pageEdits = takeLost(guid, edits)
     if (pageEdits) pageEdits.reconnect(channel, edits, update)
-    else pageEdits = new PageEdits(new Doc(guid), channel, edits)
+    else pageEdits = new PageEdits(new PageDoc(guid), channel, edits)
     const { doc } = pageEdits
     Y.applyUpdate(doc, update, channel)
     doc.emit('sync', [true, doc])

@@ -2,16 +2,17 @@ export { DocPage }
 
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
-import { handleCallbackBug, invokeChannelListener } from 'telefunc/__internal'
+import { handleCallbackBug } from 'telefunc/__internal'
 import { createDecoder } from 'lib0/decoding'
 import type * as Y from 'yjs'
 import { SERVER_FELL_BEHIND } from './contracts.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
 import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
+import { withoutContext } from './withoutContext.js'
 
 type Channel = Pick<
   ReturnType<ServerReplacerContext['createChannel']>,
-  'isClosed' | 'sendBinary' | 'listenBinary' | 'abort'
+  'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'
 >
 
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
@@ -103,18 +104,11 @@ class DocPage {
 /** A rule that throws allows nothing. */
 async function isAllowed(rule: Rule): Promise<boolean> {
   try {
-    const answer = await askWithoutContext(rule)
+    const answer = await withoutContext(rule)
     assertUsage(typeof answer === 'boolean', 'A function of Doc.allow() should return true or false')
     return answer
   } catch (err) {
     if (!(err instanceof Abort)) handleCallbackBug(err)
     return false
   }
-}
-
-/** An edit of one user makes the rules of the others run, which must not see that user's `getContext()`. */
-function askWithoutContext(rule: Rule): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    invokeChannelListener(async () => resolve(await rule()), [], reject)
-  })
 }

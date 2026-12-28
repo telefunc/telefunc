@@ -2,39 +2,49 @@ export { ServerDoc }
 
 import { Broadcast } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
-import { hostLocal, Tick } from 'telefunc/__internal'
+import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
+import { STORE, type AppStore, type StoredDoc } from './AppStore.js'
 import { SERVER_FELL_BEHIND } from './contracts.js'
 import type { DocPermissions } from './permissions.js'
 import { DocPage } from './DocPage.js'
+import { DocStorage } from './DocStorage.js'
 import { OtherServers } from './OtherServers.js'
 import { updateMessage } from './syncMessages.js'
 
 type Channel = ReturnType<ServerReplacerContext['createChannel']>
-/** An edit, and where it came from: the page, `Broadcast`, or the app's own code. */
+/** An edit, and where it came from: the page, `Broadcast`, `DocStorage`, or the app's own code. */
 type Edit = { update: Uint8Array; origin: unknown }
 
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
+/** How long a doc of `Doc.open()` waits for a telefunction to return it. */
+const UNUSED_MS = 10_000
 
-/** A server's one doc of a `guid`, while a page here has it open: the first one a telefunction returned. It sends its
- *  edits to the pages and to the other servers, once per tick. */
+/** A server's one doc of a `guid`, while a page here has it open or an edit isn't saved: the first one a telefunction
+ *  returned or opened. It sends its edits to the pages and to the other servers, once per tick. */
 class ServerDoc {
   private readonly pages = new Set<DocPage>()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
   private readonly otherServers: OtherServers
+  /** The other docs of the `guid` that telefunctions returned or opened. */
+  private readonly followers = new WeakSet<Y.Doc>()
+  /** Of a doc of `Doc.open()`: settles once the doc holds what is stored of it. */
+  opening: Promise<void> | null = null
+  private storage: DocStorage | null = null
+  /** Whether `Doc.close()` ended it. */
+  isClosed = false
 
   /** The server's doc of the `guid` of `returned`, with what `returned` holds. */
-  static of(returned: Y.Doc): ServerDoc {
+  static of(returned: StoredDoc): ServerDoc {
     // Per channel host: a Cloudflare session Durable Object has docs of its own
     const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
-    const held = serverDocs.get(returned.guid)
-    if (held) {
-      if (held.doc !== returned) held.follow(returned)
-      return held
+    let serverDoc = serverDocs.get(returned.guid)
+    if (!serverDoc) {
+      serverDoc = new ServerDoc(returned, serverDocs)
+      serverDocs.set(returned.guid, serverDoc)
     }
-    const serverDoc = new ServerDoc(returned, serverDocs)
-    serverDocs.set(returned.guid, serverDoc)
+    serverDoc.include(returned)
     return serverDoc
   }
 
@@ -44,10 +54,35 @@ class ServerDoc {
   ) {
     doc.on('update', this.onUpdate)
     this.otherServers = new OtherServers(doc, {
-      onUnreachable: () => {
-        for (const page of this.pages) page.channel.abort(SERVER_FELL_BEHIND)
-      },
+      onUnreachable: () => this.abortPages(),
+      onClosed: () => this.close(),
     })
+  }
+
+  private abortPages(): void {
+    for (const page of this.pages) page.channel.abort(SERVER_FELL_BEHIND)
+  }
+
+  private include(returned: StoredDoc): void {
+    if (returned !== this.doc && !this.followers.has(returned)) this.follow(returned)
+    const store = returned[STORE]
+    if (store) this.opening ??= markHandled(this.open(store))
+  }
+
+  private async open(store: AppStore): Promise<void> {
+    try {
+      this.storage = await DocStorage.open(this.doc, store, {
+        onClosed: () => this.close(),
+        onSaved: () => this.endIfUnused(),
+      })
+    } catch (error) {
+      this.abortPages()
+      this.end()
+      throw error
+    }
+    if (!this.storage) this.close()
+    else if (this.isClosed) await this.storage.leave()
+    else unrefTimer(setTimeout(() => this.endIfUnused(), UNUSED_MS))
   }
 
   private readonly onUpdate = (update: Uint8Array, origin: unknown) => {
@@ -67,10 +102,18 @@ class ServerDoc {
     }
     const local = edits.filter(({ origin }) => origin !== Broadcast)
     if (local.length > 0) this.otherServers.publish(mergedMessage(local))
+    if (this.storage) this.keep(edits, this.storage)
+  }
+
+  private keep(edits: Edit[], storage: DocStorage): void {
+    const unkept = edits.filter(({ origin }) => origin !== Broadcast && origin !== DocStorage)
+    if (unkept.length > 0) storage.keep(merged(unkept))
+    if (edits.some(({ origin }) => origin === Broadcast)) storage.saveSoon()
   }
 
   /** Keeps another returned doc of the `guid` live, for as long as the app holds it. */
   private follow(returned: Y.Doc): void {
+    this.followers.add(returned)
     forward(returned, this.doc)
     forwardWeakly(this.doc, new WeakRef(returned))
   }
@@ -84,16 +127,41 @@ class ServerDoc {
       // The last edits of a page that closed may still wait for their rule
       await page.decided
       this.pages.delete(page)
-      if (this.pages.size === 0) this.end()
+      this.endIfUnused()
     })
   }
 
+  /** Ends once no page has the doc open and it is saved. */
+  private endIfUnused(): void {
+    if (this.pages.size > 0 || (this.opening && !this.storage)) return
+    this.flush()
+    if (this.storage?.isSaving) this.storage.saveNow()
+    else this.end()
+  }
+
+  /** `Doc.close()` was called: the doc closes on every page, and nothing is saved any longer. */
+  private close(): void {
+    this.isClosed = true
+    for (const page of this.pages) void page.channel.close()
+    this.end()
+  }
+
   private end(): void {
+    if (this.serverDocs.get(this.doc.guid) !== this) return
     this.serverDocs.delete(this.doc.guid)
     this.flush()
     this.tick.stop()
     this.doc.off('update', this.onUpdate)
     this.otherServers.leave()
+    if (!this.opening) return
+    // Where it fails, the store drops the doc's life later
+    if (this.storage) void markHandled(this.storage.leave())
+    if (!this.isClosed) this.doc.once('update', () => this.openAgain())
+  }
+
+  /** The app's code still held the doc, and edited it. */
+  private openAgain(): void {
+    ServerDoc.of(this.doc).opening?.catch(handleCallbackBug)
   }
 }
 
@@ -116,5 +184,9 @@ function forwardWeakly(from: Y.Doc, to: WeakRef<Y.Doc>): void {
 }
 
 function mergedMessage(edits: Edit[]): Uint8Array {
-  return updateMessage(Y.mergeUpdates(edits.map(({ update }) => update)))
+  return updateMessage(merged(edits))
+}
+
+function merged(edits: Edit[]): Uint8Array {
+  return Y.mergeUpdates(edits.map(({ update }) => update))
 }
