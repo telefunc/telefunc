@@ -23,7 +23,7 @@ function pluginTransformTelefuncFiles(): Plugin[] {
                 name: 'telefunc:scanTelefuncFiles',
                 transform: {
                   filter: { id: '**/*.telefunc.*' },
-                  handler: (code, id) => transformTelefuncFileClientSide(code, id, root),
+                  handler: (code, id) => transformTelefuncFileClientSide(code, toPosixPath(id), root),
                 },
               },
             ],
