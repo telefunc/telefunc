@@ -54,8 +54,6 @@ export default defineConfig({
 })
 ```
 
-If your app has a `wrangler.jsonc`, `npx cf migrate` turns it into this file. With Vike, keep it for now, together with `@cloudflare/vite-plugin@1`: Vike [doesn't work with version 2 yet](https://github.com/vikejs/vike/issues/3902). If your `wrangler.jsonc` doesn't declare the Durable Object yet, add `{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }` to `migrations`, with a tag you haven't used yet.
-
 Build the Worker with Telefunc's Vite plugin and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
 ```ts
@@ -128,13 +126,6 @@ You can also choose the number for each region, with `scale: { weur: 5, enam: 3 
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
 | `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
 | `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
-
-## Good to know
-
-- **Cost:** Cloudflare bills for the time a Durable Object holds open connections, or a <Link href="/room#run-a-game-or-a-bot-on-the-server">game or a bot</Link> that runs on your server.
-- **A game or a bot on your server:** it runs until it leaves its room, or you close the room. It needs a `compatibilityDate` of `2026-10-01` or later: with an earlier one, Cloudflare stops it a few minutes after its last visitor left.
-- **Workers Free:** a request may use 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time). Above that, the browser gets Error 1102.
-- **Your own proxy in front of the Worker:** keep the `session` and `home` query parameters and the `x-telefunc-home` response header. If your pages are on another domain, list the header in `Access-Control-Expose-Headers`.
 
 ## See also
 

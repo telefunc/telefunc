@@ -6,8 +6,6 @@ It's your own database, with the library you already use for it. There's no serv
 
 It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 14 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, Cloudflare D1, and `node:sqlite` with Prisma).
 
-With another database, tell the open pages yourself: return a <Link href="/channel#new-broadcastchannel">`BroadcastChannel`</Link>, publish to it after each write, and load the list again when a message arrives.
-
 ## 1. Install it
 
 ```bash
@@ -80,7 +78,7 @@ export async function onAddTodo(text: string) {
 
 `onAddTodo()` writes as usual. Your permission check runs each time the list loads again, so people only see their own to-dos.
 
-A live telefunction runs again whenever its data changes, so keep it read-only. Use separate telefunctions to write data or create <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+A live telefunction runs again whenever its data changes, so keep it read-only.
 
 `.live()` always goes at the end, with every library:
 
@@ -130,7 +128,7 @@ function TodoList({ userId }: { userId: string }) {
 }
 ```
 
-Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`. It also takes a function that a telefunction returned: `watch(board.getTasks)`.
+Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`.
 
 Without TanStack Query, read `data` and listen for changes:
 
@@ -146,8 +144,6 @@ todos.onChange(() => render(todos.data))
 ```
 
 In React, that's `useSyncExternalStore(todos.onChange, () => todos.data)`. For Angular's signals, see <Link href="/angular#live-data" />. Use `todos.onClose()` to hear when the connection is lost for good, and `todos.close()` to stop early.
-
-If you use Telefunc <Link href="/install#without-transformer">without a plugin</Link> and without `watch()`, add `import '@telefunc/live/wire'` where your app starts.
 
 ## Return several queries as one
 
@@ -175,8 +171,6 @@ export async function onGetTodoList() {
 ## Which writes it sees
 
 Every write that goes through the database you wrapped. A migration, `psql` or another app writes past it, so screens don't update for those.
-
-On Postgres and D1, restart your servers after a migration that adds a trigger, a function or an `on delete` action: a running server doesn't know what they write.
 
 ## Put it online
 
@@ -260,7 +254,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 export const db = liveDrizzle(drizzle(env.DB))
 ```
 
-With Kysely, pass the binding: `liveKysely(db, env.DB)`. Give each D1 database with the same tables a name of its own: `liveDrizzle(drizzle(env.TENANT_A), { name: 'tenant-a' })`.
+With Kysely, pass the binding: `liveKysely(db, env.DB)`.
 
 ## See also
 

@@ -208,7 +208,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-Your server asks `read` before it sends a change to the page, and `edit` before it applies a change from the page. So if you take someone's access away while they have the document open, it closes on their page at the next change. Both run often while people type, so keep them fast.
+Your server asks `read` before it sends a change to the page, and `edit` before it applies a change from the page. So if you take someone's access away while they have the document open, it closes on their page at the next change.
 
 If someone may only read, use `allow(doc, { read: true })`. They see every change as it happens, and your server ignores what they send.
 
