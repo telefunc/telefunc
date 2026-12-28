@@ -13,11 +13,7 @@ import { config } from 'telefunc'
 config.maxPayloadSize = '4m'
 ```
 
-The size is a number of bytes, or a text such as `'64k'` or `'4m'` (4 MiB), and at least `'1k'`. It counts the bytes sent, so a call takes a few more than its arguments. A channel message can have 64 MiB at most (32 MiB on Cloudflare).
-
-<Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count: they arrive in small parts while your function reads them.
-
-Sending more throws an error in the browser that names the size and the limit. A refused call doesn't run.
+The size is a number of bytes, or a text such as `'64k'` or `'4m'`. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
 
 <ConfigWhereServer />
 

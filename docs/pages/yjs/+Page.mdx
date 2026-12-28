@@ -219,12 +219,7 @@ On a single server, documents with the same `guid` synchronize automatically acr
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
-The document emits `destroy` once it no longer syncs:
-- after `close()`,
-- after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, or
-- after an edit larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>, such as a pasted image.
-
-Make the editor read-only then, because what the user types is no longer saved. Call the telefunction again to reopen the document.
+The document emits `destroy` once it no longer syncs: after `close()`, after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, or after an edit larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>. Call the telefunction again to reopen it.
 
 
 ## See also
