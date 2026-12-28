@@ -210,7 +210,7 @@ Doc.allow(doc, {
 
 Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page.
 
-A change that the `edit` function refuses, or that is too large to send, is undone on the page. To tell the user:
+A change that the `edit` function refuses, or that is larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>, is undone on the page. To tell the user:
 
 ```ts
 doc.onError(() => toast('Your last change was undone'))
@@ -225,8 +225,6 @@ On a single server, documents with the same ID synchronize automatically across 
 ## Lifecycle
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
-
-An edit larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link> is undone on the page, and the document keeps syncing.
 
 The document emits `destroy` once it no longer syncs: after `close()`, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
 
