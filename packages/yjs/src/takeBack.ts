@@ -4,65 +4,92 @@ export type { Ranges }
 import * as Y from 'yjs'
 
 type Ranges = ReturnType<typeof Y.createDeleteSet>
-type Refused = {
-  /** The refused edits inserted all that this page inserted from this clock on. */
-  insertedFrom: number
+type NestedType = Y.ContentType['type']
+/** By the content of the deleted ones. */
+type ShownTypes = Map<Y.ContentType, NestedType>
+type Failed = {
+  /** What `doc` held before them: how much each client had inserted. */
+  before: Map<number, number>
   deletions: Ranges
   origin: unknown
 }
 
-/** Makes `doc` as if this page had never made the refused edits. No one else knows them, so no trace may stay that a
+/** Makes `doc` as if this page had never made the failed edits. No one else knows them, so no trace may stay that a
  *  later edit could refer to, or that would decide which value of a map's key wins.
  *
  *  Yjs can only undo by inserting copies. So it undoes, which shows in the editors, and then the originals silently
  *  take the place of the copies. */
-function takeBack(doc: Y.Doc, { insertedFrom, deletions, origin }: Refused): void {
-  forgetCopies(doc, insertedFrom)
+function takeBack(doc: Y.Doc, { before, deletions, origin }: Failed): void {
+  const insertions = insertedSince(doc, before)
+  forgetCopies(doc, insertions)
   const deletionsInAnswer: Ranges[] = []
   const onUpdate = (_update: Uint8Array, by: unknown, _doc: Y.Doc, { deleteSet }: Y.Transaction) => {
     if (by !== origin) deletionsInAnswer.push(deleteSet)
   }
   doc.on('update', onUpdate)
-  undo(doc, { insertedFrom, deletions, origin })
+  const shownTypes = undo(doc, insertions, deletions, origin)
   doc.off('update', onUpdate)
   doc.transact((transaction) => {
-    blankOut(transaction, insertedFrom)
+    remove(transaction, insertedSince(doc, before))
     for (const deleted of [deletions, ...deletionsInAnswer]) restore(transaction, deleted)
+    for (const [content, type] of shownTypes) replaceType(content, type)
   }, origin)
 }
 
-function undo(doc: Y.Doc, { insertedFrom, deletions, origin }: Refused): void {
+/** Returns the nested types that it showed in the place of deleted ones: an app that observes `doc` got these. */
+function undo(doc: Y.Doc, insertions: Ranges, deletions: Ranges, origin: unknown): ShownTypes {
   const undoManager = new Y.UndoManager([...doc.share.values()], { captureTransaction: () => false })
-  undoManager.undoStack = [{ insertions: insertedSince(doc, insertedFrom), deletions, meta: new Map() }]
-  doc.transact(() => undoManager.undo(), origin)
+  undoManager.undoStack = [{ insertions, deletions, meta: new Map() }]
+  const shownTypes = doc.transact((transaction) => {
+    undoManager.undo()
+    return findShownTypes(transaction, deletions)
+  }, origin)
   undoManager.destroy()
+  return shownTypes
 }
 
-function insertedSince({ store, clientID }: Y.Doc, clock: number): Ranges {
+function findShownTypes(transaction: Y.Transaction, deletions: Ranges): ShownTypes {
+  const shownTypes: ShownTypes = new Map()
+  Y.iterateDeletedStructs(transaction, deletions, (item) => {
+    if (!(item instanceof Y.Item) || !(item.content instanceof Y.ContentType) || !item.redone) return
+    const copy = Y.getItem(transaction.doc.store, item.redone)
+    if (copy instanceof Y.Item && copy.content instanceof Y.ContentType) shownTypes.set(item.content, copy.content.type)
+  })
+  return shownTypes
+}
+
+function insertedSince({ store }: Y.Doc, before: Map<number, number>): Ranges {
   const inserted = Y.createDeleteSet()
-  const len = Y.getState(store, clientID) - clock
-  if (len > 0) inserted.clients.set(clientID, [{ clock, len }])
+  for (const client of store.clients.keys()) {
+    const clock = before.get(client) ?? 0
+    const len = Y.getState(store, client) - clock
+    if (len > 0) inserted.clients.set(client, [{ clock, len }])
+  }
   return inserted
 }
 
-/** Replaces what this page inserted from `clock` on by a blank, so that its later pieces are numbered without a gap. */
-function blankOut(transaction: Y.Transaction, clock: number): void {
-  const { doc } = transaction
-  const structs = doc.store.clients.get(doc.clientID)
-  const len = Y.getState(doc.store, doc.clientID) - clock
-  if (!structs || len === 0) return
-  Y.iterateDeletedStructs(transaction, insertedSince(doc, clock), (item) => {
+/** Leaves a blank for what this page inserted, so that its later pieces are numbered without a gap. */
+function remove(transaction: Y.Transaction, insertions: Ranges): void {
+  const { store, clientID } = transaction.doc
+  Y.iterateDeletedStructs(transaction, insertions, (item) => {
     if (item instanceof Y.Item) unlink(item)
   })
-  structs.splice(Y.findIndexSS(structs, clock))
-  structs.push(new Y.GC(Y.createID(doc.clientID, clock), len))
+  for (const [client, [range]] of insertions.clients) {
+    const structs = store.clients.get(client)
+    if (!structs || !range) continue
+    const [first] = structs.splice(Y.findIndexSS(structs, range.clock))
+    // Yjs may have made one blank of an earlier one and the first of these
+    let blankEnd = range.clock
+    if (client === clientID) blankEnd += range.len
+    if (first && first.id.clock < blankEnd) structs.push(new Y.GC(first.id, blankEnd - first.id.clock))
+    if (structs.length === 0) store.clients.delete(client)
+  }
 }
 
-/** Yjs undoes a deletion once, and remembers its copy. A copy that this page inserted from `clock` on goes. */
-function forgetCopies({ store, clientID }: Y.Doc, clock: number): void {
+/** Yjs undoes a deletion once, and remembers its copy. A copy that goes is forgotten. */
+function forgetCopies({ store }: Y.Doc, insertions: Ranges): void {
   for (const item of [...store.clients.values()].flat()) {
-    if (!(item instanceof Y.Item) || !item.redone) continue
-    if (item.redone.client === clientID && item.redone.clock >= clock) item.redone = null
+    if (item instanceof Y.Item && item.redone && Y.isDeleted(insertions, item.redone)) item.redone = null
   }
 }
 
@@ -88,11 +115,29 @@ function restore(transaction: Y.Transaction, deletions: Ranges): void {
   })
 }
 
+/** Makes `type` the one that `content` holds, with all that is in it. */
+function replaceType(content: Y.ContentType, type: NestedType): void {
+  const { _item, _map, _start, _length } = content.type
+  for (const child of childrenOf(content.type)) child.parent = type
+  Object.assign(type, { _item, _map, _start, _length })
+  content.type = type
+}
+
+function childrenOf({ _start, _map }: NestedType): Y.Item[] {
+  const children = [..._map.values()]
+  for (let item = _start; item; item = item.right) children.push(item)
+  return children
+}
+
 function addLength(item: Y.Item, length: number): void {
   const parent = parentOf(item)
   if (item.countable && item.parentSub === null) parent._length += length
-  // Yjs's cache of positions
-  if (parent._searchMarker) parent._searchMarker = []
+  forgetPositions(parent)
+}
+
+/** Empties Yjs's cache. */
+function forgetPositions(type: NestedType): void {
+  if (type._searchMarker) type._searchMarker = []
 }
 
 function parentOf({ parent }: Y.Item): Y.AbstractType<unknown> {

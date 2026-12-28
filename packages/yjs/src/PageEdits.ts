@@ -24,11 +24,16 @@ class PageEdits {
     private readonly channel: Channel,
     private readonly edits: Edits,
   ) {
-    this.keepDeleted()
+    // Yjs throws away what is deleted, which a take-back needs
+    doc.gcFilter = () => false
     skipTakenBack(doc)
     doc.on('update', (update, origin, _doc, edit) => {
+      if (origin === channel) {
+        this.forgetDeleted(edit)
+        return
+      }
       // `takeBack()` also takes back what an app or an editor changes in answer to it, or the two would never end
-      if (origin === channel || channel.isClosed || this.isTakingBack) return
+      if (channel.isClosed || this.isTakingBack) return
       this.onEdit(update, edit)
     })
   }
@@ -42,8 +47,8 @@ class PageEdits {
       return
     }
     this.sentClock = accepted.sv.get(this.doc.clientID) ?? 0
-    this.takeBack(onlyOnPage(this.doc, accepted.ds))
-    void this.channel.sendBinary(takenBackMessage())
+    this.takeBack(accepted.sv, onlyOnPage(this.doc, accepted.ds))
+    if (!this.channel.isClosed) void this.channel.sendBinary(takenBackMessage())
     this.doc._fail(new Error('[@telefunc/yjs] The server refused an edit, which was undone: see Doc.allow()'))
   }
 
@@ -67,39 +72,31 @@ class PageEdits {
     if (blank) update = Y.mergeUpdates([blank, update])
     void this.channel.sendBinary(updateMessage(update))
     this.sentClock = Y.getState(store, clientID)
-    if (this.edits === 'applied') Y.tryGc(edit.deleteSet, store, () => true)
+    this.forgetDeleted(edit)
   }
 
   private takeBackUnsent(): void {
     const { unsent, error } = this
-    if (unsent.length === 0) return
+    const [first] = unsent
+    if (!first) return
     this.unsent = []
     this.error = undefined
-    this.takeBack(Y.mergeDeleteSets(unsent.map(({ deleteSet }) => deleteSet)))
+    this.takeBack(first.beforeState, Y.mergeDeleteSets(unsent.map(({ deleteSet }) => deleteSet)))
     if (error) this.doc._fail(error)
   }
 
-  private takeBack(deletions: Ranges): void {
+  private takeBack(before: Map<number, number>, deletions: Ranges): void {
     this.isTakingBack = true
     try {
-      takeBack(this.doc, { insertedFrom: this.sentClock, deletions, origin: this.channel })
+      takeBack(this.doc, { before, deletions, origin: this.channel })
     } finally {
       this.isTakingBack = false
     }
   }
 
-  /** Yjs throws away what is deleted, which a take-back needs. */
-  private keepDeleted(): void {
-    const { doc, channel, edits } = this
-    if (edits === 'asked') {
-      // Also what others delete: the page's own refused value of a map's key deletes theirs
-      doc.gc = false
-      return
-    }
-    let isOwn = false
-    doc.on('afterTransaction', ({ origin }) => {
-      isOwn = origin !== channel
-    })
-    doc.gcFilter = () => !isOwn
+  /** Not where an edit may still be refused: the page's own value of a map's key deletes the one of others. */
+  private forgetDeleted({ deleteSet }: Y.Transaction): void {
+    const { doc, edits } = this
+    if (doc.gc && edits !== 'asked') Y.tryGc(deleteSet, doc.store, () => true)
   }
 }
