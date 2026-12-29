@@ -654,6 +654,7 @@ class RedisRoomDriver implements RoomDriver {
         { roomId, inc, lanes: page.read.lanes, kit: this.kit },
         on,
       )
+      if (marks === null || marks === 'ended') return marks
       authority = this.sameAuthority(authority, marks)
       for (const [i, laneKey] of page.read.lanes.entries()) {
         const mark = marks.read[i]

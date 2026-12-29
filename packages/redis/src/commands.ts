@@ -821,13 +821,14 @@ end
 return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
 `
 
-// Each binary lane's last commit, '' for one whose member's order is gone.
-//   KEYS: [1..]=each lane's member's order hash
-//   ARGV: [1..]=the lane keys, in KEYS's order
-//   Reply: {authority, {mark, ...}}
-const LANE_MARKS_LUA = `${AUTHORITY_LUA}
+// Each binary lane's last commit, '' for one whose member's order is gone, read as LANE_START_LUA
+// reads one lane's: a close since the lanes were listed takes every order.
+//   KEYS: [1]=head [2..]=each lane's member's order hash
+//   ARGV: [1]=inc [2..]=the lane keys, in KEYS's order
+//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {mark, ...}}
+const LANE_MARKS_LUA = `${ROOM_START_LUA}
 local marks = {}
-for i = 1, #KEYS do marks[i] = redis.call('HGET', KEYS[i], ARGV[i]) or '' end
+for i = 2, #KEYS do marks[i - 1] = redis.call('HGET', KEYS[i], ARGV[i]) or '' end
 return {authority, marks}
 `
 
@@ -1778,10 +1779,15 @@ const REDIS_COMMANDS = {
         kit: RoomPlaneKit
       },
     ) => ({
-      keys: lanes.map((laneKey) => memberOrderKey(prefix, roomId, inc, binaryLaneOf(kit, laneKey).member)),
-      argv: lanes,
+      keys: [
+        headKey(prefix, roomId),
+        ...lanes.map((laneKey) => memberOrderKey(prefix, roomId, inc, binaryLaneOf(kit, laneKey).member)),
+      ],
+      argv: [inc, ...lanes],
     }),
-    parse: (reply, { roomId, lanes }): StartRead<Array<LaneRecord | null>> => {
+    parse: (reply, { roomId, lanes }): StartRead<Array<LaneRecord | null>> | 'ended' | null => {
+      if (reply === null) return null
+      if (isEnded(reply)) return 'ended'
       const [authority, records] = twoOf(list(reply))
       return {
         authority: bytes(authority).toString(),
