@@ -65,6 +65,7 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
     await db.orm.public.Customer.create(row)
     onProgress(++rowCount)
   }
+  return rowCount
 }
 ```
 
@@ -74,7 +75,8 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
 
 import { onImport } from './Import.telefunc'
 
-await onImport(file, (rowCount) => setStatus(`${rowCount} customers imported`))
+const count = await onImport(file, (n) => setStatus(`Importing row ${n}`))
+setStatus(`Finished importing ${count} customers`)
 ```
 
 ## Functions for the page {#returned-functions}
@@ -167,20 +169,7 @@ To send files, see <Link href="/file-upload" /> and <Link href="/file-download" 
 
 ## Clean up {#cleanup}
 
-A stream closes by itself when it's done, and when the visitor leaves. If you started something for it, such as a timer or a subscription, stop it in `onClose()`. Otherwise it runs forever:
-
-```ts ts-only
-// Ticker.telefunc.ts
-// Environment: server
-
-import { getContext } from 'telefunc'
-
-export async function onWatchPrice(symbol: string, onPrice: (price: number) => void) {
-  const { onClose } = getContext()
-  const unsubscribe = priceFeed.subscribe(symbol, onPrice)
-  onClose(unsubscribe) // [!code highlight]
-}
-```
+Stop timers and subscriptions in <Link href="/onClose#context-onclose">`context.onClose()`</Link>.
 
 To close a stream from the browser before it's done, see <Link href="/close" />.
 

@@ -50,10 +50,11 @@ When the browser unsubscribes, your server stops too. In a component, unsubscrib
 import { Observable, bufferTime, filter } from 'rxjs'
 
 export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }>) {
-  clicks$.pipe(
+  const subscription = clicks$.pipe(
     bufferTime(5000),
     filter(batch => batch.length > 0)
   ).subscribe(batch => saveHeatmapBatch(batch))
+  return { stop: async () => subscription.unsubscribe() }
 }
 ```
 
@@ -67,7 +68,8 @@ import { onTrackClicks } from './Heatmap.telefunc'
 const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
   map(e => ({ x: e.clientX, y: e.clientY }))
 )
-await onTrackClicks(clicks$)
+const { stop } = await onTrackClicks(clicks$)
+stopButton.onclick = stop
 ```
 
 ## Between browsers

@@ -2,6 +2,8 @@ import { Link } from '@brillout/docpress'
 
 A file is an argument like any other. Pass the [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) your user picked, or any [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob): one, several, or next to other arguments.
 
+Create an `uploads` directory where you start your server.
+
 ## Upload a file
 
 ```ts ts-only
@@ -10,11 +12,11 @@ A file is an argument like any other. Pass the [`File`](https://developer.mozill
 
 import { writeFile } from 'node:fs/promises'
 
-export async function onUpload(file: File, description: string) {
+export async function onUpload(file: File) {
   // Choose the file name yourself: `file.name` comes from the browser
   const path = `./uploads/${crypto.randomUUID()}`
   await writeFile(path, file.stream())
-  await db.orm.public.Upload.create({ path, name: file.name, description })
+  return file.name
 }
 ```
 
@@ -22,17 +24,22 @@ export async function onUpload(file: File, description: string) {
 // FileUpload.tsx
 // Environment: client
 
+import { useState } from 'react'
 import { onUpload } from './FileUpload.telefunc'
 
 export function FileUpload() {
+  const [uploaded, setUploaded] = useState('')
+
   async function upload(form: FormData) {
-    await onUpload(form.get('file') as File, form.get('description') as string)
+    const file = form.get('file')
+    if (file instanceof File) setUploaded(await onUpload(file))
   }
+
   return (
     <form action={upload}>
       <input name="file" type="file" required />
-      <input name="description" placeholder="Description" />
       <button>Upload</button>
+      {uploaded && <output>Saved {uploaded}</output>}
     </form>
   )
 }
@@ -62,6 +69,7 @@ export async function onUpload(file: File, onProgress: (percent: number) => void
   } finally {
     await target.close()
   }
+  return loaded
 }
 ```
 
@@ -74,14 +82,17 @@ import { onUpload } from './Upload.telefunc'
 
 export function Upload() {
   const [percent, setPercent] = useState(0)
-  function upload(event: React.ChangeEvent<HTMLInputElement>) {
+  const [bytes, setBytes] = useState(0)
+
+  async function upload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
-    if (file) onUpload(file, setPercent)
+    if (file) setBytes(await onUpload(file, setPercent))
   }
   return (
     <>
       <input type="file" onChange={upload} />
       <progress value={percent} max={100} />
+      <output>{bytes} bytes saved</output>
     </>
   )
 }
@@ -89,13 +100,13 @@ export function Upload() {
 
 ## Upload several files
 
-Pass them as separate arguments, or in an array, and read them all at once:
+To upload an array of files, add this function to `FileUpload.telefunc.ts`. It returns the names in the order you sent them.
 
 ```ts ts-only
 // Environment: server
 
 export async function onUploadPhotos(photos: File[]) {
-  await Promise.all(photos.map((photo) => savePhoto(photo.stream())))
+  return await Promise.all(photos.map(onUpload))
 }
 ```
 
