@@ -60,6 +60,7 @@ function resolveDeferredRevivals(
   getContext: (segments: string[]) => ServerReviverContext,
   handOut: (revived: {
     value: unknown
+    unwrapped?: true
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }) => unknown,

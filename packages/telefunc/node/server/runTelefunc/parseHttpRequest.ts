@@ -163,20 +163,21 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
               ),
             }
           },
-          ({ value, close, abort }) => {
+          ({ value, unwrapped, close, abort }) => {
             assert(isObjectOrFunction(value))
             // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
             // underlying channel/stream closes and the client releases the original.
-            const wrapper = wrapProxy(value)
+            let handedOut = value
+            if (!unwrapped) handedOut = wrapProxy(value)
             // Holder-side GC tracking of revived request stubs (callback channels, streams). Its scan timer runs
             // only while stubs are tracked (see GcRegistry), so it doesn't block hibernation when idle. No closure
             // made here may be hung on the (rooted) request context: it would pin `envelope.args` via the V8 scope
             // chain, so the stub would never be collected.
-            const forget = gcRegistry.register(wrapper, close)
+            const forget = gcRegistry.register(handedOut, close)
             requestContext.onClose(forget)
             requestContext.onCallFailed(close)
             requestContext.responseAbort.onAbort(abort)
-            return wrapper
+            return handedOut
           },
         )
       } catch (err) {
