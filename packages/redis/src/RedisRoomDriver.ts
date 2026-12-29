@@ -1,7 +1,7 @@
 export { RedisRoomDriver }
 
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
-import { BackendCall, markHandled, type BackendError } from 'telefunc/__internal'
+import { BackendCall, createDeferred, markHandled, type BackendError } from 'telefunc/__internal'
 import type {
   CellCounter,
   CellsExchange,
@@ -98,6 +98,8 @@ class RedisRoomDriver implements RoomDriver {
   private readonly kit: RoomPlaneKit
   /** A Cluster's last commit per lane, by the lane's channel: once it is answered, why Redis was away, if it was. */
   private readonly laneTurns = new Map<string, Promise<BackendError | null>>()
+  /** Each room's last operation that lost twice, by incarnation: settled once it is done. */
+  private readonly retries = new Map<string, Promise<void>>()
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
@@ -192,28 +194,54 @@ class RedisRoomDriver implements RoomDriver {
     return this.operate(roomId, inc, join, args)
   }
 
-  /** Plans and applies `operation` until it applies over the cells it
-   *  read, or its incarnation is gone. */
+  /** Tries `operation` until it applies over the cells it read, or its incarnation is gone.
+   *  One that lost to another write twice goes on once those of its room that did before it
+   *  here are done, so that they don't make each other lose again. Many lose once only, as a
+   *  server's first joins do to the one that writes its lease. */
   private async operate<Args, Value>(
     roomId: string,
     inc: string,
     operation: RoomOperation<string, Args, Value>,
     args: Args,
   ): Promise<OperationResult<Value>> {
-    for (;;) {
-      const planned = await this.planOperation(roomId, inc, operation, args)
-      if (planned === null) return { kind: 'stale-incarnation' }
-      const outcome = await this.applyOperation(roomId, inc, planned)
-      if (outcome.kind === 'conflict') continue
-      if (outcome.kind === 'stale-incarnation') return outcome
-      const done: OperationResult<Value> = {
-        kind: 'done',
-        value: planned.value,
-        counters: outcome.counters,
-      }
-      if (outcome.commit !== undefined) done.commit = outcome.commit
-      return done
+    for (let tries = 0; tries < 2; tries++) {
+      const result = await this.tryOperation(roomId, inc, operation, args)
+      if (result !== null) return result
     }
+    const previous = this.retries.get(inc)
+    const turn = createDeferred()
+    this.retries.set(inc, turn.promise)
+    try {
+      await previous
+      for (;;) {
+        const result = await this.tryOperation(roomId, inc, operation, args)
+        if (result !== null) return result
+      }
+    } finally {
+      if (this.retries.get(inc) === turn.promise) this.retries.delete(inc)
+      turn.resolve()
+    }
+  }
+
+  /** Null where another write changed a cell `operation` read before it applied. */
+  private async tryOperation<Args, Value>(
+    roomId: string,
+    inc: string,
+    operation: RoomOperation<string, Args, Value>,
+    args: Args,
+  ): Promise<OperationResult<Value> | null> {
+    const planned = await this.planOperation(roomId, inc, operation, args)
+    if (planned === null) return { kind: 'stale-incarnation' }
+    const outcome = await this.applyOperation(roomId, inc, planned)
+    if (outcome.kind === 'conflict') return null
+    if (outcome.kind === 'stale-incarnation') return outcome
+    const done: OperationResult<Value> = {
+      kind: 'done',
+      value: planned.value,
+      counters: outcome.counters,
+    }
+    if (outcome.commit !== undefined) done.commit = outcome.commit
+    return done
   }
 
   /** Runs the plan until a run asks for no cell it hadn't read. In each run a cell not
