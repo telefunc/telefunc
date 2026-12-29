@@ -1,17 +1,24 @@
-export { decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf }
-export type { LaneRecord, LaneStart, StartRead, Starts }
+export { decodeCommit, decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf, NO_START }
+export type { Commit, LaneRecord, LaneStart, StartRead, Starts }
 
 import type { BroadcastKind } from 'telefunc/__internal'
 import { assert } from './assert.js'
-import { decodeMessageId, type MessageId } from './messageId.js'
+import { decodeMessageId, NO_MESSAGE, type MessageId } from './messageId.js'
 import { orderRecordRefusal } from './redisFailure.js'
 
 /** Where a lane stands: its last commit's place and id, `NO_MESSAGE` before its first. */
 type LaneStart = { place: number; id: MessageId }
 
-/** A lane's order record: where it stands, and `reliable`, the place of its last commit that a
- *  server which missed it reads later, 0 before its first. */
-type LaneRecord = LaneStart & { reliable: number }
+/** A commit's place on its lane, and when Redis made it. */
+type Commit = { place: number; timestamp: number }
+
+const NO_COMMIT: Commit = { place: 0, timestamp: 0 }
+
+/** A lane's order record: where it stands, and `reliable`, its last commit that a server which
+ *  missed it reads later, `NO_COMMIT` before its first. */
+type LaneRecord = LaneStart & { reliable: Commit }
+
+const NO_START: LaneRecord = { place: 0, id: NO_MESSAGE, reliable: NO_COMMIT }
 
 /** What a start script read, with the history it read it from: the node's replication
  *  id, and on a Cluster its config epoch. Another history than a route's last start
@@ -36,7 +43,12 @@ function isCount(n: number): boolean {
 
 /** `record` is one the scripts write: an id exactly where a commit was counted. */
 function isRecord({ place, id, reliable }: LaneRecord): boolean {
-  return isCount(place) && (place === 0) === (id.count === 0) && isCount(reliable) && reliable <= place
+  return isCount(place) && (place === 0) === (id.count === 0) && isCount(reliable.place) && reliable.place <= place
+}
+
+/** A commit as commands.ts's `commitLua` packs it, `<dd`. */
+function decodeCommit(bytes: Buffer, at: number): Commit {
+  return { place: bytes.readDoubleLE(at), timestamp: bytes.readDoubleLE(at + 8) }
 }
 
 /** A Room lane's record, as a refusal names it. */
@@ -44,33 +56,33 @@ function laneWhere(roomId: string, laneKey: string): string {
   return `lane ${laneKey} of the room '${roomId}'`
 }
 
-/** A Room lane's record, `<dc14ddd>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
+/** A Room lane's record, `<dc14c16dd>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
 function decodeLaneOrder(record: Buffer, where: string): LaneRecord {
-  if (record.byteLength === 46) {
+  if (record.byteLength === 54) {
     const lane = {
       place: record.readDoubleLE(0),
       id: decodeMessageId(record, 8),
-      reliable: record.readDoubleLE(22),
+      reliable: decodeCommit(record, 22),
     }
     if (isRecord(lane)) return lane
   }
   throw orderRecordRefusal(where)
 }
 
-/** Where a Broadcast key's `kind` stands, from its `<dddc14c14dddddd>` record: the kinds share
+/** Where a Broadcast key's `kind` stands, from its `<dddc14c14c16c16dddd>` record: the kinds share
  *  the seq, and each counts its own places. */
 function decodeBroadcastOrder(record: Buffer, kind: BroadcastKind, where: string): LaneRecord {
-  if (record.byteLength === 100) {
+  if (record.byteLength === 116) {
     const seq = record.readDoubleLE(0)
     const text = {
       place: record.readDoubleLE(8),
       id: decodeMessageId(record, 24),
-      reliable: record.readDoubleLE(52),
+      reliable: decodeCommit(record, 52),
     }
     const binary = {
       place: record.readDoubleLE(16),
       id: decodeMessageId(record, 38),
-      reliable: record.readDoubleLE(60),
+      reliable: decodeCommit(record, 68),
     }
     if (isCount(seq) && seq >= text.place + binary.place && isRecord(text) && isRecord(binary)) {
       if (kind === 'text') return text

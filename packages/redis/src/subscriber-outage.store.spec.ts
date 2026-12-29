@@ -7,6 +7,9 @@
 //   in order, then what is published after.
 // - Messages were published that Redis doesn't keep: the view closes with `NetworkError`.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
+// - A failover took back a `lossy` message the view got, on a track whose normal messages Redis no longer keeps, or that
+//   had none: nothing is gone, so the view goes on. A normal one sent meanwhile that Redis doesn't keep is gone: it
+//   closes with `NetworkError`.
 // - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
 //   each message with its sender's meta, then who left.
 // - The only person left after another joined, meanwhile or as it comes back, or was replaced: it tells who joined
@@ -231,6 +234,17 @@ await replacement.publish('hello')`,
 await replacement.setMeta({ name: 'Ana 2', status: 'back' })`,
     told: ['leave Ana', 'join Ana 2', 'leave Bob'],
     people: [{ name: 'Ana 2', status: 'back' }],
+  },
+]
+
+const LOSSY_TRACKS = [
+  { name: 'that never had another kind: the view goes on', before: false, meanwhile: false, closes: false },
+  { name: 'whose normal message is no longer kept: the view goes on', before: true, meanwhile: false, closes: false },
+  {
+    name: "before a normal one that Redis doesn't keep: the view closes with `NetworkError`",
+    before: false,
+    meanwhile: true,
+    closes: true,
   },
 ]
 
@@ -487,6 +501,52 @@ await visitor.leave()`,
         at.admin.disconnect()
       }
     }, 60_000)
+
+    for (const { name, before, meanwhile, closes } of LOSSY_TRACKS) {
+      it(`${store.name}: a failover took back a lossy message of a track ${name}`, async () => {
+        const at = await rows.reached(store)
+        const id = `outage-${i}-lossy-${before}-${meanwhile}`
+        const room = await Room.create(id)
+        const closedWith: unknown[] = []
+        const got: unknown[] = []
+        room.onClose((err) => void closedWith.push(err?.name))
+        room.subscribe((data) => void got.push(data), { track: 'cursor' })
+        const member = await Room.join(id)
+        const send = (data: string, lossy: boolean) => member.publish(data, { track: 'cursor', lossy })
+        const sent = ['one', 'two']
+        if (before) {
+          sent.unshift('normal')
+          await send('normal', false)
+          // As once their time is over.
+          await at.admin.del(await at.admin.keys(`*{${id}}*kept*`))
+        }
+        await send('one', true)
+        const failOver = await failover(at.admin, id)
+        await send('two', true)
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          await vi.waitFor(() => expect(got).toEqual(sent), { timeout: 10_000 })
+          at.subscriber.to('')
+          await failOver()
+          config.broadcast.maxMemory = 0
+          await send('three', !meanwhile)
+          const read = beforeTheMissedRead(async () => {})
+          at.subscriber.to(at.host)
+          await read
+          await send('four', true)
+          if (closes) await vi.waitFor(() => expect(closedWith).toEqual(['NetworkError']), { timeout: 10_000 })
+          else
+            await vi.waitFor(() => expect({ got, closedWith }).toEqual({ got: [...sent, 'four'], closedWith: [] }), {
+              timeout: 10_000,
+            })
+        } finally {
+          config.broadcast = {}
+          await Room.close(id)
+          errors.mockRestore()
+          at.admin.disconnect()
+        }
+      }, 60_000)
+    }
 
     it(`${store.name}: a join arrives after a read that found the person gone: the view tells nothing`, async () => {
       const at = await rows.reached(store)

@@ -1,6 +1,6 @@
 // What the backend tells of a Cluster's reply that ended a command, on a Cluster of Redis and Valkey, a primary, its
 // replica and a spare primary, through an app client that follows no redirection (`maxRedirections: 0`), as a user of
-// `+@all`.
+// `+@all`. A script the node refused goes to it with its source the next time, and one it lost goes again.
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -89,6 +89,20 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
             ? `The Redis Cluster at ${where} answered a command of Telefunc's Redis backend with TRYAGAIN more times than ioredis tries again, as the command's slot was busy, so it didn't run: a later call may succeed`
             : `The Redis Cluster at ${where} redirected a command of Telefunc's Redis backend (ASK) more times than ioredis follows, so it didn't run: a later call may succeed once ioredis reaches the node that serves the command's slot`,
       })
+    }, 120_000)
+
+    it(`${store.name}: a node gets a script's source again after it refused the script, and after it lost it`, async () => {
+      const { nodes } = await following(store)
+      const { admin } = nodes.primary
+      await admin.call('CONFIG', 'SET', 'cluster-require-full-coverage', 'no')
+      const slot = String(await admin.call('CLUSTER', 'KEYSLOT', '{script}'))
+      await admin.call('CLUSTER', 'DELSLOTS', slot)
+      expect(await publishing('script')).toMatchObject({ code: 'unavailable', outcome: 'not-run' })
+      await admin.call('CLUSTER', 'ADDSLOTS', slot)
+      expect(await publishing('script')).toBe('published')
+      expect(await admin.info('errorstats')).not.toContain('NOSCRIPT')
+      await admin.call('SCRIPT', 'FLUSH')
+      expect(await publishing('script')).toBe('published')
     }, 120_000)
 
     it(`${store.name}: a replica's READONLY is told as the replica's refusal`, async () => {
