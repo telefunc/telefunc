@@ -441,9 +441,10 @@ class RoomModel {
    *  Room-level `onLeave`/`onEmpty` intentionally don't fire: `onClose` is the signal. */
   applyClosed(cause: LeaveCause = CLOSED): boolean {
     if (this.closed) return false
-    this._closedCause = cause
     const departed = [...this.members.values()]
+    // Before the room is closed: the page's own participant isn't connected then.
     const connected = departed.filter((entry) => this.isConnected(entry))
+    this._closedCause = cause
     const departure = departureCause(cause)
     this._rosterKnown = true // authoritatively empty
     this.members.clear()
