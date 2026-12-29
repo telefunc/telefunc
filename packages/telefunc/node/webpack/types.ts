@@ -8,12 +8,13 @@ type Loader = {
   resource: string
   mode: 'production' | 'development'
   // https://webpack.js.org/api/loaders/#thisasync
-  async: () => void
+  async: () => Callback
   // https://webpack.js.org/api/loaders/#thisadddependency
   addDependency: (file: string) => void
-  // https://webpack.js.org/api/loaders/#thiscallback
-  callback: (err: Error | null, content: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
 }
+
+// https://webpack.js.org/api/loaders/#thiscallback
+type Callback = (err: Error | null, content?: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
 
 // Subset of:
 // ```ts
