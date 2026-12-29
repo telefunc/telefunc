@@ -99,58 +99,106 @@ Return `{ doc, room, me }`. On the page, `doc.awareness(me)` gives your editor a
 [TipTap](https://tiptap.dev) is a ready-made text editor:
 
 ```bash
-npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
+npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/y-tiptap
 ```
 
-Pass the document and its awareness to the two collaboration extensions:
+Pass the document to TipTap once. Register the caret plugin separately so you can switch to a new participant without replacing the editor.
 
-```tsx
+```tsx ts-only
 // RichEditor.tsx
 // Environment: client
 
 import { useEffect, useState } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
-import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import { close } from 'telefunc/client'
+import { yCursorPlugin, yCursorPluginKey } from '@tiptap/y-tiptap'
+import { close, NetworkError } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 type Opened = Awaited<ReturnType<typeof onOpenDoc>>
 
 // Render it with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
-  const [opened, setOpened] = useState<Opened | null>(null)
+  const [opened, setOpened] = useState<Opened>()
+  const [reconnect, setReconnect] = useState<() => void>()
+  const [closed, setClosed] = useState(false)
+
   useEffect(() => {
-    let isCurrent = true
-    const opening = onOpenDoc(docId)
-    opening.then((result) => {
-      if (isCurrent) setOpened(result)
-    })
+    let left = false
+    let current: Opened | undefined
+    let stop: (() => void) | undefined
+
+    function onClose(err: unknown) {
+      if (err instanceof NetworkError) setReconnect(() => open)
+      else setClosed(true)
+    }
+
+    async function open() {
+      setReconnect(undefined)
+      try {
+        current = await onOpenDoc(docId)
+        if (left) return close(current)
+        setOpened(current)
+        stop?.()
+        stop = current.doc.onClose(onClose)
+      } catch (err) {
+        if (!left) onClose(err)
+      }
+    }
+
+    void open()
     return () => {
-      isCurrent = false
-      opening.then(close)
+      left = true
+      stop?.()
+      if (current) void close(current)
     }
   }, [docId])
 
-  if (!opened) return <p>Opening…</p>
-  return <Editor {...opened} />
+  if (closed) return <p>Document closed.</p>
+  if (!opened && !reconnect) return <p>Opening…</p>
+  return (
+    <>
+      {reconnect && <button onClick={reconnect}>Reconnect</button>}
+      {opened && <Editor {...opened} />}
+    </>
+  )
 }
 
 function Editor({ doc, me }: Opened) {
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ undoRedo: false }), // Yjs brings its own
+      StarterKit.configure({ undoRedo: false }),
       Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({
-        provider: { awareness: doc.awareness(me) },
-        user: me.meta,
-      }),
     ],
   })
+
+  useEffect(() => {
+    if (!editor) return
+    const awareness = doc.awareness(me)
+    awareness.setLocalStateField('user', me.meta)
+    editor.registerPlugin(yCursorPlugin(awareness))
+    editor.commands.focus()
+    return () => {
+      editor.unregisterPlugin(yCursorPluginKey)
+    }
+  }, [editor, doc, me])
+
   return <EditorContent editor={editor} />
 }
 ```
+
+## Come back after losing the connection
+
+People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. If `doc.isClosed` becomes `true` and `doc.onClose()` reports a `NetworkError`, **Reconnect** runs the same `open()` as the first time:
+
+```ts ts-only
+current = await onOpenDoc(docId)
+if (left) return close(current)
+setOpened(current)
+```
+
+The editor keeps the same `doc` with the offline edits and uses the new `me` for `doc.awareness(me)`.
 
 ## Decide who may read and edit
 
@@ -182,18 +230,6 @@ If the server refuses an edit or the edit exceeds <Link href="/config#maxpayload
 
 doc.onError(() => toast('Your last change was undone'))
 ```
-
-## Come back after losing the connection
-
-People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. To show their connection status, read `doc.isConnected` in `doc.onChange()`. The callback also runs when the content changes or the document closes.
-
-When the connection ends, `doc.isClosed` becomes `true` and `doc.onClose()` tells you why:
-
-| Reason | What to do |
-|---|---|
-| `NetworkError` | Call `onOpenDoc(docId)` again. You get the same document with your local edits. Use the new `me` for carets. |
-| `Abort` | The user lost read access. Close the editor. |
-| `null` | The document closed normally. |
 
 ## Close a document
 
