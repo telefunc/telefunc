@@ -237,8 +237,14 @@ class RoomAuthority {
     this.links = links
     this.regions = regions
     this.servers = servers
-    this.roomServers = new RoomServers({ sql: ctx.storage.sql, servers, isHere })
-    if (this.roomServers.missing().length > 0) ctx.waitUntil(this.roomServers.askMissing())
+    this.roomServers = new RoomServers({
+      sql: ctx.storage.sql,
+      servers,
+      isHere,
+      runTogether: (inc, requests) => this.runTogether(inc, requests),
+      commitLane: (target, payload) => this.commitLane(target, payload),
+    })
+    if (this.roomServers.nextAsk(Date.now()) < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded())
   }
 
   /** Whether the scope is of a lane that is still committed to: a server can't take one of
@@ -247,8 +253,9 @@ class RoomAuthority {
     return isOpenIncarnation(readLiveHead(this.ctx.storage.sql, Date.now()), incarnationOf(scope))
   }
 
-  serverEnded(server: string, end: ServerEnd): Promise<void> {
-    return this.roomServers.ended(server, end)
+  async serverEnded(server: string, end: ServerEnd): Promise<void> {
+    await this.roomServers.ended(server, end)
+    await this.scheduleMaintenanceIfNeeded()
   }
 
   async readHead(): Promise<RoomHead | null> {
@@ -460,6 +467,20 @@ class RoomAuthority {
     return done
   }
 
+  /** Runs operations of this object's own in one transaction, and hands their commits on. */
+  private runTogether(inc: string, requests: readonly RoomOperationRequest[]): void {
+    const now = Date.now()
+    const handoffs = this.transaction((tx) => {
+      const committed: Handoff[] = []
+      for (const request of requests) {
+        const outcome = this.operationIn(tx, { inc, request, inbox: undefined, now })
+        if (outcome.kind === 'done' && outcome.handoff !== null) committed.push(outcome.handoff)
+      }
+      return committed
+    })
+    for (const handoff of handoffs) void this.handOn(handoff)
+  }
+
   /** An operation's transaction: a copy answered as kept, which it looks up before the
    *  current head; then a stale incarnation, or the plan applied, its commit stored for
    *  the caller to hand on. */
@@ -620,6 +641,7 @@ class RoomAuthority {
     try {
       this.resumeHandoffs(true)
       this.closeDue(Date.now())
+      await this.roomServers.askMissing(Date.now())
       await Promise.allSettled(this.handingOn.values())
       this.runSweep(Date.now())
       await this.scheduleMaintenanceIfNeeded()
@@ -740,16 +762,16 @@ class RoomAuthority {
   private scheduleMaintenanceIfNeeded(): Promise<void> {
     const now = Date.now()
     const { sql } = this.ctx.storage
-    const closesAt = closesUnheldAt(sql, now)
+    const dueAt = Math.min(closesUnheldAt(sql, now), this.roomServers.nextAsk(now))
     const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
     const current = this.alarmAt
-    let nextAlarm = Math.min(sweepAt, closesAt)
+    let nextAlarm = Math.min(sweepAt, dueAt)
     if (nextAlarm === Infinity) {
       if (current === null) return Promise.resolve()
       this.alarmAt = null
       return this.ctx.storage.deleteAlarm()
     }
-    if (sweepAt <= now) nextAlarm = Math.min(now + ROOM_MAINTENANCE_RETRY_MS, closesAt)
+    if (sweepAt <= now) nextAlarm = Math.min(now + ROOM_MAINTENANCE_RETRY_MS, dueAt)
     if (current === nextAlarm) return Promise.resolve()
     // Never postpone an already-scheduled retry for work that is due now.
     if (sweepAt <= now && current !== undefined && current !== null && current <= nextAlarm) {

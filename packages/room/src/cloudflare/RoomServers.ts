@@ -1,8 +1,8 @@
 export { RoomServers }
 
-import { TransientRetry, type CloudflareExtensionKit, type ServerEnd, type SqlStore } from 'telefunc/__internal'
-import { cellSelection } from '../backend/contract.js'
-import { getRoomPlane } from '../backend/plane.js'
+import { type CloudflareExtensionKit, type ServerEnd, type SqlStore } from 'telefunc/__internal'
+import { cellSelection, type CommitTarget } from '../backend/contract.js'
+import { encodeLaneKey } from '../backend/laneKey.js'
 import { publicHead } from '../backend/semantics.js'
 import type { RoomIncarnation } from '../server/common/protocol.js'
 import { reportRoomError } from '../server/common/reportRoomError.js'
@@ -13,97 +13,130 @@ import {
   leaseMemberCellPrefix,
   leaseViewCellPrefix,
 } from '../server/store/cells.js'
-import { removeLeases } from '../server/store/lease.js'
 import { serverOfLease } from '../server/store/RoomLease.js'
+import type { RoomOperationRequest } from '../server/store/roomOperations.js'
+import { leaveCauseToWire } from '../shared/protocol.js'
+import { routeScope } from './routes.js'
 import { hasCell, readListedRoomId, readLiveHead, storedCells } from './storage.js'
 
-/** How long the servers of a room whose object starts again have to connect again. */
+/** How long a server has to connect again before it is asked, and how long after that. */
 const RECONNECT_MS = 5_000
+const ASK_AGAIN_MS = 30_000
 
-type RoomServersOptions = Pick<CloudflareExtensionKit, 'servers' | 'isHere'> & { sql: SqlStore }
+type RoomServersOptions = Pick<CloudflareExtensionKit, 'servers' | 'isHere'> & {
+  sql: SqlStore
+  /** Runs operations of the open room, all or none. */
+  runTogether(inc: string, requests: readonly RoomOperationRequest[]): void
+  commitLane(target: CommitTarget, payload: Uint8Array): Promise<unknown>
+}
 
 /** Who is gone of the servers that host people or pages in a room, found out by its
- *  authority: a server is there while its connection is. What a server hosted is under its
- *  leases, whose ids name it, so no list of servers is kept beside them. */
+ *  authority: a server is there while its connection is, and one without is asked until it
+ *  connects or is gone. What a server hosted is under its leases, whose ids name it, so no
+ *  list of servers is kept beside them. */
 class RoomServers {
-  private readonly sql: SqlStore
-  private readonly servers: RoomServersOptions['servers']
-  private readonly isHere: RoomServersOptions['isHere']
+  private readonly options: RoomServersOptions
+  /** When the servers without a connection are asked next, null while there is none. */
+  private askAt: number | null = null
 
-  constructor({ sql, servers, isHere }: RoomServersOptions) {
-    this.sql = sql
-    this.servers = servers
-    this.isHere = isHere
+  constructor(options: RoomServersOptions) {
+    this.options = options
   }
 
+  /** A broken connection doesn't tell that its server is gone. */
   async ended(server: string, end: ServerEnd): Promise<void> {
     if (end === 'broke') await this.removeIfGone(server)
-    else await this.remove(server, end)
+    else await this.remove(server)
   }
 
-  /** Removes what the servers that didn't connect again in time hosted, where they are gone. */
-  async askMissing(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS))
+  /** When `askMissing()` is due, `Infinity` while every server that hosts something here has
+   *  its connection. */
+  nextAsk(now: number): number {
+    if (this.missing().length === 0) this.askAt = null
+    else this.askAt ??= now + RECONNECT_MS
+    return this.askAt ?? Infinity
+  }
+
+  async askMissing(now: number): Promise<void> {
+    if (this.askAt === null || this.askAt > now) return
+    this.askAt = now + ASK_AGAIN_MS
     await Promise.all(this.missing().map((server) => this.removeIfGone(server)))
   }
 
   /** The servers that host something here and have no connection. */
-  missing(): string[] {
+  private missing(): string[] {
     const room = this.openRoom()
     if (room === null) return []
-    const hosting = this.hostingLeases(room.inc).map(serverOfLease)
-    return [...new Set(hosting)].filter((server) => !this.servers.hasServer(server))
+    const { servers } = this.options
+    const leases = this.leases(room.inc).filter((id) => !servers.hasServer(serverOfLease(id)))
+    return [...new Set(leases.filter((id) => this.hosts(room.inc, id)).map(serverOfLease))]
   }
 
-  /** A broken connection doesn't tell that its server is gone, so the server's object is
-   *  asked. One that is still there connects again by itself. */
   private async removeIfGone(server: string): Promise<void> {
-    const retry = new TransientRetry()
-    for (;;) {
-      try {
-        if (!(await this.isHere(server))) await this.remove(server, 'gone')
-        return
-      } catch (error) {
-        const delay = retry.delayAfter(error)
-        // Its leases lapse, or the next run of this object asks again.
-        if (delay === null) return reportRoomError(error)
-        await new Promise((resolve) => setTimeout(resolve, delay))
-      }
+    try {
+      if (!(await this.options.isHere(server))) await this.remove(server)
+    } catch (error) {
+      // It is asked again while it hosts something here.
+      reportRoomError(error)
     }
   }
 
-  private async remove(server: string, end: ServerEnd): Promise<void> {
+  /** What the server hosted leaves, and the others drop what it told them it receives. */
+  private async remove(server: string): Promise<void> {
     const room = this.openRoom()
     if (room === null) return
-    if (end === 'gone') await dropDemand(room, server)
-    const ids = this.hostingLeases(room.inc).filter((id) => serverOfLease(id) === server)
-    if (ids.length === 0) return
-    await getRoomPlane().call((store) => removeLeases(store, room, { ids, gone: true }))
+    const leases = this.leases(room.inc).filter((id) => serverOfLease(id) === server)
+    if (leases.length > 0) {
+      const removal = leases.flatMap((id) => this.removalOf(room, id))
+      this.options.runTogether(room.inc, removal)
+    }
+    await this.dropDemand(room, server)
   }
 
-  /** The leases that host a member or a page's view, by id. */
-  private hostingLeases(inc: string): string[] {
-    const leases = storedCells(this.sql, inc, cellSelection({ prefix: LEASE_CELL_PREFIX }), Date.now())
-    const ids = [...leases.cells.keys(), ...leases.lapsed].map(lastIdOfCellKey)
-    return [...new Set(ids)].filter(
-      (id) => hasCell(this.sql, inc, leaseMemberCellPrefix(id)) || hasCell(this.sql, inc, leaseViewCellPrefix(id)),
-    )
+  private removalOf({ inc, hold }: RoomIncarnation, lease: string): RoomOperationRequest[] {
+    const requests: RoomOperationRequest[] = []
+    const cause = leaveCauseToWire({ type: 'disconnected' })
+    for (const key of this.keysOf(inc, leaseMemberCellPrefix(lease))) {
+      requests.push({ name: 'leave', args: { id: lastIdOfCellKey(key), cause, hold } })
+    }
+    for (const key of this.keysOf(inc, leaseViewCellPrefix(lease))) {
+      requests.push({ name: 'removeView', args: { key, hold } })
+    }
+    requests.push({ name: 'dropLease', args: { id: lease } })
+    return requests
+  }
+
+  /** As if the server told all of its demand again and that was nothing. */
+  private async dropDemand({ id: roomId, inc }: RoomIncarnation, server: string): Promise<void> {
+    const { servers, commitLane } = this.options
+    if (servers.takersOf([routeScope(inc, encodeLaneKey(DEMAND_LANE))]).length === 0) return
+    const nothing = [{ kind: 'again', again: true } as const, { kind: 'again', again: false } as const]
+    const page = encodeDemandPage({ __r: 'demand', instance: server, page: 0, wants: nothing })
+    await commitLane({ roomId, inc, lane: DEMAND_LANE }, page)
+  }
+
+  /** The ids of the room's leases, those that lapsed or ended too. */
+  private leases(inc: string): string[] {
+    return [...new Set(this.keysOf(inc, LEASE_CELL_PREFIX).map(lastIdOfCellKey))]
+  }
+
+  private hosts(inc: string, lease: string): boolean {
+    const { sql } = this.options
+    return hasCell(sql, inc, leaseMemberCellPrefix(lease)) || hasCell(sql, inc, leaseViewCellPrefix(lease))
+  }
+
+  private keysOf(inc: string, prefix: string): string[] {
+    const { cells, lapsed } = storedCells(this.options.sql, inc, cellSelection({ prefix }), Date.now())
+    return [...cells.keys(), ...lapsed]
   }
 
   private openRoom(): RoomIncarnation | null {
-    const id = readListedRoomId(this.sql)
-    const head = readLiveHead(this.sql, Date.now())
+    const { sql } = this.options
+    const id = readListedRoomId(sql)
+    const head = readLiveHead(sql, Date.now())
     if (id === null || head === null) return null
     const config = openConfig(publicHead(head, head.config))
     if (config === null) return null
     return { id, inc: config.inc, hold: config.hold }
   }
-}
-
-/** The others drop what the server told them it receives, as if it told all of it again
- *  and that was nothing. */
-async function dropDemand({ id: roomId, inc }: RoomIncarnation, server: string): Promise<void> {
-  const nothing = [{ kind: 'again', again: true } as const, { kind: 'again', again: false } as const]
-  const page = encodeDemandPage({ __r: 'demand', instance: server, page: 0, wants: nothing })
-  await getRoomPlane().direct.commitLane({ roomId, inc, lane: DEMAND_LANE }, page)
 }
