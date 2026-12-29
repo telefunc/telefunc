@@ -47,30 +47,13 @@ class RoomHeartbeat {
   private unfinished = false
   private retry: ReturnType<typeof setTimeout> | null = null
 
-  private readonly replicaLease: ReplicaLease
-  private readonly host: RoomHost
-  private readonly incarnation: RoomIncarnation
-  private readonly model: RoomModel
-  private readonly lanePlan: LanePlan
-  private readonly demandExchange: DemandExchange
-  private readonly authority: AuthoritySync
-  private readonly held: RoomHeartbeatOptions['held']
-
-  constructor(options: RoomHeartbeatOptions) {
-    this.replicaLease = options.replicaLease
-    this.host = options.host
-    this.incarnation = options.incarnation
-    this.model = options.model
-    this.lanePlan = options.lanePlan
-    this.demandExchange = options.demandExchange
-    this.authority = options.authority
-    this.held = options.held
-  }
+  constructor(private readonly options: RoomHeartbeatOptions) {}
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
   update(): void {
-    const { reporting } = this.demandExchange.outgoingDemand
-    const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
+    const { demandExchange, model, lanePlan } = this.options
+    const { reporting } = demandExchange.outgoingDemand
+    const on = !model.closed && (lanePlan.observing || lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
       this.beatEvery(getRoomPlane().checkInMs)
     } else if (!on && this.timer) {
@@ -83,11 +66,11 @@ class RoomHeartbeat {
    *  While messages are held for it, it goes again as soon as a send would. */
   sooner(): void {
     if (this.timer) this.beatEvery(ROOM_HEARTBEAT_INTERVAL_MS)
-    const outage = this.held()
+    const outage = this.options.held()
     if (outage === undefined || this.retry !== null) return
     const again = () => {
       this.retry = null
-      if (this.held() !== undefined) void this.checkInNow()
+      if (this.options.held() !== undefined) void this.checkInNow()
     }
     this.retry = unrefTimer(setTimeout(again, outage.nextDelay()))
   }
@@ -108,7 +91,8 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.replicaLease.owes || this.demandExchange.owes || this.unfinished) return
+    const { replicaLease, demandExchange } = this.options
+    if (replicaLease.owes || demandExchange.owes || this.unfinished) return
     if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
@@ -127,7 +111,7 @@ class RoomHeartbeat {
     this.ticking = true
     sweepLapsedRoomsSoon()
     try {
-      await allSettledOrThrow([this.demandExchange.renew(), this.checkIn({ beat: true })])
+      await allSettledOrThrow([this.options.demandExchange.renew(), this.checkIn({ beat: true })])
     } finally {
       this.ticking = false
     }
@@ -138,25 +122,26 @@ class RoomHeartbeat {
    *  lost event is, and this server's lease may have lapsed meanwhile. Only a beat maintains
    *  the hold: who just came back to a room past its close still has to hold it. */
   private async checkIn(opts?: { beat: boolean }): Promise<void> {
-    if (this.model.closed) return
-    const before = this.authority.coveredSeq
-    const asksHost = this.host.isKnown
-    const check = await this.replicaLease.checkIn(asksHost)
+    const { model, authority, host, replicaLease, incarnation } = this.options
+    if (model.closed) return
+    const before = authority.coveredSeq
+    const asksHost = host.isKnown
+    const check = await replicaLease.checkIn(asksHost)
     if (check === null) {
-      this.authority.roomClosed()
+      authority.roomClosed()
       return
     }
-    if (asksHost) this.host.told(check.host)
+    if (asksHost) host.told(check.host)
     // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
     // server hosted, can outlast several.
     const beside = [
-      this.authority.checkCoverage(check.controlSeq, before),
-      getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
-      this.replicaLease.maintain(),
+      authority.checkCoverage(check.controlSeq, before),
+      getRoomPlane().call((store) => reapLeases(store, incarnation, check.lapsed)),
+      replicaLease.maintain(),
     ]
     void this.finish(beside)
-    const work = [this.authority.checkMeta(check.metaSeq)]
-    if (opts?.beat) work.push(maintainHold(this.incarnation, check))
+    const work = [authority.checkMeta(check.metaSeq)]
+    if (opts?.beat) work.push(maintainHold(incarnation, check))
     await allSettledOrThrow(work)
   }
 
