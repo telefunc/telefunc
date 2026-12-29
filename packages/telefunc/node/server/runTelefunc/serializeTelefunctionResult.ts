@@ -4,7 +4,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
-import { createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
+import { createReplacer, createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
 import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
@@ -28,15 +28,17 @@ import type {
   StreamingProducer,
   StreamingValueServer,
 } from '../../../wire-protocol/values/types.js'
-import type { RequestContext } from '../context/requestContext.js'
+import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
+import { REQUEST_CONTEXT, RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
+import { withheldContext } from '../context/getContext.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
 function serializeTelefunctionResult(
-  runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
+  runContext: ResponseValuesRun & { telefunctionAborted: boolean },
 ): SerializeResult {
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
@@ -74,6 +76,7 @@ type SerializeResult =
     }
 
 type ResponseValuesRun = TelefuncId & {
+  telefunctionReturn: unknown
   context: Context
   requestContext: RequestContext
   streamTransport: StreamTransport
@@ -114,17 +117,21 @@ class ResponseValues {
   contextFor(value: unknown): ServerReplacerContext {
     const values = this
     return {
-      createChannel: this.createChannel,
-      registerChannel: this.registerChannel,
-      createBroadcastChannel: this.createBroadcastChannel,
-      responseState: this.responseState,
+      createChannel: (opts) => this.createChannel(opts),
+      registerChannel: (channel) => this.stage({ channel }),
+      get answerCall() {
+        return createFunctionCaller(values.run, values.maxFrameBytes)
+      },
+      createBroadcastChannel: () => this.createBroadcastChannel(),
+      responseState: (key, init) => this.responseState(key, init),
       get page() {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
-      sendStream: this.sendStream,
+      sendStream: (createProducer, options) => this.sendStream(createProducer, options),
       validators: this.validatorsOf(value),
       shieldCtx: this.shieldCtx,
       maxFrameBytes: this.maxFrameBytes,
+      isRoot: value === this.run.telefunctionReturn,
     }
   }
 
@@ -189,25 +196,23 @@ class ResponseValues {
     this.staged.push(staged)
   }
 
-  private readonly createChannel = <ClientToServer, ServerToClient>(opts?: { ack?: boolean }) => {
+  private createChannel<ClientToServer, ServerToClient>(opts?: { ack?: boolean }) {
     const channel = new ServerChannel<ClientToServer, ServerToClient>(opts)
     this.stage({ channel })
     return channel
   }
 
-  private readonly registerChannel = (channel: ServerChannel<any, any>): void => {
-    this.stage({ channel })
-  }
-
-  private readonly createBroadcastChannel = (): ServerBroadcastEnd => {
+  private createBroadcastChannel(): ServerBroadcastEnd {
     const channel = new ServerBroadcastEnd()
     this.stage({ channel })
     return channel
   }
 
-  private readonly responseState = <T>(key: symbol, init: () => T): T => getOrCreate(this.states, key, init) as T
+  private responseState<T>(key: symbol, init: () => T): T {
+    return getOrCreate(this.states, key, init) as T
+  }
 
-  private readonly sendStream: ServerReplacerContext['sendStream'] = (createProducer, options) => {
+  private sendStream(createProducer: () => StreamingProducer, options?: { eager: true }) {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
@@ -234,6 +239,44 @@ class ResponseValues {
     if (!shields) return new Map()
     return buildShieldValidators(shields, this.shieldCtx)
   }
+}
+
+/** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
+ *  what the function answers. The page can hold the function for hours, so what the telefunction returned isn't kept. */
+function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
+  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig } = run
+  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
+  const { request, signal } = run.requestContext
+
+  return async (call: () => unknown): Promise<string> => {
+    // What the call opens, such as a live query, belongs to the call.
+    const requestContext = new RequestContext(request, signal)
+    const context = { ...withheldContext(), [REQUEST_CONTEXT]: requestContext }
+    try {
+      const answer = await restoreContext(context, call)
+      return serializeAnswer({ ...kept, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
+    } catch (err) {
+      requestContext.responseAbort.abort()
+      throw err
+    } finally {
+      requestContext.markComplete()
+    }
+  }
+}
+
+/** Serializes what a returned function answered, and starts what the answer carries. */
+function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number | undefined): string {
+  const values = new ResponseValues(run, maxFrameBytes)
+  const typesInAnswers = getServerExtensionTypes().responseTypes.filter((type) => type.inAnswers)
+  const replacer = createReplacer(
+    (value) => values.contextFor(value),
+    (replaced) => values.onReplaced(replaced),
+    typesInAnswers,
+  )
+  const answer = run.telefunctionReturn
+  const text = stringifyValue(answer, 'answer', answer, replacer)
+  values.finish(text)
+  return text
 }
 
 function getResponseChannel(value: unknown): ServerChannel | undefined {
