@@ -1,0 +1,325 @@
+@import 'tailwindcss';
+
+/* The page takes the color of whoever draws, and at the end of whoever won. */
+@property --turn {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffc21f;
+}
+
+:root {
+  color-scheme: light dark;
+  --background: light-dark(
+    color-mix(in oklab, var(--turn) 40%, white),
+    color-mix(in oklab, var(--turn) 17%, #101115)
+  );
+  --card: light-dark(white, color-mix(in oklab, var(--turn) 9%, #1e1f25));
+  --foreground: light-dark(#17171c, #f7f7f5);
+  --muted-foreground: light-dark(#5d5e68, #b3b4bd);
+  --secondary: light-dark(#f0f0f3, #33343c);
+  --primary: light-dark(#17171c, #f7f7f5);
+  --primary-foreground: light-dark(white, #17171c);
+  --ring: light-dark(#2f6bff, #8db4ff);
+  --urgent: light-dark(#cc1f3a, #ff8a94);
+  transition: --turn 0.9s;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+/* The end looks the same in both, on the winner's full color. */
+:root:has(.podium) {
+  color-scheme: light;
+  --background: var(--turn);
+}
+
+@theme inline {
+  --font-sans: 'Gabarito Variable', system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-ring: var(--ring);
+  --color-urgent: var(--urgent);
+  --color-good: #7fe0a3;
+  --color-dark: #17171c;
+  --shadow-float: 0 1px 2px rgb(10 12 20 / 0.1), 0 12px 32px -6px
+    rgb(10 12 20 / 0.28);
+  --shadow-paper: 0 1px 2px rgb(10 12 20 / 0.08), 0 20px 48px -20px
+    rgb(10 12 20 / 0.35);
+}
+
+@layer base {
+  /* Everything grows with a large window. */
+  :root {
+    font-size: clamp(16px, 0.6vw + 0.6rem, 20px);
+  }
+  body {
+    @apply overflow-hidden overscroll-none bg-background text-foreground antialiased;
+  }
+  [hidden] {
+    display: none !important;
+  }
+}
+
+@layer components {
+  /* `--height` is what an on-screen keyboard leaves of the page. */
+  .app {
+    container: app / size;
+    height: var(--height, 100dvh);
+  }
+
+  /* The table: the drawing with its dock, and the people beside it, or below on a phone. */
+  .game-table {
+    @apply mx-auto grid h-full max-w-[100rem] gap-3 p-3 md:gap-x-6 md:p-5;
+    grid-template-areas: 'top invite' 'stage stage' 'side side' 'dock dock';
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+  @media (width >= 48rem) {
+    .game-table {
+      grid-template-areas: 'top invite' 'stage side';
+      grid-template-columns: minmax(0, 1fr) clamp(16rem, 22vw, 21rem);
+      grid-template-rows: 4.75rem minmax(0, 1fr);
+    }
+  }
+  .top {
+    grid-area: top;
+    @apply self-center;
+  }
+  .invite {
+    grid-area: invite;
+    @apply grid self-center;
+  }
+  .side {
+    grid-area: side;
+    @apply flex min-h-0 flex-col gap-2 md:gap-4 md:rounded-3xl md:bg-card md:p-3;
+  }
+  .stage {
+    grid-area: stage;
+    container-type: size;
+    @apply grid aspect-4/3 max-h-[60cqh] w-full place-items-center md:mb-8 md:aspect-auto md:max-h-none;
+  }
+  .dock {
+    grid-area: dock;
+    @apply z-10 md:rounded-full md:bg-card md:p-2 md:shadow-float;
+  }
+  @media (width >= 48rem) {
+    .dock {
+      grid-area: stage;
+      place-self: end center;
+      &:has(.swatch) {
+        border-radius: 1.5rem;
+        padding: 0.5rem 0.75rem;
+      }
+    }
+  }
+
+  .players {
+    @apply flex shrink-0 gap-1 max-md:-mx-3 max-md:overflow-x-auto max-md:px-3 md:flex-col;
+    scrollbar-width: none;
+  }
+  @media (width < 48rem) {
+    .players > li {
+      @apply bg-card;
+    }
+  }
+  .own-name {
+    @apply flex min-w-0 cursor-pointer items-baseline gap-1.5;
+    span {
+      @apply truncate font-semibold underline decoration-dotted underline-offset-4;
+    }
+    small {
+      @apply text-base opacity-65;
+    }
+  }
+  .initial {
+    @apply grid size-full place-items-center font-bold text-dark;
+  }
+  /* A phone with its keyboard open: the drawing and the guess matter. */
+  @container app (height < 34rem) {
+    .players {
+      @apply max-md:hidden;
+    }
+  }
+
+  /* The drawing */
+  .paper {
+    width: min(100cqw, 100cqh * 4 / 3);
+    @apply relative aspect-4/3 rounded-2xl bg-white shadow-paper;
+    canvas {
+      @apply block size-full rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring;
+    }
+    canvas.mine {
+      @apply cursor-crosshair touch-none;
+    }
+  }
+  .time-left {
+    @apply pointer-events-none absolute -inset-1.5 size-[calc(100%+0.75rem)] overflow-visible;
+    rect {
+      x: 2px;
+      y: 2px;
+      width: calc(100% - 4px);
+      height: calc(100% - 4px);
+      rx: 20px;
+      fill: none;
+      stroke: var(--turn);
+      stroke-width: 5px;
+      stroke-dasharray: 1 1;
+      stroke-linecap: round;
+      animation: run-out linear both;
+    }
+  }
+  .pencil {
+    @apply pointer-events-none absolute top-0 left-0 -mt-7 text-dark drop-shadow-md;
+    svg {
+      @apply size-7;
+      fill: var(--turn);
+    }
+  }
+  .credit {
+    @apply absolute top-3 right-4 text-xs font-medium text-black/55 underline-offset-2 hover:underline;
+  }
+  .sheet {
+    @apply absolute inset-0 grid place-content-center justify-items-center gap-3 rounded-2xl p-4;
+    @apply text-center text-dark md:gap-5;
+  }
+  .choice {
+    @apply cursor-pointer rounded-2xl bg-(--turn) px-5 py-2.5 text-xl font-bold md:py-10 md:text-2xl;
+    @apply transition-[scale] duration-200 hover:scale-104 active:scale-96;
+    @apply outline-none focus-visible:ring-3 focus-visible:ring-ring;
+  }
+  .gains {
+    @apply absolute inset-x-2 bottom-4 flex flex-wrap justify-center gap-2 md:bottom-12;
+  }
+  .gain {
+    @apply flex items-center gap-2 rounded-full bg-good py-1 pr-4 pl-1 shadow-float;
+    @apply text-xl font-extrabold text-dark tabular-nums;
+    &:not(:has(> *)) {
+      @apply bg-white pl-4 font-semibold;
+    }
+  }
+
+  /* The word */
+  .header {
+    @apply grid h-17 grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-3 md:grid-cols-[5rem_1fr_5rem];
+  }
+  .word {
+    font-size: min(2.75rem, 118cqw / var(--letters));
+    @apply flex h-[1.15em] font-extrabold md:justify-center;
+  }
+  .letter {
+    @apply mr-[0.1em] inline-block w-[0.7em] text-center leading-[1.1];
+  }
+  .word[data-known='true'] .letter {
+    @apply mr-0 w-auto whitespace-pre;
+  }
+  .hidden-letter {
+    @apply h-[0.9em] rounded-xs border-b-[0.1em] border-current;
+  }
+
+  /* The dock */
+  .note {
+    @apply absolute bottom-full left-1/2 mb-5 w-max -translate-x-1/2 rounded-full bg-good px-5 py-2;
+    @apply max-md:right-0 max-md:left-auto max-md:translate-x-0;
+    @apply text-lg font-bold text-dark shadow-float;
+  }
+  .swatch {
+    @apply h-9 rounded-xl p-0.5 md:size-7 md:rounded-full md:p-0.5;
+    > span {
+      @apply size-full rounded-[inherit] ring-1 ring-black/15 ring-inset;
+    }
+    &[data-pressed] {
+      box-shadow: 0 0 0 2.5px var(--foreground);
+    }
+  }
+  .tool {
+    @apply size-10 rounded-full hover:bg-secondary;
+    &[data-pressed] {
+      @apply bg-primary text-primary-foreground;
+    }
+  }
+
+  /* The end */
+  .podium {
+    @apply mx-auto grid h-full max-w-[90rem] content-start gap-5 overflow-y-auto p-4 text-dark;
+    @apply md:grid-cols-[1.15fr_1fr] md:content-stretch md:gap-10 md:overflow-hidden md:p-8;
+  }
+  .podium-title {
+    @apply text-6xl leading-[0.95] font-extrabold tracking-tight break-words;
+    @apply text-balance md:text-7xl xl:text-8xl;
+  }
+  .steps {
+    @apply flex h-80 items-end justify-center gap-2 overflow-hidden md:h-auto md:min-h-0 md:flex-1 md:gap-3;
+  }
+  .step {
+    @apply flex h-full min-w-0 flex-1 flex-col items-center justify-end;
+    &:nth-child(2) {
+      order: -1;
+    }
+    .plinth {
+      @apply flex w-full min-w-0 flex-col items-center gap-1 rounded-t-3xl bg-white/45 px-3 pt-4 text-center;
+    }
+    &[data-place='2'] .plinth {
+      flex-basis: 45%;
+    }
+    &[data-place='3'] .plinth {
+      flex-basis: 34%;
+    }
+    &[data-place='1'] .plinth {
+      flex-basis: 60%;
+      @apply bg-white;
+    }
+  }
+  .gallery {
+    @apply grid grid-cols-2 content-start gap-3 md:min-h-0 md:gap-4 md:overflow-y-auto md:p-3;
+    li:nth-child(odd) .print:not(.rotate-0) {
+      rotate: -1.2deg;
+    }
+    li:nth-child(even) .print:not(.rotate-0) {
+      rotate: 1deg;
+    }
+  }
+  .print {
+    @apply grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 p-2;
+    @apply rounded-xl bg-white text-left shadow-paper transition-[scale,rotate] duration-300;
+    @apply outline-none focus-visible:ring-3 focus-visible:ring-ring;
+    canvas {
+      @apply col-span-full mb-1 aspect-4/3 w-full;
+    }
+  }
+
+  .toast {
+    --normal-bg: var(--primary);
+    --normal-text: var(--primary-foreground);
+    --normal-border: transparent;
+    font-family: var(--font-sans);
+    border-radius: 999px;
+  }
+  .beat {
+    animation: beat 1s ease-out;
+  }
+}
+
+@keyframes run-out {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes beat {
+  from {
+    scale: 1.22;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beat {
+    animation: none;
+  }
+}
