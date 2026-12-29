@@ -88,14 +88,15 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       logged.mockRestore()
       admin.disconnect()
 
-      const mayHaveRun = { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: false }
-      expect(outcomes).toEqual([mayHaveRun, mayHaveRun])
+      // Redis no longer keeps these two, so they went out again: the subscriber got each once.
+      const answered = { key, seq: expect.any(Number), timestamp: expect.any(Number) }
+      expect(outcomes).toEqual([answered, answered])
       expect(received).toEqual([
         { message: 'lost', seq: lost.seq },
         { message: 'after', seq: after.seq },
         { message: 'forgotten', seq: lost.seq + 2 },
         { message: large, seq: lost.seq + 3 },
-        { message: 'last', seq: lost.seq + 4 },
+        { message: 'last', seq },
       ])
     }, 60_000)
 

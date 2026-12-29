@@ -7,7 +7,6 @@ import { Broadcast } from 'telefunc'
 import { clusterBackend, listed, type Nodes } from '../test/cluster.js'
 import { runs, STORES } from '../test/stores.js'
 import { RedisConnection } from './RedisConnection.js'
-import type { RedisCommand } from './commands.js'
 
 const backend = clusterBackend()
 afterAll(() => backend.end())
@@ -21,22 +20,15 @@ async function holdsACommand(node: Nodes['primary']): Promise<boolean> {
   return Number(/blocked_clients:(\d+)/.exec(info)?.[1]) > 0
 }
 
-/** Runs the backend's commands as they come, but the first one that `drops` picks: before it is sent, `drop` runs. */
-function droppingAt(
-  drops: (command: { writes: boolean }) => boolean,
-  drop: (connection: RedisConnection) => Promise<unknown>,
-) {
-  const { run } = RedisConnection.prototype
-  let armed = true
-  vi.spyOn(RedisConnection.prototype, 'run').mockImplementation(async function <Input, Output>(
+/** Before the next package of publishes is sent, `drop` runs. */
+function droppingNext(drop: (connection: RedisConnection) => void) {
+  const { runPacked } = RedisConnection.prototype
+  vi.spyOn(RedisConnection.prototype, 'runPacked').mockImplementationOnce(async function (
     this: RedisConnection,
-    command: RedisCommand<Input, Output>,
-    input: Input,
-  ): Promise<Output> {
-    if (!armed || !drops(command)) return await run.bind(this)(command, input)
-    armed = false
-    await drop(this)
-    return await run.bind(this)(command, input)
+    ...sent: Parameters<typeof runPacked>
+  ) {
+    drop(this)
+    return await runPacked.apply(this, sent)
   })
 }
 
@@ -50,10 +42,7 @@ describe.runIf(runs)('a publish whose connection to a Cluster drops', () => {
         const { seq } = await Broadcast.publish(key, 'before')
         let dropped: ReturnType<typeof Broadcast.publish>
         if (point === 'before it is sent') {
-          droppingAt(
-            () => true,
-            async (connection) => connection.client.disconnect(true),
-          )
+          droppingNext((connection) => connection.client.disconnect(true))
           dropped = Broadcast.publish(key, 'dropped')
         } else {
           await nodes.primary.admin.call('CLIENT', 'PAUSE', '30000', 'WRITE')

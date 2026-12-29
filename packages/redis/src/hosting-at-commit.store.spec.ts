@@ -64,7 +64,7 @@ describe.runIf(runs)("a participant's send() to a tab its server's view lists", 
         received.push(message)
       })
       const left: unknown[] = []
-      old.onLeave((cause) => left.push(cause))
+      old.onLeave((err) => left.push(err))
       const { values, lease } = await hostingLease(admin, id, old.id)
       await endLease(admin, values, lease)
       const sender = await Room.join(id, { identity: 'live' })

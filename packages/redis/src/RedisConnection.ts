@@ -7,6 +7,7 @@ import {
   createSubscriberSocket,
   formerMaster,
   isCluster,
+  isReplyError,
   lastFailure,
   nextReady,
   sendRequest,
@@ -19,9 +20,11 @@ import {
 import { KeepBudget } from './KeepBudget.js'
 import { assertKeyPrefix } from './keys.js'
 import { LostConnections } from './LostConnections.js'
+import type { OutgoingMessage } from './messageId.js'
 import type { RawCommand } from './rawCommands.js'
 import { redisFailure } from './redisFailure.js'
-import type { RedisCommand } from './commands.js'
+import type { Invocation, RedisCommand } from './commands.js'
+import { list } from './replies.js'
 import { RedisSubscriptions } from './RedisSubscriptions.js'
 import { WaitingSends } from './WaitingSends.js'
 
@@ -126,14 +129,15 @@ class RedisConnection {
     // A failure here says it wrote nothing: it was never handed over.
     if (!this.isReady) await this.nextReady()
     const client = this.commands
+    let sent = request()
     try {
-      const sent = request()
       return await sendRequest(client, sent).catch((error: unknown) => {
         if (!sent.lostScript(error)) throw error
-        return sendRequest(client, request())
+        sent = request()
+        return sendRequest(client, sent)
       })
     } catch (error) {
-      throw redisFailure(error, client, writes)
+      throw redisFailure(error, client, writes && sent.mayHaveRun(error))
     }
   }
 
@@ -201,17 +205,40 @@ class RedisConnection {
    *  ready, or as a start read on `on`, a former master (`formerMaster`):
    *  its reply, as the command reads it. */
   async run<Input, Output>(command: RedisCommand<Input, Output>, input: Input, on?: RedisClient): Promise<Output> {
-    const { keys, argv } = command.invoke(this.prefix, input)
+    const { keys, argv, message } = command.invoke(this.prefix, input)
     assert(command.numberOfKeys === null || command.numberOfKeys === keys.length)
     // EVAL and EVALSHA take the key count, then the keys, then the arguments.
     const args = [String(keys.length), ...keys, ...argv]
+    const messages: OutgoingMessage[] = []
+    if (message !== undefined) messages.push(message)
     const bytes = command.binaryReply === true
     if (on === undefined) {
-      const reply = await this.dispatch(command.writes, () => new StoreRequest(command.script, args, bytes))
+      const reply = await this.dispatch(command.writes, () => new StoreRequest(command.script, args, bytes, messages))
       return command.parse(reply, input)
     }
     assert(command.formerScript !== undefined)
     const former = new StoreRequest(command.formerScript, args, bytes)
     return command.parse(await sendRequest(on, former), input)
+  }
+
+  /** Runs `command` once for each of `invocations`, in one call: what each answers, or its failure. */
+  async runPacked(command: RedisCommand<never, unknown>, invocations: readonly Invocation[]): Promise<unknown[]> {
+    const { packed, numberOfKeys } = command
+    assert(packed !== undefined && numberOfKeys !== null)
+    const keys: string[] = []
+    const argv: (string | Buffer)[] = [String(numberOfKeys)]
+    const messages: OutgoingMessage[] = []
+    for (const invocation of invocations) {
+      keys.push(...invocation.keys)
+      argv.push(String(invocation.argv.length), ...invocation.argv)
+      if (invocation.message !== undefined) messages.push(invocation.message)
+    }
+    const args = [String(keys.length), ...keys, ...argv]
+    const client = this.commands
+    const answers = list(await this.dispatch(true, () => new StoreRequest(packed, args, false, messages)))
+    return answers.map((answer) => {
+      if (isReplyError(answer)) return redisFailure(answer, client, true)
+      return answer
+    })
   }
 }

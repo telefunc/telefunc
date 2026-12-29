@@ -6,18 +6,18 @@ import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
-import type { RoomCtrlEnvelope } from '../shared/protocol.js'
+import type { MemberSnapshot, RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { RoomHosting } from './lifecycle/RoomHosting.js'
 import { runAfterHook } from './RoomWrites.js'
 import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
-import { eachInFlight } from './store/inFlight.js'
 import { evictMember, joinMember } from './store/members.js'
 import { reapAndResolveIdentity } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
 type AdmissionOptions = {
@@ -125,12 +125,13 @@ class Admissions {
    *  that call answered (`afterJoin()`). False where the identity of a unique
    *  one is taken. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
-    const { actor, id, meta, identity } = admission
+    const { actor, id, meta, identity, unique } = admission
     const rule = pageRule(this.owner, 'join', actor)
     if (rule !== null) await rule({ id, meta, identity })
-    if (!(await this.freeIdentity(store, admission))) return false
+    const holders = await this.identityHolders(store, admission)
+    if (unique === 'reject' && holders.length > 0) return false
     hold()
-    return await this.commitAdmission(store, admission)
+    return await this.commitAdmission(store, admission, holders)
   }
 
   /** The after-join hook of `admission`, which committed: app code after its call answered. */
@@ -140,22 +141,21 @@ class Admissions {
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
   }
 
-  /** Makes way for a unique admission: `'replace'` removes who has its identity. False where
-   *  `'reject'` finds someone. The join itself decides between two that ask at once. */
-  private async freeIdentity(store: RoomStore, { identity, unique }: Admission): Promise<boolean> {
-    if (unique === null) return true
+  /** Who has the identity of a unique admission, which `'reject'` leaves to them and `'replace'`
+   *  takes from them. The join itself decides between two that ask at once. */
+  private async identityHolders(store: RoomStore, { identity, unique }: Admission): Promise<MemberSnapshot[]> {
+    if (unique === null) return []
     assert(identity !== null)
-    const { incarnation } = this.replica
-    const members = await reapAndResolveIdentity(store, incarnation, identity)
-    if (unique === 'reject') return members.length === 0
-    const cause = { type: 'removed', reason: 'replaced' } as const
-    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
-    return true
+    return await reapAndResolveIdentity(store, this.replica.incarnation, identity)
   }
 
   /** The member's inbox delivers before its record is durable, and the join is
    *  announced after, so no DM or event is lost. */
-  private async commitAdmission(store: RoomStore, admission: Admission): Promise<boolean> {
+  private async commitAdmission(
+    store: RoomStore,
+    admission: Admission,
+    replaced: readonly MemberSnapshot[],
+  ): Promise<boolean> {
     const { id, meta, identity, joinedAt, hidden, unique } = admission
     const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
     if (identity !== null) join.identity = identity
@@ -179,7 +179,7 @@ class Admissions {
         store,
         this.replica.incarnation,
         this.hosting.lease,
-        { join, unique: unique !== null },
+        { join, unique: unique !== null, replaced },
         options,
       )
       const joined = await joining.catch((error: unknown) => {
@@ -196,6 +196,7 @@ class Admissions {
       await inbox.ready
       admission.assertLive(this.model)
       this.underWay.delete(id)
+      if (replaced.length > 0) join.replaces = replaced.map((member) => member.id)
       this.replica.applyControl(join)
       this.owner.joined(id)
       return true

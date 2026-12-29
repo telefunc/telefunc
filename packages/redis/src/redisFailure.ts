@@ -1,6 +1,6 @@
 // The store's replies: how each wording a store replies with becomes Telefunc's
 // `BackendError`, in one ordered table.
-export { redisFailure, isRefusal, isLoginRefusal, isAway, notRun, orderRecordRefusal, staleStart }
+export { redisFailure, isRefusal, isLoginRefusal, isAway, orderRecordRefusal, staleStart }
 
 import { BackendError } from 'telefunc/__internal'
 import { isBug } from './assert.js'
@@ -88,8 +88,8 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true;
   },
   MISCONF: { code: 'failed', notRun: true },
   MASTERDOWN: { code: 'unavailable', notRun: false },
-  TRYAGAIN: { code: 'unavailable', notRun: false, away: true },
-  CLUSTERDOWN: { code: 'unavailable', notRun: false, away: true },
+  TRYAGAIN: { code: 'unavailable', notRun: true, away: true },
+  CLUSTERDOWN: { code: 'unavailable', notRun: true, away: true },
   WRONGTYPE: {
     code: 'failed',
     notRun: false,
@@ -97,9 +97,10 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true;
   },
 }
 
-/** How Redis 5 and 6 and Dragonfly wrap the reply to a call a script makes; such a
- *  reply proves nothing about running. */
-const IN_SCRIPT = /^ERR Error running script \(call to (?:f_)?[0-9a-f]+\): @user_script:\d+: (?:@user_script: \d+: )?-?/
+/** How Redis 5 and 6 and Dragonfly wrap the reply to a call a script makes, the second one where
+ *  the script answers for several messages; such a reply proves nothing about running. */
+const IN_SCRIPT =
+  /^(?:ERR Error running script \(call to (?:f_)?[0-9a-f]+\): @user_script:\d+: (?:@user_script: \d+: )?|@user_script: \d+: )-?/
 
 /** A write script's guard's refusal before its first write (`refuseLua`,
  *  commands.ts), by its word: WRONGTYPE for a key of another type, ERR for a value,
@@ -378,9 +379,4 @@ function isAway(error: unknown): error is BackendError {
 function outage(failure: BackendError): BackendError {
   outages.add(failure)
   return failure
-}
-
-/** `failure`, an outage's, for a command that wasn't sent because of it. */
-function notRun({ code, message }: BackendError): BackendError {
-  return outage(new BackendError({ code, outcome: 'not-run', message }))
 }

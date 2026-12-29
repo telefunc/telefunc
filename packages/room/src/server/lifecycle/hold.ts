@@ -8,6 +8,7 @@ export {
   maintainHold,
   cancelClose,
 }
+export type { HoldDelta }
 
 // An unheld room closes on its own: the backend closes it (`RoomDriver.closesUnheld`), or
 // else, and only then is there anything to do here, the server whose write leaves it unheld
@@ -22,8 +23,7 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS } from '../common/constants.js'
-import { lastCallMs, leaseTtlMs } from '../common/liveness.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_UNRENEWED_LAPSE_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import type { RoomCheck } from '../store/checkIn.js'
@@ -92,15 +92,6 @@ function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounte
   return record
 }
 
-/** Null once the incarnation is gone, and for a room without hold
- *  timeouts, which counts nothing. */
-async function readHoldRecord(room: RoomIncarnation): Promise<HoldRecord | null> {
-  if (room.hold === null) return null
-  const read = await getRoomPlane().direct.reads.readCells(room.id, room.inc, { keys: HOLD_CELL_KEYS })
-  if (read.kind === 'stale-incarnation') return null
-  return storedHoldRecord(room.hold, read)
-}
-
 /** The record from the counters among the cells read. */
 function storedHoldRecord(hold: HoldConfig, { cells, now }: Pick<RoomCheck, 'cells' | 'now'>): HoldRecord {
   const counters = new Map<string, CellCounter>()
@@ -163,8 +154,8 @@ async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<vo
   else await extendLapse(room, record, { head: check.head })
 }
 
-/** A held room's head lapses once its holders' leases would have lapsed and its timeout
- *  passed, plus a check-in. Each check-in pushes it out when less than that is left. A
+/** A held room's head lapses `ROOM_UNRENEWED_LAPSE_MS` and its timeout after a server last
+ *  renewed it, which a heartbeat does once more than its interval of that has passed. A
  *  first hold always writes: the head lapses as a new room's until then. A `head` already
  *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
@@ -203,7 +194,7 @@ async function extendLapse(
 /** The `ttlMs` of a held room's head: none where its timeout never ends. */
 function heldHeadTtl(timeout: number): number | undefined {
   if (timeout === Infinity) return undefined
-  return leaseTtlMs() + lastCallMs() + timeout + 2 * getRoomPlane().checkInMs
+  return ROOM_UNRENEWED_LAPSE_MS + timeout
 }
 
 /** One close timer per room in this process, with the incarnation it closes; it
@@ -240,9 +231,19 @@ function cancelClose(id: string, inc: string): void {
   closeTimers.delete(id)
 }
 
+/** Closes the room if nothing has held it for its timeout, in one step with the counts
+ *  that say so: whoever joins meanwhile keeps it open. */
 async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
-  const record = await readHoldRecord(room)
-  if (record?.closesIn === undefined) return // held again
-  if (record.closesIn > 0) return scheduleClose(room, record.closesIn)
-  await getRoomPlane().call((store) => closeIncarnation(store, room.id, room.inc))
+  const { id, inc, hold } = room
+  if (hold === null) return
+  const plane = getRoomPlane()
+  for (;;) {
+    const read = await plane.direct.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+    if (read.kind === 'stale-incarnation') return
+    const { closesIn } = storedHoldRecord(hold, read)
+    if (closesIn === undefined) return
+    if (closesIn > 0) return scheduleClose(room, closesIn)
+    const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
+    if ((await plane.call((store) => closeIncarnation(store, id, { inc, cells }))) !== null) return
+  }
 }

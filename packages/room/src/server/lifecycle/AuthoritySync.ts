@@ -8,7 +8,7 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { ROOM_META_REPAIR_MS } from '../common/constants.js'
 import type { RoomIncarnation } from '../common/protocol.js'
-import type { RoomModel } from '../../shared/RoomModel.js'
+import type { Replacements, RoomModel } from '../../shared/RoomModel.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
@@ -27,8 +27,9 @@ interface AuthoritySyncOwner {
   applyControl(change: AuthorityChange): void
   /** Whose messages wait for a roster read, by id; null while none is waited for. */
   heldSenders(): ReadonlySet<string> | null
-  /** The view knows who joined: what its lanes missed goes out. False while a lane is cut. */
-  deliverMissed(): boolean
+  /** The view knows who joined, and `replacements` who joined in place of whom, which it is
+   *  still to tell: what its lanes missed goes out. False while a lane is cut. */
+  deliverMissed(replacements?: Replacements): boolean
 }
 
 type AuthoritySyncOptions = {
@@ -132,7 +133,7 @@ class AuthoritySync {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
     if (mark < before) {
-      this.onControlLaneRewound()
+      this.controlRewound()
       if (!(await this.reconcileMeta(getRoomPlane().direct))) return
     }
     this.baseline ??= mark
@@ -152,11 +153,13 @@ class AuthoritySync {
 
   /** A control frame reached this view. One past a seq that didn't opens a
    *  hole, which a whole read repairs `ROOM_META_REPAIR_MS` later unless
-   *  the missing frame arrives meanwhile. */
-  controlDelivered({ seq, rewound }: OrderingInfo): void {
+   *  the missing frame arrives meanwhile. Answers whether a completed roster read shows what
+   *  it carries. */
+  controlDelivered({ seq, rewound }: OrderingInfo): boolean {
     // A driver delivers a lane in order, so a seq at or below the highest
     // one is a failover's rewind.
-    if (rewound || seq <= this.received) this.onControlLaneRewound()
+    if (rewound || seq <= this.received) this.controlRewound()
+    const read = seq <= this.covered
     if (seq !== this.received + 1) this.runStart = seq
     this.received = seq
     for (const waiter of this.waiters) if (waiter.seq <= seq) waiter.reached()
@@ -169,6 +172,7 @@ class AuthoritySync {
         }
       })
     }
+    return read
   }
 
   /** The control lane's subscription is ready, new or again after a loss. It delivers
@@ -179,7 +183,7 @@ class AuthoritySync {
 
   /** The meta and roster cells share the control lane's slot, so a
    *  failover rewound them with it. */
-  private onControlLaneRewound(): void {
+  controlRewound(): void {
     this.baseline = null
     this.covered = 0
     this.received = 0
@@ -311,8 +315,8 @@ class AuthoritySync {
   private async runMemberRefresh(store: RoomStore): Promise<void> {
     if (this.model.closed) return
     let delivered = !this.lanePlan.cut
-    const deliverMissed = () => {
-      if (delivered) delivered = this.owner.deliverMissed()
+    const deliverMissed = (replacements: Replacements) => {
+      if (delivered) delivered = this.owner.deliverMissed(replacements)
       return delivered
     }
     const mark = await this.controlMark(store)
@@ -328,7 +332,8 @@ class AuthoritySync {
       }
       const [departures] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
       if (this.model.closed) return
-      if (!(await this.roster.reconcile({ ...roster, ...departures }, events, deliverMissed))) return
+      const read = { ...roster, ...departures, covers: mark }
+      if (!(await this.roster.reconcile(read, events, deliverMissed))) return
       this.lanePlan.rosterReconciled()
       // The read once every lane is back covers what this one didn't.
       if (!delivered) return

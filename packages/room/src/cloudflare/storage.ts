@@ -312,7 +312,8 @@ function compareExchangeHead(
   { expected, next, now }: { expected: HeadExpectation; next: HeadNext; now: number },
 ): HeadExchangeOutcome {
   const current = readLiveHead(tx.sql, now)
-  if (!headExpectationHolds(expected, current, now)) return { kind: 'conflict', current }
+  const versionOf = (key: string) => cellVersion(tx.sql, current?.currentInc ?? '', key)
+  if (!headExpectationHolds(expected, current, { now, cellVersion: versionOf })) return { kind: 'conflict', current }
   return { kind: 'committed', head: storeHead(tx, { next, now }) }
 }
 

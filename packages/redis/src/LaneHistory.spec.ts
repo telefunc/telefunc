@@ -1,48 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
-import { NO_ID, type LaneStart } from './orderRecord.js'
+import { NO_MESSAGE, type MessageId } from './messageId.js'
+import type { LaneStart } from './orderRecord.js'
 
-/** Each commit's id by its name, and its name by its id. */
-const ids = new Map<string, bigint>()
-const names = new Map<bigint, string>()
-function idOf(name: string): bigint {
-  const known = ids.get(name)
-  if (known !== undefined) return known
-  const id = BigInt(ids.size + 1)
-  ids.set(name, id)
-  names.set(id, name)
-  return id
-}
-
-/** A Redis node's history of one lane: each commit names the one before it, as commands.ts's scripts write it. */
+/** A Redis node's history of one lane: each commit names the one before it, as commands.ts's scripts write it. Its
+ *  messages come from a connection of its own. */
 class Node {
+  private static nodes = 0
+  private readonly sender = BigInt(++Node.nodes)
+  private sent = 0
   place = 0
-  last = NO_ID
+  last = NO_MESSAGE
   /** A replica promoted from `from`, as it stood: its next commits replace what `from` committed since. */
   static promoted(from: Node): Node {
     return Object.assign(new Node(), { place: from.place, last: from.last })
   }
   commit(name: string, via: LaneRoute): LaneFrame {
-    const frame = { place: ++this.place, id: idOf(name), prev: this.last, via }
-    this.last = frame.id
-    const info = { seq: frame.place, timestamp: 0 }
-    return { lane: '', payload: new Uint8Array(), info, token: null, passedBefore: null, ...frame }
+    return this.take(name, { sender: this.sender, count: ++this.sent, again: false }, via)
+  }
+  /** Commits a message another try of which may have run. */
+  commitAgain(frame: LaneFrame): LaneFrame {
+    return this.take(name(frame), { ...frame.id, again: true }, frame.via)
   }
   start(): LaneStart {
     return { place: this.place, id: this.last }
   }
+  private take(name: string, id: MessageId, via: LaneRoute): LaneFrame {
+    const place = ++this.place
+    const prev = this.last
+    this.last = id
+    const info = { seq: place, timestamp: 0 }
+    return { lane: '', payload: new TextEncoder().encode(name), info, token: null, reread: false, place, id, prev, via }
+  }
 }
 
-/** A subscription on one channel that carries the lane: what it delivers and reports, and the highest place it
- *  brought. A fork makes it read where its key stands: until `read`, what it brings waits, as an attempt's early
- *  frames do. */
+/** A subscription on one channel that carries the lane: what it delivers and reports. A fork makes it read where its
+ *  key stands: until `read`, what it brings waits, as an attempt's early frames do. */
 function route(log: string[]) {
-  let passed = 0
   let reading: LaneFrame[] | null = null
   const route: LaneRoute & {
     offer(lane: LaneHistory, frame: LaneFrame): void
-    pass(frame: LaneFrame): number
-    read(lane: LaneHistory, start: LaneStart, switched?: boolean): void
+    read(lane: LaneHistory, start: LaneStart, history?: string): void
   } = {
     history: null,
     deliver: (frame, rewound) => void log.push(`${name(frame)}${rewound ? ' rewound' : ''}`),
@@ -50,42 +48,31 @@ function route(log: string[]) {
     forked(frame) {
       log.push(`forked ${name(frame)}`)
       reading ??= []
-      reading.push({ ...frame })
-    },
-    pass(frame) {
-      const before = passed
-      passed = Math.max(passed, frame.place)
-      return before
+      reading.push({ ...frame, reread: true })
     },
     offer(lane, frame) {
       if (reading !== null) reading.push(frame)
-      else lane.offer(frame, route.pass(frame))
+      else lane.offer(frame)
     },
-    read(lane, start, switched = false) {
+    read(lane, start, history = 'a') {
       const early = reading ?? []
       reading = null
-      lane.establish(route, {
-        start,
-        early,
-        resuming: true,
-        passed: route.pass,
-        history: switched ? 'switched' : undefined,
-      })
+      lane.establish(route, { start, early, resuming: true, history })
     },
   }
   return route
 }
-const name = (frame: LaneFrame) => names.get(frame.id)
+const name = (frame: LaneFrame) => new TextDecoder().decode(frame.payload)
 
 function lane(...routes: LaneRoute[]): LaneHistory {
   const history = new LaneHistory()
   for (const each of routes) history.routes.add(each)
   return history
 }
-const fresh: LaneStart = { place: 0, id: NO_ID }
+const fresh: LaneStart = { place: 0, id: NO_MESSAGE }
 
 describe('LaneHistory', () => {
-  it('delivers a first establish’s early frames of a promotion during its start read, with no report', () => {
+  it('has the route read, at the first frame after a promotion during its first start read', () => {
     const log: string[] = []
     const E = route(log)
     const A = new Node()
@@ -93,13 +80,13 @@ describe('LaneHistory', () => {
     const B = Node.promoted(A)
     for (const i of [4, 5, 6]) A.commit(`x${i}`, E)
     const history = lane(E)
-    history.establish(E, {
-      start: A.start(),
-      early: [B.commit('y4', E), B.commit('y5', E)],
-      resuming: false,
-      passed: E.pass,
-    })
-    expect(log).toEqual(['y4 rewound', 'y5'])
+    const early = [B.commit('y4', E), B.commit('y5', E)]
+    history.establish(E, { start: A.start(), early, resuming: false, history: 'a' })
+    E.offer(history, B.commit('y6', E))
+    // What Redis keeps after x3, the last commit both have.
+    for (const frame of early) E.offer(history, frame)
+    E.read(history, B.start(), 'b')
+    expect(log).toEqual(['forked y6', 'y4 rewound', 'y5', 'y6'])
   })
 
   it('drops the early frames its start covers', () => {
@@ -108,7 +95,7 @@ describe('LaneHistory', () => {
     const A = new Node()
     const early = [1, 2, 3, 4, 5, 6].map((i) => A.commit(`x${i}`, E)).slice(3)
     const history = lane(E)
-    history.establish(E, { start: A.start(), early, resuming: false, passed: E.pass })
+    history.establish(E, { start: A.start(), early, resuming: false, history: 'a' })
     E.offer(history, A.commit('x7', E))
     expect(log).toEqual(['x7'])
   })
@@ -123,8 +110,8 @@ describe('LaneHistory', () => {
       const M = route(log)
       const A = new Node()
       const history = lane(E, M)
-      history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-      history.establish(M, { start: fresh, early: [], resuming: false, passed: M.pass })
+      history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+      history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
       for (let i = 1; i <= 10; i++) {
         const frame = A.commit(`x${i}`, E)
         E.offer(history, frame)
@@ -139,7 +126,7 @@ describe('LaneHistory', () => {
         brought.offer(history, { ...(which === 'x11' ? x11 : y11), via: brought })
       }
       // B is the key's master now: each route's read finds its history.
-      for (const brought of [E, M]) brought.read(history, B.start(), true)
+      for (const brought of [E, M]) brought.read(history, B.start(), 'b')
       const y12 = B.commit('y12', E)
       E.offer(history, y12)
       M.offer(history, { ...y12, via: M })
@@ -148,13 +135,13 @@ describe('LaneHistory', () => {
     }
   })
 
-  it('reads a rewind deeper than the ring once per route, and delivers every new frame once, on two routes', () => {
+  it('reads a lane that starts anew once per route, and delivers every new frame once, on two routes', () => {
     const log: string[] = []
     const E = route(log)
     const M = route(log)
     const history = lane(E, M)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-    history.establish(M, { start: fresh, early: [], resuming: false, passed: M.pass })
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
     for (const prefix of ['a', 'b']) {
       // The second run starts at place 1 again, as after its order record was deleted.
       const node = new Node()
@@ -174,19 +161,18 @@ describe('LaneHistory', () => {
     ])
   })
 
-  it('drops a copy that reaches it after its first copy left the ring, where its route’s read shows the lane current', () => {
+  it('drops a copy however many messages later', () => {
     const log: string[] = []
     const E = route(log)
     const M = route(log)
     const A = new Node()
     const history = lane(E, M)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-    history.establish(M, { start: fresh, early: [], resuming: false, passed: M.pass })
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     for (const frame of [x1, ...Array.from({ length: 33 }, (_, i) => A.commit(`x${i + 2}`, E))]) E.offer(history, frame)
     M.offer(history, { ...x1, via: M })
-    M.read(history, A.start())
-    expect(log.slice(34)).toEqual(['forked x1'])
+    expect(log.slice(34)).toEqual([])
   })
 
   it('has the route read a hole once its wait ends, and drops its late original', async () => {
@@ -194,7 +180,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     const x2 = A.commit('x2', E)
     const x3 = A.commit('x3', E)
@@ -207,23 +193,31 @@ describe('LaneHistory', () => {
     expect(log).toEqual(['x1', 'forked x3', 'x2', 'x3'])
   })
 
-  it('on a resume to a history it never saw, delivers that history’s commits once, its start’s own commit too', () => {
-    for (const arrives of ['early', 'live'] as const) {
-      const log: string[] = []
-      const E = route(log)
-      const A = new Node()
-      const history = lane(E)
-      history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-      E.offer(history, A.commit('x1', E))
-      // Restarted empty: the new history's first commit is the start the resume reads.
-      const B = new Node()
-      const y1 = B.commit('y1', E)
-      history.establish(E, { start: B.start(), early: arrives === 'early' ? [y1] : [], resuming: true, passed: E.pass })
-      if (arrives === 'live') E.offer(history, y1)
-      E.offer(history, y1)
-      E.offer(history, B.commit('y2', E))
-      expect(log).toEqual(['x1', 'y1 rewound', 'y2'])
-    }
+  it('drops a message sent again, and goes on after it', () => {
+    const log: string[] = []
+    const E = route(log)
+    const A = new Node()
+    const history = lane(E)
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    const x1 = A.commit('x1', E)
+    for (const frame of [x1, A.commit('x2', E), A.commitAgain(x1), A.commit('x3', E)]) E.offer(history, frame)
+    expect(log).toEqual(['x1', 'x2', 'x3'])
+  })
+
+  it('after a failover, misses what came before a message sent again', () => {
+    const log: string[] = []
+    const E = route(log)
+    const A = new Node()
+    const history = lane(E)
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    const x1 = A.commit('x1', E)
+    const B = Node.promoted(A)
+    const [x2, x3] = [A.commit('x2', E), A.commit('x3', E)]
+    for (const frame of [x1, x2, x3]) E.offer(history, frame)
+    // x3 is at its place again, after a message in x2's.
+    const [y2, again] = [B.commit('y2', E), B.commitAgain(x3)]
+    expect(history.has(B.start())).toBe(false)
+    expect(history.missedOf([x1, y2, again])).toEqual({ shared: true, missed: [y2, again] })
   })
 
   it('on a resume ahead to a history it never saw, delivers the early frames below its last place too, in order', () => {
@@ -231,12 +225,12 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
     E.offer(history, A.commit('x1', E))
     // Restarted empty: two commits of the new history reached the new subscription before its start read.
     const B = new Node()
     const early = [B.commit('y1', E), B.commit('y2', E)]
-    history.establish(E, { start: B.start(), early, resuming: true, passed: E.pass })
+    history.establish(E, { start: B.start(), early, resuming: true, history: 'a' })
     E.offer(history, B.commit('y3', E))
     expect(log).toEqual(['x1', 'y1 rewound', 'y2', 'y3'])
   })
@@ -247,15 +241,13 @@ describe('LaneHistory', () => {
       const E = route(log)
       const A = new Node()
       const history = lane(E)
-      history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-      for (const i of [1, 2, 3]) E.offer(history, A.commit(`x${i}`, E))
+      history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+      const [x1, x2, x3] = [A.commit('x1', E), A.commit('x2', E), A.commit('x3', E)]
+      for (const frame of [x1, x2, x3]) E.offer(history, frame)
       // The new authority holds the lane as it stood at x3, at x2, or past it with two commits the route never brought.
-      const B = Object.assign(
-        new Node(),
-        form === 'behind' ? { place: 2, last: idOf('x2') } : { place: 3, last: idOf('x3') },
-      )
+      const B = Object.assign(new Node(), form === 'behind' ? { place: 2, last: x2.id } : { place: 3, last: x3.id })
       if (form === 'ahead') for (const i of [4, 5]) B.commit(`y${i}`, E)
-      history.establish(E, { start: B.start(), early: [], resuming: true, passed: E.pass, history: 'b' })
+      history.establish(E, { start: B.start(), early: [], resuming: true, history: 'b' })
       E.offer(history, B.commit('y6', E))
       expect(log.slice(3)).toEqual(form === 'behind' ? ['y6 rewound'] : ['y6'])
     }
@@ -266,12 +258,12 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
     for (const i of [1, 2]) E.offer(history, A.commit(`x${i}`, E))
     // Another history whose start the lane never saw.
     const B = new Node()
     const y1 = B.commit('y1', E)
-    history.establish(E, { start: B.start(), early: [y1], resuming: true, passed: E.pass, history: 'b' })
+    history.establish(E, { start: B.start(), early: [y1], resuming: true, history: 'b' })
     E.offer(history, y1)
     E.offer(history, B.commit('y2', E))
     expect(log).toEqual(['x1', 'x2', 'y1 rewound', 'y2'])
@@ -282,23 +274,26 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, passed: E.pass })
-    for (const i of [1, 2, 3]) E.offer(history, A.commit(`x${i}`, E))
+    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    const [x1, x2, x3] = [A.commit('x1', E), A.commit('x2', E), A.commit('x3', E)]
+    for (const frame of [x1, x2, x3]) E.offer(history, frame)
     for (const i of [4, 5]) A.commit(`x${i}`, E)
-    history.establish(E, { start: A.start(), early: [], resuming: true, passed: E.pass })
+    history.establish(E, { start: A.start(), early: [], resuming: true, history: 'a' })
     expect(log.slice(3)).toEqual([])
 
-    // A rollback to a place it delivered: the next frame decides.
-    const B = Object.assign(new Node(), { place: 3, last: idOf('x3') })
-    history.establish(E, { start: B.start(), early: [], resuming: true, passed: E.pass })
+    // A rollback to a place it delivered: the next frame has the route read.
+    const B = Object.assign(new Node(), { place: 3, last: x3.id })
+    history.establish(E, { start: B.start(), early: [], resuming: true, history: 'a' })
     expect(log.slice(3)).toEqual([])
     E.offer(history, B.commit('y4', E))
-    expect(log.slice(3)).toEqual(['y4 rewound'])
+    E.read(history, B.start())
+    expect(log.slice(3)).toEqual(['forked y4', 'y4'])
 
     // A start it never saw, below what it delivered.
-    const C = Object.assign(new Node(), { place: 2, last: idOf('z2') })
-    history.establish(E, { start: C.start(), early: [], resuming: true, passed: E.pass })
+    const C = new Node()
+    for (const name of ['z1', 'z2']) C.commit(name, E)
+    history.establish(E, { start: C.start(), early: [], resuming: true, history: 'a' })
     E.offer(history, C.commit('z3', E))
-    expect(log.slice(4)).toEqual(['z3 rewound'])
+    expect(log.slice(5)).toEqual(['z3 rewound'])
   })
 })

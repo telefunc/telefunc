@@ -32,7 +32,7 @@ export type {
 }
 
 import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
-import { stringify } from '@brillout/json-serializer/stringify'
+import { stringify, type Replacer } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
 import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
@@ -126,10 +126,13 @@ const REFUSED: Record<ValueBy, (which: string) => string> = {
     `An abort reason is serialized as JSON, which turns ${which} into a plain object. Abort with a plain value, such as a string or a code.`,
 }
 
-/** Serializes channel data as JSON, inside `frame` when given, and rejects nested binary values during the same pass. */
-function stringifyValue(value: unknown, by: ValueBy, frame: unknown = value): string {
+/** Serializes channel data as JSON, inside `frame` when given, and rejects nested binary values during the same pass.
+ *  `replace` goes first. */
+function stringifyValue(value: unknown, by: ValueBy, frame: unknown = value, replace?: Replacer): string {
   return stringify(frame, {
-    replacer(key, slot) {
+    replacer(key, slot, serializer) {
+      const replaced = replace?.call(this, key, slot, serializer)
+      if (replaced) return replaced
       if (!isObject(slot)) return undefined
       if (!ArrayBuffer.isView(slot) && !isBytes(slot)) return undefined
       let name = toTag.call(slot).slice('[object '.length, -1)
@@ -279,10 +282,15 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   /** Called when the channel opens. Returns a function that removes the callback. */
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The other side became unreachable: the channel stays open, and what it sends waits. */
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  /** The other side is back, and what waited is sent. */
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  /** The other side became unreachable: the channel stays open, and what it sends waits.
+   *  Returns a function that removes the callback. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The other side is back, and what waited is sent. Returns a function that removes the callback. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. Returns a function that removes the callback.
+   * https://telefunc.com/channel#reconnection
+   */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Closes gracefully, within `timeout` (5 s by default), and resolves with how the channel ended, as `closed` does. */
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void

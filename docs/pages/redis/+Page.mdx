@@ -98,7 +98,7 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-While Redis is disconnected or restarting, publishes and private messages (except `lossy` ones) wait until it is back, for up to <Link href="/broadcast-config">`broadcast.reconnectTimeout`</Link>. Each goes out once, in order. On a Redis Cluster, the order can change while the Cluster recovers. If Redis may have run one but no longer keeps it, it rejects with `outcome: 'may-have-run'`. Calls like `Room.get()` fail right away.
+While Redis is disconnected or restarting, publishes and private messages (except `lossy` ones) wait until it is back, for up to <Link href="/broadcast-config">`broadcast.reconnectTimeout`</Link>. Each arrives once, in order. If one can't be sent again and Redis may have run it, it rejects with `outcome: 'may-have-run'`. Calls like `Room.get()` fail right away. A cut connection or a failover needs nothing from you. A Redis that restarts without persistence comes back without its rooms, so they close and `onClose()` runs.
 
 Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
 

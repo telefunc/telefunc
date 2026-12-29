@@ -294,9 +294,9 @@ async function reapedOnce(
   }
 }
 
-// The removals a reap keeps in flight: its member's leave beside the first 64 views'.
+// The removals a reap keeps in flight: its member's leave and the first 63 views'.
 const REAP_REMOVALS = new Set(['leave', 'removeView'])
-const REAP_REMOVALS_HELD = 65
+const REAP_REMOVALS_HELD = 64
 
 /** Holds the reap this process runs in room `id` at its first removals, as many as it keeps in flight, until
  *  `release()`. */

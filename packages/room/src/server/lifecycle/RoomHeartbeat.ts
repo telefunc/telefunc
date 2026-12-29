@@ -38,8 +38,8 @@ class RoomHeartbeat {
   private every = 0
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
-  /** Whether the last check of what this server's view covers failed. */
-  private owesCoverage = false
+  /** Whether something of the last check-in failed that no beat waits for. */
+  private unfinished = false
 
   private readonly hosting: RoomHosting
   private readonly incarnation: RoomIncarnation
@@ -90,7 +90,7 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.hosting.owes || this.demandExchange.owes || this.owesCoverage) return
+    if (this.hosting.owes || this.demandExchange.owes || this.unfinished) return
     if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
@@ -127,24 +127,26 @@ class RoomHeartbeat {
       this.authority.roomClosed()
       return
     }
-    const work: Promise<unknown>[] = [
-      this.hosting.maintain(),
-      this.authority.checkMeta(check.metaSeq),
+    // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
+    // server hosted, can outlast several.
+    const beside = [
+      this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
+      this.hosting.maintain(),
     ]
+    void this.finish(beside)
+    const work = [this.authority.checkMeta(check.metaSeq)]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
-    void this.checkCoverage(check.controlSeq, before)
     await allSettledOrThrow(work)
   }
 
-  /** Beside the beats, which renew the lease: the roster read it may wait for can outlast several. */
-  private async checkCoverage(controlSeq: number, before: number): Promise<void> {
+  private async finish(beside: Promise<unknown>[]): Promise<void> {
     try {
-      await this.authority.checkCoverage(controlSeq, before)
-      this.owesCoverage = false
+      await allSettledOrThrow(beside)
+      this.unfinished = false
     } catch (error) {
       reportRoomError(error)
-      this.owesCoverage = true
+      this.unfinished = true
       this.sooner()
     }
   }

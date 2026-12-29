@@ -5,12 +5,14 @@ import { isOrdering } from 'telefunc/__internal'
 import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from './commands.js'
 import { assert } from './assert.js'
 import type { LaneFrame, LaneRoute } from './LaneHistory.js'
-import { NO_ID } from './orderRecord.js'
+import { decodeMessageId, MESSAGE_ID_BYTES, type MessageId } from './messageId.js'
 
 // The ordering frame, as commands.ts's Lua writes it:
 // `[seq_hi][seq_lo][ts_hi][ts_lo]`, u32 big-endian words, then the commit's id and its
-// predecessor's on its lane, 8 bytes each, then the payload.
-const ORDERING_FRAME_HEADER_BYTES = 32
+// predecessor's on its lane, then the payload.
+const ID_AT = 16
+const PREV_AT = ID_AT + MESSAGE_ID_BYTES
+const ORDERING_FRAME_HEADER_BYTES = PREV_AT + MESSAGE_ID_BYTES
 const WORD_RANGE = 0x1_0000_0000
 
 /**
@@ -47,19 +49,19 @@ function decodeLaneFrame(
   }
   const info = orderingAt(message, at)
   if (info === null) return null
-  const id = message.readBigUInt64BE(at + 16)
+  const id = decodeMessageId(message, at + ID_AT)
   if (!placed) place = info.seq
-  if (id === NO_ID || !Number.isSafeInteger(place) || place < 1) return null
+  if (id.count === 0 || !Number.isSafeInteger(place) || place < 1) return null
   return {
     lane,
     place,
     id,
-    prev: message.readBigUInt64BE(at + 24),
+    prev: decodeMessageId(message, at + PREV_AT),
     payload: message.subarray(at + ORDERING_FRAME_HEADER_BYTES),
     info,
     token,
     via,
-    passedBefore: null,
+    reread: false,
   }
 }
 
@@ -67,15 +69,15 @@ function decodeLaneFrame(
  *  wrote, or null where it isn't one. */
 function decodeRetainedFrame(frame: Buffer): { payload: Uint8Array; info: OrderingInfo } | null {
   const info = orderingAt(frame, 0)
-  if (info === null || frame.readBigUInt64BE(16) === NO_ID) return null
+  if (info === null || decodeMessageId(frame, ID_AT).count === 0) return null
   return { payload: frame.subarray(ORDERING_FRAME_HEADER_BYTES), info }
 }
 
 /** A kept message's id and ordering, from its ordering frame without the payload. */
-function decodeKeptOrdering(header: Buffer): { id: bigint; info: OrderingInfo } {
+function decodeKeptOrdering(header: Buffer): { id: MessageId; info: OrderingInfo } {
   const info = orderingAt(header, 0)
   assert(info !== null, 'A message Redis keeps is not in the form Telefunc publishes')
-  return { id: header.readBigUInt64BE(16), info }
+  return { id: decodeMessageId(header, ID_AT), info }
 }
 
 /** The ordering of the ordering frame at `at`, or null where the frame is too short for

@@ -27,7 +27,7 @@ interface LaneSubscriptionOwner {
   onLaneBack(lane: LaneSubscription): void
   onLaneStopped(lane: LaneSubscription): void
   /** Messages the lane missed are gone. */
-  onGap(): void
+  onGap(lane: LaneSubscription): void
   onLanePending(lane: LaneSubscription, pending: boolean): void
 }
 
@@ -93,7 +93,7 @@ class LaneSubscription {
         if (state === 'away' && this._delivering) this.owner.onLaneCut(this)
         this.ensurePendingReady()
       } else if (state === 'gapped') {
-        this.owner.onGap()
+        this.owner.onGap(this)
       } else if (state === 'ready') {
         const dropped = this._delivering
         this.settleReady()

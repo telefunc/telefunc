@@ -5,7 +5,7 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { ROOM_ROSTER_PART_MEMBERS } from '../common/constants.js'
 import type { MemberSnapshot, RoomRosterEvent } from '../../shared/protocol.js'
 import { Slice } from '../../shared/Slice.js'
-import type { MembershipEvent, RoomModel, RosterRead } from '../../shared/RoomModel.js'
+import type { MembershipEvent, Replacements, RoomModel, RosterRead } from '../../shared/RoomModel.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { unorderedEventBody } from '../common/publishBodies.js'
 assertIsNotBrowser()
@@ -68,7 +68,11 @@ class RosterStream {
   /** Reconciles with a roster read in `ROOM_PLAN_SLICE_MS` slices, replaying
    *  `events`, which grow until it ends; false if the room closed first. `joined` runs
    *  between who joined and who left. Every client gets a roster that corrected a drift. */
-  async reconcile(roster: RosterRead, events: readonly MembershipEvent[], joined: () => boolean): Promise<boolean> {
+  async reconcile(
+    roster: RosterRead,
+    events: readonly MembershipEvent[],
+    joined: (replacements: Replacements) => boolean,
+  ): Promise<boolean> {
     this.reconciling = this.model.rosterKnown
     try {
       const drifted = await this.model.reconcileRoster(roster, events, joined)

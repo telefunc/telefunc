@@ -41,10 +41,11 @@ export type {
   WireLeaveCause,
 }
 
-import { ownLeaveCause, removedCause } from './arguments.js'
+import { removedCause } from './leaveCause.js'
 import type { TrackKey } from './binary.js'
 import type { SetChange } from '../utils/sets.js'
-import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta } from '../types.js'
 import type { RoomErrorCode } from './RoomError.js'
 
 type MemberSnapshot = {
@@ -104,6 +105,8 @@ type RoomChangeEvent =
       joinedAt: number
       identity?: string
       hidden?: boolean
+      /** Who had its identity and left as it joined with `unique: 'replace'`. */
+      replaces?: string[]
     }
   | ({ __r: 'leave'; id: string; hidden?: boolean } & WireLeaveCause)
   | ({ __r: 'p-meta'; id: string; hidden?: boolean } & MemberMetaUpdate)
@@ -358,7 +361,7 @@ function dmNotice(msg: InboxMessage): Extract<ReliableStubNotice, { __r: 'dm' }>
 
 function leaveCauseFromWire(event: WireLeaveCause): LeaveCause {
   if (event.cause === 'removed') return removedCause(event.reason)
-  return ownLeaveCause({ type: event.cause ?? 'left' })
+  return { type: event.cause ?? 'left' }
 }
 
 function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
