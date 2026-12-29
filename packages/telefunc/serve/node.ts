@@ -18,8 +18,8 @@ import {
   type HttpServer,
 } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, toResponse } from './shared.js'
-import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http'
+import { acceptsWebSocket, isTelefuncRequest, toResponse } from './shared.js'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
 
@@ -114,22 +114,19 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),
     send: sendInTaskWrite,
   })
-  const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = readRequestUrl(req.url ?? '')
     if (!url || !isTelefuncWebSocketUrl(url.href)) {
       rejectUnclaimedUpgrade(httpServer, socket)
       return
     }
-    // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
-    const onError = () => socket.destroy()
-    socket.on('error', onError)
-    const refusal = await prepareWebSocketUpgrade()
-    if (refusal !== null) {
+    if (!acceptsWebSocket()) {
+      // Node removed its own 'error' listener before emitting 'upgrade': a client reset would crash the server.
+      socket.on('error', () => socket.destroy())
       socket.once('finish', socket.destroy)
-      socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
       return
     }
-    socket.off('error', onError)
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)

@@ -40,7 +40,8 @@ Room's state at its authority (the driver's; `backend/contract.ts`):
 | authority | where a room's state lives and is ordered: the memory driver's maps, Redis, or the room's Durable Object on Cloudflare (`cloudflare/RoomAuthority.ts`). |
 | head | a room's root record: which incarnation is current, its state (`open`, `closing`, `closed`), its config, and when it lapses, which an open one never does on Cloudflare, where a room's object closes an unheld room itself. Only compare-exchanged. |
 | incarnation (`inc`) | one life of a room, from create to close. A room recreated under the same id is a new incarnation, and everything below is scoped to one. |
-| cell | a versioned key-value entry of an incarnation: a member's record, its meta keys, the hold counters, a lease, a view. Read in pages, written by compare-exchange or by an operation. |
+| cell | one versioned value in a room incarnation, such as a member record or a lease. An operation or a compare-exchange writes it. |
+| hold | what keeps a room open. The room counts visible members and page views. When the last goes, the close timeout starts (`lifecycle/hold.ts`). On Cloudflare the alarm checks the count and closes the room in one transaction (`RoomAuthority.closeDue()`). |
 | operation | a whole write (join, leave, a member's or the room's meta write) as one pure plan whose writes the driver applies atomically (`backend/operation.ts`, `server/store/roomOperations.ts`). Memory runs it inline, and Cloudflare in one transaction in the authority. Redis plans it in the process, a round trip per step of cells it reads, then applies it in one Lua script, which checks that the cells read are unchanged. If one changed, the operation is planned again from the start (`RedisRoomDriver.runOperation()`). |
 | lane | an ordered stream of an incarnation's commits, each with a seq: one semantic (messages), one control (membership, meta, close), one demand, one inbox per member (DMs), one binary per (member, track), one per part, between the servers that have it open. The presence lane carries relays instead of commits: kept in memory only, in no order. |
 | retained | a lane's last frame, replayed to a holder when it starts wanting that lane (`publish(…, { retain: true })`). |
@@ -62,17 +63,30 @@ A room in one process (`server/`):
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
 | lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. An outage of the store keeps every process from renewing, so one that finds a lease lapsed gives it a last call, about a heartbeat long, in which its owner renews it as usual. One that finds the last call lapsed ends the lease, so its owner can't renew it, removes its members and views, then the ended lease (`store/lease.ts`); several may do so at once. A member hosts while its lease's cell is there, lapsed or not, as reads and commits judge it: only its end takes it out of the room. |
-| connection (Cloudflare) | the one WebSocket a session Durable Object keeps open to a room's while it subscribes to its lanes (telefunc's `ServerConnection.ts` and `ConnectedServers.ts`). The room's object sleeps meanwhile. It keeps its last messages in memory (telefunc's `KeptMessages.ts`), so a session that connects again gets what it missed. When the connection breaks, the room's object asks the session's whether that server still runs, and stays awake until one that does is back. One that isn't back, or didn't answer, is asked again by its alarm. What a server that is gone hosted leaves in one transaction (`cloudflare/RoomServers.ts`): a lease's id starts with its server's name. |
 | host | the hidden member whose id is the incarnation's, which `Room.host()` runs on one server at a time (`store/host.ts`, `lifecycle/RoomHost.ts`). It joins with its first run and stays until the room closes. Each run (`HostRun`) has a room handle and a claim of its own: a cell that every write through that handle requires, and that goes in the step that hands the host to another run, so a former run is refused. A private message to the host names the claim of the run it is for. |
 | part | something a package keeps in a room by a name, beside its people, such as a doc of `@telefunc/yjs` (`lifecycle/RoomPart.ts`): a lane of its own, and one server at a time that hosts it, one record per name (`store/part.ts`). Closing it waits for its host to leave it, for 35 seconds at most, and for no server that hosted it before. While any is open here, the server keeps the room open as a page's view does. Its lane brings what it missed once the server is back, as the others do; where that is gone, the part ends here. No app or page sees any of it. |
 | slot | what one server at a time hosts, the room's host or a part, as one that stands by for it sees it (`lifecycle/HostSlot.ts`). |
-| hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). On Cloudflare the room's object closes it, on its alarm and in one step with the check that nothing holds it (`RoomAuthority.closeDue()`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
 | page | one tab's Room ends in a process: its views' and participants' stubs (`PageIndex`). An end is at the page of the response that returned it, which core names by the session the page's client sends with every call (`context.page`), so one page holds the ends of all its calls and connections; a request that names no session is a page of its own. Each server-side room is its own page. No end of a page gets back the messages of a participant it holds that joined with `selfDelivery: false`, and a removal closes the views of each page that held the removed participant and holds no other one of the room. A delivery asks the page as it is then, so what such a participant published before the response that placed it reaches the page's other ends only if it arrives first: on one server it does, through Redis or another Durable Object it may not. |
 | demand | who receives a member's track. Each process tells on the demand lane what each page here receives and who is at it (`PageIndex`), and the member's owner tells the member the people named and, by its token, each page with nobody to name (`RoomDemand`, `DemandExchange`, `GossipOutbox`); the member's side counts them. |
 | horizon | `ROOM_HORIZON_MS`, how long Room waits for a lane to be ready, a delivery handoff or a lost lane's read. |
 | plane | what Room's server code calls instead of the driver: its writes' orderings checked, its subscriptions shared (`backend/RoomPlane.ts`). The **kit** is the lane keys and page sizes a driver is built with. |
 | mirror / rewind | a client's copy of a participant's meta (`metaMirrors`); a failover that resets meta seqs (`MetaRewinds`). |
+
+### On Cloudflare
+
+| Term | Meaning |
+| --- | --- |
+| session and server | a session Durable Object hosts a page's channels. Each run of that object is a server with a new name. |
+| connection | the WebSocket that keeps a server subscribed to a room or broadcast key. The authority can sleep with it open (`ServerConnection.ts`, `ConnectedServers.ts`). |
+| link | the ordered path for calls and deliveries. An idle link can close while the subscription stays in place. |
+| scope | what the server takes over a connection, such as one key's text or one track in a room incarnation. |
+| place | a message's position in one run of the authority. A sender number identifies the same publish even if a retry gets another place. |
+| gap and mark | a gap means the authority can't supply everything the server missed. A mark records in SQLite that a session missed data. It survives a restart even when the messages in memory are gone (`KeptMessages.ts`, `MissedMarks.ts`). |
+
+When a connection breaks, the authority asks the session whether the server still runs and waits for it to reconnect.
+The room's alarm asks again if the server hasn't returned or the session hasn't answered. If the server is gone,
+the room finds its leases by server name and removes their members and views in one transaction (`cloudflare/RoomServers.ts`).
 
 ## Implementing a backend
 
@@ -107,7 +121,7 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - `checkInMs` is how often a server checks in, and the leases' times follow it (`server/common/liveness.ts`). It is short
   where only a missed check-in tells that a server is gone, and half an hour on Cloudflare, whose connections tell it.
 - `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
-  for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
+  for all its rooms, and those standing by watch for it (`redis/src/hosting/ServerSigns.ts`). It is a guess, which only starts
   a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease, which on Cloudflare the room's
   object ends once it knows that the server is gone.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room
@@ -130,7 +144,13 @@ memory the head's exchange ends the incarnation it stops naming. In every store 
 as its caller may have read the head before a turn that named it: Redis checks the head in each page's script. An
 inbox or control commit's `delivery`, its handoff to the subscriptions, settles after the step, outside it.
 
-**Redis's operation packet.** `OPERATION_LUA` (`redis/src/commands.ts`) takes a number of KEYS and ARGV that depends on
+**When a server comes back.** If one lane drops, the replica holds messages from all lanes. Redis replays each lane
+in order. Once all lanes are back, the replica checks whether it needs a fresh roster. It merges any changes since
+the read, announces senders before their messages and departures after their last message, then shows pages the
+updated roster. If a reliable message is gone for good, this server closes its views and releases the host. Other
+servers can keep the room open.
+
+**Redis's operation packet.** `OPERATION_LUA` (`redis/src/commands/commands.ts`) takes a number of KEYS and ARGV that depends on
 the operation. `operation.invoke()` in the same file alone lays them out past the script's fixed KEYS: the plan it sends
 (`OperationPacket`) gives the script the index of each entry's KEYS and ARGV. The lane commit's own KEYS and ARGV, which `commitLane()` and an operation share, can't drift: `COMMIT_KEYS`
 and `COMMIT_ARGS` name each slot once, and both its script and `commitInvocation()` are built from them.

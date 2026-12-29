@@ -40,10 +40,10 @@ import type {
   RoomSubscriptionSource,
   StaleIncarnation,
 } from '@telefunc/room/backend'
-import { decodeRetainedFrame } from './orderingFrame.js'
-import { addressOf, isCluster, type RedisClient } from './ioredis.js'
-import { staleStart } from './redisFailure.js'
-import type { Keep } from './KeepBudget.js'
+import { decodeRetainedFrame } from './ordering/orderingFrame.js'
+import { addressOf, isCluster, type RedisClient } from './connection/ioredis.js'
+import { staleStart } from './connection/redisFailure.js'
+import type { Keep } from './sending/KeepBudget.js'
 import {
   channelKey,
   directoryIndexKey,
@@ -61,16 +61,22 @@ import {
   commitRoute,
   type CommitChannels,
   type CommitRoute,
-} from './keys.js'
-import { LANE_PAGE_SIZE, PUBLISH_MAX_BYTES, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands.js'
-import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './orderRecord.js'
+} from './commands/keys.js'
+import {
+  LANE_PAGE_SIZE,
+  PUBLISH_MAX_BYTES,
+  REDIS_COMMANDS,
+  assertCommittable,
+  type CommitInput,
+} from './commands/commands.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './ordering/orderRecord.js'
 import { assert } from './assert.js'
-import { OutgoingMessage } from './messageId.js'
-import type { RedisConnection } from './RedisConnection.js'
-import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
-import { RAW_COMMANDS } from './rawCommands.js'
-import { RedisServerSigns } from './ServerSigns.js'
-import type { KeptMessage, SendPlace } from './WaitingSends.js'
+import { OutgoingMessage } from './ordering/messageId.js'
+import type { RedisConnection } from './connection/RedisConnection.js'
+import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './subscriptions/RedisSubscriptions.js'
+import { RAW_COMMANDS } from './commands/rawCommands.js'
+import { RedisServerSigns } from './hosting/ServerSigns.js'
+import type { KeptMessage, SendPlace } from './sending/WaitingSends.js'
 
 /** A member an operation drops, with the lanes its order hash had and the
  *  binary lanes it retained when read. */
@@ -348,7 +354,7 @@ class RedisRoomDriver implements RoomDriver {
     const owned = Buffer.from(payload)
     const lossy = opts?.lossy === true
     const message = new OutgoingMessage(lossy)
-    const outlastsOutage = isMessageLane(target.lane) && !lossy
+    const outlastsOutage = this.kit.isMessageLane(target.lane) && !lossy
     let keep: Keep | null = null
     if (outlastsOutage) keep = connection.kept.keep(owned.byteLength)
     const run = (redis: Pick<RedisConnection, 'run'>) =>
@@ -433,7 +439,7 @@ class RedisRoomDriver implements RoomDriver {
     let ordering: Ordering = (on) => this.readStarts(source, on)
     if (kind === 'presence') ordering = 'relay'
     let readKept: ReadKept | null = null
-    if (isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
+    if (this.kit.isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
@@ -700,11 +706,6 @@ class RedisRoomDriver implements RoomDriver {
     } while (cursor !== '0')
     return { authority, starts }
   }
-}
-
-/** Whether the lane carries an app's messages. What Room says on the others is read or asked for again whole. */
-function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
-  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
 }
 
 /** A binary commit also reaches its member's every-track and its track's every-member

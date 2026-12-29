@@ -51,12 +51,14 @@ type MemberPlacement = { member: string; bucket: string }
 
 /** Broadcast's regions, as an extension's Durable Object sends through them. */
 type CloudflareRegions = {
-  /** Sends to session DOs through relays where needed; a relay waits for its members only
-   *  for owed deliveries. */
+  /** A relay waits for its members to take owed or kept deliveries. */
   forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
-type CloudflareLinks = Pick<Links, 'call' | 'nextMessageId'>
+type CloudflareLinks = {
+  call: Links['call']
+  nextMessageId: Links['nextMessageId']
+}
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {

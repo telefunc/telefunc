@@ -82,8 +82,8 @@ function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: t
   return (
     <div>
       <h2>Chat</h2>
-      <p id="chat-status">{isConnected ? 'Connected' : 'Reconnecting…'}</p>
-      <p id="chat-room-status">{isRoomConnected ? 'Connected' : 'Reconnecting…'}</p>
+      <p id="chat-status">{connectionText(isConnected)}</p>
+      <p id="chat-room-status">{connectionText(isRoomConnected)}</p>
       <button id="chat-rename" onClick={() => me.updateMeta({ name: `${me.meta.name}!` })}>
         {me.meta.name}
       </button>
@@ -160,4 +160,9 @@ function ProfileCard({ profile: { chat, member } }: { profile: Profile }) {
   useSyncExternalStore(chat.onChange, chat.snapshot)
   if (!member) return null
   return <p id="chat-profile">{`${member.meta.name}: ${member.isConnected ? 'online' : 'reconnecting…'}`}</p>
+}
+
+function connectionText(connected: boolean): string {
+  if (connected) return 'Connected'
+  return 'Reconnecting…'
 }

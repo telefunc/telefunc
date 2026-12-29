@@ -79,7 +79,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 | API | Side | Graceful / immediate | Closes |
 |---|---|---|---|
-| `close(value)` | client | Graceful | Everything in the returned value (walked recursively), or one value of it |
+| `close(value)` | client | Graceful | A returned resource or the resources in plain objects and arrays |
 | `gen.return()` / `break` | client | Graceful | One `AsyncGenerator` |
 | `reader.cancel()` | client | Graceful | One `ReadableStream` |
 | <Link href="/channel#channel-methods"><code>channel.close()</code></Link> | client & server | Graceful | One `Channel` / `BroadcastChannel` (both ends) |

@@ -278,9 +278,9 @@ async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
 async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
   assertUsage(ServerRoom.isServerRoom(room), 'Room.host() expects a room obtained from Room.get()/Room.create()')
   assertUsage(typeof run === 'function', 'Room.host() expects a function that runs the host')
-  const { replica, remotes } = ServerRoom.handleOf(room)
-  await replica.host.standBy(ServerRoom.handleOf(room), run)
-  const host = remotes.get(replica.incarnation.inc)
+  const handle = ServerRoom.handleOf(room)
+  await handle.replica.host.standBy(handle, run)
+  const host = handle.remotes.get(handle.replica.incarnation.inc)
   if (host === null) throw roomClosedError(room.id)
   return host
 }

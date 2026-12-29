@@ -1,4 +1,4 @@
-export { Outage }
+export { Outage, RETRY_DELAY_MIN_MS, RETRY_DELAY_MAX_MS }
 
 import { getBroadcastConfig } from '../../node/server/serverConfig.js'
 

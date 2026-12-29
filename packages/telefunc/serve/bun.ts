@@ -7,7 +7,7 @@ import type { Client } from '../client/createClient.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { fixMaxFrameBytes } from '../node/server/serverConfig.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { acceptsWebSocket, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
 type BunWs = ReturnType<typeof crossws>
 type BunServer = Parameters<BunWs['handleUpgrade']>[1]
@@ -54,8 +54,7 @@ function telefunc<T extends Telefunctions<T>>({ telefunctions, client }: Telefun
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        const refusal = await prepareWebSocketUpgrade()
-        if (refusal !== null) return new Response(null, { status: refusal })
+        if (!acceptsWebSocket()) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, server) as Response | Promise<Response>
       }
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.

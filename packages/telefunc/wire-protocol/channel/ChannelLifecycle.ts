@@ -185,10 +185,8 @@ class ChannelLifecycle {
   private addUntilClose<T>(listeners: Listeners<T>, callback: T, options?: { signal?: AbortSignal }): () => void {
     if (this.closeFired) return () => {}
     const remove = listeners.add(callback, options)
-    // A function of its own: unlike a message listener, it doesn't hold the channel open.
-    const unlisten = () => remove()
-    untether(unlisten)
-    return unlisten
+    untether(remove)
+    return remove
   }
 
   /** Its peer attached: the onOpen callbacks run the first time, the

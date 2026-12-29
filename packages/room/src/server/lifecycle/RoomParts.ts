@@ -2,7 +2,7 @@ export { RoomParts }
 
 import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import type { RoomHosting } from './RoomHosting.js'
+import type { ReplicaLease } from './ReplicaLease.js'
 import type { PartEnd, RoomPart } from './RoomPart.js'
 assertIsNotBrowser()
 
@@ -12,7 +12,7 @@ class RoomParts {
   /** What keeps the room open for them all, as a page's view does. */
   private view: { readonly id: string } | null = null
 
-  constructor(private readonly hosting: RoomHosting) {}
+  constructor(private readonly replicaLease: ReplicaLease) {}
 
   get isAnyOpen(): boolean {
     return this.open.size > 0
@@ -27,7 +27,7 @@ class RoomParts {
     this.open.set(part.name, part)
     if (this.view !== null) return
     this.view = { id: crypto.randomUUID() }
-    this.hosting.hostView(this.view)
+    this.replicaLease.hostView(this.view)
   }
 
   /** Returns whether it was there: a later one of the name may have taken its place. */
@@ -35,7 +35,7 @@ class RoomParts {
     if (this.open.get(part.name) !== part) return false
     this.open.delete(part.name)
     if (!this.isAnyOpen && this.view !== null) {
-      void this.hosting.dropView(this.view)
+      void this.replicaLease.dropView(this.view)
       this.view = null
     }
     return true

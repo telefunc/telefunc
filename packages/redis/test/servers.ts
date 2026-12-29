@@ -24,7 +24,8 @@ async function atAnotherServer(host: string, id: string, work: string): Promise<
 import { Redis } from 'ioredis'
 import { Room } from '@telefunc/room'
 import { installRedis } from '@telefunc/redis'
-installRedis(new Redis({ host: process.argv[1], username: 'telefunc', password: 'pw' }))
+const redis = new Redis({ host: process.argv[1], username: 'telefunc', password: 'pw' })
+installRedis(redis)
 const id = process.argv[2]
 ${work}
 process.exit(0)
