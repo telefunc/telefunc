@@ -66,6 +66,11 @@ class RoomPlane {
     return this.driver.checkInMs
   }
 
+  /** `RoomDriver.closesUnheld`. */
+  get closesUnheld(): boolean {
+    return this.driver.closesUnheld === true
+  }
+
   /** `RoomDriver.serverName()`, or a new random name where the backend doesn't name servers. */
   serverName(): string {
     return this.driver.serverName?.() ?? crypto.randomUUID()

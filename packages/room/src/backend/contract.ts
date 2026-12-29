@@ -385,6 +385,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  what it missed. A server that died is found once its lease lapses, two check-ins
    *  later, unless the backend tells before. */
   readonly checkInMs: number
+  /** Only of a backend that closes a room itself, once nothing held it for its timeout. */
+  readonly closesUnheld?: true
   /** Only of a backend that tells when a server is gone: this server's name, which its
    *  leases and its demand carry, undefined where it can't host. It holds no `:`. */
   serverName?(): string | undefined

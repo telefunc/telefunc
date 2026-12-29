@@ -69,6 +69,8 @@ class CloudflareRoomDriver implements RoomDriver {
   /** Half an hour: a room's authority hears from a server's connection when the server is
    *  gone. A check-in is for what neither of them could tell, as when both died at once. */
   readonly checkInMs = 30 * 60_000
+  /** A room's authority does, on its alarm. */
+  readonly closesUnheld = true
   private readonly getNamespace: CloudflarePlaneKit['getNamespace']
   private readonly locationFallback: string
 

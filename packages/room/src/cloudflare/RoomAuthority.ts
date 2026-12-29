@@ -111,6 +111,7 @@ import {
   recordAnswerLoss,
   deleteExpiredAnswers,
 } from './storage.js'
+import { closesUnheldAt } from './unheld.js'
 
 /** An inbox or control commit replies once its delivery was handed off,
  *  with why it was lost, if it was. */
@@ -448,8 +449,9 @@ class RoomAuthority {
     let handing: Promise<string | null> | null = null
     if (handoff !== null) handing = this.handOn(handoff)
     // The alarm deletes the expiring cells and the stored answer, as no server may be on
-    // the room by then, and hands on a commit whose hand-on didn't settle.
-    if (outcome.expiring || handoff !== null || tookInbox) {
+    // the room by then, hands on a commit whose hand-on didn't settle, and closes a room
+    // that nothing holds.
+    if (outcome.expiring || handoff !== null || tookInbox || counters.size > 0) {
       await this.scheduleMaintenanceIfNeeded()
     }
     const done: OperationWire<OperationValue[N]> = { kind: 'done', value, counters }
@@ -617,7 +619,7 @@ class RoomAuthority {
     this.alarmAt = null
     try {
       this.resumeHandoffs(true)
-      this.finishStoppedClose(Date.now())
+      this.closeDue(Date.now())
       await Promise.allSettled(this.handingOn.values())
       this.runSweep(Date.now())
       await this.scheduleMaintenanceIfNeeded()
@@ -627,30 +629,30 @@ class RoomAuthority {
     }
   }
 
-  /** Finishes the close of a closing head whose close lease ran out, as its closer would
-   *  have (`finishClose()`): in one transaction its `closed` frame, stored until handed
-   *  on, and its closed tombstone, which unlists the room. The frame is handed on to the
-   *  routes of its incarnation, which the sweep then drops as orphaned. */
-  private finishStoppedClose(now: number): void {
+  /** Closes a room that nothing held for its timeout, or whose close lease ran out, as its
+   *  closer would have (`finishClose()`): in one transaction its `closed` frame, stored
+   *  until handed on, and its closed tombstone, which unlists the room. The frame is handed
+   *  on to the routes of its incarnation, which the sweep then drops as orphaned. */
+  private closeDue(now: number): void {
     const handoff = this.transaction((tx): Handoff | null => {
       const { sql } = tx
       const head = readLiveHead(sql, now)
-      if (head?.state !== 'closing' || head.closeLease === undefined || head.closeLease.until >= now) {
-        return null
-      }
+      const closerStopped = head?.closeLease !== undefined && head.closeLease.until < now
+      const closesAt = closesUnheldAt(sql, now) ?? Infinity
+      if (!closerStopped && closesAt > now) return null
+      assert(head !== null && head.currentInc !== null) // an open or a closing head names its incarnation
       const inc = head.currentInc
-      assert(inc !== null) // a closing head names its incarnation
       const payload = encodeRoomRecord({ __r: 'closed' })
       const handoff = storeControlHandoff(tx, { inc, payload, now })
       const closed = compareExchangeHead(tx, {
-        expected: { form: 'finalize', rev: head.rev, lease: head.closeLease.id },
+        expected: { form: 'rev', rev: head.rev },
         next: {
           head: { rev: crypto.randomUUID(), currentInc: null, state: 'closed', config: head.config },
           ttlMs: ROOM_TOMBSTONE_TTL_MS,
         },
         now,
       })
-      assert(closed.kind === 'committed') // the closing head just read, under its own lease
+      assert(closed.kind === 'committed') // the head just read
       listWithHead(sql, closed.head, now)
       return handoff
     })
@@ -737,18 +739,20 @@ class RoomAuthority {
    *  `await` between them, so both are stored or neither. */
   private scheduleMaintenanceIfNeeded(): Promise<void> {
     const now = Date.now()
-    const deadline = nextMaintenanceDeadline(this.ctx.storage.sql, now) ?? Infinity
+    const { sql } = this.ctx.storage
+    const closesAt = closesUnheldAt(sql, now) ?? Infinity
+    const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
     const current = this.alarmAt
-    if (deadline === Infinity) {
+    let nextAlarm = Math.min(sweepAt, closesAt)
+    if (nextAlarm === Infinity) {
       if (current === null) return Promise.resolve()
       this.alarmAt = null
       return this.ctx.storage.deleteAlarm()
     }
-    let nextAlarm = deadline
-    if (deadline <= now) nextAlarm = now + ROOM_MAINTENANCE_RETRY_MS
+    if (sweepAt <= now) nextAlarm = Math.min(now + ROOM_MAINTENANCE_RETRY_MS, closesAt)
     if (current === nextAlarm) return Promise.resolve()
     // Never postpone an already-scheduled retry for work that is due now.
-    if (deadline <= now && current !== undefined && current !== null && current <= nextAlarm) {
+    if (sweepAt <= now && current !== undefined && current !== null && current <= nextAlarm) {
       return Promise.resolve()
     }
     this.alarmAt = nextAlarm

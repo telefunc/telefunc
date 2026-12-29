@@ -8,6 +8,9 @@ export {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -115,6 +118,25 @@ async function onSetPresence(id: string, page: string) {
 /** The presence the page's session's room shows. */
 async function onPresence(id: string, page: string) {
   return entryOf(listeners, `${id}:${page}`).presence
+}
+
+/** The rooms a session followed until they closed. */
+const emptied = new Map<string, 'open' | 'closed'>()
+
+async function onFollowEmptied(id: string) {
+  const room = await Room.getOrCreate(`emptied:${id}`, { departureTimeout: 5_000 })
+  emptied.set(id, 'open')
+  room.onClose(() => emptied.set(id, 'closed'))
+}
+
+/** The room's one participant joins and leaves. */
+async function onEmpty(id: string) {
+  const room = await Room.get(`emptied:${id}`)
+  await (await room.join()).leave()
+}
+
+async function onEmptied(id: string) {
+  return entryOf(emptied, id)
 }
 
 /** Rooms whose ids differ in their last character, listed by prefix. */

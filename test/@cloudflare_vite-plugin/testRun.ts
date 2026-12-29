@@ -564,7 +564,7 @@ function testKilledSession(setKilling: (active: boolean) => void) {
 }
 
 function testRoomKilledSession(setKilling: (active: boolean) => void) {
-  test('Room: a participant whose session dies leaves within seconds', async () => {
+  test('Room: a participant whose session dies leaves within seconds, and the room that session emptied still closes', async () => {
     const id = crypto.randomUUID()
     const [dying, watching] = await openSessions(id, ['p1', 'p2'], { p1: 'LAX' })
     for (const page of [dying, watching]) await clickRoomCard(page, 'listen')
@@ -572,11 +572,14 @@ function testRoomKilledSession(setKilling: (active: boolean) => void) {
     const expectPresence = (expected: unknown[]) =>
       autoRetry(async () => expect(await clickRoomCard(watching, 'presence')).deep.equal(expected))
     await expectPresence([{ page: 'p1' }])
+    await clickRoomCard(watching, 'follow-emptied')
+    await clickRoomCard(dying, 'empty')
     await dying.context().close()
     setKilling(true)
     try {
       await publishFromWorker(`sessions:${id}`, 'kill')
       await expectPresence([])
+      await autoRetry(async () => expect(await clickRoomCard(watching, 'emptied')).toBe('closed'), { timeout: 15_000 })
     } finally {
       setKilling(false)
     }

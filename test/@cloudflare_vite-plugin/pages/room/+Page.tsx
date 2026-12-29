@@ -11,6 +11,9 @@ import {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -103,6 +106,9 @@ function Page() {
       {card('received', () => onReceived(param('id'), param('page')))}
       {card('set-presence', () => onSetPresence(param('id'), param('page')))}
       {card('presence', () => onPresence(param('id'), param('page')))}
+      {card('follow-emptied', () => onFollowEmptied(param('id')))}
+      {card('empty', () => onEmpty(param('id')))}
+      {card('emptied', () => onEmptied(param('id')))}
       {card('list', () => onListInOrder())}
       {card('create', () => onCreateRoom(param('id'), param('page')))}
       {card('list-created', () => onListRooms(param('id')))}

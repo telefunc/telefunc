@@ -1,8 +1,17 @@
-export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
+export {
+  newHoldConfig,
+  newRoomHold,
+  holdDelta,
+  storedHoldRecord,
+  afterHoldChange,
+  scheduleNewRoomClose,
+  maintainHold,
+  cancelClose,
+}
 
-// An unheld room closes on its own: the server whose write leaves it unheld closes
-// it on a timer, and the head's lapse, which every heartbeat on the room keeps
-// ahead, removes it if no server is left to.
+// An unheld room closes on its own: the backend closes it (`RoomDriver.closesUnheld`), or
+// else the server whose write leaves it unheld does on a timer, and the head's lapse,
+// which every heartbeat on the room keeps ahead, removes it if no server is left to.
 
 import { unrefTimer } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
@@ -214,6 +223,7 @@ declare module '../../utils/getGlobalObject.js' {
 const { closeTimers } = getGlobalObject('server/lifecycle/hold.ts', createGlobalObject)
 
 function scheduleClose(room: RoomIncarnation, closesIn: number): void {
+  if (getRoomPlane().closesUnheld) return
   clearTimeout(closeTimers.get(room.id)?.timer)
   const delay = Math.min(Math.max(closesIn, 0), TIMER_DELAY_MAX_MS)
   const timer = unrefTimer(
