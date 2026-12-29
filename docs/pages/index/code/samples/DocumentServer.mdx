@@ -1,10 +1,12 @@
 ```ts ts-only hide-menu
+import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 
 export async function onOpenNotes(id: string) {
   const { user } = getContext()
   if (!user) throw Abort()
-  const notes = new Doc(id)
+  const room = await Room.getOrCreate(id)
+  const notes = await Doc.open({ room, name: 'notes' })
   Doc.allow(notes, { edit: true })
   return notes
 }

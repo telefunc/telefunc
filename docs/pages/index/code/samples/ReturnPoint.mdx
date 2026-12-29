@@ -1,8 +1,13 @@
 ```ts ts-only hide-menu
 export async function onOpen(id: string) {
+  if (!getContext().user) throw Abort()
   const chat = await Room.getOrCreate(id)
-  const notes = new Doc(id)
-  const tasks = () => getTasks(id).live()
-  return { chat, notes, tasks }
+  const notes = await Doc.open({ room: chat, name: 'notes' })
+  return { chat, notes }
+}
+
+export async function onLoadTasks(id: string) {
+  if (!getContext().user) throw Abort()
+  return await getTasks(id).live()
 }
 ```
