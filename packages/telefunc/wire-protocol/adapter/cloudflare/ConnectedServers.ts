@@ -100,7 +100,8 @@ class ConnectedServers {
   /** False, and nothing changed, where the server's first scope ended. It replaces the
    *  connection its session Durable Object had, whose earlier run, if it was one, is gone.
    *  `openedAt`: this object's last message. */
-  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello, openedAt: number): boolean {
+  open(socket: ServerSocket, hello: ServerHello, openedAt: number): boolean {
+    const { connection, bucket, scope } = hello
     if (scope !== null && !this.owner.hasScope(scope)) return false
     this.host.acceptWebSocket(socket, [SERVER_TAG])
     const earlier = this.servers.get(sessionOf(connection))

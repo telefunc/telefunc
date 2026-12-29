@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { Broadcast } from 'telefunc'
+import { Broadcast, ChannelOverflowError, config } from 'telefunc'
 import { reaches } from '../../test/acl.js'
 import { appCluster, listed, startCluster, type Forwarder, type Nodes } from '../../test/cluster.js'
 import { forwarder, removeStores, runs, STORES, type Store } from '../../test/stores.js'
@@ -69,6 +69,48 @@ describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primar
       vi.restoreAllMocks()
 
       expect([held.seq, after.seq]).toEqual([seq + 1, seq + 2])
+    }, 120_000)
+
+    it(`${store.name}: a burst behind a held publish fills the budget and releases it after delivery`, async () => {
+      const { primary } = await reached(store)
+      const key = `held-burst-${i}`
+      const received: number[] = []
+      const stop = Broadcast.subscribeBinary(key, (bytes) => void received.push(bytes[0] ?? -1))
+      const bytes = new Uint8Array(64 * 1024)
+      config.broadcast = { maxMemory: '512k', maxKeyMemory: '256k' }
+      try {
+        await stop.opened
+        await Broadcast.publishBinary(key, bytes)
+        await primary.admin.call('CLIENT', 'PAUSE', String(PAUSE_MS), 'WRITE')
+        const expected = [0]
+        for (const { start, accepted } of [
+          { start: 1, accepted: 7 },
+          { start: 101, accepted: 8 },
+        ]) {
+          let refused = 0
+          const sends = Array.from({ length: 96 }, async (_, n) => {
+            try {
+              await Broadcast.publishBinary(key, bytes.fill(start + n))
+            } catch (error) {
+              if (!(error instanceof ChannelOverflowError)) throw error
+              refused++
+            }
+          })
+          bytes.fill(255)
+          await sleep(0)
+          const immediate = refused
+          await Promise.all(sends)
+          // One on its way and seven waiting, each 64 KiB plus 8 KiB overhead.
+          expect(immediate).toBe(88)
+          // After the first timeout the oldest send waits too, taking the last one's place.
+          expect(refused).toBe(96 - accepted)
+          expected.push(...Array.from({ length: accepted }, (_, n) => start + n))
+          await vi.waitFor(() => expect(received).toEqual(expected), { timeout: 10_000 })
+        }
+      } finally {
+        stop()
+        config.broadcast = {}
+      }
     }, 120_000)
 
     it(`${store.name}: publishes that time out before they reach a primary that stalls go out once`, async () => {

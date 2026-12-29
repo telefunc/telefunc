@@ -609,7 +609,6 @@ class RoomModel {
     for (const { member, replaces } of replacements.values()) this.applyJoin(member, { replaces })
     // The joins just told are no events to replay: who departed goes below.
     replayed = events.length
-    replay()
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !read.members.has(id)) {
         // No leave event reached this model: its departing record says why it left.

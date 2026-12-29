@@ -89,7 +89,11 @@ class PresenceExchange {
 
   /** Another process asks for the presence of every member this one owns. */
   onAsk({ instance }: PresenceAsk): void {
-    if (instance === this.options.instance || (this.owned.size === 0 && this.outgoing.size === 0)) return
+    if (instance !== this.options.instance) this.relayOwned()
+  }
+
+  relayOwned(): void {
+    if (this.owned.size === 0) return
     for (const [member, presence] of this.owned) this.outgoing.set(member, presence)
     this.tick.due()
   }

@@ -151,7 +151,8 @@ function orderKey(prefix: string, roomId: string, inc: string, laneKey: string):
 function memberOrderKey(prefix: string, roomId: string, inc: string, member: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:om:${encodeURIComponent(member)}`
 }
-function laneOrder(prefix: string, { roomId, inc, lane }: RoomSubscriptionSource, laneKey: string): LaneOrder {
+function laneOrder(prefix: string, source: RoomSubscriptionSource, laneKey: string): LaneOrder {
+  const { roomId, inc, lane } = source
   if (lane.kind !== 'inbox' && lane.kind !== 'binary') {
     return { key: orderKey(prefix, roomId, inc, laneKey), field: null }
   }

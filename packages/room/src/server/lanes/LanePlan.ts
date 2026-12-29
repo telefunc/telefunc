@@ -762,7 +762,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       return
     }
     if (address.kind === 'control') {
-      if (!pending && lane.wanted) this.owner.laneEvent('control-subscribed')
+      if (pending || !lane.wanted) return
+      this.owner.laneEvent('control-subscribed')
+      // Others may have asked for presence while this server was away.
+      if (this.cutLanes.has(lane)) this.presenceExchange.relayOwned()
       return
     }
     if (address.kind !== 'binary' && address.kind !== 'binary-all' && address.kind !== 'binary-track') {

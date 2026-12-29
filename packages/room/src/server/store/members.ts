@@ -1,4 +1,5 @@
 export { JOIN, LEAVE, joinMember, evictMember, leaveCommits }
+export type { Removed }
 
 import type { JoinOperationOptions, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { Departure, SizedCommit } from '../lanes/lanes.js'

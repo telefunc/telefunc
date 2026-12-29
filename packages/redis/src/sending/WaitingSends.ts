@@ -131,15 +131,22 @@ class WaitingSends {
     return this.connection.subscriptions.establishingOn(channel).length > 0
   }
 
-  private join(waiting: Waiting): void {
-    const { failure, place, bytes } = waiting
-    const { queue, channels } = place
-    if (this.heldBytes > 0 && this.heldBytes + bytes > getBroadcastConfig().maxMemory) {
-      return waiting.reject(overflowError())
+  /** One send may wait alone, whatever its size. */
+  private hold(waiting: Waiting): boolean {
+    if (this.heldBytes > 0 && this.heldBytes + waiting.bytes > getBroadcastConfig().maxMemory) {
+      waiting.reject(overflowError())
+      return false
     }
+    this.heldBytes += waiting.bytes
+    return true
+  }
+
+  private join(waiting: Waiting): void {
+    if (!this.hold(waiting)) return
+    const { failure, place } = waiting
+    const { queue, channels } = place
     const known = this.lines.get(queue)
     const line = known ?? { queue, channels, sends: [], outage: null, away: null }
-    this.heldBytes += bytes
     // One that was on its way can fail after a later one began to wait.
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
     line.sends.splice(before + 1, 0, waiting)
@@ -153,6 +160,13 @@ class WaitingSends {
   private leave(line: Line, waiting: Waiting): void {
     line.sends.splice(line.sends.indexOf(waiting), 1)
     this.heldBytes -= waiting.bytes
+  }
+
+  /** The first `count` of `sends`, which wait no longer. */
+  private take(sends: Waiting[], count: number): Waiting[] {
+    const taken = sends.splice(0, count)
+    for (const { bytes } of taken) this.heldBytes -= bytes
+    return taken
   }
 
   /** Lets the line's sends go in their turn, until none waits. */
@@ -234,10 +248,7 @@ class WaitingSends {
     const [first] = line.sends
     if (line.outage === null || first === undefined) {
       line.away = null
-      for (const waiting of line.sends.splice(0)) {
-        this.heldBytes -= waiting.bytes
-        this.goInTurn(waiting)
-      }
+      for (const waiting of this.take(line.sends, line.sends.length)) this.goInTurn(waiting)
       return
     }
     const failure = await first.go(this.connection)
@@ -254,24 +265,25 @@ class WaitingSends {
   private goInTurn(waiting: Waiting): void {
     const { queue } = waiting.place
     const behind = this.turns.get(queue)
-    if (behind !== undefined) return void behind.push(waiting)
+    if (behind !== undefined) {
+      if (this.hold(waiting)) behind.push(waiting)
+      return
+    }
     if (waiting.turn === 'free' || !isCluster(this.connection.client)) return void this.goAgain(waiting)
-    const sends = [waiting]
-    this.turns.set(queue, sends)
-    void this.takeTurns(queue, sends)
+    void this.takeTurns(queue, waiting)
   }
 
-  private async takeTurns(queue: string, sends: Waiting[]): Promise<void> {
-    while (sends.length > 0) {
-      const going = sends.splice(0, sizeOfNext(sends))
-      const [first] = going
-      if (first?.turn === 'free') {
-        void this.goAgain(first)
-        continue
-      }
+  private async takeTurns(queue: string, first: Waiting): Promise<void> {
+    const behind: Waiting[] = []
+    this.turns.set(queue, behind)
+    let going = [first]
+    while (going.length > 0) {
       const failed = await this.goTogether(going)
-      if (failed.length === 0) continue
-      for (const waiting of [...failed, ...sends.splice(0)]) this.join(waiting)
+      if (failed.length > 0) {
+        // They were accepted before those behind them, so they get their place back first.
+        for (const waiting of [...failed, ...this.take(behind, behind.length)]) this.join(waiting)
+      }
+      going = this.take(behind, sizeOfNext(behind))
     }
     this.turns.delete(queue)
   }
@@ -279,6 +291,10 @@ class WaitingSends {
   /** Those of `going` that found Redis away. */
   private async goTogether(going: Waiting[]): Promise<Waiting[]> {
     const [first] = going
+    if (first?.turn === 'free') {
+      void this.goAgain(first)
+      return []
+    }
     if (first?.turn === 'alone') {
       await first.go(this.connection)
     } else {

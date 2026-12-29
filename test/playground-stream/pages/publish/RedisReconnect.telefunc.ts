@@ -42,14 +42,12 @@ async function onBinaryBroadcastAcrossReconnect() {
  *  kept down, then once it may come back: `kept` in Redis for the servers that miss them, or not. */
 async function onBroadcastSubscriberDropped(kept: boolean) {
   const key = `room:subscriber-dropped:${crypto.randomUUID()}`
-  const text: number[] = []
-  const binary: number[] = []
+  const received: number[] = []
   let opened = 0
   const onOpen = () => void opened++
-  const unsubscribeText = Broadcast.subscribe<number>(key, (n) => text.push(n), { onOpen })
-  const unsubscribeBinary = Broadcast.subscribeBinary(key, (bytes) => binary.push(Buffer.from(bytes).readUInt16BE()), {
-    onOpen,
-  })
+  const unsubscribeText = Broadcast.subscribe<number>(key, (n) => received.push(n), { onOpen })
+  const receive = (bytes: Uint8Array) => received.push(Buffer.from(bytes).readUInt16BE())
+  const unsubscribeBinary = Broadcast.subscribeBinary(key, receive, { onOpen })
   const before = reported.length
   const monitorBug = `broadcast-listener-bug: delivery loss monitor ${key}`
   if (!kept) config.broadcast.maxMemory = 1
@@ -62,25 +60,26 @@ async function onBroadcastSubscriberDropped(kept: boolean) {
   }
   const publish = async (start: number) => {
     const published: unknown[] = []
-    for (let i = start; i < start + 100; i++) {
-      published.push(Broadcast.publish(key, i), Broadcast.publishBinary(key, new Uint8Array([i >> 8, i])))
+    for (let i = start; i < start + 200; i += 2) {
+      const next = i + 1
+      published.push(Broadcast.publish(key, i), Broadcast.publishBinary(key, new Uint8Array([next >> 8, next])))
     }
     await Promise.all(published)
   }
   try {
     await Promise.all([unsubscribeText.opened, unsubscribeBinary.opened])
     await publish(0)
-    await whileRedisSubscribersDown(() => publish(100))
+    await whileRedisSubscribersDown(() => publish(200))
     // Until the subscription is back, and is told what is gone or got it all.
-    const settled = () => losses === 2 || (text.length === 200 && binary.length === 200)
+    const settled = () => losses === 2 || received.length === 400
     for (let tries = 1; !settled() && tries <= 200; tries++) await sleep(50)
-    const total = binary.length + 100
-    const complete = () => text.length === total && binary.length === total
-    await publish(200)
+    const total = received.length + 200
+    const complete = () => received.length === total
+    await publish(400)
     for (let tries = 1; !complete() && tries <= 200; tries++) await sleep(50)
     const bugs = reported.slice(before).filter((message) => message.startsWith(monitorBug))
     return {
-      received: { text, binary },
+      received,
       opened,
       bugs: bugs.map((message) => message.slice(monitorBug.length + 1)).sort(),
     }

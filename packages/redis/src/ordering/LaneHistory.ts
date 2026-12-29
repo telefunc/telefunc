@@ -1,5 +1,5 @@
-export { LaneHistory }
-export type { LaneFrame, LaneRoute }
+export { LaneHistory, replayInOrder }
+export type { LaneFrame, LaneRoute, Replay }
 
 import type { OrderingInfo } from 'telefunc/__internal'
 import { HeardSenders, unrefTimer } from 'telefunc/__internal'
@@ -86,7 +86,12 @@ class LaneHistory {
 
   /** `route` is ready as `ready` says. What its start covers was published before a first
    *  subscription; one that resumes brings what the lane missed. */
-  establish(route: LaneRoute, { start = NO_START, early, resuming, history }: LaneReady): void {
+  establish(route: LaneRoute, ready: LaneReady): void {
+    replayInOrder([this.replay(route, ready)])
+  }
+
+  /** Pauses before each frame so another lane sharing its sequence can go first. */
+  *replay(route: LaneRoute, { start = NO_START, early, resuming, history }: LaneReady): Replay {
     if (this.follows === null) {
       this.follows = history
       // A lane new to a resuming route had no commit when the route was last ready.
@@ -108,7 +113,10 @@ class LaneHistory {
     if (resuming) {
       let { last } = this
       if (replaced || start.place > last.place) last = start
-      this.catchUp(covered)
+      for (const frame of this.missed(covered)) {
+        yield frame.info.seq
+        this.deliver(frame)
+      }
       this.last = last
       this.heardUntil = Math.max(this.heardUntil, start.reliable.timestamp)
     } else {
@@ -117,7 +125,10 @@ class LaneHistory {
         else rest.push(frame)
       }
     }
-    for (const frame of rest) this.offer(frame)
+    for (const frame of rest) {
+      yield frame.info.seq
+      this.offer(frame)
+    }
   }
 
   /** Frames a route that left brought and the lane didn't decide yet: they go on
@@ -200,8 +211,8 @@ class LaneHistory {
     via.forked(frame)
   }
 
-  /** Delivers what the lane missed, by place, each once. */
-  private catchUp(frames: LaneFrame[]): void {
+  /** What the lane missed, by place, each once. */
+  private missed(frames: LaneFrame[]): Iterable<LaneFrame> {
     const missed = new Map<string, LaneFrame>()
     // All are judged first: two histories' places don't order one sender's messages.
     for (const frame of frames.sort((a, b) => a.place - b.place)) {
@@ -209,7 +220,7 @@ class LaneHistory {
       if (this.heard(frame.id) || missed.has(name)) frame.via.dropped(frame)
       else missed.set(name, frame)
     }
-    for (const frame of missed.values()) this.deliver(frame)
+    return missed.values()
   }
 
   private deliver(frame: LaneFrame): void {
@@ -260,5 +271,23 @@ class LaneHistory {
     if (this.releaseTimer !== null) clearTimeout(this.releaseTimer)
     this.releaseTimer = null
     this.parked = null
+  }
+}
+
+type Replay = Generator<number, void>
+
+/** A Broadcast key has one sequence across its text and binary lanes. */
+function replayInOrder(lanes: Replay[]): void {
+  const heads = lanes.map((lane) => ({ lane, next: lane.next() }))
+  for (;;) {
+    let first
+    let seq = Infinity
+    for (const head of heads) {
+      if (head.next.done || head.next.value >= seq) continue
+      seq = head.next.value
+      first = head
+    }
+    if (first === undefined) return
+    first.next = first.lane.next()
   }
 }

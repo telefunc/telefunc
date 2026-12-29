@@ -4,7 +4,6 @@ import { Fifo, MemoryAccount, Outage } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { Replacement, Replacements } from '../../shared/RoomModel.js'
-import type { LaneSubscription } from '../lanes/LaneSubscription.js'
 assertIsNotBrowser()
 
 /** A message with the time at which the store took it, and who sent it. */
@@ -22,10 +21,10 @@ class MissedDeliveries {
   /** The questions to a run of the room's host that ended, by `ackId`. */
   readonly askedHost: string[] = []
   private readonly memory = new MemoryAccount()
-  private readonly lanes = new Map<LaneSubscription, Fifo<MissedMessage>>()
+  private readonly lanes = new Map<string, Fifo<MissedMessage>>()
 
   /** False where the process has no memory left for it. */
-  hold(bytes: number, lane: LaneSubscription, message: MissedMessage): boolean {
+  hold(bytes: number, lane: string, message: MissedMessage): boolean {
     if (!this.memory.tryHold(bytes)) return false
     if (message.from !== null) this.senders.add(message.from)
     const messages = this.lanes.get(lane) ?? new Fifo<MissedMessage>()

@@ -37,7 +37,7 @@ import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
-import { evictMember } from './store/members.js'
+import { evictMember, type Removed } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
@@ -259,7 +259,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
-    const member = { id, meta: this.model.metaOf(id) }
+    const member = this.departing(id)
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     this.tellLeave(id, cause)
   }
@@ -269,8 +269,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   async removeDepartedMember(id: string): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
-    await this.admissions.evictOrLater(id, cause)
+    await this.admissions.evictOrLater(this.departing(id), cause)
     this.tellLeave(id, cause)
+  }
+
+  /** Member `id`, for its leave. A replacement that joined here can leave before the next roster read tells its join. */
+  private departing(id: string): Removed {
+    return { id, meta: this.model.metaOf(id) ?? this.localParticipants.get(id)?.meta }
   }
 
   /** The member's holder is told now, also where the others are told later. */
