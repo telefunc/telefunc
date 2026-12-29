@@ -5,6 +5,7 @@ import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { markHandled } from '../../../utils/markHandled.js'
+import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type {
   Answers,
@@ -18,6 +19,7 @@ import type {
 } from './linkProtocol.js'
 import { CallNotSent, CallTimedOut, restoredError } from './transientRetry.js'
 import { CLOUDFLARE_RETRY_WINDOW_MS, isOverloaded } from './transientRetry.js'
+import { OpenTurns } from './OpenTurns.js'
 import { TakePace } from './TakePace.js'
 import {
   LinkPressure,
@@ -131,6 +133,7 @@ class Links {
   private readonly pressure: LinkPressure<Entry, Line>
   private readonly pauses = new Map<string, { until: number; error: unknown }>()
   private sweepAt = 0
+  private readonly openTurns = new OpenTurns()
   /** The bytes of the frames whose calls wait on a newer frame's answer. */
   private replacedBytes = 0
   /** The frames whose answer such calls wait on. */
@@ -246,28 +249,26 @@ class Links {
   }
 
   /** What `open` opens beside the calls, as a WebSocket: the calls to `target` made from
-   *  here on go once it is open. `onLate` gets one that opened past the deadline. */
-  async openFirst<T>(
-    target: LinkTarget,
-    open: () => Promise<T>,
-    { onLate, ...options }: CallOptions & { onLate: (opened: T) => void },
-  ): Promise<T> {
-    this.checkWanted(target.name, options)
-    let waiting = true
+   *  here on go once it is open. `onLate` gets one that opened too late. */
+  async openFirst<T>(target: LinkTarget, open: () => Promise<T>, onLate: (opened: T) => void): Promise<T> {
+    this.checkWanted(target.name, { paused: true })
     const opening = async () => {
-      try {
-        const opened = await open()
-        if (!waiting) onLate(opened)
-        return async () => opened
-      } catch (error) {
-        this.pauseIfOverloaded(target.name, error)
-        throw error
-      }
+      const opened = await this.openTurns.run(() => this.openInTime(target, open, onLate))
+      return async () => opened
     }
+    return await this.call(target, opening())
+  }
+
+  private async openInTime<T>({ name }: LinkTarget, open: () => Promise<T>, onLate: (opened: T) => void): Promise<T> {
+    const opening = open()
     try {
-      return await this.call(target, opening(), options)
-    } finally {
-      waiting = false
+      return await raceTimeout(opening, CLOUDFLARE_RETRY_WINDOW_MS, () => {
+        void opening.then(onLate, () => {})
+        throw new CallTimedOut(name)
+      })
+    } catch (error) {
+      this.pauseIfOverloaded(name, error)
+      throw error
     }
   }
 

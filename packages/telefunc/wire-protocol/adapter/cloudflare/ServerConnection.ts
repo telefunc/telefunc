@@ -4,11 +4,12 @@ export type { ScopeAttempt, ServerMethods, WebSocketEnd }
 import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { markHandled } from '../../../utils/markHandled.js'
+import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { extensionStub } from './extensions.js'
 import { viewedInvoke, type CallOptions, type Invoke, type Links, type LinkTarget } from './Links.js'
 import type { TelefuncExtensionStub } from './linkProtocol.js'
 import { SERVER_LEFT, type ServerHello } from './ConnectedServers.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry } from './transientRetry.js'
+import { CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry } from './transientRetry.js'
 
 // A session Durable Object's connection to an object it takes messages from. It tells the
 // object that this server is there, for as long as it is, and each write of what the
@@ -73,7 +74,8 @@ class ServerConnection {
   private readonly options: ServerConnectionOptions
   private readonly attempts = new Map<string, ScopeAttempt>()
   private current: Opened | null = null
-  /** The attempts to open it in one `CLOUDFLARE_RETRY_WINDOW_MS`, null after a run of failures. */
+  /** The attempts to open it in one `CLOUDFLARE_RETRY_WINDOW_MS`, from when the first is sent:
+   *  null until then, and after a run of failures. */
   private retry: TransientRetry | null = null
   /** Whether it opened in that window: then the next one follows it, where a first opening gives up. */
   private openedInWindow = false
@@ -180,19 +182,12 @@ class ServerConnection {
   /** Opens it with the first scope wanted, and takes the others once it is open. */
   private open(): Opened {
     clearTimeout(this.reopenTimer)
-    if (this.retry === null || (this.openedInWindow && Date.now() >= this.retry.deadline)) {
-      this.retry = new TransientRetry()
-      this.openedInWindow = false
-    }
     const { links, target, extension, newName, connect } = this.options
     const scopes = this.wantedScopes()
     const name = newName()
     const hello = { connection: name, extension, scope: scopes[0] ?? null }
-    const ready = links.openFirst(target, () => connect(target, hello), {
-      deadline: this.retry.deadline,
-      paused: true,
-      onLate: (socket) => socket.close(REPLACED, 'late'),
-    })
+    const closeLate = (socket: WebSocketEnd) => socket.close(REPLACED, 'late')
+    const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(target, hello)), closeLate)
     const opened = {
       name,
       ready: markHandled(ready),
@@ -203,6 +198,18 @@ class ServerConnection {
     this.current = opened
     void this.establish(opened, scopes)
     return opened
+  }
+
+  /** The window an attempt is in as it is sent. */
+  private windowNow(): TransientRetry {
+    if (this.openedInWindow && this.windowOver()) this.retry = null
+    if (this.retry === null) this.openedInWindow = false
+    this.retry ??= new TransientRetry()
+    return this.retry
+  }
+
+  private windowOver(): boolean {
+    return this.retry !== null && Date.now() >= this.retry.deadline
   }
 
   private wantedScopes(): string[] {
@@ -262,11 +269,15 @@ class ServerConnection {
     }
   }
 
-  /** In its place among what this server sends the object. */
-  private call<T>(opened: Opened, invoke: Invoke<ServerMethods, T>): Promise<T> {
+  /** In its place among what this server sends the object; its time runs from when the
+   *  connection is open. */
+  private async call<T>(opened: Opened, invoke: Invoke<ServerMethods, T>): Promise<T> {
     const { links, target } = this.options
-    const invokeWhenOpen = viewedInvoke(serverMethodsOf, whenOpen(opened, invoke))
-    return links.call(target, invokeWhenOpen, { deadline: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS })
+    const answer = markHandled(links.call(target, viewedInvoke(serverMethodsOf, whenOpen(opened, invoke))))
+    await opened.ready
+    return await raceTimeout(answer, CLOUDFLARE_RETRY_WINDOW_MS, () => {
+      throw new CallTimedOut(target.name)
+    })
   }
 
   /** It ended, or what the object holds of it isn't known: another one opens at once, then
@@ -276,9 +287,10 @@ class ServerConnection {
     this.current = null
     void closeOnceOpen(opened, REPLACED, 'replaced')
     for (const attempt of [...this.attempts.values()]) attempt.lost()
-    if (this.retry === null || (opened.established && Date.now() >= this.retry.deadline)) return this.reopen()
-    const reason = this.retry.reasonFor(error)
-    let delay = this.retry.delayAfter(error)
+    if (opened.established && this.windowOver()) return this.reopen()
+    const retry = this.retry ?? new TransientRetry()
+    const reason = retry.reasonFor(error)
+    let delay = retry.delayAfter(error)
     if (delay === null) {
       this.retry = null
       const { links, target } = this.options

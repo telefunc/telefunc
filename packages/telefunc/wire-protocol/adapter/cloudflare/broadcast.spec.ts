@@ -817,6 +817,23 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   })
 
   // A connection the authority refuses is a subscription that failed, as a refused one is on any other backend.
+  it('connections open six at a time, and each has 10 s from when it is sent', async () => {
+    vi.useFakeTimers()
+    const links = createBroadcast().links()
+    let opening = 0
+    let most = 0
+    const open = async () => {
+      most = Math.max(most, ++opening)
+      await new Promise((resolve) => setTimeout(resolve, 4_000))
+      opening--
+    }
+    const opened = Array.from({ length: 24 }, (_, i) => links.openFirst({ name: `key-${i}` }, open, () => {}))
+    const outcomes = Promise.allSettled(opened)
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect((await outcomes).filter(({ status }) => status === 'rejected')).toEqual([])
+    expect(most).toBe(6)
+  })
+
   describe("where the key's authority refuses the connection", () => {
     it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object connects again", async () => {
       vi.useFakeTimers()
