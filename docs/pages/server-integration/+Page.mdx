@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Your app still needs a server for the day you put it online. In this chapter you add one small file for it, and tell your functions who's signed in.
+Give your app a server that runs in development and production, and tell your functions who's signed in.
 
 ## 1. Add a server
 
@@ -38,11 +38,11 @@ export default {
 
 `telefunc.serve()` runs the function that was called, and sends back what it returns. For any other request, Nitro sends your page.
 
-`npm run dev` works as before.
+Restart `npm run dev` and open the URL Nitro prints.
 
 ## 2. Say who's signed in
 
-Your server knows who sent a request. Pass it on as `context`:
+Pass the user as `context`. Replace `server.ts` and add `src/auth.ts`:
 
 ```ts ts-only
 // server.ts
@@ -68,7 +68,7 @@ export default {
 type User = { id: string; name: string }
 
 export async function getUser(_request: Request): Promise<User | null> {
-  // For local development. Use your auth library here before publishing.
+  // A test user for local development
   return { id: '1', name: 'Test user' }
 }
 
@@ -86,11 +86,13 @@ Your functions can read `context.user` with `getContext()`.
 
 ## 3. Run it as in production
 
+Stop the development server and run these commands.
+
 ```shell
 npm run build
 node .output/server/index.mjs
 ```
 
-Open `http://localhost:3000`. The `.output` folder is your whole app, so copy it to your server and start it there. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).
+Open `http://localhost:3000`. Once `getUser()` uses your auth library, you can deploy the `.output` folder to your server. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).
 
-Next, <Link href="/permissions">let people change only their own to-dos</Link>.
+Stop this server before you return to development. Next, <Link href="/permissions">let people change only their own to-dos</Link>.

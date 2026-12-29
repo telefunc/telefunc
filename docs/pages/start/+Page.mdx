@@ -1,18 +1,18 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-In this chapter you build a to-do list. The list lives on your server, and the browser reads and changes it by calling functions. It takes about five minutes.
+In this chapter you build a to-do list. The list lives on your server, and the browser reads and changes it by calling functions.
 
 ## 1. Install Telefunc
 
 Start with a new app:
 
 ```shell
-npm create vite@latest my-app -- --template react-ts
+npm create vite@latest my-app -- --template react-ts --no-immediate
 cd my-app
 npm install telefunc
 ```
 
-**Already have an app?** <Link href="/install" /> has the steps for yours, with any framework. Come back for step 3.
+**Already have an app?** <Link href="/install">Choose your setup</Link>. With the Vite plugin, continue here at step 3.
 
 ## 2. Add the plugin
 
@@ -50,7 +50,7 @@ export async function onNewTodo(text: string) {
 }
 ```
 
-In your real app, this is where you use your database and your secrets. The array keeps the example short.
+You'll replace the array with a database in <Link href="/permissions" />.
 
 ## 4. Call it from the browser
 
@@ -79,9 +79,10 @@ export default function TodoList() {
 
   return (
     <form action={add}>
+      <h1>My to-dos</h1>
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
-      <ul>
+      <ul style={{ width: 'fit-content', margin: '1em auto', textAlign: 'left' }}>
         {todos.map((todo, i) => <li key={i}>{todo}</li>)}
       </ul>
     </form>
@@ -188,7 +189,7 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
-Then show the component in your app. In the new app from step 1, this is all of `App.tsx`:
+Then show the component in your app. In the new app from step 1, replace `src/App.tsx` with:
 
 ```tsx ts-only
 // src/App.tsx
