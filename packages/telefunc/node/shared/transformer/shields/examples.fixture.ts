@@ -18,6 +18,23 @@ const writeLink = (i: number) => `
 interface A${i} { child: Link${i + 1}; type: 'a' }
 interface B${i} { child: Link${i + 1}; type: 'b' }
 type Link${i} = A${i} | B${i}`
+/** What tells two returned objects apart: the types of both, and the second object */
+const returnedShapes = [
+  ['a field', "{ kind: 'text' }", "{ kind: 'number' }", "{ kind: 'number' }"],
+  ['a list', '{ items: string[] }', '{ items: number[] }', '{ items: [1] }'],
+  ['a nested object', '{ data: { text: string } }', '{ data: { count: number } }', '{ data: { count: 1 } }'],
+] as const
+const describeShapes = ([difference, text, number, value]: (typeof returnedShapes)[number]): Example => ({
+  name: `a function of one of two returned shapes, told apart by ${difference}`,
+  code: `type TextField = ${text} & { update(value: string): Promise<void> }
+type NumberField = ${number} & { update(value: number): Promise<void> }
+export async function onCall(): Promise<{ field: TextField | NumberField }> {
+  return { field: { ...${value}, update: async () => {} } as NumberField }
+}`,
+  called: '(result.field as NumberField).update',
+  accepted: ['1'],
+  refused: ["'a'"],
+})
 const examples: Example[] = [
   {
     name: 'recursive types',
@@ -444,18 +461,7 @@ export async function onCall(): Promise<{ watch: Watch }> { return { watch: () =
     accepted: ["'count', 1", "'name', 'a'"],
     refused: ["'count', 'a'", "'name', 1"],
   },
-  {
-    name: 'a function of one of several returned shapes',
-    code: `interface TextField { id: number; kind: 'text'; update(value: string): Promise<void> }
-interface NumberField { id: number; kind: 'number'; update(value: number): Promise<void> }
-export async function onCall(): Promise<[NumberField, ...(TextField | NumberField)[]]> {
-  const update = async () => {}
-  return [{ id: 1, kind: 'number', update }, { id: 2, kind: 'text', update: async () => {} }]
-}`,
-    called: 'result[0].update',
-    accepted: ['1'],
-    refused: ["'a'"],
-  },
+  ...returnedShapes.map(describeShapes),
   {
     name: 'a function in a returned value that contains itself',
     code: `type Node = { [K in 'next' | 'onEvent']: K extends 'next' ? Node | null : (x: string) => void }

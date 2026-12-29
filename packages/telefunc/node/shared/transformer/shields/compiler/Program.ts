@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFileSystemLayer } from 'typescript/fs'
-import { SymbolFlags } from 'typescript/sync'
 import type {
   API,
   APIRequestGenerator,
@@ -18,6 +17,7 @@ import type {
 } from 'typescript/sync'
 import { assert } from '../../../../../utils/assert.js'
 import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
+import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
 import { toPosixPath } from '../../../../../utils/path.js'
 import { AppFiles } from './AppFiles.js'
 
@@ -37,23 +37,23 @@ const OPTIONS_WITHOUT_TSCONFIG = {
 /** Without `strict`, TypeScript reads `string | null` as `string`. */
 const FORCED_OPTIONS = { strict: true, skipLibCheck: true, noEmit: true, exactOptionalPropertyTypes: false }
 
-/** The user's TypeScript program for one tsconfig, as its files are on disk. */
+/** The user's TypeScript program for one tsconfig, as its files are on disk. Packages are read once, as Node does. */
 class Program {
   private readonly telefuncFiles = new Set<string>()
   private isStale = false
   private current: Loaded | undefined
-  private readonly helperFile: string
+  private readonly extensionsFile: string
 
   constructor(
     private readonly api: API,
     private readonly options: ProgramOptions,
   ) {
-    this.helperFile = path.posix.join(options.root, '__telefunc_shields.ts')
+    this.extensionsFile = path.posix.join(options.root, '__telefunc_extensions.ts')
   }
 
   /** Reads what changed on disk since the last time. */
   refresh(telefuncFile: string): void {
-    const isNew = !this.telefuncFiles.has(telefuncFile)
+    const isNew = !this.current?.files.has(telefuncFile)
     this.telefuncFiles.add(telefuncFile)
     if (!this.current) {
       this.current = this.load()
@@ -61,7 +61,7 @@ class Program {
     }
     const { changed, deleted } = this.current.files.findChanges()
     if (!isNew && !this.isStale && changed.length === 0 && deleted.length === 0) return
-    this.current = this.reload(this.current, { changed, deleted, invalidateAll: this.isStale })
+    this.current = this.reload(this.current, { changed, deleted })
     this.isStale = false
   }
 
@@ -69,7 +69,7 @@ class Program {
     return this.telefuncFiles.has(telefuncFile)
   }
 
-  /** The next `refresh()` reads everything again: a file that was missing leaves no trace. */
+  /** The next `refresh()` loads the program again, also if no file changed: one that was missing may be there. */
   invalidate(): void {
     this.isStale = true
   }
@@ -86,13 +86,13 @@ class Program {
     return this.api.batch(...questions)
   }
 
+  /** A type that `helperTypes.ts` exports */
   getHelperType(name: string): Type {
     const { checker } = this
-    const symbol = checker.getSymbolOfSourceFile(this.helperFile)
+    const symbol = checker.getSymbolOfSourceFile(getHelperTypesPath())
     assert(symbol)
-    let exported = checker.getExportsOfModule(symbol).find((exported) => exported.name === name)
+    const exported = checker.getExportsOfModule(symbol).find((exported) => exported.name === name)
     assert(exported)
-    if (exported.flags & SymbolFlags.Alias) exported = checker.getAliasedSymbol(exported)
     return checker.getDeclaredTypeOfSymbol(exported)
   }
 
@@ -127,14 +127,14 @@ class Program {
     return { snapshot, compiled, files: new AppFiles(compiled, this.options.tsconfig) }
   }
 
-  /** The program: the user's files, all telefunc files, and a file of ours that only exists for TypeScript */
+  /** The program: the user's files, all telefunc files, our own types, and those of the installed packages */
   private prepare() {
     const { fileNames, options } = this.readConfig()
-    for (const file of fileNames) if (isTypeScriptTelefuncFile(file)) this.telefuncFiles.add(file)
-    const rootFiles = new Set([...fileNames, ...this.telefuncFiles, this.helperFile])
+    for (const file of fileNames) if (isTelefuncFilePath(file) && isTypeScriptFile(file)) this.telefuncFiles.add(file)
+    const rootFiles = new Set([...fileNames, ...this.telefuncFiles, getHelperTypesPath(), this.extensionsFile])
     return {
       settings: { rootFiles: [...rootFiles], compilerOptions: { ...options, ...FORCED_OPTIONS } },
-      fileSystem: createFileSystemLayer([[this.helperFile, this.writeHelper()]]),
+      fileSystem: createFileSystemLayer([[this.extensionsFile, this.importExtensions()]]),
     }
   }
 
@@ -145,24 +145,16 @@ class Program {
     return this.api.parseJsonConfigFileContent(config, { configDirectory: root })
   }
 
-  private writeHelper(): string {
-    const helperTypes = JSON.stringify(getHelperTypesPath())
-    return [
-      // The packages declare their types globally
-      ...this.options.extensions.map((specifier) => `import ${JSON.stringify(specifier)}`),
-      `export type { NamedTypes, ShieldsMarker, Shield } from ${helperTypes}`,
-    ].join('\n')
+  /** The packages declare their types globally. */
+  private importExtensions(): string {
+    return this.options.extensions.map((specifier) => `import ${JSON.stringify(specifier)}`).join('\n')
   }
-}
-
-function isTypeScriptTelefuncFile(file: string): boolean {
-  return isTelefuncFilePath(file) && !/\.[cm]?jsx?$/.test(file)
 }
 
 /** A declaration file once it's built */
 function getHelperTypesPath(): string {
   const directory = toPosixPath(path.dirname(fileURLToPath(import.meta.url)))
-  const [built, source] = [`${directory}/helperTypes.d.ts`, `${directory}/helperTypes.ts`]
+  const built = `${directory}/helperTypes.d.ts`
   if (fs.existsSync(built)) return built
-  return source
+  return `${directory}/helperTypes.ts`
 }

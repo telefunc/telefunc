@@ -12,7 +12,7 @@ import { getRefs, replaceRefs } from './refs.js'
 type ShieldTable = { entries: Entry[]; telefunctions: Map<string, Ref> }
 
 /** Makes the table that the server reads. Most types that a telefunction returns stay out of it: the server only needs
- *  those that lead to a function or a channel. */
+ *  those that lead to a function or a channel, and what tells them apart. */
 function makeTable({ types, telefunctions }: FoundTypes): ShieldTable {
   const maker = new TableMaker(types)
   const added = new Map<string, Ref>()
@@ -23,10 +23,10 @@ function makeTable({ types, telefunctions }: FoundTypes): ShieldTable {
 class TableMaker {
   /** The place in the table of each type that's in it, by its place among the types found */
   private readonly places = new Map<number, number>()
-  private readonly withLiveValues: Set<number>
+  private readonly needed: Set<number>
 
   constructor(private readonly types: readonly FoundType[]) {
-    this.withLiveValues = this.findWithLiveValues()
+    this.needed = this.findNeeded()
   }
 
   /** Gives the type's place in the table. */
@@ -50,20 +50,12 @@ class TableMaker {
   private isUsed(place: number): boolean {
     const position = this.types[place]?.position
     if (position === 'argument' || position === 'message') return true
-    return this.withLiveValues.has(place) || this.isTag(place)
+    return this.needed.has(place)
   }
 
-  /** Whether it tells the members of a union apart: `{ type: 'text' } | { type: 'number' }` */
-  private isTag(ref: Ref): boolean {
-    const target = this.resolve(ref)
-    if (typeof target === 'string') return target === 'null' || target === 'undefined'
-    const entry = this.getEntry(target)
-    if (entry.kind === 'union') return entry.members.every((member) => this.isTag(member))
-    return entry.kind === 'const' || entry.kind === 'bigint'
-  }
-
-  /** The types of functions and channels, and all types that contain one */
-  private findWithLiveValues(): Set<number> {
+  /** The types of functions and channels, all types that contain one, and all that a union with one is made of: by it the
+   *  server tells the members apart. */
+  private findNeeded(): Set<number> {
     const holders = new Map<Ref, number[]>()
     const found = new Set<number>()
     for (const [place, { read }] of this.types.entries()) {
@@ -78,7 +70,21 @@ class TableMaker {
     for (const place of found) {
       for (const holder of holders.get(place) ?? []) found.add(holder)
     }
-    return found
+    const compared = new Set<number>()
+    for (const place of found) {
+      if (this.getEntry(place).kind === 'union') this.addParts(place, compared)
+    }
+    return new Set([...found, ...compared])
+  }
+
+  /** Adds all that the type at `place` is made of. */
+  private addParts(place: number, parts: Set<number>): void {
+    for (const ref of getRefs(this.getEntry(place))) {
+      const part = this.resolve(ref)
+      if (typeof part === 'string' || parts.has(part)) continue
+      parts.add(part)
+      this.addParts(part, parts)
+    }
   }
 
   /** Follows a type that was found to be the same as another one. */

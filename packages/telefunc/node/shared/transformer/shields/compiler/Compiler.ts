@@ -19,7 +19,8 @@ type App = {
 class Compiler {
   private readonly api: API
   private readonly programs = new Map<string | undefined, Program>()
-  /** By the nearest `tsconfig.json`: the last program found from there */
+  /** By the nearest `tsconfig.json`: the program that a file from there was found in last. Asking TypeScript for it takes
+   *  long. */
   private readonly nearby = new Map<string | undefined, Program>()
 
   constructor(private readonly app: App) {

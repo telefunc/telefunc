@@ -8,9 +8,9 @@ import type { Problem } from './compiler/TypeQueue.js'
 const MAX_ERRORS = 3
 
 /** Tells the user which argument the server can't check, and what to do about it. */
-function describeProblem({ path, type, reason }: Problem, telefuncFile: string, program: Program): string {
+function describeProblem({ path: at, type, reason }: Problem, telefuncFile: string, program: Program): string {
   const lines = [
-    `${telefuncFile}: The type of ${describePath(path)} ${reason}, so what a page sends for it can't be checked.`,
+    `${telefuncFile}: The type of ${describePath(at)} ${reason}, so what a page sends for it can't be checked.`,
   ]
   if (type.flags & TypeFlags.Any) lines.push(...getErrors(telefuncFile, program))
   else lines.push(`  ${program.checker.typeToString(type)}`)
@@ -31,13 +31,9 @@ function getErrors(telefuncFile: string, program: Program): string[] {
     // `tsconfig.json`
     if (!source) continue
     for (const { pos, text } of program.compiled.getSemanticDiagnostics(file)) {
-      errors.push(`  ${path.posix.basename(file)}:${getLine(source.text, pos)}: ${text}`)
+      errors.push(`  ${path.posix.basename(file)}:${source.getLineAndCharacterOfPosition(pos).line + 1}: ${text}`)
       if (errors.length === MAX_ERRORS) return errors
     }
   }
   return errors
-}
-
-function getLine(text: string, position: number): number {
-  return text.slice(0, position).split('\n').length
 }

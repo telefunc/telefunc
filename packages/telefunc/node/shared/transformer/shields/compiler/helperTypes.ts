@@ -1,4 +1,4 @@
-// Compiler.ts adds this file to the user's TypeScript program, to look up types in it.
+// Program.ts adds this file to the user's TypeScript program, to look up types in it.
 
 // Without `Map` and `Set` in the user's `lib`, they would be unknown types
 /// <reference lib="es2015.collection" preserve="true" />

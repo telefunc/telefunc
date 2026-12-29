@@ -1,6 +1,7 @@
 export { generateShields }
 
-import { assertUsage } from '../../../../utils/assert.js'
+import { assertUsage, assertWarning } from '../../../../utils/assert.js'
+import { isWebContainer } from '../../../../utils/isWebContainer.js'
 import type { ExportList } from '../getExportList.js'
 import { useProgram, type App } from './compiler/Compiler.js'
 import type { Program } from './compiler/Program.js'
@@ -9,7 +10,7 @@ import { describeProblem } from './describeProblem.js'
 import { makeTable, type ShieldTable } from './makeTable.js'
 
 type TelefuncFile = {
-  path: string
+  telefuncFile: string
   exportList: ExportList
   app: App
   /** Gets the other files that decide the types: once one of them changes, the code is to be generated again. */
@@ -18,21 +19,31 @@ type TelefuncFile = {
 
 /** The code that tells the server the types of a telefunc file's functions, see `setShields()`. It throws if the server
  *  couldn't check an argument. */
-function generateShields({ path, exportList, app, addDependencies }: TelefuncFile): string {
-  const generated = useProgram(path, app, (program) => {
-    addDependencies(program.getDependencies(path))
-    return generate(path, exportList, program)
+function generateShields({ telefuncFile, exportList, app, addDependencies }: TelefuncFile): string {
+  if (isWebContainer()) {
+    assertWarning(
+      false,
+      "TypeScript 7 doesn't run on StackBlitz yet, so Telefunc can't read the types of telefunctions: there, a telefunction with arguments needs shield(), see https://telefunc.com/shield",
+      { onlyOnce: true },
+    )
+    return ''
+  }
+  const generated = useProgram(telefuncFile, app, (program) => {
+    addDependencies(program.getDependencies(telefuncFile))
+    return generate(telefuncFile, exportList, program)
   })
+  // Not thrown inside `useProgram()`: that would take it for a failure of TypeScript.
   if ('problem' in generated) assertUsage(false, generated.problem)
   return generated.code
 }
 
-function generate(path: string, exportList: ExportList, program: Program): { code: string } | { problem: string } {
-  const found = new TelefuncFileReader(program).read(path)
+type Generated = { code: string } | { problem: string }
+function generate(telefuncFile: string, exportList: ExportList, program: Program): Generated {
+  const found = new TelefuncFileReader(program).read(telefuncFile)
   const [problem] = found.problems
   if (!problem) return { code: writeCode(makeTable(found), exportList) }
   program.invalidate()
-  return { problem: describeProblem(problem, path, program) }
+  return { problem: describeProblem(problem, telefuncFile, program) }
 }
 
 function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportList): string {
@@ -42,11 +53,6 @@ function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportLi
     if (ref !== undefined) pairs.push(`[${localName ?? exportName}, ${ref}]`)
   }
   if (pairs.length === 0) return ''
-  const table = writeString(JSON.stringify(entries))
+  const table = JSON.stringify(JSON.stringify(entries))
   return `import { __setShields } from "telefunc";\n__setShields(${table}, [${pairs.join(', ')}]);`
-}
-
-/** In single quotes, as JSON is full of double ones */
-function writeString(json: string): string {
-  return `'${json.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
 }

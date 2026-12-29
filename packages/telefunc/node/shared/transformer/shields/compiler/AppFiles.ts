@@ -21,6 +21,10 @@ class AppFiles {
     this.modified = new Map(files.map((file) => [file, getModified(file)]))
   }
 
+  has(file: string): boolean {
+    return this.modified.has(file)
+  }
+
   /** What changed on disk since the program was loaded */
   findChanges(): Changes {
     const changes: Changes = { changed: [], deleted: [] }

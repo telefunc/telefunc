@@ -4,6 +4,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { assert } from '../../../../utils/assert.js'
+import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
 import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
@@ -44,7 +46,7 @@ describe('what TypeScript accepts, and nothing else', () => {
     if (called) {
       const result = await onCall()
       const fn = calls.find(result)
-      const later = findLaters(result, onCall).get(fn)!
+      const later = findLaters(result, onCall)(fn)
       isAccepted = async (args) => !((await checkReturnedCall(fn, args, later)) instanceof ShieldRefusal)
     }
     const getArguments = (...args: unknown[]) => args
@@ -91,7 +93,7 @@ export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> {
     const sent = new LaterCheck(telefuncId)
     await checkCall({ telefunction: onSend, args: [payload], telefuncId, sent: new Map([[payload, sent]]) })
     const result = await onLoad()
-    const returned = findLaters(result, onLoad).get(result.payload)!
+    const returned = findLaters(result, onLoad)(result.payload)
     const isAccepted = (later: LaterCheck, name: string, value: unknown) => !later.getRefusal(name, value)
     expect([isAccepted(sent, 'data', 'a'), isAccepted(sent, 'data', 1)]).toEqual([true, false])
     expect([isAccepted(sent, 'ack', undefined), isAccepted(sent, 'ack', 1)]).toEqual([true, false])
@@ -206,8 +208,8 @@ export async function onLoad() {
       config.log = { shieldErrors: false }
     })
     const result = await onLoad()
-    const laters = findLaters(result, onLoad)
-    const call = async (fn: Function, ...args: unknown[]) => checkReturnedCall(fn, args, laters.get(fn)!)
+    const getLater = findLaters(result, onLoad)
+    const call = async (fn: Function, ...args: unknown[]) => checkReturnedCall(fn, args, getLater(fn))
     expect(await call(result.tag, 'a')).not.toBeInstanceOf(ShieldRefusal)
     expect(await call(result.tag, { of: 1 })).toBeInstanceOf(ShieldRefusal)
     expect(logged.mock.lastCall?.[0]).toContain("0.of: Expected `a type that isn't known to TypeScript`")
@@ -231,13 +233,15 @@ export const onSave = shield(shield.type.string, async (a: Missing) => {})`,
 })
 
 it('reads a file again after a type that it imports was edited, broken or fixed', async () => {
+  write('global.d.ts', 'interface User { id: number }')
   write('todo.ts', `export interface Todo { id: number }`)
   write('edited.telefunc.ts', `import type { Todo } from './todo'\nexport async function onSave(todo: Todo) {}`)
   const { onSave } = await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(true)
   const dependencies: string[] = []
   generate('edited.telefunc.ts', dependencies)
-  expect(dependencies).toContain(path.posix.join(app.root, 'todo.ts'))
+  const [todo, globals] = [path.posix.join(app.root, 'todo.ts'), path.posix.join(app.root, 'global.d.ts')]
+  expect(dependencies).toEqual(expect.arrayContaining([todo, globals]))
 
   write('todo.ts', `export interface Todo { id: number; text: string }`)
   await load('edited.telefunc.ts')
@@ -249,6 +253,31 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   write('todo.ts', `export interface Todo { text: string }`)
   await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ text: 'a' }])).toBe(true)
+})
+
+it('reads a telefunc file again that was deleted and comes back', async () => {
+  write('one.telefunc.ts', 'export async function onOne(id: number) {}')
+  write('other.telefunc.ts', 'export async function onOther(id: number) {}')
+  const before = generate('one.telefunc.ts', [], ['onOne'])
+  fs.rmSync(path.posix.join(app.root, 'one.telefunc.ts'))
+  write('other.telefunc.ts', 'export async function onOther(id: string) {}')
+  generate('other.telefunc.ts')
+  write('one.telefunc.ts', 'export async function onOne(id: number) {}')
+  expect(generate('one.telefunc.ts', [], ['onOne'])).toBe(before)
+})
+
+it('finds the tsconfig that a tsconfig refers to', async () => {
+  const { compilerOptions } = JSON.parse(fs.readFileSync(path.posix.join(app.root, 'tsconfig.json'), 'utf8'))
+  const paths = { '#id': ['./src/id.ts'] }
+  write('referring/tsconfig.json', JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }))
+  write(
+    'referring/tsconfig.app.json',
+    JSON.stringify({ compilerOptions: { ...compilerOptions, composite: true, paths }, include: ['src'] }),
+  )
+  write('referring/src/id.ts', 'export type Id = `id-${number}`')
+  write('referring/src/id.telefunc.ts', `import type { Id } from '#id'\nexport async function onLoad(id: Id) {}`)
+  const { onLoad } = await load('referring/src/id.telefunc.ts')
+  expect([await isCallAccepted(onLoad, ['id-1']), await isCallAccepted(onLoad, ['a'])]).toEqual([true, false])
 })
 
 /** The example, with a function for each of its calls that TypeScript checks */
@@ -269,12 +298,13 @@ function writeCalls({ code, called, typeArguments = '', accepted, refused }: Exa
 }
 
 function write(file: string, content: string): void {
+  fs.mkdirSync(path.dirname(path.posix.join(app.root, file)), { recursive: true })
   fs.writeFileSync(path.posix.join(app.root, file), content)
 }
 
 function generate(file: string, dependencies: string[] = [], names: string[] = []): string {
   return generateShields({
-    path: path.posix.join(app.root, file),
+    telefuncFile: path.posix.join(app.root, file),
     exportList: names.map((exportName) => ({ exportName, localName: null })),
     app,
     addDependencies: (files) => dependencies.push(...files),
@@ -309,12 +339,16 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
 }
 
 /** What checks the page's calls of the functions in `result` */
-function findLaters(result: unknown, onCall: Function): Map<unknown, LaterCheck> {
+function findLaters(result: unknown, onCall: Function): (value: unknown) => LaterCheck {
   const found = new Map<unknown, LaterCheck>()
-  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result, { has: () => true })) {
-    const later = new LaterCheck(telefuncId)
-    later.addType(type)
-    found.set(value, later)
+  const resultType = getResultType(onCall)
+  assert(resultType)
+  for (const [value, type] of findLiveTypes(resultType, result, { has: () => true })) {
+    getOrCreate(found, value, () => new LaterCheck(telefuncId)).addType(type)
   }
-  return found
+  return (value) => {
+    const later = found.get(value)
+    assert(later)
+    return later
+  }
 }
