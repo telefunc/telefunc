@@ -121,6 +121,8 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
 
   const { telefuncFilePath, telefunctionName, streamTransport, args } = envelope
   const telefuncId = { telefunctionName, telefuncFilePath }
+  // Not in `parseCall()`, which would keep the text in memory until the call ends.
+  const isSuspicious = mayHoldPrototypeKey(text)
 
   return {
     telefuncFilePath,
@@ -133,7 +135,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       try {
         const requestExtensions = parseTransform(envelope.requestExtensions) as typeof envelope.requestExtensions
         const parsed = parseArguments({ args, telefuncId, requestContext, gcRegistry, reviverContext })
-        if (mayHoldPrototypeKey(text)) assertNoPrototypeKey([parsed.telefunctionArgs, requestExtensions])
+        if (isSuspicious) assertNoPrototypeKey([parsed.telefunctionArgs, requestExtensions])
         return { isMalformedRequest: false, ...parsed, requestExtensions }
       } catch (err) {
         logParseException(err, runContext)
