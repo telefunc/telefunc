@@ -192,8 +192,8 @@ function allow(room: Room, permissions: RoomPermissions): void {
   server.roomStatics.allow(room, permissions)
 }
 
-/** Runs `run` on one server at a time: the first that calls this for a room, and another
- *  one with the room open once that server is gone. `run` gets the room and its host, and
+/** Runs `run` on one server at a time: the first that calls this for a room and, once that
+ *  server is gone, another one that called it. `run` gets the room and its host, and
  *  returns what stops it; the next run finds what this one saved with `host.setMeta()` in
  *  `host.meta`. Resolves to the host, who stays the same whichever server runs it. */
 function host<
@@ -204,8 +204,8 @@ function host<
   H extends ParticipantMeta = ParticipantMeta,
 >(
   room: Room<M, P, Pub, Pres>,
-  run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<H, Pub, Pres>) => StopHost | Promise<StopHost>,
-): Promise<RemoteParticipant<H, Pub, Pres>>
+  run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<Partial<H>, Pub, Pres>) => StopHost | Promise<StopHost>,
+): Promise<RemoteParticipant<Partial<H>, Pub, Pres>>
 async function host(
   room: Room,
   run: (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>,

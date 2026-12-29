@@ -289,7 +289,7 @@ Pass `{ identity, reason }` to remove all of a user's participants. Their `me.on
 
 ## Run a game loop or a bot on the server
 
-With `Room.host()`, one server at a time runs your loop. If that server stops, another one that has the room open runs it within seconds:
+With `Room.host()`, one server at a time runs your loop. If that server stops, another one that called `Room.host()` for the room runs it within seconds:
 
 ```ts
 // Game.telefunc.ts
@@ -305,7 +305,7 @@ export async function onJoinGame(gameId: string) {
   return { room, host }
 }
 
-function runGame(room: Room, host: LocalParticipant<GameState>) {
+function runGame(room: Room, host: LocalParticipant<Partial<GameState>>) {
   const game = createGame(host.meta)
   host.listen((move, { from }) => from && game.move(from.id, move))
   const tick = setInterval(() => host.publish(game.state(), { track: 'state', lossy: true }), 50)
