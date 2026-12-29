@@ -1,6 +1,6 @@
 export { configUser as config }
 export { getServerConfig }
-export { getServerOnlySettings }
+export { getServerSettings }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
@@ -396,15 +396,15 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The names of the settings this process has set that a production server needs. The build reads `shield`,
- *  `disableNamingConvention` is about warnings in development, and an extension adds itself to `extensions`. */
-function getServerOnlySettings(): string[] {
-  const { shield, disableNamingConvention, extensions, ...settings } = configState
+/** The names of the settings this process has set that a server reads. The build reads `shield`, and an extension adds
+ *  itself to `extensions`. */
+function getServerSettings(): string[] {
+  const { shield, extensions, ...settings } = configState
   const names: string[] = []
   for (const [name, value] of Object.entries(settings)) {
     // `stream`, `channel` and `broadcast` are empty until the user sets them.
     if (isObject(value) && Object.keys(value).length === 0) continue
-    names.push(`config.${name}`)
+    names.push(name)
   }
   return names
 }

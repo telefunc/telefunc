@@ -22,7 +22,11 @@ onLoad()
 function plugin(): any {
   assertUsage(
     arguments.length === 0,
-    "`telefunc()` takes no settings: set `config` (`import { config } from 'telefunc'`) in your server file, but `config.shield` in your Vite config. If your dev server doesn't load your server file, also set `config.disableNamingConvention` in your Vite config.",
+    [
+      "`telefunc()` takes no settings: set `config` (`import { config } from 'telefunc'`) in your server file,",
+      'but `config.shield` in your Vite config.',
+      "If your dev server doesn't load your server file, also set `config.disableNamingConvention` in your Vite config.",
+    ].join(' '),
   )
 
   const plugins: Plugin[] = [
