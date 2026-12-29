@@ -107,7 +107,7 @@ describe('types that the server cannot check', () => {
     [
       'a type that is not found',
       `import type { Missing } from './missing'
-export async function onSave(id: number, todo: { tags: Missing[] }) {}`,
+export async function onSave(id: number, ...rest: [todo: { tags: Missing[] }]) {}`,
       ["`1.tags.[]` of `onSave()` isn't known to TypeScript", "Cannot find module './missing'"],
     ],
     [

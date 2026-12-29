@@ -27,7 +27,7 @@ class ListReader {
       tuple.getTarget.gen(),
       this.program.checker.getTypeArguments.gen(tuple),
     )
-    const refs = types.map((type, i) => this.queue.add(type, inside(at, String(i))))
+    const refs = types.map((type, i) => this.queue.add(type, inside(at, String(first.length + i))))
     if (refs.length === fixedLength) return { kind: 'list', first: [...first, ...refs] }
     const lastStart = elementFlags.findLastIndex((flags) => flags & ElementFlags.NonRequired) + 1
     return {
