@@ -41,9 +41,9 @@ For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
 ## Where you can call it {#access}
 
-Anywhere in a telefunction, in the functions it calls, and after an `await`.
+Read the user in the telefunction or a helper it calls. If you return a function or register a listener, keep the user in a variable for it to use.
 
-Outside a telefunction there's no request, and `getContext()` throws. In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
 On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
 

@@ -26,15 +26,12 @@ Move non-function exports outside your `.telefunc.ts` file:
 ```ts ts-only
 // components/NewsletterForm.telefunc.ts
 
-// @docpress-replace isValidEmail2 isValidEmail
-import { isValidEmail2 } from './NewsletterForm/validation' // [!code ++]
+import { isValidEmail } from './NewsletterForm/validation' // [!code ++]
 
 export async function onNewSubscription(email: string) {
   if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
-
-export const isValidEmail = /^\S+@\S+\.\S+$/ // [!code --]
 ```
 
 <FileAdded>

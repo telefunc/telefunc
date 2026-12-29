@@ -9,11 +9,12 @@ Refuse a call. The caller gets nothing back but the value you choose to send:
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
+import { db } from './prisma/db'
 
 export async function onDeleteTodo(id: number) {
   const { user } = getContext()
   if (!user) throw Abort('signed-out')
-  await Todo.delete({ id, userId: user.id })
+  return await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
 }
 ```
 
@@ -29,9 +30,11 @@ To tell the user something they can fix, such as "This name is taken", return it
 // Environment: client
 
 import { Abort } from 'telefunc/client'
+import { onDeleteTodo } from './TodoList.telefunc'
 
 try {
-  await onDeleteTodo(id)
+  const deleted = await onDeleteTodo(id)
+  if (deleted) removeTodoFromList(id)
 } catch (err) {
   if (!(err instanceof Abort)) throw err
   console.log(err.abortValue) // 'signed-out'

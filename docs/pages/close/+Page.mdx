@@ -48,10 +48,19 @@ To stop at once, pass the call itself. It rejects with an `Abort` error:
 ```ts
 // Environment: client
 
-import { abort } from 'telefunc/client'
+import { Abort, abort } from 'telefunc/client'
+import { onLoadDashboard } from './Dashboard.telefunc'
 
 const call = onLoadDashboard()
 cancelButton.onclick = () => abort(call)
+
+try {
+  const { name, report } = await call
+  showTitle(name)
+  showReport(await report)
+} catch (err) {
+  if (!(err instanceof Abort)) throw err
+}
 ```
 
 If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { signal })`</Link>.
