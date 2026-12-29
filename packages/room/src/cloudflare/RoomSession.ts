@@ -1,11 +1,10 @@
-export { currentRoomSessionSubscriptions }
+export { currentRoomSession }
 
 import {
   type BackendReceiver,
   type CloudflareMember,
   type DriverAttempt,
   currentCloudflareMember,
-  hostLocal,
   viewedInvoke,
   type CallOptions,
   type Invoke,
@@ -26,21 +25,16 @@ import {
   type CloudflareRoomAuthorityStub,
 } from './objects.js'
 
-const ROOM_SESSION = Symbol.for('telefunc.room.cloudflareSession')
-
-/** The Room subscriptions of the session DO whose call this is, made by the first Room
- *  call made in it; null outside a session DO's call. */
-function currentRoomSessionSubscriptions(): RoomSessionSubscriptions | null {
-  return hostLocal(ROOM_SESSION, (host) => {
-    if (host.id === null) return null
-    const member = currentCloudflareMember()
-    assert(member !== undefined) // a session DO's call runs in its Cloudflare session
-    return new RoomSessionSubscriptions(member)
-  })
+/** The session DO whose call this is; null outside one. */
+function currentRoomSession(): RoomSession | null {
+  const member = currentCloudflareMember()
+  if (member === undefined) return null
+  return new RoomSession(member)
 }
 
-/** A session DO's Room subscriptions, and its calls to room authorities. */
-class RoomSessionSubscriptions {
+/** What a session DO does with room authorities: it takes their lanes, joins with an
+ *  inbox, and calls them. */
+class RoomSession {
   private readonly member: CloudflareMember
 
   constructor(member: CloudflareMember) {

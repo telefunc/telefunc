@@ -10,6 +10,7 @@ import {
 } from 'telefunc/__internal'
 import type { RoomDriver, RoomSubscriptionSource } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
 import { RoomStore, type RoomReads } from './RoomStore.js'
 
@@ -63,7 +64,7 @@ class RoomPlane {
 
   /** `RoomDriver.checkInMs`. */
   get checkInMs(): number {
-    return this.driver.checkInMs
+    return this.driver.checkInMs ?? ROOM_HEARTBEAT_INTERVAL_MS
   }
 
   /** `RoomDriver.closesUnheld`. */

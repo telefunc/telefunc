@@ -425,7 +425,7 @@ class RoomAuthority {
     join: OperationCall<'join'>,
     inbox: InboxTake,
   ): Promise<OperationWire<OperationValue['join']> | null> {
-    if (!this.servers.has(inbox.connection)) return null
+    if (!this.servers.hasConnection(inbox.connection)) return null
     return this.operate(inc, decodeOperationCall(join), { take: inbox, valueOf: joinValueOf })
   }
 
@@ -638,7 +638,7 @@ class RoomAuthority {
       const { sql } = tx
       const head = readLiveHead(sql, now)
       const closerStopped = head?.closeLease !== undefined && head.closeLease.until < now
-      const closesAt = closesUnheldAt(sql, now) ?? Infinity
+      const closesAt = closesUnheldAt(sql, now)
       if (!closerStopped && closesAt > now) return null
       assert(head !== null && head.currentInc !== null) // an open or a closing head names its incarnation
       const inc = head.currentInc
@@ -740,7 +740,7 @@ class RoomAuthority {
   private scheduleMaintenanceIfNeeded(): Promise<void> {
     const now = Date.now()
     const { sql } = this.ctx.storage
-    const closesAt = closesUnheldAt(sql, now) ?? Infinity
+    const closesAt = closesUnheldAt(sql, now)
     const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
     const current = this.alarmAt
     let nextAlarm = Math.min(sweepAt, closesAt)

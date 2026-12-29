@@ -20,12 +20,7 @@ import {
   SCOPE_REFUSED_STATUS,
   SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
-import {
-  ConnectedServers,
-  SERVER_LEFT,
-  SERVER_TAG,
-  type ServerHello,
-} from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
+import { ConnectedServers, SERVER_TAG, type ServerHello } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
 import { SERVERS_EXTENSION, type ServerMethods } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
 import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
@@ -44,7 +39,6 @@ import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
-  type ServerEnd,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
 import {
@@ -159,7 +153,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private keySequences: SequenceBlocks | undefined
     private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
     private readonly serverMethods: ServerMethods = {
-      take: async (connection, scopes) => this.takeScopes(connection, scopes),
+      take: async (connection, scopes) => this.servers().take(connection, scopes),
       release: async (connection, scopes) => this.servers().release(connection, scopes),
       isHere: async (server) => server === this.member.hostKey,
     }
@@ -180,7 +174,14 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return this.session
     }
 
-    private servers = (): ConnectedServers => (this.connectedServers ??= new ConnectedServers(this.ctx))
+    private servers = (): ConnectedServers =>
+      (this.connectedServers ??= new ConnectedServers(this.ctx, {
+        hasScope: (scope) => this.ownExtension()?.hasScope?.(scope) !== false,
+        serverEnded: (server, end) => {
+          const ending = this.ownExtension()?.serverEnded?.(server, end)
+          if (ending !== undefined) this.ctx.waitUntil(ending)
+        },
+      }))
 
     private sequences = (): SequenceBlocks => (this.keySequences ??= new SequenceBlocks(this.ctx.storage.sql))
 
@@ -200,11 +201,18 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const durableObject = extension.durableObject(this.ctx, {
         servers: this.servers(),
         isHere: (server) => broadcast.isHere(links, server),
-        regions: broadcast.regions(links, this.giveUpConnections),
+        regions: broadcast.regions(links, (sessions) => this.servers().reconnect(sessions)),
         links,
       })
       this.extension = { name, durableObject }
       return durableObject
+    }
+
+    /** That of the extension this Durable Object belongs to, if it belongs to one. */
+    private ownExtension = (): CloudflareExtensionDurableObject | undefined => {
+      const name = this.getStoredExtension()
+      if (name === undefined) return undefined
+      return this.getExtensionDurableObject(name)
     }
 
     /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
@@ -221,48 +229,13 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** A server opens its connection. */
     private connectServer = (hello: ServerHello): Response => {
-      let durableObject: CloudflareExtensionDurableObject | undefined
-      if (hello.extension !== null) durableObject = this.claimedBy(hello.extension)
-      if (hello.scope !== null && durableObject?.hasScope?.(hello.scope) === false) {
-        return new Response(null, { status: SCOPE_REFUSED_STATUS })
-      }
+      if (hello.extension !== null) this.claimedBy(hello.extension)
       const { 0: theirs, 1: ours } = new WebSocketPair()
-      const replaced = this.servers().open(ours, hello)
-      if (replaced !== null) this.serverEnded(replaced, 'gone')
+      if (!this.servers().open(ours, hello)) return new Response(null, { status: SCOPE_REFUSED_STATUS })
       return new Response(null, { status: 101, webSocket: theirs })
     }
 
-    private takeScopes = (connection: string, scopes: string[]): string[] | null => {
-      const refused: string[] = []
-      const name = this.getStoredExtension()
-      if (name !== undefined) {
-        const durableObject = this.getExtensionDurableObject(name)
-        refused.push(...scopes.filter((scope) => durableObject.hasScope?.(scope) === false))
-      }
-      const taken = scopes.filter((scope) => !refused.includes(scope))
-      if (!this.servers().take(connection, taken)) return null
-      return refused
-    }
-
-    private giveUpConnections = (sessions: string[]): void => {
-      for (const server of this.servers().reconnect(sessions)) this.serverEnded(server, 'broke')
-    }
-
-    private serverEnded = (server: string, end: ServerEnd): void => {
-      const name = this.getStoredExtension()
-      if (name === undefined) return
-      const ending = this.getExtensionDurableObject(name).serverEnded?.(server, end)
-      if (ending !== undefined) this.ctx.waitUntil(ending)
-    }
-
     private isServerSocket = (ws: WebSocket): boolean => this.ctx.getTags(ws).includes(SERVER_TAG)
-
-    private serverSocketClosed = (ws: WebSocket, code: number): void => {
-      const server = this.servers().closed(ws)
-      if (server === null) return
-      if (code === SERVER_LEFT) this.serverEnded(server, 'left')
-      else this.serverEnded(server, 'broke')
-    }
 
     async fetch(request: Request) {
       const hello = request.headers.get(SERVER_HELLO_HEADER)
@@ -292,12 +265,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
-      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, code)
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, code)
       return this.getSession().runInHost(() => crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean))
     }
 
     webSocketError(ws: WebSocket) {
-      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, 1006)
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, 1006)
       return this.getSession().runInHost(() => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
@@ -328,8 +301,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** An extension's `durableObject` schedules its alarms. */
     async alarm(): Promise<void> {
-      const name = this.getStoredExtension()
-      if (name !== undefined) await this.getExtensionDurableObject(name).alarm?.()
+      await this.ownExtension()?.alarm?.()
     }
   }
 

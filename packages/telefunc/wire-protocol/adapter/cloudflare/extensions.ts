@@ -55,15 +55,12 @@ type CloudflareRegions = {
   forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
-type CloudflareLinks = {
-  call: Links['call']
-  pausedFor: Links['pausedFor']
-}
+type CloudflareLinks = Pick<Links, 'call'>
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
   /** The servers with a connection open to this Durable Object, and what each takes. */
-  servers: Pick<ConnectedServers, 'has' | 'hasServer' | 'take' | 'takersOf'>
+  servers: Pick<ConnectedServers, 'hasConnection' | 'hasServer' | 'take' | 'takersOf'>
   /** Asks a server's session Durable Object whether it still is that run: false starts another. */
   isHere(server: string): Promise<boolean>
   /** Sends through Broadcast's regions from this Durable Object. */
