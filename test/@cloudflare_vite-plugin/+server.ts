@@ -74,7 +74,7 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
   private testEffect(frame: Frame): (() => unknown) | null {
     if (frame.kind !== 'deliver') return null
     const { delivery } = frame
-    const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
+    const refused = delivery.routes.find(({ key }) => /^refused-delivery:|inbox:/.test(key))?.key
     const refuses = refused !== undefined && payloadText(delivery).includes('refused')
     if (refuses && !refusedDeliveries.has(refused)) {
       return () => {

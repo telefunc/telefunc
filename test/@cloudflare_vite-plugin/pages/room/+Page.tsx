@@ -35,6 +35,7 @@ import {
   onSendOutcome,
   onBesideRead,
   onSendAfterEnd,
+  onSendRefused,
 } from './Room.telefunc'
 
 type Channels = Awaited<ReturnType<typeof onOrderChannels>>
@@ -131,6 +132,7 @@ function Page() {
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}
       {card('beside-read', () => onBesideRead())}
       {card('send-after-end', () => onSendAfterEnd())}
+      {card('send-refused', () => onSendRefused())}
     </div>
   )
 }

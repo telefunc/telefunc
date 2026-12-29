@@ -32,6 +32,7 @@ export {
   onSendOutcome,
   onBesideRead,
   onSendAfterEnd,
+  onSendRefused,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
@@ -424,6 +425,18 @@ async function onSendOutcome(length: number) {
   return inNewRoom(async (room, id) => {
     const recipient = await room.join()
     return { told: await outcomeOf(Room.send(id, { id: recipient.id }, 'v'.repeat(length))) }
+  })
+}
+
+/** Two private messages at once, the first of which the recipient's session refuses to take. */
+async function onSendRefused() {
+  return inNewRoom(async (room) => {
+    const [sender, recipient] = [await room.join(), await room.join()]
+    const received: unknown[] = []
+    recipient.listen((data) => received.push(data))
+    const told = await Promise.all(['refused', 'after'].map((data) => outcomeOf(sender.send(recipient.id, data))))
+    for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    return { told, received }
   })
 }
 

@@ -44,6 +44,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.logText.includes('Test: a listener throws') ||
       // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery') ||
+      // testRoomRefusedMessage()'s private message, which its room reports as lost.
+      log.logText.includes("Room delivery handoff of 'row-limit:") ||
       // testKilledSession()'s session dies taking a delivery, which workerd and its relay report.
       log.logText.includes('Test: the session was killed') ||
       (killingSession && log.logText.includes('NOSENTRY reporting trace with exception outcome')),
@@ -78,6 +80,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testRoomCreatedInRegion()
   testRoomStorage()
   testRoomHostingAtCommit()
+  testRoomRefusedMessage()
   testServerFirst()
 }
 
@@ -1001,6 +1004,16 @@ function testRoomHostingAtCommit() {
   test("Room: a Room.send() whose tab's lease ended between its lookup and its inbox commit is refused at the commit", async () => {
     await openRoomPage()
     expect(await clickRoomCard(page, 'send-after-end')).deep.equal({ before: 1, after: 0 })
+  })
+}
+
+function testRoomRefusedMessage() {
+  test("Room: a private message the recipient's session refuses is told to its sender as lost, and the next one arrives", async () => {
+    await openRoomPage()
+    expect(await clickRoomCard(page, 'send-refused')).deep.equal({
+      told: ['RoomError', 'resolved'],
+      received: ['after'],
+    })
   })
 }
 

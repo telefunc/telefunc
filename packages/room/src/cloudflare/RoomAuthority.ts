@@ -579,7 +579,8 @@ class RoomAuthority {
     if (isMessageLane(lane) && !lossy) {
       const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
       place = this.kept.keep(keptAs, { scopes, payload, info: mark })
-      before = this.servers.follow(scopes, place.at)
+      // A private message that doesn't arrive is told to its sender, and forgotten here.
+      if (!owed) before = this.servers.follow(scopes, place.at)
     }
     const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, place, before, owed, lossy })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
