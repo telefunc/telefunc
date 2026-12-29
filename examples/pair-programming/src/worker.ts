@@ -50,7 +50,7 @@ const telefunctions = {
     const mayMove = perSecond(LIMITS.presencePerSecond)
     Room.allow(room, {
       presence: (_from, presence) => mayMove() && Presence.safeParse(presence).success,
-      meta: (from, meta) => mayBecome(meta, from.meta, others()),
+      meta: (from, meta) => from.meta !== null && mayBecome(meta, from.meta, others()),
     })
 
     keepUsable(doc)
