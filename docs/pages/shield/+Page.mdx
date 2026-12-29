@@ -89,7 +89,7 @@ For `key: K, value: User[K]`, use `shield()` with a schema for the pair if the v
 The build fails if Telefunc can't resolve an argument's type, e.g. `Pick<User, Key>` when `Key` varies by call.
 For fixed keys, use e.g. `Pick<User, 'id'>`. Use `Partial<User>` only if every field is optional.
 
-On [StackBlitz](https://stackblitz.com) or without Telefunc's Vite or Webpack plugin (e.g. with <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>), use `shield()`. TypeScript infers the argument types from it.
+Without Telefunc's Vite or Webpack plugin (e.g. with <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>), use `shield()`. TypeScript infers the argument types from it.
 
 ## Common types
 

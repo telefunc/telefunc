@@ -1,8 +1,8 @@
-export { readTypes }
+export { startCompiler, readTypes }
 export type { TelefuncFile }
 
 import { assertUsage } from '../../../../../utils/assert.js'
-import { useProgram, type App } from './Compiler.js'
+import { startCompiler, useProgram, type App } from './Compiler.js'
 import { describeProblem } from './describeProblem.js'
 import { readTelefuncFile, type TelefuncFileTypes } from './readTelefuncFile.js'
 

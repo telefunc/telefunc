@@ -1,25 +1,33 @@
 export { generateShields }
 
 import { assertWarning } from '../../../../utils/assert.js'
-import { isWebContainer } from '../../../../utils/isWebContainer.js'
 import type { ExportList } from '../getExportList.js'
+import type { App } from './compiler/Compiler.js'
 import type { TelefuncFile } from './compiler/readTypes.js'
 import { makeTable, type ShieldTable } from './makeTable.js'
 
 /** The code that tells the server the types of a telefunc file's functions, see `setShields()`. It throws if the server
  *  couldn't check an argument. */
 async function generateShields({ exportList, ...file }: TelefuncFile & { exportList: ExportList }): Promise<string> {
-  if (isWebContainer()) {
+  const typescript = await startTypeScript(file.app)
+  if (!typescript) return ''
+  return writeCode(makeTable(await typescript.readTypes(file)), exportList)
+}
+
+/** `undefined` where TypeScript can't run: the server then refuses the arguments that `shield()` doesn't define. */
+async function startTypeScript(app: App) {
+  try {
+    const typescript = await import('./compiler/readTypes.js')
+    await typescript.startCompiler(app)
+    return typescript
+  } catch (err) {
     assertWarning(
       false,
-      "StackBlitz's TypeScript has no API, so Telefunc can't read the types of telefunctions there: a telefunction with arguments needs shield(), see https://telefunc.com/shield",
+      `TypeScript can't run here, so Telefunc can't read the types of telefunctions: define their arguments with shield(), see https://telefunc.com/shield (${err})`,
       { onlyOnce: true },
     )
-    return ''
+    return undefined
   }
-  // Loads TypeScript
-  const { readTypes } = await import('./compiler/readTypes.js')
-  return writeCode(makeTable(await readTypes(file)), exportList)
 }
 
 function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportList): string {

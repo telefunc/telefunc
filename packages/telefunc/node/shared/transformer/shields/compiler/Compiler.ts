@@ -1,4 +1,4 @@
-export { useProgram }
+export { startCompiler, useProgram }
 export type { App, Compiler }
 
 import { API } from 'typescript/async'
@@ -24,12 +24,16 @@ class Compiler {
   private readonly tsconfigs: TsConfigs
   /** By their tsconfig */
   private readonly programs = new Map<string | undefined, Program>()
+  /** TypeScript's first answer. It rejects where TypeScript can't run. */
+  readonly started: Promise<unknown>
   /** Settles once no file is being read. */
-  private idle: Promise<unknown> = Promise.resolve()
+  private idle: Promise<unknown>
 
   constructor(private readonly app: App) {
     this.api = new API({ cwd: app.root })
     this.tsconfigs = new TsConfigs(this.api)
+    this.started = this.untilCrash(this.api.parseCommandLine([]))
+    this.idle = this.started.catch(() => {})
   }
 
   /** Calls `use()` with the program of `telefuncFile`, as it's on disk now. One file waits for the other, as loading
@@ -63,9 +67,14 @@ class Compiler {
   }
 }
 
+/** It rejects where TypeScript can't run. */
+async function startCompiler(app: App): Promise<void> {
+  await getCompiler(app).started
+}
+
 /** Calls `use()` with the program of a telefunc file. If TypeScript fails, the next call starts it anew. */
 async function useProgram<Result>(asked: Asked, app: App, use: (program: Program) => Promise<Result>): Promise<Result> {
-  const compiler = getOrCreate(compilers, app.root, () => new Compiler(app))
+  const compiler = getCompiler(app)
   try {
     return await compiler.use(asked, use)
   } catch (cause) {
@@ -73,4 +82,8 @@ async function useProgram<Result>(asked: Asked, app: App, use: (program: Program
     if (compilers.get(app.root) === compiler) await closeCompiler(app.root)
     throw new Error(`TypeScript failed to read ${asked.telefuncFile}`, { cause })
   }
+}
+
+function getCompiler(app: App): Compiler {
+  return getOrCreate(compilers, app.root, () => new Compiler(app))
 }
