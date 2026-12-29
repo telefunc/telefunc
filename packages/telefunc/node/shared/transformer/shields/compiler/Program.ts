@@ -27,8 +27,10 @@ type Loaded = {
 /** Without `strict`, TypeScript reads `string | null` as `string`. */
 const FORCED_OPTIONS = { strict: true, skipLibCheck: true, noEmit: true, exactOptionalPropertyTypes: false }
 
-/** The user's TypeScript program for one tsconfig, as its files are on disk. Packages are read once, as Node does. */
+/** The user's TypeScript program for one tsconfig, as its files are on disk */
 class Program {
+  /** Before TypeScript read any file */
+  private readonly startedAt = Date.now()
   private readonly telefuncFiles = new Set<string>()
   private isStale = false
   private current: Loaded | undefined
@@ -78,9 +80,8 @@ class Program {
     return this.getLoaded().namedTypes
   }
 
-  /** The app's files that may decide the types of `telefuncFile` */
-  getDependencies(telefuncFile: string): Promise<string[]> {
-    return this.getLoaded().files.getDependencies(telefuncFile)
+  get files(): AppFiles {
+    return this.getLoaded().files
   }
 
   private getLoaded(): Loaded {
@@ -115,7 +116,7 @@ class Program {
       compiled.getSourceFileNames(),
       NamedTypes.load(compiled.getProject().checker, getHelperTypesPath()),
     ])
-    const files = new AppFiles(compiled, names, times, this.options.tsconfig)
+    const files = new AppFiles(compiled, names, times, this.startedAt, this.options.tsconfig)
     return { snapshot, compiled, files, declarations: new Declarations(compiled), namedTypes }
   }
 

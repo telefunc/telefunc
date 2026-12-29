@@ -8,14 +8,20 @@ import type { Program } from './Program.js'
 import { TypeReader } from './TypeReader.js'
 
 /** `telefunctions` are by the names of their exports. */
-type TelefuncFileTypes = { types: readonly FoundType[]; telefunctions: Map<string, Ref>; problems: readonly Problem[] }
+type TelefuncFileTypes = {
+  types: readonly FoundType[]
+  telefunctions: Map<string, Ref>
+  problems: readonly Problem[]
+  /** The files that declare the types */
+  files: Iterable<string>
+}
 
 /** Reads the types of a telefunc file's functions. */
 async function readTelefuncFile(telefuncFile: string, program: Program): Promise<TelefuncFileTypes> {
   const { checker } = program
   const reader = new TypeReader(program)
   const module = await checker.getSymbolOfSourceFile(telefuncFile)
-  if (!module) return { types: [], telefunctions: new Map(), problems: [] }
+  if (!module) return { types: [], telefunctions: new Map(), problems: [], files: [] }
   const exports = await checker.getExportsOfModule(module)
   const refs = await Promise.all(exports.map((exported) => readExport(exported, reader, checker)))
   const telefunctions = new Map<string, Ref>()
@@ -23,8 +29,8 @@ async function readTelefuncFile(telefuncFile: string, program: Program): Promise
     const ref = refs[i]
     if (ref !== undefined) telefunctions.set(name, ref)
   }
-  const { types, problems } = reader.found
-  return { types, telefunctions, problems }
+  const { types, problems, files } = reader.found
+  return { types, telefunctions, problems, files }
 }
 
 /** `undefined` for what isn't a function */

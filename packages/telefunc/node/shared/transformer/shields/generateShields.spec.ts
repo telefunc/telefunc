@@ -277,6 +277,46 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   expect(await isCallAccepted(onSave, [{ text: 'a' }])).toBe(true)
 })
 
+it('reads a file again that declares a global type, wherever it is', async () => {
+  const globals = {
+    'role.ts': "type Role = 'admin' | 'user'",
+    'level.ts': 'const enum Level { low = 1, high }',
+    'member.ts': 'interface Member { role: Role }',
+  }
+  for (const [file, code] of Object.entries(globals)) write(file, `declare global { ${code} }\nexport {}`)
+  write('member.telefunc.ts', 'export async function onSave(member: Member, level: Level) {}')
+  const { onSave } = await load('member.telefunc.ts')
+  expect(await isCallAccepted(onSave, [{ role: 'guest' }, 1])).toBe(false)
+  expect(await isCallAccepted(onSave, [{ role: 'user' }, 1])).toBe(true)
+  const dependencies: string[] = []
+  await generate('member.telefunc.ts', dependencies)
+  expect(dependencies).toEqual(
+    expect.arrayContaining(Object.keys(globals).map((file) => path.posix.join(app.root, file))),
+  )
+  expect(dependencies).not.toContain(path.posix.join(app.root, 'member.telefunc.ts'))
+})
+
+it('reads a file of a package again that declares a type, as `prisma generate` changes it', async () => {
+  const client = 'node_modules/client/index.d.ts'
+  write('node_modules/client/package.json', '{ "name": "client", "types": "index.d.ts" }')
+  write(client, 'export interface User { id: number }')
+  // TypeScript reads the package here, before a telefunction needs it.
+  write('client.ts', `export type { User } from 'client'`)
+  write('user.telefunc.ts', 'export async function onSave(id: number) {}')
+  await load('user.telefunc.ts')
+  write(client, 'export interface User { id: number; age: number }')
+  write('user.telefunc.ts', `import type { User } from 'client'\nexport async function onSave(user: User) {}`)
+  const { onSave } = await load('user.telefunc.ts')
+  await load('user.telefunc.ts')
+  expect(await isCallAccepted(onSave, [{ id: 1, age: 1 }])).toBe(true)
+  for (const name of ['name', 'email']) {
+    write(client, `export interface User { id: number; ${name}: string }`)
+    await load('user.telefunc.ts')
+    expect(await isCallAccepted(onSave, [{ id: 1, [name]: 'a' }])).toBe(true)
+    expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(false)
+  }
+})
+
 it('reads a file again that was saved while TypeScript was reading it', async () => {
   write('imported/id.ts', 'export type Id = number')
   write('raced.telefunc.ts', `import type { Id } from './imported/id'\nexport async function onSave(id: Id) {}`)

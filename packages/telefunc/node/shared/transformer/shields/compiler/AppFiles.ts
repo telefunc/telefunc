@@ -11,26 +11,38 @@ type Times = Map<string, number | undefined>
 /** What changed on disk, and the times as they were at that look */
 type Changes = { changed: string[]; deleted: string[]; times: Times }
 
-/** For a file that TypeScript read before anybody looked at its time. It can have changed since, so it counts as
- *  changed at the next look. */
-const NOT_TAKEN = -1
+/** For a file that may have changed since TypeScript read it: it counts as changed at the next look. */
+const UNKNOWN = -1
 
-/** The app's own files in a loaded TypeScript program: when each was last changed, and what it imports. */
+/** The files in a loaded TypeScript program that can change while the app is developed: when each was last changed, and
+ *  what it imports. They're the app's own files, and those of packages that declare a type of a telefunction: the client of
+ *  an ORM can be generated into `node_modules`. */
 class AppFiles {
   private readonly times: Times
   private readonly imports = new Map<string, Promise<string[]>>()
 
-  /** `names` are the files that TypeScript has read, and `times` were taken before it did. */
+  /** `names` are the files that TypeScript has read since `startedAt`. The `times` of some were taken before it did. */
   constructor(
     private readonly compiled: Compiled,
     names: readonly string[],
     times: Times,
+    private readonly startedAt: number,
     private readonly tsconfig: string | undefined,
   ) {
-    const files = names.filter((file) => !file.includes('/node_modules/'))
-    if (tsconfig) files.push(tsconfig)
-    this.times = new Map(files.map((file) => [file, NOT_TAKEN]))
-    for (const [file, time] of times) if (this.times.has(file)) this.times.set(file, time)
+    const read = new Set(names)
+    if (tsconfig) read.add(tsconfig)
+    this.times = new Map([...times].filter(([file]) => read.has(file)))
+    this.add([...read].filter((file) => !file.includes('/node_modules/')))
+  }
+
+  /** From now on, a change of these files counts too. */
+  add(files: Iterable<string>): void {
+    for (const file of files) {
+      if (this.has(file)) continue
+      let time = getTime(file)
+      if (time === undefined || time >= this.startedAt) time = UNKNOWN
+      this.times.set(file, time)
+    }
   }
 
   has(file: string): boolean {
@@ -50,8 +62,9 @@ class AppFiles {
     return changes
   }
 
-  /** The files that may decide the types of `file`: what it imports, and what's declared globally */
-  async getDependencies(file: string): Promise<string[]> {
+  /** The files that may decide the types of `file`: those that declare them, what it imports, and all that declare
+   *  something globally in a `.d.ts` file */
+  async getDependencies(file: string, declaring: Iterable<string>): Promise<string[]> {
     const found = new Set<string>()
     const add = async (added: string): Promise<void> => {
       if (found.has(added)) return
@@ -60,7 +73,7 @@ class AppFiles {
       await Promise.all(imports.map(add))
     }
     const global = [...this.times.keys()].filter((file) => file === this.tsconfig || file.endsWith('.d.ts'))
-    await Promise.all([file, ...global].map(add))
+    await Promise.all([file, ...global, ...declaring].map(add))
     found.delete(file)
     return [...found]
   }
@@ -80,6 +93,10 @@ class AppFiles {
 /** Adds the time of each file that isn't in `times` yet. */
 function addTimes(times: Times, files: Iterable<string>): void {
   for (const file of files) {
-    if (!times.has(file)) times.set(file, fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs)
+    if (!times.has(file)) times.set(file, getTime(file))
   }
+}
+
+function getTime(file: string): number | undefined {
+  return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs
 }

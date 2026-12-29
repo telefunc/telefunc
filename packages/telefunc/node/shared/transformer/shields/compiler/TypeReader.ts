@@ -63,10 +63,12 @@ class TypeReader {
   }
 
   private async readUnion(union: UnionType, at: At): Promise<Entry | Ref> {
-    const [members, signatures] = await Promise.all([
+    const [members, signatures, name] = await Promise.all([
       union.getTypes(),
       this.program.checker.getSignaturesOfType(union, SignatureKind.Call),
+      union.getAliasSymbol(),
     ])
+    this.found.addFiles([name])
     // `isTest ? sendFake : send` is called as both
     if (signatures.length > 0) return this.functions.read(signatures, at)
     const isBoolean = members.filter((member) => member.isBooleanLiteralType()).length === 2
@@ -101,6 +103,7 @@ class TypeReader {
   }
 
   private async readFields(type: Type, properties: readonly Symbol[], at: At): Promise<Entry | Ref> {
+    this.found.addFiles(properties)
     const [indexInfos, fields] = await Promise.all([
       this.program.checker.getIndexInfosOfType(type),
       this.program.declarations.filterPublic(properties),

@@ -1,7 +1,7 @@
 export { FoundTypes, inside }
 export type { At, FoundType, Position, Problem, Reason }
 
-import { TypeFlags, type Type } from 'typescript/async'
+import { TypeFlags, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 
@@ -43,6 +43,8 @@ const ENDLESS = { levels: 200, types: 200_000 }
 class FoundTypes {
   readonly types: FoundType[] = []
   readonly problems: Problem[] = []
+  /** The files that declare the types */
+  readonly files = new Set<string>()
   private readonly places = new Map<string, number>()
 
   constructor(private readonly read: (type: Type, at: At) => Promise<Entry | Ref>) {}
@@ -91,6 +93,11 @@ class FoundTypes {
 
   addProblem(problem: Problem): void {
     this.problems.push(problem)
+  }
+
+  /** `symbols` are of types and their fields. */
+  addFiles(symbols: readonly (Symbol | undefined)[]): void {
+    for (const symbol of symbols) for (const { path } of symbol?.declarations ?? []) this.files.add(path)
   }
 
   private addPlace(found: FoundType): number {

@@ -30,7 +30,7 @@ function describePath([telefunction, ...argument]: string[]): string {
 /** What TypeScript says about the telefunc file, and about what it imports */
 async function getErrors(telefuncFile: string, program: Program): Promise<string[]> {
   const errors: string[] = []
-  for (const file of [telefuncFile, ...(await program.getDependencies(telefuncFile))]) {
+  for (const file of [telefuncFile, ...(await program.files.getDependencies(telefuncFile, []))]) {
     const source = await program.compiled.getSourceFile(file)
     // `tsconfig.json`
     if (!source) continue
