@@ -629,15 +629,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (!missed.hold(bytes, lane, message)) this.disconnect()
   }
 
-  private releaseMissed(replacements: Replacements = new Map()): void {
+  private releaseMissed(replacements?: Replacements): void {
     const { missed } = this
     if (missed === null) return
     this.missed = null
     // A listener made as someone joined holds their messages, which a leave would drop.
-    missed.deliver(replacements, (replacement) => {
+    missed.deliver((replacement) => {
       this.flushReplays()
       this.applyJoin(replacement)
-    })
+    }, replacements)
     this.flushReplays()
     this.failUnanswered(missed.askedHost)
   }
@@ -655,8 +655,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** `AuthoritySyncOwner` */
-  heldSenders(): ReadonlySet<string> | null {
-    return this.missed?.senders ?? null
+  heldSenders(): ReadonlySet<string> | undefined {
+    return this.missed?.senders
   }
 
   /** `AuthoritySyncOwner` */

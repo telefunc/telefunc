@@ -30,8 +30,8 @@ type MembershipEvent =
 
 /** A join in place of the members named, who had its identity. */
 type Replacement = { member: MemberSnapshot; replaces: readonly string[] }
-/** By the member that joined. */
-type Replacements = ReadonlyMap<string, Replacement>
+/** Those still to be told, by the member that joined: who tells one takes it out. */
+type Replacements = Map<string, Replacement>
 
 /** Why a member left, by id who joined in its place, and who it was, where that is known. */
 type Departure = { cause: LeaveCause; replacedBy?: string; member?: MemberSnapshot }
@@ -544,7 +544,7 @@ class RoomModel {
    *  read began, which may grow between steps, replayed onto it first, so no step undoes
    *  one. What it corrects is told in one order, so that nobody who is there is missing in
    *  between: who joined, then who replaced whom, then who left. `joined` runs after the
-   *  first, may tell a replacement itself, and answers whether the rest goes on. Returns
+   *  first, may tell some of the replacements, and answers whether the rest goes on. Returns
    *  whether a drift was narrated. */
   private *reconcilingRoster(
     roster: RosterRead,
@@ -602,18 +602,13 @@ class RoomModel {
     }
     const replacements = this.replacementsAmong(newcomers, read)
     for (const member of newcomers.values()) {
-      if (replacements.has(member.id)) continue
-      this.applyJoin(member)
+      if (!replacements.has(member.id)) this.applyJoin(member)
       narratedDrift = true
     }
     if (!joined(replacements)) return narrate && narratedDrift
+    for (const { member, replaces } of replacements.values()) this.applyJoin(member, { replaces })
     // The joins just told are no events to replay: who departed goes below.
     replayed = events.length
-    for (const { member, replaces } of replacements.values()) {
-      narratedDrift = true
-      // One who left since was told with their messages.
-      if (read.members.has(member.id)) this.applyJoin(member, { replaces })
-    }
     replay()
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !read.members.has(id)) {

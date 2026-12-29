@@ -25,8 +25,8 @@ type AuthorityChange = Extract<RoomCtrlEnvelope, { __r: 'update' | 'closed' }> |
 /** The replica whose view the sync keeps, which applies what the sync reads. */
 interface AuthoritySyncOwner {
   applyControl(change: AuthorityChange): void
-  /** Whose messages wait for a roster read, by id; null while none is waited for. */
-  heldSenders(): ReadonlySet<string> | null
+  /** Whose messages wait for a roster read, by id, while one is waited for. */
+  heldSenders(): ReadonlySet<string> | undefined
   /** Whether the view left an event of who is in the room to a roster read. */
   needsRosterRead(): boolean
   /** The view knows who joined, and `replacements` who joined in place of whom, which it is
@@ -330,8 +330,8 @@ class AuthoritySync {
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
-      const senders = this.owner.heldSenders() ?? new Set<string>()
-      for (const id of senders) {
+      const senders = this.owner.heldSenders()
+      for (const id of senders ?? []) {
         if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
       }
       const [departing] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])

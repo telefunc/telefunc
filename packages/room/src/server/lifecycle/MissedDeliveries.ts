@@ -34,13 +34,14 @@ class MissedDeliveries {
 
   /** Every message, once. When someone was replaced isn't known: `replace` tells it before the
    *  first message of who joined. */
-  deliver(replacements: Replacements, replace: (replacement: Replacement) => void): void {
+  deliver(replace: (replacement: Replacement) => void, replacements?: Replacements): void {
     this.memory.release()
-    const untold = new Map<string | null, Replacement>(replacements)
     for (const { from, deliver } of this.inOrder(replacements)) {
-      const replacement = untold.get(from)
-      untold.delete(from)
-      if (replacement !== undefined) replace(replacement)
+      if (from !== null) {
+        const replacement = replacements?.get(from)
+        if (replacement !== undefined) replace(replacement)
+        replacements?.delete(from)
+      }
       deliver()
     }
   }
@@ -48,14 +49,14 @@ class MissedDeliveries {
   /** Each lane's messages in its own order, and of all lanes' next ones the one the store took
    *  first. Who was replaced sent before who joined, also within a millisecond: a message of the
    *  latter waits for theirs. */
-  private *inOrder(replacements: Replacements): Generator<MissedMessage> {
+  private *inOrder(replacements?: Replacements): Generator<MissedMessage> {
     const waiting = new Map<string | null, number>()
     for (const messages of this.lanes.values()) {
       for (const { from } of messages) waiting.set(from, (waiting.get(from) ?? 0) + 1)
     }
     const waits = ({ from }: MissedMessage) => {
       if (from === null) return false
-      return replacements.get(from)?.replaces.some((id) => waiting.has(id)) === true
+      return replacements?.get(from)?.replaces.some((id) => waiting.has(id)) === true
     }
     for (let lane = this.nextLane(waits); lane !== undefined; lane = this.nextLane(waits)) {
       const message = lane.shift()
