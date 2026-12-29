@@ -111,9 +111,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Whose presence its client wants, of the people its roster names. */
   _onPageWantParts(parts: unknown): void {
-    const wants = decodeParticipantWantParts(parts)
-    if (wants?.all) this.followRoster()
-    this.room.replica.presenceWanted(this, wants)
+    this.room.replica.presenceWanted(this, decodeParticipantWantParts(parts))
   }
 
   _onPageAttach(): void {

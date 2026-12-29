@@ -24,7 +24,6 @@ import type {
 } from '../types.js'
 import { hostedMembers } from './store/cells.js'
 import { tryCreateRoom } from './createRoom.js'
-import { isLifeId } from './life.js'
 import { allSettledOrThrow, eachInFlight } from './store/inFlight.js'
 import { evictMember, leaveCommits } from './store/members.js'
 import {
@@ -231,10 +230,9 @@ async function listRooms(prefix: string): Promise<RoomInfo[]> {
 }
 
 /** A directory entry as `Room.list()` lists it, while its listing is repaired; null once
- *  the room isn't open, and for a life. Its reads and writes are steps of the list's call. */
+ *  the room isn't open. Its reads and writes are steps of the list's call. */
 async function listedRoom(store: RoomStore, entry: DirectoryEntry): Promise<RoomInfo | null> {
   const { roomId } = entry
-  if (isLifeId(roomId)) return null
   const head = await store.reads.readHead(roomId)
   const [, info] = await allSettledOrThrow([repairRoomIndex(store, entry, head), openRoomInfo(store, roomId, head)])
   return info

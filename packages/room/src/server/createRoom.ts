@@ -1,4 +1,4 @@
-export { tryCreateRoom, openHead, replacing }
+export { tryCreateRoom }
 
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { HeadExpectation, HeadNext, RoomHead } from '../backend/contract.js'

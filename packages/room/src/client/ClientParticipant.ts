@@ -5,7 +5,6 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { TrackKey } from '../shared/binary.js'
 import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protocol.js'
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
-import { ownMethods } from '../shared/participantFields.js'
 import { heldConnectionChanged, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
 import { applyChange } from '../utils/sets.js'
 import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
@@ -67,9 +66,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
       get(target, prop) {
         const value: unknown = Reflect.get(target, prop, target)
         if (typeof value !== 'function') return value
-        // What a package's method keeps of `me` holds the room open too
-        const self = Object.hasOwn(ownMethods, prop) ? handle : target
-        return getOrCreate(bound, prop, () => value.bind(self))
+        return getOrCreate(bound, prop, () => value.bind(target))
       },
     })
     if (this._left) return handle
