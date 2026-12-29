@@ -137,7 +137,7 @@ function scheduleNewRoomClose(room: RoomIncarnation): void {
   }
 }
 
-/** Each check-in keeps a held room's lapse ahead, or arms the close of an unheld one,
+/** Each heartbeat keeps a held room's lapse ahead, or arms the close of an unheld one,
  *  whose timer's server may be gone. */
 async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<void> {
   if (room.hold === null) return
@@ -155,7 +155,7 @@ async function extendLapse(
   record: HoldRecord,
   opts: { firstHold?: boolean; head?: RoomHead },
 ): Promise<void> {
-  let firstHold = opts.firstHold === true
+  const firstHold = opts.firstHold === true
   let known = opts.head
   const timeout = unheldTimeout(record)
   const ttlMs = heldHeadTtl(timeout)
@@ -178,10 +178,8 @@ async function extendLapse(
         ttlMs,
       },
     )
-    if (result.kind !== 'conflict') return undefined
-    // Another may have pushed the lapse out since, as the check-in beside a first hold does.
-    firstHold = false
-    return EXCHANGE_CONFLICT
+    if (result.kind === 'conflict') return EXCHANGE_CONFLICT
+    return undefined
   })
 }
 

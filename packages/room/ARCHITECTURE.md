@@ -96,7 +96,9 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - `checkIn()` is a server's one call at each heartbeat, and as its control lane starts to deliver: at one authority
   time it writes the cell the server keeps, its lease, again while that is there, and answers the head, the cells asked
   for, the lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations
-  plan outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
+  plan outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again. Each check-in
+  brings the server's view up to date and gives a lapsed lease its last call or ends it. Only a heartbeat's also pushes
+  out the lapse of a held room's head, or closes a room nothing holds any longer (`RoomHeartbeat.checkIn()`).
 - `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
   for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
   a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease.

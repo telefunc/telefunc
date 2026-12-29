@@ -75,7 +75,7 @@ class RoomHeartbeat {
     this.ticking = true
     sweepLapsedRoomsSoon()
     try {
-      await allSettledOrThrow([this.demandExchange.renew(), this.checkIn()])
+      await allSettledOrThrow([this.demandExchange.renew(), this.checkIn({ beat: true })])
     } finally {
       this.ticking = false
     }
@@ -83,8 +83,9 @@ class RoomHeartbeat {
 
   /** At each beat, once the control lane delivers, for the first time or again after a
    *  loss, and once a lane ended: what committed before the lane delivered is found as any
-   *  lost event is, and this server's lease may have lapsed meanwhile. */
-  async checkIn(): Promise<void> {
+   *  lost event is, and this server's lease may have lapsed meanwhile. Only a beat maintains
+   *  the hold: who just came back to a room past its close still has to hold it. */
+  async checkIn(opts?: { beat: boolean }): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
@@ -94,12 +95,13 @@ class RoomHeartbeat {
       return
     }
     if (asksHost) this.host.told(check.host)
-    await allSettledOrThrow([
+    const work: Promise<unknown>[] = [
       this.hosting.maintain(),
       this.authority.checkMeta(check.metaSeq),
       this.authority.checkCoverage(check.controlSeq, before),
-      maintainHold(this.incarnation, check),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
-    ])
+    ]
+    if (opts?.beat) work.push(maintainHold(this.incarnation, check))
+    await allSettledOrThrow(work)
   }
 }
