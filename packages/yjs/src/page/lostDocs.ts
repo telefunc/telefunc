@@ -1,6 +1,6 @@
 export { keepLost, takeLost }
 
-import type { Edits } from './contracts.js'
+import type { Edits } from '../shared/contracts.js'
 import type { PageEdits } from './PageEdits.js'
 
 /** The page's docs whose connection was lost, the last one first. Each waits for a telefunction to return a doc of the

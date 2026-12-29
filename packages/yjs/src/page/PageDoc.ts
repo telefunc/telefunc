@@ -5,10 +5,10 @@ import type { ClientReviverContext } from 'telefunc/client'
 import { invokeChannelListener, Listeners } from 'telefunc/__internal'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { awarenessOf, watchingAwareness } from './awareness.js'
-import { PageCarets } from './PageCarets.js'
-import { assertUsage, PERMISSIONS, type DocPermissions } from './permissions.js'
-import { whileHeld } from './whileHeld.js'
+import { awarenessOf, watchingAwareness } from '../carets/awareness.js'
+import { PageCarets } from '../carets/PageCarets.js'
+import { assertUsage, PERMISSIONS, type DocPermissions } from '../shared/permissions.js'
+import { whileHeld } from '../shared/whileHeld.js'
 
 type Channel = Pick<
   ReturnType<ClientReviverContext['createChannel']>,

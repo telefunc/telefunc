@@ -1,12 +1,12 @@
 import { Abort, config, NetworkError } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
 import * as Y from 'yjs'
-import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
-import type { DocContract } from './contracts.js'
-import { keepLost, takeLost } from './lostDocs.js'
-import { PageDoc } from './PageDoc.js'
-import { PageEdits } from './PageEdits.js'
-import { whileHeld } from './whileHeld.js'
+import { DOC_PREFIX, SERVER_FELL_BEHIND } from './shared/contracts.js'
+import type { DocContract } from './shared/contracts.js'
+import { keepLost, takeLost } from './page/lostDocs.js'
+import { PageDoc } from './page/PageDoc.js'
+import { PageEdits } from './page/PageEdits.js'
+import { whileHeld } from './shared/whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,

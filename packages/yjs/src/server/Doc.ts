@@ -5,10 +5,10 @@ import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import type * as Y from 'yjs'
-import { AppStore, type DocStore } from './AppStore.js'
+import { AppStore, type DocStore } from '../storage/AppStore.js'
 import { HeldDocs } from './HeldDocs.js'
-import { PageDoc } from './PageDoc.js'
-import { assertUsage } from './permissions.js'
+import { PageDoc } from '../page/PageDoc.js'
+import { assertUsage } from '../shared/permissions.js'
 import { ServerDoc, type DocHome } from './ServerDoc.js'
 
 type DocName = {

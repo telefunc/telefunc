@@ -1,7 +1,7 @@
 export { takeBack, isOfTakenBack, blankBefore, skipTakenBack }
 
 import * as Y from 'yjs'
-import type { Ranges } from './compare.js'
+import type { Ranges } from '../shared/compare.js'
 
 type NestedType = Y.ContentType['type']
 /** By the content of the deleted ones. */

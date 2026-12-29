@@ -4,9 +4,9 @@ import type { PartEnd, PartOwner, RoomPart } from '@telefunc/room/__internal/ser
 import { openPart } from '@telefunc/room/__internal/server'
 import { createDeferred, handleCallbackBug, isChannelOverflowError, raceTimeout } from 'telefunc/__internal'
 import * as Y from 'yjs'
-import type { Caret } from './carets.js'
-import { holdsMore } from './compare.js'
-import type { DocCarets } from './DocCarets.js'
+import type { Caret } from '../carets/carets.js'
+import { holdsMore } from '../shared/compare.js'
+import type { DocCarets } from '../carets/DocCarets.js'
 import { decodeServerMessage, encodeServerMessage, type ServerMessage } from './serverMessages.js'
 
 /** How long a server may take to answer before another one saves the doc in its place. */

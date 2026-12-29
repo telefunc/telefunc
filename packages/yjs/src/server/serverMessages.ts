@@ -4,7 +4,7 @@ export type { ServerMessage }
 import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
 import * as Y from 'yjs'
-import { caretsOf, type Caret } from './carets.js'
+import { caretsOf, type Caret } from '../carets/carets.js'
 
 /** What the servers that have a doc open tell each other:
  *  - `edit`: an edit, or carets that changed.

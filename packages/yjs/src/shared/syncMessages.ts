@@ -6,7 +6,7 @@ import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
 import * as sync from 'y-protocols/sync'
 import * as Y from 'yjs'
-import { caretsOf, type Caret, type NamedCaret } from './carets.js'
+import { caretsOf, type Caret, type NamedCaret } from '../carets/carets.js'
 
 function updateMessage(update: Uint8Array): Uint8Array {
   return encoding.encode((encoder) => sync.writeUpdate(encoder, update))

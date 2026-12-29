@@ -1,1 +1,1 @@
-export { PageDoc as Doc } from './PageDoc.js'
+export { PageDoc as Doc } from './page/PageDoc.js'

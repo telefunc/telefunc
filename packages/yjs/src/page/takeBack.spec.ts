@@ -1,11 +1,11 @@
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { DocPage } from './DocPage.js'
+import { DocPage } from '../server/DocPage.js'
 import { PageDoc } from './PageDoc.js'
 import { PageEdits } from './PageEdits.js'
-import type { Edits } from './contracts.js'
-import { Servers } from './Servers.js'
-import { updateMessage } from './syncMessages.js'
+import type { Edits } from '../shared/contracts.js'
+import { Servers } from '../server/Servers.js'
+import { updateMessage } from '../shared/syncMessages.js'
 
 const SEEDS = Array.from({ length: 10 }, (_, seed) => seed)
 /** What the server does with the edits of each page. */

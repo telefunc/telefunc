@@ -1,8 +1,8 @@
 export { AppStore }
 export type { DocStore }
 
-import { assertUsage } from './permissions.js'
-import { withoutContext } from './withoutContext.js'
+import { assertUsage } from '../shared/permissions.js'
+import { withoutContext } from '../server/withoutContext.js'
 
 /** Where your app stores a doc. The `load` and `save` of one user run for everyone who has the doc open, so
  *  `getContext()` isn't available in them. */

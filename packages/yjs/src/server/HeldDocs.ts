@@ -1,7 +1,7 @@
 export { HeldDocs }
 
 import * as Y from 'yjs'
-import type { PageDoc } from './PageDoc.js'
+import type { PageDoc } from '../page/PageDoc.js'
 
 /** The docs that `Doc.open()` returned, for as long as the app holds them. The class is the origin of what it brings to
  *  them. */

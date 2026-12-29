@@ -3,11 +3,11 @@ import '@telefunc/room/server'
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'
-import { assertUsage, settlePermissions, type DocPermissions } from './permissions.js'
-import { DOC_PREFIX } from './contracts.js'
-import type { DocContract, Edits } from './contracts.js'
-import { HOME, type Doc } from './Doc.js'
-import { ServerDoc } from './ServerDoc.js'
+import { assertUsage, settlePermissions, type DocPermissions } from './shared/permissions.js'
+import { DOC_PREFIX } from './shared/contracts.js'
+import type { DocContract, Edits } from './shared/contracts.js'
+import { HOME, type Doc } from './server/Doc.js'
+import { ServerDoc } from './server/ServerDoc.js'
 
 /** Returns a doc as what this server's copy of it holds, which its page then stays in step with. */
 const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
