@@ -1,5 +1,5 @@
 // Room wire envelopes, requests and notices, shared by client and server.
-export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
+export { joinOf, joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
@@ -368,6 +368,14 @@ function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
   }
   if (cause.type === 'left') return {}
   return { cause: cause.type }
+}
+
+/** The event of `member`'s join, as it is now. */
+function joinOf({ id, meta, joinedAt, identity, hidden }: MemberSnapshot): Extract<RoomCtrlEnvelope, { __r: 'join' }> {
+  const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
+  if (identity) join.identity = identity
+  if (hidden) join.hidden = true
+  return join
 }
 
 /** The member a `join` event announces, before any meta write or track. */

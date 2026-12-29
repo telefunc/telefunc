@@ -7,18 +7,23 @@ import {
   createSubscriberSocket,
   formerMaster,
   isCluster,
+  lastFailure,
   nextReady,
   sendRequest,
+  servingNode,
   StoreRequest,
+  wasReady,
   type RedisClient,
   type SubscriberSocket,
 } from './ioredis.js'
+import { KeepBudget } from './KeepBudget.js'
 import { assertKeyPrefix } from './keys.js'
+import { LostConnections } from './LostConnections.js'
 import type { RawCommand } from './rawCommands.js'
 import { redisFailure } from './redisFailure.js'
 import type { RedisCommand } from './commands.js'
-import { NewSubscriptionWait } from './NewSubscriptionWait.js'
 import { RedisSubscriptions } from './RedisSubscriptions.js'
+import { WaitingSends } from './WaitingSends.js'
 
 type RedisConnectionOptions = { redis: RedisClient; prefix: string }
 
@@ -28,8 +33,11 @@ type RedisConnectionOptions = { redis: RedisClient; prefix: string }
 class RedisConnection {
   readonly prefix: string
   readonly subscriptions: RedisSubscriptions
-  /** Broadcast's and Room's: their queues and budgets are channel names, which never collide. */
-  readonly sends: NewSubscriptionWait
+  /** Broadcast's and Room's: their queues are channel and key names, which never collide. */
+  readonly sends: WaitingSends
+  /** Broadcast's and Room's: one server's messages. */
+  readonly kept = new KeepBudget()
+  private readonly lost = new LostConnections()
   private commands: RedisClient
   /** The app client `commands` was made from. */
   private source: RedisClient
@@ -47,7 +55,7 @@ class RedisConnection {
     if (isCluster(this.commands)) this.prefix = prefix
     else this.prefix = `${prefix}${this.commands.options.db ?? 0}:`
     this.subscriptions = new RedisSubscriptions(this)
-    this.sends = new NewSubscriptionWait(this.subscriptions)
+    this.sends = new WaitingSends(this)
   }
 
   /** A fresh, unconnected subscriber socket on the current command client,
@@ -60,6 +68,46 @@ class RedisConnection {
    *  names in its failures; commands go through `send()` and `run()`. */
   get client(): RedisClient {
     return this.commands
+  }
+
+  /** From here on, what the command client's lost connections sent for `key` either ran or never will. */
+  async endLostConnections(key: string): Promise<void> {
+    if (this.lost.none) return
+    const client = this.commands
+    try {
+      await this.lost.end(await servingNode(client, key))
+    } catch (error) {
+      throw redisFailure(error, client, false)
+    }
+  }
+
+  get isReady(): boolean {
+    return this.commands.status === 'ready'
+  }
+
+  /** The command client was ready before, so where it isn't now, its connection was lost. */
+  get wasReady(): boolean {
+    return wasReady(this.commands)
+  }
+
+  /** The app ended the client the commands go out on, which never connects again. */
+  get hasEnded(): boolean {
+    return this.commands.status === 'end'
+  }
+
+  /** The command client's next `ready`; rejects, as the backend reports it, once a connect fails first. */
+  async nextReady(): Promise<void> {
+    const client = this.commands
+    try {
+      await nextReady(client)
+    } catch (error) {
+      throw redisFailure(error, client, false)
+    }
+  }
+
+  /** What a send is told that can't wait for the command client any longer. */
+  unreachable(): unknown {
+    return redisFailure(lastFailure(this.commands), this.commands, false)
   }
 
   /** Sends the raw read `command` with `args` once the command client is ready:
@@ -75,13 +123,9 @@ class RedisConnection {
    *  socket that lost a script (SCRIPT FLUSH) answers NOSCRIPT before running
    *  it, and the request goes once more. */
   private async dispatch(writes: boolean, request: () => StoreRequest): Promise<unknown> {
+    // A failure here says it wrote nothing: it was never handed over.
+    if (!this.isReady) await this.nextReady()
     const client = this.commands
-    try {
-      if (client.status !== 'ready') await nextReady(client)
-    } catch (error) {
-      // Never handed over, it wrote nothing.
-      throw redisFailure(error, client, false)
-    }
     try {
       const sent = request()
       return await sendRequest(client, sent).catch((error: unknown) => {
@@ -136,6 +180,7 @@ class RedisConnection {
    *  subscriptions follow the move (`followMoves`). */
   private makeCommandClient(redis: RedisClient): RedisClient {
     const commands = createCommandClient(redis)
+    this.lost.watch(commands)
     if (!isCluster(commands)) return commands
     /** Each slot's master at the last refresh that listed it. */
     const masters: (string | undefined)[] = []

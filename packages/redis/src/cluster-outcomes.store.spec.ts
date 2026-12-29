@@ -4,11 +4,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it } from 'vitest'
-import { Broadcast } from 'telefunc'
+import { Broadcast, config } from 'telefunc'
 import { reaches } from '../test/acl.js'
 import { appCluster, listed, startCluster, type Forwarder, type Nodes } from '../test/cluster.js'
 import { forwarder, removeStores, runs, STORES, type Store } from '../test/stores.js'
 import { installRedis } from './index.js'
+
+// A publish is told at once, as it doesn't wait for the Cluster to take it.
+config.broadcast.reconnectTimeout = 0
 
 let app: Cluster | undefined
 let via: Forwarder[] | undefined

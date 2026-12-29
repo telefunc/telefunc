@@ -32,21 +32,16 @@ type LaneRoute = {
   deliver(frame: LaneFrame, rewound: boolean): void
   /** The frame isn't delivered: its fence settles. */
   dropped(frame: LaneFrame): void
-  /** What a drop, the reorder wait or a record replaced within the history the route
-   *  follows passed by: `count` frames, null where how many isn't known. */
-  reportMissed(count: number | null): void
-  /** The lane can't place `frame` on what it delivered: the route reads where its key
-   *  stands, as after a cut, and offers the frame again after that read. */
+  /** The lane can't place `frame` on what it delivered, or a frame before it never came: the
+   *  route reads where its key stands and what it missed, as after a cut, and offers the
+   *  frame again after that read. */
   forked(frame: LaneFrame): void
-  /** The wait for a missing frame ended: the route may have missed messages. */
-  waitEnded(): void
 }
 
 /** What a frame the lane can't place on what it delivered is. `live`: maybe of a
  *  change no read has seen yet, which its route reads for. `accounted`: of a change a
- *  start read accounted for. `replaced`: of a record replaced within its history,
- *  which the lane tells once per resume. */
-type Unplaced = 'live' | 'accounted' | 'replaced'
+ *  start read accounted for. */
+type Unplaced = 'live' | 'accounted'
 
 /** A frame the lane delivered, or a start (`prev` null): where its history stood. */
 type Entry = { place: number; id: bigint; prev: bigint | null; branch: number }
@@ -81,10 +76,10 @@ type LaneReady = {
  * the last commits, so a frame's place alone can't tell a copy or a late frame from the
  * history that replaced the delivered one. Each frame names its commit and the one before
  * it, and the lane remembers its last `RING_SIZE` deliveries: a frame it can tell is a
- * copy or a counted hole's late original is dropped, a frame that continues what it
+ * copy or a hole's late original is dropped, a frame that continues what it
  * delivered is delivered, and where it can't tell which history a frame belongs to, its
  * route reads where its key stands first; then the lane delivers and follows the frame.
- * It never picks one history over another, and only a read tells a loss it can't count.
+ * It never picks one history over another.
  */
 class LaneHistory {
   /** The routes it delivers through: it lives while one holds it. */
@@ -92,12 +87,13 @@ class LaneHistory {
   /** The history it follows, from its last start or a proof that its key lost
    *  nothing in a move: null before its first. */
   follows: string | null = null
+  /** When the last message it delivered was published, by Redis's clock; before its first, when it began, by this
+   *  server's. */
+  heardUntil = Date.now()
   private last = 0
   private tip = NO_ID
   private branch = 0
   private branches = 0
-  /** Only once it delivered can a consumer have got what another history replaced. */
-  private delivered = false
   /** The highest place the ring let go of: above it, every frame delivered
    *  at a place is still in the ring. */
   private evicted = 0
@@ -105,8 +101,6 @@ class LaneHistory {
   private rewindPending = false
   /** The tip is a start a resume followed, whose own commit the lane never delivered. */
   private tipOwed = false
-  /** This resume told that the lane's record was replaced. */
-  private replacedTold = false
   /** Empty until its first start or frame. */
   private readonly ring: Entry[] = []
   /** The ring's oldest entry, once it is full. */
@@ -114,6 +108,16 @@ class LaneHistory {
   /** The frames past a missing one, by place, until it arrives or the wait ends. */
   private parked: Map<number, LaneFrame[]> | null = null
   private releaseTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Its last commit: the one it delivered or skipped to last, or its start. */
+  get position(): LaneStart {
+    return { place: this.last, id: this.tip }
+  }
+
+  /** The lowest place it remembers. */
+  get oldestPlace(): number {
+    return Math.min(...this.ring.map(({ place }) => place))
+  }
 
   get done(): boolean {
     return this.routes.size === 0
@@ -142,7 +146,7 @@ class LaneHistory {
     const switched = this.follows !== null && this.follows !== history
     this.follows = history
     if (switched) return this.switchTo(start ?? NO_START, early, passed)
-    if (resuming) return this.resume(route, start ?? NO_START, early, passed)
+    if (resuming) return this.resume(start ?? NO_START, early, passed)
     let covered: Set<LaneFrame> | null = null
     if (start !== undefined) covered = coveredBy(start, early)
     for (const frame of early) {
@@ -175,8 +179,10 @@ class LaneHistory {
     this.drain()
   }
 
-  /** Whether the lane delivered `start`'s commit, or started or stands at it. */
+  /** Whether the lane delivered `start`'s commit, or started or stands at it: once it has
+   *  one, it knows no start without. */
   knows({ place, id }: LaneStart): boolean {
+    if (id === NO_ID) return this.tip === NO_ID
     return (place === this.last && id === this.tip) || this.knowsAt(place, id)
   }
 
@@ -195,15 +201,9 @@ class LaneHistory {
         if (kept.length > 0) this.parked.set(place, kept)
         else this.parked.delete(place)
       }
-      if (this.parked.size === 0) this.clearParked()
+      if (this.parked.size === 0) this.dropParked()
     }
-    if (this.done) this.clearParked()
-  }
-
-  /** What arrived goes out: what the parked frames wait for can no longer
-   *  arrive on this connection. */
-  releaseParked(): void {
-    if (this.parked !== null) this.release()
+    if (this.done) this.dropParked()
   }
 
   private decide(frame: LaneFrame, passedBefore: number, unplaced: Unplaced): void {
@@ -217,7 +217,7 @@ class LaneHistory {
     if (place === this.last + 1 && prev === this.tip) return this.deliver(frame, this.branch)
     // copy
     if (this.delivers(id)) return via.dropped(frame)
-    // old: the late original of a counted hole
+    // old: the late original of a hole
     if (this.knowsAt(place, id)) return via.dropped(frame)
     // branch
     const branch = this.branchOf(prev)
@@ -243,10 +243,6 @@ class LaneHistory {
   private unplaced(frame: LaneFrame, passedBefore: number, unplaced: Unplaced, decide: () => void): void {
     const seen = (this.tipOwed && frame.place < this.last) || frame.passedBefore !== null
     if (unplaced === 'live' && !seen) return frame.via.forked({ ...frame, passedBefore })
-    if (unplaced === 'replaced' && this.delivered && !this.replacedTold) {
-      this.replacedTold = true
-      frame.via.reportMissed(null)
-    }
     decide()
   }
 
@@ -266,8 +262,8 @@ class LaneHistory {
   private deliver(frame: LaneFrame, branch: number): void {
     const rewound = this.rewindPending || frame.place <= this.last
     this.rewindPending = false
-    this.delivered = true
     this.follow(frame, frame.prev, branch)
+    this.heardUntil = frame.info.timestamp
     frame.via.deliver(frame, rewound)
   }
 
@@ -315,13 +311,12 @@ class LaneHistory {
     return undefined
   }
 
-  /** The route's lost connection ended at `start`: ahead of the lane, what reached
-   *  the new subscription goes out and the rest is counted; at a place the lane
-   *  knows, the next frame decides; anywhere else another history replaced what it
-   *  delivered, and the lane follows the start. */
-  private resume(route: LaneRoute, start: LaneStart, early: LaneFrame[], passed: (frame: LaneFrame) => number): void {
+  /** The route's lost connection ended at `start`: ahead of the lane, what the route read or
+   *  its new subscription brought goes out, past what neither did; at a place the lane knows,
+   *  the next frame decides; anywhere else another history replaced what it delivered, and
+   *  the lane follows the start. */
+  private resume(start: LaneStart, early: LaneFrame[], passed: (frame: LaneFrame) => number): void {
     let rest = early
-    this.replacedTold = false
     if (start.place > this.last) {
       // From the lowest: below `last`, a history the lane never saw can
       // have reached the new subscription too.
@@ -331,25 +326,16 @@ class LaneHistory {
         if (frame.place <= start.place) arrived.push(frame)
         else rest.push(frame)
       }
-      let missed = 0
       for (const frame of arrived.sort((a, b) => a.place - b.place)) {
-        missed += this.skipTo(frame)
-        // Below the start, on the history the route followed: one the lane
-        // can't place replaced what it delivered.
-        this.decide(frame, passed(frame), 'replaced')
+        this.skipTo(frame)
+        this.decide(frame, passed(frame), 'accounted')
       }
-      if (start.place > this.last) {
-        missed += start.place - this.last
-        this.follow(start, null, this.branch)
-      }
-      if (missed > 0) route.reportMissed(missed)
+      if (start.place > this.last) this.follow(start, null, this.branch)
     } else if (!this.knows(start)) {
-      // Only a lane that delivered can have got what the record's new history replaced.
-      if (this.delivered) route.reportMissed(null)
-      this.replacedTold = true
       if (start.place < this.last) this.rewindPending = true
       this.follow(start, null, ++this.branches)
       this.tipOwed = start.id !== NO_ID
+      rest = [...early].sort((a, b) => a.place - b.place)
     }
     for (const frame of rest) this.offer(frame, passed(frame))
   }
@@ -372,14 +358,11 @@ class LaneHistory {
     }
   }
 
-  /** Steps past the missing frames before `frame`, unless the ring knows
-   *  its predecessor: how many it passed. */
-  private skipTo(frame: LaneFrame): number {
-    if (frame.place <= this.last + 1 || this.branchOf(frame.prev) !== undefined) return 0
-    const missed = frame.place - this.last - 1
+  /** Steps past the missing frames before `frame`, unless the ring knows its predecessor. */
+  private skipTo(frame: LaneFrame): void {
+    if (frame.place <= this.last + 1 || this.branchOf(frame.prev) !== undefined) return
     this.last = frame.place - 1
     this.tip = frame.prev
-    return missed
   }
 
   private park(frame: LaneFrame): void {
@@ -400,36 +383,22 @@ class LaneHistory {
         if (this.routes.has(frame.via)) this.decide(frame, Number.POSITIVE_INFINITY, 'live')
       }
     }
-    if (this.parked?.size === 0) this.clearParked()
+    if (this.parked?.size === 0) this.dropParked()
   }
 
-  /** What the lane waited for isn't coming. Its routes say they may have missed messages,
-   *  which is what makes Room catch up, and it goes on from the parked frames. */
+  /** What the lane waited for isn't coming: the routes of the parked frames read it. */
   private waitEnded(): void {
-    this.releaseTimer = null
-    for (const route of [...this.routes]) route.waitEnded()
-    if (this.parked !== null && !this.done) this.release()
-  }
-
-  /** Every parked frame goes out in place order, past what never arrived. */
-  private release(): void {
     const { parked } = this
     assert(parked !== null)
-    const frames = [...parked.values()].flat().sort((a, b) => a.place - b.place)
-    this.clearParked()
-    let missed = 0
-    for (const frame of frames) {
-      // A consumer may close a route, which its frames leave with.
-      if (!this.routes.has(frame.via)) continue
-      missed += this.skipTo(frame)
-      this.decide(frame, Number.POSITIVE_INFINITY, 'live')
+    this.dropParked()
+    for (const frames of parked.values()) {
+      for (const frame of frames) frame.via.forked(frame)
     }
-    this.drain()
-    const [first] = frames
-    if (missed > 0 && !this.done && first !== undefined) first.via.reportMissed(missed)
   }
 
-  private clearParked(): void {
+  /** Also as the connection is lost: once back, the routes read what is missing, the parked
+   *  frames with it. */
+  dropParked(): void {
     if (this.releaseTimer !== null) clearTimeout(this.releaseTimer)
     this.releaseTimer = null
     this.parked = null

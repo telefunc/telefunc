@@ -10,6 +10,7 @@ import { toError } from '../../../utils/toError.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
 import { isPeerDisconnect } from './isPeerGone.js'
+import { BackendError } from '../../../wire-protocol/backend/BackendError.js'
 import { encodeStreamError } from '../../../wire-protocol/values/streamError.js'
 import type { ResponseAbortSource } from '../context/requestContext.js'
 
@@ -24,8 +25,15 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
   )
 }
 
+/** An outage of the backend fails many calls with one error. */
+const reportedOutages = new WeakSet<BackendError>()
+
 function handleTelefunctionBug(err: unknown): void {
   if (isPeerDisconnect(err)) return
+  if (err instanceof BackendError) {
+    if (reportedOutages.has(err)) return
+    reportedOutages.add(err)
+  }
   callBugListeners(err)
   handleError(err)
 }

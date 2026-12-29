@@ -149,7 +149,7 @@ class Admissions {
     const members = await reapAndResolveIdentity(store, incarnation, identity)
     if (unique === 'reject') return members.length === 0
     const cause = { type: 'removed', reason: 'replaced' } as const
-    await eachInFlight(members, ({ id }) => evictMember(store, incarnation, id, cause))
+    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
     return true
   }
 
@@ -217,8 +217,9 @@ class Admissions {
   /** Evicts member `id`; where that fails, the failure is reported and the
    *  heartbeat evicts it again. */
   async evictOrLater(id: string, cause: LeaveCause): Promise<void> {
+    const member = { id, meta: this.model.metaOf(id) }
     try {
-      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
+      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     } catch (error) {
       reportRoomError(error)
       this.hosting.evictLater(id)

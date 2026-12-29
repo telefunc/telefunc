@@ -6,7 +6,7 @@ export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
 export { setRootFromVite }
-export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
+export { getBroadcastConfig, getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigUser, ConfigResolved }
@@ -23,6 +23,9 @@ import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 import {
+  BROADCAST_KEPT_MAX_BYTES,
+  BROADCAST_KEY_KEPT_MAX_BYTES,
+  BROADCAST_RECONNECT_TIMEOUT_MS,
   CHANNEL_CONNECT_TTL_MS,
   CHANNEL_HOLD_MAX_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
@@ -71,13 +74,49 @@ type BroadcastConfigUser = {
   /** Transport for cross-node `Broadcast` delivery. */
   transport?: BroadcastTransport
   /**
-   * Called when messages published to a key never reached a server subscribed to it,
-   * though `publish()` resolved. They aren't sent again.
+   * Called when a server subscribed to a key missed messages for good, though `publish()`
+   * resolved.
    *
    * @default ({ key, reason }) =>
    *   console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
    */
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
+  /**
+   * How long, in milliseconds, a server that lost its connection to Redis can be away and
+   * still receive every message it missed, and send every message it published meanwhile,
+   * as far as `maxMemory` and `maxKeyMemory` allow. Also for rooms.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default 60_000
+   */
+  reconnectTimeout?: number
+  /**
+   * About how much memory this server's messages can use in Redis while they are kept for
+   * servers that are away, and on this server while they wait for Redis. Also for rooms.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default '64m'
+   */
+  maxMemory?: number | string
+  /**
+   * About how much memory a broadcast key's text messages can use in Redis, and its binary
+   * messages, each within `maxMemory`. In a room: its messages, each track of each
+   * participant, and the private messages to each participant. A server that was away is
+   * certain to receive the last half of it.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default '4m'
+   */
+  maxKeyMemory?: number | string
+}
+
+type BroadcastConfigResolved = {
+  reconnectTimeout: number
+  maxMemory: number
+  maxKeyMemory: number
 }
 
 type ChannelConfigUser = {
@@ -389,6 +428,16 @@ function getChannelConfig(): ChannelConfigResolved {
   return resolveChannelConfig(configState.channel)
 }
 
+/** What a backend keeps for a server that is away. */
+function getBroadcastConfig(): BroadcastConfigResolved {
+  const { reconnectTimeout, maxMemory, maxKeyMemory } = configState.broadcast
+  return {
+    reconnectTimeout: reconnectTimeout ?? BROADCAST_RECONNECT_TIMEOUT_MS,
+    maxMemory: parseMemorySize(maxMemory) ?? BROADCAST_KEPT_MAX_BYTES,
+    maxKeyMemory: parseMemorySize(maxKeyMemory) ?? BROADCAST_KEY_KEPT_MAX_BYTES,
+  }
+}
+
 function enableWebSocket(): void {
   globalObject.webSocketEnabled = true
 }
@@ -634,6 +683,16 @@ function applyBroadcastConfig(val: unknown): void {
       assertUsage(typeof value === 'function', 'config.broadcast.onDeliveryLost should be a function')
       // `typeof` narrows to `Function`, never to the listener's signature.
       next.onDeliveryLost = value as BroadcastConfigUser['onDeliveryLost']
+    } else if (key === 'reconnectTimeout') {
+      assertDuration(value, 'config.broadcast.reconnectTimeout', TIMER_DELAY_MAX_MS, 'the longest a timer waits')
+      next.reconnectTimeout = value
+    } else if (key === 'maxMemory' || key === 'maxKeyMemory') {
+      const bytes = parseMemorySize(value)
+      assertUsage(
+        bytes !== null && bytes >= 0,
+        `\`config.broadcast.${key}\` should be a number of bytes, or a size such as '4g' or '512m'`,
+      )
+      next[key] = bytes
     } else {
       assertUsage(false, `Unknown config.broadcast.${key}`)
     }

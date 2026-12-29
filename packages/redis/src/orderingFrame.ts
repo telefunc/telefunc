@@ -1,8 +1,9 @@
-export { decodeLaneFrame, decodeRetainedFrame }
+export { decodeLaneFrame, decodeRetainedFrame, decodeKeptOrdering }
 
 import type { OrderingInfo } from 'telefunc/__internal'
 import { isOrdering } from 'telefunc/__internal'
 import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from './commands.js'
+import { assert } from './assert.js'
 import type { LaneFrame, LaneRoute } from './LaneHistory.js'
 import { NO_ID } from './orderRecord.js'
 
@@ -68,6 +69,13 @@ function decodeRetainedFrame(frame: Buffer): { payload: Uint8Array; info: Orderi
   const info = orderingAt(frame, 0)
   if (info === null || frame.readBigUInt64BE(16) === NO_ID) return null
   return { payload: frame.subarray(ORDERING_FRAME_HEADER_BYTES), info }
+}
+
+/** A kept message's id and ordering, from its ordering frame without the payload. */
+function decodeKeptOrdering(header: Buffer): { id: bigint; info: OrderingInfo } {
+  const info = orderingAt(header, 0)
+  assert(info !== null, 'A message Redis keeps is not in the form Telefunc publishes')
+  return { id: header.readBigUInt64BE(16), info }
 }
 
 /** The ordering of the ordering frame at `at`, or null where the frame is too short for

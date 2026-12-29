@@ -169,7 +169,9 @@ async function reapLease(store: RoomStore, room: RoomIncarnation, { id, gone }: 
 /** Each member the lease hosted leaves `'disconnected'`. */
 async function evictMembers(store: RoomStore, room: RoomIncarnation, lease: string): Promise<void> {
   const marks = await readPrefix(store, room, leaseMemberCellPrefix(lease))
-  await eachInFlight(marks.keys(), (key) => evictMember(store, room, lastIdOfCellKey(key), { type: 'disconnected' }))
+  await eachInFlight(marks.keys(), (key) =>
+    evictMember(store, room, { id: lastIdOfCellKey(key) }, { type: 'disconnected' }),
+  )
 }
 
 async function removeViews(store: RoomStore, room: RoomIncarnation, lease: string): Promise<void> {

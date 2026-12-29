@@ -2,7 +2,12 @@
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
-// - Nothing happened: the view receives what is published after.
+// - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
+//   in order, then what is published after.
+// - Messages were published that Redis doesn't keep: the view closes as disconnected.
+// - A failover took back a message the view got: the view goes on with what follows on the ones before it.
+// - One person left and another joined, each with a message on a track: the view tells the join, both messages with
+//   their sender's meta, then the leave.
 // - The view was first followed meanwhile: it shows what changed before its lanes delivered.
 // - Its server's lease lapsed, as nothing reached the store for long: a server that starts just then sees its
 //   participant, who stays.
@@ -10,23 +15,52 @@
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { Broadcast, BroadcastChannel } from 'telefunc'
+import { Broadcast, BroadcastChannel, config } from 'telefunc'
 import { Room } from '@telefunc/room'
-import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/servers.js'
 import { runs, STORES } from '../test/stores.js'
+import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
+import { RedisConnection } from './RedisConnection.js'
 
 const CLOSED = 'Backend subscription closed'
 
 const rows = standaloneRows()
 afterAll(() => rows.end())
 
+/** More messages than a lane remembers. */
+const MANY = Array.from({ length: 50 }, (_, i) => `message ${i}`)
+
+/** Runs `then` once, right before the backend reads what a lane missed; resolves after that read. */
+function beforeTheMissedRead(then: () => Promise<unknown>): Promise<void> {
+  const { run } = RedisConnection.prototype
+  const spy = vi.spyOn(RedisConnection.prototype, 'run')
+  const read = Promise.withResolvers<void>()
+  spy.mockImplementation(async function <Input, Output>(
+    this: RedisConnection,
+    command: RedisCommand<Input, Output>,
+    input: Input,
+  ): Promise<Output> {
+    if (!Object.is(command, REDIS_COMMANDS.keptAfter)) return await run.bind(this)(command, input)
+    spy.mockRestore()
+    await then()
+    const missed = await run.bind(this)(command, input)
+    read.resolve()
+    return missed
+  })
+  return read.promise
+}
+
+const publishMeanwhile = async (_at: StandaloneRow, id: string) => {
+  await Room.publish(id, 'one')
+  await Room.publish(id, 'two')
+}
+
 const OUTAGES = [
   {
     name: 'the room closed on purpose: the view closes, and no lane is reported closed',
     during: (_at: StandaloneRow, id: string) => Room.close(id),
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
@@ -35,7 +69,7 @@ const OUTAGES = [
       await Room.close(id)
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
@@ -46,25 +80,70 @@ const OUTAGES = [
       await Room.close(id)
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
     name: 'the room lapsed: the view closes, and no lane is reported closed',
     during: (at: StandaloneRow, id: string) => lapseHead(at.admin, id),
-    closes: true,
+    closes: 'closed',
     reported: false,
   },
   {
     name: 'nothing happened: the view receives what is published after, and no lane is reported closed',
     during: async () => {},
-    closes: false,
+    closes: null,
+    receives: [],
+    reported: false,
+  },
+  {
+    name: 'messages were published: the view receives each once and in order, and no lane is reported closed',
+    during: publishMeanwhile,
+    closes: null,
+    receives: ['one', 'two'],
+    reported: false,
+  },
+  {
+    name: 'messages were published, and more while it reads them: the view receives each once and in order, and no lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await publishMeanwhile(at, id)
+      const read = beforeTheMissedRead(async () => {
+        // They reach the view's subscription only after the read.
+        at.subscriber.hold('toClient')
+        await Promise.all(MANY.map((text) => Room.publish(id, text)))
+      })
+      at.subscriber.to(at.host)
+      await read
+      at.subscriber.flow('toClient')
+    },
+    closes: null,
+    receives: ['one', 'two', ...MANY],
+    bringsBack: true,
+    reported: false,
+  },
+  {
+    name: "messages were published that Redis doesn't keep: the view closes as disconnected, and no lane is reported closed",
+    during: async (at: StandaloneRow, id: string) => {
+      config.broadcast.maxMemory = 0
+      await publishMeanwhile(at, id)
+    },
+    closes: 'disconnected',
+    reported: false,
+  },
+  {
+    name: 'a failover took back the message the view got: the view receives what is published instead, and no lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await at.admin.del(await at.admin.keys(`*{${id}}:*:semantic`))
+      await publishMeanwhile(at, id)
+    },
+    closes: null,
+    receives: ['one', 'two'],
     reported: false,
   },
   {
     name: 'the store lost its data: the view closes, and a lane is reported closed',
     during: (at: StandaloneRow) => at.admin.flushall(),
-    closes: true,
+    closes: 'closed',
     reported: true,
   },
   {
@@ -73,7 +152,7 @@ const OUTAGES = [
       await at.admin.flushall()
       await Room.create(id)
     },
-    closes: true,
+    closes: 'closed',
     reported: true,
   },
 ]
@@ -87,7 +166,9 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         const view = await Room.create(id)
         const texts: unknown[] = []
         const frames: number[] = []
+        const causes: string[] = []
         const unsubscribe = [
+          view.onClose((cause) => void causes.push(cause.type)),
           view.subscribe((data) => void texts.push(data)),
           view.subscribeBinary((data) => void frames.push(data[0] ?? -1), { track: 'cam' }),
         ]
@@ -103,22 +184,20 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         try {
           at.subscriber.to('')
           await outage.during(at, id)
-          at.subscriber.to(at.host)
-          if (outage.closes) {
-            await vi.waitFor(() => expect(view.isClosed).toBe(true), { timeout: 10_000 })
+          if (!outage.bringsBack) at.subscriber.to(at.host)
+          if (outage.closes !== null) {
+            await vi.waitFor(() => expect(causes).toEqual([outage.closes]), { timeout: 10_000 })
             // The room the outage created again, if any.
             await Room.close(id)
           } else {
-            // What is published before the subscriber is subscribed again is lost, as pub/sub keeps nothing.
-            for (let tries = 0; !texts.includes('after') && tries < 50; tries++) {
-              await member.publish('after')
-              await sleep(200)
-            }
-            expect(texts).toContain('after')
+            await member.publish('after')
+            const all = ['before', ...outage.receives, 'after']
+            await vi.waitFor(() => expect(texts).toEqual(all), { timeout: 10_000 })
             for (const stop of unsubscribe) stop()
             await member.leave()
           }
         } finally {
+          config.broadcast = {}
           errors.mockRestore()
           at.admin.disconnect()
         }
@@ -130,6 +209,50 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         }).toEqual({ reported: outage.reported, allNotOpen: true })
       }, 60_000)
     }
+
+    it(`${store.name}: one person leaves and another joins, each with a message on a track: the view tells the join, the messages with their sender, then the leave`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-people`
+      const view = await Room.create(id)
+      const told: string[] = []
+      const stops = [
+        view.onJoin((member) => void told.push(`join ${member.meta.name}`)),
+        view.onLeave((member) => void told.push(`leave ${member.meta.name}`)),
+        view.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' }),
+      ]
+      const leaver = await Room.join(id, { meta: { name: 'leaver' } })
+      await leaver.publish('before', { track: 'notes' })
+      await vi.waitFor(() => expect(told).toEqual(['join leaver', 'before from leaver']), { timeout: 10_000 })
+
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        at.subscriber.to('')
+        await leaver.publish('last', { track: 'notes' })
+        // On another server, as this one's view knows at once what it does itself.
+        await atAnotherServer(
+          at.host,
+          id,
+          `await Room.removeParticipant(id, { id: '${leaver.id}' })
+const joiner = await Room.join(id, { meta: { name: 'joiner' } })
+await joiner.publish('hello', { track: 'notes' })`,
+        )
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(told).toContain('leave leaver'), { timeout: 10_000 })
+      } finally {
+        for (const stop of stops) stop()
+        errors.mockRestore()
+        await Room.close(id)
+        at.admin.disconnect()
+      }
+
+      expect(told.slice(2)).toEqual([
+        'join joiner',
+        expect.stringMatching(/ from (leaver|joiner)$/),
+        expect.stringMatching(/ from (leaver|joiner)$/),
+        'leave leaver',
+      ])
+      expect(told.slice(3, 5).sort()).toEqual(['hello from joiner', 'last from leaver'])
+    }, 60_000)
 
     it(`${store.name}: a view that only follows its room's changes gets those made meanwhile once it is back, who left before who joined`, async () => {
       const at = await rows.reached(store)
@@ -235,10 +358,10 @@ console.log((await Room.join(id)).id)`,
 })
 
 // A broadcast whose subscriber connection is down: what subscribes meanwhile waits until it is back, while what took
-// effect before stays so.
+// effect before stays so and gets what it missed.
 describe.runIf(runs)("a broadcast's subscriber connection that is down a moment", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: a subscription made meanwhile takes effect once it is back, and one that took effect stays so`, async () => {
+    it(`${store.name}: a subscription made meanwhile takes effect once it is back, and one that took effect stays so and gets what it missed`, async () => {
       const at = await rows.reached(store)
       const key = `outage-broadcast-${i}`
       const channel = new BroadcastChannel<string>({ key })
@@ -246,7 +369,8 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
       const page = channel
       if (!('_onPageSubscription' in page) || typeof page._onPageSubscription !== 'function')
         throw new Error('the channel takes no page subscription')
-      const first = channel.subscribe(() => {})
+      const received: string[] = []
+      const first = channel.subscribe((message) => void received.push(message))
       await first.opened
       await page._onPageSubscription('binary', true)
 
@@ -279,6 +403,8 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
         await vi.waitFor(() => expect(settled.sort()).toEqual(['first', 'fresh', 'later', 'pageBinary', 'pageText']), {
           timeout: 10_000,
         })
+        await channel.publish('after')
+        await vi.waitFor(() => expect(received).toEqual(['meanwhile', 'after']), { timeout: 10_000 })
       } finally {
         for (const remove of removers) remove()
         page._onPageSubscription('text', false)

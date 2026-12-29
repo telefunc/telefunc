@@ -53,9 +53,16 @@ function RedisReconnect() {
       <button
         type="button"
         id="test-redis-subscriber-dropped"
-        onClick={async () => setDropped(await onBroadcastSubscriberDropped())}
+        onClick={async () => setDropped(await onBroadcastSubscriberDropped(true))}
       >
         Drop the server's Redis subscriber connection during publishes
+      </button>
+      <button
+        type="button"
+        id="test-redis-subscriber-dropped-not-kept"
+        onClick={async () => setDropped(await onBroadcastSubscriberDropped(false))}
+      >
+        Drop it during publishes Redis doesn't keep
       </button>
       <h2>A Publish Over Redis's Limit</h2>
       <pre id="redis-over-limit-result">{JSON.stringify(overLimit)}</pre>

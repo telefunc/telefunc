@@ -1,7 +1,7 @@
 // What a publish and a subscription are told when a Cluster's primary holds the reply, on a Cluster of Redis and
 // Valkey, a primary and its replica, through an app Cluster whose nodes' `commandTimeout` is 400 ms. The primary holds
-// every write and script (`CLIENT PAUSE ... WRITE`) for 2 s. - A publish fails at the deadline and may have run. - A
-// subscription whose start read the primary holds reads it again, and is ready once the primary answers.
+// every write and script (`CLIENT PAUSE ... WRITE`) for 2 s. - A publish is answered once the primary answers, and went
+// out once. - A subscription whose start read the primary holds reads it again, and is ready once the primary answers.
 import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
@@ -50,18 +50,17 @@ function told(error: unknown) {
 
 describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primary holds", () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: a publish fails at the nodes' commandTimeout, and may have run`, async () => {
+    it(`${store.name}: a publish the primary holds past the nodes' commandTimeout goes out once`, async () => {
       const { primary } = await reached(store)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `held-publish-${i}`
+      const { seq } = await Broadcast.publish(key, 'before')
       await primary.admin.call('CLIENT', 'PAUSE', String(PAUSE_MS), 'WRITE')
-      const started = performance.now()
-      const settled = await (async () => Broadcast.publish(`held-publish-${i}`, 'hello'))().then(() => 'resolved', told)
-      const beforeTheStoreAnswers = performance.now() - started < PAUSE_MS
-      await primary.admin.call('CLIENT', 'UNPAUSE')
+      const held = await Broadcast.publish(key, 'held')
+      const after = await Broadcast.publish(key, 'after')
+      vi.restoreAllMocks()
 
-      expect({ settled, beforeTheStoreAnswers }).toEqual({
-        settled: { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
-        beforeTheStoreAnswers: true,
-      })
+      expect([held.seq, after.seq]).toEqual([seq + 1, seq + 2])
     }, 120_000)
 
     it(`${store.name}: a subscription whose start read is held reads it again, and is ready once the primary answers`, async () => {

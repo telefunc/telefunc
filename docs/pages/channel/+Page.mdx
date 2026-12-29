@@ -285,7 +285,7 @@ Broadcast delivers to subscribers on the same server by default. To publish acro
 
 The receipt's `seq` orders publishes for a key, including text and binary. Use it to spot gaps. A Redis failover can rewind the sequence.
 
-> With Redis, messages published during a subscriber's Redis disconnection are missed. See <Link href="/broadcast-config">`onDeliveryLost`</Link> to refresh state, <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
+> With Redis, a server that was disconnected receives the messages it missed, within <Link href="/broadcast-config">`reconnectTimeout`</Link> (except `lossy` ones). See <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
 
 ## `new BroadcastChannel()`
@@ -421,7 +421,7 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen()` / `onClose()` / `close()` / `abort()` methods since there's no instance to manage.
 
-> Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs each time the subscription takes effect, so you can refresh what you missed while the server was disconnected from Redis.
+> Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs once the subscription takes effect, and again after messages were lost, so you can refresh your state.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -457,7 +457,7 @@ Use `await` inside `try` to handle errors from a send or publish.
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed more messages than the replay buffer holds | Closed | Recreate if needed |
+| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed messages that can't be resent | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |

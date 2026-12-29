@@ -337,20 +337,25 @@ class RoomWrites {
       if (field !== undefined) envelope.field = field
       return envelope
     })
-    const target = await this.resolveMember(to, store, commitFitsBeforeWriting(store, dm))
-    if (!target) throw participantGoneError(to)
-    // Its size is checked before the rule, whether the view or the store listed the recipient.
-    let payload = dm.checked(store)
-    const sender = this.memberSender(from)
-    if (rule !== null) {
-      await rule(sender, target, data)
-      payload = dm.encode()
+    const send = async (target: Sender | null) => {
+      if (!target) throw participantGoneError(to)
+      // Its size is checked before the rule, whether the view or the store listed the recipient.
+      let payload = dm.checked(store)
+      const sender = this.memberSender(from)
+      if (rule !== null) {
+        await rule(sender, target, data)
+        payload = dm.encode()
+      }
+      const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
+      const info = deliveredOrThrow(this.incarnation.id, committed)
+      const onAfterSend = this.owner.permissions?.onAfterSend
+      if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
+      return info
     }
-    const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
-    const info = deliveredOrThrow(this.incarnation.id, committed)
-    const onAfterSend = this.owner.permissions?.onAfterSend
-    if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
-    return info
+    const entry = this.replica.model.entry(to)
+    if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
+    const step = () => this.readMember(to, store, commitFitsBeforeWriting(store, dm))
+    return await store.sendAfterStep(this.incarnation.id, { bytes: () => dm.encode().byteLength, step, send })
   }
 
   /** A sender that left had its wait failed by its leave; only a closed room is an
@@ -361,16 +366,15 @@ class RoomWrites {
     const { direct } = getRoomPlane()
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
-    await storeDmReply(direct, this.incarnation, { sender: to, ackId }, frame)
-    const acked = await commitLane(direct, target, frame, { required: hostedMembers(to) })
+    const step = () => storeDmReply(direct, this.incarnation, { sender: to, ackId }, frame)
+    const send = () => commitLane(direct, target, frame, { required: hostedMembers(to) })
+    const acked = await direct.sendAfterStep(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
 
-  /** Its reads and writes, a reap of a lapsed lease among them, are steps of the call
-   *  `store` is of; a lookup in the store runs `fits` before them. */
-  private async resolveMember(id: string, store: RoomStore, fits: CommitFitsBeforeWriting): Promise<Sender | null> {
-    const entry = this.replica.model.entry(id)
-    if (entry) return senderSnapshot(id, entry.meta.object, entry.identity)
+  /** A member the view doesn't list. The reads and writes, a reap of a lapsed lease among
+   *  them, are steps of the call `store` is of, which runs `fits` before them. */
+  private async readMember(id: string, store: RoomStore, fits: CommitFitsBeforeWriting): Promise<Sender | null> {
     const [member] = await reapAndReadMembersById(store, this.incarnation, [id], fits)
     if (member === undefined) return null
     return senderSnapshot(id, member.meta, member.identity ?? null)

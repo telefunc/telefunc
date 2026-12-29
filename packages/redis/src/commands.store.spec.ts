@@ -43,7 +43,8 @@ async function snapshot(admin: Redis): Promise<Snapshot> {
       content = fields.map(([field, value]) => `${Buffer.from(field).toString('hex')}=${value.toString('hex')}`).sort()
     } else if (type === 'set') content = hex(await admin.smembersBuffer(key)).sort()
     else if (type === 'zset') content = hex(await admin.zrangeBuffer(key, 0, -1, 'WITHSCORES'))
-    else content = hex(await admin.lrangeBuffer(key, 0, -1))
+    else if (type === 'list') content = hex(await admin.lrangeBuffer(key, 0, -1))
+    else content = [String(await admin.xlen(key))]
     shot.set(key, { type, content, pttl: await admin.pttl(key) })
   }
   return shot
@@ -161,17 +162,17 @@ async function record(store: Store): Promise<void> {
 /** `key`: the key the fault holds, which a call that runs leaves as it was, where the fault is that key's type. */
 type Fault = { name: string; key?: string; plant: (admin: Redis) => Promise<void> }
 
-/** Each key of the call in turn holding a list, a type Telefunc keeps nowhere; but a page of an incarnation's drop,
+/** Each key of the call in turn holding a stream, a type Telefunc keeps nowhere; but a page of an incarnation's drop,
  *  which UNLINK deletes whatever it holds (`dropPage`'s KEYS past the head). */
 function anotherType(call: Recorded): Fault[] {
   let typed = call.keys
   if (call.name === 'dropPage') typed = call.keys.slice(0, 1)
   return [...new Set(typed)].map((key) => ({
-    name: `${key} holds a list`,
+    name: `${key} holds a stream`,
     key,
     plant: async (admin) => {
       await admin.del(key)
-      await admin.rpush(key, 'x')
+      await admin.xadd(key, '*', 'x', 'x')
     },
   }))
 }
@@ -374,6 +375,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       const plan = {
         expect: [],
         members: [['a', 1, 0, keys.length + 1]],
+        keptMs: 0,
         semantic: 'semantic',
         prefixes: [],
         mutations: [],

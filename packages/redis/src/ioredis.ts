@@ -11,6 +11,8 @@ export {
   createSubscriberSocket,
   subscriberNodeCount,
   nextReady,
+  wasReady,
+  lastFailure,
   ClusterNodesFailed,
   isCluster,
   deploymentOf,
@@ -22,6 +24,8 @@ export {
   commandTimeoutOf,
   lastClusterReply,
   slotOf,
+  servingNode,
+  nodeAddress,
   formerMaster,
   REDIRECTION,
 }
@@ -45,6 +49,7 @@ type ClientState = {
   lastError: unknown
   /** By a Cluster's node: what each answered since the Cluster last read its slots. */
   readonly nodeErrors: Map<string, unknown>
+  wasReady: boolean
   /** The wait for its next `ready` (`nextReady()`). */
   ready: Promise<void> | null
   /** The node a Cluster's subscriber was last duplicated from. */
@@ -441,6 +446,7 @@ function recordAttempts(client: RedisClient): void {
   const state: ClientState = {
     lastError: new Error('Connection is closed.'),
     nodeErrors: new Map(),
+    wasReady: false,
     ready: null,
     subscriberNode: null,
   }
@@ -453,6 +459,7 @@ function recordAttempts(client: RedisClient): void {
     client.on('refresh', () => state.nodeErrors.clear())
   }
   client.on('ready', () => {
+    state.wasReady = true
     state.lastError = new Error('Connection is closed.')
     state.nodeErrors.clear()
   })
@@ -461,6 +468,16 @@ function recordAttempts(client: RedisClient): void {
 /** A key's Cluster slot. */
 function slotOf(key: string): number {
   return new Command('exists', [key]).getSlot()
+}
+
+/** The node that serves `key`, connected: a Cluster connects to a node with its first command. */
+async function servingNode(client: RedisClient, key: string): Promise<Redis> {
+  if (!isCluster(client)) return client
+  await client.exists(key)
+  const [address] = client.slots[slotOf(key)] ?? []
+  const node = client.nodes('master').find(({ options }) => nodeAddress(options) === address)
+  if (node === undefined) throw new Error('Connection is closed.')
+  return node
 }
 
 /** Replication evidence from a Cluster node that used to serve a slot. A partial resync
@@ -639,6 +656,15 @@ function nextReady(client: RedisClient): Promise<void> {
   state.ready = ready
   if (client.status === 'wait') void client.connect().catch(() => {})
   return ready
+}
+
+function wasReady(client: RedisClient): boolean {
+  return stateOf(client).wasReady
+}
+
+/** What the client's last connection attempt ended with. */
+function lastFailure(client: RedisClient): unknown {
+  return endedWith(stateOf(client))
 }
 
 /** What the client's last connection attempt ended with (`recordAttempts()`): for a

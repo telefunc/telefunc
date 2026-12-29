@@ -376,10 +376,11 @@ type Room<
   /** The last participant left. */
   onEmpty(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The room closed. `cause.type` says how: `'closed'` (`Room.close()`, or the room
-   *  ended by itself), or on the client `'removed'` (the page's last participant of the
-   *  room was removed, with the removal's `reason`; the others it held leave as
-   *  `'closed'`) or `'disconnected'` (the connection is gone, or the room sent it more
-   *  that it can't miss than the server holds for it). */
+   *  ended by itself), `'disconnected'` (the server lost messages of the room, or on the
+   *  client the connection is gone, or the room sent it more that it can't miss than the
+   *  server holds for it), or on the client `'removed'` (the page's last participant of
+   *  the room was removed, with the removal's `reason`; the others it held leave as
+   *  `'closed'`). */
   onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
 
   /** Anything `snapshot()` shows changed: someone joined or left, a

@@ -1,6 +1,6 @@
 // The store's replies: how each wording a store replies with becomes Telefunc's
 // `BackendError`, in one ordered table.
-export { redisFailure, isRefusal, isLoginRefusal, orderRecordRefusal, staleStart }
+export { redisFailure, isRefusal, isLoginRefusal, isAway, notRun, orderRecordRefusal, staleStart }
 
 import { BackendError } from 'telefunc/__internal'
 import { isBug } from './assert.js'
@@ -18,7 +18,7 @@ import {
   type RedisClient,
 } from './ioredis.js'
 
-const { refusals } = globalObject
+const { refusals, outages } = globalObject
 
 type Code = BackendError['code']
 
@@ -64,8 +64,8 @@ const REPLIES: readonly ReplyRow[] = [
 
 /** A reply told by its code, its first word. `notRun`: at top level, or raised by Redis 7
  *  and later inside a script, which they do only until the script writes. A code that
- *  isn't here is `'failed'` and may have run. */
-const CODES: Readonly<Record<string, { code: Code; notRun: boolean; toDo?: string }>> = {
+ *  isn't here is `'failed'` and may have run. `away`: see `isAway()`. */
+const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true; toDo?: string }>> = {
   BUSY: {
     code: 'unavailable',
     notRun: true,
@@ -88,8 +88,8 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; toDo?: strin
   },
   MISCONF: { code: 'failed', notRun: true },
   MASTERDOWN: { code: 'unavailable', notRun: false },
-  TRYAGAIN: { code: 'unavailable', notRun: false },
-  CLUSTERDOWN: { code: 'unavailable', notRun: false },
+  TRYAGAIN: { code: 'unavailable', notRun: false, away: true },
+  CLUSTERDOWN: { code: 'unavailable', notRun: false, away: true },
   WRONGTYPE: {
     code: 'failed',
     notRun: false,
@@ -138,10 +138,10 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
   const last = lastClusterReply(error)
   if (last !== undefined) {
     const gaveUp = clusterGaveUp(last, redis)
-    if (gaveUp !== null) return gaveUp
+    if (gaveUp !== null) return outage(gaveUp)
     return replyFailure(last, redis, writes)
   }
-  if (!isReplyError(error)) return unreachable(error, redis, writes)
+  if (!isReplyError(error)) return outage(unreachable(error, redis, writes))
   return replyFailure(error.message, redis, writes)
 }
 
@@ -237,6 +237,7 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
       message: sentence(row.kind, where, tagged, isCluster(redis)),
     })
     if (row.code === 'denied') refusals.set(failure, row.kind === 'login')
+    else if (isCluster(redis)) outages.add(failure)
     return failure
   }
   let known: (typeof CODES)[string] | undefined
@@ -244,11 +245,13 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
   let toDo = ": Redis's log may say why"
   if (known?.toDo !== undefined) toDo = `: ${known.toDo}`
   const notRun = known !== undefined && known.notRun && wrapper === null
-  return new BackendError({
+  const failure = new BackendError({
     code: known?.code ?? 'failed',
     outcome: outcomeOf(writes, notRun),
     message: `Redis at ${where} failed a command of Telefunc's Redis backend${tagged}${toDo}`,
   })
+  if (known?.away) outages.add(failure)
+  return failure
 }
 
 /** A write script's guard's refusal, by its word, in Telefunc's own words, as for every
@@ -362,4 +365,22 @@ function isRefusal(error: unknown): error is BackendError {
  *  is of one command, key or channel. */
 function isLoginRefusal(error: unknown): error is BackendError {
   return error instanceof BackendError && refusals.get(error) === true
+}
+
+/** Redis is away for a moment, so a publish waits: it can't be reached, or a Cluster has no
+ *  primary for the slot right now, where ioredis itself sends a command again. At any other
+ *  reply a publish rejects: Redis can run the key's next one right after, so one that waited
+ *  would change places. */
+function isAway(error: unknown): error is BackendError {
+  return error instanceof BackendError && outages.has(error)
+}
+
+function outage(failure: BackendError): BackendError {
+  outages.add(failure)
+  return failure
+}
+
+/** `failure`, an outage's, for a command that wasn't sent because of it. */
+function notRun({ code, message }: BackendError): BackendError {
+  return outage(new BackendError({ code, outcome: 'not-run', message }))
 }

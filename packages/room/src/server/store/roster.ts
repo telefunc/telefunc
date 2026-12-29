@@ -1,4 +1,4 @@
-export { reapAndReadRoster, readLeaveCauses, reapAndReadMembersById, reapAndCountRoster, reapAndResolveIdentity }
+export { reapAndReadRoster, readDepartures, reapAndReadMembersById, reapAndCountRoster, reapAndResolveIdentity }
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
@@ -10,8 +10,8 @@ import { eachInFlight } from './inFlight.js'
 import type { CellsRead } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { roomClosedError } from '../../shared/errors.js'
-import { leaveCauseFromWire } from '../../shared/protocol.js'
-import { departureCauseOf, memberRecordOf, type CommitFitsBeforeWriting } from '../lanes/lanes.js'
+import { joinedMember, leaveCauseFromWire } from '../../shared/protocol.js'
+import { departureOf, memberRecordOf, type CommitFitsBeforeWriting } from '../lanes/lanes.js'
 import {
   LEASE_CELL_PREFIX,
   MEMBER_CELL_PREFIX,
@@ -66,22 +66,27 @@ async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Rost
   }
 }
 
-/** Why each of `ids` left, for those whose departing record the backend hasn't expired
- *  yet. Read after the members, a leave committing in between has its record. */
-async function readLeaveCauses(
+/** Why each of `ids` left (`departing`), and who they were (`departed`), for those whose
+ *  departing record the backend hasn't expired yet. Read after the members, a leave
+ *  committing in between has its record. */
+async function readDepartures(
   store: RoomStore,
   room: RoomIncarnation,
   ids: readonly string[],
-): Promise<Map<string, LeaveCause>> {
-  const causes = new Map<string, LeaveCause>()
-  if (ids.length === 0) return causes
+): Promise<{ departing: Map<string, LeaveCause>; departed: MemberSnapshot[] }> {
+  const departing = new Map<string, LeaveCause>()
+  const departed: MemberSnapshot[] = []
+  if (ids.length === 0) return { departing, departed }
   const read = await store.reads.readExpiringCells(room.id, room.inc, ids.map(departingCellKey))
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
-    if (raw !== undefined) causes.set(id, leaveCauseFromWire(departureCauseOf(raw)))
+    if (raw === undefined) continue
+    const { cause, join } = departureOf(raw)
+    departing.set(id, leaveCauseFromWire(cause))
+    if (join !== undefined) departed.push(joinedMember(join))
   }
-  return causes
+  return { departing, departed }
 }
 
 function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<readonly [string, Uint8Array]> {

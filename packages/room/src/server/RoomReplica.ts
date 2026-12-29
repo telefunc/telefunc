@@ -14,8 +14,8 @@ import { RoomDemand } from './lanes/RoomDemand.js'
 import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE } from '../shared/errors.js'
-import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
-import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
+import { joinedMember, joinOf, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
+import type { MemberMetaUpdate, MemberSnapshot, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
@@ -32,9 +32,16 @@ import {
 } from './lanes/lanes.js'
 import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
+import { MissedDeliveries } from './lifecycle/MissedDeliveries.js'
 import { RoomHosting } from './lifecycle/RoomHosting.js'
 import type { StoredRoomMeta } from './store/meta.js'
-import type { LaneHolder, ReplayHold, TextWantsChange } from './lifecycle/replay.js'
+import {
+  heldTextWeight,
+  heldWeight,
+  type LaneHolder,
+  type ReplayHold,
+  type TextWantsChange,
+} from './lifecycle/replay.js'
 import { ServerRoom } from './room.js'
 import type { RoomHandle } from './RoomHandle.js'
 import { RosterStream } from './lifecycle/RosterStream.js'
@@ -140,6 +147,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The served handles that take what a lane carries: those with a listener or a tail. A
    *  message goes to each, so it costs nothing per handle that takes none. */
   private readonly receivers = new Set<RoomHandle>()
+  /** Null unless a lane that brings messages dropped. */
+  private missed: MissedDeliveries | null = null
   /** What the served handles are to the room, which the lane plan reads. */
   private readonly roles = {
     observed: false,
@@ -439,10 +448,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         if (this.model.metaWaiting) this.authority.metaWaiting()
         return
       case 'closed':
-        // What the replays hold came before the close: it goes out while
-        // the views that want it are open.
-        for (const handle of this.receivers) handle.local.replay.flushAll()
-        for (const stub of this.stubs) stub.replay.flushAll()
+        // What the lanes missed and the replays hold came before the close:
+        // it goes out while the views that want it are open.
+        this.releaseMissed()
+        this.flushReplays()
         if (!this.model.applyClosed()) return
         relay()
         this.teardown()
@@ -541,6 +550,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** `LanePlanOwner`: a lane's frame, to the handler for its kind. */
   laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void {
+    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info)
     switch (delivery.kind) {
       case 'control':
         return this.onControl(delivery.text, info)
@@ -553,20 +563,72 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  /** `LanePlanOwner`: the first roster read, the heartbeat, which runs while the lanes need
-   *  it, or a check-in with the room, which finds what the lanes missed, a close too. */
+  private holdMissed(
+    missed: MissedDeliveries,
+    delivery: Exclude<LaneDelivery, { kind: 'control' }>,
+    info: OrderingInfo,
+  ): void {
+    let bytes: number
+    if (delivery.kind === 'binary') {
+      bytes = heldWeight(delivery.framed)
+      const frame = decodeBinaryFrame(delivery.framed)
+      assert(frame)
+      missed.senders.add(frame.from)
+    } else {
+      bytes = heldTextWeight(delivery.text)
+    }
+    // With no memory left for it, it is gone.
+    if (!missed.hold(bytes, () => this.laneDelivered(delivery, info))) this.disconnect()
+  }
+
+  private releaseMissed(): void {
+    const { missed } = this
+    if (missed === null) return
+    this.missed = null
+    missed.deliver()
+    // A listener made as someone joined holds their messages, which a leave would drop.
+    this.flushReplays()
+  }
+
+  private flushReplays(): void {
+    for (const handle of this.receivers) handle.local.replay.flushAll()
+    for (const stub of this.stubs) stub.replay.flushAll()
+  }
+
+  /** `AuthoritySyncOwner`: what the lanes missed goes out, unless one is cut again. */
+  deliverMissed(): boolean {
+    if (this.lanePlan.cut) return false
+    this.releaseMissed()
+    return true
+  }
+
+  /** `AuthoritySyncOwner` */
+  heldSenders(): ReadonlySet<string> | null {
+    return this.missed?.senders ?? null
+  }
+
+  /** `LanePlanOwner`: the first roster read, a hold on the messages the lanes bring, a
+   *  check-in with the room, which finds what the lanes missed, a close too, the end of a
+   *  view that missed messages, or the heartbeat, which runs while the lanes need it. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
+      case 'messages-cut':
+        this.missed ??= new MissedDeliveries()
+        return
+      case 'lanes-back':
+        return void this.heartbeat.checkInNow()
+      case 'gapped':
+        return this.disconnect()
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
       case 'control-subscribed':
         this.authority.controlSubscribed()
-        return void this.heartbeat.checkInNow()
-      case 'lane-ended':
-        return void this.heartbeat.checkInNow()
+        // Else the check-in waits until every lane is back.
+        if (!this.lanePlan.cut) void this.heartbeat.checkInNow()
+        return
     }
   }
 
@@ -575,7 +637,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
-    this.applyControl(ctrl, () => orderedBody(serialized, info))
+    const apply = () => this.applyControl(ctrl, () => orderedBody(serialized, info))
+    // A leave goes after what its member sent.
+    if (ctrl.__r === 'leave' && this.missed?.hold(heldTextWeight(serialized), apply)) return
+    apply()
   }
 
   private onTextData(serialized: string, info: OrderingInfo): void {
@@ -649,6 +714,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.authority.memberMetaGap()
   }
 
+  /** The clients get the whole roster once it is reconciled, and what the lanes missed before that. */
+  onRosterJoin(member: MemberSnapshot): void {
+    if (this.missed === null) return
+    const join = joinOf(member)
+    this.relayControl(join, () => unorderedEventBody(join))
+  }
+
   /** Every leave the model applies, event or reconcile, runs the member's cleanup. A
    *  removal then closes the room's views at each page here it was held at, unless that
    *  page holds another of the room's participants. */
@@ -684,6 +756,21 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
     this.lanePlan.memberReleased(id)
     this.pages.closeRemoved(removedFrom, cause)
+  }
+
+  /** Messages this view missed are gone, so everyone it serves leaves, as after a drop of
+   *  their own that lasted too long. The room goes on, and the next `Room.get()` here gets a
+   *  view of its own. */
+  private disconnect(): void {
+    if (this.model.closed) return
+    this.missed?.drop()
+    this.missed = null
+    replicasHere().delete(this.incarnation.inc)
+    for (const stub of [...this.stubs]) stub.end.endGapped()
+    const members = [...this.owners.keys()]
+    this.model.applyClosed({ type: 'disconnected' })
+    this.teardown()
+    void this.hosting.evictDisconnected(members).catch(reportRoomError)
   }
 
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */

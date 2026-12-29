@@ -45,6 +45,7 @@ export type {
   OperationTx,
   PresenceLane,
   RoomDriver,
+  SteppedMessage,
   RoomOperation,
   RoomHead,
   RoomPlaneKey,
@@ -376,6 +377,13 @@ type RoomSubscriptionSource = {
   registeredBy?: 'operation'
 }
 
+/** `bytes`: what it counts as while it waits. `step` can run more than once, `send` runs once. */
+type SteppedMessage<Done, Sent> = {
+  bytes: () => number
+  step: () => Promise<Done>
+  send: (done: Done) => Promise<Sent>
+}
+
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames,
  *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
@@ -438,6 +446,10 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
+  /** A message whose call has a step in the room before its commit: the commits start in the order
+   *  of the calls. Where the store can be away for a moment, a step that didn't run for it runs
+   *  again once it is back, as the commit then does. */
+  sendAfterStep?<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent>
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open, keeping it only as a copy: it writes nothing, keeps no order between
    *  senders, and may lose it: the `seq` its subscribers get tells neither a loss

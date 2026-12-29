@@ -1,13 +1,11 @@
-// What `Broadcast.publish()` is told when its connection to a Cluster drops, on a Cluster of Redis and Valkey, a
+// What becomes of a `Broadcast.publish()` whose connection to a Cluster drops, on a Cluster of Redis and Valkey, a
 // primary and its replica, through an app client as the Redis page sets it up, as a user of `+@all`: what a call that
-// races a promotion is told when the promotion ends its connection. - Dropped before the call's first command: it
-// didn't run, and the store is as before. - Dropped while the call's write waits at the primary, which holds every
-// write (`CLIENT PAUSE ... WRITE`): it may have run, as Telefunc can't tell whether the store ran it. Here the store
-// didn't.
+// races a promotion meets when the promotion ends its connection. Dropped before the publish is sent, or while it waits
+// at the primary, which holds every write (`CLIENT PAUSE ... WRITE`), it goes out once the Cluster is back, once.
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
 import { clusterBackend, listed, type Nodes } from '../test/cluster.js'
-import { changedKeys, runs, snapshot, STORES } from '../test/stores.js'
+import { runs, STORES } from '../test/stores.js'
 import { RedisConnection } from './RedisConnection.js'
 import type { RedisCommand } from './commands.js'
 
@@ -16,20 +14,6 @@ afterAll(() => backend.end())
 afterEach(() => {
   vi.restoreAllMocks()
 })
-
-/** The publish, as a promise whether it is synchronous or not. */
-async function publishing(channel: string): Promise<unknown> {
-  return Broadcast.publish(channel, 'hello')
-}
-
-function told(error: unknown) {
-  if (!(error instanceof Error)) return { value: typeof error }
-  return {
-    name: error.name,
-    code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
-  }
-}
 
 /** Whether the node holds a client's command, as it holds a write while its writes are paused. */
 async function holdsACommand(node: Nodes['primary']): Promise<boolean> {
@@ -58,47 +42,32 @@ function droppingAt(
 
 describe.runIf(runs)('a publish whose connection to a Cluster drops', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: dropped before its first command, it didn't run`, async () => {
-      const nodes = await backend.reached(store)
-      const held = await snapshot(nodes.primary.admin)
-      droppingAt(
-        () => true,
-        async (connection) => connection.client.disconnect(true),
-      )
-      const refused = await publishing(`dropped-first-${i}`).then(() => 'resolved', told)
-      vi.restoreAllMocks()
-      const changed = changedKeys(held, await snapshot(nodes.primary.admin))
-
-      expect({ refused, changed }).toEqual({
-        refused: { name: 'BackendError', code: 'unreachable', outcome: 'not-run' },
-        changed: [],
-      })
-    }, 120_000)
-
-    it(`${store.name}: dropped while its write waits at the primary, it may have run`, async () => {
-      const nodes = await backend.reached(store)
-      const held = await snapshot(nodes.primary.admin)
-      let heldAtTheStore = false
-      // The write is sent while the primary holds every write; every node drops the app's connections meanwhile.
-      droppingAt(
-        (command) => command.writes,
-        async () => {
+    for (const point of ['before it is sent', 'while it waits at the primary']) {
+      it(`${store.name}: dropped ${point}, it goes out once the Cluster is back, once`, async () => {
+        const nodes = await backend.reached(store)
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const key = `dropped-${i}-${point.length}`
+        const { seq } = await Broadcast.publish(key, 'before')
+        let dropped: ReturnType<typeof Broadcast.publish>
+        if (point === 'before it is sent') {
+          droppingAt(
+            () => true,
+            async (connection) => connection.client.disconnect(true),
+          )
+          dropped = Broadcast.publish(key, 'dropped')
+        } else {
           await nodes.primary.admin.call('CLIENT', 'PAUSE', '30000', 'WRITE')
-        },
-      )
-      const calling = publishing(`dropped-write-${i}`).then(() => 'resolved', told)
-      for (let tries = 0; tries < 2_000 && !heldAtTheStore; tries++) heldAtTheStore = await holdsACommand(nodes.primary)
-      for (const { admin } of listed(nodes)) await admin.call('CLIENT', 'KILL', 'USER', 'telefunc')
-      await nodes.primary.admin.call('CLIENT', 'UNPAUSE')
-      const refused = await calling
-      vi.restoreAllMocks()
-      const changed = changedKeys(held, await snapshot(nodes.primary.admin))
+          dropped = Broadcast.publish(key, 'dropped')
+          await vi.waitFor(async () => expect(await holdsACommand(nodes.primary)).toBe(true), { timeout: 10_000 })
+          for (const { admin } of listed(nodes)) await admin.call('CLIENT', 'KILL', 'USER', 'telefunc')
+          await nodes.primary.admin.call('CLIENT', 'UNPAUSE')
+        }
+        const after = Broadcast.publish(key, 'after')
+        const seqs = (await Promise.all([dropped, after])).map((published) => published.seq - seq)
+        logged.mockRestore()
 
-      expect({ heldAtTheStore, refused, changed }).toEqual({
-        heldAtTheStore: true,
-        refused: { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run' },
-        changed: [],
-      })
-    }, 120_000)
+        expect(seqs).toEqual([1, 2])
+      }, 120_000)
+    }
   }
 })

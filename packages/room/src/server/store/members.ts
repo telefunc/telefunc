@@ -1,18 +1,20 @@
 export { JOIN, LEAVE, joinMember, evictMember, leaveCommits }
 
 import type { JoinOperationOptions, RoomOperation } from '../../backend/contract.js'
-import type { SizedCommit } from '../lanes/lanes.js'
+import type { Departure, SizedCommit } from '../lanes/lanes.js'
 import { OPERATION_COMMIT_LANE } from '../../backend/operation.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { isOpenIncarnation } from '../../backend/semantics.js'
 import {
+  joinOf,
   leaveCauseToWire,
   type MemberSnapshot,
   type RoomCtrlEnvelope,
   type WireLeaveCause,
 } from '../../shared/protocol.js'
 import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause } from '../../types.js'
+import type { LeaveCause, ParticipantMeta } from '../../types.js'
+import { getBroadcastConfig } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
@@ -78,7 +80,8 @@ const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-
   },
 }
 
-type LeaveArgs = { id: string; cause: WireLeaveCause }
+/** `meta`: the member's, where who removes it knows it. */
+type LeaveArgs = { id: string; meta?: ParticipantMeta; cause: WireLeaveCause }
 
 /** A leave: the member's record, identity marker, lease mark, meta, DM replies,
  *  lanes and the frames it retained go, with its leave event, and its departing
@@ -86,16 +89,18 @@ type LeaveArgs = { id: string; cause: WireLeaveCause }
  *  hidden, as a hidden one held nothing. */
 const LEAVE: RoomOperation<'leave', LeaveArgs & { hold: HoldConfig | null }, { hidden: boolean } | null> = {
   name: 'leave',
-  plan(tx, { id, cause, hold }) {
+  plan(tx, { id, meta, cause, hold }) {
     const memberKey = memberCellKey(id)
     const raw = tx.cell(memberKey)
     if (raw === undefined) return null
     const record = memberRecordOf(raw)
+    const departure: Departure = { cause }
+    if (meta !== undefined) departure.join = joinOf({ ...record, id, meta })
     tx.write({ key: memberKey, bytes: null })
     tx.writeExpiring({
       key: departingCellKey(id),
-      bytes: encodeRoomRecord(cause),
-      ttlMs: ROOM_DEPARTING_RECORD_MS,
+      bytes: encodeRoomRecord(departure),
+      ttlMs: departingRecordMs(),
     })
     tx.write({ key: leaseMemberCellKey(record.session, id), bytes: null })
     tx.write({ key: memberLeaseCellKey(id), bytes: null })
@@ -110,6 +115,11 @@ const LEAVE: RoomOperation<'leave', LeaveArgs & { hold: HoldConfig | null }, { h
     tx.commit(leaveRecord(id, cause, record.hidden === true))
     return { hidden: record.hidden === true }
   },
+}
+
+/** A departing record outlives the messages a backend may still keep of the member. */
+function departingRecordMs(): number {
+  return Math.max(ROOM_DEPARTING_RECORD_MS, 2 * getBroadcastConfig().reconnectTimeout)
 }
 
 /** The leave event LEAVE commits for member `id`. */
@@ -160,10 +170,16 @@ async function joinMember(
 }
 
 /** Removes a member with its leave, if it is still there. */
-async function evictMember(store: RoomStore, room: RoomIncarnation, id: string, cause: LeaveCause): Promise<void> {
+async function evictMember(
+  store: RoomStore,
+  room: RoomIncarnation,
+  { id, meta }: Pick<LeaveArgs, 'id' | 'meta'>,
+  cause: LeaveCause,
+): Promise<void> {
   try {
     const left = await runOperation(store, room, LEAVE, {
       id,
+      meta,
       cause: leaveCauseToWire(cause),
       hold: room.hold,
     })

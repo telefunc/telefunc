@@ -15,6 +15,8 @@ type GlobalObject = {
   /** The failures that are a refusal that stands (`isRefusal()`), and whether each is a
    *  refused login (`isLoginRefusal()`). */
   readonly refusals: WeakMap<BackendError, boolean>
+  /** The failures of a Redis that is away (`isAway()`). */
+  readonly outages: WeakSet<BackendError>
 }
 
 declare global {
@@ -25,4 +27,5 @@ const globalObject: GlobalObject = (globalThis._telefunc_redis ??= {
   clients: new WeakMap(),
   socketScripts: new WeakMap(),
   refusals: new WeakMap(),
+  outages: new WeakSet(),
 })

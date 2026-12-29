@@ -1453,7 +1453,7 @@ function Room() {
         setResult(JSON.stringify(await onLanesAfterDrop(roomId)))
       })}
 
-      {scenario('rewound', 'A failover across a dropped subscriber', 'Reports what it cannot count', async () => {
+      {scenario('rewound', 'A failover across a dropped subscriber', 'Two lanes report a loss', async () => {
         const roomId = await createRoomId('rewound')
         await onLanesBeforeRewind(roomId)
         const { snapshot } = await (await fetch('/api/redis/snapshot')).json()

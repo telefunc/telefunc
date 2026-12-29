@@ -34,10 +34,11 @@ type LaneDelivery =
     }
   | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its first roster, a look at the heartbeat, as the lanes
- *  changed, or a check-in with the room, which finds what committed before the control
- *  lane's subscription, new or recovered, was ready, and why a lane ended. */
-type LaneEvent = 'roster-needed' | 'lanes-changed' | 'control-subscribed' | 'lane-ended'
+/** What the lanes ask of the view: its first roster, a hold on the messages they bring from
+ *  the first cut on, a check-in with the room once each is back (a closed room's lanes too),
+ *  the end of a view that missed messages, a look at the heartbeat, as the lanes changed, or
+ *  a look at what committed before the control lane's subscription was ready. */
+type LaneEvent = 'roster-needed' | 'messages-cut' | 'lanes-back' | 'gapped' | 'lanes-changed' | 'control-subscribed'
 
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
@@ -117,6 +118,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** The members whose named tracks exceeded `ROOM_MEMBER_NAMED_LANES_MAX` when last planned. */
   private readonly overflowing = new Set<string>()
   private readonly inbox = new Map<string, LaneSubscription>()
+  /** The lanes that dropped and aren't back. */
+  private readonly cutLanes = new Set<LaneSubscription>()
   /** What the next planning pass replans. Binary want changes and lane readiness
    *  queue here and wait for that pass, so it plans a burst of them from the whole
    *  want set before it opens any lane. */
@@ -705,9 +708,30 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.queued.tracks.add(track)
   }
 
+  /** Whether a lane dropped and isn't back: it may still bring what it missed. */
+  get cut(): boolean {
+    return this.cutLanes.size > 0
+  }
+
+  onLaneCut(lane: LaneSubscription): void {
+    this.cutLanes.add(lane)
+    const { kind } = lane.address
+    if (kind === 'control' || kind === 'demand' || kind === 'presence') return
+    this.owner.laneEvent('messages-cut')
+  }
+
   /** An ended lane isn't subscribed again: a check-in finds a dropped incarnation's close. */
-  onLaneEnded(): void {
-    this.owner.laneEvent('lane-ended')
+  onLaneBack(lane: LaneSubscription): void {
+    this.cutLanes.delete(lane)
+    if (!this.cut) this.owner.laneEvent('lanes-back')
+  }
+
+  onLaneStopped(lane: LaneSubscription): void {
+    if (this.cutLanes.has(lane)) this.onLaneBack(lane)
+  }
+
+  onGap(): void {
+    this.owner.laneEvent('gapped')
   }
 
   /** When the demand or presence lane delivers, the plan asks for demand or presence.
