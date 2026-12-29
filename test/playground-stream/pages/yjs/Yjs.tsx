@@ -27,8 +27,7 @@ async function openDoc(guid: string, userName: string) {
 
 function peerNames(awareness: Awareness): string[] {
   const names: string[] = []
-  for (const state of awareness.getStates().values()) {
-    const { user, caret } = state as { user?: { name?: string }; caret?: number }
+  for (const { user, caret } of awareness.getStates().values()) {
     if (user?.name && caret !== undefined) names.push(`${user.name} at ${caret}`)
     else if (user?.name) names.push(user.name)
   }

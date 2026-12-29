@@ -58,11 +58,11 @@ type TelefuncOptions<T extends Telefunctions<T>> = {
   client?: Client<NoInfer<T>>
 }
 
-const globalObject = getGlobalObject('serve/node.ts', {
-  registeredServers: new WeakSet<HttpServer>(),
-  sockets: new WeakMap<Request, Duplex>(),
-  ws: undefined as { adapter: ReturnType<typeof crossws>; maxPayload: number } | undefined,
-})
+const globalObject = getGlobalObject<{
+  registeredServers: WeakSet<HttpServer>
+  sockets: WeakMap<Request, Duplex>
+  ws?: { adapter: ReturnType<typeof crossws>; maxPayload: number }
+}>('serve/node.ts', () => ({ registeredServers: new WeakSet(), sockets: new WeakMap() }))
 
 interface Telefunc<
   Req extends NodeRequest = NodeRequest,

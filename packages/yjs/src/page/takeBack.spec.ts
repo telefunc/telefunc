@@ -475,7 +475,9 @@ function savedCopy(id: number, edits: number): Uint8Array {
 }
 
 function tagsOf(card: Y.Map<unknown>): Y.Array<string> {
-  return card.get('tags') as Y.Array<string>
+  const tags = card.get('tags')
+  if (!(tags instanceof Y.Array)) throw new Error('Expected the tags of a card')
+  return tags
 }
 
 function contentOf(doc: PageDoc): unknown {
@@ -490,7 +492,9 @@ function charactersOf(text: Y.Text): unknown[] {
 }
 
 function pick<T>(values: T[], random: () => number): T {
-  return values[Math.floor(random() * values.length)] as T
+  const value = values[Math.floor(random() * values.length)]
+  if (value === undefined) throw new Error('Expected a value to pick')
+  return value
 }
 
 /** The same numbers in each run (mulberry32). */
