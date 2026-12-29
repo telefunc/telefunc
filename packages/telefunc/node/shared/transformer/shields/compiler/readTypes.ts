@@ -21,7 +21,8 @@ async function readTypes({ telefuncFile, app, addDependencies }: TelefuncFile): 
     addDependencies?.(await program.files.getDependencies(telefuncFile, found.files))
     const [problem] = found.problems
     if (!problem) return found
-    program.invalidate()
+    // A missing file may be there at the next read.
+    program.isStale = true
     return describeProblem(problem, { telefuncFile, root: app.root, program })
   })
   // Not thrown inside `useProgram()`: that would take it for a failure of TypeScript.
