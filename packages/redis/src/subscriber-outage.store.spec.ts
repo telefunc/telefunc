@@ -101,6 +101,7 @@ const OUTAGES = [
     name: 'the room lapsed: the view closes, and no lane is reported closed',
     during: (at: StandaloneRow, id: string) => lapseHead(at.admin, id),
     closes: 'closed',
+    textOnly: true,
     reported: false,
   },
   {
