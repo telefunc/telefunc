@@ -170,7 +170,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
 
   /** Applied to the mirror once the server performed it, as the server applies it to its
    *  model: the model hands the participant its accepted meta, as each member meta it
-   *  applies, and its leave ends the participant (the relayed one is absorbed). */
+   *  applies. A leave ends the participant; the room tells it as the relayed one arrives. */
   async request(from: string, req: MemberRequest): Promise<unknown> {
     if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
       const accepted = await request(this.end, { ...req, id: from })
@@ -178,7 +178,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       return accepted
     }
     const value = await request(this.end, { ...req, id: from })
-    if (req.__r === 'req-leave') this.mirror.model.applyLeave(from, { type: 'left' })
+    if (req.__r === 'req-leave') this.mirror.onMemberLeft(from, { type: 'left' })
     return value
   }
 

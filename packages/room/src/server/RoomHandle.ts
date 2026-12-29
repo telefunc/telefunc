@@ -213,7 +213,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (this.model.closed) return // close() already removed everyone
     const member = { id, meta: this.model.metaOf(id) }
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
-    this.model.applyLeave(id, cause)
+    this.tellLeave(id, cause)
   }
 
   /** The member's holder is gone: ownership ends even if eviction fails,
@@ -222,7 +222,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
     await this.admissions.evictOrLater(id, cause)
-    this.model.applyLeave(id, cause)
+    this.tellLeave(id, cause)
+  }
+
+  /** The member's holder is told now, also where the others are told later. */
+  private tellLeave(id: string, cause: LeaveCause): void {
+    this.replica.applyLeave(id, cause)
+    this.memberLeft(id, cause)
   }
 
   /** A room whose close hasn't reached this process fails at its join

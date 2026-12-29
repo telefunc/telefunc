@@ -19,10 +19,11 @@ import type {
 import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
-/** A membership event as this model got it, whether it applied it or not. */
+/** A membership event as this model got it, whether it applied it or not. `untold`: why a
+ *  member left that the roster read tells of (`noteLeave()`). */
 type MembershipEvent =
   | { kind: 'join'; member: MemberSnapshot }
-  | { kind: 'leave'; id: string }
+  | { kind: 'leave'; id: string; untold?: LeaveCause }
   | { kind: 'meta'; id: string; update: MemberMetaUpdate }
 
 /** A roster as read: its members; why each member that left recently left (a server reads
@@ -372,6 +373,12 @@ class RoomModel {
     this.owner.onMemberLeft(id, cause, entry?.hidden ?? null)
   }
 
+  /** A leave this model tells once a roster read ends: the one in flight, or the next, which
+   *  finds the member gone. */
+  noteLeave(id: string, untold: LeaveCause): void {
+    this.recording?.push({ kind: 'leave', id, untold })
+  }
+
   private removeEntry(entry: MemberEntry, cause: LeaveCause): void {
     entry.left = true
     entry.leaveCause = cause
@@ -613,7 +620,8 @@ function replayMembershipEvent(
     if (!members.has(event.member.id)) members.set(event.member.id, event.member)
   } else if (event.kind === 'leave') {
     members.delete(event.id)
-    departing.delete(event.id)
+    if (event.untold === undefined) departing.delete(event.id)
+    else departing.set(event.id, event.untold)
   } else {
     const { id, update } = event
     const member = members.get(id)

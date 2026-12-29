@@ -434,7 +434,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         relay()
         return
       case 'leave':
-        this.model.applyLeave(event.id, leaveCauseFromWire(event))
+        this.applyLeave(event.id, leaveCauseFromWire(event))
         return
       case 'p-meta':
         if (this.model.applyParticipantMeta(event.id, event)) relay()
@@ -455,6 +455,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         relay()
         this.teardown()
     }
+  }
+
+  /** A leave, as its event says or a write of this server's. While what the lanes missed waits for a
+   *  roster read, that read tells it, once the member's messages are out. */
+  applyLeave(id: string, cause: LeaveCause): void {
+    if (this.missed === null) this.model.applyLeave(id, cause)
+    else this.model.noteLeave(id, cause)
   }
 
   /** A stamp newer than the sender's meta here is the update this view missed so far: it
@@ -634,10 +641,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
-    const apply = () => this.applyControl(ctrl, () => orderedBody(serialized, info))
-    // A leave goes after what its member sent.
-    if (ctrl.__r === 'leave' && this.missed?.hold(heldTextWeight(serialized), apply)) return
-    apply()
+    this.applyControl(ctrl, () => orderedBody(serialized, info))
   }
 
   private onTextData(serialized: string, info: OrderingInfo): void {
