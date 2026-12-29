@@ -175,13 +175,12 @@ class Admissions {
       // always follows its join. Not sent once the admission was abandoned,
       // whose own error it then rejects with.
       const options = { inbox, wanted: () => !admission.abandoned }
-      const joining = joinMember(
-        store,
-        this.replica.incarnation,
-        this.replicaLease.lease,
-        { join, unique: unique !== null, replaced },
+      const joining = joinMember(store, this.replica.incarnation, this.replicaLease.lease, {
+        join,
+        unique: unique !== null,
+        replaced,
         options,
-      )
+      })
       const joined = await joining.catch((error: unknown) => {
         admission.assertLive(this.model)
         throw error

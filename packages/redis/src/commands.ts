@@ -1540,23 +1540,28 @@ const startRead = (lua: string) => ({
 type RoomInc = { roomId: string; inc: string }
 type DirectoryPutInput = { roomId: string; listing: string; checkAt: number; minDelayMs: number }
 
-type CommitInput = RoomInc & {
-  lane: LaneId
+/** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
+type ControlCommit = {
   laneKey: string
   channels: CommitChannels
   /** Its own bytes, as a request can go past the call. */
   payload: Buffer
   message: OutgoingMessage
-  retain: boolean
-  /** Null for a commit no server that missed it reads later. */
-  keep: Keep | null
-  owner: string | undefined
-  closingLease: string | undefined
-  required: RequiredCells | undefined
   /** The token of its lane channel's delivery fence, `''` for none. */
   fenceToken: string
-  kit: RoomPlaneKit
 }
+
+type CommitInput = RoomInc &
+  ControlCommit & {
+    lane: LaneId
+    retain: boolean
+    /** Null for a commit no server that missed it reads later. */
+    keep: Keep | null
+    owner: string | undefined
+    closingLease: string | undefined
+    required: RequiredCells | undefined
+    kit: RoomPlaneKit
+  }
 
 /** `payload` and `message` as a commit's. */
 type PublishInput = { route: BroadcastRoute; payload: string | Buffer; message: OutgoingMessage; keep: Keep | null }
@@ -1604,9 +1609,6 @@ type OperationPacket = {
    *  the fence token and the commit's id; empty without a commit. */
   commit: [keys: number, argv: number] | []
 }
-
-/** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
-type ControlCommit = Pick<CommitInput, 'laneKey' | 'channels' | 'payload' | 'message' | 'fenceToken'>
 
 /** What OPERATION applies: an operation's writes, the version each cell its plan read was
  *  at ('' while absent), each member it drops with the lanes its order hash had and the

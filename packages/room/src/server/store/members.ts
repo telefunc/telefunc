@@ -37,12 +37,15 @@ import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './Room
 // A member's cells: written with its join under a lease, removed with its
 // leave, each one operation.
 
-type JoinArgs = {
-  lease: LeaseState
-  hold: HoldConfig | null
+type Joining = {
   join: Extract<RoomCtrlEnvelope, { __r: 'join' }>
   /** Joins only while no other unique join's member has its identity, but one of `replaces`. */
   unique: boolean
+}
+
+type JoinArgs = Joining & {
+  lease: LeaseState
+  hold: HoldConfig | null
   /** Who leaves as it joins. */
   replaces: LeaveArgs[]
 }
@@ -96,7 +99,8 @@ const JOIN: RoomOperation<'join', JoinArgs, Joined | 'lease-lost' | 'identity-ta
 }
 
 /** `meta`: the member's, where who removes it knows it and it isn't too large. */
-type LeaveArgs = { id: string; meta?: ParticipantMeta; cause: WireLeaveCause }
+type Removed = { id: string; meta?: ParticipantMeta }
+type LeaveArgs = Removed & { cause: WireLeaveCause; replacedBy?: string }
 
 /** A leave: the member's record, identity marker, lease mark, meta, DM replies,
  *  lanes and the frames it retained go, with its leave event, and its departing
@@ -122,11 +126,7 @@ function storedMember(tx: OperationTx, id: string): RoomMemberRecord | null {
 }
 
 /** What a leave writes besides the room's holds and its event. */
-function removeMember(
-  tx: OperationTx,
-  record: RoomMemberRecord,
-  { id, meta, cause, replacedBy }: LeaveArgs & { replacedBy?: string },
-): void {
+function removeMember(tx: OperationTx, record: RoomMemberRecord, { id, meta, cause, replacedBy }: LeaveArgs): void {
   const departure: Departure = { cause }
   if (meta !== undefined) departure.join = joinOf({ ...record, id, meta })
   if (replacedBy !== undefined) departure.replacedBy = replacedBy
@@ -179,17 +179,13 @@ function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): Si
 
 const cellTextEncoder = new TextEncoder()
 
-/** A member to remove: its meta is what its departing record keeps of it. */
-type Removed = Pick<LeaveArgs, 'id' | 'meta'>
-
 /** Joins a member under the lease in place of `replaced`, once its inbox delivers
  *  (`options.inbox`). False for a unique one whose identity is taken. */
 async function joinMember(
   store: RoomStore,
   room: RoomIncarnation,
   lease: RoomLease,
-  { join, unique, replaced }: Pick<JoinArgs, 'join' | 'unique'> & { replaced: readonly Removed[] },
-  options: JoinOperationOptions,
+  { join, unique, replaced, options }: Joining & { replaced: readonly Removed[]; options: JoinOperationOptions },
 ): Promise<boolean> {
   const { id, inc, hold } = room
   const maxBytes = ROOM_DEPARTING_RECORD_MAX_BYTES / replaced.length
@@ -229,7 +225,7 @@ async function evictMember(store: RoomStore, room: RoomIncarnation, member: Remo
 }
 
 /** What a join counts: the holds it changed, and itself unless it is hidden. */
-function joinHold({ hold, hidden, holds }: Pick<JoinArgs, 'hold'> & { hidden?: boolean; holds: number }): HoldDelta {
+function joinHold({ hold, hidden, holds }: { hold: HoldConfig | null; hidden?: boolean; holds: number }): HoldDelta {
   if (hidden && holds === 0) return holdDelta(null, 0)
   return holdDelta(hold, holds, { joining: !hidden })
 }
