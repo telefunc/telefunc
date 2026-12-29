@@ -1,7 +1,7 @@
 // A doc of `@telefunc/yjs` between servers, on Redis and Valkey: one server at a time saves it, and none once it is
 // closed.
 import type { Redis } from 'ioredis'
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
@@ -9,10 +9,6 @@ import { atAnotherServer } from '../test/servers.js'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 
 afterAll(() => endReached())
-afterEach(() => void vi.useRealTimers())
-
-/** How often a server asks who is there (`ServerSigns.ts`). */
-const ROUND_MS = 3_000
 
 /** The app of the other server: it keeps the doc where `openHere()` does. */
 const OTHER_SERVER = `
@@ -100,14 +96,12 @@ await app.set('opened:' + id, '')
 await holds('milk')`,
       )
       await vi.waitFor(async () => expect(await admin.exists(`opened:${id}`)).toBe(1), 10_000)
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
       const { saved, text } = await openHere(admin, id)
       text.insert(0, 'milk')
       await elsewhere
       const savesBefore = saved.times
       await admin.del(await admin.keys('tf:0:{servers}:*'))
       await vi.waitFor(async () => {
-        vi.advanceTimersByTime(ROUND_MS)
         expect(await storedText(admin, id)).toBe('milk')
       }, 10_000)
       admin.disconnect()
