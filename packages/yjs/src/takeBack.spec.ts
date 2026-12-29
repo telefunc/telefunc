@@ -179,7 +179,7 @@ test('what an app deletes in answer to a take-back comes back', async () => {
 })
 
 test('a page that goes on under the ID of an earlier one deletes nothing of it', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   for (const word of ['one', 'two']) {
     const { doc, connection } = openPage(server, 'applied')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(server), connection.channel)
