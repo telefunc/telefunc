@@ -120,8 +120,9 @@ class ServerDoc {
 
   /** Keeps `held` and this doc the same. */
   private include(held: PageDoc): void {
+    const hadContent = held.store.clients.size > 0
     const isNew = this.heldDocs.add(held, this.doc)
-    if (isNew && held.store.clients.size > 0) this.apply(Y.encodeStateAsUpdate(held), held)
+    if (isNew && hadContent) this.apply(Y.encodeStateAsUpdate(held), held)
   }
 
   /** An edit that the app's code made in `held`. */

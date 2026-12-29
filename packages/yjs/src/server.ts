@@ -21,22 +21,24 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
     doc[PERMISSIONS] ??= {}
     const permissions = doc[PERMISSIONS]
     const channel = context.createChannel()
-    const metadata: DocContract['metadata'] = {
-      channelId: channel.id,
-      roomId: home.room.id,
-      name: home.name,
-      update: Y.encodeStateAsUpdate(doc),
-      edits: editsOf(permissions),
-      maxFrameBytes: context.maxFrameBytes,
-    }
+    let source: Y.Doc = doc
+    let { maxFrameBytes } = context
     if (doc.isDestroyed) {
       // It was closed since it was opened
       void channel.close()
     } else {
       const serverDoc = ServerDoc.of(home, doc)
       serverDoc.connect({ channel, page: context.page }, permissions)
-      metadata.update = Y.encodeStateAsUpdate(serverDoc.doc)
-      metadata.maxFrameBytes = Math.min(context.maxFrameBytes, serverDoc.maxEditBytes)
+      source = serverDoc.doc
+      maxFrameBytes = Math.min(maxFrameBytes, serverDoc.maxEditBytes)
+    }
+    const metadata: DocContract['metadata'] = {
+      channelId: channel.id,
+      roomId: home.room.id,
+      name: home.name,
+      update: Y.encodeStateAsUpdate(source),
+      edits: editsOf(permissions),
+      maxFrameBytes,
     }
     return {
       metadata,
