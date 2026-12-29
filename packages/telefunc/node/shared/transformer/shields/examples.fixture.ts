@@ -155,6 +155,17 @@ export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d
     ],
   },
   {
+    name: 'branded template literal types, placeholders and tuples',
+    code: `type Brand = { __brand: 'Brand' }
+export function onCall(a: \`user_\${string}\` & Brand, b: \`\${number & Brand}px\`, c: [string, number] & Brand) {}`,
+    accepted: ["'user_1' as any, '1px' as any, ['a', 1] as any"],
+    refused: [
+      "'user' as const, '1px' as any, ['a', 1] as any",
+      "'user_1' as any, 'apx' as const, ['a', 1] as any",
+      "'user_1' as any, '1px' as any, [1, 'a'] as const",
+    ],
+  },
+  {
     name: 'placeholders side by side in a template literal type',
     code: 'export function onCall(a: `id-${number}${number}-end`, b: `${string}${number}`) {}',
     accepted: ["'id-12-end', 'a1'"],
@@ -283,6 +294,19 @@ interface B extends A { b?: B[] }
 export function onCall(x: B & { c: 1 }) {}`,
     accepted: ["{ a: 'x', c: 1, b: [{ a: 'y' }] }"],
     refused: ["{ a: 'x', c: 1, b: [{ a: 1 }] }", "{ a: 'x' }"],
+  },
+  {
+    name: 'an intersection that no value fits',
+    code: `type Event = { type: 'created'; id: number } | { type: 'deleted'; reason: string }
+export function onCall(a: Event & { type: 'created' }, b?: (Event & { type: 'other' })[]) {}`,
+    accepted: ["{ type: 'created', id: 1 }", "{ type: 'created', id: 1 }, []"],
+    refused: ['5', "{ type: 'deleted', reason: 'a' }", "{ type: 'created', id: 1 }, [5]"],
+  },
+  {
+    name: 'a rest parameter that no arguments fit',
+    code: `export function onCall(...a: [1] & [2]) {}`,
+    accepted: [],
+    refused: ['', '1', '1, 2'],
   },
   {
     name: 'Map and Set, also read-only',

@@ -72,6 +72,8 @@ class FunctionReader {
   private *readLists(type: Type, at: At, first: Ref[]): Questions<Ref[]> {
     const list = yield* getConstraint(type, this.program.checker)
     if (!list) return [this.queue.giveUp(type, at, 'depends on a type parameter')]
+    // `(...args: never)` can't be called.
+    if (list.flags & TypeFlags.Never) return []
     if (!list.isUnionType()) return [this.queue.addEntry(yield* this.lists.read(list, at, first), at)]
     const lists: Ref[] = []
     for (const member of yield* list.getTypes.gen()) lists.push(...(yield* this.readLists(member, at, first)))

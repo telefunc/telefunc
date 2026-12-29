@@ -116,6 +116,21 @@ export async function onGrow(a: Grow<string>) {}`,
       ['`onGrow()` contains larger and larger types'],
     ],
     [
+      'an uppercase text',
+      'export async function onOrder(id: `${Uppercase<string>}_ID`) {}',
+      ['`0` of `onOrder()` is a text pattern that only TypeScript can check (use `string`)'],
+    ],
+    [
+      'a text of two patterns',
+      'export async function onOrder(id: `a${string}` & `${string}b`) {}',
+      ['`0` of `onOrder()` is a text pattern that only TypeScript can check (use `string`)'],
+    ],
+    [
+      'a class',
+      'export async function onCreate(a: { type: new () => Date }) {}',
+      ['`0.type` of `onCreate()` can only be checked by TypeScript'],
+    ],
+    [
       'a telefunction of type any',
       `declare const imported: any
 export const onAny = imported.wrap(async (a: string) => {})`,

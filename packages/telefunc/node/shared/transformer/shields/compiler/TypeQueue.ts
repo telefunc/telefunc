@@ -17,7 +17,12 @@ type Position = 'argument' | 'message' | 'shielded' | 'returned'
 type FoundType = { read: Entry | Ref; position: Position }
 
 /** Why the server can't check a type: `The type of ... depends on a type parameter` */
-type Reason = 'depends on a type parameter' | "isn't known to TypeScript" | 'contains larger and larger types'
+type Reason =
+  | 'depends on a type parameter'
+  | "isn't known to TypeScript"
+  | 'contains larger and larger types'
+  | 'can only be checked by TypeScript'
+  | 'is a text pattern that only TypeScript can check (use `string`)'
 
 /** An argument that the server can't check */
 type Problem = { path: string[]; type: Type; reason: Reason }

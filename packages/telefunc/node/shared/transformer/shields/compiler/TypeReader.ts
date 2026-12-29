@@ -7,7 +7,7 @@ import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { Declarations } from './Declarations.js'
 import { FunctionReader } from './FunctionReader.js'
-import { getConstraint } from './getConstraint.js'
+import { getConstraint, isPrimitive } from './getConstraint.js'
 import { ListReader } from './ListReader.js'
 import { NamedTypes } from './NamedTypes.js'
 import type { Program, Questions } from './Program.js'
@@ -15,6 +15,7 @@ import { inside, type At, type Task, type TypeQueue } from './TypeQueue.js'
 
 /** The method that gives the items of a `Map`, `[key, value]`, and of a `Set` */
 const ITERATORS = { map: 'entries', set: 'values' }
+const TEXT_PATTERN = 'is a text pattern that only TypeScript can check (use `string`)'
 
 /** Reads one type at a time: the types that it's made of go to the queue. */
 class TypeReader {
@@ -42,12 +43,11 @@ class TypeReader {
     const constraint = yield* getConstraint(type, this.program.checker)
     if (!constraint) return this.queue.giveUp(type, task, 'depends on a type parameter')
     if (constraint.id !== type.id) return this.queue.add(constraint, task)
-    if (type.isTemplateLiteralType()) return yield* readTemplate(type)
+    if (type.isTemplateLiteralType()) return yield* this.readTemplate(type, task)
     if (type.isTupleType()) return yield* this.lists.read(type, task)
-    if (type.isIntersectionType()) {
-      const primitive = (yield* type.getTypes.gen()).find(isPrimitive)
-      // `string & { __brand: 'UserId' }` is a string
-      if (primitive) return this.queue.add(primitive, task)
+    // Two patterns in one: `a${string}` & `${string}b`
+    if (type.isIntersectionType() && (yield* type.getTypes.gen()).some(isPrimitive)) {
+      return this.queue.giveUp(type, task, TEXT_PATTERN)
     }
     return yield* this.readObject(type, task)
   }
@@ -93,9 +93,10 @@ class TypeReader {
       this.declarations.filterPublic(properties),
     )
     if (fields.length === 0 && indexInfos.length === 0) {
-      if (properties.length === 0) return 'nonNullish'
       // For example a `Promise`: no page can send what it is.
-      return 'never'
+      if (properties.length > 0) return 'never'
+      if (yield* this.isEmptyObject(type)) return 'nonNullish'
+      return this.queue.giveUp(type, at, 'can only be checked by TypeScript')
     }
     const entry: Entry = { kind: 'object', fields: yield* this.readSymbols(fields, at) }
     if (indexInfos.length === 0) return entry
@@ -103,6 +104,24 @@ class TypeReader {
       return { key: this.queue.addKey(keyType, at), value: this.queue.add(valueType, inside(at, '[]')) }
     })
     return { ...entry, indexes }
+  }
+
+  /** Whether anything but `null` and `undefined` is of the type, as for `{}`. Not so for `new () => User`. */
+  private *isEmptyObject(type: Type): Questions<boolean> {
+    const { checker } = this.program
+    const empty = yield* checker.getNonNullableType.gen(yield* checker.getUnknownType.gen())
+    return yield* checker.isTypeAssignableTo.gen(empty, type)
+  }
+
+  private *readTemplate(template: TemplateLiteralType, at: At): Questions<Entry | Ref> {
+    const placeholders: string[] = []
+    for (const type of yield* template.getTypes.gen()) {
+      const placeholder = getPlaceholder((yield* getConstraint(type, this.program.checker)) ?? type)
+      // `${Uppercase<string>}`
+      if (!placeholder) return this.queue.giveUp(template, at, TEXT_PATTERN)
+      placeholders.push(placeholder)
+    }
+    return { kind: 'template', texts: [...template.texts], placeholders }
   }
 
   /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
@@ -138,16 +157,9 @@ class TypeReader {
   }
 }
 
-function* readTemplate(template: TemplateLiteralType): Questions<Entry> {
-  const types = yield* template.getTypes.gen()
-  const placeholders = types.map(({ flags }) => {
-    if (flags & TypeFlags.NumberLike) return 'number'
-    if (flags & TypeFlags.BigIntLike) return 'bigint'
-    return 'string'
-  })
-  return { kind: 'template', texts: [...template.texts], placeholders }
-}
-
-function isPrimitive({ flags }: Type): boolean {
-  return !(flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Instantiable))
+function getPlaceholder({ flags }: Type): string | undefined {
+  if (flags & (TypeFlags.String | TypeFlags.Any)) return 'string'
+  if (flags & TypeFlags.NumberLike) return 'number'
+  if (flags & TypeFlags.BigIntLike) return 'bigint'
+  return undefined
 }
