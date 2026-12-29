@@ -98,11 +98,11 @@ class ChangeFeed {
     this.waiting.delete(table)
   }
 
-  /** Logs that messages are lost, and that they're published again, once each: an outage loses one per table and try. */
+  /** Logs the first publish that fails, and once every table's succeeds again: an outage fails one per table and try. */
   private failed(table: string, err: unknown): void {
     if (this.failing.size === 0)
       console.error(
-        new Error("@telefunc/live: changes don't reach the other servers. They're sent again until they do.", {
+        new Error('@telefunc/live: publishing changes to the other servers failed. It is tried again until it works.', {
           cause: err,
         }),
       )
@@ -111,7 +111,7 @@ class ChangeFeed {
 
   private succeeded(table: string): void {
     if (this.failing.delete(table) && this.failing.size === 0)
-      console.log('@telefunc/live: changes are published to the other servers again.')
+      console.log('@telefunc/live: publishing changes to the other servers works again.')
   }
 
   /** Whether the message of `changes` got through by `PUBLISH_DEADLINE_MS`. */
