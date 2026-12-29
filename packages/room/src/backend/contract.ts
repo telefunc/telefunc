@@ -381,7 +381,7 @@ type RoomSubscriptionSource = {
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   // Only of a backend that finds out itself when a server is gone, and then removes what it
-  // hosted (`removeLeases()`). On any other, a server that died is gone about four check-ins
+  // hosted. On any other, a server that died is gone about four check-ins
   // later, once its lease and the lease's last call lapsed.
   /** How often a server with a room open checks in, which renews its lease and repairs what
    *  it missed: 30 s where the backend doesn't say. */
@@ -389,7 +389,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** This server's name, which its leases and its demand carry, undefined where it can't
    *  host. It holds no `:`, which separates the parts of a cell's key. */
   serverName?(): string | undefined
-  /** Whether the backend closes a room itself, once nothing held it for its timeout. */
+  /** Whether the backend closes a room itself, once nothing held it for its timeout: then
+   *  an open room's head never lapses. */
   readonly closesUnheld?: true
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
