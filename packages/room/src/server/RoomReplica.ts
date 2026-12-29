@@ -173,7 +173,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.incarnation = incarnation
     const onFailed = () => this.heartbeat.sooner()
     this.hosting = new RoomHosting({ incarnation, onFailed })
-    this.host = new RoomHost({ replica: this, lease: this.hosting.lease })
+    this.host = new RoomHost({ replica: this, lease: this.hosting.lease, onFailed })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,

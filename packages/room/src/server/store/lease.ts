@@ -100,10 +100,13 @@ const REMOVE_LEASE: RoomOperation<'removeLease', { id: string }, void> = {
   },
 }
 
-/** Removes the lease of a server that is gone, ended or not, with what it hosted. */
-const DROP_LEASE: RoomOperation<'dropLease', { id: string }, void> = {
+/** Removes the lease of a server that is gone, ended or not, with what it hosted, the room's
+ *  host (`host`, its member id) included. */
+const DROP_LEASE: RoomOperation<'dropLease', { id: string; host: string }, void> = {
   name: 'dropLease',
-  plan(tx, { id }) {
+  plan(tx, { id, host }) {
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
     for (const key of [leaseCellKey(id), endedLeaseCellKey(id)]) {
       if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
     }

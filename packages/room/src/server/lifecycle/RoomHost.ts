@@ -18,6 +18,8 @@ type RoomHostOptions = {
   replica: RoomReplica
   /** What its runs are held under. */
   lease: RoomLease
+  /** Taking the host or letting go of it failed: the next check-in does it again. */
+  onFailed: () => void
 }
 
 /** A `Room.host()` call: the handle it was made with, and what it runs. */
@@ -29,6 +31,7 @@ type HostCall = { handle: RoomHandle; run: RunHost }
 class RoomHost {
   private readonly replica: RoomReplica
   private readonly lease: RoomLease
+  private readonly onFailed: () => void
   /** The newest `Room.host()` call here, while this server stands by. */
   private standingBy: HostCall | null = null
   /** The newest record heard of, by an event, a check-in or this server's own operation. */
@@ -38,9 +41,10 @@ class RoomHost {
   private taking: Promise<void> | null = null
   private watched: { server: string; stop: () => void } | null = null
 
-  constructor({ replica, lease }: RoomHostOptions) {
+  constructor({ replica, lease, onFailed }: RoomHostOptions) {
     this.replica = replica
     this.lease = lease
+    this.onFailed = onFailed
   }
 
   /** Whether this server knows of a host, so that its check-ins ask who runs it. */
@@ -195,6 +199,9 @@ class RoomHost {
         this.run = run
         void this.play(run, saved)
       }
+    } catch (error) {
+      this.onFailed()
+      throw error
     } finally {
       this.taking = null
       if (this.run !== run) run.end()
@@ -216,7 +223,12 @@ class RoomHost {
 
   private async release(claim: string): Promise<void> {
     const { incarnation } = this.replica
-    this.told(await getRoomPlane().call((store) => releaseHost(store, incarnation, claim)))
+    try {
+      this.told(await getRoomPlane().call((store) => releaseHost(store, incarnation, claim)))
+    } catch (error) {
+      this.onFailed()
+      throw error
+    }
   }
 
   private withdraw(): void {
