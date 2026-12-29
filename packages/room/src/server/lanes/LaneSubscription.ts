@@ -89,7 +89,8 @@ class LaneSubscription {
     if (subscription.state() === 'ready') this.settleReady()
     this.unobserve = subscription.onStateChange((state) => {
       if (state === 'away' || state === 'lost') {
-        this.owner.onLaneCut(this)
+        // Only one that is away brings what it missed, which the other lanes' messages wait for.
+        if (state === 'away') this.owner.onLaneCut(this)
         this.ensurePendingReady()
       } else if (state === 'gapped') {
         this.owner.onGap()
