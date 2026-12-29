@@ -33,6 +33,7 @@ import {
   type TakenScopes,
 } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
 import { KeptMessages, type Place } from '../wire-protocol/adapter/cloudflare/KeptMessages.js'
+import { sessionOf } from '../wire-protocol/adapter/cloudflare/serverNames.js'
 import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
 import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
@@ -239,7 +240,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
         return new Response(null, { status: SCOPE_REFUSED_STATUS })
       }
       const { 0: theirs, 1: ours } = new WebSocketPair()
-      const replaced = this.servers().open(ours, hello)
+      const replaced = this.servers().open(ours, hello, this.kept.place.at)
       if (replaced !== null) this.serverEnded(replaced, 'gone')
       const headers = { [PLACE_HEADER]: JSON.stringify(this.kept.place) }
       return new Response(null, { status: 101, headers, webSocket: theirs })
@@ -254,14 +255,19 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
         const durableObject = this.getExtensionDurableObject(name)
         refused.push(...scopes.filter((scope) => durableObject.hasScope?.(scope) === false))
       }
-      const missed = this.kept.missed(after)
+      const missed = this.kept.missed(sessionOf(connection), after)
       const taken = scopes.filter((scope) => !refused.includes(scope))
       if (!missed.more) this.servers().take(connection, taken)
       return { ...missed, refused }
     }
 
-    private giveUpConnections = (sessions: string[]): void => {
-      for (const server of this.servers().reconnect(sessions)) this.connectionBroke(server)
+    private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
+      let lacking = sessions
+      if (place !== undefined) {
+        lacking = this.servers().openedBefore(sessions, place.at)
+        this.kept.refused(lacking, place)
+      }
+      for (const server of this.servers().reconnect(lacking)) this.connectionBroke(server)
     }
 
     /** That doesn't tell that the server is gone, so its object is asked. */

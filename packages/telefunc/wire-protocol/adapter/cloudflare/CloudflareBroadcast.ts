@@ -25,7 +25,7 @@ import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentBroadcastMember } from './session.js'
 import type { ConnectedServers, ServerHello } from './ConnectedServers.js'
-import type { KeptMessages } from './KeptMessages.js'
+import type { KeptMessages, Place } from './KeptMessages.js'
 import {
   ScopeRefused,
   SERVERS_EXTENSION,
@@ -94,12 +94,15 @@ type Forwarding = {
   mode: 'settled' | 'intake' | 'lossy-publish'
 }
 
+/** Gives up the connections of `members`, which didn't take a delivery, kept at `place` if it is. */
+type GiveUp = (members: string[], place: Place | undefined) => void
+
 /** A key's authority: its `seq`, the servers connected to it and the messages it keeps. */
 type BroadcastAuthority = {
   sequences: SequenceBlocks
   servers: ConnectedServers
   kept: KeptMessages
-  giveUp: (members: string[]) => void
+  giveUp: GiveUp
 }
 
 type CloudflareBroadcastOptions = {
@@ -226,7 +229,7 @@ class CloudflareBroadcast implements BroadcastDriver {
       return info
     }
     const loss = await forwarding
-    if (loss !== null) giveUp(loss.failed)
+    if (loss !== null) giveUp(loss.failed, delivery.place)
     return info
   }
 
@@ -281,7 +284,7 @@ class CloudflareBroadcast implements BroadcastDriver {
 
   /** `giveUp` gets the member DOs that didn't take an owed delivery, or a kept one, which
    *  isn't lost: each connects again and gets it then. */
-  regions(links: Links, giveUp: BroadcastAuthority['giveUp']): CloudflareRegions {
+  regions(links: Links, giveUp: GiveUp): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
         let mode: Forwarding['mode'] = 'intake'
@@ -289,7 +292,7 @@ class CloudflareBroadcast implements BroadcastDriver {
         const loss = await this.forward(links, { key, delivery, members, mode })
         if (loss === null) return
         const kept = delivery.place !== undefined
-        if (delivery.owed === true || kept) giveUp(loss.failed)
+        if (delivery.owed === true || kept) giveUp(loss.failed, delivery.place)
         if (delivery.owed === true || !kept) throw lostDeliveryError(key, loss)
       },
     }

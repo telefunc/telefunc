@@ -18,6 +18,7 @@ import { ConnectedServers, type ServerHello, type ServerSocket } from './Connect
 import { KeptMessages, type Place } from './KeptMessages.js'
 import { SERVERS_EXTENSION, type WebSocketEnd } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
+import { sessionOf } from './serverNames.js'
 import type {
   BroadcastDelivery,
   BroadcastForwardRequest,
@@ -52,8 +53,9 @@ function createAuthority() {
   const storage = sqliteStorage()
   const host = { storage, acceptWebSocket() {}, getWebSockets: () => [] }
   const servers = new ConnectedServers(host)
+  const kept = new KeptMessages()
   const giveUp = (members: string[]) => void servers.reconnect(members)
-  return { sequences: new SequenceBlocks(storage.sql), servers, kept: new KeptMessages(), giveUp }
+  return { sequences: new SequenceBlocks(storage.sql), servers, kept, giveUp }
 }
 type Authority = ReturnType<typeof createAuthority>
 
@@ -76,7 +78,7 @@ function socketPair(onServerClose: (socket: ServerSocket) => void = () => {}) {
 
 /** A session Durable Object connected to `authority` from `bucket`, taking the key's text. */
 function connectServer({ servers }: Authority, member: string, bucket: string) {
-  servers.open(socketPair().ours, { connection: `${member}.run.1`, bucket, extension: null, scope: 'text' })
+  servers.open(socketPair().ours, { connection: `${member}.run.1`, bucket, extension: null, scope: 'text' }, 0)
 }
 
 /** What a server asks of the key's authority. */
@@ -123,7 +125,7 @@ function createBasicNamespace(
           return serve({ op: method, connection, scopes }, ({ servers }) => servers.release(connection, scopes))
         }
         return serve({ op: 'take', connection, scopes }, ({ servers, kept }) => {
-          if (servers.take(connection, scopes)) return { ...kept.missed(after), refused: [] }
+          if (servers.take(connection, scopes)) return { ...kept.missed(sessionOf(connection), after), refused: [] }
           return null
         })
       }
@@ -149,7 +151,7 @@ function createBasicNamespace(
           const hello: ServerHello = JSON.parse(decodeURIComponent(headers[SERVER_HELLO_HEADER] ?? ''))
           return serve({ op: 'connect', hello }, ({ servers, kept }) => {
             const { ours, theirs } = socketPair((socket) => void servers.closed(socket))
-            servers.open(ours, hello)
+            servers.open(ours, hello, kept.place.at)
             const headers = new Headers({ [PLACE_HEADER]: JSON.stringify(kept.place) })
             return { status: 101, headers, webSocket: theirs }
           })

@@ -35,6 +35,8 @@ type Connected = {
   socket: ServerSocket
   /** The scopes it takes, each with whether its socket's attachment holds it. */
   scopes: Map<string, 'attached' | 'stored'>
+  /** This object's last message (`Place.at`) as the connection opened, 0 where an earlier run opened it. */
+  openedAt: number
 }
 
 /** Tells a server's socket from a page's. */
@@ -66,7 +68,7 @@ class ConnectedServers {
     for (const socket of host.getWebSockets(SERVER_TAG)) {
       const attached = attachmentOf(socket)
       if (attached === null) continue
-      const connected = this.add({ ...attached, socket, scopes: new Map() })
+      const connected = this.add({ ...attached, socket, scopes: new Map(), openedAt: 0 })
       for (const scope of attached.scopes) this.addScope(connected, scope, 'attached')
     }
     for (const row of sql.exec('SELECT connection, scope FROM telefunc_server_scope').toArray()) {
@@ -78,12 +80,12 @@ class ConnectedServers {
   }
 
   /** Returns the server this one replaces, if any: an earlier run of the same session
-   *  Durable Object, which is gone. */
-  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello): string | null {
+   *  Durable Object, which is gone. `openedAt`: this object's last message. */
+  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello, openedAt: number): string | null {
     this.host.acceptWebSocket(socket, [SERVER_TAG])
     const earlier = this.servers.get(sessionOf(connection))
     if (earlier !== undefined) this.drop(earlier)
-    const connected = this.add({ connection, bucket, socket, scopes: new Map() })
+    const connected = this.add({ connection, bucket, socket, scopes: new Map(), openedAt })
     if (scope === null) attach(connected)
     else this.take(connection, [scope])
     if (earlier === undefined || serverOf(earlier.connection) === serverOf(connection)) return null
@@ -155,6 +157,12 @@ class ConnectedServers {
       for (const [session, placement] of this.takers.get(scope) ?? []) placements.set(session, placement)
     }
     return [...placements.values()]
+  }
+
+  /** Those of `sessions` whose connection, if any, didn't open after the message at `at`: one
+   *  that did asked for what it missed until then. */
+  openedBefore(sessions: readonly string[], at: number): string[] {
+    return sessions.filter((session) => (this.servers.get(session)?.openedAt ?? 0) < at)
   }
 
   /** Gives up the connections of the session Durable Objects `sessions`, which missed
