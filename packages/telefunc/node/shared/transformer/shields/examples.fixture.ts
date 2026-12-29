@@ -327,9 +327,20 @@ export function onCall(a: Narrowed, b?: 'a' | (string & {}), c?: { at: string } 
   {
     name: 'an intersection of types of which one is the narrowest',
     code: `type Files = { main: File | string } & { main: Blob }
-export function onCall(a: Files, b?: Set<string> & Set<'x'>) {}`,
-    accepted: ["{ main: new File([], 'a') }", "{ main: new File([], 'a') }, new Set(['x'] as const)"],
-    refused: ["{ main: 'a' }", '{ main: new Blob([]) }', "{ main: new File([], 'a') }, new Set(['y'])"],
+export function onCall(
+  a: Files, b?: Set<string> & Set<'x'>, c?: Date & object, d?: readonly string[] & string[]
+) {}`,
+    accepted: [
+      "{ main: new File([], 'a') }",
+      "{ main: new File([], 'a') }, new Set(['x'] as const), new Date(0), ['a']",
+    ],
+    refused: [
+      "{ main: 'a' }",
+      '{ main: new Blob([]) }',
+      "{ main: new File([], 'a') }, new Set(['y'])",
+      "{ main: new File([], 'a') }, undefined, {}",
+      "{ main: new File([], 'a') }, undefined, undefined, [1]",
+    ],
   },
   {
     name: 'an intersection that no value fits',
