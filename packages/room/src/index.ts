@@ -12,6 +12,7 @@ export type {
   RoomMeta,
   RoomGetOptions,
   JoinOptions,
+  UniqueJoinOptions,
   PublishOptions,
   ParticipantMeta,
   PresenceState,

@@ -191,7 +191,7 @@ function allowRoom(room: Room, permissions: RoomPermissions): void {
   ServerRoom.handleOf(room).allow({ ...permissions })
 }
 
-async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant> {
+async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
   // One call: the room's reads, then the join's.
   const { handle, joining } = await getRoomPlane().call(async (store) => {
     const config = await requireRoom(store, id)
@@ -201,6 +201,7 @@ async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<Loc
     const handle = ServerRoom.handleOf(replica.handle())
     return { handle, joining: await handle.admitParticipant(store, options) }
   })
+  if (joining === null) return null
   return await handle.finishJoin(joining)
 }
 

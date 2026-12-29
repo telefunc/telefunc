@@ -222,6 +222,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return this.handle()
   }
 
+  /** The view shows every member that joined until now. */
+  async catchUpMembers(): Promise<void> {
+    await this.authority.checkCoverage()
+    this.staleReads.caughtUp()
+  }
+
   /** A handle's read, which warns once if the view is a heartbeat older than
    *  its last `Room.get()` and unfollowed. */
   read(): void {

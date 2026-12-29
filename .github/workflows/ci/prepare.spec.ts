@@ -556,6 +556,59 @@ describe('prepare()', () => {
         {
           "groups": null,
           "jobCmd": "pnpm exec test-e2e",
+          "jobName": "Live ORM",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": [
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
+              "testFilePath": "test/live-orm/.test-dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
+              "testFilePath": "test/live-orm/.test-preview.bun.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
+              "testFilePath": "test/live-orm/.test-preview.deno.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
+              "testFilePath": "test/live-orm/.test-preview.sse.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Live ORM",
+                },
+              },
+              "testFilePath": "test/live-orm/.test-preview.ws.test.ts",
+            },
+          ],
+        },
+        {
+          "groups": null,
+          "jobCmd": "pnpm exec test-e2e",
           "jobName": "React Native",
           "jobSetups": [
             {
@@ -620,6 +673,22 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/@cloudflare_vite-plugin/test-preview.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Cloudflare",
+                },
+              },
+              "testFilePath": "test/@cloudflare_vite-plugin_live-d1/test-dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Cloudflare",
+                },
+              },
+              "testFilePath": "test/@cloudflare_vite-plugin_live-d1/test-preview.test.ts",
             },
             {
               "localConfig": {

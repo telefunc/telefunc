@@ -1,8 +1,8 @@
 export { Gc }
-export type { GcResult }
+export type { GcResult, GcTicks }
 
 import React, { useEffect, useRef, useState } from 'react'
-import { Subject, of } from 'rxjs'
+import { Subject, filter, interval, of } from 'rxjs'
 import { withContext } from 'telefunc/client'
 import {
   onGcStreamArg,
@@ -29,6 +29,7 @@ import {
   onGcObservable,
   onGcSignalStreamArg,
   onGcSignalStreamArgBlob,
+  onGcListened,
 } from './Gc.telefunc'
 import { gcTracked } from '../../gc-tracked'
 
@@ -41,6 +42,9 @@ type GcResult = {
   collected: boolean[]
   pageEvents: string[]
 }
+
+/** How many values each listener of a page that only listens got. */
+type GcTicks = { channel: number; observable: number }
 
 /** The page's, as an app keeps one to cancel what it started: never aborted. Made at its first use: Cloudflare refuses
  *  one in a module's global scope, which the page's server rendering evaluates. */
@@ -122,7 +126,11 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
     reader.releaseLock()
     return [stream]
   },
-  channel: async () => [await onGcChannel()],
+  channel: async () => {
+    const channel = await onGcChannel()
+    channel.onClose(() => {})
+    return [channel]
+  },
   broadcast: async () => [await onGcBroadcast()],
   function: async () => {
     const fn = await onGcFunction()
@@ -156,6 +164,26 @@ const cases: Record<string, (fired: (event: string) => void) => Promise<object[]
   },
 }
 
+/** Listens to what the call returned and keeps nothing of it: not even what removes the listeners, but weakly. Returns
+ *  what removes each, and gives back its handle: used, it holds nothing open. */
+async function listen(onTick: (value: keyof GcTicks) => void): Promise<(() => unknown)[]> {
+  const { channel, observable } = await onGcListened(interval(100))
+  const unlisten = new WeakRef(channel.listen(() => onTick('channel')))
+  const subscription = new WeakRef(observable.pipe(filter(() => true)).subscribe(() => onTick('observable')))
+  return [
+    () => {
+      const handle = unlisten.deref()
+      handle?.()
+      return handle
+    },
+    () => {
+      const handle = subscription.deref()
+      handle?.unsubscribe()
+      return handle
+    },
+  ]
+}
+
 function Gc() {
   const [result, setResult] = useState<GcResult | null>(null)
   const [hydrated, setHydrated] = useState(false)
@@ -165,6 +193,10 @@ function Gc() {
   const baseline = useRef(0)
   /** The events of the case that ran last: each run records into its own. */
   const pageEvents = useRef<string[]>([])
+
+  const [ticks, setTicks] = useState<GcTicks>({ channel: 0, observable: 0 })
+  const stopListening = useRef<(() => unknown)[]>([])
+  const usedHandles = useRef<unknown[]>([])
 
   const check = () =>
     setResult({
@@ -195,6 +227,23 @@ function Gc() {
       ))}
       <button id="gc-check" onClick={check}>
         Check
+      </button>
+      <pre id="gc-ticks">{JSON.stringify(ticks)}</pre>
+      <button
+        id="gc-listen"
+        onClick={async () => {
+          stopListening.current = await listen((value) => setTicks((prev) => ({ ...prev, [value]: prev[value] + 1 })))
+        }}
+      >
+        Listen
+      </button>
+      <button
+        id="gc-stop-listening"
+        onClick={() => {
+          usedHandles.current = stopListening.current.map((stop) => stop())
+        }}
+      >
+        Stop listening
       </button>
     </div>
   )

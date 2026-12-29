@@ -13,6 +13,7 @@ import {
 } from '../../shared/protocol.js'
 import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { LeaveCause } from '../../types.js'
+import { assert } from '../../utils/assert.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
 import { encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
@@ -26,6 +27,7 @@ import {
   memberCellKey,
   memberLeaseCellKey,
   memberMetaCellPrefix,
+  uniqueCellKey,
 } from './cells.js'
 import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 
@@ -36,19 +38,29 @@ type JoinArgs = {
   lease: LeaseState
   hold: HoldConfig | null
   join: Extract<RoomCtrlEnvelope, { __r: 'join' }>
+  /** Joins only while no other unique join's member has its identity. */
+  unique: boolean
 }
 
 /** A join: the member's record under the lease, its mark, its meta's keys and identity
  *  marker, and its join event; a non-hidden member holds the room. `'lease-lost'` once
- *  the lease's cell was claimed or removed. */
-const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost'> = {
+ *  the lease's cell was claimed or removed; `'identity-taken'` where another unique
+ *  join's member has the identity. */
+const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-taken'> = {
   name: 'join',
-  plan(tx, { lease, hold, join }) {
+  plan(tx, { lease, hold, join, unique }) {
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
     for (const mutation of leaseWrites) tx.write(mutation)
     const { id, joinedAt, identity, hidden } = join
     const record: RoomMemberRecord = { joinedAt, metaSeq: 0, metaGen: 0, session: lease.id }
+    if (unique) {
+      assert(identity !== undefined)
+      const key = uniqueCellKey(identity)
+      if (tx.cell(key) !== undefined) return 'identity-taken'
+      tx.write({ key, bytes: new Uint8Array() })
+      record.unique = true
+    }
     if (identity !== undefined) record.identity = identity
     if (hidden) record.hidden = true
     tx.write({ key: memberCellKey(id), bytes: encodeRoomRecord(record) })
@@ -89,6 +101,7 @@ const LEAVE: RoomOperation<'leave', LeaveArgs & { hold: HoldConfig | null }, { h
     tx.write({ key: memberLeaseCellKey(id), bytes: null })
     if (record.identity !== undefined) {
       tx.write({ key: identityCellKey(record.identity, id), bytes: null })
+      if (record.unique) tx.write({ key: uniqueCellKey(record.identity), bytes: null })
     }
     for (const count of holdDelta(countedHold(record.hidden, hold), -1).counts) tx.count(count)
     tx.dropPrefix(memberMetaCellPrefix(id))
@@ -126,21 +139,24 @@ function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): Si
 
 const cellTextEncoder = new TextEncoder()
 
-/** Joins a member under the lease, once its inbox delivers (`options.inbox`). */
+/** Joins a member under the lease, once its inbox delivers (`options.inbox`). False for a
+ *  unique one whose identity is taken. */
 async function joinMember(
   store: RoomStore,
   room: RoomIncarnation,
   lease: RoomLease,
-  join: JoinArgs['join'],
+  { join, unique }: Pick<JoinArgs, 'join' | 'unique'>,
   options: JoinOperationOptions,
-): Promise<void> {
+): Promise<boolean> {
   const { id, inc, hold } = room
   const joined = await runHosted(lease, async (state) => {
-    const args = { lease: state, hold, join }
+    const args = { lease: state, hold, join, unique }
     return await settledOperation(id, await store.runJoin(id, inc, JOIN, args, options))
   })
+  if (joined.value === 'identity-taken') return false
   const delta = holdDelta(countedHold(join.hidden, hold), 1, { joining: true })
   afterHoldChange(room, delta.after(joined.counters))
+  return true
 }
 
 /** Removes a member with its leave, if it is still there. */
