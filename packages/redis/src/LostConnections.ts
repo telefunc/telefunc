@@ -44,7 +44,8 @@ class LostConnections {
 
   private watchNode(node: Redis): void {
     let open: Promise<NodeConnection | null> | null = null
-    node.on('ready', () => {
+    // Asked before `ready`, so before any command it could lose.
+    node.on('connect', () => {
       open = connectionOf(node)
     })
     node.on('close', () => {
