@@ -123,7 +123,11 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
 
   channel.listen((msg) => {
     if (msg.t === MSG.SUBSCRIBE) return observe(sender)
-    if (msg.t === MSG.UNSUBSCRIBE) return observe(ends)
+    if (msg.t === MSG.UNSUBSCRIBE) {
+      observe(ends)
+      if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
+      return
+    }
     receive(subject, msg)
     if (!subscription) observe(ends)
   })
@@ -136,11 +140,16 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
 // A function of its own, as closures that see the Subject would hold it.
 function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown>>, validators?: ShieldValidators) {
   const { sender, receive } = joinSubject(channel, validators)
-  const listener: { active?: Subject<unknown> } = {}
+  /** `unanswered`: how often it stopped listening and the source hasn't confirmed it. */
+  const listener: { active?: Subject<unknown>; unanswered: number } = { unanswered: 0 }
   channel.listen((msg) => {
-    if (listener.active) return receive(listener.active, msg)
-    if (msg.t === MSG.NEXT) return
-    const subject = idle.deref()
+    if (msg.t === MSG.UNSUBSCRIBE) {
+      listener.unanswered--
+      return
+    }
+    // Until then, a value is one for a listener that is gone
+    if (msg.t === MSG.NEXT && (!listener.active || listener.unanswered > 0)) return
+    const subject = listener.active ?? idle.deref()
     if (subject && !subject.closed) receive(subject, msg)
   })
   channel.onClose((err) => {
@@ -158,9 +167,11 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
 
   const stopListening = () => {
-    if (subject.observed) return
+    if (subject.observed || !listener.active) return
     listener.active = undefined
-    if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
+    if (channel.isClosed) return
+    listener.unanswered++
+    channel.send({ t: MSG.UNSUBSCRIBE })
   }
 
   const { subscribe, unsubscribe } = subject
@@ -173,7 +184,8 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
         listener.active = subject
         if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
       }
-      subscription.add(stopListening)
+      // A React effect that runs again subscribes anew in the same turn: it goes on listening
+      subscription.add(() => void setTimeout(stopListening))
       return subscription
     },
     unsubscribe() {

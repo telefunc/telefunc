@@ -103,7 +103,7 @@ function testRxjs(lane: LaneView) {
     })
   })
 
-  test('rxjs: subject — a server end between subscriptions and close() both reach the page', async () => {
+  test('rxjs: subject — a handover keeps the history, a later subscription sees the end', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
 
     await page.click('#test-subject-unsubscribe')
@@ -111,6 +111,7 @@ function testRxjs(lane: LaneView) {
     await autoRetry(async () => {
       const result = await getResult('#rxjs-result')
       expect(result).deep.equal({
+        edits: [1, 2],
         late: 'completed',
         completed: true,
         observedAfterThrownAway: false,

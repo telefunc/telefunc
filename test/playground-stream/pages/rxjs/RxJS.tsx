@@ -18,6 +18,7 @@ import {
   onSubjectNoHandler,
   onSubjectPageLeaves,
   onSubjectObserved,
+  onEditHistory,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
@@ -450,6 +451,12 @@ function RxJSDemo() {
         id="test-subject-unsubscribe"
         onClick={async () => {
           setResult('')
+          const history = await onEditHistory()
+          const edits: number[] = []
+          // React Strict Mode runs the effect, its cleanup and the effect again in the same turn.
+          history.subscribe().unsubscribe()
+          history.subscribe((edit) => edits.push(edit))
+
           const returned = await onSubjectObserved()
           await firstValueFrom(returned.subject)
           await returned.complete()
@@ -467,7 +474,8 @@ function RxJSDemo() {
           await new Promise((resolve) => thrownAway.subject.subscribe(resolve))
           thrownAway.subject.unsubscribe()
           const observedAfterThrownAway = await thrownAway.isObserved()
-          setResult(JSON.stringify({ late: await late, completed, observedAfterThrownAway }))
+          await close(history)
+          setResult(JSON.stringify({ edits, late: await late, completed, observedAfterThrownAway }))
         }}
       >
         Subject unsubscribe, close(), then thrown away

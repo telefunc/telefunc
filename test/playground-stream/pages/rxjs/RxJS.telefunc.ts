@@ -15,12 +15,13 @@ export {
   onSubjectNoHandler,
   onSubjectPageLeaves,
   onSubjectObserved,
+  onEditHistory,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
 }
 
-import { Observable, Subject, interval } from 'rxjs'
+import { Observable, ReplaySubject, Subject, interval } from 'rxjs'
 import { map, take } from 'rxjs/operators'
 import { getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
@@ -253,4 +254,11 @@ async function onSubjectPageLeaves(input$: Subject<string>) {
 async function onSubjectObserved() {
   const subject = await onSubject()
   return { subject, isObserved: async () => subject.observed, complete: async () => subject.complete() }
+}
+
+async function onEditHistory(): Promise<Subject<number>> {
+  const history = new ReplaySubject<number>(3)
+  history.next(1)
+  history.next(2)
+  return history
 }
