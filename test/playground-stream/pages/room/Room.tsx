@@ -223,6 +223,7 @@ let closeViewChat: (() => void) | null = null
 let hangUp: (() => void) | null = null
 
 const replyOf = (sent: Promise<unknown>) => sent.catch((err: Error) => err.message)
+const refusalName = (call: Promise<unknown>) => call.then(() => null, nameOf)
 
 /** What the call rejects with, a `RoomError` with its code; null where it resolves. */
 async function refusalOf(call: Promise<unknown>): Promise<string | null> {
@@ -762,15 +763,9 @@ function Room() {
         const { room, guest } = await onCreateTypedRoom(roomId)
         await guest.updateMeta({ name: 'Renamed' })
         // @ts-expect-error The meta has no `name`.
-        const joinBadError = await room.join().then(
-          () => null,
-          (err: Error) => err.name,
-        )
+        const joinBadError = await refusalName(room.join())
         const me = await room.join({ meta: { name: 'A' } })
-        const metaBadError = await me.updateMeta({ name: undefined }).then(
-          () => null,
-          (err: Error) => err.name,
-        )
+        const metaBadError = await refusalName(me.updateMeta({ name: undefined }))
         const received: string[] = []
         room.subscribe((data) => received.push(data.text))
 
@@ -780,18 +775,9 @@ function Room() {
         )
         // A hostile page publishes past the type, as a JavaScript caller can: the generated shield rejects it.
         // @ts-expect-error The message has no `text`.
-        const badError = await me.publish({ kind: 'chat' }).then(
-          () => null,
-          (err: Error) => err.name,
-        )
-
-        const trackBadError = await me
-          // @ts-expect-error The message has no `text`.
-          .publish({ kind: 'chat' }, { track: 'cursor' })
-          .then(
-            () => null,
-            (err: Error) => err.name,
-          )
+        const badError = await refusalName(me.publish({ kind: 'chat' }))
+        // @ts-expect-error The message has no `text`.
+        const trackBadError = await refusalName(me.publish({ kind: 'chat' }, { track: 'cursor' }))
 
         // Presence too: a value over 4 KiB never leaves, and the shield drops what a
         // hostile page sends past the type. The server takes a page's presence in order,
