@@ -39,7 +39,7 @@ class ServerDoc {
   private readonly heldDocs = new HeldDocs()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
-  private readonly carets = new DocCarets((me) => this.servers.isInRoom(me))
+  private readonly carets = new DocCarets()
   private readonly servers: Servers
   private readonly storage: DocStorage | null = null
   private isLeaving = false

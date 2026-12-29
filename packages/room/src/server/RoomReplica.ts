@@ -735,6 +735,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     else removedFrom = []
     this.acks.settleMember(id, DM_FAILURE.left) // strand no waiter on a gone sender or recipient
     this.presenceExchange.forget(id)
+    this.parts.memberLeft(id)
     this.pages.memberChanged(id)
     this.lanePlan.attributionChanged()
     for (const handle of this.receivers) handle.local.replay.forgetMember(id)

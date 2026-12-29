@@ -25,6 +25,7 @@ interface PartOwner {
   onHostChange(): void
   /** Messages of others may be missing. */
   onMissed(): void
+  onParticipantLeft(id: string): void
   onEnd(cause: PartEnd): void
 }
 
@@ -113,15 +114,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return getRoomPlane().maxMessageBytes
   }
 
-  /** Whether participant `id` is in the room, for everyone to see. */
-  hasParticipant(id: string): boolean {
-    return this.replica.model.memberHidden(id) === false
+  /** Whether the page that `page` names holds participant `id`, whom everyone sees, and the
+   *  room's `presence` rule lets it show something. */
+  allowsPresence(page: string, id: string): boolean {
+    return this.replica.model.memberHidden(id) === false && this.replica.allowsPresence(page, id)
   }
 
-  /** Whether the page that `page` names holds participant `id`, and the room's `presence`
-   *  rule lets it show something. */
-  allowsPresence(page: string, id: string): boolean {
-    return this.hasParticipant(id) && this.replica.allowsPresence(page, id)
+  /** Participant `id` left the room. */
+  memberLeft(id: string): void {
+    this.owner.onParticipantLeft(id)
   }
 
   /** The room closed. */

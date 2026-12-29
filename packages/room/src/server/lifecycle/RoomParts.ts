@@ -44,6 +44,10 @@ class RoomParts {
     this.open.get(name)?.told(record)
   }
 
+  memberLeft(id: string): void {
+    for (const part of this.open.values()) part.memberLeft(id)
+  }
+
   checkedIn(cells: ReadonlyMap<string, Uint8Array>): void {
     for (const [name, part] of [...this.open]) {
       const raw = cells.get(partCellKey(name))

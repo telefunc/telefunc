@@ -12,9 +12,6 @@ class DocCarets {
   private changed = new Map<string, Caret>()
   private untold = new Map<string, Caret>()
 
-  /** `isInRoom`: of a participant who left it, nobody may take the caret away. */
-  constructor(private readonly isInRoom: (me: string) => boolean) {}
-
   /** `page` shows the caret of a participant it holds, or takes it away. */
   setAt(page: DocPage, caret: Caret): void {
     const [me, , state] = caret
@@ -53,7 +50,7 @@ class DocCarets {
   }
 
   get all(): Caret[] {
-    return [...this.shown.values()].filter(([me]) => this.isInRoom(me))
+    return [...this.shown.values()]
   }
 
   get ofPagesHere(): Caret[] {

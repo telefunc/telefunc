@@ -79,10 +79,6 @@ class Servers implements PartOwner {
     return this.part.maxMessageBytes - BESIDES_EDIT_BYTES
   }
 
-  isInRoom(me: string): boolean {
-    return this.opened.hasParticipant(me)
-  }
-
   allowsCaret(page: string, me: string): boolean {
     return this.opened.allowsPresence(page, me)
   }
@@ -235,6 +231,11 @@ class Servers implements PartOwner {
     this.carets.forgetOthers()
     this.owner.onCarets()
     void this.agreeAgain()
+  }
+
+  /** The server that showed their caret may be gone. */
+  onParticipantLeft(me: string): void {
+    if (this.carets.set([me, 0, null])) this.owner.onCarets()
   }
 
   onEnd(cause: PartEnd): void {
