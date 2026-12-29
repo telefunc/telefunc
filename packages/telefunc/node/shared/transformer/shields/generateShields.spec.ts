@@ -36,7 +36,9 @@ describe('what TypeScript accepts, and nothing else', () => {
     const errors: string[] = []
     for (const [i, { name }] of examples.entries()) {
       const file = path.posix.join(app.root, `example${i}.telefunc.ts`)
-      const diagnostics = await useProgram(file, app, ({ compiled }) => compiled.getSemanticDiagnostics(file))
+      const diagnostics = await useProgram({ telefuncFile: file, canChange: false }, app, ({ compiled }) =>
+        compiled.getSemanticDiagnostics(file),
+      )
       errors.push(...diagnostics.map(({ text }) => `${name}: ${text}`))
     }
     expect(errors).toEqual([])

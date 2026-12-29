@@ -16,7 +16,7 @@ import { assert } from '../../../../../utils/assert.js'
 import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
 import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
 import { toPosixPath } from '../../../../../utils/path.js'
-import { AppFiles } from './AppFiles.js'
+import { AppFiles, type Changes } from './AppFiles.js'
 import { Declarations } from './Declarations.js'
 import { NamedTypes } from './NamedTypes.js'
 
@@ -53,17 +53,19 @@ class Program {
     this.extensionsFile = path.posix.join(options.root, '__telefunc_extensions.ts')
   }
 
-  /** Reads what changed on disk since the last time. */
-  async refresh(telefuncFile: string): Promise<void> {
+  /** Reads `telefuncFile` if it's new, and what changed on disk since the last time. */
+  async refresh(telefuncFile: string, canChange: boolean): Promise<void> {
     const isNew = !this.current?.files.has(telefuncFile)
     this.telefuncFiles.add(telefuncFile)
     if (!this.current) {
       this.current = await this.load()
       return
     }
-    const { changed, deleted } = this.current.files.findChanges()
-    if (!isNew && !this.isStale && changed.length === 0 && deleted.length === 0) return
-    this.current = await this.reload(this.current, { changed, deleted })
+    // Not in a build: it takes a look at each file of the app.
+    let changes: Changes = { changed: [], deleted: [] }
+    if (canChange) changes = this.current.files.findChanges()
+    if (!isNew && !this.isStale && changes.changed.length === 0 && changes.deleted.length === 0) return
+    this.current = await this.reload(this.current, changes)
     this.isStale = false
   }
 

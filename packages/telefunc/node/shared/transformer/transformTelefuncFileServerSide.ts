@@ -9,13 +9,14 @@ import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
 
-/** `addDependencies()` gets the other files that decide the result. */
+/** `addDependencies()` gets the other files that decide the result. Without it, no file changes from now on: that's how a
+ *  build runs. */
 async function transformTelefuncFileServerSide(
   src: string,
   id: string,
   appRootDir: string,
   isDev: boolean,
-  addDependencies: (files: string[]) => void,
+  addDependencies?: (files: string[]) => void,
 ) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)

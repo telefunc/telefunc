@@ -14,6 +14,9 @@ type App = {
   extensions: string[]
 }
 
+/** `canChange`: whether files can have changed since the last time */
+type Asked = { telefuncFile: string; canChange: boolean }
+
 /** Runs TypeScript for an app, in a process that ends with this one. The programs in it are kept: loading one takes
  *  most of the time. */
 class Compiler {
@@ -32,10 +35,10 @@ class Compiler {
 
   /** Calls `use()` with the program of `telefuncFile`, as it's on disk now. One file waits for the other, as loading
    *  the program again ends the one before. */
-  use<Result>(telefuncFile: string, use: (program: Program) => Promise<Result>): Promise<Result> {
+  use<Result>({ telefuncFile, canChange }: Asked, use: (program: Program) => Promise<Result>): Promise<Result> {
     const result = this.idle.then(async () => {
       const program = await this.findProgram(telefuncFile)
-      await program.refresh(telefuncFile)
+      await program.refresh(telefuncFile, canChange)
       return use(program)
     })
     this.idle = result.catch(() => {})
@@ -78,15 +81,11 @@ const { compilers } = getGlobalObject('shields/compiler/Compiler.ts', {
   compilers: new Map<string, Compiler>(),
 })
 
-/** Calls `use()` with the program of `telefuncFile`. If TypeScript fails, the next call starts it anew. */
-async function useProgram<Result>(
-  telefuncFile: string,
-  app: App,
-  use: (program: Program) => Promise<Result>,
-): Promise<Result> {
+/** Calls `use()` with the program of a telefunc file. If TypeScript fails, the next call starts it anew. */
+async function useProgram<Result>(asked: Asked, app: App, use: (program: Program) => Promise<Result>): Promise<Result> {
   const compiler = getOrCreate(compilers, app.root, () => new Compiler(app))
   try {
-    return await compiler.use(telefuncFile, use)
+    return await compiler.use(asked, use)
   } catch (err) {
     compilers.delete(app.root)
     await compiler.close()

@@ -1,4 +1,5 @@
 export { AppFiles }
+export type { Changes }
 
 import fs from 'node:fs'
 import { isStringLiteral } from 'typescript/ast/is'

@@ -32,6 +32,7 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) return await transformTelefuncFileClientSide(code, id, root)
+          if (!this.meta.watchMode) return await transformTelefuncFileServerSide(code, id, root, isDev)
           return await transformTelefuncFileServerSide(code, id, root, isDev, (files) => {
             for (const file of files) this.addWatchFile(file)
           })

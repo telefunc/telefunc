@@ -13,8 +13,9 @@ type TelefuncFile = {
   telefuncFile: string
   exportList: ExportList
   app: App
-  /** Gets the other files that decide the types: once one of them changes, the code is to be generated again. */
-  addDependencies: (files: string[]) => void
+  /** Gets the other files that decide the types: once one of them changes, the code is to be generated again. A build has
+   *  none, as no file changes while it runs. */
+  addDependencies?: (files: string[]) => void
 }
 
 /** The code that tells the server the types of a telefunc file's functions, see `setShields()`. It throws if the server
@@ -28,8 +29,9 @@ async function generateShields({ telefuncFile, exportList, app, addDependencies 
     )
     return ''
   }
-  const generated = await useProgram(telefuncFile, app, async (program) => {
-    addDependencies(await program.getDependencies(telefuncFile))
+  const canChange = addDependencies !== undefined
+  const generated = await useProgram({ telefuncFile, canChange }, app, async (program) => {
+    addDependencies?.(await program.getDependencies(telefuncFile))
     return generate(telefuncFile, exportList, program)
   })
   // Not thrown inside `useProgram()`: that would take it for a failure of TypeScript.
