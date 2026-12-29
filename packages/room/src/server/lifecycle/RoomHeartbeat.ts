@@ -11,6 +11,7 @@ import { reportRoomError } from '../common/reportRoomError.js'
 import { allSettledOrThrow } from '../store/inFlight.js'
 import { HOST_CELL_KEY } from '../store/cells.js'
 import { hostRecordIn } from '../store/host.js'
+import { partRecordIn } from '../store/part.js'
 import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
@@ -97,21 +98,23 @@ class RoomHeartbeat {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
-    const asked = this.parts.cellKeys
+    const parts = this.parts.known
+    const asked = parts.map(({ cellKey }) => cellKey)
     if (asksHost) asked.push(HOST_CELL_KEY)
     const check = await this.hosting.checkIn(asked)
     if (check === null) {
       this.authority.roomClosed()
       return
     }
-    if (asksHost) this.host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
-    this.parts.checkedIn(check.cells)
     const work: Promise<unknown>[] = [
       this.hosting.maintain(),
       this.authority.checkMeta(check.metaSeq),
       this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
     ]
+    // After the coverage, which finds a failover: a record of before it counts as newer then
+    if (asksHost) this.host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
+    for (const part of parts) part.told(partRecordIn(check.cells.get(part.cellKey)))
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
     await allSettledOrThrow(work)
   }

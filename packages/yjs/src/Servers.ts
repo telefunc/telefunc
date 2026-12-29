@@ -50,6 +50,7 @@ class Servers implements PartOwner {
   private agreeing: Promise<void> | null = null
   /** Whether `agreeAgain()` waits to begin. */
   private mustAgree = false
+  private wasHost = false
   private hasEnded = false
 
   constructor(
@@ -220,10 +221,16 @@ class Servers implements PartOwner {
   onHostChange(): void {
     this.hostChange.resolve('host changed')
     this.hostChange = createDeferred()
-    if (!this.isHost) return
-    // Else it asks the others next
-    if (!this.agreeing) void this.agreeAgain()
-    this.owner.onHost()
+    const { wasHost, isHost } = this
+    this.wasHost = isHost
+    if (isHost) {
+      // Else it asks the others next
+      if (!this.agreeing) void this.agreeAgain()
+      this.owner.onHost()
+    } else if (wasHost) {
+      // Another may host the doc without having it open, after a failover
+      void this.agreeAgain()
+    }
   }
 
   onMissed(): void {

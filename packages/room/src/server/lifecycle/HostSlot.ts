@@ -27,6 +27,8 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   /** The run here, once it holds the slot. */
   protected run: Run | null = null
   protected taking: Promise<void> | null = null
+  /** The claim of the newest run here, which the store may name longer than the run lasts. */
+  private claim: string | null = null
   /** Shown while this server hosts. */
   private hideSign: (() => void) | undefined
   private watched: { server: string; stop: () => void } | null = null
@@ -50,16 +52,23 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   /** `run` holds the slot no more, or never did. */
   protected abstract end(run: Run): void
 
-  /** The slot is as `record` says, unless a newer record was heard of; null before its
-   *  first run. */
+  /** The slot is as `record` says, unless a newer record was heard of; null where the store
+   *  has none: before the first run, or once a failover lost it. */
   told(record: Turn | null): void {
-    this.hear(record)
+    if (record !== null) this.hear(record)
+    else this.lost()
     this.follow()
   }
 
   /** A failover rewound the store, and the turns with it: whatever it says next is newer. */
   rewound(): void {
     if (this.record !== null) this.record = { ...this.record, turn: 0 }
+  }
+
+  /** The store has no record of the slot: nobody hosts. */
+  private lost(): void {
+    this.rewound()
+    if (this.record !== null) this.hear({ ...this.record, holder: null })
   }
 
   /** The server of the run that holds `claim` seems gone: it missed its signs of life, or
@@ -69,7 +78,7 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
   }
 
-  protected get isHeldHere(): boolean {
+  private get isHeldHere(): boolean {
     return this.record?.holder?.lease === this.lease.id
   }
 
@@ -78,12 +87,12 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     return !this.record?.holder || this.isHeldHere
   }
 
-  /** Does what the record asks of this server: take the slot, or watch the server that
-   *  hosts. */
+  /** Does what the record asks of this server: take the slot, let go of it, or watch the
+   *  server that hosts. */
   private follow(): void {
     if (this.replica.model.closed || this.taking !== null) return
     if (this.run !== null) return this.watch(undefined)
-    if (!this.standsBy) return
+    if (!this.standsBy) return void this.letGo().catch(reportRoomError)
     if (this.isVacant) void this.take(null).catch(reportRoomError)
     else this.watch(this.record?.holder?.server)
   }
@@ -108,6 +117,7 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
 
   private async takeOnce(gone: string | null): Promise<void> {
     const run = this.newRun()
+    this.claim = run.claim
     try {
       this.hear(await this.takeFor(run, gone))
       if (!this.replica.model.closed && this.record?.holder?.claim === run.claim) {
@@ -122,8 +132,11 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     this.follow()
   }
 
-  protected async release(claim: string): Promise<void> {
-    this.told(await this.releaseClaim(claim))
+  /** Releases the slot where the store still names a run of this one. Another slot of this
+   *  server may hold it by now, under the same lease. */
+  protected async letGo(): Promise<void> {
+    const claim = this.record?.holder?.claim
+    if (claim !== undefined && claim === this.claim) this.told(await this.releaseClaim(claim))
   }
 
   protected endRun(): void {
@@ -134,8 +147,8 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     this.end(run)
   }
 
-  private hear(record: Turn | null): void {
-    if (record === null || this.replica.model.closed || !isNewer(record, this.record)) return
+  private hear(record: Turn): void {
+    if (this.replica.model.closed || !isNewer(record, this.record)) return
     const before = this.record
     this.record = record
     this.heard(record, before)

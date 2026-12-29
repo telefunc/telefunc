@@ -45,14 +45,17 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     if (leaseWrites === null) return 'lease-lost'
     const record = partRecordIn(tx.cell(partCellKey(name))) ?? NEVER_HOSTED
     const { holder, closing } = record
-    if (closes !== null && closes !== record.closes) return record
+    if (closes !== null && closes < record.closes) return record
     if (closing !== undefined && closing > tx.now) return record
     const isHosted = holder !== null && closing === undefined
     if (isHosted && holder.claim !== gone && holder.lease !== lease.id) return record
     for (const mutation of leaseWrites) tx.write(mutation)
     const taker: HostHolder = { claim, lease: lease.id }
     if (server !== null) taker.server = server
-    return partChanged(tx, name, { turn: record.turn + 1, closes: record.closes, holder: taker })
+    // A failover may have lost closes that the taker knows of
+    const closed = Math.max(record.closes, closes ?? 0)
+    const turn = Math.max(record.turn, closed) + 1
+    return partChanged(tx, name, { turn, closes: closed, holder: taker })
   },
 }
 

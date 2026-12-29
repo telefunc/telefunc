@@ -10,6 +10,7 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '../lanes/LaneSubscription.js'
 import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
 import type { RoomReplica } from '../RoomReplica.js'
+import { partCellKey } from '../store/cells.js'
 import { readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
@@ -58,23 +59,25 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return this.isOpen
   }
 
-  /** This server gives the part up, and hosts it no more: all it did for it is done. */
+  /** This server gives the part up: all it did for it is done. */
   async leave(): Promise<void> {
     this.isOpen = false
     this.watch(undefined)
     this.lane.stop()
-    this.replica.partLeft(this)
     // It may be about to host the part
     await this.taking?.catch(() => {})
-    const { run } = this
-    if (run === null) return
     this.endRun()
-    try {
-      await this.releaseClaim(run.claim)
-    } catch (error) {
-      // A room that closed took what it hosted with it
-      if (!isRoomError(error)) throw error
-    }
+    await this.letGo()
+  }
+
+  /** The cell of its record. */
+  get cellKey(): string {
+    return partCellKey(this.name)
+  }
+
+  /** Whether the store had a record of it, so that check-ins ask for it. */
+  get isKnown(): boolean {
+    return this.record !== null
   }
 
   get isHost(): boolean {
@@ -93,8 +96,10 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     if (run === null) return false
     try {
       const { record } = await readPart(getRoomPlane().direct, this.replica.incarnation, this.name)
+      // The store named this run once: what it says is newer, or a failover took that back
+      if (this.isHost && record?.holder?.claim !== run.claim) this.rewound()
       this.told(record)
-      return record?.holder?.claim === run.claim && record.closing === undefined
+      return this.run === run && record?.closing === undefined
     } catch {
       return true
     }
@@ -155,14 +160,25 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   protected heard({ closes, closing }: PartRecord): void {
     this.closes ??= closes
     if (closing !== undefined || closes > this.closes) this.endAs('closed')
-    else this.owner.onHostChange()
+    else this.hostChanged()
   }
 
   protected begin(): void {
-    this.owner.onHostChange()
+    this.hostChanged()
   }
 
   protected end(): void {}
+
+  /** Until the store knows that this server hosts the part no more, its check-ins ask. */
+  protected override async letGo(): Promise<void> {
+    try {
+      await super.letGo()
+    } catch (error) {
+      // A room that closed took what it hosted with it
+      if (!isRoomError(error)) throw error
+    }
+    this.replica.partLeft(this)
+  }
 
   // What its lane asks of it
 
@@ -203,6 +219,10 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   private get target(): CommitTarget {
     const { id: roomId, inc } = this.replica.incarnation
     return { roomId, inc, lane: { kind: 'part', name: this.name } }
+  }
+
+  private hostChanged(): void {
+    if (this.isOpen) this.owner.onHostChange()
   }
 
   private endAs(cause: PartEnd): void {

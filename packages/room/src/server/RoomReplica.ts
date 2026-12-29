@@ -311,8 +311,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The part is open here no more. */
   partLeft(part: RoomPart): void {
-    this.parts.remove(part)
-    this.partsChanged()
+    if (this.parts.remove(part)) this.partsChanged()
   }
 
   private partsChanged(): void {

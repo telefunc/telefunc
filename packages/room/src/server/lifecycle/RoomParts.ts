@@ -2,13 +2,11 @@ export { RoomParts }
 
 import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import { partCellKey } from '../store/cells.js'
-import { partRecordIn } from '../store/part.js'
 import type { RoomHosting } from './RoomHosting.js'
 import type { RoomPart } from './RoomPart.js'
 assertIsNotBrowser()
 
-/** The parts of a room that are open here. */
+/** The parts of a room that are open here, or that the store may still say are hosted here. */
 class RoomParts {
   private readonly open = new Map<string, RoomPart>()
   /** What keeps the room open for them all, as a page's view does. */
@@ -20,9 +18,9 @@ class RoomParts {
     return this.open.size > 0
   }
 
-  /** What a check-in asks about them. */
-  get cellKeys(): string[] {
-    return Array.from(this.open.keys(), partCellKey)
+  /** Those that a check-in asks for. */
+  get known(): RoomPart[] {
+    return [...this.open.values()].filter(({ isKnown }) => isKnown)
   }
 
   add(part: RoomPart): void {
@@ -32,12 +30,15 @@ class RoomParts {
     this.hosting.hostView(this.view)
   }
 
-  remove(part: RoomPart): void {
-    // A later one of the name may have taken its place
-    if (this.open.get(part.name) === part) this.open.delete(part.name)
-    if (this.isAnyOpen || this.view === null) return
-    void this.hosting.dropView(this.view)
-    this.view = null
+  /** Returns whether it was there: a later one of the name may have taken its place. */
+  remove(part: RoomPart): boolean {
+    if (this.open.get(part.name) !== part) return false
+    this.open.delete(part.name)
+    if (!this.isAnyOpen && this.view !== null) {
+      void this.hosting.dropView(this.view)
+      this.view = null
+    }
+    return true
   }
 
   told(name: string, record: PartRecord): void {
@@ -46,13 +47,6 @@ class RoomParts {
 
   memberLeft(id: string): void {
     for (const part of this.open.values()) part.memberLeft(id)
-  }
-
-  checkedIn(cells: ReadonlyMap<string, Uint8Array>): void {
-    for (const [name, part] of [...this.open]) {
-      const raw = cells.get(partCellKey(name))
-      if (raw !== undefined) part.told(partRecordIn(raw))
-    }
   }
 
   rewound(): void {
