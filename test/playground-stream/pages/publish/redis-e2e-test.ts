@@ -109,14 +109,14 @@ function testBroadcastRedisSubscriberDropped() {
   const all = Array.from({ length: 600 }, (_, i) => i)
   const outsideGap = all.filter((i) => i < 200 || i >= 400)
 
-  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: each arrives once in publish order", async () => {
+  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: each arrives once in publish order, and each kind runs its onOpen again", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-subscriber-dropped')
     await autoRetry(
       async () => {
         expect(await getResult<Dropped>('#redis-subscriber-dropped-result')).deep.equal({
           received: all,
-          opened: 2,
+          opened: 4,
           bugs: [],
         })
       },
@@ -125,7 +125,7 @@ function testBroadcastRedisSubscriberDropped() {
     expectLog('Redis subscriber connection closed')
   })
 
-  test("broadcast: Redis drops a server's subscriber connection during publishes it doesn't keep: each kind reports the loss and runs its onOpen again, and later publishes arrive", async () => {
+  test("broadcast: Redis drops a server's subscriber connection during publishes it doesn't keep: each kind reports the loss, and later publishes arrive", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-subscriber-dropped-not-kept')
     await autoRetry(

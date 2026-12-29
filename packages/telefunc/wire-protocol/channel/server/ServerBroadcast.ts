@@ -492,8 +492,8 @@ function subscribeRoute<Kind extends BroadcastKind, Data>(
       const info = { key: route.key, seq, timestamp }
       invokeChannelListener(callback, [decode(payload), info], reportStaticListenerError)
     },
-    onReady: () => outcome.settle(true),
-    onOpen: () => {
+    onReady: () => {
+      outcome.settle(true)
       if (onOpen) invokeChannelListener(onOpen, [], reportStaticListenerError)
     },
     // An `opened` that resolved stays resolved.
@@ -554,8 +554,6 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   /** A subscription it opened takes effect: its backend delivers to it what
    *  any server publishes to the route. */
   onReady: () => void
-  /** The first time, and after messages are or may be missing. */
-  onOpen?: () => void
   /** Messages it missed are gone. */
   onGap?: () => void
   /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
@@ -636,7 +634,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** On the plane in effect now, which it follows once subscribed there; the
    *  subscription keeps its own handle. */
   private subscribe(): void {
-    const { route, listener, onReady, onOpen, onGap, onFailed } = this.options
+    const { route, listener, onReady, onGap, onFailed } = this.options
     const plane = getBroadcastPlane()
     const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
@@ -652,19 +650,13 @@ class RouteSubscription<Kind extends BroadcastKind> {
     if (plane !== getBroadcastPlane()) return this.resubscribe(subscription)
     followBroadcastPlane(this)
     this.state = { tag: 'subscribed', subscription }
-    let opens = true
     const onState = (state: AttemptState) => {
       if (state === 'ready') {
         // A wait that comes later gets its own.
         this.establishing?.settle(true)
         this.establishing = null
         onReady()
-        if (opens) onOpen?.()
-        opens = false
-      } else if (state === 'lost') {
-        opens = true
       } else if (state === 'gapped') {
-        opens = true
         onGap?.()
       } else if (state === 'closed' && subscription.failure !== undefined) {
         // A backend renews a subscription it lost, so one it closed with a failure is

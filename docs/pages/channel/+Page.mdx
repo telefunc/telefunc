@@ -425,7 +425,7 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen()` / `onClose()` / `close()` / `abort()` methods since there's no instance to manage.
 
-> Each `on…()` method returns a function that removes the callback. Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs once the subscription takes effect, and again after messages were lost, so you can refresh your state.
+> Each `on…()` method returns a function that removes the callback. Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs each time the subscription takes effect, also when the server is connected to Redis again, so you can refresh your state.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
