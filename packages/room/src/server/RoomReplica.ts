@@ -828,16 +828,17 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.missed = null
     replicasHere().delete(this.incarnation.inc)
     for (const stub of [...this.stubs]) stub.end.endGapped()
-    const members = [...this.owners.keys()]
+    // The host stays in the room, for another server to run.
+    const members = [...this.owners.keys()].filter((id) => id !== this.incarnation.inc)
     this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
     this.teardown()
     void this.hosting.evictDisconnected(members).catch(reportRoomError)
+    void this.host.letGo().catch(reportRoomError)
   }
 
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */
   private teardown(): void {
     this.acks.settleAll(DM_FAILURE.roomClosed) // no recipient will reply now
-    this.host.close()
     this.roster.clear()
     this.incomingDemand.close()
     this.publishedTracks.clear()
@@ -846,6 +847,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       handle.teardown()
       this.handleChanged(handle)
     }
+    this.host.close()
     this.demandExchange.close()
     this.presenceExchange.close()
     void this.lanePlan.replan()

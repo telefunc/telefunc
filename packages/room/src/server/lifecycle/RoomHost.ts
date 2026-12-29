@@ -114,10 +114,16 @@ class RoomHost {
     await this.release(claim)
   }
 
-  /** The room closed. */
+  /** The room closed, or this server's view of it ended. */
   close(): void {
     this.withdraw()
     this.endRun()
+  }
+
+  /** Another server takes over, where the store holds the host for this one, which runs nothing. */
+  async letGo(): Promise<void> {
+    const holder = this.record?.holder
+    if (holder && this.isHeldHere) await this.release(holder.claim)
   }
 
   private get isHeldHere(): boolean {
@@ -144,14 +150,10 @@ class RoomHost {
   private follow(): void {
     if (this.replica.model.closed || this.taking !== null) return
     if (this.run !== null) return this.watch(undefined)
-    const holder = this.record?.holder
-    if (this.standingBy === null) {
-      // Its run failed, and so did its release.
-      if (holder && this.isHeldHere) void this.release(holder.claim).catch(reportRoomError)
-      return
-    }
+    // Not standing by, its run failed, and so did its release.
+    if (this.standingBy === null) return void this.letGo().catch(reportRoomError)
     if (this.isVacant) void this.take(null).catch(reportRoomError)
-    else this.watch(holder?.server)
+    else this.watch(this.record?.holder?.server)
   }
 
   private watch(server: string | undefined): void {
