@@ -1,6 +1,6 @@
 export { MissedDeliveries }
 
-import { Fifo, MemoryAccount } from 'telefunc/__internal'
+import { Fifo, MemoryAccount, Outage } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { Replacement, Replacements } from '../../shared/RoomModel.js'
@@ -15,6 +15,8 @@ type MissedMessage = { time: number; from: string | null; deliver: () => void }
 class MissedDeliveries {
   /** Who sent the messages held. */
   readonly senders = new Set<string>()
+  /** How often the read they wait for is tried. */
+  readonly outage = new Outage()
   /** Whether an event of who is in the room came, which only a roster read tells. */
   needsRosterRead = false
   /** The questions to a run of the room's host that ended, by `ackId`. */

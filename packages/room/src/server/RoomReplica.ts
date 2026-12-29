@@ -220,6 +220,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       lanePlan,
       demandExchange,
       authority: this.authority,
+      held: () => {
+        if (!lanePlan.cut) return this.missed?.outage
+      },
     })
     this.staleReads = new StaleReads({ model, lanePlan })
   }
