@@ -120,6 +120,29 @@ describe('a hostile call', () => {
     expect((await call(onCall, nest('{"c":"x"}'))).statusCode).toBe(422)
   })
 
+  it('takes no longer with each level to find a callback in such a union, also where a shield() checks the call', async () => {
+    const twins: Entry[] = [
+      ['list', [1]],
+      ['union', 3, 4],
+      ['union', 5, 6],
+      ['object', { child: 7, cb: 8 }],
+      ['object', { child: 9, cb: 8 }],
+      ['object', { child: 7, cb: 8 }],
+      ['object', { child: 9, cb: 8 }],
+      ['union', 1, 'undefined'],
+      ['union', 10, 'undefined'],
+      ['union', 2, 'undefined'],
+      ['live', 'function', { return: 'string' }],
+    ]
+    const nest = (channelId: string) => {
+      const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"${channelId}"}`)
+      return `[${'{"child":'.repeat(200)}{"cb":${callback}}${'}'.repeat(200)}]`
+    }
+    expect((await call(withArgs(twins), nest('typed'))).statusCode).toBe(200)
+    const byHand = shield(shield.type.any, async () => {})
+    expect((await call(withArgs(twins, byHand), nest('byHand'))).statusCode).toBe(200)
+  })
+
   it('nested deeper than the call stack is refused', async () => {
     const list: Entry[] = [
       ['list', [1]],

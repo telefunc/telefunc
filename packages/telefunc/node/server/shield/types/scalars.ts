@@ -4,6 +4,7 @@ export type { Constant }
 import { assert } from '../../../../utils/assert.js'
 import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
 import { isCallable } from '../../../../utils/isCallable.js'
+import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
 import { isOfTemplate } from './isOfTemplate.js'
@@ -58,6 +59,8 @@ const scalars = {
   nonNullish: new ScalarType('nonNullish', (value) => value !== undefined && value !== null),
   /** `object` */
   nonPrimitive: new ScalarType('object', isObjectOrFunction),
+  /** What isn't a function: a channel, ... */
+  instance: new ScalarType('object', isObject),
   /** The keys of `Record<number, X>` */
   numericString: new ScalarType('numeric string', (value) => String(Number(value)) === value),
   date: new ScalarType('date', (value) => value instanceof Date),

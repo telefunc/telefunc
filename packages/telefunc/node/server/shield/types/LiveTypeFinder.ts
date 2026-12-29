@@ -1,9 +1,10 @@
-export { LiveTypeFinder, getLiveTypes }
+export { LiveTypeFinder }
 
 import { isObject } from '../../../../utils/isObject.js'
-import { LiveType } from './LiveType.js'
+import { getInside } from './getInside.js'
+import { getLiveTypes } from './getLiveTypes.js'
+import type { LiveType } from './LiveType.js'
 import type { Type } from './Type.js'
-import { UnionType } from './UnionType.js'
 
 /** Finds the types of the functions and channels inside a value, while the serializer visits it, parents first. */
 class LiveTypeFinder {
@@ -17,21 +18,17 @@ class LiveTypeFinder {
 
   /** Called once for each value that `parent` holds at `key`. */
   find(parent: object, key: string, value: unknown): LiveType[] {
-    const types = this.types.get(parent)?.flatMap((type) => type.inside(parent, key)) ?? this.rootTypes
+    const types = this.getTypes(parent, key)
     this.rootTypes = []
     if (types.length === 0) return []
-    if (value instanceof Map || value instanceof Set) {
-      this.rootTypes = types.flatMap((type) => type.inside(value, ''))
-    } else if (isObject(value)) {
-      this.types.set(value, types)
-    }
-    return types.flatMap(getLiveTypes)
+    if (value instanceof Map || value instanceof Set) this.rootTypes = getInside(types, value, '')
+    else if (isObject(value)) this.types.set(value, types)
+    return types.flatMap((type) => getLiveTypes(type, value))
   }
-}
 
-function getLiveTypes(type: Type): LiveType[] {
-  if (type instanceof LiveType) return [type]
-  // `(() => void) | null`
-  if (type instanceof UnionType) return type.parts.flatMap(getLiveTypes)
-  return []
+  private getTypes(parent: object, key: string): readonly Type[] {
+    const types = this.types.get(parent)
+    if (!types) return this.rootTypes
+    return getInside(types, parent, key)
+  }
 }

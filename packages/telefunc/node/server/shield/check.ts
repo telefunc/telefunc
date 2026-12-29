@@ -13,7 +13,7 @@ import type { LiveType } from './types/LiveType.js'
 import { readValue } from './types/readValue.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
-import { refuseUndeclared } from './types/Walk.js'
+import { refuseUndeclared, type Live } from './types/Walk.js'
 
 /** The types that the build found in a telefunc file, and which of them is the telefunction's */
 type Shield = { file: { json: string }; ref: Ref }
@@ -85,8 +85,10 @@ function checkByHand({ handler, validate }: ByHand, args: unknown[], telefuncId:
   })
 }
 
-function addSentTypes({ sent }: Call, types: [value: unknown, type: LiveType][]): void {
-  for (const [value, type] of types) sent.get(value)?.addType(type)
+function addSentTypes({ sent }: Call, live: Live): void {
+  for (const [value, types] of live) {
+    for (const type of types) sent.get(value)?.addType(type)
+  }
 }
 
 function getType(telefunction: Function): LiveType | undefined {

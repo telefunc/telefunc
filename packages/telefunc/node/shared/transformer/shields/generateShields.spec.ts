@@ -81,9 +81,12 @@ export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
       `import type { TELEFUNC_SHIELDS } from '${here}/compiler/shieldKey.ts'
 type Payload<T, U> = { readonly [TELEFUNC_SHIELDS]: { data: T; ack: U; empty: never } }
 export async function onSend(a: Payload<string, void>) {}
+export async function onEither(a: Payload<string, void> | (() => string)) {}
 export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: {} as any } }`,
     )
-    const { onSend, onLoad } = await load('marker.telefunc.ts')
+    const { onSend, onEither, onLoad } = await load('marker.telefunc.ts')
+    expect(await isCallAccepted(onEither, [() => 'a'])).toBe(true)
+    expect(await isCallAccepted(onEither, [() => 1])).toBe(false)
     const payload = {}
     const sent = new LaterCheck(telefuncId)
     await checkCall({ telefunction: onSend, args: [payload], telefuncId, sent: new Map([[payload, sent]]) })

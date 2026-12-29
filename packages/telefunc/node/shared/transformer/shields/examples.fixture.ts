@@ -339,6 +339,18 @@ export function onCall(a: A | B, b?: B | A) {}`,
     refused: ['{ cb: () => 1, a: { deep: 1 } }', "{ cb: () => 'a', a: { deep: 1 } }, { cb: () => 1, a: { deep: 1 } }"],
   },
   {
+    name: 'callbacks of all members that a value is of',
+    code: `export function onCall(a: { cb: () => string } | { cb: () => number }, b: (() => string)[] | (() => 1)[]) {}`,
+    accepted: ["{ cb: () => 'a' }, [() => 1]", "{ cb: () => 1 }, [() => 'a']"],
+    refused: ["{ cb: () => true }, [() => 'a']", "{ cb: () => 'a' }, [() => 2]"],
+  },
+  {
+    name: 'one of several functions',
+    code: `export function onCall(a: (() => string) | (() => number), b: (<T>(a: T) => string) | (() => number)) {}`,
+    accepted: ["() => 'a', () => 1", "() => 1, () => 'a'"],
+    refused: ["() => true, () => 'a'", "() => 'a', () => true"],
+  },
+  {
     name: 'a generic callback',
     code: `interface Row { id: number }
 export function onCall(a: <K extends keyof Row>(key: K) => Pick<Row, K>) {}`,

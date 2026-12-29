@@ -1,5 +1,5 @@
-export { Walk, REFUSED, DROPPED, refuseUndeclared, dropUndeclared }
-export type { Issue, Reading, Undeclared }
+export { Walk, REFUSED, DROPPED, refuseUndeclared, dropUndeclared, addLive }
+export type { Issue, Live, Reading, Undeclared }
 
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { isProduction } from '../../../../utils/isProduction.js'
@@ -19,18 +19,20 @@ const dropUndeclared: Undeclared = () => DROPPED
 /** Why a value is refused, in the form of Standard Schema */
 type Issue = { message: string; path: PropertyKey[] }
 
+/** What passes values later on (a function, a channel, ...), with its types: several in a union */
+type Live = Map<unknown, Set<LiveType>>
+
 /** What a type made of a value, or `REFUSED`, and what it noted on the way */
 type Reading = Notes & { value: unknown }
 type Notes = {
-  /** What passes values later on (a function, a channel, ...), with its type */
-  live: [value: unknown, type: LiveType][]
+  live: Live
   /** How many undeclared fields were left out */
   dropped: number
 }
 
 /** One check of one value. It's told on the way in what the value holds, and on the way out where it was refused. */
 class Walk {
-  private notes: Notes = { live: [], dropped: 0 }
+  private notes: Notes = { live: new Map(), dropped: 0 }
   private readonly readings = new Map<Type, Map<unknown, Reading>>()
   private refused: { value: unknown; expected: Type | undefined } | undefined
   /** From the inside out */
@@ -38,12 +40,12 @@ class Walk {
 
   constructor(private readonly undeclared: Undeclared) {}
 
-  get live(): Notes['live'] {
+  get live(): Live {
     return this.notes.live
   }
 
   noteLive(value: unknown, type: LiveType): void {
-    this.notes.live.push([value, type])
+    addLive(this.notes.live, value, [type])
   }
 
   readUndeclared(object: Type, key: string, field: unknown): unknown {
@@ -56,7 +58,7 @@ class Walk {
   /** `type.read(value)` with its notes apart: they count only once the reading is accepted. */
   try(type: Type, value: unknown): Reading {
     const { notes } = this
-    this.notes = { live: [], dropped: 0 }
+    this.notes = { live: new Map(), dropped: 0 }
     const read = type.read(value, this)
     const reading = { ...this.notes, value: read }
     this.notes = notes
@@ -69,7 +71,7 @@ class Walk {
     const readings = getOrCreate(this.readings, type, () => new Map<unknown, Reading>())
     const reading = getOrCreate(readings, value, read)
     if (reading.value === REFUSED) return this.refuse(value, type)
-    for (const live of reading.live) this.notes.live.push(live)
+    for (const [live, types] of reading.live) addLive(this.notes.live, live, types)
     this.notes.dropped += reading.dropped
     return reading.value
   }
@@ -104,4 +106,9 @@ class Walk {
     if (expected === got) return `Expected \`${expected}\` with other fields`
     return `Expected \`${expected}\`, got \`${got}\``
   }
+}
+
+function addLive(live: Live, value: unknown, types: Iterable<LiveType>): void {
+  const known = getOrCreate(live, value, () => new Set<LiveType>())
+  for (const type of types) known.add(type)
 }

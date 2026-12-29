@@ -78,7 +78,7 @@ class TypeReader {
     if (signatures.length > 0) return yield* this.functions.read(signatures, at)
     const name = yield* this.namedTypes.find(type, properties)
     const marker = properties.find((property) => property.escapedName === this.namedTypes.markerName)
-    if (marker) return ['live', name ?? 'nonNullish', yield* this.readMarker(marker, at)]
+    if (marker) return ['live', name ?? 'instance', yield* this.readMarker(marker, at)]
     if (name === 'array') return yield* this.lists.read(type, at)
     if (name === 'map' || name === 'set') return yield* this.readCollection(name, properties, at)
     if (name) return name
