@@ -29,9 +29,17 @@ class RoomHosting {
   private viewsLost = false
   /** Members whose eviction failed: the lease would host them for as long as it lives. */
   private readonly unevicted = new Set<string>()
+  private readonly onFailed: () => void
 
-  constructor({ incarnation }: { incarnation: RoomIncarnation }) {
+  /** `onFailed`: a write failed that `maintain()` redoes. */
+  constructor({ incarnation, onFailed }: { incarnation: RoomIncarnation; onFailed: () => void }) {
     this.incarnation = incarnation
+    this.onFailed = onFailed
+  }
+
+  /** Whether `maintain()` has something to redo. */
+  get owes(): boolean {
+    return this.viewsLost || this.unevicted.size > 0
   }
 
   /** The stub's page attached: its view is written. */
@@ -54,6 +62,7 @@ class RoomHosting {
   /** `maintain()` evicts the member again, as `disconnected`. */
   evictLater(id: string): void {
     this.unevicted.add(id)
+    this.onFailed()
   }
 
   /** Checks in with the room, which renews the lease and answers the cells `asked`. */
@@ -117,6 +126,7 @@ class RoomHosting {
       )
     } catch (error) {
       this.viewsLost = true
+      this.onFailed()
       reportRoomError(error)
       return []
     }

@@ -8,6 +8,9 @@ export {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -29,10 +32,11 @@ export {
   onSendOutcome,
   onBesideRead,
   onSendAfterEnd,
+  onSendRefused,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type RoomOptions } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -115,6 +119,25 @@ async function onSetPresence(id: string, page: string) {
 /** The presence the page's session's room shows. */
 async function onPresence(id: string, page: string) {
   return entryOf(listeners, `${id}:${page}`).presence
+}
+
+/** The rooms a session followed until they closed. */
+const emptied = new Map<string, 'open' | 'closed'>()
+
+async function onFollowEmptied(id: string) {
+  const room = await Room.getOrCreate(`emptied:${id}`, { departureTimeout: 5_000 })
+  emptied.set(id, 'open')
+  room.onClose(() => emptied.set(id, 'closed'))
+}
+
+/** The room's one participant joins and leaves. */
+async function onEmpty(id: string) {
+  const room = await Room.get(`emptied:${id}`)
+  await (await room.join()).leave()
+}
+
+async function onEmptied(id: string) {
+  return entryOf(emptied, id)
 }
 
 /** Rooms whose ids differ in their last character, listed by prefix. */
@@ -258,11 +281,9 @@ async function onTwoRoutes() {
 /** The name of a room's authority, as `telefuncDurableObjectCall` sees it. */
 const authorityOf = (roomId: string) => `__telefunc_room__:${roomId}`
 
-/** A call that registers a member's inbox: its route's registration, or the join that registers it in its own write. */
-function isInboxRegistration(method: string, [route]: unknown[]): boolean {
-  if (method === 'runJoinWithInbox') return true
-  if (method !== 'registerRoute' || typeof route !== 'object' || route === null || !('laneKey' in route)) return false
-  return typeof route.laneKey === 'string' && route.laneKey.startsWith('inbox:')
+/** A call that takes a member's inbox: the join that takes it in its own write, or one of the session's own. */
+function isInboxRegistration(method: string, [, scopes]: unknown[]): boolean {
+  return method === 'runJoinWithInbox' || (method === 'take' && JSON.stringify(scopes).includes('inbox:'))
 }
 
 /** Holds the next call of room `roomId`'s authority that `matches` where it reached the authority, until `release()`. */
@@ -327,9 +348,9 @@ const outcomeOf = (call: Promise<unknown>) =>
     (error: unknown) => (error instanceof Error ? error.name : 'not an Error'),
   )
 
-async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>) {
+async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>, options: RoomOptions = {}) {
   const id = `row-limit:${crypto.randomUUID()}`
-  const room = await Room.create(id)
+  const room = await Room.create(id, options)
   try {
     return await run(room, id)
   } finally {
@@ -407,6 +428,18 @@ async function onSendOutcome(length: number) {
   })
 }
 
+/** Two private messages at once, the first of which the recipient's session refuses to take. */
+async function onSendRefused() {
+  return inNewRoom(async (room) => {
+    const [sender, recipient] = [await room.join(), await room.join()]
+    const received: unknown[] = []
+    recipient.listen((data) => received.push(data))
+    const told = await Promise.all(['refused', 'after'].map((data) => outcomeOf(sender.send(recipient.id, data))))
+    for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    return { told, received }
+  })
+}
+
 const BESIDE: CellsBeside = { of: 'tm:', reference: 'tml:', target: 'tl:' }
 
 /** A cell per filler member, each referencing lease `L1`: with the three below, a prefix read takes two pages. */
@@ -465,10 +498,12 @@ async function onBesideRead() {
 }
 
 // A message reaches a participant only while its lease hosts it at the commit that delivers it, and a lease hosts until
-// a reap ends it. A reap that finds a lease lapsed, 90 s after its server last wrote it by the authority's clock, gives
-// it a last call of 29 s; one that finds that lapsed too ends it (packages/room/src/server/common/constants.ts).
-const PAST_LEASE_MS = 91_000
-const PAST_LAST_CALL_MS = PAST_LEASE_MS + 30_000
+// a reap ends it. A reap that finds a lease lapsed, 60.5 min after its server last wrote it, gives it a last call of
+// half an hour; one that finds that lapsed too ends it (packages/room/src/server/common/liveness.ts).
+const PAST_LEASE_MS = 62 * 60_000
+const PAST_LAST_CALL_MS = 2 * PAST_LEASE_MS
+/** A room whose clock is set ahead doesn't close by its timeouts. */
+const NEVER_ENDS = { emptyTimeout: Infinity, departureTimeout: Infinity }
 
 /** A commit to a member's inbox. */
 function isInboxCommit(method: string, [target]: unknown[]): boolean {
@@ -507,5 +542,5 @@ async function onSendAfterEnd() {
     leave.release()
     await ending
     return { before, after }
-  })
+  }, NEVER_ENDS)
 }

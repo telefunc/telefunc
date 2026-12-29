@@ -43,8 +43,12 @@ type RoomHeartbeatOptions = {
  *  while the room is open and this process observes it, owns an inbox, or reports demand. */
 class RoomHeartbeat {
   private timer: ReturnType<typeof setInterval> | null = null
+  /** The time between two of its beats. */
+  private every = 0
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
+  /** Whether something of the last check-in failed that no beat waits for. */
+  private unfinished = false
 
   private readonly hosting: RoomHosting
   private readonly host: RoomHost
@@ -72,10 +76,45 @@ class RoomHeartbeat {
     const { reporting } = this.demandExchange.outgoingDemand
     const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
-      this.timer = unrefTimer(setInterval(() => void this.tick().catch(reportRoomError), ROOM_HEARTBEAT_INTERVAL_MS))
+      this.beatEvery(getRoomPlane().checkInMs)
     } else if (!on && this.timer) {
       clearInterval(this.timer)
       this.timer = null
+    }
+  }
+
+  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo. */
+  sooner(): void {
+    if (this.timer) this.beatEvery(ROOM_HEARTBEAT_INTERVAL_MS)
+  }
+
+  private beatEvery(ms: number): void {
+    if (this.timer) {
+      if (this.every === ms) return
+      clearInterval(this.timer)
+    }
+    this.every = ms
+    this.timer = unrefTimer(setInterval(() => void this.beat(), ms))
+  }
+
+  private async beat(): Promise<void> {
+    try {
+      await this.tick()
+    } catch (error) {
+      reportRoomError(error)
+      return this.sooner()
+    }
+    if (this.hosting.owes || this.demandExchange.owes || this.unfinished) return
+    if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
+  }
+
+  /** A check-in between two beats: one that fails is tried again as a beat is. */
+  async checkInNow(): Promise<void> {
+    try {
+      await this.checkIn()
+    } catch (error) {
+      reportRoomError(error)
+      this.sooner()
     }
   }
 
@@ -94,7 +133,7 @@ class RoomHeartbeat {
    *  loss, and once a lane ended: what committed before the lane delivered is found as any
    *  lost event is, and this server's lease may have lapsed meanwhile. Only a beat maintains
    *  the hold: who just came back to a room past its close still has to hold it. */
-  async checkIn(opts?: { beat: boolean }): Promise<void> {
+  private async checkIn(opts?: { beat: boolean }): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
@@ -113,12 +152,23 @@ class RoomHeartbeat {
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
       this.hosting.maintain(),
     ]
-    for (const work of beside) void work.catch(reportRoomError)
+    void this.finish(beside)
     // After the coverage, which finds a failover: a record of before it counts as newer then
     if (asksHost) this.host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
     for (const part of parts) part.told(partRecordIn(check.cells.get(part.cellKey)))
     const work = [this.authority.checkMeta(check.metaSeq)]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
     await allSettledOrThrow(work)
+  }
+
+  private async finish(beside: Promise<unknown>[]): Promise<void> {
+    try {
+      await allSettledOrThrow(beside)
+      this.unfinished = false
+    } catch (error) {
+      reportRoomError(error)
+      this.unfinished = true
+      this.sooner()
+    }
   }
 }

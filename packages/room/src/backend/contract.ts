@@ -406,6 +406,18 @@ type SteppedMessage<Done, Sent> = {
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
+  // Only of a backend that finds out itself when a server is gone, and then removes what it
+  // hosted. On any other, a server that died is gone about four check-ins
+  // later, once its lease and the lease's last call lapsed.
+  /** How often a server with a room open checks in, which renews its lease and repairs what
+   *  it missed: 30 s where the backend doesn't say. */
+  readonly checkInMs?: number
+  /** This server's name, which its leases and its demand carry, undefined where it can't
+   *  host. It holds no `:`, which separates the parts of a cell's key. */
+  serverName?(): string | undefined
+  /** Whether the backend closes a room itself, once nothing held it for its timeout: then
+   *  an open room's head never lapses. */
+  readonly closesUnheld?: true
   readonly signs?: ServerSigns
   /** The bytes a commit's payload has at most, as long as nothing of it is stored. */
   readonly maxMessageBytes: number
@@ -461,6 +473,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  of the calls. Where the store can be away for a moment, a step that didn't run for it runs
    *  again once it is back, as the commit then does. */
   sendAfterStep?<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent>
+  /** For a backend without `sendAfterStep()` whose calls keep their order: itself as a message's
+   *  step calls it, where each call that finds the store away waits for it and goes again. */
+  readonly forSteps?: RoomDriver
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open, keeping it only as a copy: it writes nothing, keeps no order between
    *  senders, and may lose it: the `seq` its subscribers get tells neither a loss

@@ -2,7 +2,7 @@ export { RoomDemand }
 
 import { EVERY_MEMBER, DEFAULT_TRACK, type EveryMember } from '../../shared/binary.js'
 import { getOrCreate } from 'telefunc/__internal'
-import { ROOM_DEMAND_TTL_MS } from '../common/constants.js'
+import { leaseTtlMs } from '../common/liveness.js'
 import type { DemandEntry, RoomDemandPage, WhoEntry } from '../common/protocol.js'
 import { runAll, setChange, toggle } from '../../utils/sets.js'
 import { Slice } from '../../shared/Slice.js'
@@ -89,7 +89,7 @@ class RoomDemand {
       asked: false,
     }))
     const continues = page.page === reporter.page + 1
-    reporter.expiresAt = performance.now() + ROOM_DEMAND_TTL_MS
+    reporter.expiresAt = performance.now() + leaseTtlMs()
     reporter.page = page.page
     let tellsAgain = false
     for (const want of page.wants) {

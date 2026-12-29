@@ -8,7 +8,8 @@ export {
   readLiveHead,
   deleteLapsedHead,
   listOrphanIncarnations,
-  hasIncarnation,
+  hasCell,
+  readListedRoomId,
   nextMaintenanceDeadline,
   compareExchangeHead,
   readCells,
@@ -35,7 +36,7 @@ export {
   sequenceKey,
 }
 
-export type { Transaction, CellPage, Handoff, ListingPlace, AnswerKey }
+export type { Transaction, CellPage, Handoff, ListingPlace }
 
 // Room-DO `transactionSync` makes head exchanges and cell batches atomic under authority time.
 
@@ -62,7 +63,6 @@ import {
   nullableIntegerColumn,
   nullableTextColumn,
   textColumn,
-  type LeaseOrder,
   type SequenceBlocks,
   type SqlRow,
   type SqlStore,
@@ -100,23 +100,23 @@ function initSchema(sql: SqlStore): void {
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
        lapses_at INTEGER, PRIMARY KEY (inc, key)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS expiring_cell
-      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
+      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key))
+      WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
     CREATE TABLE IF NOT EXISTS rt_manifest
       (inc TEXT NOT NULL, lane_key TEXT NOT NULL, track TEXT, size INTEGER NOT NULL, seq INTEGER NOT NULL,
-       ts INTEGER NOT NULL, owner TEXT, PRIMARY KEY (inc, lane_key));
+       ts INTEGER NOT NULL, owner TEXT, PRIMARY KEY (inc, lane_key)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS rt_manifest_track ON rt_manifest(inc, track, lane_key);
     CREATE TABLE IF NOT EXISTS rt_chunk
       (inc TEXT NOT NULL, lane_key TEXT NOT NULL, i INTEGER NOT NULL, bytes BLOB NOT NULL,
        PRIMARY KEY (inc, lane_key, i));
     CREATE TABLE IF NOT EXISTS handoff
       (inc TEXT NOT NULL, seq INTEGER NOT NULL, lane_key TEXT NOT NULL, ts INTEGER NOT NULL, payload BLOB NOT NULL,
-       resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq));
-    CREATE TABLE IF NOT EXISTS stored_answer
-      (scope TEXT NOT NULL, holder TEXT NOT NULL, grant_id INTEGER NOT NULL, seq INTEGER NOT NULL, inc TEXT NOT NULL,
-       commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT, kept_until INTEGER NOT NULL,
-       PRIMARY KEY (scope, holder, grant_id, seq));
-    CREATE INDEX IF NOT EXISTS stored_answer_kept_until ON stored_answer(kept_until);
+       resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS join_answer
+      (scope TEXT PRIMARY KEY, inc TEXT NOT NULL, commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT,
+       kept_until INTEGER NOT NULL) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS join_answer_kept_until ON join_answer(kept_until);
     CREATE TABLE IF NOT EXISTS listing
       (id INTEGER PRIMARY KEY CHECK (id = 1), room_id TEXT NOT NULL, inc_tag TEXT, bucket TEXT NOT NULL,
        version INTEGER NOT NULL, due_at INTEGER);
@@ -168,6 +168,10 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
     (listing?.version ?? 0) + 1,
     now,
   )
+}
+
+function readListedRoomId(sql: SqlStore): string | null {
+  return readListingRow(sql)?.roomId ?? null
 }
 
 /** The incarnation the listing names, at its version. */
@@ -270,9 +274,10 @@ function listOrphanIncarnations(sql: SqlStore, currentInc: string | null): strin
     .map((row) => textColumn(row, 'inc'))
 }
 
-/** Whether this authority still stores `inc`. */
-function hasIncarnation(sql: SqlStore, inc: string): boolean {
-  return sql.exec('SELECT 1 FROM gen WHERE inc = ?', inc).toArray().length > 0
+/** Whether `inc` has a cell whose key starts with `prefix`. */
+function hasCell(sql: SqlStore, inc: string, prefix: string): boolean {
+  const { where, args } = keyRange('key', prefix)
+  return sql.exec(`SELECT 1 FROM cell WHERE inc = ? AND ${where} LIMIT 1`, inc, ...args).toArray().length > 0
 }
 
 /** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else
@@ -290,7 +295,7 @@ function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
         (SELECT MIN(expires_at) FROM expiring_cell) AS cell_exp,
         (SELECT MIN(due_at) FROM listing) AS list_due,
         (SELECT MIN(resume_at) FROM handoff) AS handoff_at,
-        (SELECT MIN(kept_until) FROM stored_answer) AS answer_exp
+        (SELECT MIN(kept_until) FROM join_answer) AS answer_exp
     `)
     .one()
   let next: number | null = null
@@ -636,32 +641,24 @@ function deleteHandoff(sql: SqlStore, { inc, laneKey, seq }: Pick<Handoff, 'inc'
   sql.exec('DELETE FROM handoff WHERE inc = ? AND lane_key = ? AND seq = ?', inc, laneKey, seq)
 }
 
-/** The write that registered an inbox lease in an operation's transaction: the lease's
- *  scope and holder, and the order the holder sent it under. */
-type AnswerKey = { scope: string; holder: string; order: LeaseOrder }
-/** What that operation answered, its commit's `seq` if it committed, and why the
+/** What an operation that took a member's inbox answered, its commit's `seq` if it committed, and why the
  *  commit's hand-on lost it, if it did. */
 type KeptAnswer = { answer: Uint8Array; lost: string | null }
 
-/** An operation's answer, kept by `key` until `keptUntil`, with its
+/** An operation's answer, kept by the inbox's scope until `keptUntil`, with its
  *  commit's `seq` if it committed. */
 type StoredAnswerRow = {
-  key: AnswerKey
+  scope: string
   inc: string
   answer: Uint8Array
   commitSeq: number | null
   keptUntil: number
 }
 
-function storeAnswer(sql: SqlStore, { key, inc, answer, commitSeq, keptUntil }: StoredAnswerRow): void {
-  const { scope, holder, order } = key
+function storeAnswer(sql: SqlStore, { scope, inc, answer, commitSeq, keptUntil }: StoredAnswerRow): void {
   sql.exec(
-    'INSERT INTO stored_answer (scope, holder, grant_id, seq, inc, commit_seq, answer, kept_until) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO join_answer (scope, inc, commit_seq, answer, kept_until) VALUES (?, ?, ?, ?, ?)',
     scope,
-    holder,
-    order.grant,
-    order.seq,
     inc,
     commitSeq,
     answer,
@@ -669,16 +666,8 @@ function storeAnswer(sql: SqlStore, { key, inc, answer, commitSeq, keptUntil }: 
   )
 }
 
-function readStoredAnswer(sql: SqlStore, { scope, holder, order }: AnswerKey): KeptAnswer | null {
-  const row = sql
-    .exec(
-      'SELECT answer, lost FROM stored_answer WHERE scope = ? AND holder = ? AND grant_id = ? AND seq = ?',
-      scope,
-      holder,
-      order.grant,
-      order.seq,
-    )
-    .toArray()[0]
+function readStoredAnswer(sql: SqlStore, scope: string): KeptAnswer | null {
+  const row = sql.exec('SELECT answer, lost FROM join_answer WHERE scope = ?', scope).toArray()[0]
   if (row === undefined) return null
   return {
     answer: new Uint8Array(blobColumn(row, 'answer')),
@@ -689,9 +678,9 @@ function readStoredAnswer(sql: SqlStore, { scope, holder, order }: AnswerKey): K
 /** The hand-on of `inc`'s commit `commitSeq` lost it: the answer of the
  *  operation that committed it says so. */
 function recordAnswerLoss(sql: SqlStore, inc: string, commitSeq: number, lost: string): void {
-  sql.exec('UPDATE stored_answer SET lost = ? WHERE inc = ? AND commit_seq = ?', lost, inc, commitSeq)
+  sql.exec('UPDATE join_answer SET lost = ? WHERE inc = ? AND commit_seq = ?', lost, inc, commitSeq)
 }
 
 function deleteExpiredAnswers(sql: SqlStore, now: number): void {
-  sql.exec('DELETE FROM stored_answer WHERE kept_until <= ?', now)
+  sql.exec('DELETE FROM join_answer WHERE kept_until <= ?', now)
 }

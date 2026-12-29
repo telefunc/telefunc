@@ -1,4 +1,4 @@
-export { HOLD_VIEWS, REMOVE_VIEW, END_LEASE, REMOVE_LEASE, holdViews, removeView, reapLeases }
+export { HOLD_VIEWS, REMOVE_VIEW, END_LEASE, REMOVE_LEASE, DROP_LEASE, holdViews, removeView, reapLeases }
 
 // A server's lease in one room incarnation, on the store's clock: the members it joined
 // and the pages' views it holds name it, and its server renews it. An outage of the store
@@ -98,6 +98,19 @@ const REMOVE_LEASE: RoomOperation<'removeLease', { id: string }, void> = {
   plan(tx, { id }) {
     const key = endedLeaseCellKey(id)
     if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
+  },
+}
+
+/** Removes the lease of a server that is gone, ended or not, with what it hosted, the room's
+ *  host (`host`, its member id) included. */
+const DROP_LEASE: RoomOperation<'dropLease', { id: string; host: string }, void> = {
+  name: 'dropLease',
+  plan(tx, { id, host }) {
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
+    for (const key of [leaseCellKey(id), endedLeaseCellKey(id)]) {
+      if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
+    }
   },
 }
 

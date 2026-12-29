@@ -29,7 +29,7 @@ function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyContro
   }
   const model = new RoomModel({ roomId: incarnation.id, meta: [], seed, metaSeq: 0, owner })
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
-  const demandExchange = new DemandExchange({ incarnation, incomingDemand })
+  const demandExchange = new DemandExchange({ incarnation, incomingDemand, onFailed: () => {} })
   const presenceExchange = new PresenceExchange({
     incarnation,
     model,

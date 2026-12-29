@@ -1,30 +1,41 @@
-export { RoomLease, leaseMutation, lastCallMutation, isLastCall, leaseHosting, runHosted }
+export { RoomLease, serverOfLease, leaseMutation, lastCallMutation, isLastCall, leaseHosting, runHosted }
 export type { LeaseState }
 
 import type { CellCounter, CellMutation, KeptCell, OperationTx } from '../../backend/contract.js'
-import { ROOM_LAST_CALL_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import { getRoomPlane } from '../../backend/plane.js'
+import { lastCallMs, leaseTtlMs } from '../common/liveness.js'
 import { leaseCellKey } from './cells.js'
 
-/** The lease's cell, written again: it lapses `ROOM_LEASE_TTL_MS` from now. */
+/** The lease's cell, written again: it lapses `leaseTtlMs()` from now. */
 function leaseMutation(id: string): KeptCell {
-  return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: ROOM_LEASE_TTL_MS }
+  return { key: leaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: leaseTtlMs() }
 }
 
 const LAST_CALL = new TextEncoder().encode('last-call')
 
-/** The cell of a lapsed lease as its last call: live again, until `ROOM_LAST_CALL_MS` from
+/** The cell of a lapsed lease as its last call: live again, until `lastCallMs()` from
  *  now or until its server writes it as `leaseMutation()` does. */
 function lastCallMutation(id: string): CellMutation {
-  return { key: leaseCellKey(id), bytes: LAST_CALL, lapsesInMs: ROOM_LAST_CALL_MS }
+  return { key: leaseCellKey(id), bytes: LAST_CALL, lapsesInMs: lastCallMs() }
 }
 
 function isLastCall(raw: Uint8Array): boolean {
   return raw.byteLength > 0
 }
 
+/** A new lease's id, `<its server's name>.<a random id>`. */
+function newLeaseId(): string {
+  return `${getRoomPlane().serverName()}.${crypto.randomUUID().slice(0, 8)}`
+}
+
+/** The name of the server a lease is of. */
+function serverOfLease(id: string): string {
+  return id.slice(0, id.lastIndexOf('.'))
+}
+
 /** One per replica. Its id changes once the lease is lost: ended, or removed since. */
 class RoomLease {
-  private _id = crypto.randomUUID()
+  private _id = newLeaseId()
   /** Whether a write hosting something under `_id` committed, so its cell was written. */
   private _created = false
 
@@ -43,7 +54,7 @@ class RoomLease {
   /** The lease `id` was found lost; what it hosted is its cleaner's. */
   lost(id: string): void {
     if (id !== this._id) return
-    this._id = crypto.randomUUID()
+    this._id = newLeaseId()
     this._created = false
   }
 }

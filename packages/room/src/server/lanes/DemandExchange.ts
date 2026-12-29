@@ -19,6 +19,8 @@ type DemandExchangeOptions = {
   /** What the other processes tell of the members this one owns, which
    *  this process's own report reaches too. */
   incomingDemand: RoomDemand
+  /** A page or an ask failed, which `renew()` makes good. */
+  onFailed: () => void
 }
 
 /** A room's demand between processes: this process's report goes out as numbered pages on
@@ -30,14 +32,31 @@ class DemandExchange implements DemandReportOwner {
   private readonly incarnation: RoomIncarnation
   private readonly incomingDemand: RoomDemand
   private readonly gossip: GossipOutbox
+  private readonly onFailed: () => void
+  /** Whether a page or an ask failed, which `renew()` makes good. */
+  private _owes = false
   /** Whether this process tells its demand again, and was asked to again meanwhile. */
   private tellingAgain = false
   private askedAgain = false
 
-  constructor({ incarnation, incomingDemand }: DemandExchangeOptions) {
+  constructor({ incarnation, incomingDemand, onFailed }: DemandExchangeOptions) {
     this.incarnation = incarnation
     this.incomingDemand = incomingDemand
-    this.gossip = new GossipOutbox({ room: incarnation, instance: this.outgoingDemand.instance })
+    this.onFailed = onFailed
+    this.gossip = new GossipOutbox({
+      room: incarnation,
+      instance: this.outgoingDemand.instance,
+      onFailed: () => this.failed(),
+    })
+  }
+
+  get owes(): boolean {
+    return this._owes
+  }
+
+  private failed(): void {
+    this._owes = true
+    this.onFailed()
   }
 
   /** `DemandReportOwner`: this process's demand entry, to the other
@@ -47,10 +66,14 @@ class DemandExchange implements DemandReportOwner {
     this.incomingDemand.take(this.outgoingDemand.instance, entry, on)
   }
 
-  /** Renews this process's demand elsewhere with one page, and drops the
-   *  reporters that lapsed, a slice at a time. */
+  /** Renews this process's demand elsewhere with one page, which shows the others one they
+   *  missed, asks again after a failure, and drops the reporters that lapsed, a slice at a
+   *  time. */
   async renew(): Promise<void> {
+    const { owes } = this
+    this._owes = false
     if (this.outgoingDemand.reporting) this.gossip.renew()
+    if (owes) this.ask()
     const slice = new Slice()
     for (const _ of this.incomingDemand.expire()) if (slice.over) await slice.next()
   }
@@ -72,12 +95,18 @@ class DemandExchange implements DemandReportOwner {
   ask(of?: string): void {
     const ask: DemandAsk = { __r: 'demand-ask', instance: this.outgoingDemand.instance }
     if (of) ask.of = of
-    // A stale commit is a closed room's, which has no demand.
-    void commitLane(
-      getRoomPlane().direct,
-      controlLane(this.incarnation.id, this.incarnation.inc),
-      encodeRoomRecord(ask),
-    ).catch(reportRoomError)
+    void this.sendAsk(ask)
+  }
+
+  private async sendAsk(ask: DemandAsk): Promise<void> {
+    const lane = controlLane(this.incarnation.id, this.incarnation.inc)
+    try {
+      // A stale commit is a closed room's, which has no demand.
+      await commitLane(getRoomPlane().direct, lane, encodeRoomRecord(ask))
+    } catch (error) {
+      reportRoomError(error)
+      this.failed()
+    }
   }
 
   /** The demand lane stopped: what the other processes told lapses unread. */

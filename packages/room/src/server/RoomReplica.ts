@@ -175,10 +175,14 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     owned: this.owners,
   }
 
+  /** What failed is done again at the next check-in, which comes sooner. */
+  private readonly onFailed = () => this.heartbeat.sooner()
+
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
-    this.hosting = new RoomHosting({ incarnation })
-    this.host = new RoomHost({ replica: this, lease: this.hosting.lease })
+    const { onFailed } = this
+    this.hosting = new RoomHosting({ incarnation, onFailed })
+    this.host = new RoomHost({ replica: this, lease: this.hosting.lease, onFailed })
     this.parts = new RoomParts(this.hosting)
     this.model = new RoomModel({
       roomId: incarnation.id,
@@ -191,7 +195,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       ownedMembers: this.owners,
       publishedTracks: this.publishedTracks,
     })
-    this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
+    this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand, onFailed })
     const { model, demandExchange } = this
     this.presenceExchange = new PresenceExchange({
       incarnation,
@@ -314,7 +318,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** Opens the part `name` here for `owner`, null while the part is being closed. */
   async openPart(name: string, owner: PartOwner): Promise<RoomPart | null> {
     if (this.model.closed) throw roomClosedError(this.incarnation.id)
-    const part = new RoomPart({ replica: this, lease: this.hosting.lease, name, owner })
+    const part = new RoomPart({ replica: this, lease: this.hosting.lease, onFailed: this.onFailed, name, owner })
     this.parts.add(part)
     this.partsChanged()
     let isOpen = false
@@ -719,7 +723,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         this.missed ??= new MissedDeliveries()
         return
       case 'lanes-back':
-        return void this.heartbeat.checkIn().catch(reportRoomError)
+        return void this.heartbeat.checkInNow()
       case 'gapped':
         return this.disconnect()
       case 'lanes-changed':
@@ -730,7 +734,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'control-subscribed':
         this.authority.controlSubscribed()
         // Else the check-in waits until every lane is back.
-        if (!this.lanePlan.cut) void this.heartbeat.checkIn().catch(reportRoomError)
+        if (!this.lanePlan.cut) void this.heartbeat.checkInNow()
         return
     }
   }

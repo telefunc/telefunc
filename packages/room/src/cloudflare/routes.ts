@@ -1,36 +1,24 @@
-export { isLossyCommit, laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
-export type { RouteInstallation }
+export { isLossyCommit, isMessageLane, laneRoute, laneSlot, routeScope, incarnationOf, encodeRelays, decodeRelays }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
 import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { CommitOptions, LaneId } from '../backend/contract.js'
+import { assert } from '../utils/assert.js'
 
-// A session's subscription to a lane is its lease on the lane's scope at the room's
-// authority (core's `leases.ts`), held by its session DO. Scopes are an incarnation's, so
-// a recreated room fences off surviving old subscriptions.
-
-type RouteInstallation = {
-  roomId: string
-  inc: string
-  laneKey: string
-  sessionDoId: string
-  leaseId: string
-  /** The bucket its session DO was placed in, where Broadcast delivers the lane's frames. */
-  bucket: string
-}
+// A session's subscription to a lane is a scope it takes on its connection to the room's
+// authority (core's `ServerConnection.ts`). Scopes are an incarnation's, so a recreated
+// room's lanes are never an earlier one's.
 
 function routeScope(inc: string, laneKey: string): string {
   return JSON.stringify([inc, laneKey])
 }
 
-/** What every scope of `inc` starts with. */
-function incarnationScopes(inc: string): string {
-  return JSON.stringify([inc, '']).slice(0, -'""]'.length)
-}
-
-function routeLease({ inc, laneKey, sessionDoId, leaseId, bucket }: RouteInstallation) {
-  return { scope: routeScope(inc, laneKey), holder: sessionDoId, lease: leaseId, bucket }
+/** The incarnation a scope is of. */
+function incarnationOf(scope: string): string {
+  const [inc]: unknown[] = JSON.parse(scope)
+  assert(typeof inc === 'string')
+  return inc
 }
 
 /** The Broadcast route a session's subscription to a lane takes the lane's frames on; an
@@ -55,6 +43,12 @@ function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
  *  isn't retained. */
 function isLossyCommit(lane: LaneId, opts?: CommitOptions): boolean {
   return lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
+}
+
+/** Whether `lane` carries what participants send. A server that missed any other finds what
+ *  it says in the store, or asks again. */
+function isMessageLane({ kind }: LaneId): boolean {
+  return kind !== 'control' && kind !== 'demand'
 }
 
 /** A presence route's frame: the relays of one tick, each led by its

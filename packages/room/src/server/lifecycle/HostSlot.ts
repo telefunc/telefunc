@@ -13,6 +13,8 @@ type HostSlotOptions = {
   replica: RoomReplica
   /** What its runs are held under. */
   lease: RoomLease
+  /** Taking the slot or letting go of it failed: the next check-in does it again. */
+  onFailed: () => void
 }
 
 /** What one server at a time hosts in a room, as this server sees it: the room's host
@@ -22,6 +24,7 @@ type HostSlotOptions = {
 abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: string }> {
   protected readonly replica: RoomReplica
   protected readonly lease: RoomLease
+  private readonly onFailed: () => void
   /** The newest record heard of, by an event, a check-in or this server's own operation. */
   protected record: Turn | null = null
   /** The run here, once it holds the slot. */
@@ -33,9 +36,10 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   private hideSign: (() => void) | undefined
   private watched: { server: string; stop: () => void } | null = null
 
-  constructor({ replica, lease }: HostSlotOptions) {
+  constructor({ replica, lease, onFailed }: HostSlotOptions) {
     this.replica = replica
     this.lease = lease
+    this.onFailed = onFailed
   }
 
   /** Whether this server takes the slot once it is free. */
@@ -130,6 +134,9 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
         this.hideSign = getRoomPlane().signs?.show()
         this.begin(run)
       }
+    } catch (error) {
+      this.onFailed()
+      throw error
     } finally {
       this.taking = null
       if (this.run !== run) this.end(run)
@@ -141,7 +148,13 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
    *  Another slot of this server may hold it by now, under the same lease. */
   async letGo(): Promise<void> {
     const claim = this.record?.holder?.claim
-    if (claim !== undefined && claim === this.claim) this.told(await this.releaseClaim(claim))
+    if (claim === undefined || claim !== this.claim) return
+    try {
+      this.told(await this.releaseClaim(claim))
+    } catch (error) {
+      this.onFailed()
+      throw error
+    }
   }
 
   protected endRun(): void {

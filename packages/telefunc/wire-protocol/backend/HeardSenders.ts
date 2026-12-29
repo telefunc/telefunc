@@ -1,13 +1,16 @@
 export { HeardSenders }
+export type { MessageId }
 
-import type { MessageId } from './messageId.js'
-import { keptMsMax } from './KeepBudget.js'
+import { getBroadcastConfig } from '../../node/server/serverConfig.js'
 
-/** How much longer than Redis keeps a message a sender is remembered. */
+/** One message: its sender, and its number among all that one sent. One that is sent again keeps it. */
+type MessageId = { sender: bigint; count: number }
+
+/** How much longer than a store keeps a message a sender is remembered. */
 const REMEMBERED_PAST_KEPT_MS = 60_000
 
-/** The last message a lane got from each sender. One that sends nothing for longer than a copy
- *  of its last can still come is forgotten. */
+/** The last message a lane got from each sender: one whose number isn't higher is a copy, as a sender's come in
+ *  order. One that sends nothing for longer than a copy of its last can still come is forgotten. */
 class HeardSenders {
   private recent = new Map<bigint, number>()
   private older: Map<bigint, number> | null = null
@@ -27,7 +30,7 @@ class HeardSenders {
   /** Each sender is remembered until the second turn after its last message. */
   private turn(): void {
     const now = performance.now()
-    if (now - this.startedAt < keptMsMax() + REMEMBERED_PAST_KEPT_MS) return
+    if (now - this.startedAt < 2 * getBroadcastConfig().reconnectTimeout + REMEMBERED_PAST_KEPT_MS) return
     this.older = this.recent
     this.recent = new Map()
     this.startedAt = now

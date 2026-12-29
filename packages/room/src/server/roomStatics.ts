@@ -352,7 +352,7 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 async function publishToRoom(id: string, data: unknown): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   return await getRoomPlane().call(async (store) => {
-    const step = () => requireRoom(store, id)
+    const step = (store: RoomStore) => requireRoom(store, id)
     const send = async ({ inc }: RoomIncarnation) => {
       const target = { roomId: id, inc, lane: SEMANTIC_LANE }
       const commit = acceptedOrThrow(id, await commitLane(store, target, record))
@@ -370,7 +370,7 @@ async function sendToParticipant(
   // One account of the call's writes: the reap that finding the participant may do, and the sends.
   return await getRoomPlane().call(async (store) => {
     const dms = new DmEnvelopes(message)
-    const step = async () => {
+    const step = async (store: RoomStore) => {
       const incarnation = await requireRoom(store, id)
       const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
       return { incarnation, members }

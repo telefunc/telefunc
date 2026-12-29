@@ -1,9 +1,19 @@
-export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
+export {
+  newHoldConfig,
+  newRoomHold,
+  holdDelta,
+  storedHoldRecord,
+  afterHoldChange,
+  scheduleNewRoomClose,
+  maintainHold,
+  cancelClose,
+}
 export type { HoldDelta }
 
-// An unheld room closes on its own: the server whose write leaves it unheld closes
-// it on a timer, and the head's lapse, which every heartbeat on the room keeps
-// ahead, removes it if no server is left to.
+// An unheld room closes on its own: the backend closes it (`RoomDriver.closesUnheld`), or
+// else, and only then is there anything to do here, the server whose write leaves it unheld
+// does on a timer, and the head's lapse, which every heartbeat on the room keeps ahead,
+// removes it if no server is left to.
 
 import { unrefTimer } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
@@ -100,11 +110,23 @@ function unheldTimeout({ joins, emptyTimeout, departureTimeout }: HoldConfig & H
 /** After a committed hold change: an unheld room gets its close timer, a
  *  newly held one its lapse pushed out. */
 function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void {
-  if (change === null) return
+  if (change === null || getRoomPlane().closesUnheld) return
   const { before, after } = change
   if (after.closesIn !== undefined) return scheduleClose(room, after.closesIn)
   if (before.holds === 0 || before.joins > 0 !== after.joins > 0) {
-    void extendLapse(room, after, { firstHold: before.holds === 0 }).catch(reportRoomError)
+    void extendLapseUntilDone(room, after, before.holds === 0)
+  }
+}
+
+/** Again while it fails: until it wrote, a held room's head may lapse as an unheld one's. */
+async function extendLapseUntilDone(room: RoomIncarnation, held: HoldRecord, firstHold: boolean): Promise<void> {
+  for (;;) {
+    try {
+      return await extendLapse(room, held, { firstHold })
+    } catch (error) {
+      reportRoomError(error)
+      await new Promise((resolve) => unrefTimer(setTimeout(resolve, ROOM_HEARTBEAT_INTERVAL_MS)))
+    }
   }
 }
 
@@ -113,21 +135,20 @@ function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void
 function newRoomHold(hold: HoldConfig | null): Pick<HeadNext, 'counts' | 'ttlMs'> {
   if (hold === null) return {}
   const { counts } = holdDelta(hold, 0)
-  if (hold.emptyTimeout === Infinity) return { counts }
+  if (hold.emptyTimeout === Infinity || getRoomPlane().closesUnheld) return { counts }
   return { counts, ttlMs: hold.emptyTimeout + ROOM_LAPSE_AFTER_CLOSE_MS }
 }
 
 /** A new room nothing holds yet closes `emptyTimeout` after its creation. */
 function scheduleNewRoomClose(room: RoomIncarnation): void {
-  if (room.hold !== null && room.hold.emptyTimeout !== Infinity) {
-    scheduleClose(room, room.hold.emptyTimeout)
-  }
+  if (room.hold === null || room.hold.emptyTimeout === Infinity || getRoomPlane().closesUnheld) return
+  scheduleClose(room, room.hold.emptyTimeout)
 }
 
 /** Each heartbeat keeps a held room's lapse ahead, or arms the close of an unheld one,
  *  whose timer's server may be gone. */
 async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<void> {
-  if (room.hold === null) return
+  if (room.hold === null || getRoomPlane().closesUnheld) return
   const record = storedHoldRecord(room.hold, check)
   if (record.closesIn !== undefined) scheduleClose(room, record.closesIn)
   else await extendLapse(room, record, { head: check.head })
@@ -154,7 +175,7 @@ async function extendLapse(
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
-    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) {
+    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - getRoomPlane().checkInMs) {
       return
     }
     const result = await direct.compareExchangeHead(

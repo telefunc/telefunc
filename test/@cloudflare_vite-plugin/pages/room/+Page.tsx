@@ -11,6 +11,9 @@ import {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -32,6 +35,7 @@ import {
   onSendOutcome,
   onBesideRead,
   onSendAfterEnd,
+  onSendRefused,
 } from './Room.telefunc'
 
 type Channels = Awaited<ReturnType<typeof onOrderChannels>>
@@ -89,10 +93,9 @@ function Page() {
         const { channel, room } = channels.current
         const from = param('page')
         const me = await room.join({ meta: { name: from } })
-        for (let n = 1; n <= PUBLISHES; n++) {
-          void channel.publish({ from, n })
-          void me.publish({ from, n })
-        }
+        const publishes: Promise<unknown>[] = []
+        for (let n = 1; n <= PUBLISHES; n++) publishes.push(channel.publish({ from, n }), me.publish({ from, n }))
+        await Promise.all(publishes)
         return 'published'
       })}
       {card('order-received', async () => order.current)}
@@ -103,6 +106,9 @@ function Page() {
       {card('received', () => onReceived(param('id'), param('page')))}
       {card('set-presence', () => onSetPresence(param('id'), param('page')))}
       {card('presence', () => onPresence(param('id'), param('page')))}
+      {card('follow-emptied', () => onFollowEmptied(param('id')))}
+      {card('empty', () => onEmpty(param('id')))}
+      {card('emptied', () => onEmptied(param('id')))}
       {card('list', () => onListInOrder())}
       {card('create', () => onCreateRoom(param('id'), param('page')))}
       {card('list-created', () => onListRooms(param('id')))}
@@ -125,6 +131,7 @@ function Page() {
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}
       {card('beside-read', () => onBesideRead())}
       {card('send-after-end', () => onSendAfterEnd())}
+      {card('send-refused', () => onSendRefused())}
     </div>
   )
 }

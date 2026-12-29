@@ -1,7 +1,6 @@
 export { RoomPlane }
 
 import {
-  assertDriverOrdering,
   BackendCall,
   SharedSubscriptions,
   type BackendListener,
@@ -10,8 +9,8 @@ import {
 } from 'telefunc/__internal'
 import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
-import { assert } from '../utils/assert.js'
-import { RoomStore, type RoomReads } from './RoomStore.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
+import { RoomStore, roomReads } from './RoomStore.js'
 
 type RoomPlaneOptions = { driver: RoomDriver }
 
@@ -42,29 +41,23 @@ class RoomPlane {
     this.driver = driver
     this.signs = driver.signs
     this.maxMessageBytes = driver.maxMessageBytes
-    const reads: RoomReads = {
-      readHead: (roomId) => driver.readHead(roomId),
-      readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
-      readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
-      readCellPages: (roomId, inc, prefix, beside) => driver.readCellPages(roomId, inc, prefix, beside),
-      listRetained: (roomId, inc, of) => driver.listRetained(roomId, inc, of),
-      directoryGet: (roomId) => driver.directoryGet(roomId),
-      directoryList: (prefix, cursor) => driver.directoryList(prefix, cursor),
-      directoryDue: () => driver.directoryDue(),
-      readLaneOrder: async (roomId, inc, lane) => {
-        const order = await driver.readLaneOrder(roomId, inc, lane)
-        if (order !== null)
-          assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
-        return order
-      },
-      readRetained: async (roomId, inc, lane) => {
-        const retained = await driver.readRetained(roomId, inc, lane)
-        if (retained !== null) assertDriverOrdering(retained)
-        return retained
-      },
-    }
-    this.direct = new RoomStore(driver, reads)
+    this.direct = new RoomStore(driver, roomReads(driver))
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
+  }
+
+  /** `RoomDriver.checkInMs`. */
+  get checkInMs(): number {
+    return this.driver.checkInMs ?? ROOM_HEARTBEAT_INTERVAL_MS
+  }
+
+  /** `RoomDriver.closesUnheld`. */
+  get closesUnheld(): boolean {
+    return this.driver.closesUnheld === true
+  }
+
+  /** `RoomDriver.serverName()`, or a new random name where the backend doesn't name servers. */
+  serverName(): string {
+    return this.driver.serverName?.() ?? crypto.randomUUID()
   }
 
   /** The value of `work`, a public call whose steps go through `store`; its answer is

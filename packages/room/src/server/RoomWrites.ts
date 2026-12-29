@@ -359,7 +359,7 @@ class RoomWrites {
     }
     const entry = this.replica.model.entry(to)
     if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
-    const step = () => this.readMember(to, store)
+    const step = (store: RoomStore) => this.readMember(to, store)
     return await store.sendAfterStep(this.incarnation.id, { bytes: () => payload.byteLength, step, send })
   }
 
@@ -391,7 +391,8 @@ class RoomWrites {
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
     const { claims } = this
-    const step = () => storeDmReply(direct, this.incarnation, { sender: to, ackId, reply: frame, claims })
+    const step = (store: RoomStore) =>
+      storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims })
     const send = () => this.commit(direct, target, frame, { required: hostedMembers([to], claims) })
     const acked = await direct.sendAfterStep(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)

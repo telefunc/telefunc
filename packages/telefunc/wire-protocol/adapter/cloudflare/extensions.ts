@@ -15,16 +15,20 @@ export type {
   CloudflarePlaneKit,
   CloudflareRegions,
   MemberPlacement,
+  ServerEnd,
   TelefuncExtensionNamespace,
 }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { servePlane } from '../../backend/driver.js'
-import type { BackendReceiver, BroadcastRoute, PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
+import type { PlaneKey, PlaneOf, PlaneServer } from '../../backend/driver.js'
 import { currentBroadcastMember } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
-import type { Links } from './Links.js'
+import type { Links, LinkTarget } from './Links.js'
+import type { ConnectedServers } from './ConnectedServers.js'
+import type { KeptMessages } from './KeptMessages.js'
+import type { ServerConnection } from './ServerConnection.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './linkProtocol.js'
 import type { DurableStorage } from './sqlStorage.js'
 
@@ -52,13 +56,16 @@ type CloudflareRegions = {
   forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
-type CloudflareLinks = {
-  call: Links['call']
-  pausedFor: Links['pausedFor']
-}
+type CloudflareLinks = Pick<Links, 'call' | 'nextMessageId'>
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
+  /** The servers with a connection open to this Durable Object, and what each takes. */
+  servers: Pick<ConnectedServers, 'hasConnection' | 'hasServer' | 'take' | 'takersOf' | 'follow'>
+  /** The messages this Durable Object keeps for the servers that miss them. */
+  kept: Pick<KeptMessages, 'keep' | 'forget'>
+  /** Asks a server's session Durable Object whether it still is that run: false starts another. */
+  isHere(server: string): Promise<boolean>
   /** Sends through Broadcast's regions from this Durable Object. */
   regions: CloudflareRegions
   links: CloudflareLinks
@@ -70,6 +77,8 @@ type CloudflarePlaneKit = {
   getNamespace: () => TelefuncExtensionNamespace
   /** The bucket of a call that has no session's bucket to go by: the `locationFallback` option. */
   locationFallback: string
+  /** Links for one call outside a session, which closes them. */
+  openLinks: () => CloudflareLinks & Pick<Links, 'close'>
 }
 
 /** The Broadcast member of a session Durable Object, as an extension's
@@ -79,20 +88,29 @@ type CloudflareMember = {
   /** The bucket the session was placed in, from the request that reached it; null before
    *  one did. */
   readonly bucket: string | null
-  /** This incarnation of the session DO, as a driver's `hostKey()`. */
+  /** This server, one run of the session DO, as a driver's `hostKey()`. */
   readonly hostKey: string
-  /** Takes `route`'s deliveries for `receiver` with no presence at a key authority, for a
-   *  sender that keeps its own list of receivers; returns what stops them. */
-  subscribeLocal(route: BroadcastRoute, receiver: BackendReceiver): () => void
+  /** This server's one connection to `target`, a Durable Object of the extension. */
+  connectionTo(target: LinkTarget, extension: string): Pick<ServerConnection, 'subscribe' | 'attemptOf' | 'runTaking'>
 }
 
 /** The methods an extension's Durable Object serves, by name, which are
  *  all a call can reach of it. */
 type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
 
-/** An extension's part of a Durable Object: its methods and its alarm. */
+/** Why a server is no longer connected: it `left`, as it takes nothing more, it is `gone`,
+ *  as its session DO is another run, or its connection `broke`, which tells neither. */
+type ServerEnd = 'left' | 'gone' | 'broke'
+
+/** An extension's part of a Durable Object: its methods, its alarm, and what it has to say
+ *  of the servers that connect to it. */
 type CloudflareExtensionDurableObject = {
   methods: CloudflareExtensionMethods
+  /** Whether anything more comes on `scope`: a server can't take one that ended. */
+  hasScope?(scope: string): boolean
+  /** The server's connection here ended. One that `broke` didn't come back in time, or
+   *  couldn't be asked whether it still runs. */
+  serverEnded?(server: string, end: ServerEnd): Promise<void>
   alarm?(): Promise<void>
 }
 

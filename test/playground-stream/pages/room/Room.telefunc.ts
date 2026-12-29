@@ -756,6 +756,8 @@ async function onBackgroundErrors(roomId: string) {
       (err: Error) => err,
     )
     error.message = `room-listener-bug: ${error.message}`
+    // On Cloudflare, a stack keeps the message its error was made with.
+    error.stack = String(error)
     throw error
   })
   const sender = await room.join()
