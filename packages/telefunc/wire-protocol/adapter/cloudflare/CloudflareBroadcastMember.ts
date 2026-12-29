@@ -20,7 +20,7 @@ const RETIRED_ROUTE_MS = 90_000
 
 const DELIVERY_GAP =
   'The server may have been disconnected for longer than `config.broadcast.reconnectTimeout`, ' +
-  'the messages may have exceeded `maxKeyMemory` or `maxMemory`, ' +
+  'the messages may have exceeded `maxKeyMemory`, `maxMemory` or `config.channel.maxChannelMemory`, ' +
   "or the key's Durable Object may have restarted."
 
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; links: Links }
