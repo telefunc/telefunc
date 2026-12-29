@@ -36,9 +36,17 @@ type LaneDelivery =
 
 /** What the lanes ask of the view: its first roster, a hold on the messages they bring from
  *  the first cut on, a check-in with the room once each is back (a closed room's lanes too),
- *  the end of a view that missed messages, a look at the heartbeat, as the lanes changed, or
- *  a look at what committed before the control lane's subscription was ready. */
-type LaneEvent = 'roster-needed' | 'messages-cut' | 'lanes-back' | 'gapped' | 'lanes-changed' | 'control-subscribed'
+ *  the end of a view that missed messages, a look at the heartbeat, as the lanes changed,
+ *  everything the control lane carried again, as a failover replaced some of it, or a look
+ *  at what committed before its subscription was ready. */
+type LaneEvent =
+  | 'roster-needed'
+  | 'messages-cut'
+  | 'lanes-back'
+  | 'gapped'
+  | 'lanes-changed'
+  | 'control-rewound'
+  | 'control-subscribed'
 
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
@@ -730,8 +738,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     if (this.cutLanes.has(lane)) this.onLaneBack(lane)
   }
 
-  onGap(): void {
-    this.owner.laneEvent('gapped')
+  onGap({ address: { kind } }: LaneSubscription): void {
+    if (kind === 'control') this.owner.laneEvent('control-rewound')
+    else if (kind !== 'demand') this.owner.laneEvent('gapped')
   }
 
   /** When the demand or presence lane delivers, the plan asks for demand or presence.

@@ -3101,10 +3101,14 @@ function Room() {
       })}
 
       {scenario('unique-join', 'Unique participants', 'Two joins at once with one identity', async () => {
-        const [roomId] = await createRoom('unique-join')
+        const [roomId, view] = await createRoom('unique-join')
+        const told: string[] = []
+        view.onJoin(() => told.push('join'))
+        view.onLeave(() => told.push('leave'))
+        view.onEmpty(() => told.push('empty'))
         const rejected = await onJoinUniqueReject(roomId)
         const replaced = await onJoinUniqueReplace(roomId)
-        setResult(JSON.stringify({ rejected, replaced }))
+        await pollUntil(() => ({ result: { rejected, replaced, told }, done: told.length >= 5 }))
       })}
 
       {scenario('hidden', 'Hidden participants', 'Hidden member handed to one page', async () => {

@@ -853,6 +853,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     if (resuming && kept) loss = this.lossOf(losses)
     if (loss !== null || (kept && this.passedBySend)) this.reportGap()
     if (loss !== null) this.transition(loss)
+    if (resuming && !kept && this.orderReplaced(starts)) this.transition('gapped')
     this.transition('ready')
     this.passedBySend = false
     this.earlyOverflow = false
@@ -875,6 +876,16 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
         resumedFrom,
       })
     }
+  }
+
+  /** Whether a failover put other commits in the places of those a lane delivered. */
+  private orderReplaced(starts: Starts['starts']): boolean {
+    for (const [laneKey, { history }] of this.lanes) {
+      const start = starts.get(laneKey)
+      if (start === undefined || start.place > history.position.place) continue
+      if (!history.knows(start)) return true
+    }
+    return false
   }
 
   /** A relay channel is subscribed again: its consumers ask for what they missed. */

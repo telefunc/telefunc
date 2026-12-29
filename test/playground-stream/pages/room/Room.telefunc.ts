@@ -632,12 +632,17 @@ async function onJoinUniqueReject(roomId: string) {
 /** Two joins at once with one identity that the newest has, beside one that has it already. */
 async function onJoinUniqueReplace(roomId: string) {
   const options = { identity: 'ann', unique: 'replace' } as const
+  const told: string[] = []
+  const room = await Room.get(roomId)
+  room.onJoin(() => told.push('join'))
+  room.onLeave(() => told.push('leave'))
+  room.onEmpty(() => told.push('empty'))
   const tabs = [await Room.join(roomId, options)]
   tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
   const causes: LeaveCause[] = []
   for (const tab of tabs) tab.onLeave((cause) => causes.push(cause))
   const listed = await Room.getParticipants(roomId, { identity: 'ann' })
-  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes }
+  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes, told }
 }
 
 async function onHiddenSetMeta(roomId: string, name: string) {

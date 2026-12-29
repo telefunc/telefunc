@@ -2,6 +2,7 @@ export { reapAndReadRoster, readDepartures, reapAndReadMembersById, reapAndCount
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
+import type { RosterRead } from '../../shared/RoomModel.js'
 import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
 import type { LeaveCause, ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
@@ -66,15 +67,15 @@ async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Rost
   }
 }
 
-/** Why each of `ids` left (`departing`), and who they were (`departed`), for those whose
- *  departing record the backend hasn't expired yet. Read after the members, a leave
- *  committing in between has its record. */
+/** Why each of `ids` left and whether another's join replaced it (`departing`), and who they
+ *  were (`departed`), for those whose departing record the backend hasn't expired yet. Read
+ *  after the members, a leave committing in between has its record. */
 async function readDepartures(
   store: RoomStore,
   room: RoomIncarnation,
   ids: readonly string[],
-): Promise<{ departing: Map<string, LeaveCause>; departed: MemberSnapshot[] }> {
-  const departing = new Map<string, LeaveCause>()
+): Promise<Required<Pick<RosterRead, 'departing' | 'departed'>>> {
+  const departing = new Map<string, { cause: LeaveCause; replaced: boolean }>()
   const departed: MemberSnapshot[] = []
   if (ids.length === 0) return { departing, departed }
   const read = await store.reads.readExpiringCells(room.id, room.inc, ids.map(departingCellKey))
@@ -82,8 +83,8 @@ async function readDepartures(
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
     if (raw === undefined) continue
-    const { cause, join } = departureOf(raw)
-    departing.set(id, leaveCauseFromWire(cause))
+    const { cause, replaced, join } = departureOf(raw)
+    departing.set(id, { cause: leaveCauseFromWire(cause), replaced: replaced === true })
     if (join !== undefined) departed.push(joinedMember(join))
   }
   return { departing, departed }

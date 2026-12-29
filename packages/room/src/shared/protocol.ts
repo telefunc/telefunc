@@ -104,6 +104,8 @@ type RoomChangeEvent =
       joinedAt: number
       identity?: string
       hidden?: boolean
+      /** Who had its identity and left as it joined with `unique: 'replace'`. */
+      replaces?: string[]
     }
   | ({ __r: 'leave'; id: string; hidden?: boolean } & WireLeaveCause)
   | ({ __r: 'p-meta'; id: string; hidden?: boolean } & MemberMetaUpdate)

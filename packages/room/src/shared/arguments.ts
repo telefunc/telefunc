@@ -10,6 +10,7 @@ export {
   normalizeJoinOptions,
   assertParticipantIdentity,
   removedCause,
+  REPLACED,
   unknownLeaveCause,
   senderSnapshot,
   ownMetaArgument,
@@ -89,6 +90,8 @@ function removedCause(reason: unknown): LeaveCause {
   if (reason === undefined) return ownLeaveCause({ type: 'removed' })
   return ownLeaveCause({ type: 'removed', reason })
 }
+/** How a member leaves whose place a join with `unique: 'replace'` took. */
+const REPLACED = removedCause('replaced')
 /** A leave's or close's cause of the listener's own, as `ownDelivered` gives it a value. */
 function ownDeliveredCause(cause: LeaveCause): LeaveCause {
   if (cause.type !== 'removed' || cause.reason === undefined) return cause

@@ -1,4 +1,5 @@
 export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
+export type { HoldDelta }
 
 // An unheld room closes on its own: the server whose write leaves it unheld closes
 // it on a timer, and the head's lapse, which every heartbeat on the room keeps

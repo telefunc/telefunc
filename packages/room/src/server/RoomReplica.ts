@@ -15,9 +15,15 @@ import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE } from '../shared/errors.js'
 import { joinedMember, joinOf, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
-import type { MemberMetaUpdate, MemberSnapshot, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
+import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
-import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
+import {
+  RoomModel,
+  type Replacement,
+  type Replacements,
+  type RoomSeed,
+  type ServerModelOwner,
+} from '../shared/RoomModel.js'
 import type { LeaveCause } from '../types.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
@@ -413,26 +419,26 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** Applies a roster event to the model and relays what it changed to the clients: as
-   *  the lane carried it when `carried` is given, else as applied. A leave reaches them
-   *  from `onMemberLeft`, whatever applied it, and an update as each one it let apply, in
-   *  seq order. A failover's rewind of the control lane, and of the meta cells, which
-   *  share its slot, makes the view forget its meta seqs. */
-  applyControl(event: RoomChangeEvent | AuthorityChange, carried?: () => PublishBody): void {
+   *  its lane carried it when `lane` is given, else as applied. A join and a leave reach them
+   *  from `onMemberJoined` and `onMemberLeft`, whatever applied it, and an update as each one
+   *  it let apply, in seq order. A failover's rewind of the control lane, and of the meta
+   *  cells, which share its slot, makes the view forget its meta seqs. */
+  applyControl(event: RoomChangeEvent | AuthorityChange, lane?: { seq: number; body: () => PublishBody }): void {
     if (event.__r === 'rewound') {
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
       for (const stub of this.stubs) stub.relayEvent({ __r: 'rewound' })
       return
     }
-    const relay = () => this.relayControl(event, carried ?? (() => unorderedEventBody(event)))
+    const relay = () => this.relayControl(event, lane?.body ?? (() => unorderedEventBody(event)))
     switch (event.__r) {
-      case 'join':
-        if (!this.model.applyJoin(joinedMember(event))) return
-        this.pages.memberChanged(event.id)
-        this.lanePlan.attributionChanged()
-        this.lanePlan.memberChanged(event.id)
-        relay()
+      case 'join': {
+        const { replaces = [] } = event
+        const join = { member: joinedMember(event), replaces, seq: lane?.seq }
+        if (this.missed === null || replaces.length === 0) this.applyJoin(join)
+        else this.missed.replacements.set(event.id, join)
         return
+      }
       case 'leave':
         this.applyLeave(event.id, leaveCauseFromWire(event))
         return
@@ -459,11 +465,18 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  /** A leave, as its event says or a write of this server's. While what the lanes missed waits for a
-   *  roster read, that read tells it, once the member's messages are out. */
+  private applyJoin({ member, ...join }: Replacement & { seq?: number }): void {
+    if (!this.model.applyJoin(member, join)) return
+    this.pages.memberChanged(member.id)
+    this.lanePlan.attributionChanged()
+    this.lanePlan.memberChanged(member.id)
+  }
+
+  /** A leave, as its event says or a write of this server's. While what the lanes missed waits, it
+   *  waits too, until the member's messages are out. */
   applyLeave(id: string, cause: LeaveCause): void {
     if (this.missed === null) this.model.applyLeave(id, cause)
-    else this.model.noteLeave(id, cause)
+    else this.missed.leaves.push({ id, cause })
   }
 
   /** A stamp newer than the sender's meta here is the update this view missed so far: it
@@ -577,26 +590,32 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     info: OrderingInfo,
   ): void {
     let bytes: number
+    let from: string | null = null
     if (delivery.kind === 'binary') {
       bytes = heldWeight(delivery.framed)
       const frame = decodeBinaryFrame(delivery.framed)
       assert(frame)
-      missed.senders.add(frame.from)
+      from = frame.from
     } else {
       bytes = heldTextWeight(delivery.text)
-      if (delivery.kind === 'semantic') missed.senders.add(decodeDataEnvelope(delivery.text).from)
+      if (delivery.kind === 'semantic') from = decodeDataEnvelope(delivery.text).from
     }
     // With no memory left for it, it is gone.
-    if (!missed.hold(bytes, () => this.laneDelivered(delivery, info))) this.disconnect()
+    if (!missed.hold(bytes, from, () => this.laneDelivered(delivery, info))) this.disconnect()
   }
 
-  private releaseMissed(): void {
+  private releaseMissed(replacements: Replacements = new Map()): void {
     const { missed } = this
     if (missed === null) return
     this.missed = null
-    missed.deliver()
+    for (const [id, replacement] of replacements) missed.replacements.set(id, replacement)
     // A listener made as someone joined holds their messages, which a leave would drop.
+    missed.deliver((replacement) => {
+      this.flushReplays()
+      this.applyJoin(replacement)
+    })
     this.flushReplays()
+    for (const { id, cause } of missed.leaves) this.applyLeave(id, cause)
   }
 
   private flushReplays(): void {
@@ -605,9 +624,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** `AuthoritySyncOwner`: what the lanes missed goes out, unless one is cut again. */
-  deliverMissed(): boolean {
+  deliverMissed(replacements?: Replacements): boolean {
     if (this.lanePlan.cut) return false
-    this.releaseMissed()
+    this.releaseMissed(replacements)
     return true
   }
 
@@ -633,6 +652,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
+      case 'control-rewound':
+        return this.authority.controlRewound()
       case 'control-subscribed':
         this.authority.controlSubscribed()
         // Else the check-in waits until every lane is back.
@@ -642,11 +663,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   private onControl(serialized: string, info: OrderingInfo): void {
-    this.authority.controlDelivered(info)
+    const read = this.authority.controlDelivered(info)
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
-    this.applyControl(ctrl, () => orderedBody(serialized, info))
+    // The read lists the member already, unless it left since.
+    if (ctrl.__r === 'join' && read) return
+    this.applyControl(ctrl, { seq: info.seq, body: () => orderedBody(serialized, info) })
   }
 
   private onTextData(serialized: string, info: OrderingInfo): void {
@@ -720,10 +743,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.authority.memberMetaGap()
   }
 
-  /** The clients get the whole roster once it is reconciled, and what the lanes missed before that. */
-  onRosterJoin(member: MemberSnapshot): void {
-    if (this.missed === null) return
+  /** Every join of a member new to the view reaches the clients here, once, whatever applied it,
+   *  with those they know that it replaces: its page's room is never empty in between. */
+  onMemberJoined({ member, replaces }: Replacement): void {
     const join = joinOf(member)
+    const known = replaces.filter((id) => this.model.memberHidden(id) === false)
+    if (known.length > 0) join.replaces = known
     this.relayControl(join, () => unorderedEventBody(join))
   }
 

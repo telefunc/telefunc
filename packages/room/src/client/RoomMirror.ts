@@ -57,7 +57,7 @@ class RoomMirror implements RoomModelOwner {
       case 'rewound':
         return this.model.forgetMetaSeqs()
       case 'join':
-        this.model.applyJoin(joinedMember(event))
+        this.model.applyJoin(joinedMember(event), event)
         return
       case 'leave':
         return this.model.applyLeave(event.id, leaveCauseFromWire(event))

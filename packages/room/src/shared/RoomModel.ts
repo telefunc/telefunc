@@ -1,12 +1,12 @@
 export { RoomModel, departureCause }
 export type { MemberEntry, MembershipEvent, ResolvedSender, SenderClaim, RosterRead, RoomModelOwner, ServerModelOwner }
-export type { RoomSeed }
+export type { Replacement, Replacements, RoomSeed }
 
 import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
 import { MemberMeta, sameValue, wholeUpdate, type MetaRewinds } from './MemberMeta.js'
-import { ownLeaveCause, senderSnapshot, unknownLeaveCause } from './arguments.js'
+import { ownLeaveCause, REPLACED, senderSnapshot, unknownLeaveCause } from './arguments.js'
 import { fieldValue, ownFieldValue } from './participantFields.js'
 import type {
   MemberMetaUpdate,
@@ -19,22 +19,31 @@ import type {
 import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
-/** A membership event as this model got it, whether it applied it or not. `untold`: why a
- *  member left that the roster read tells of (`noteLeave()`). */
+/** A membership event as this model got it, whether it applied it or not. `seq`: a join's on
+ *  the control lane, none for one this side made. */
 type MembershipEvent =
-  | { kind: 'join'; member: MemberSnapshot }
-  | { kind: 'leave'; id: string; untold?: LeaveCause }
+  | { kind: 'join'; member: MemberSnapshot; seq?: number }
+  | { kind: 'leave'; id: string }
   | { kind: 'meta'; id: string; update: MemberMetaUpdate }
 
+/** A join in place of the members named, who had its identity. */
+type Replacement = { member: MemberSnapshot; replaces: readonly string[] }
+/** By the member that joined. */
+type Replacements = ReadonlyMap<string, Replacement>
+
+type Departure = { cause: LeaveCause; replaced: boolean }
+
 /** A roster as read: its members; why each member that left recently left (a server reads
- *  its departing records); `leaving`, the members a server's read left out as their lease
- *  ended: an event tells once they are removed; and `departed`, who joined and left unseen
- *  after sending what this side holds. */
+ *  its departing records), and whether another's join replaced it; `leaving`, the members a
+ *  server's read left out as their lease ended: an event tells once they are removed;
+ *  `departed`, who joined and left unseen after sending what this side holds; and `covers`,
+ *  the control seq whose every change the read shows. */
 type RosterRead = {
   members: MemberSnapshot[]
-  departing?: ReadonlyMap<string, LeaveCause>
+  departing?: ReadonlyMap<string, Departure>
   leaving?: ReadonlySet<string>
   departed?: readonly MemberSnapshot[]
+  covers?: number
 }
 
 type MemberEntry = {
@@ -109,7 +118,7 @@ interface RoomModelOwner {
   onMemberMeta(id: string, update: MemberMetaUpdate): void
   // Only a server acts on these (see `ServerModelOwner`): on a client, the server repairs the meta.
   onMemberMetaGap?(): void
-  onRosterJoin?(member: MemberSnapshot): void
+  onMemberJoined?(join: Replacement): void
 }
 
 /** What a server's model also tells its replica. */
@@ -117,8 +126,9 @@ interface ServerModelOwner extends RoomModelOwner {
   /** A member's meta change arrived ahead of one before it, which never
    *  arrived: the next roster read repairs it. */
   onMemberMetaGap(): void
-  /** A roster read brought a member whose join never arrived. */
-  onRosterJoin(member: MemberSnapshot): void
+  /** Every join of a member this model didn't know, from an event or a later roster read, before
+   *  the leaves of whom it replaces and any view's callback. */
+  onMemberJoined(join: Replacement): void
 }
 
 /** A room's members, meta and closure as one side knows them, shared by every view over
@@ -341,23 +351,26 @@ class RoomModel {
     this.recording = null
   }
 
-  applyJoin(member: MemberSnapshot): boolean {
-    this.recording?.push({ kind: 'join', member })
+  /** Tells who `replaces` names that they left, then that the member joined. It counts from
+   *  the first of them on, so no listener hears of an empty room in between. */
+  applyJoin(
+    member: MemberSnapshot,
+    { replaces = [], seq }: { replaces?: readonly string[]; seq?: number } = {},
+  ): boolean {
+    this.recording?.push({ kind: 'join', member, seq })
     if (this.closed) return false
     // A known member's join echo has nothing new: its meta is the
     // admission meta, frozen before any rule.
     if (this.members.has(member.id)) return false
     const entry = this.createEntry(member)
+    // pre-roster, `count` is the seed adjusted by applied events
+    if (!entry.hidden && !this._rosterKnown) this.seedCount++
+    this.owner.onMemberJoined?.({ member, replaces })
+    for (const id of replaces) this.applyLeave(id, REPLACED)
+    this.bumpState()
     // A hidden participant is no join event (no count, no `onJoin`), but
     // the roster changed, so `onChange` fires.
-    if (entry.hidden) {
-      this.bumpState()
-      return true
-    }
-    if (!this._rosterKnown) {
-      this.seedCount++
-    } // pre-roster, `count` is the seed adjusted by applied events
-    this.bumpState()
+    if (entry.hidden) return true
     for (const state of [...this.states]) state.joined(entry)
     return true
   }
@@ -367,12 +380,6 @@ class RoomModel {
     const entry = this.members.get(id)
     if (entry) this.removeEntry(entry, ownLeaveCause(cause))
     this.owner.onMemberLeft(id, cause, entry?.hidden ?? null)
-  }
-
-  /** A leave this model tells once a roster read ends: the one in flight, or the next, which
-   *  finds the member gone. */
-  noteLeave(id: string, untold: LeaveCause): void {
-    this.recording?.push({ kind: 'leave', id, untold })
   }
 
   private removeEntry(entry: MemberEntry, cause: LeaveCause): void {
@@ -490,7 +497,7 @@ class RoomModel {
   async reconcileRoster(
     roster: RosterRead,
     events: readonly MembershipEvent[],
-    joined?: () => boolean,
+    joined?: (replacements: Replacements) => boolean,
   ): Promise<boolean | null> {
     const steps = this.reconcilingRoster(roster, events, joined)
     const slice = new Slice()
@@ -505,12 +512,14 @@ class RoomModel {
 
   /** Reconciles with a roster read a member per step, the membership `events` since the
    *  read began, which may grow between steps, replayed onto it first, so no step undoes
-   *  one. `joined` runs once who joined is in, and answers whether who left goes. Returns
+   *  one. What it corrects is told in one order, so that nobody who is there is missing in
+   *  between: who joined, then who replaced whom, then who left. `joined` runs after the
+   *  first, may tell a replacement itself, and answers whether the rest goes on. Returns
    *  whether a drift was narrated. */
   private *reconcilingRoster(
     roster: RosterRead,
     events: readonly MembershipEvent[],
-    joined: () => boolean = () => true,
+    joined: (replacements: Replacements) => boolean = () => true,
   ): Generator<void, boolean> {
     const listed = new Map<string, MemberSnapshot>()
     for (const member of roster.members) {
@@ -518,18 +527,29 @@ class RoomModel {
       yield
     }
     const departing = new Map(roster.departing)
+    const { covers = 0 } = roster
     let replayed = 0
     const replay = () => {
       for (let event = events[replayed]; event !== undefined; event = events[++replayed]) {
-        replayMembershipEvent(listed, departing, event)
+        const covered = event.kind === 'join' && event.seq !== undefined && event.seq <= covers
+        if (!covered) replayMembershipEvent(listed, departing, event)
       }
     }
     replay()
+    const replacements = new Map<string, Replacement>()
+    const replaced = this.replacedByIdentity(departing, roster.departed)
     // The first roster narrates nothing, and `count` stays the seed until its members are in.
     const narrate = this._rosterKnown
     let narratedDrift = false
     // A live iteration: a member the replay removes is skipped, one it adds is merged.
     for (const member of listed.values()) {
+      const identity = member.identity ?? null
+      const replaces = replaced.get(identity)
+      if (narrate && replaces !== undefined && !this.members.has(member.id)) {
+        replaced.delete(identity)
+        replacements.set(member.id, { member, replaces })
+        continue
+      }
       narratedDrift = this.mergeRosterMember(member, narrate) || narratedDrift
       yield
       replay()
@@ -545,14 +565,19 @@ class RoomModel {
       this._rosterKnown = true
       this.bumpState()
     }
-    if (!joined()) return narrate && narratedDrift
+    if (!joined(replacements)) return narrate && narratedDrift
+    for (const { member, replaces } of replacements.values()) {
+      narratedDrift = true
+      if (listed.has(member.id)) this.applyJoin(member, { replaces })
+    }
+    replay()
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
         // Without one, a member whose lease ended is kept for its event. Any
         // other left while this model didn't follow the room, and the record expired
         // since: its cause is `unknown`.
-        let cause = departing.get(id)
+        let cause = departing.get(id)?.cause
         if (cause === undefined && !roster.leaving?.has(id)) cause = unknownLeaveCause()
         if (cause !== undefined) {
           this.applyLeave(id, cause)
@@ -565,6 +590,22 @@ class RoomModel {
     return narrate && narratedDrift
   }
 
+  /** The members here, and those of `departed`, that a join replaced, by the identity they had. */
+  private replacedByIdentity(
+    departing: Map<string, Departure>,
+    departed: readonly MemberSnapshot[] = [],
+  ): Map<string | null, string[]> {
+    const byIdentity = new Map<string | null, string[]>()
+    const here = [...departing.keys()].flatMap((id) => this.members.get(id) ?? [])
+    for (const { id, identity = null } of [...here, ...departed]) {
+      if (!departing.get(id)?.replaced) continue
+      const ids = byIdentity.get(identity) ?? []
+      ids.push(id)
+      byIdentity.set(identity, ids)
+    }
+    return byIdentity
+  }
+
   /** Whether the member's drift was narrated as events. */
   private mergeRosterMember(member: MemberSnapshot, narrate: boolean): boolean {
     const entry = this.members.get(member.id)
@@ -575,7 +616,7 @@ class RoomModel {
         this.stateVersion++
         return false
       }
-      if (this.applyJoin(member)) this.owner.onRosterJoin?.(member)
+      this.applyJoin(member)
       return true
     }
     if (member.metaSeq <= entry.meta.seq) return false
@@ -617,15 +658,14 @@ function newEntry(
 
 function replayMembershipEvent(
   members: Map<string, MemberSnapshot>,
-  departing: Map<string, LeaveCause>,
+  departing: Map<string, Departure>,
   event: MembershipEvent,
 ): void {
   if (event.kind === 'join') {
     if (!members.has(event.member.id)) members.set(event.member.id, event.member)
   } else if (event.kind === 'leave') {
     members.delete(event.id)
-    if (event.untold === undefined) departing.delete(event.id)
-    else departing.set(event.id, event.untold)
+    departing.delete(event.id)
   } else {
     const { id, update } = event
     const member = members.get(id)
