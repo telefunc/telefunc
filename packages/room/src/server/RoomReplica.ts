@@ -634,6 +634,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.applyJoin(replacement)
     })
     this.flushReplays()
+    this.failUnanswered(missed.askedHost)
     for (const { id, cause } of missed.leaves) this.applyLeave(id, cause)
   }
 
@@ -752,9 +753,16 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.applyControl({ __r: 'join', id: this.incarnation.inc, meta: {}, joinedAt, hidden: true })
   }
 
-  /** The host's run ended: it answers nothing more. */
+  /** The host's run ended: it answers nothing more. While what the lanes missed waits, so does
+   *  this, as an answer may be in it. */
   hostRunEnded(): void {
-    this.acks.settleSentToHost(DM_FAILURE.left)
+    const asked = this.acks.sentToHostUntilNow()
+    if (this.missed === null) this.failUnanswered(asked)
+    else this.missed.askedHost.push(...asked)
+  }
+
+  private failUnanswered(ackIds: readonly string[]): void {
+    for (const ackId of ackIds) this.acks.settle(ackId, DM_FAILURE.left)
   }
 
   private relayControl(event: RoomChangeEvent, carried: () => PublishBody): void {

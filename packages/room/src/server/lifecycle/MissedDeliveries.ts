@@ -15,6 +15,8 @@ class MissedDeliveries {
   /** By the member that joined. */
   readonly replacements = new Map<string, Replacement>()
   readonly leaves: { id: string; cause: LeaveCause }[] = []
+  /** The questions to a run of the room's host that ended, by `ackId`. */
+  readonly askedHost: string[] = []
   private readonly memory = new MemoryAccount()
   private readonly messages: { from: string | null; deliver: () => void }[] = []
 

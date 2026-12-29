@@ -52,9 +52,9 @@ class PendingDmAcks {
     for (const ackId of this.byMember.get(member) ?? []) this.settle(ackId, reply)
   }
 
-  /** Settles every wait whose message went to the room's host. */
-  settleSentToHost(reply: RoomResult): void {
-    this.settleMember(HOST, reply)
+  /** The waits whose message went to the room's host until now. */
+  sentToHostUntilNow(): string[] {
+    return [...(this.byMember.get(HOST) ?? [])]
   }
 
   settleAll(reply: RoomResult): void {
