@@ -92,10 +92,10 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. It stays there: a read
   lists it among `lapsed`, and a plan sees it through `tx.lapsed()`. Room's leases are such cells, so the store, not
   Room, judges when one lapsed.
-- `checkIn()` is a server's one call at each heartbeat: at one authority time it writes the cell the server keeps, its
-  lease, again while that is there, and answers the head, the cells asked for, the lapsed keys under a prefix and the
-  control lane's last seq (`store/checkIn.ts`). A driver whose operations plan outside the step writes the kept cell at
-  a new version, so a plan that read it lapsed plans again.
+- `checkIn()` is a server's one call at each heartbeat, and as its control lane starts to deliver: at one authority
+  time it writes the cell the server keeps, its lease, again while that is there, and answers the head, the cells asked
+  for, the lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations
+  plan outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room
   wrote it before. A list, a due read and `directoryGet()` read an entry with its version, and `directoryDelete()`
   deletes it only while it is at the version given, so a repair from an earlier read deletes nothing a put wrote

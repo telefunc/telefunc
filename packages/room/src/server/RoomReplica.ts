@@ -552,20 +552,20 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  /** `LanePlanOwner`: the roster read again, a check-in with the room, which finds a
-   *  close the lanes missed, the heartbeat, which runs while the lanes need it, or the
-   *  mark a control subscription starts at. */
+  /** `LanePlanOwner`: the first roster read, the heartbeat, which runs while the lanes need
+   *  it, or a check-in with the room, which finds what the lanes missed, a close too. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
-      case 'deliveries-lost':
-        return void this.heartbeat.checkIn().catch(reportRoomError)
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
       case 'control-subscribed':
-        return this.authority.controlSubscribed()
+        this.authority.controlSubscribed()
+        return void this.heartbeat.checkIn().catch(reportRoomError)
+      case 'lane-ended':
+        return void this.heartbeat.checkIn().catch(reportRoomError)
     }
   }
 
