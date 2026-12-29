@@ -228,7 +228,7 @@ class WaitingSends {
     for (const waiting of [...line.sends]) {
       if (!waiting.place.failsOn.includes(channel)) continue
       this.leave(line, waiting)
-      waiting.reject(refusal)
+      waiting.reject(unanswered(waiting) ?? refusal)
     }
   }
 
