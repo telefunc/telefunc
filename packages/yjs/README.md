@@ -60,31 +60,8 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-To show who is writing where, join the room in your telefunction, and return `me` too:
+A document is read-only on the page unless you allow edits with `Doc.allow()`.
 
-```ts
-Room.allow(room, { presence: true })
-const me = await room.join({ meta: { name: user.name } })
-return { doc, me }
-```
+Before you delete a document, call `await Doc.close({ room, name })` to save the last edits and close it for everyone.
 
-On the page, give your editor `doc.awareness(me)`, a Yjs `Awareness`.
-
-On a single server, a document synchronizes automatically across connected clients. On multiple Node servers, install `@telefunc/redis` and configure sticky sessions. On Cloudflare, follow the Workers setup.
-
-A page can read the document you return, and edit it only if you allow it. Pass functions to check while the document is open:
-
-```ts
-Doc.allow(doc, {
-  edit: () => canEdit(user, docId),
-  read: () => canOpen(user, docId),
-})
-```
-
-A change that the `edit` function refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
-
-Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than `reconnectTimeout`, the document closes: `doc.isClosed` is `true`, and `doc.onChange(callback)` tells you. Call your telefunction again to go on with the same document, with what the user wrote meanwhile.
-
-Call `Doc.close({ room, name })` before you delete a document.
-
-See [telefunc.com/yjs](https://telefunc.com/yjs) for the full documentation.
+See [telefunc.com/yjs](https://telefunc.com/yjs) for carets, permissions, reconnecting and running on multiple servers.
