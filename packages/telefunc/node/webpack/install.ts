@@ -2,7 +2,7 @@ export { install }
 
 import path, { resolve } from 'node:path'
 import { getExtensions } from '../shared/extensionImports.js'
-import { closeCompiler } from '../shared/transformer/shields/compiler/Compiler.js'
+import { closeCompiler } from '../shared/transformer/shields/compiler/compilers.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +29,7 @@ function install<T extends any[]>(config: { context?: string; module?: { rules?:
   config.plugins.push({ apply: closeWithWebpack })
 }
 
-/** TypeScript would keep the build from ending. */
+/** TypeScript would keep the build from ending. Nuxt 2, which uses webpack 4, ends it by force. */
 function closeWithWebpack(compiler: Compiler) {
-  compiler.hooks.shutdown.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
+  compiler.hooks.shutdown?.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
 }

@@ -1,10 +1,10 @@
-export { useProgram, closeCompiler }
-export type { App }
+export { startCompiler, useProgram }
+export type { App, Compiler }
 
 import { API } from 'typescript/async'
 import { createDeferred } from '../../../../../utils/createDeferred.js'
-import { getGlobalObject } from '../../../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
+import { closeCompiler, compilers } from './compilers.js'
 import { Program } from './Program.js'
 import { TsConfigs } from './TsConfigs.js'
 
@@ -24,12 +24,16 @@ class Compiler {
   private readonly tsconfigs: TsConfigs
   /** By their tsconfig */
   private readonly programs = new Map<string | undefined, Program>()
+  /** TypeScript's first answer. It rejects where TypeScript can't run. */
+  readonly started: Promise<unknown>
   /** Settles once no file is being read. */
-  private idle: Promise<unknown> = Promise.resolve()
+  private idle: Promise<unknown>
 
   constructor(private readonly app: App) {
     this.api = new API({ cwd: app.root })
     this.tsconfigs = new TsConfigs(this.api)
+    this.started = this.untilCrash(this.api.parseCommandLine([]))
+    this.idle = this.started.catch(() => {})
   }
 
   /** Calls `use()` with the program of `telefuncFile`, as it's on disk now. One file waits for the other, as loading
@@ -63,14 +67,14 @@ class Compiler {
   }
 }
 
-const { compilers } = getGlobalObject('shields/compiler/Compiler.ts', {
-  /** By app root: a build tool can load this file for each of its environments. */
-  compilers: new Map<string, Compiler>(),
-})
+/** It rejects where TypeScript can't run. */
+async function startCompiler(app: App): Promise<void> {
+  await getCompiler(app).started
+}
 
 /** Calls `use()` with the program of a telefunc file. If TypeScript fails, the next call starts it anew. */
 async function useProgram<Result>(asked: Asked, app: App, use: (program: Program) => Promise<Result>): Promise<Result> {
-  const compiler = getOrCreate(compilers, app.root, () => new Compiler(app))
+  const compiler = getCompiler(app)
   try {
     return await compiler.use(asked, use)
   } catch (cause) {
@@ -80,9 +84,6 @@ async function useProgram<Result>(asked: Asked, app: App, use: (program: Program
   }
 }
 
-/** Ends TypeScript's process for the app at `root`. The next telefunc file starts it anew, and reads all files again. */
-async function closeCompiler(root: string): Promise<void> {
-  const compiler = compilers.get(root)
-  compilers.delete(root)
-  await compiler?.close()
+function getCompiler(app: App): Compiler {
+  return getOrCreate(compilers, app.root, () => new Compiler(app))
 }

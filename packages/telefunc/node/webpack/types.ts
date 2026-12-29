@@ -37,6 +37,6 @@ type SourceMap = {
 type Compiler = {
   name: string
   context: string
-  // https://webpack.js.org/api/compiler-hooks/#shutdown
-  hooks: { shutdown: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
+  // Since webpack 5: https://webpack.js.org/api/compiler-hooks/#shutdown
+  hooks: { shutdown?: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
 }

@@ -6,7 +6,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll } from 'vitest'
 import { toPosixPath } from '../../../../utils/path.js'
-import { closeCompiler, useProgram } from './compiler/Compiler.js'
+import { useProgram } from './compiler/Compiler.js'
+import { closeCompiler } from './compiler/compilers.js'
 import { generateShields } from './generateShields.js'
 
 const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(import.meta.dirname, '../../../../.shields-')))
