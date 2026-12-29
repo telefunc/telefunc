@@ -1,4 +1,4 @@
-export { setShields, setUnchecked, isUnchecked, getResultType, checkCall, checkReturnedCall }
+export { setShields, setUnchecked, getResultShield, checkCall, checkReturnedCall }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { assert } from '../../../utils/assert.js'
@@ -55,14 +55,9 @@ function setUnchecked(telefunctions: Function[]): void {
   for (const telefunction of telefunctions) unchecked.add(telefunction)
 }
 
-/** Whether `telefunction`, and the functions that it returns, take any arguments, unless a `shield()` checks them */
-function isUnchecked(telefunction: Function): boolean {
-  return unchecked.has(telefunction)
-}
-
-/** The type of what `telefunction` returns, which only says where the functions and channels in it are */
-function getResultType(telefunction: Function): Type | undefined {
-  return getType(telefunction)?.getLater('return')
+/** Which types apply to functions and channels in the result, and whether the file opted out. */
+function getResultShield(telefunction: Function) {
+  return { resultType: getType(telefunction)?.getLater('return'), isUnchecked: unchecked.has(telefunction) }
 }
 
 /** Checks a page's call of a telefunction. From here on, what it sent with the call is checked too. */
@@ -76,7 +71,7 @@ function checkCall(call: Call): MaybePromise<Checked> {
     return checkByUser(userShield, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
-  if (isUnchecked(telefunction)) return { handler: telefunction, args }
+  if (unchecked.has(telefunction)) return { handler: telefunction, args }
   return checkUntyped(telefunction, args, telefuncId)
 }
 

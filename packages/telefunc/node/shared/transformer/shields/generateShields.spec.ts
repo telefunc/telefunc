@@ -8,7 +8,7 @@ import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
-import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
+import { checkCall, checkReturnedCall, getResultShield, setShields } from '../../../server/shield/check.js'
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
@@ -552,7 +552,7 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
 /** What checks the page's calls of the functions in `result` */
 function findLaters(result: unknown, onCall: Function): (value: unknown) => LaterCheck {
   const found = new Map<unknown, LaterCheck>()
-  const resultType = getResultType(onCall)
+  const { resultType } = getResultShield(onCall)
   assert(resultType)
   for (const [value, type] of findLiveTypes(resultType, result, { has: () => true })) {
     getOrCreate(found, value, () => new LaterCheck(telefuncId)).addType(type)
