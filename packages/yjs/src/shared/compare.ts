@@ -1,4 +1,4 @@
-export { snapshotOf, holdsMore, deletedOnlyIn }
+export { snapshotOf, holdsMore, missingIn, deletedOnlyIn }
 export type { Ranges }
 
 import * as Y from 'yjs'
@@ -34,4 +34,8 @@ function deletedOnlyIn(doc: Y.Doc, deletions: Ranges): Ranges {
     }
   })
   return only
+}
+
+function missingIn(snapshot: Y.Snapshot, doc: Y.Doc): Uint8Array {
+  return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(snapshot.sv))
 }

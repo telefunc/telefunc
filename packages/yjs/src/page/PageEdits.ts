@@ -2,7 +2,7 @@ export { PageEdits }
 
 import type { ClientReviverContext } from 'telefunc/client'
 import * as Y from 'yjs'
-import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from '../shared/compare.js'
+import { deletedOnlyIn, holdsMore, missingIn, snapshotOf, type Ranges } from '../shared/compare.js'
 import type { Edits } from '../shared/contracts.js'
 import { applyEdit, editMessage, readRefusal, takenBackMessage } from '../shared/pageMessages.js'
 import type { PageDoc } from './PageDoc.js'
@@ -57,7 +57,7 @@ class PageEdits {
       return true
     }
     try {
-      void channel.sendBinary(editMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
+      void channel.sendBinary(editMessage(missingIn(server, doc)))
     } catch (error) {
       console.error(error)
       return false

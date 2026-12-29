@@ -12,7 +12,7 @@ import {
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
 import type { ServerCarets } from '../carets/ServerCarets.js'
-import { holdsMore } from '../shared/compare.js'
+import { holdsMore, missingIn } from '../shared/compare.js'
 import { decodeServerMessage, encodeServerMessage, type ServerMessage } from './serverMessages.js'
 
 /** How long a server may take to answer before another one saves the doc in its place. */
@@ -247,8 +247,4 @@ class Servers implements PartOwner {
   private async send(message: Omit<ServerMessage, 'from'>): Promise<void> {
     await this.opened.publish(encodeServerMessage({ ...message, from: this.doc.clientID }))
   }
-}
-
-function missingIn(snapshot: Y.Snapshot, doc: Y.Doc): Uint8Array {
-  return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(snapshot.sv))
 }
