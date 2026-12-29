@@ -20,6 +20,7 @@ export {
   ROOM_META_REPAIR_MS,
   ROOM_TOMBSTONE_TTL_MS,
   ROOM_DEPARTING_RECORD_MS,
+  ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
   ROOM_ALLOW_USAGE,
@@ -68,6 +69,9 @@ const ROOM_TOMBSTONE_TTL_MS = 60_000
 // which reads the roster of a view behind the control lane, so a view that missed the
 // leave event reads the record before the backend expires it.
 const ROOM_DEPARTING_RECORD_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
+// The largest departing record that says who left: half of what a Durable Object's row
+// takes, the smallest limit of a store.
+const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
 // A lease on work that another server takes over once it lapses: a close's,
 // and a reap's claim on a lapsed lease.
 const ROOM_CLOSE_LEASE_MS = 15_000
