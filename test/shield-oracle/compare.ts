@@ -245,11 +245,11 @@ async function compareNumbers(): Promise<void> {
   for (const { characters, length } of NUMBERS) {
     let texts = ['']
     for (let i = 0; i <= length; i++) {
+      if (i > 0) texts = texts.flatMap((text) => [...characters].map((character) => text + character))
       for (let start = 0; start < texts.length; start += 1000) {
         const cases = texts.slice(start, start + 1000).map(getNumberCase)
         await comparison.add({ table: '', cases })
       }
-      texts = texts.flatMap((text) => [...characters].map((character) => text + character))
     }
   }
   await comparison.end()
