@@ -406,6 +406,15 @@ class Links {
     return true
   }
 
+  /** `target` may be another run from here on: what is sent next opens a link to it. */
+  reopen(target: string): void {
+    const line = this.lines.get(target)
+    if (line?.carrier.kind !== 'open') return
+    this.dispose(line, line.carrier)
+    if (line.inFlight === 0) line.carrier = { kind: 'closed' }
+    this.pump(line)
+  }
+
   close(): void {
     for (const line of this.lines.values()) this.fail(line, new Error('Cloudflare links closed'))
     this.lastSends.clear()

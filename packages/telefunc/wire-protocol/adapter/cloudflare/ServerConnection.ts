@@ -308,6 +308,7 @@ class ServerConnection {
       const attempt = this.attempts.get(scope)
       if (attempt === undefined || attempt.last === null) continue
       resuming.set(scope, attempt)
+      attempt.passEarlierRuns(place)
       if (gapped.includes(scope) || attempt.outlasted()) attempt.gap()
     }
     for (const message of messages) {
@@ -339,8 +340,10 @@ class ServerConnection {
    *  after waits (`TransientRetry`) while it fails, and once per window after those. */
   private broke(opened: Opened, error: unknown): void {
     if (this.current !== opened) return
+    const { links, target } = this.options
     this.current = null
     void closeOnceOpen(opened, REPLACED, 'replaced')
+    links.reopen(target.name)
     for (const attempt of [...this.attempts.values()]) attempt.cut()
     if (opened.established && this.windowOver()) return this.reopen()
     const retry = this.retry ?? new TransientRetry()
@@ -348,7 +351,6 @@ class ServerConnection {
     let delay = retry.delayAfter(error)
     if (delay === null) {
       this.retry = null
-      const { links, target } = this.options
       delay = Math.max(CLOUDFLARE_RETRY_WINDOW_MS, links.pausedFor(target.name))
       const attempts = [...this.attempts.values()]
       if (attempts.some((attempt) => attempt.state() === 'away')) {
@@ -410,6 +412,16 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
       this.options.receiver.deliver(payload, info)
     } catch (error) {
       console.error(error)
+    }
+  }
+
+  /** What came late of a run before `place`'s was sent before all of that run. */
+  passEarlierRuns({ run }: Place): void {
+    const early = this.early
+    this.early = []
+    for (const message of early) {
+      if (message.place === undefined || message.place.run === run) this.early.push(message)
+      else this.pass(message)
     }
   }
 
