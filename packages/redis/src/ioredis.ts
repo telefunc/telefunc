@@ -176,7 +176,7 @@ class StoreRequest extends Command {
       }
     }
     // A socket that isn't a Node stream gets the frame whole.
-    if (fitsASlice(this.args) || !(socket instanceof Writable)) return super.toWritable(socket)
+    if (!(socket instanceof Writable)) return super.toWritable(socket)
     const slices = slicesOf(framePieces(this.name, this.args))
     const last = slices.pop()
     assert(last !== undefined)
@@ -187,22 +187,23 @@ class StoreRequest extends Command {
   }
 }
 
-/** Whether a command's `args` surely fit in a slice: UTF-8 takes at most 3 bytes for each unit of a
- *  string's length. Measuring each would cost more than writing a small one. */
-function fitsASlice(args: readonly unknown[]): boolean {
-  let length = 0
-  for (const arg of args) length += argument(arg).length
-  return length * 3 <= SLICE_BYTES
-}
-
-/** The RESP frame of a command `name` with `args`, as the pieces ioredis joins: each argument is
- *  `$<length>\r\n<argument>\r\n`. */
+/** The RESP frame of a command `name` with `args`, each `$<length>\r\n<argument>\r\n`: the text
+ *  between two arguments of bytes is one piece, as each piece costs a `Buffer`. */
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
-  const pieces: (string | Buffer)[] = [frameHead(name, args)]
+  const pieces: (string | Buffer)[] = []
+  let text = frameHead(name, args)
   for (const arg of args) {
     const piece = argument(arg)
-    pieces.push(`$${Buffer.byteLength(piece, 'utf8')}\r\n`, piece, '\r\n')
+    text += `$${Buffer.byteLength(piece, 'utf8')}\r\n`
+    if (typeof piece === 'string') {
+      text += piece
+    } else {
+      pieces.push(text, piece)
+      text = ''
+    }
+    text += '\r\n'
   }
+  pieces.push(text)
   return pieces
 }
 
