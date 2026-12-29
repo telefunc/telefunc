@@ -9,6 +9,7 @@ export {
   controlLane,
   deliveredOrThrow,
   inboxOf,
+  isMessageLane,
   openConfig,
   configFromHead,
   decodeDemandPage,
@@ -45,6 +46,7 @@ import type {
   PresenceLane,
   ReplacedCommit,
   RoomHead,
+  RoomSubscriptionSource,
   StaleIncarnation,
 } from '../../backend/contract.js'
 import type { MemberSnapshot, RoomCtrlEnvelope, RoomDmEnvelope, WireLeaveCause } from '../../shared/protocol.js'
@@ -84,6 +86,11 @@ const SEMANTIC_LANE = { kind: 'semantic' } as const satisfies LaneId
 const CONTROL_LANE = { kind: 'control' } as const satisfies LaneId
 const DEMAND_LANE = { kind: 'demand' } as const satisfies LaneId
 const PRESENCE_LANE = { kind: 'presence' } as const satisfies PresenceLane
+
+/** The other lanes carry state that a server can read or ask for again. */
+function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
+  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
+}
 
 function decodeRoomText(value: Uint8Array): string {
   return roomTextDecoder.decode(value)

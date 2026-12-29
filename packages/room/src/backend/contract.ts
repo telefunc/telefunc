@@ -58,7 +58,7 @@ import type { reportLaneLost } from '../server/common/config.js'
 import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
 import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
-import type { publishedBytes } from '../server/lanes/lanes.js'
+import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
 
 /** The cells a prefix read's page holds. */
@@ -87,6 +87,7 @@ type RoomPlaneKit = {
   beforeOperation: typeof beforeOperation
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
+  isMessageLane: typeof isMessageLane
   publishedBytes: typeof publishedBytes
 }
 

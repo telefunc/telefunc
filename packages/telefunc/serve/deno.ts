@@ -5,7 +5,7 @@ import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { acceptsWebSocket, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { denoHooks, terminateDenoPeer } from '../workarounds/crosswsDeno.js'
 
 type DenoWs = ReturnType<typeof crossws>
@@ -47,8 +47,7 @@ function telefunc<T extends Telefunctions<T>>({ telefunctions, client }: Telefun
     async serve({ request, info, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
-        const refusal = await prepareWebSocketUpgrade()
-        if (refusal !== null) return new Response(null, { status: refusal })
+        if (!acceptsWebSocket()) return new Response(null, { status: 400 })
         return ws.handleUpgrade(request, info) as Response | Promise<Response>
       }
 

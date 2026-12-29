@@ -2,16 +2,15 @@ export { closesUnheldAt }
 
 import type { SqlStore } from 'telefunc/__internal'
 import { cellSelection } from '../backend/contract.js'
-import { decodeCellCounter, publicHead } from '../backend/semantics.js'
+import { decodeCellCounter, publicHead, type StoredHead } from '../backend/semantics.js'
 import { openConfig } from '../server/lanes/lanes.js'
 import { storedHoldRecord } from '../server/lifecycle/hold.js'
 import { HOLD_CELL_KEYS, HOLDS_CELL_KEY } from '../server/store/cells.js'
-import { readLiveHead, storedCells } from './storage.js'
+import { storedCells } from './storage.js'
 
 /** When the open room that nothing holds closes, by authority time; `Infinity`
  *  while one is held, or where it never closes by itself. */
-function closesUnheldAt(sql: SqlStore, now: number): number {
-  const head = readLiveHead(sql, now)
+function closesUnheldAt(sql: SqlStore, now: number, head: StoredHead | null): number {
   if (head?.state !== 'open' || head.currentInc === null) return Infinity
   const { cells } = storedCells(sql, head.currentInc, cellSelection({ keys: HOLD_CELL_KEYS }), now)
   const holds = cells.get(HOLDS_CELL_KEY)

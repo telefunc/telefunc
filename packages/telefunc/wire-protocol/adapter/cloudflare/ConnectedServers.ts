@@ -1,10 +1,12 @@
 export { ConnectedServers, SERVER_LEFT, SERVER_TAG }
-export type { ServerHello, ServerSocket, ServerSocketHost }
+export type { ServerHello, ServerSocket }
 
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assert } from '../../../utils/assert.js'
 import type { MemberPlacement, ServerEnd } from './extensions.js'
+import type { KeptMessages, Place } from './KeptMessages.js'
+import type { MissedAfter, TakenScopes } from './ServerConnection.js'
 import { MissedMarks } from './MissedMarks.js'
 import { sessionOf, serverOf } from './serverNames.js'
 import { textColumn, type DurableStorage } from './sqlStorage.js'
@@ -37,6 +39,8 @@ type ServersOwner = {
   /** The server's last connection here ended. */
   serverEnded(server: string, end: ServerEnd): void
 }
+
+type AttachedScopes = { names: string[]; characters: number }
 
 type Connected = {
   connection: string
@@ -102,8 +106,9 @@ class ConnectedServers {
     const earlier = this.servers.get(sessionOf(connection))
     if (earlier !== undefined) this.drop(earlier)
     const connected = this.add({ connection, bucket, socket, scopes: new Map(), openedAt })
-    if (scope === null) attach(connected)
-    else this.take(connection, [scope])
+    const attached = attachedScopes(connected)
+    if (scope !== null) this.placeScope(connected, scope, attached)
+    attach(connected, attached.names)
     if (earlier !== undefined && serverOf(earlier.connection) !== serverOf(connection)) {
       this.owner.serverEnded(serverOf(earlier.connection), 'gone')
     }
@@ -134,30 +139,33 @@ class ConnectedServers {
     return connected !== undefined && serverOf(connected.connection) === server
   }
 
+  /** Take the scopes in the turn that returns the last page, so the server gets everything after it. */
+  takeWithMissed(connection: string, scopes: string[], after: MissedAfter, kept: KeptMessages): TakenScopes | null {
+    if (!this.hasConnection(connection)) return null
+    const missing = this.marks.isMissing(sessionOf(connection), after.since)
+    const missed = kept.missed(after.places, missing)
+    if (missed.more) return { ...missed, refused: [] }
+    const refused = this.take(connection, scopes)
+    if (refused === null) return null
+    return { ...missed, refused }
+  }
+
   /** Returns the scopes that ended, which it doesn't take, or null where the connection
    *  isn't open here. */
   take(connection: string, scopes: readonly string[]): string[] | null {
     const connected = this.connected(connection)
     if (connected === undefined) return null
     const refused: string[] = []
+    const attached = attachedScopes(connected)
     for (const scope of scopes) {
       if (connected.scopes.has(scope)) continue
       if (!this.owner.hasScope(scope)) {
         refused.push(scope)
         continue
       }
-      if (attachedLength(connected) + scope.length <= ATTACHED_SCOPES_MAX) {
-        this.addScope(connected, scope, 'attached')
-        continue
-      }
-      this.host.storage.sql.exec(
-        'INSERT INTO telefunc_server_scope (connection, scope) VALUES (?, ?)',
-        connection,
-        scope,
-      )
-      this.addScope(connected, scope, 'stored')
+      this.placeScope(connected, scope, attached)
     }
-    attach(connected)
+    attach(connected, attached.names)
     return refused
   }
 
@@ -173,7 +181,7 @@ class ConnectedServers {
       connected.scopes.delete(scope)
       this.removeTaker(connection, scope)
     }
-    attach(connected)
+    attach(connected, attachedScopes(connected).names)
     return true
   }
 
@@ -190,9 +198,9 @@ class ConnectedServers {
    *  went out since a server took it. It is marked who doesn't get it. */
   follow(scopes: readonly string[], at: number): number[] {
     this.marks.messageSent()
-    for (const [session, { scopes: taken, marked }] of this.cutOff) {
+    for (const [session, { scopes: taken }] of this.cutOff) {
       const missing = scopes.some((scope) => taken.has(scope) && !this.takers.get(scope)?.placements.has(session))
-      if (missing && !marked) this.markMissed(session)
+      if (missing) this.markMissed(session)
     }
     return scopes.map((scope) => {
       const taken = this.takers.get(scope)
@@ -203,23 +211,18 @@ class ConnectedServers {
     })
   }
 
-  /** Those of `sessions` whose connection, if any, didn't open after the message at `at`: one
-   *  that did asked for what it missed until then. */
-  openedBefore(sessions: readonly string[], at: number): string[] {
-    return sessions.filter((session) => (this.servers.get(session)?.openedAt ?? 0) < at)
-  }
-
-  /** Gives up the connections of the session Durable Objects `sessions`, which missed
-   *  what they had to get, a `kept` message if it is: each opens another and looks at what
-   *  it missed. */
-  reconnect(sessions: readonly string[], kept: boolean): void {
+  /** A server that missed a delivery reconnects to ask for it. A newer connection already did. */
+  reconnect(sessions: readonly string[], place?: Place): void {
     for (const session of sessions) {
       const connected = this.servers.get(session)
-      if (connected === undefined) continue
-      this.drop(connected)
-      this.cut(connected)
-      if (kept) this.markMissed(session)
-      this.owner.serverEnded(serverOf(connected.connection), 'broke')
+      if (place !== undefined && connected !== undefined && connected.openedAt >= place.at) continue
+      if (connected !== undefined) {
+        this.drop(connected)
+        this.cut(connected)
+        this.owner.serverEnded(serverOf(connected.connection), 'broke')
+      }
+      // The socket may have closed before the delivery failed.
+      if (place !== undefined) this.markMissed(session)
     }
   }
 
@@ -228,19 +231,14 @@ class ConnectedServers {
     this.cutOff.delete(sessionOf(server))
   }
 
-  /** Whether the connection's server, which had all until its connection of `since`, missed a message of an
-   *  earlier run. */
-  isMissing(connection: string, since: number): boolean {
-    return this.marks.isMissing(sessionOf(connection), since)
-  }
-
   private cut({ connection, scopes }: Connected): void {
     this.cutOff.set(sessionOf(connection), { scopes: new Set(scopes.keys()), marked: false })
   }
 
   private markMissed(session: string): void {
     const cutOff = this.cutOff.get(session)
-    if (cutOff !== undefined) cutOff.marked = true
+    if (cutOff === undefined || cutOff.marked) return
+    cutOff.marked = true
     this.marks.missedBy(session)
   }
 
@@ -253,6 +251,20 @@ class ConnectedServers {
   private add(connected: Connected): Connected {
     this.servers.set(sessionOf(connected.connection), connected)
     return connected
+  }
+
+  private placeScope(connected: Connected, scope: string, attached: AttachedScopes): void {
+    if (attached.characters + scope.length <= ATTACHED_SCOPES_MAX) {
+      attached.names.push(scope)
+      attached.characters += scope.length
+      return this.addScope(connected, scope, 'attached')
+    }
+    this.host.storage.sql.exec(
+      'INSERT INTO telefunc_server_scope (connection, scope) VALUES (?, ?)',
+      connected.connection,
+      scope,
+    )
+    this.addScope(connected, scope, 'stored')
   }
 
   private addScope(connected: Connected, scope: string, kept: 'attached' | 'stored'): void {
@@ -287,18 +299,19 @@ class ConnectedServers {
   }
 }
 
-function attach({ socket, connection, bucket, scopes }: Connected): void {
-  socket.serializeAttachment({ connection, bucket, scopes: attachedScopes(scopes) })
+function attach({ socket, connection, bucket }: Connected, scopes: string[]): void {
+  socket.serializeAttachment({ connection, bucket, scopes })
 }
 
-function attachedScopes(scopes: Connected['scopes']): string[] {
-  return [...scopes.keys()].filter((scope) => scopes.get(scope) === 'attached')
-}
-
-function attachedLength({ scopes }: Connected): number {
-  let length = 0
-  for (const scope of attachedScopes(scopes)) length += scope.length
-  return length
+function attachedScopes({ scopes }: Connected): AttachedScopes {
+  const names: string[] = []
+  let characters = 0
+  for (const [scope, where] of scopes) {
+    if (where === 'stored') continue
+    names.push(scope)
+    characters += scope.length
+  }
+  return { names, characters }
 }
 
 /** What `attach()` left with a socket; null once this object gave its connection up. */

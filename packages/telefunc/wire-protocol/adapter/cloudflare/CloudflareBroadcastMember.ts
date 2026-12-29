@@ -18,9 +18,10 @@ import type { CloudflareBroadcast } from './CloudflareBroadcast.js'
 /** How long a route that was released accounts for what was sent to it before. */
 const RETIRED_ROUTE_MS = 90_000
 
-const NO_LONGER_KEPT =
-  "messages published while this server had no connection to the key's Durable Object are gone: it had none for longer " +
-  'than `config.broadcast.reconnectTimeout`, or they passed `maxKeyMemory` or `maxMemory`'
+const DELIVERY_GAP =
+  'The server may have been disconnected for longer than `config.broadcast.reconnectTimeout`, ' +
+  'the messages may have exceeded `maxKeyMemory` or `maxMemory`, ' +
+  "or the key's Durable Object may have restarted."
 
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; links: Links }
 
@@ -62,7 +63,7 @@ class CloudflareBroadcastMember {
       scope: kind,
       route,
       receiver,
-      onGap: () => reportBroadcastDeliveryLost(key, NO_LONGER_KEPT),
+      onGap: () => reportBroadcastDeliveryLost(key, DELIVERY_GAP),
     })
   }
 

@@ -9,6 +9,7 @@ export {
   deleteLapsedHead,
   listOrphanIncarnations,
   hasCell,
+  cellKeys,
   readListedRoomId,
   nextMaintenanceDeadline,
   compareExchangeHead,
@@ -280,11 +281,20 @@ function hasCell(sql: SqlStore, inc: string, prefix: string): boolean {
   return sql.exec(`SELECT 1 FROM cell WHERE inc = ? AND ${where} LIMIT 1`, inc, ...args).toArray().length > 0
 }
 
+/** Every key under the prefix, including lapsed cells. */
+function cellKeys(sql: SqlStore, inc: string, prefix: string): string[] {
+  const { where, args } = keyRange('key', prefix)
+  return sql
+    .exec(`SELECT key FROM cell WHERE inc = ? AND ${where}`, inc, ...args)
+    .toArray()
+    .map((row) => textColumn(row, 'key'))
+}
+
 /** When the alarm's sweep next has work: `now` while an orphaned incarnation waits, else
  *  the first lapse of a head, a close lease, an expiring cell or a stored answer, or the
  *  listing's next send. */
-function nextMaintenanceDeadline(sql: SqlStore, now: number): number | null {
-  if (listOrphanIncarnations(sql, readLiveHead(sql, now)?.currentInc ?? null).length > 0) return now
+function nextMaintenanceDeadline(sql: SqlStore, now: number, currentInc: string | null): number | null {
+  if (listOrphanIncarnations(sql, currentInc).length > 0) return now
   // Cloudflare's SQLite caps a compound SELECT at five terms.
   const deadlines = sql
     .exec(`

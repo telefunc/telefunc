@@ -14,8 +14,9 @@ import {
 import type { DroppedCommit, LaneId, ReplacedCommit, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { ROOM_CLOUDFLARE_EXTENSION } from '../server/common/constants.js'
+import { isMessageLane } from '../server/lanes/lanes.js'
 import { assert } from '../utils/assert.js'
-import { decodeRelays, isLossyCommit, isMessageLane, laneRoute, laneSlot, routeScope } from './routes.js'
+import { decodeRelays, isLossyCommit, laneRoute, laneSlot, routeScope } from './routes.js'
 import type { CommitWire, OperationWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
 import {

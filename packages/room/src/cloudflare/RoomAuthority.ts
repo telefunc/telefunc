@@ -53,7 +53,7 @@ import {
   type OperationValue,
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
-import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
+import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, isMessageLane, lostReason } from '../server/lanes/lanes.js'
 import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
@@ -73,7 +73,7 @@ import {
   type OperationCall,
 } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { encodeRelays, incarnationOf, isLossyCommit, isMessageLane, laneRoute, routeScope } from './routes.js'
+import { encodeRelays, incarnationOf, isLossyCommit, laneRoute, routeScope } from './routes.js'
 import { RoomServers } from './RoomServers.js'
 import {
   compareExchangeCells,
@@ -246,7 +246,8 @@ class RoomAuthority {
       runTogether: (inc, requests) => this.runTogether(inc, requests),
       commitLane: (target, payload) => this.commitLane(target, payload),
     })
-    if (this.roomServers.nextAsk(Date.now()) < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded())
+    const maintenance = this.maintenance()
+    if (maintenance.askAt < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded(maintenance))
   }
 
   /** Whether the scope is of a lane that is still committed to: a server can't take one of
@@ -486,7 +487,7 @@ class RoomAuthority {
       }
       return committed
     })
-    for (const handoff of handoffs) void this.handOn(handoff)
+    for (const handoff of handoffs) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** An operation's transaction: a copy answered as kept, which it looks up before the
@@ -680,7 +681,7 @@ class RoomAuthority {
       const { sql } = tx
       const head = readLiveHead(sql, now)
       const closerStopped = head?.closeLease !== undefined && head.closeLease.until < now
-      const closesAt = closesUnheldAt(sql, now)
+      const closesAt = closesUnheldAt(sql, now, head)
       if (!closerStopped && closesAt > now) return null
       assert(head !== null && head.currentInc !== null) // an open or a closing head names its incarnation
       const inc = head.currentInc
@@ -698,7 +699,7 @@ class RoomAuthority {
       listWithHead(sql, closed.head, now)
       return handoff
     })
-    if (handoff !== null) void this.handOn(handoff)
+    if (handoff !== null) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** Storage only: a server learns at its next check-in that its incarnation went. The
@@ -777,13 +778,18 @@ class RoomAuthority {
     return result
   }
 
+  private maintenance() {
+    const now = Date.now()
+    const head = readLiveHead(this.ctx.storage.sql, now)
+    return { now, head, askAt: this.roomServers.nextAsk(now, head) }
+  }
+
   /** Sets the alarm to the next deadline in the turn of the write that stored it, with no
    *  `await` between them, so both are stored or neither. */
-  private scheduleMaintenanceIfNeeded(): Promise<void> {
-    const now = Date.now()
+  private scheduleMaintenanceIfNeeded({ now, head, askAt } = this.maintenance()): Promise<void> {
     const { sql } = this.ctx.storage
-    const dueAt = Math.min(closesUnheldAt(sql, now), this.roomServers.nextAsk(now))
-    const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
+    const dueAt = Math.min(closesUnheldAt(sql, now, head), askAt)
+    const sweepAt = nextMaintenanceDeadline(sql, now, head?.currentInc ?? null) ?? Infinity
     const current = this.alarmAt
     let nextAlarm = Math.min(sweepAt, dueAt)
     if (nextAlarm === Infinity) {
@@ -941,8 +947,7 @@ function handoffKey({ inc, laneKey, seq }: Pick<Handoff, 'inc' | 'laneKey' | 'se
   return JSON.stringify([inc, laneKey, seq])
 }
 
-/** A data or binary frame a subscribed session DO didn't take is reported
- *  as lost on its room's lane. */
+/** Report a failed handoff of a demand page or lossy frame. */
 async function reportIfLost(delivery: Promise<void>, roomId: string, lane: LaneId): Promise<void> {
   try {
     await delivery

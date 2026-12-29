@@ -1,9 +1,9 @@
 export { RoomServers }
 
 import type { CloudflareExtensionKit, ServerEnd, SqlStore } from 'telefunc/__internal'
-import { cellSelection, type CommitTarget } from '../backend/contract.js'
+import type { CommitTarget } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
-import { publicHead } from '../backend/semantics.js'
+import { publicHead, type StoredHead } from '../backend/semantics.js'
 import type { RoomIncarnation } from '../server/common/protocol.js'
 import { reportRoomError } from '../server/common/reportRoomError.js'
 import { DEMAND_LANE, encodeDemandPage, openConfig } from '../server/lanes/lanes.js'
@@ -19,13 +19,15 @@ import { serverOfLease } from '../server/store/RoomLease.js'
 import type { RoomOperationRequest } from '../server/store/roomOperations.js'
 import { leaveCauseToWire } from '../shared/protocol.js'
 import { routeScope } from './routes.js'
-import { hasCell, heldCell, readListedRoomId, readLiveHead, storedCells } from './storage.js'
+import { cellKeys, hasCell, heldCell, readListedRoomId, readLiveHead } from './storage.js'
 
 /** How long a server has to connect again before it is asked, and how long after that. */
 const RECONNECT_MS = 5_000
 const ASK_AGAIN_MS = 30_000
 
-type RoomServersOptions = Pick<CloudflareExtensionKit, 'servers' | 'isHere'> & {
+type RoomServersOptions = {
+  servers: CloudflareExtensionKit['servers']
+  isHere: CloudflareExtensionKit['isHere']
   sql: SqlStore
   /** Runs operations of the open room, all or none. */
   runTogether(inc: string, requests: readonly RoomOperationRequest[]): void
@@ -52,8 +54,8 @@ class RoomServers {
 
   /** When `askMissing()` is due, `Infinity` while every server that hosts something here has
    *  its connection. */
-  nextAsk(now: number): number {
-    if (this.missing().length === 0) this.askAt = null
+  nextAsk(now: number, head: StoredHead | null): number {
+    if (this.missing(head).length === 0) this.askAt = null
     else this.askAt ??= now + RECONNECT_MS
     return this.askAt ?? Infinity
   }
@@ -61,16 +63,20 @@ class RoomServers {
   async askMissing(now: number): Promise<void> {
     if (this.askAt === null || this.askAt > now) return
     this.askAt = now + ASK_AGAIN_MS
-    await Promise.all(this.missing().map((server) => this.removeIfGone(server)))
+    const head = readLiveHead(this.options.sql, now)
+    await Promise.all(this.missing(head).map((server) => this.removeIfGone(server)))
   }
 
   /** The servers that host something here and have no connection. */
-  private missing(): string[] {
-    const room = this.openRoom()
-    if (room === null) return []
-    const { servers } = this.options
-    const leases = this.leases(room.inc).filter((id) => !servers.hasServer(serverOfLease(id)))
-    return [...new Set(leases.filter((id) => this.hosts(room.inc, id)).map(serverOfLease))]
+  private missing(head: StoredHead | null): string[] {
+    if (head?.state !== 'open' || head.currentInc === null) return []
+    const inc = head.currentInc
+    const missing = new Set<string>()
+    for (const id of this.leases(inc)) {
+      const server = serverOfLease(id)
+      if (!this.options.servers.hasServer(server) && this.hosts(inc, id)) missing.add(server)
+    }
+    return [...missing]
   }
 
   private async removeIfGone(server: string): Promise<void> {
@@ -95,12 +101,13 @@ class RoomServers {
   }
 
   private removalOf({ inc, hold }: RoomIncarnation, lease: string): RoomOperationRequest[] {
+    const { sql } = this.options
     const requests: RoomOperationRequest[] = []
     const cause = leaveCauseToWire({ type: 'disconnected' })
-    for (const key of this.keysOf(inc, leaseMemberCellPrefix(lease))) {
+    for (const key of cellKeys(sql, inc, leaseMemberCellPrefix(lease))) {
       requests.push({ name: 'leave', args: { id: lastIdOfCellKey(key), cause, hold } })
     }
-    for (const key of this.keysOf(inc, leaseViewCellPrefix(lease))) {
+    for (const key of cellKeys(sql, inc, leaseViewCellPrefix(lease))) {
       requests.push({ name: 'removeView', args: { key, hold } })
     }
     requests.push({ name: 'dropLease', args: { id: lease, host: inc } })
@@ -118,18 +125,13 @@ class RoomServers {
 
   /** The ids of the room's leases, those that lapsed or ended too. */
   private leases(inc: string): string[] {
-    return [...new Set(this.keysOf(inc, LEASE_CELL_PREFIX).map(lastIdOfCellKey))]
+    return [...new Set(cellKeys(this.options.sql, inc, LEASE_CELL_PREFIX).map(lastIdOfCellKey))]
   }
 
   private hosts(inc: string, lease: string): boolean {
     const { sql } = this.options
     if (hasCell(sql, inc, leaseMemberCellPrefix(lease)) || hasCell(sql, inc, leaseViewCellPrefix(lease))) return true
     return hostRecordIn(heldCell(sql, inc, HOST_CELL_KEY))?.holder?.lease === lease
-  }
-
-  private keysOf(inc: string, prefix: string): string[] {
-    const { cells, lapsed } = storedCells(this.options.sql, inc, cellSelection({ prefix }), Date.now())
-    return [...cells.keys(), ...lapsed]
   }
 
   private openRoom(): RoomIncarnation | null {

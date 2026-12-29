@@ -23,6 +23,8 @@ config.broadcast = {
 
 > A server that is disconnected from Redis, or from a key's Durable Object on Cloudflare, for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and in half of `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>, where `maxKeyMemory` is for the room's messages, for each track of each participant, and for the private messages to each participant.
 
+> On Cloudflare, the Durable Object keeps messages in memory, so if it restarts while your server still needs those messages, the affected room or channel closes.
+
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
 
 > If messages are lost for good, the affected page channels and room views on that server close with a `NetworkError`. Use `onDeliveryLost` to refresh state on the server. By default, Telefunc logs the loss.
