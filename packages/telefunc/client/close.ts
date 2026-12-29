@@ -19,7 +19,8 @@ function setCloseHandlers(value: object, closeHandlers: CloseHandler[]): void {
 
 /** `close(value)` calls `added` too. */
 function addCloseHandlers(value: object, added: CloseHandler[]): void {
-  setCloseHandlers(value, isClosable(value) ? [...value[CLOSE_HANDLERS], ...added] : added)
+  if (isClosable(value)) added = [...value[CLOSE_HANDLERS], ...added]
+  setCloseHandlers(value, added)
 }
 
 /** `close(child)` closes `owner`. */
