@@ -23,8 +23,10 @@ async function transformTelefuncFileServerSide(
 
   const exportList = await getExportList(src, id)
   const code = ['', decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)]
-  // Without types, a telefunction takes arguments only with a `shield()`.
-  if (isTypeScriptFile(id) && isShieldEnabled(isDev)) {
+  if (!isShieldEnabled(isDev)) {
+    code.push(turnChecksOff(exportList))
+  } else if (isTypeScriptFile(id)) {
+    // In another file, a telefunction takes arguments only with a `shield()`.
     const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
     code.push(await generateShields({ telefuncFile: id, exportList, app, addDependencies }))
   }
@@ -35,6 +37,12 @@ async function transformTelefuncFileServerSide(
   magicString.append(code.join('\n\n'))
 
   return getMagicStringResult()
+}
+
+/** The code that tells the server to check nothing, see `setUnchecked()` */
+function turnChecksOff(exportList: ExportList): string {
+  const telefunctions = exportList.map(({ exportName, localName }) => localName ?? exportName)
+  return `import { __setUnchecked } from "telefunc";\n__setUnchecked([${telefunctions.join(', ')}]);`
 }
 
 function decorateTelefunctions(exportList: ExportList, filePath: string, appRootDir: string) {

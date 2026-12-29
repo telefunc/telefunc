@@ -16,7 +16,11 @@ type Sent = { name: string; type: Type; value: unknown }
 class LaterCheck {
   private readonly types: LiveType[] = []
 
-  constructor(readonly telefuncId: TelefuncId) {}
+  /** `isUnchecked`: see `isUnchecked()` in check.ts. */
+  constructor(
+    readonly telefuncId: TelefuncId,
+    readonly isUnchecked = false,
+  ) {}
 
   /** A value can be at several places: it accepts what the type of one of them accepts. */
   addType(type: LiveType): void {

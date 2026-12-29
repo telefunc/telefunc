@@ -1,4 +1,4 @@
-export { setShields, getResultType, checkCall, checkReturnedCall }
+export { setShields, setUnchecked, isUnchecked, getResultType, checkCall, checkReturnedCall }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { assert } from '../../../utils/assert.js'
@@ -37,13 +37,27 @@ const UNTYPED =
   'Expected none, as the function has neither TypeScript types nor a shield(), see https://telefunc.com/shield'
 
 // Global, as a development server can load this file several times. Each copy recognizes only the types it made itself.
-const { shields } = getGlobalObject('shield/check.ts', { shields: new WeakMap<Function, Shield>() })
+const { shields, unchecked } = getGlobalObject('shield/check.ts', {
+  shields: new WeakMap<Function, Shield>(),
+  unchecked: new WeakSet<Function>(),
+})
 const tables = new WeakMap<Shield['file'], TypeTable>()
 
 /** The build adds a call of it to each telefunc file: see generateShields.ts. */
 function setShields(json: string, telefunctions: [telefunction: Function, ref: Ref][]): void {
   const file = { json }
   for (const [telefunction, ref] of telefunctions) shields.set(telefunction, { file, ref })
+}
+
+/** The build adds a call of it instead where `config.shield` turns the checks off. The server may not have the setting:
+ *  `vite.config.ts` can be the only file that sets it. */
+function setUnchecked(telefunctions: Function[]): void {
+  for (const telefunction of telefunctions) unchecked.add(telefunction)
+}
+
+/** Whether `telefunction`, and the functions that it returns, take any arguments, unless a `shield()` checks them */
+function isUnchecked(telefunction: Function): boolean {
+  return unchecked.has(telefunction)
 }
 
 /** The type of what `telefunction` returns, which only says where the functions and channels in it are */
@@ -62,6 +76,7 @@ function checkCall(call: Call): MaybePromise<Checked> {
     return checkByUser(userShield, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
+  if (isUnchecked(telefunction)) return { handler: telefunction, args }
   return checkUntyped(telefunction, args, telefuncId)
 }
 
@@ -74,6 +89,7 @@ function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): Mayb
   const userShield = getUserShield(fn)
   if (userShield) return checkByUser(userShield, args, later.telefuncId)
   if (later.has('args')) return later.getRefusal('args', args) ?? { handler: fn, args }
+  if (later.isUnchecked) return { handler: fn, args }
   return checkUntyped(fn, args, later.telefuncId)
 }
 

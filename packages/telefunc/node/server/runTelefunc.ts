@@ -18,7 +18,7 @@ import { handleError } from './runTelefunc/handleError.js'
 import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
-import { checkCall, getResultType } from './shield/check.js'
+import { checkCall, getResultType, isUnchecked } from './shield/check.js'
 import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { config, getServerConfig } from './serverConfig.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
@@ -392,6 +392,7 @@ async function runTelefunc_(
     objectAssign(runContext, {
       useNodeStream: readable !== undefined,
       resultType: getResultType(runContext.telefunction),
+      isUnchecked: isUnchecked(runContext.telefunction),
     })
     const result = serializeTelefunctionResult(runContext)
 

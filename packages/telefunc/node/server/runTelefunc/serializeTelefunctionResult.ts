@@ -76,6 +76,8 @@ type ResponseValuesRun = TelefuncId & {
   useNodeStream: boolean
   /** The type of `telefunctionReturn`: it says where the functions and channels in it are. */
   resultType?: Type
+  /** Whether functions in it take any arguments, as those of the telefunction */
+  isUnchecked?: boolean
 }
 
 /** A channel the response carries, or one a returned stream is pumped through. */
@@ -233,8 +235,8 @@ class ResponseValues {
   }
 
   private laterOf(value: unknown): LaterCheck {
-    const { telefunctionName, telefuncFilePath } = this.run
-    const create = () => new LaterCheck({ telefunctionName, telefuncFilePath })
+    const { telefunctionName, telefuncFilePath, isUnchecked } = this.run
+    const create = () => new LaterCheck({ telefunctionName, telefuncFilePath }, isUnchecked)
     if (!isObjectOrFunction(value)) return create()
     return getOrCreate(this.laters, value, create)
   }
@@ -243,8 +245,8 @@ class ResponseValues {
 /** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
  *  what the function answers. The page can hold the function for hours, so what the telefunction returned isn't kept. */
 function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
-  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream } = run
-  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream }
+  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, isUnchecked } = run
+  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, isUnchecked }
   const { request, signal } = run.requestContext
 
   return async (call: () => unknown): Promise<string> => {

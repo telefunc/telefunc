@@ -696,6 +696,14 @@ describe('prepare()', () => {
                   "job": "Cloudflare",
                 },
               },
+              "testFilePath": "test/@cloudflare_vite-plugin_without-vike/test-dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Cloudflare",
+                },
+              },
               "testFilePath": "test/@cloudflare_vite-plugin_without-vike/test-preview.test.ts",
             },
             {

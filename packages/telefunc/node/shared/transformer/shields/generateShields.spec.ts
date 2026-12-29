@@ -402,25 +402,32 @@ export async function onLoad(id: Id, name: Name) {}`,
 })
 
 it.each([
-  [false, false, false],
-  [{ dev: false }, false, true],
-  [{ prod: false }, true, false],
-])('generates nothing where `config.shield` turns it off: %j', async (setting, inDev, inProd) => {
-  config.shield = setting
-  onTestFinished(() => void (config.shield = true))
-  const file = path.posix.join(app.root, 'example0.telefunc.ts')
-  const transform = async (isDev: boolean) => {
-    const transformed = await transformTelefuncFileServerSide(
-      fs.readFileSync(file, 'utf8'),
-      file,
-      app.root,
-      isDev,
-      () => {},
-    )
-    return transformed?.code.includes('__setShields(')
-  }
-  expect([await transform(true), await transform(false)]).toEqual([inDev, inProd])
-})
+  [false, true, true],
+  [{ dev: false }, true, false],
+  [{ prod: false }, false, true],
+])(
+  'writes no types where `config.shield` turns the checks off, but says so: %j',
+  async (setting, offInDev, offInProd) => {
+    config.shield = setting
+    onTestFinished(() => void (config.shield = true))
+    const transform = async (file: string, isDev: boolean) => {
+      const id = path.posix.join(app.root, file)
+      const src = fs.readFileSync(path.posix.join(app.root, 'off.telefunc.ts'), 'utf8')
+      const { code } = (await transformTelefuncFileServerSide(src, id, app.root, isDev, () => {})) ?? {}
+      assert(code)
+      return [code.includes('__setUnchecked([save]);'), code.includes('__setShields(')]
+    }
+    write('off.telefunc.ts', 'const save = async (id: number) => {}\nexport { save as onSave }')
+    for (const [isDev, isOff] of [
+      [true, offInDev],
+      [false, offInProd],
+    ] as const) {
+      expect(await transform('off.telefunc.ts', isDev)).toEqual([isOff, !isOff])
+      // Without the call, the server refuses arguments: this file has no types.
+      expect(await transform('off.telefunc.js', isDev)).toEqual([isOff, false])
+    }
+  },
+)
 
 /** The example, with a function for each of its calls that TypeScript checks */
 function writeCalls({ code, called, typeArguments = '', accepted, refused }: Example): string {

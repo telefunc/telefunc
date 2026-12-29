@@ -7,7 +7,7 @@ import { handleTelefunctionBug } from '../runTelefunc/validateTelefunctionError.
 import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
-import { checkReturnedCall, setShields } from './check.js'
+import { checkReturnedCall, setShields, setUnchecked } from './check.js'
 import { LaterCheck } from './LaterCheck.js'
 import { ShieldRefusal } from './ShieldRefusal.js'
 import { LiveType } from './types/LiveType.js'
@@ -126,6 +126,18 @@ describe('config.shield', () => {
     const save = async (..._args: unknown[]) => {}
     expect(await checkReturnedCall(save, [1], later)).toBeInstanceOf(ShieldRefusal)
     config.shield = false
+    expect(await checkReturnedCall(save, [1], later)).toEqual({ handler: save, args: [1] })
+    expect(await checkReturnedCall(shield(shield.type.string, save), [1], later)).toBeInstanceOf(ShieldRefusal)
+  })
+
+  it('is off for a telefunc file whose build says so, except for `shield()`', async () => {
+    const save = async (..._args: unknown[]) => {}
+    const shielded = shield(shield.type.string, async () => {})
+    setUnchecked([save, shielded])
+    expect((await call(save, '[1]')).statusCode).toBe(200)
+    expect((await call(shielded, '[1]')).statusCode).toBe(422)
+    expect((await call(async (_arg: unknown) => {}, '[1]')).statusCode).toBe(422)
+    const later = new LaterCheck({ telefunctionName: 'onCall' }, true)
     expect(await checkReturnedCall(save, [1], later)).toEqual({ handler: save, args: [1] })
     expect(await checkReturnedCall(shield(shield.type.string, save), [1], later)).toBeInstanceOf(ShieldRefusal)
   })
