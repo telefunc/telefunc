@@ -375,7 +375,7 @@ class RedisSubscriptions {
    *  failed read is tried again (`retryRead`). */
   reread(attempt: RedisAttempt): void {
     if (attempt.state() !== 'ready') return
-    attempt.reread()
+    attempt.goAway()
     this.unconfirmed.set(attempt, undefined)
     this.syncChannels()
   }
@@ -938,13 +938,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     this.goAway()
   }
 
-  /** It reads where its key stands again, on the connection it has: what
-   *  arrives meanwhile waits for that read. */
-  reread(): void {
-    this.goAway()
-  }
-
-  private goAway(): void {
+  goAway(): void {
     this.awaySince = performance.now()
     this.transition('away')
   }

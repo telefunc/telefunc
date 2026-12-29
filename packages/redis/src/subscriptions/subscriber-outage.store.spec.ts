@@ -18,11 +18,6 @@ afterAll(() => rows.end())
 
 const MANY = Array.from({ length: 50 }, (_, i) => `message ${i}`)
 
-/** Runs `then` once, right before the backend reads what a lane missed; resolves after that read. */
-function beforeTheMissedRead(then: () => Promise<unknown>): Promise<void> {
-  return beforeThe(REDIS_COMMANDS.keptAfter, then)
-}
-
 /** Runs `then` once, right before the backend runs `read`; resolves after it. */
 function beforeThe(read: object, then: () => Promise<unknown>): Promise<void> {
   const { run } = RedisConnection.prototype
@@ -103,7 +98,7 @@ const OUTAGES = [
     name: 'messages were published, and more while it reads them: the view receives each once and in order, and no lane is reported closed',
     during: async (at: StandaloneRow, id: string) => {
       await publishMeanwhile(at, id)
-      const read = beforeTheMissedRead(async () => {
+      const read = beforeThe(REDIS_COMMANDS.keptAfter, async () => {
         // They reach the view's subscription only after the read.
         at.subscriber.hold('toClient')
         await Promise.all(MANY.map((text) => Room.publish(id, text)))
@@ -356,7 +351,7 @@ await visitor.publish('hi')
 await visitor.leave()`,
         )
         // Its event comes before the view has the leaver's last message.
-        const read = beforeTheMissedRead(() => Room.removeParticipant(id, { id: leaver.id }))
+        const read = beforeThe(REDIS_COMMANDS.keptAfter, () => Room.removeParticipant(id, { id: leaver.id }))
         at.subscriber.to(at.host)
         await read
         await vi.waitFor(() => expect(told).toContain('leave leaver'), { timeout: 10_000 })
@@ -666,7 +661,7 @@ await ana.leave()`,
           await failOver()
           config.broadcast.maxMemory = 0
           await send('three', !meanwhile)
-          const read = beforeTheMissedRead(async () => {})
+          const read = beforeThe(REDIS_COMMANDS.keptAfter, async () => {})
           at.subscriber.to(at.host)
           await read
           await send('four', true)
