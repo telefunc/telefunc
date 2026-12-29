@@ -6,16 +6,20 @@ import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { formatIssues } from './ShieldRefusal.js'
-import type { Validated } from './schema/validateArguments.js'
+import { validateArguments, type Validated } from './schema/validateArguments.js'
 import type { UserShield } from './userShield.js'
 
 /** Calls a telefunction that has a `shield()` as the server's own code does. */
-function callFromServer({ handler, validate }: UserShield, args: unknown[]): unknown {
+function callFromServer({ handler, schemas }: UserShield, args: unknown[]): unknown {
   const context = getRawContext()
   try {
-    const validated = validate(args)
-    if (isPromise(validated)) return toPendingCall(callAfterValidation(handler, validated, context))
-    const result = handler(...getAccepted(validated))
+    const validated = validateArguments(schemas, args)
+    if (isPromise(validated)) {
+      const pending = callAfterValidation(handler, validated, context)
+      return toPendingCall(pending)
+    }
+    const accepted = getAccepted(validated)
+    const result = handler(...accepted)
     if (isAsyncGenerator(result)) return result
     return Promise.resolve(result)
   } catch (err) {

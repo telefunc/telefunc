@@ -48,6 +48,7 @@ function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportLi
     if (ref !== undefined) pairs.push(`[${localName ?? exportName}, ${ref}]`)
   }
   if (pairs.length === 0) return ''
-  const table = JSON.stringify(JSON.stringify(entries))
-  return `import { __setShields } from "telefunc";\n__setShields(${table}, [${pairs.join(', ')}]);`
+  const tableJson = JSON.stringify(entries)
+  const stringLiteral = JSON.stringify(tableJson)
+  return `import { __setShields } from "telefunc";\n__setShields(${stringLiteral}, [${pairs.join(', ')}]);`
 }

@@ -4,7 +4,8 @@ import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { getTelefunctionType, isUnchecked } from './telefunctionTypes.js'
 import { findShielded } from './types/findShielded.js'
 import type { ShieldedType } from './types/ShieldedType.js'
-import { acceptValidated, getUserShield } from './userShield.js'
+import { validateArguments } from './schema/validateArguments.js'
+import { acceptValidated, userShields } from './userShield.js'
 import { ValueShield } from './ValueShield.js'
 
 /** What a page called, and with what */
@@ -27,10 +28,11 @@ async function checkCall({ telefunction, args, telefuncId, shields }: Call): Pro
     shield.addType(type)
     addArgumentTypes(shields, type, args)
   }
-  const userShield = getUserShield(telefunction)
+  const userShield = userShields.get(telefunction)
   if (userShield) {
-    const { handler, validate } = userShield
-    return { handler, args: acceptValidated(await validate(args), args, telefuncId) }
+    const { handler, schemas } = userShield
+    const validated = await validateArguments(schemas, args)
+    return { handler, args: acceptValidated(validated, args, telefuncId) }
   }
   shield.checkArguments(args, shields)
   return { handler: telefunction, args }

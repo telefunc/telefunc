@@ -1,7 +1,7 @@
 export { ValueShield }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
-import { isEnabled } from './isEnabled.js'
+import { isShieldEnabled } from '../serverConfig.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
 import type { ShieldedValues } from './types/Check.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
@@ -43,15 +43,16 @@ class ValueShield {
   refuses(name: string, value: unknown): boolean {
     const type = this.getType(name)
     if (!type) return false
-    return this.isRefused(subjectOf(name), value, readValue(type, value, refuseUndeclared))
+    const result = readValue(type, value, refuseUndeclared)
+    return this.logIfMismatch(subjectOf(name), value, result)
   }
 
   /** `check()` for a value that replaces `previous`: the fields that the type doesn't declare may stay as they are. */
   checkChange(name: string, value: unknown, previous: unknown): void {
     const type = this.getType(name)
     if (!type) return
-    const read = readValue(type, value, keepFieldsOf(previous, type))
-    if (this.isRefused(subjectOf(name), value, read)) throw new ShieldRefusal()
+    const result = readValue(type, value, keepFieldsOf(previous, type))
+    if (this.logIfMismatch(subjectOf(name), value, result)) throw new ShieldRefusal()
   }
 
   /** Throws a `ShieldRefusal` if a page can't call the function with `args`. `shielded` has the functions and channels
@@ -59,19 +60,19 @@ class ValueShield {
   checkArguments(args: unknown[], shielded?: ShieldedValues): void {
     const type = this.getType('args')
     if (type) {
-      const read = readValue(type, args, refuseUndeclared, shielded)
-      if (this.isRefused('the arguments', args, read)) throw new ShieldRefusal()
+      const result = readValue(type, args, refuseUndeclared, shielded)
+      if (this.logIfMismatch('the arguments', args, result)) throw new ShieldRefusal()
       return
     }
     // Nothing says what the arguments should be, so the function takes none.
-    if (args.length === 0 || this.isUnchecked || !isEnabled()) return
+    if (args.length === 0 || this.isUnchecked || !isShieldEnabled()) return
     logRefusal(this.telefuncId, { subject: 'the arguments', value: args, issues: [{ message: UNTYPED }] })
     throw new ShieldRefusal()
   }
 
-  private isRefused(subject: string, value: unknown, read: unknown): boolean {
-    if (!(read instanceof Mismatch)) return false
-    logRefusal(this.telefuncId, { subject, value, issues: [read.toIssue()] })
+  private logIfMismatch(subject: string, value: unknown, result: unknown): boolean {
+    if (!(result instanceof Mismatch)) return false
+    logRefusal(this.telefuncId, { subject, value, issues: [result.toIssue()] })
     return true
   }
 

@@ -85,7 +85,12 @@ class FieldReader {
   private readList(lists: readonly ListType[], value: unknown[]): unknown[] | Mismatch {
     let output = value
     for (const [i, element] of value.entries()) {
-      const types = lists.map((list) => list.getType(i, list.getLength(value))).filter((type) => type !== undefined)
+      const types: Type[] = []
+      for (const list of lists) {
+        const length = list.getLength(value)
+        const type = list.getType(i, length)
+        if (type) types.push(type)
+      }
       const read = this.read(types, element)
       if (read instanceof Mismatch) return read.at(i)
       if (Object.is(read, element)) continue

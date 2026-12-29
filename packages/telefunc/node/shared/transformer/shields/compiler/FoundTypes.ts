@@ -13,7 +13,7 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 type Position = 'argument' | 'message' | 'schemaArgument' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
-type FoundType = { read: Entry | Ref; position: Position }
+type FoundType = { definition: Entry | Ref; position: Position }
 
 /** Why the server can't check a type: `The type of ... depends on a type parameter` */
 type Reason =
@@ -61,10 +61,10 @@ class FoundTypes {
     if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) {
       return this.giveUp(type, at, 'contains larger and larger types')
     }
-    const found: FoundType = { read: 'any', position: at.position }
+    const found: FoundType = { definition: 'any', position: at.position }
     const place = this.addPlace(found)
     this.places.set(id, place)
-    found.read = await this.read(type, at)
+    found.definition = await this.read(type, at)
     return place
   }
 
@@ -75,7 +75,7 @@ class FoundTypes {
   }
 
   addEntry(entry: Entry, { position }: At): Ref {
-    return this.addPlace({ read: entry, position })
+    return this.addPlace({ definition: entry, position })
   }
 
   addUnion(refs: Ref[], at: At): Ref {
@@ -84,15 +84,11 @@ class FoundTypes {
     return this.addEntry({ kind: 'union', members }, at)
   }
 
-  /** What isn't checked by its type is refused, and the log says why. */
+  /** An unreadable message type rejects values at runtime when the build can continue. */
   giveUp(type: Type, at: At, reason: Reason): Ref {
-    if (at.stopsBuild) this.addProblem({ path: at.path, type, reason })
+    if (at.stopsBuild) this.problems.push({ path: at.path, type, reason })
     if (at.position === 'message') return this.addEntry({ kind: 'unreadable', reason }, at)
     return 'any'
-  }
-
-  addProblem(problem: Problem): void {
-    this.problems.push(problem)
   }
 
   /** `symbols` are of types and their fields. */

@@ -36,11 +36,11 @@ class AppFiles {
   ) {
     this.names = new Map(names.map((name) => [compiled.getCanonicalFileName(name), name]))
     this.times = new Map([...times].filter(([file]) => file === tsconfig || this.getName(file) !== undefined))
-    this.addTimes(names.filter((file) => !isOfPackage(file)))
+    this.trackFiles(names.filter((file) => !isOfPackage(file)))
   }
 
-  /** From now on, a change of these files counts too. */
-  private addTimes(files: Iterable<string>): void {
+  /** Files first seen during compilation may already have changed since TypeScript read them. */
+  private trackFiles(files: Iterable<string>): void {
     for (const file of files) {
       if (this.has(file)) continue
       let time = getTime(file)
@@ -84,7 +84,7 @@ class AppFiles {
     const global = [...this.times.keys()].filter((file) => DECLARATION_FILE.test(file) && !isOfPackage(file))
     if (this.tsconfig) global.push(this.tsconfig)
     await Promise.all([file, ...global, ...declaring].map(add))
-    this.addTimes(found)
+    this.trackFiles(found)
     found.delete(file)
     return [...found]
   }

@@ -16,6 +16,7 @@ import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
+import { isProduction } from '../../utils/isProduction.js'
 import type { TelefuncServerExtension } from './extensions.js'
 import { addPackageType } from './shield/builtin.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
@@ -333,9 +334,8 @@ function getServerConfig(): ConfigResolved {
   }
 }
 
-/** `config.shield`: whether the types of telefunctions check what a page sends. Not in `getServerConfig()`, as each call
- *  asks for it. */
-function isShieldEnabled(isDev: boolean): boolean {
+/** Read on each call because the server can set `config.shield` after loading a telefunc file. */
+function isShieldEnabled(isDev = !isProduction()): boolean {
   const { shield = true } = configState
   if (typeof shield === 'boolean') return shield
   if (isDev) return shield.dev ?? true

@@ -14,7 +14,7 @@ interface Type {
    *  looks for those. */
   check(value: unknown, check: Check): Mismatch | undefined
   /** What's directly inside `value`, for example the fields of an object */
-  getParts(value: unknown): readonly Part[]
+  getParts(value: unknown, check?: Check): readonly Part[]
 }
 
 /** A value and the type that it should be of */
@@ -35,5 +35,5 @@ abstract class CompoundType<Inner> implements Type {
 
   abstract fits(value: unknown): boolean
   abstract check(value: unknown, check: Check): Mismatch | undefined
-  abstract getParts(value: unknown): readonly Part[]
+  abstract getParts(value: unknown, check?: Check): readonly Part[]
 }

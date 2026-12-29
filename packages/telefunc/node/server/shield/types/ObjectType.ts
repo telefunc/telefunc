@@ -51,7 +51,11 @@ class ObjectType extends CompoundType<ObjectTypes> {
 
   getParts(value: unknown): Part[] {
     if (!isObject(value)) return []
-    return Object.entries(value).flatMap(([key, field]) => this.getTypes(key).map((type): Part => [type, field]))
+    const parts: Part[] = []
+    for (const [key, field] of Object.entries(value)) {
+      for (const type of this.getTypes(key)) parts.push([type, field])
+    }
+    return parts
   }
 
   getUndeclared(value: unknown): [key: string, field: unknown][] {

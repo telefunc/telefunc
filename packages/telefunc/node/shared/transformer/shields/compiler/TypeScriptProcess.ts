@@ -24,20 +24,20 @@ class TypeScriptProcess {
     if (hasEnded(child)) throw processEnded()
     const crashed = createDeferred<never>()
     const onExit = () => crashed.reject(processEnded())
-    setNodeWaits(child, true)
+    setProcessRef(child, 'ref')
     child.once('exit', onExit)
     try {
       return await Promise.race([crashed.promise, ask()])
     } finally {
       child.off('exit', onExit)
-      setNodeWaits(child, false)
+      setProcessRef(child, 'unref')
     }
   }
 
   async close(): Promise<void> {
     const child = await this.child
     // It asks TypeScript too.
-    if (child) setNodeWaits(child, true)
+    if (child) setProcessRef(child, 'ref')
     await this.api.close()
   }
 
@@ -46,7 +46,7 @@ class TypeScriptProcess {
     await this.api.parseCommandLine([])
     const child = getChild(this.api)
     // Bun counts: after two `ref()`, one `unref()` isn't enough.
-    if (child) setNodeWaits(child, false)
+    if (child) setProcessRef(child, 'unref')
     return child
   }
 }
@@ -67,10 +67,9 @@ function processEnded(): Error {
   return new Error("TypeScript's process ended, see its output")
 }
 
-function setNodeWaits(child: ChildProcess, waits: boolean): void {
+function setProcessRef(child: ChildProcess, method: 'ref' | 'unref'): void {
   // Node also waits for its pipes.
   for (const handle of [child, child.stdin, child.stdout]) {
-    if (waits && hasProp(handle, 'ref', 'function')) handle.ref()
-    if (!waits && hasProp(handle, 'unref', 'function')) handle.unref()
+    if (hasProp(handle, method, 'function')) handle[method]()
   }
 }

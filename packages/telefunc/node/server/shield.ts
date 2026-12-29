@@ -7,8 +7,7 @@ import { builtin } from './shield/builtin.js'
 import { callFromServer } from './shield/callFromServer.js'
 import { assertSchema, isStandardSchema } from './shield/schema/assertSchema.js'
 import type { InferInputs, InferOutput, InferOutputs, ShieldArg } from './shield/schema/StandardSchema.js'
-import { validateArguments } from './shield/schema/validateArguments.js'
-import { getUserShield, setUserShield } from './shield/userShield.js'
+import { userShields } from './shield/userShield.js'
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, unknown, never>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
@@ -39,13 +38,13 @@ function shield(...args: unknown[]): Function {
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
   assertUsage(
-    !getUserShield(handler),
+    !userShields.has(handler),
     '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
   )
   assertSchemas(schemas)
-  const userShield = { handler, validate: (args: unknown[]) => validateArguments(schemas, args) }
+  const userShield = { handler, schemas }
   const telefunction = (...args: unknown[]) => callFromServer(userShield, args)
-  setUserShield(telefunction, userShield)
+  userShields.set(telefunction, userShield)
   return telefunction
 }
 

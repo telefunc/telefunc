@@ -64,10 +64,12 @@ class TypeTable {
       case 'template':
         return new TemplateType(entry.texts, entry.placeholders)
       case 'object':
-        return new ObjectType(() => ({
-          fields: new Map(Object.entries(entry.fields).map(([key, ref]) => [key, this.get(ref)])),
-          indexes: entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) })),
-        }))
+        return new ObjectType(() => {
+          const fields = new Map<string, Type>()
+          for (const [key, ref] of Object.entries(entry.fields)) fields.set(key, this.get(ref))
+          const indexes = entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) }))
+          return { fields, indexes }
+        })
       case 'list':
         return new ListType(() => ({
           first: this.getAll(entry.first),

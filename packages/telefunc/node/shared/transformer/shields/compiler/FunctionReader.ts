@@ -16,14 +16,16 @@ class FunctionReader {
     private readonly lists: ListReader,
   ) {}
 
-  /** Of a function that a page gets, the arguments come from the page. Of one that it sent, the answer does. */
+  /** The page supplies arguments to a returned function and answers to a callback. */
   async read(signatures: readonly Signature[], at: At): Promise<Entry | Ref> {
     if (at.position === 'message') return 'function'
     const message: At = { ...at, position: 'message' }
     if (at.position === 'returned') {
-      return { kind: 'shielded', value: 'function', shields: { args: await this.readArguments(signatures, message) } }
+      const args = await this.readArguments(signatures, message)
+      return { kind: 'shielded', value: 'function', shields: { args } }
     }
-    return { kind: 'shielded', value: 'function', shields: { return: await this.readAnswers(signatures, message) } }
+    const answer = await this.readAnswers(signatures, message)
+    return { kind: 'shielded', value: 'function', shields: { return: answer } }
   }
 
   async readArguments(signatures: readonly Signature[], at: At): Promise<Ref> {
@@ -39,11 +41,13 @@ class FunctionReader {
   private async readParameters(signature: Signature, at: At): Promise<Ref[]> {
     const parameters = await signature.getParameters()
     if (!signature.hasRestParameter) {
-      return [this.found.addEntry({ kind: 'list', first: await this.readFirst(parameters, at) }, at)]
+      const first = await this.readFirst(parameters, at)
+      return [this.found.addEntry({ kind: 'list', first }, at)]
     }
     const first = await this.readFirst(parameters.slice(0, -1), at)
     const rest = getAt(parameters, parameters.length - 1)
-    return this.readLists(await this.program.checker.getTypeOfSymbol(rest), at, first)
+    const restType = await this.program.checker.getTypeOfSymbol(rest)
+    return this.readLists(restType, at, first)
   }
 
   private async readFirst(parameters: readonly Symbol[], at: At): Promise<Ref[]> {
@@ -63,7 +67,10 @@ class FunctionReader {
     if (typeof list === 'string') return [this.found.giveUp(type, at, list)]
     // `(...args: never)` can't be called.
     if (list.flags & TypeFlags.Never) return []
-    if (!list.isUnionType()) return [this.found.addEntry(await this.lists.read(list, at, first), at)]
+    if (!list.isUnionType()) {
+      const entry = await this.lists.read(list, at, first)
+      return [this.found.addEntry(entry, at)]
+    }
     const members = await list.getTypes()
     const lists = await Promise.all(members.map((member) => this.readLists(member, at, first)))
     return lists.flat()

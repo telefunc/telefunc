@@ -39,7 +39,9 @@ async function readExport(exported: Symbol, reader: TypeReader, checker: Checker
   if (!(symbol.flags & SymbolFlags.Value)) return undefined
   const type = await checker.getTypeOfSymbol(symbol)
   const { name } = exported
-  if (type.flags & TypeFlags.Any) reader.found.addProblem({ path: [name], type, reason: "isn't known to TypeScript" })
+  if (type.flags & TypeFlags.Any) {
+    reader.found.problems.push({ path: [name], type, reason: "isn't known to TypeScript" })
+  }
   const signatures = await checker.getSignaturesOfType(type, SignatureKind.Call)
   if (signatures.length === 0) return undefined
   return reader.readTelefunction({ name, symbol, signatures })

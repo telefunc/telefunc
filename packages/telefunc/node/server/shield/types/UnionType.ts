@@ -23,8 +23,15 @@ class UnionType extends CompoundType<readonly Type[]> {
     return new Mismatch(value, this)
   }
 
-  getParts(value: unknown): Part[] {
-    return this.inner.map((member) => [member, value])
+  // When looking for fields to keep from a previous value, consider every member.
+  getParts(value: unknown, check?: Check): Part[] {
+    let members = this.inner
+    if (check) {
+      // A server result or a schema input may match none of the generated types.
+      const matching = check.getAccepting([this], value)
+      if (matching.length > 0) members = matching
+    }
+    return members.map((member) => [member, value])
   }
 
   /** The members that `value` looks like */

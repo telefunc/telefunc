@@ -2,7 +2,7 @@ export { setShields, setUnchecked, getTelefunctionType, isUnchecked }
 
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import { isEnabled } from './isEnabled.js'
+import { isShieldEnabled } from '../serverConfig.js'
 import type { ShieldedType } from './types/ShieldedType.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
 
@@ -31,7 +31,7 @@ function setUnchecked(telefunctions: Function[]): void {
 /** The type of a telefunction: its `args`, and its `return`, which says where the functions and channels in it are. */
 function getTelefunctionType(telefunction: Function): ShieldedType | undefined {
   const shield = shields.get(telefunction)
-  if (!shield || !isEnabled()) return undefined
+  if (!shield || !isShieldEnabled()) return undefined
   const { file, ref } = shield
   return getOrCreate(tables, file, () => new TypeTable(file.json)).getShielded(ref)
 }

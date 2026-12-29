@@ -17,90 +17,105 @@ function makeTable({ types, telefunctions }: TelefuncFileTypes): ShieldTable {
   const maker = new TableMaker(types)
   const added = new Map<string, Ref>()
   for (const [name, ref] of telefunctions) added.set(name, maker.add(ref))
-  return { entries: maker.getEntries(), telefunctions: added }
+  return { entries: maker.finish(), telefunctions: added }
 }
 
 class TableMaker {
-  /** The place in the table of each type that's in it, by its place among the types found */
-  private readonly places = new Map<number, number>()
+  private readonly tableIndex = new Map<number, number>()
+  private readonly entries: Entry[] = []
   private readonly needed: Set<number>
 
   constructor(private readonly types: readonly FoundType[]) {
     this.needed = this.findNeeded()
   }
 
-  /** Gives the type's place in the table. */
+  /** Reserve a slot before following references because a type can refer to itself. */
   add(ref: Ref): Ref {
-    const target = this.resolve(ref)
-    if (typeof target === 'string') return target
-    if (!this.isUsed(target)) return 'any'
-    return getOrCreate(this.places, target, () => this.places.size)
+    const source = this.followAliases(ref)
+    if (typeof source === 'string') return source
+    if (!this.isUsed(source)) return 'any'
+    const known = this.tableIndex.get(source)
+    if (known !== undefined) return known
+    const index = this.entries.length
+    this.tableIndex.set(source, index)
+    this.entries.push(this.getEntry(source))
+    return index
   }
 
-  /** The types that were added, and those that they're made of */
-  getEntries(): Entry[] {
-    const entries: Entry[] = []
-    // This loop also goes over the types that it adds
-    for (const place of this.places.keys()) {
-      entries.push(replaceRefs(this.getEntry(place), (ref) => this.add(ref)))
+  /** Each reference can append another entry to process. */
+  finish(): Entry[] {
+    for (let index = 0; index < this.entries.length; index++) {
+      const entry = this.entries[index]
+      assert(entry)
+      this.entries[index] = replaceRefs(entry, (ref) => this.add(ref))
     }
-    return entries
+    return this.entries
   }
 
-  private isUsed(place: number): boolean {
-    const position = this.types[place]?.position
+  private isUsed(source: number): boolean {
+    const position = this.types[source]?.position
     if (position === 'argument' || position === 'message') return true
-    return this.needed.has(place)
+    return this.needed.has(source)
   }
 
-  /** The types of functions and channels, all types that contain one, and all that a union with one is made of: by it the
-   *  server tells the members apart. */
   private findNeeded(): Set<number> {
-    const holders = new Map<Ref, number[]>()
-    const found = new Set<number>()
-    for (const [place, { read }] of this.types.entries()) {
-      if (typeof read !== 'object') continue
-      if (read.kind === 'shielded') {
-        found.add(place)
+    const parents = new Map<Ref, number[]>()
+    const needed = new Set<number>()
+    for (const [index, { definition }] of this.types.entries()) {
+      if (typeof definition !== 'object') continue
+      if (definition.kind === 'shielded') {
+        needed.add(index)
         continue
       }
-      for (const ref of getRefs(read)) getOrCreate(holders, this.resolve(ref), () => []).push(place)
+      for (const ref of getRefs(definition)) {
+        const child = this.followAliases(ref)
+        getOrCreate(parents, child, () => []).push(index)
+      }
     }
-    // These loops also go over the types that they add
-    for (const place of found) {
-      for (const holder of holders.get(place) ?? []) found.add(holder)
-    }
+
+    // Work up from each function or channel to the objects and lists that contain it.
+    const pending = [...needed]
     const compared = new Set<number>()
-    for (const place of found) {
-      if (this.getEntry(place).kind === 'union') this.addParts(place, compared)
+    while (pending.length > 0) {
+      const index = pending.pop()
+      assert(index !== undefined)
+      if (this.getEntry(index).kind === 'union') compared.add(index)
+      for (const parent of parents.get(index) ?? []) {
+        if (needed.has(parent)) continue
+        needed.add(parent)
+        pending.push(parent)
+      }
     }
-    for (const place of compared) this.addParts(place, compared)
-    return new Set([...found, ...compared])
+
+    // Work down from those unions because even a nested field can tell two members apart.
+    const toCompare = [...compared]
+    while (toCompare.length > 0) {
+      const index = toCompare.pop()
+      assert(index !== undefined)
+      for (const ref of getRefs(this.getEntry(index))) {
+        const child = this.followAliases(ref)
+        if (typeof child === 'string' || compared.has(child)) continue
+        compared.add(child)
+        needed.add(child)
+        toCompare.push(child)
+      }
+    }
+    return needed
   }
 
-  /** Adds the types that the one at `place` is made of. */
-  private addParts(place: number, parts: Set<number>): void {
-    for (const ref of getRefs(this.getEntry(place))) {
-      const part = this.resolve(ref)
-      if (typeof part === 'number') parts.add(part)
+  private followAliases(ref: Ref): Ref {
+    while (typeof ref === 'number') {
+      const definition = this.types[ref]?.definition
+      assert(definition !== undefined)
+      if (typeof definition === 'object') return ref
+      ref = definition
     }
+    return ref
   }
 
-  /** Follows a type that was found to be the same as another one. */
-  private resolve(ref: Ref): Ref {
-    let target = ref
-    while (typeof target === 'number') {
-      const read = this.types[target]?.read
-      assert(read !== undefined)
-      if (typeof read === 'object') return target
-      target = read
-    }
-    return target
-  }
-
-  private getEntry(place: number): Entry {
-    const read = this.types[place]?.read
-    assert(typeof read === 'object')
-    return read
+  private getEntry(index: number): Entry {
+    const definition = this.types[index]?.definition
+    assert(typeof definition === 'object')
+    return definition
   }
 }
