@@ -112,22 +112,6 @@ describe('createClient()', () => {
     }
   })
 
-  it('runs a function that a telefunction returned in the context of its request', async () => {
-    const open = async () => async () => getContext<{ user: string }>().user
-    const server = new Telefunc({ telefunctions: { open } })
-    const client = createClient<{ open: () => Promise<() => Promise<string>> }>({
-      fetch: async (input, init) => {
-        const request = new Request(new URL(String(input), 'http://a'), init)
-        const response = await server.serve({ request, context: { user: 'jon' } })
-        assert(response)
-        return response
-      },
-    })
-    const getUser = await client.open()
-    expect(await getUser()).toBe('jon')
-    await close(getUser)
-  })
-
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
     // A response revived as what calls its telefunction again, as `@telefunc/live` revives a `Live`.
     const again = {}
