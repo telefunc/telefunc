@@ -201,6 +201,39 @@ await replacement.publish('hello')`,
   },
 ]
 
+/** The change of `MISSED_CHANGES` that has Ana joined again. */
+const replaceAna = (name: string) =>
+  `const replacement = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: '${name}' } })`
+
+// Ana and Bob are in the room. `meanwhile` happens during the cut, and `asItReads` once the view read who is there.
+const CHANGES_AS_IT_READS = [
+  {
+    name: 'Ana was replaced, and is again, and writes to Bob',
+    meanwhile: replaceAna('Ana 2'),
+    asItReads: `${replaceAna('Ana 3')}
+await replacement.send(bob, 'hi')`,
+    told: ['leave Ana', 'join Ana 3', 'hi to Bob from Ana 3'],
+    people: [{ name: 'Ana 3' }, { name: 'Bob' }],
+  },
+  {
+    name: 'Bob left, and Ana is replaced twice and sends a text',
+    meanwhile: `await Room.removeParticipant(id, { id: bob })`,
+    asItReads: `await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: 'Ana 2' } })
+${replaceAna('Ana 3')}
+await replacement.publish('hello')`,
+    told: ['leave Ana', 'join Ana 3', 'hello from Ana 3', 'leave Bob'],
+    people: [{ name: 'Ana 3' }],
+  },
+  {
+    name: 'Bob left, and Ana is replaced and changes her meta',
+    meanwhile: `await Room.removeParticipant(id, { id: bob })`,
+    asItReads: `${replaceAna('Ana 2')}
+await replacement.setMeta({ name: 'Ana 2', status: 'back' })`,
+    told: ['leave Ana', 'join Ana 2', 'leave Bob'],
+    people: [{ name: 'Ana 2', status: 'back' }],
+  },
+]
+
 /** What `room`'s listeners hear of its people and their texts, in order. */
 function heard(room: Room): string[] {
   const told: string[] = []
@@ -208,6 +241,7 @@ function heard(room: Room): string[] {
   room.onLeave((member) => void told.push(`leave ${member.meta.name}`))
   room.onEmpty(() => void told.push('empty'))
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`))
+  room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' })
   return told
 }
 
@@ -339,11 +373,53 @@ await visitor.leave()`,
         try {
           await vi.waitFor(() => expect(client).toEqual(['join Ana']), { timeout: 10_000 })
           at.subscriber.to('')
-          await ana.publish('last')
+          await ana.publish('last', { track: 'notes' })
           await atAnotherServer(at.host, id, change)
           at.subscriber.to(at.host)
           const all = ['join Ana', ...told]
           await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: all }), { timeout: 10_000 })
+        } finally {
+          await Room.close(id)
+          errors.mockRestore()
+          at.admin.disconnect()
+        }
+      }, 60_000)
+    }
+
+    for (const [j, { name, meanwhile, asItReads, told, people }] of CHANGES_AS_IT_READS.entries()) {
+      it(`${store.name}: ${name} as the view reads who is there: the server and its page tell it once, and list who is there`, async () => {
+        const at = await rows.reached(store)
+        const id = `outage-${i}-reads-${j}`
+        const room = await Room.create(id)
+        const page = await atPage(room)
+        const server = heard(room)
+        const client = heard(page)
+        await Room.join(id, { identity: 'ana', meta: { name: 'Ana' } })
+        const bob = await Room.join(id, { meta: { name: 'Bob' } })
+        bob.listen((text, { from }) => void server.push(`${text} to Bob from ${from?.meta.name}`))
+        const withBob = (change: string) => `const bob = '${bob.id}'\n${change}`
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          const before = ['join Ana', 'join Bob']
+          await vi.waitFor(() => expect(client).toEqual(before), { timeout: 10_000 })
+          at.subscriber.to('')
+          await atAnotherServer(at.host, id, withBob(meanwhile))
+          const read = beforeThe(REDIS_COMMANDS.readExpiringCells, async () => {
+            await atAnotherServer(at.host, id, withBob(asItReads))
+            // Its events arrive before the view tells what it read.
+            await sleep(300)
+          })
+          at.subscriber.to(at.host)
+          await read
+          const all = [...before, ...told]
+          const atClient = all.filter((each) => !each.includes(' to Bob '))
+          await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: atClient }), {
+            timeout: 10_000,
+          })
+          const listed = (view: Room) => view.getParticipants().map((each) => each.meta)
+          const byName = expect.arrayContaining(people)
+          expect({ server: listed(room), client: listed(page) }).toEqual({ server: byName, client: byName })
+          expect(room.getParticipants()).toHaveLength(people.length)
         } finally {
           await Room.close(id)
           errors.mockRestore()
