@@ -27,13 +27,17 @@ type MembershipEvent =
 
 /** A roster as read: its members; why each member that left recently left (a server reads
  *  its departing records); `leaving`, the members a server's read left out as their lease
- *  can't host, whose removal is under way; and `behind` while this side's delivery hadn't
- *  reached what the read covers: a leave event may still be on its way. */
+ *  can't host, whose removal is under way; `behind` while this side's delivery hadn't
+ *  reached what the read covers: a leave event may still be on its way; `departed`, who
+ *  joined and left unseen after sending what this side holds; and `joined`, run once who
+ *  joined is in, which answers whether who left goes. */
 type RosterRead = {
   members: MemberSnapshot[]
   departing?: ReadonlyMap<string, LeaveCause>
   leaving?: ReadonlySet<string>
   behind?: boolean
+  departed?: readonly MemberSnapshot[]
+  joined?: () => boolean
 }
 
 type MemberEntry = {
@@ -106,8 +110,9 @@ interface RoomModelOwner {
   /** A known member's meta update applied, from an event, an accepted write, a stamp or a
    *  roster: the side hands it to the participant it holds of that member. */
   onMemberMeta(id: string, update: MemberMetaUpdate): void
-  // Only a server acts on this (see `ServerModelOwner`): on a client, the server repairs the meta.
+  // Only a server acts on these (see `ServerModelOwner`): on a client, the server repairs the meta.
   onMemberMetaGap?(): void
+  onRosterJoin?(member: MemberSnapshot): void
 }
 
 /** What a server's model also tells its replica. */
@@ -115,6 +120,8 @@ interface ServerModelOwner extends RoomModelOwner {
   /** A member's meta change arrived ahead of one before it, which never
    *  arrived: the next roster read repairs it. */
   onMemberMetaGap(): void
+  /** A roster read brought a member whose join never arrived. */
+  onRosterJoin(member: MemberSnapshot): void
 }
 
 /** A room's members, meta and closure as one side knows them, shared by every view over
@@ -233,6 +240,11 @@ class RoomModel {
     if (hidden) member.hidden = true
     if (!meta.connected) member.disconnected = true
     return member
+  }
+
+  /** The meta of a member this model knows. */
+  metaOf(id: string): ParticipantMeta | undefined {
+    return this.members.get(id)?.meta.object
   }
 
   /** Bumped on every observable change: a roster read at one version lists the
@@ -510,10 +522,18 @@ class RoomModel {
       yield
       replay()
     }
-    if (!narrate) {
+    if (narrate) {
+      for (const member of roster.departed ?? []) {
+        // One whose leave event came meanwhile is told already.
+        if (departing.has(member.id)) this.mergeRosterMember(member, narrate)
+      }
+      // The joins just made are no events to replay: who departed goes below.
+      replayed = events.length
+    } else {
       this._rosterKnown = true
       this.bumpState()
     }
+    if (roster.joined?.() === false) return narrate && narratedDrift
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
@@ -544,7 +564,7 @@ class RoomModel {
         this.stateVersion++
         return false
       }
-      this.applyJoin(member)
+      if (this.applyJoin(member)) this.owner.onRosterJoin?.(member)
       return true
     }
     if (member.metaSeq <= entry.meta.seq) return false

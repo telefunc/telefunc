@@ -225,7 +225,7 @@ class LeaseClaim {
 
   private async evictMembers(): Promise<void> {
     await this.eachHeld(leaseMemberCellPrefix(this._args.lease), (key) =>
-      evictMember(this._store, this._room, lastIdOfCellKey(key), { type: 'disconnected' }),
+      evictMember(this._store, this._room, { id: lastIdOfCellKey(key) }, { type: 'disconnected' }),
     )
   }
 

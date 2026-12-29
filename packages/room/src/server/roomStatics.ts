@@ -310,7 +310,7 @@ async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: Le
     const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
     const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
     // Each eviction goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, (member) => evictMember(store, incarnation, member.id, cause))
+    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
   })
 }
 

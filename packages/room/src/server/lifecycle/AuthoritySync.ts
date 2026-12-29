@@ -13,7 +13,7 @@ import type { RoomModel } from '../../shared/RoomModel.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
-import { readLeaveCauses, reapAndReadRoster } from '../store/roster.js'
+import { readDepartures, reapAndReadRoster } from '../store/roster.js'
 import { dropReplacedMetaGenerations, readRoomMeta, readRoomMetaSeq, type StoredRoomMeta } from '../store/meta.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 import type { RosterStream } from './RosterStream.js'
@@ -26,6 +26,10 @@ type AuthorityChange = Extract<RoomCtrlEnvelope, { __r: 'update' | 'closed' }> |
 /** The replica whose view the sync keeps, which applies what the sync reads. */
 interface AuthoritySyncOwner {
   applyControl(change: AuthorityChange): void
+  /** Whose messages wait for a roster read, by id; null while none is waited for. */
+  heldSenders(): ReadonlySet<string> | null
+  /** The view knows who joined: what its lanes missed goes out. False while a lane is cut. */
+  deliverMissed(): boolean
 }
 
 type AuthoritySyncOptions = {
@@ -96,6 +100,8 @@ class AuthoritySync {
 
   async reconcileAuthority(): Promise<void> {
     if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
+    // A read already running may predate what the view missed.
+    await this.pendingRefresh?.done.catch(() => {})
     await Promise.all([
       getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
       this.refreshMembers(),
@@ -104,7 +110,7 @@ class AuthoritySync {
 
   /** The heartbeat's check, after the meta and the lapsed leases, and a refused unique
    *  join's: the roster read again only once the control lane committed past what this
-   *  view covers, or doesn't deliver to it. */
+   *  view covers, or doesn't deliver to it, or the read after a cut failed. */
   async checkCoverage(): Promise<void> {
     const before = this.covered
     const mark = await this.controlMark(getRoomPlane().direct)
@@ -114,7 +120,7 @@ class AuthoritySync {
       this.onControlLaneRewound()
       if (!(await this.reconcileMeta(getRoomPlane().direct))) return
     }
-    const covered = () => this.current() && mark <= this.covered
+    const covered = () => this.current() && mark <= this.covered && this.owner.heldSenders() === null
     if (covered()) return
     // A read already running may predate the mark.
     await this.pendingRefresh?.done.catch(() => {})
@@ -298,9 +304,15 @@ class AuthoritySync {
 
   /** One roster read, with the membership events this view got meanwhile replayed onto
    *  it, so it undoes none. It covers the control lane up to the order read before it, as
-   *  a frame commits after the cells it changed. */
+   *  a frame commits after the cells it changed. After a cut, what the lanes missed goes out
+   *  between who joined and who left, whom a read made during the cut leaves in. */
   private async runMemberRefresh(store: RoomStore): Promise<void> {
     if (this.model.closed) return
+    let delivered = !this.lanePlan.cut
+    const joined = () => {
+      if (delivered) delivered = this.owner.deliverMissed()
+      return delivered
+    }
     const mark = await this.controlMark(store)
     // The events grow while the roster is read and reconciled.
     const events = this.model.recordMembership()
@@ -309,17 +321,19 @@ class AuthoritySync {
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
-      const [departing, behind] = await Promise.all([
-        readLeaveCauses(store, this.incarnation, unlisted),
+      for (const id of this.owner.heldSenders() ?? [])
+        if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
+      const [departures, behind] = await Promise.all([
+        readDepartures(store, this.incarnation, unlisted),
         this.deliveryBehind(),
       ])
-      if (this.model.closed || !(await this.roster.reconcile({ ...roster, departing, behind }, events))) {
+      if (this.model.closed || !(await this.roster.reconcile({ ...roster, ...departures, behind, joined }, events))) {
         return
       }
       this.lanePlan.rosterReconciled()
       // A view still behind is covered by the frames in flight, or else by
-      // the next heartbeat's read.
-      if (behind) return
+      // the next heartbeat's read; one with a lane cut by the read once it is back.
+      if (behind || !delivered) return
     } finally {
       this.model.stopRecordingMembership()
     }

@@ -34,11 +34,11 @@ type LaneDelivery =
     }
   | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its roster read again, a catch-up with the
- *  authority once a lane dropped deliveries (a closed room's lanes too), a
- *  look at the heartbeat, as the lanes changed, or the mark a control
+/** What the lanes ask of the view: its roster read again, a hold on what they bring from
+ *  the first that dropped on, a catch-up with the authority once each is back (a closed
+ *  room's lanes too), a look at the heartbeat, as the lanes changed, or the mark a control
  *  subscription, new or recovered, starts at. */
-type LaneEvent = 'roster-needed' | 'deliveries-lost' | 'gapped' | 'lanes-changed' | 'control-subscribed'
+type LaneEvent = 'roster-needed' | 'lanes-cut' | 'lanes-back' | 'gapped' | 'lanes-changed' | 'control-subscribed'
 
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
@@ -118,6 +118,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** The members whose named tracks exceeded `ROOM_MEMBER_NAMED_LANES_MAX` when last planned. */
   private readonly overflowing = new Set<string>()
   private readonly inbox = new Map<string, LaneSubscription>()
+  /** The lanes that dropped and aren't back. */
+  private readonly cutLanes = new Set<LaneSubscription>()
   /** What the next planning pass replans. Binary want changes and lane readiness
    *  queue here and wait for that pass, so it plans a burst of them from the whole
    *  want set before it opens any lane. */
@@ -707,10 +709,25 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.queued.tracks.add(track)
   }
 
-  /** The view's catch-up reads what the lane dropped. An ended lane isn't subscribed
-   *  again: the catch-up finds a dropped incarnation's close. */
-  onDeliveriesLost(): void {
-    this.owner.laneEvent('deliveries-lost')
+  /** Whether a lane dropped and isn't back: it may still bring what it missed. */
+  get cut(): boolean {
+    return this.cutLanes.size > 0
+  }
+
+  onLaneCut(lane: LaneSubscription): void {
+    this.cutLanes.add(lane)
+    this.owner.laneEvent('lanes-cut')
+  }
+
+  /** An ended lane isn't subscribed again: the view's catch-up finds a dropped
+   *  incarnation's close. */
+  onLaneBack(lane: LaneSubscription): void {
+    this.cutLanes.delete(lane)
+    if (!this.cut) this.owner.laneEvent('lanes-back')
+  }
+
+  onLaneStopped(lane: LaneSubscription): void {
+    if (this.cutLanes.has(lane)) this.onLaneBack(lane)
   }
 
   onGap(): void {

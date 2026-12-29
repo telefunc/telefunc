@@ -207,9 +207,9 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   const { reads } = direct
   const pages = reads.readCellPages.bind(reads)
   let repliesRead = false
-  vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix) => {
+  vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix, beside) => {
     if (prefix.startsWith(`ack:${bob.id}:`)) repliesRead = true
-    return pages(roomId, inc, prefix)
+    return pages(roomId, inc, prefix, beside)
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let sender: unknown = 'pending'

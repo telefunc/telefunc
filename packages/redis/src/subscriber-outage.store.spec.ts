@@ -6,6 +6,8 @@
 //   published after.
 // - Messages were published that Redis doesn't keep: the view closes as disconnected.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
+// - One person left and another joined, each with a message on a track: the view tells the join, both messages with
+//   their sender's meta, then the leave.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
 import { execFile } from 'node:child_process'
@@ -198,8 +200,8 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
     it(`${store.name}: the room lapsed, as the server that created it is gone: the view closes, and no lane is reported closed`, async () => {
       const at = await rows.reached(store)
       const id = `outage-${i}-lapse`
-      // Its head lapses 2.5 s, plus the 5 s past an unheld room's close, after its creation.
-      await createdElsewhere(at.host, id, 2_500)
+      // No server is left to close it: its head lapses 2.5 s, plus the 5 s past an unheld room's close, after its creation.
+      await elsewhere(at.host, 'await Room.create(args[0], { emptyTimeout: 2_500 })', [id])
       const view = await Room.get(id)
       const texts: unknown[] = []
       const unsubscribe = view.subscribe((data) => void texts.push(data))
@@ -226,6 +228,51 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       }
 
       expect(reports.filter((report) => report.includes(CLOSED))).toEqual([])
+    }, 60_000)
+
+    it(`${store.name}: one person leaves and another joins, each with a message on a track: the view tells the join, the messages with their sender, then the leave`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-people`
+      const view = await Room.create(id)
+      const told: string[] = []
+      const stops = [
+        view.onJoin((member) => void told.push(`join ${member.meta.name}`)),
+        view.onLeave((member) => void told.push(`leave ${member.meta.name}`)),
+        view.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' }),
+      ]
+      const leaver = await Room.join(id, { meta: { name: 'leaver' } })
+      await leaver.publish('before', { track: 'notes' })
+      await vi.waitFor(() => expect(told).toEqual(['join leaver', 'before from leaver']), { timeout: 10_000 })
+
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        at.subscriber.to('')
+        await leaver.publish('last', { track: 'notes' })
+        // On another server, as this one's view knows at once what it does itself.
+        await elsewhere(
+          at.host,
+          `const [id, leaver] = args
+await Room.removeParticipant(id, { id: leaver })
+const joiner = await Room.join(id, { meta: { name: 'joiner' } })
+await joiner.publish('hello', { track: 'notes' })`,
+          [id, leaver.id],
+        )
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(told).toContain('leave leaver'), { timeout: 10_000 })
+      } finally {
+        for (const stop of stops) stop()
+        errors.mockRestore()
+        await Room.close(id)
+        at.admin.disconnect()
+      }
+
+      expect(told.slice(2)).toEqual([
+        'join joiner',
+        expect.stringMatching(/ from (leaver|joiner)$/),
+        expect.stringMatching(/ from (leaver|joiner)$/),
+        'leave leaver',
+      ])
+      expect(told.slice(3, 5).sort()).toEqual(['hello from joiner', 'last from leaver'])
     }, 60_000)
 
     it(`${store.name}: a view that only follows its room's changes gets a meta change made meanwhile once it is back`, async () => {
@@ -317,20 +364,17 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
   }
 })
 
-/** Creates room `id`, with `emptyTimeout`, on a server of its own that then stops, on the built packages: no server is
- *  left to close it once nothing holds it, so its head lapses. */
-async function createdElsewhere(host: string, id: string, emptyTimeout: number): Promise<void> {
+/** Runs `code` with `args` on a server of its own that then stops, on the built packages. */
+async function elsewhere(host: string, code: string, args: string[]): Promise<void> {
   const server = `
 import { Redis } from 'ioredis'
 import { Room } from '@telefunc/room'
 import { installRedis } from '@telefunc/redis'
-const [host, id, emptyTimeout] = process.argv.slice(1)
+const [host, ...args] = process.argv.slice(1)
 installRedis(new Redis({ host, username: 'telefunc', password: 'pw' }))
-await Room.create(id, { emptyTimeout: Number(emptyTimeout) })
+${code}
 process.exit(0)
 `
   const cwd = fileURLToPath(new URL('..', import.meta.url))
-  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', server, host, id, String(emptyTimeout)], {
-    cwd,
-  })
+  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', server, host, ...args], { cwd })
 }
