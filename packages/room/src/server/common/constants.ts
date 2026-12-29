@@ -24,6 +24,7 @@ export {
   ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
+  ROOM_UNRENEWED_LAPSE_MS,
   ROOM_ALLOW_USAGE,
 }
 
@@ -82,6 +83,8 @@ const ROOM_CLOSE_LEASE_MS = 15_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */
 const ROOM_LAPSE_AFTER_CLOSE_MS = 5_000
+// A held room no server has renewed for that long has no server left.
+const ROOM_UNRENEWED_LAPSE_MS = 10 * ROOM_HEARTBEAT_INTERVAL_MS
 /** The name Room's Cloudflare extension registers its `durableObject` under. */
 const ROOM_CLOUDFLARE_EXTENSION = 'room'
 /** The name a region's directory registers its `durableObject` under. */

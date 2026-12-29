@@ -13,12 +13,7 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import {
-  ROOM_HEARTBEAT_INTERVAL_MS,
-  ROOM_LAPSE_AFTER_CLOSE_MS,
-  ROOM_LAST_CALL_MS,
-  ROOM_LEASE_TTL_MS,
-} from '../common/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_UNRENEWED_LAPSE_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
 import type { RoomCheck } from '../store/checkIn.js'
@@ -147,8 +142,8 @@ async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<vo
   else await extendLapse(room, record, { head: check.head })
 }
 
-/** A held room's head lapses once its holders' leases would have lapsed and its timeout
- *  passed, plus a heartbeat. Each heartbeat pushes it out when less than that is left. A
+/** A held room's head lapses `ROOM_UNRENEWED_LAPSE_MS` and its timeout after a server last
+ *  renewed it, which a heartbeat does once more than its interval of that has passed. A
  *  first hold always writes: the head lapses as a new room's until then. A `head` already
  *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
@@ -187,7 +182,7 @@ async function extendLapse(
 /** The `ttlMs` of a held room's head: none where its timeout never ends. */
 function heldHeadTtl(timeout: number): number | undefined {
   if (timeout === Infinity) return undefined
-  return ROOM_LEASE_TTL_MS + ROOM_LAST_CALL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
+  return ROOM_UNRENEWED_LAPSE_MS + timeout
 }
 
 /** One close timer per room in this process, with the incarnation it closes; it
