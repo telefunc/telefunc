@@ -25,7 +25,7 @@ config.broadcast = {
 
 Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
 
-> Use `onDeliveryLost` to refresh state after messages are lost for good. By default, Telefunc logs the loss.
+> If messages are lost for good, the affected page channels and room views on that server close with a `NetworkError`. Use `onDeliveryLost` to refresh state on the server. By default, Telefunc logs the loss.
 
 <ConfigWhereServer />
 
