@@ -394,7 +394,8 @@ if before > after then
   before = tf_take(KEYS[2]) or before
   for _, frame in ipairs(recent) do missed[#missed + 1] = frame end
 end
-return { before, missed }
+-- DragonflyDB answers a float as text.
+return { math.floor(before), missed }
 `
 
 // The ordering frames, without their payloads, of a lane's kept messages with the ids asked
