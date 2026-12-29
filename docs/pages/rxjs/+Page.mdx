@@ -12,7 +12,7 @@ If you use Telefunc without a plugin, as with Angular or React Native, also <Lin
 
 ## From your server to the browser
 
-```ts
+```ts ts-only
 // StockPrice.telefunc.ts
 // Environment: server
 
@@ -30,6 +30,7 @@ export async function onStockPrice(symbol: string) {
 // Environment: client
 
 import { filter, take } from 'rxjs'
+import { onStockPrice } from './StockPrice.telefunc'
 
 const price$ = await onStockPrice('AAPL')
 price$.pipe(
@@ -42,7 +43,7 @@ When the browser unsubscribes, your server stops too. In a component, unsubscrib
 
 ## From the browser to your server
 
-```ts
+```ts ts-only
 // Heatmap.telefunc.ts
 // Environment: server
 
@@ -61,6 +62,7 @@ export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }
 // Environment: client
 
 import { fromEvent, map } from 'rxjs'
+import { onTrackClicks } from './Heatmap.telefunc'
 
 const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
   map(e => ({ x: e.clientX, y: e.clientY }))
@@ -87,14 +89,16 @@ export async function onCursors() {
 
   const input = new Subject<{ x: number; y: number }>()
   const sub = input.subscribe(pos => cursors.next({ ...pos, userId: user.id }))
-  onClose(() => sub.unsubscribe()) // release the per-client subscription on disconnect
-  return { cursors: cursors.asObservable(), input } // browsers only listen to `cursors`
+  onClose(() => sub.unsubscribe())
+  return { cursors: cursors.asObservable(), input }
 }
 ```
 
 ```tsx
 // Whiteboard.tsx
 // Environment: client
+
+import { onCursors } from './Whiteboard.telefunc'
 
 const { cursors, input } = await onCursors()
 
@@ -105,7 +109,9 @@ document.addEventListener('mousemove', e => {
 })
 ```
 
-The `Subject` lives in your server's memory. With several servers, use a <Link href="/room">room</Link> or a <Link href="/channel#new-broadcastchannel">broadcast</Link>.
+The browser gets an RxJS `Subject` for `input` and can call `next()` right away. Returning `cursors.asObservable()` lets it listen without writing to other people's cursors. Use <Link href="/close">`close(input)`</Link> to complete the browser's subject.
+
+The shared `Subject` lives in your server's memory. With several servers, use a <Link href="/room">room</Link> or a <Link href="/channel#new-broadcastchannel">broadcast</Link>.
 
 ## Use it with Angular
 
