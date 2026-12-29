@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-An app with a hundred telefunctions stays easy to change when each one has a single job. These habits get you there.
+An app with a hundred telefunctions stays easy to change when each one has a single job.
 
 ## Write one function for each event {#naming-convention}
 
@@ -10,20 +10,18 @@ A click, a form that's sent, a page that opens: each gets its own telefunction, 
 // src/TodoList.telefunc.ts
 // Environment: server
 
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
+
 export async function onCompleteAll() {
-  // ...
+  const user = getSignedInUser()
+  const mine = db.orm.public.Todo.where({ userId: user.id })
+  await mine.updateAll({ isDone: true })
+  return await mine.all()
 }
 ```
 
-Compare it with a general one:
-
-```ts ts-only
-export async function updateTodos(filter: Filter, changes: Partial<Todo>) {
-  // Whose to-dos? Which columns? Who may change which?
-}
-```
-
-The first has one permission to check. The second lets the caller decide what happens, so you'd have to check every combination.
+`onCompleteAll()` checks who's signed in. A general `updateTodos(filter, changes)` would also have to check which rows and columns the caller may change.
 
 Telefunc expects names that start with `on`, and reminds you when one doesn't. You can <Link href="/config#disablenamingconvention">turn that off</Link>.
 
@@ -37,21 +35,13 @@ src/
 └── SignUp.telefunc.ts
 ```
 
-When you change one, the other is right there. A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
+A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
 ## Let your framework load the first data
 
 If your server renders your pages, only your framework can put the data into the HTML. Load it the way [Next.js](https://nextjs.org/docs/app/building-your-application/data-fetching), [SvelteKit](https://svelte.dev/docs/kit/load) or [Vike](https://vike.dev/data-fetching) does it, and use telefunctions for what happens next: a search, the next page of a list, a form.
 
 If your app renders in the browser only, a telefunction loads the first data too, like `onLoad()` in <Link href="/start" />.
-
-## Start with who's calling
-
-Make the permission check the first line, even for a function that only your admin page uses. Anyone can call it. See <Link href="/permissions" />.
-
-## Return what the user can fix
-
-A taken name is an answer, so return it. Throw when the call itself is wrong. See <Link href="/error-handling" />.
 
 ## Share code between functions, not functions between screens
 

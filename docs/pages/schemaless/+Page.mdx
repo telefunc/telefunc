@@ -9,24 +9,11 @@ Which kind of API you need depends on who uses it:
 
 ## Your own frontend
 
-You know every caller, because you write them. So the function can return exactly what one component needs, and change when the component changes:
-
-```ts ts-only
-// Profile.telefunc.ts
-// Environment: server
-
-export async function onOpenProfile(userId: number) {
-  return await db.query('SELECT name, avatar FROM users WHERE id = :userId', { userId })
-}
-```
-
-There's no schema to design first. The function's types are the contract, and your editor checks both sides.
+When you write every caller, you can change a function along with its component. The function's types are the contract, and your editor checks both sides.
 
 ## Other people's apps
 
 Someone else's app can't change on the day you do. It needs an API that's general, documented and stable, and that's what REST and GraphQL are for.
-
-You need one when you're about to write documentation for it.
 
 ## Both
 

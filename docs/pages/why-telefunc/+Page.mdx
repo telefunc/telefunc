@@ -7,10 +7,13 @@ Say you add a "Complete all" button. With an HTTP API you write a route, a `fetc
 // Environment: server
 
 import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
 
 export async function onCompleteAll() {
   const user = getSignedInUser()
-  await db.orm.public.Todo.where({ userId: user.id }).updateAll({ isDone: true })
+  const mine = db.orm.public.Todo.where({ userId: user.id })
+  await mine.updateAll({ isDone: true })
+  return await mine.all()
 }
 ```
 
@@ -18,10 +21,22 @@ export async function onCompleteAll() {
 // src/TodoList.tsx
 // Environment: client
 
+import { useState } from 'react'
 import { onCompleteAll } from './TodoList.telefunc'
 
-<button onClick={() => onCompleteAll()}>Complete all</button>
+export function CompleteAll() {
+  const [message, setMessage] = useState('')
+
+  async function complete() {
+    const todos = await onCompleteAll()
+    setMessage(`${todos.length} to-dos complete`)
+  }
+
+  return <button onClick={complete}>{message || 'Complete all'}</button>
+}
 ```
+
+You'll set up <Link href="/permissions">the database and `getSignedInUser()`</Link> in the to-do app.
 
 ## One function per thing your UI does
 
@@ -31,9 +46,7 @@ import { onCompleteAll } from './TodoList.telefunc'
 
 The function's return type is the type your component gets. With [Prisma](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) or [Kysely](https://kysely.dev), rename a column and your editor shows every component that used it.
 
-## Your server's own tools
-
-The function runs next to your database. A join is a join, and any npm package that works on your server works here.
+Use the same npm packages you use on your server.
 
 ## Realtime in the same function
 
@@ -41,4 +54,4 @@ End a query with `.live()`, or return a <Link href="/room">room</Link> or a <Lin
 
 ## When to use something else
 
-If people outside your team build on your API, give them REST or GraphQL. They need an API that stays the same for years. Telefunc is for a frontend and a backend that change together. Many apps have both: see <Link href="/schemaless" />.
+If other teams build on your API, <Link href="/schemaless">compare RPC, REST and GraphQL</Link>.

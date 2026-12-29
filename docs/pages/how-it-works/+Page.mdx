@@ -1,11 +1,11 @@
 import { Link } from '@brillout/docpress'
 import { CallSteps } from '../../components/CallSteps/CallSteps'
 
-You import a function from a `.telefunc.ts` file, call it in the browser, and it runs on your server. This page shows what happens during one call.
+You import a function from a `.telefunc.ts` file, call it in the browser, and it runs on your server.
 
 <CallSteps />
 
-It's an ordinary HTTP request. Open your browser's network panel, and you can read every step there.
+In your browser's Network panel, open the POST to `/_telefunc` to see the arguments and response.
 
 ## What the browser downloads
 
@@ -30,5 +30,3 @@ Telefunc's plugin turns your TypeScript types into checks in development and pro
 ## When data keeps coming
 
 A function can return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. A <Link href="/stream">stream</Link>, such as an AI's answer, arrives in the response of its own call.
-
-You write the same kind of function for each, and call it the same way.

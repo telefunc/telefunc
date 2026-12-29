@@ -7,7 +7,7 @@ const steps = [
   {
     isServer: false,
     title: 'Your component calls the function',
-    code: "await onNewTodo('Buy milk')",
+    code: "const todo = await onNewTodo('Buy milk')",
   },
   {
     isServer: false,
@@ -17,17 +17,17 @@ const steps = [
   {
     isServer: true,
     title: 'Telefunc checks the arguments, and runs your function',
-    code: "db.orm.public.Todo.create({ text: 'Buy milk' })",
+    code: 'return await db.orm.public.Todo.create({ text, userId: user.id })',
   },
   {
     isServer: true,
     title: 'What it returns goes back',
-    code: '200  { "ret": { "id": 7, "text": "Buy milk" } }',
+    code: '200  { "ret": { "id": 7, "text": "Buy milk", "userId": "1", "isDone": false } }',
   },
   {
     isServer: false,
     title: 'Your component gets the value, with its type',
-    code: 'const todo: Todo',
+    code: "todo.text // 'Buy milk'",
   },
 ]
 
