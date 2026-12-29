@@ -19,6 +19,7 @@ export type { QueueMemory } from '../../wire-protocol/channel/channelMessages.js
 export { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 export { Fifo } from '../../utils/Fifo.js'
 export { TWO_ANSWERS } from '../../wire-protocol/channel/listenerAnswer.js'
+export { getGlobalObject } from '../../utils/getGlobalObject.js'
 export { getOrCreate } from '../../utils/getOrCreate.js'
 export { isObject } from '../../utils/isObject.js'
 export { isPromise } from '../../utils/isPromise.js'
