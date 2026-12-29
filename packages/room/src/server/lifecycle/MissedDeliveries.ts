@@ -15,6 +15,8 @@ class MissedDeliveries {
   readonly senders = new Set<string>()
   /** Whether an event of who is in the room came, which only a roster read tells. */
   needsRosterRead = false
+  /** The questions to a run of the room's host that ended, by `ackId`. */
+  readonly askedHost: string[] = []
   private readonly memory = new MemoryAccount()
   private readonly messages: MissedMessage[] = []
 

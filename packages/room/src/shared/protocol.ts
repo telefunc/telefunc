@@ -14,6 +14,8 @@ export type {
   TrackWatchState,
   RoomChangeEvent,
   RoomCtrlEnvelope,
+  HostHolder,
+  HostRecord,
   RoomMetaEntry,
   RoomMetaUpdate,
   RoomDataEvent,
@@ -124,6 +126,15 @@ type RoomCtrlEnvelope =
   // An instance whose presence lane delivers, from now on or again, asks every
   // other one for its members' presence.
   | { __r: 'presence-ask'; instance: string }
+  // Who runs the room's host changed.
+  | ({ __r: 'host' } & HostRecord)
+
+/** Who runs the room's host: the run's claim, which its writes require in the store, the
+ *  lease it runs under, and its server, where the backend names servers (`ServerSigns`). */
+type HostHolder = { claim: string; lease: string; server?: string }
+/** The room's host, which `holder` runs, null while nobody does. `turn` counts its runs:
+ *  of two records the newer one is known, whichever way each came. */
+type HostRecord = { turn: number; joinedAt: number; holder: HostHolder | null }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */
@@ -199,6 +210,8 @@ type RoomDmEnvelope = {
   /** A package's message: for the field of that name
    *  (`defineParticipantField()`), never the app's `listen()`. */
   field?: string
+  /** To the room's host: the claim of the run it is for, where its sender's server knew one. */
+  claim?: string
 } & (SenderStamp | UnstampedDm)
 /** A DM with no stamp: the server's (`Room.send()`), whose `fromMeta` is null, or one
  *  relayed to a client that can already name its sender. */

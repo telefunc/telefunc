@@ -3,6 +3,7 @@ export type { TELEFUNC_SHIELDS } from '../shared/transformer/generateShield/shie
 export type { OrderingInfo } from '../../wire-protocol/backend/driverOrdering.js'
 export { tetherTo, untether } from '../../utils/wrapProxy.js'
 export { invokeChannelListener, soleAnswer } from './context/invokeWithoutContext.js'
+export { withoutContext } from './context/getContext.js'
 export { handleCallbackBug } from './runTelefunc/validateTelefunctionError.js'
 export { isPeerGone } from './runTelefunc/isPeerGone.js'
 export { hostLocal } from '../../wire-protocol/channel/server/ChannelMux.js'

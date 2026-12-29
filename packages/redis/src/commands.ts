@@ -59,6 +59,7 @@ import {
   directoryChecksKey,
   directoryIndexKey,
   directoryTagsKey,
+  serverSignKey,
   expiringCellKey,
   incarnationInvalidationChannel,
   incarnationKeysKey,
@@ -313,11 +314,14 @@ local function tf_order_record(place, id, reliable, kept_started, kept_bytes)
 end
 local function tf_publish(channel, token, frame)
   if token ~= '' then frame = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. token .. frame end
-  redis.call('PUBLISH', channel, frame)
+  return redis.call('PUBLISH', channel, frame)
 end
 -- '%.0f', as tostring keeps only 14 significant digits.
 local function tf_accepted(seq, now)
   return string.format('{"kind":"accepted","seq":%.0f,"timestamp":%.0f}', seq, now)
+end
+local function tf_unheard(seq, now)
+  return string.format('{"kind":"accepted","seq":%.0f,"timestamp":%.0f,"unheard":true}', seq, now)
 end
 `
 
@@ -1178,7 +1182,8 @@ if retain then
     end
   end
 end
-tf_publish(${COMMIT_KEY.channel}, ${COMMIT_ARG.fenceToken}, frame)
+local heard = tf_publish(${COMMIT_KEY.channel}, ${COMMIT_ARG.fenceToken}, frame)
+if kind == 'inbox' and heard == 0 then return tf_unheard(seq, now) end
 if binary then
   local fan_in = struct.pack('>I2', #lane_key) .. lane_key .. frame
   redis.call('PUBLISH', ${COMMIT_KEY.everyTrackChannel}, fan_in)
@@ -1456,6 +1461,20 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 `
 
+// Shows the sign of the server ARGV[1], unless it is '', for ARGV[2] ms. Returns those of the servers
+// ARGV[3..] whose sign is there.
+//   KEYS: [1]=own sign [2..]=the asked servers' signs
+const SERVER_SIGNS_LUA = `${ALLOWED_LUA}
+tf_allowed('GET', KEYS[1])
+${heldCallLua('local shown', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
+if ARGV[1] ~= '' then redis.call('SET', KEYS[1], '', 'PX', ARGV[2]) end
+local there = {}
+for i = 2, #KEYS do
+  if redis.call('EXISTS', KEYS[i]) == 1 then table.insert(there, ARGV[i + 1]) end
+end
+return there
+`
+
 // Up to ARGV[1] entries due at authority time, earliest first: each room id, then its listing.
 //   KEYS: [1]=checks [2]=tags
 const DIRECTORY_DUE_LUA = `${NOW_LUA}
@@ -1549,7 +1568,8 @@ type PublishInput = { route: BroadcastRoute; payload: string | Buffer; message: 
 type CommitReply =
   | StaleIncarnation
   | { kind: 'stale-cell'; index: number }
-  | { kind: 'accepted'; seq: number; timestamp: number }
+  /** `unheard`: a private message with no subscriber on the node that published it. */
+  | { kind: 'accepted'; seq: number; timestamp: number; unheard?: true }
 
 type AcceptedReply = Extract<CommitReply, { kind: 'accepted' }>
 /** A commit as the driver hands it on: a required cell that doesn't hold by its key. */
@@ -2087,6 +2107,16 @@ const REDIS_COMMANDS = {
     }),
     parse: () => {},
   }),
+  serverSigns: command({
+    writes: true,
+    script: scriptOf(SERVER_SIGNS_LUA),
+    numberOfKeys: null,
+    invoke: (prefix, { own, signMs, servers }: ServerSignsInput) => ({
+      keys: [own ?? '', ...servers].map((server) => serverSignKey(prefix, server)),
+      argv: [own ?? '', String(signMs), ...servers],
+    }),
+    parse: (reply) => new Set(list(reply).map(text)),
+  }),
   directoryDue: command({
     writes: false,
     script: scriptOf(DIRECTORY_DUE_LUA),
@@ -2136,7 +2166,7 @@ function publicHead(stored: unknown): RoomHead {
 /** The commit script's JSON reply. */
 function commitReply(reply: unknown): CommitReply {
   assert(isObject(reply), 'Commit script returned an unexpected reply')
-  const { kind, index, seq, timestamp } = reply
+  const { kind, index, seq, timestamp, unheard } = reply
   if (kind === 'stale-incarnation') return { kind }
   if (kind === 'stale-cell') {
     assert(typeof index === 'number', 'Commit script returned a stale cell with no index')
@@ -2146,6 +2176,7 @@ function commitReply(reply: unknown): CommitReply {
     kind === 'accepted' && typeof seq === 'number' && typeof timestamp === 'number',
     'Commit script returned an unexpected reply',
   )
+  if (unheard === true) return { kind, seq, timestamp, unheard }
   return { kind, seq, timestamp }
 }
 
@@ -2255,6 +2286,15 @@ function cellReadKeys(prefix: string, { roomId, inc }: RoomInc): string[] {
 
 function directoryWriteKeys(prefix: string): string[] {
   return [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)]
+}
+
+type ServerSignsInput = {
+  /** The server that shows its sign, null for one that only asks. */
+  own: string | null
+  /** How long a sign lasts. */
+  signMs: number
+  /** The servers it asks for. */
+  servers: string[]
 }
 
 /** Each count as its script's arguments: its key, its delta, and `'1'` where it creates

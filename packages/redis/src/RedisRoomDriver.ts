@@ -41,7 +41,7 @@ import type {
   StaleIncarnation,
 } from '@telefunc/room/backend'
 import { decodeRetainedFrame } from './orderingFrame.js'
-import { addressOf, type RedisClient } from './ioredis.js'
+import { addressOf, isCluster, type RedisClient } from './ioredis.js'
 import { staleStart } from './redisFailure.js'
 import type { Keep } from './KeepBudget.js'
 import {
@@ -69,6 +69,7 @@ import { OutgoingMessage } from './messageId.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
+import { RedisServerSigns } from './ServerSigns.js'
 import type { KeptMessage, SendPlace } from './WaitingSends.js'
 
 /** A member an operation drops, with the lanes its order hash had and the
@@ -88,6 +89,7 @@ type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
 /** Room's driver on a Redis backend: its store and lanes on `connection`,
  *  keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
+  readonly signs: RedisServerSigns
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
   /** By room, its last message with a step before it (`sendAfterStep()`): settled once that one is on its way. */
@@ -97,6 +99,7 @@ class RedisRoomDriver implements RoomDriver {
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
+    this.signs = new RedisServerSigns(connection)
     this.kit = kit
   }
 
@@ -511,6 +514,8 @@ class RedisRoomDriver implements RoomDriver {
       fence?.cancel()
       throw error
     }
+    // A Cluster's nodes each count only their own subscribers.
+    if (reply.kind === 'accepted' && isCluster(this.connection.client)) delete reply.unheard
     if (reply.kind === 'accepted') return fencedCommit(reply, fence)
     fence?.cancel()
     return reply

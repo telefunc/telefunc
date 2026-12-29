@@ -45,6 +45,8 @@ export {
   onHiddenSetMeta,
   onJoinUniqueReject,
   onJoinUniqueReplace,
+  onOpenGame,
+  onHandOverGame,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -646,6 +648,47 @@ async function onJoinUniqueReplace(roomId: string) {
   return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes, told }
 }
 
+type Score = { score?: number }
+type Game = { runs: number; cleanups: number; hosts: LocalParticipant<Score>[] }
+const games = new Map<string, Game>()
+
+/** Scores the moves it gets, with a bot beside it; the third run fails as it starts. */
+async function runGame(room: Room, host: LocalParticipant<Score>) {
+  const game = entryOf(games, room.id)
+  const run = ++game.runs
+  if (run === 3) throw new Error('game-bug: a run that fails')
+  game.hosts.push(host)
+  await room.join({ identity: `bot-${run}` })
+  host.listen(async () => {
+    const score = (host.meta.score ?? 0) + 1
+    await host.setMeta({ score })
+    return { run, score }
+  })
+  return () => void game.cleanups++
+}
+
+/** The room and its host, as two page loads at once get them. */
+async function onOpenGame(roomId: string) {
+  if (!games.has(roomId)) games.set(roomId, { runs: 0, cleanups: 0, hosts: [] })
+  const [room, other] = await Promise.all([Room.getOrCreate(roomId), Room.getOrCreate(roomId)])
+  const [host, same] = await Promise.all([Room.host(room, runGame), Room.host(other, runGame)])
+  Room.allow(room, { join: true, send: (_from, to) => to.id === host.id })
+  return { room, host, isSame: host.id === same.id }
+}
+
+/** The host leaves, and what the room is then. */
+async function onHandOverGame(roomId: string) {
+  const game = entryOf(games, roomId)
+  const former = game.hosts.at(-1)
+  await former?.leave()
+  const refused = await former?.setMeta({ score: 0 }).then(
+    () => false,
+    () => true,
+  )
+  const bots = (await Room.getParticipants(roomId)).filter(({ identity }) => identity !== null)
+  return { runs: game.runs, cleanups: game.cleanups, refused, bots: bots.length }
+}
+
 async function onHiddenSetMeta(roomId: string, name: string) {
   await entryOf(hiddenBots, roomId).setMeta({ name })
 }
@@ -725,6 +768,8 @@ async function onBackgroundErrors(roomId: string) {
   authority.publish('after-close')
   authority.publishBinary(new Uint8Array([1]))
   authority.send(member.id, 'after-close')
+  authority.setMeta({ name: 'after-close' })
+  authority.updateMeta({ name: 'after-close' })
   const awaited = await authority.publish('after-close').then(
     () => null,
     (err: Error) => err.message,

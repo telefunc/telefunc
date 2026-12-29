@@ -2,7 +2,7 @@ export { RoomWrites, runAfterHook }
 export type { FramedPublish }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import type { LaneId } from '../backend/contract.js'
+import type { CommitOptions, CommitTarget, LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
@@ -48,6 +48,7 @@ import {
   deliveredOrThrow,
   encodeRoomRecord,
   inboxOf,
+  type LaneCommit,
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
 import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store/dmReplies.js'
@@ -71,6 +72,9 @@ type RoomWritesOptions = {
     string,
     { meta: ParticipantMeta; identity: string | null; _acceptedMeta: WholeMemberUpdate }
   >
+  /** Of a run of the room's host, whose handle this is: the store takes a write through
+   *  it only while the run goes on. */
+  claim: string | null
 }
 
 type TextPublish = { actor: Actor; from: string; data: unknown; retain: boolean | undefined }
@@ -99,13 +103,16 @@ class RoomWrites {
   private readonly replica: RoomReplica
   private readonly acks: PendingDmAcks
   private readonly localParticipants: RoomWritesOptions['localParticipants']
+  /** What every write here requires: its handle's claim, if it has one. */
+  private readonly claims: string[] = []
 
-  constructor({ owner, replica, acks, localParticipants }: RoomWritesOptions) {
+  constructor({ owner, replica, acks, localParticipants, claim }: RoomWritesOptions) {
     this.owner = owner
     this.incarnation = replica.incarnation
     this.replica = replica
     this.acks = acks
     this.localParticipants = localParticipants
+    if (claim !== null) this.claims.push(claim)
   }
 
   /** The connection of the page holding the member, which its holder here saw change. */
@@ -125,7 +132,7 @@ class RoomWrites {
     return await this.inCallOrder(`meta:${id}`, async () => {
       const { update, event } = await getRoomPlane().call(async (store) => {
         await this.admitMeta(input)
-        return await setMemberMeta(store, this.incarnation, id, write)
+        return await setMemberMeta(store, this.incarnation, { id, write, claims: this.claims })
       })
       this.replica.applyControl(event)
       return update
@@ -158,8 +165,8 @@ class RoomWrites {
           payload = input.framed
         }
         const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-        const opts = { retain, lossy, owner: from, required: hostedMembers(from) }
-        const committing = commitLane(store, target, payload, opts)
+        const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
+        const committing = this.commit(store, target, payload, opts)
         sent()
         return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
       }),
@@ -171,6 +178,18 @@ class RoomWrites {
       await runAfterHook(() => onAfterPublish(sender, message, { ...receipt, track }))
     }
     return { key: this.incarnation.id, ...receipt }
+  }
+
+  /** A refusal by a claim is this server's news that the claim's run ended. */
+  private async commit(
+    store: RoomStore,
+    target: CommitTarget,
+    payload: Uint8Array,
+    opts: CommitOptions,
+  ): Promise<LaneCommit> {
+    const commit = await commitLane(store, target, payload, opts)
+    if (commit.kind === 'gone' && commit.claim !== undefined) this.replica.host.runEnded(commit.claim)
+    return commit
   }
 
   /** A member's publishes on one lane leave in call order: each starts once the one
@@ -326,19 +345,15 @@ class RoomWrites {
     const envelope: RoomDmEnvelope = { __r: 'dm', to, from, ...this.stampedSender(from, sender), data }
     if (ackId) envelope.ackId = ackId
     if (field !== undefined) envelope.field = field
-    let payload = encodeRoomRecord(envelope)
-    if (rule === null && onAfterSend === undefined) return await this.commitDm(store, envelope, payload)
+    if (rule === null && onAfterSend === undefined) return await this.commitDm(store, envelope)
     // Its size is checked before the lookup, whose reap may write, and before the rule.
     const { lane } = inboxOf(this.incarnation.id, this.incarnation.inc, to)
+    const payload = encodeRoomRecord(envelope)
     store.assertCommittable(lane, payload, 'delivered')
     const send = async (target: Sender | null) => {
       if (!target) throw participantGoneError(to)
-      if (rule !== null) {
-        await rule(sender, target, data)
-        // The rule may have changed the message it was given.
-        payload = encodeRoomRecord(envelope)
-      }
-      const info = await this.commitDm(store, envelope, payload)
+      if (rule !== null) await rule(sender, target, data)
+      const info = await this.commitDm(store, envelope)
       if (onAfterSend !== undefined) await runAfterHook(() => onAfterSend(sender, target, data, info))
       return info
     }
@@ -348,14 +363,23 @@ class RoomWrites {
     return await store.sendAfterStep(this.incarnation.id, { bytes: () => payload.byteLength, step, send })
   }
 
-  private async commitDm(
-    store: RoomStore,
-    { from, to }: RoomDmEnvelope,
-    payload: Uint8Array,
-  ): Promise<RoomSendReceipt> {
+  /** Commits the DM as it is now: a rule may have changed it. One to the room's host is for
+   *  the run known here: where nobody heard it, that run's server seems gone. */
+  private async commitDm(store: RoomStore, envelope: RoomDmEnvelope): Promise<RoomSendReceipt> {
     const { id, inc } = this.incarnation
-    const required = hostedMembers(from, to)
-    return deliveredOrThrow(id, await commitLane(store, inboxOf(id, inc, to), payload, { required }))
+    const { from, to, ackId } = envelope
+    const { host } = this.replica
+    const claims = [...this.claims]
+    const claim = host.claimOf(to)
+    if (claim !== null) {
+      claims.push(claim)
+      envelope.claim = claim
+    }
+    if (to === inc && ackId !== undefined) this.acks.sentToHost(ackId)
+    const required = hostedMembers([from, to], claims)
+    const commit = await this.commit(store, inboxOf(id, inc, to), encodeRoomRecord(envelope), { required })
+    if (claim !== null && commit.kind === 'accepted' && commit.unheard) host.holderGone(claim)
+    return deliveredOrThrow(id, commit)
   }
 
   /** A sender that left had its wait failed by its leave; only a closed room is an
@@ -366,8 +390,9 @@ class RoomWrites {
     const { direct } = getRoomPlane()
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
-    const step = () => storeDmReply(direct, this.incarnation, { sender: to, ackId }, frame)
-    const send = () => commitLane(direct, target, frame, { required: hostedMembers(to) })
+    const { claims } = this
+    const step = () => storeDmReply(direct, this.incarnation, { sender: to, ackId, reply: frame, claims })
+    const send = () => this.commit(direct, target, frame, { required: hostedMembers([to], claims) })
     const acked = await direct.sendAfterStep(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }

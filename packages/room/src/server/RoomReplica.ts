@@ -41,6 +41,7 @@ import {
 import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
 import { MissedDeliveries } from './lifecycle/MissedDeliveries.js'
+import { RoomHost } from './lifecycle/RoomHost.js'
 import { RoomHosting } from './lifecycle/RoomHosting.js'
 import type { StoredRoomMeta } from './store/meta.js'
 import {
@@ -135,6 +136,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly roster: RosterStream
   /** Hosts the members the handles join and the pages' views. */
   private readonly hosting: RoomHosting
+  /** This server's part in running the room's host (`Room.host()`). */
+  readonly host: RoomHost
   /** In-flight `send(…, { ack: true })`s; a leave of either end, or a
    *  close, fails the ones it strands. */
   private readonly acks = new PendingDmAcks()
@@ -169,6 +172,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
     this.hosting = new RoomHosting({ incarnation })
+    this.host = new RoomHost({ replica: this, lease: this.hosting.lease })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,
@@ -208,6 +212,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     })
     this.heartbeat = new RoomHeartbeat({
       hosting: this.hosting,
+      host: this.host,
       incarnation,
       model,
       lanePlan,
@@ -218,8 +223,9 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** A new handle on this view, given the parts of it a handle and its
-   *  stubs, participants and writes use. */
-  handle(): ServerRoom {
+   *  stubs, participants and writes use; a run of the room's host has one of its own,
+   *  with its claim. */
+  handle(claim: string | null = null): ServerRoom {
     return new ServerRoom({
       replica: this,
       lanePlan: this.lanePlan,
@@ -227,6 +233,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       incomingDemand: this.incomingDemand,
       acks: this.acks,
       hosting: this.hosting,
+      claim,
     })
   }
 
@@ -292,6 +299,14 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.lanePlan.memberReleased(member)
   }
 
+  /** Whether this server has a page or a participant of the room, other than those of the
+   *  host's run. */
+  get isHeld(): boolean {
+    if (this.stubs.size > 0) return true
+    for (const owner of this.owners.values()) if (owner.claim === null) return true
+    return false
+  }
+
   /** Forgets the member here: its owner, its inbox seq, its demand and its published tracks. */
   private disown(member: string, handle: RoomHandle): void {
     if (this.owners.get(member) !== handle) return
@@ -299,6 +314,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.inboxSeqs.delete(member)
     this.incomingDemand.forgetMember(member)
     this.publishedTracks.forget(member)
+    this.host.someoneLeft()
   }
 
   /** The handle's stub attached at the page `page` names: its view is
@@ -333,6 +349,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.handleChanged(handle)
     this.leavePage(stub)
     this.stubs.delete(stub)
+    this.host.someoneLeft()
     this.rosterClients.delete(stub)
     void this.hosting.dropView(stub.end)
     this.lanePlan.holderGone(stub)
@@ -430,6 +447,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
       for (const stub of this.stubs) stub.relayEvent({ __r: 'rewound' })
+      this.host.rewound()
       return
     }
     const relay = () => this.relayControl(event, lane?.body ?? (() => unorderedEventBody(event)))
@@ -617,6 +635,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.applyJoin(replacement)
     })
     this.flushReplays()
+    this.failUnanswered(missed.askedHost)
   }
 
   private flushReplays(): void {
@@ -673,6 +692,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
+    if (ctrl.__r === 'host') return this.host.told(ctrl)
     // The read lists the member already, unless it left since.
     if (ctrl.__r === 'join' && read) return
     this.applyControl(ctrl, { seq: info.seq, body: () => orderedBody(serialized, info) })
@@ -731,6 +751,23 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.acks.settle(envelope.ackId, envelope)
     const key = { sender: envelope.to, ackId: envelope.ackId }
     void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
+  }
+
+  /** The room has a host, a member as any other. */
+  hostJoined(joinedAt: number): void {
+    this.applyControl({ __r: 'join', id: this.incarnation.inc, meta: {}, joinedAt, hidden: true })
+  }
+
+  /** The host's run ended: it answers nothing more. While what the lanes missed waits, so does
+   *  this, as an answer may be in it. */
+  hostRunEnded(): void {
+    const asked = this.acks.sentToHostUntilNow()
+    if (this.missed === null) this.failUnanswered(asked)
+    else this.missed.askedHost.push(...asked)
+  }
+
+  private failUnanswered(ackIds: readonly string[]): void {
+    for (const ackId of ackIds) this.acks.settle(ackId, DM_FAILURE.left)
   }
 
   private relayControl(event: RoomChangeEvent, carried: () => PublishBody): void {
@@ -804,10 +841,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.missed = null
     replicasHere().delete(this.incarnation.inc)
     for (const stub of [...this.stubs]) stub.end.endGapped()
-    const members = [...this.owners.keys()]
+    // The host stays in the room, for another server to run.
+    const members = [...this.owners.keys()].filter((id) => id !== this.incarnation.inc)
     this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
     this.teardown()
     void this.hosting.evictDisconnected(members).catch(reportRoomError)
+    void this.host.letGo().catch(reportRoomError)
   }
 
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */
@@ -821,6 +860,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       handle.teardown()
       this.handleChanged(handle)
     }
+    this.host.close()
     this.demandExchange.close()
     this.presenceExchange.close()
     void this.lanePlan.replan()

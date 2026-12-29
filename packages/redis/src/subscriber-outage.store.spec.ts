@@ -6,6 +6,7 @@
 // - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
 //   in order, then what is published after.
 // - Messages were published that Redis doesn't keep: the view closes with `NetworkError`.
+//   The room's host its server ran goes to another, from what it saved.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - A failover took back a `lossy` message the view got, on a track whose normal messages Redis no longer keeps, or that
 //   had none: nothing is gone, so the view goes on. A normal one sent meanwhile that Redis doesn't keep is gone: it
@@ -27,7 +28,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast, BroadcastChannel, config } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { atPage } from '../test/page.js'
 import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/servers.js'
@@ -470,6 +471,39 @@ await visitor.leave()`,
         await vi.waitFor(() => expect(told).toHaveLength(3), { timeout: 10_000 })
         expect(told).toEqual(['join Ana', 'join Bob', 'leave Ana'])
       } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
+    it(`${store.name}: messages were published that Redis doesn't keep: the room's host runs again, from what it saved`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-host`
+      const ran: unknown[] = []
+      const run = async (_room: Room, host: LocalParticipant) => {
+        ran.push(host.meta)
+        await host.setMeta({ score: 7 })
+      }
+      const room = await Room.create(id)
+      await Room.host(room, run)
+      const closes: unknown[] = []
+      room.onClose((err) => void closes.push(err?.name))
+      const texts: unknown[] = []
+      room.subscribe((text) => void texts.push(text))
+      await Room.publish(id, 'before')
+      await vi.waitFor(() => expect(texts).toEqual(['before']), { timeout: 10_000 })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        config.broadcast.maxMemory = 0
+        at.subscriber.to('')
+        await Room.publish(id, 'missed')
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(closes).toEqual(['NetworkError']), { timeout: 10_000 })
+        await Room.host(await Room.get(id), run)
+        await vi.waitFor(() => expect(ran).toEqual([{}, { score: 7 }]), { timeout: 10_000 })
+      } finally {
+        config.broadcast = {}
         await Room.close(id)
         errors.mockRestore()
         at.admin.disconnect()

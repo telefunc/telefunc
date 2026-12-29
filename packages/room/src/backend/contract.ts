@@ -45,6 +45,7 @@ export type {
   OperationTx,
   PresenceLane,
   RoomDriver,
+  ServerSigns,
   SteppedMessage,
   RoomOperation,
   RoomHead,
@@ -267,6 +268,8 @@ type CommitAccepted = {
   /** An inbox or control commit's one at-most-once handoff that never retries; a
    *  rejection means the handoff was lost. Other commits have none. */
   delivery?: Promise<void>
+  /** A private message that no server's subscription heard, where the backend can tell. */
+  unheard?: true
 }
 
 /** Why a commit was refused: the incarnation isn't open (or its closing lease lapsed), or
@@ -377,6 +380,18 @@ type RoomSubscriptionSource = {
   registeredBy?: 'operation'
 }
 
+/** Who is there, one sign of life per server for all its rooms: for a backend that isn't
+ *  told when a server is gone. */
+type ServerSigns = {
+  /** This server, as `watch()` names it. */
+  readonly server: string
+  /** Shows that this server is there, until the returned function is called. */
+  show(): () => void
+  /** Calls `gone` each time `server` is found without a sign of life, until the returned
+   *  function is called. A guess: it may be back. */
+  watch(server: string, gone: () => void): () => void
+}
+
 /** `bytes`: what it counts as while it waits. `step` can run more than once, `send` runs once. */
 type SteppedMessage<Done, Sent> = {
   bytes: () => number
@@ -389,6 +404,7 @@ type SteppedMessage<Done, Sent> = {
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
+  readonly signs?: ServerSigns
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>

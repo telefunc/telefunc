@@ -16,6 +16,7 @@ import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import {
   endedLeaseCellKey,
+  HOST_CELL_KEY,
   lastIdOfCellKey,
   leaseCellKey,
   leaseMemberCellPrefix,
@@ -23,6 +24,7 @@ import {
   viewCellKey,
 } from './cells.js'
 import { readPrefix } from './cellStore.js'
+import { endHolder, hostRecordIn } from './host.js'
 import { eachInFlight } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
@@ -67,12 +69,15 @@ const REMOVE_VIEW: RoomOperation<
 }
 
 /** Ends a lease whose last call lapsed: its server can't renew it, and hosts nothing more
- *  under it. A lease that lapsed without one gets its last call. True once it is ended. */
-const END_LEASE: RoomOperation<'endLease', { id: string }, boolean> = {
+ *  under it, the room's host (`host`, its member id) included. A lease that lapsed without
+ *  one gets its last call. True once it is ended. */
+const END_LEASE: RoomOperation<'endLease', { id: string; host: string }, boolean> = {
   name: 'endLease',
-  plan(tx, { id }) {
+  plan(tx, { id, host }) {
     const key = leaseCellKey(id)
     const raw = tx.cell(key)
+    // With the lease, as a plan that reads on asks the store once more.
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
     if (raw === undefined) return true
     if (!tx.lapsed(key)) return false
     if (!isLastCall(raw)) {
@@ -81,6 +86,7 @@ const END_LEASE: RoomOperation<'endLease', { id: string }, boolean> = {
     }
     tx.write({ key, bytes: null })
     tx.write({ key: endedLeaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: -1 })
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
     return true
   },
 }
@@ -140,7 +146,7 @@ async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: Reado
 async function reap(store: RoomStore, room: RoomIncarnation, lapsed: string[]): Promise<boolean> {
   const ended: string[] = []
   await eachInFlight(lapsed, async (id) => {
-    if ((await runOperation(store, room, END_LEASE, { id })).value) ended.push(id)
+    if ((await runOperation(store, room, END_LEASE, { id, host: room.inc })).value) ended.push(id)
   })
   const removals: (() => Promise<void>)[] = []
   await eachInFlight(ended, async (id) => {
