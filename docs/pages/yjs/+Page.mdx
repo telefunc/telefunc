@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Two people type in the same sentence at the same moment, and nothing gets lost. [Yjs](https://yjs.dev) merges the text, and Telefunc carries it: return a document from a telefunction, and everyone who opened it edits the same one.
+Return a [Yjs](https://yjs.dev) document from a telefunction to let people edit it together. Yjs merges their changes, and Telefunc sends them to everyone who has the document open.
 
 ## Install
 
@@ -12,12 +12,13 @@ If you use Telefunc without a plugin, as with Angular or React Native, also <Lin
 
 ## Open a document together
 
-Return a `Doc` with an ID. It's a Yjs document, and everyone who gets the same ID edits the same text:
+Open the document in a <Link href="/room">room</Link>. Give it a name and tell Telefunc how to load and save it:
 
-```ts
+```ts ts-only
 // Editor.telefunc.ts
 // Environment: server
 
+import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
@@ -25,11 +26,19 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Doc(`doc:${docId}`)
-  Doc.allow(doc, { edit: true })
-  return doc
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId),
+    save: (bytes) => db.docs.updateBytes(docId, bytes),
+  })
+  Doc.allow(doc, { edit: await canEdit(user, docId) })
+  return { doc }
 }
 ```
+
+On the page, use the document like any Yjs `Y.Doc`. Open the page in two tabs and press the button in one. The text changes in both.
 
 ```ts
 // Editor.ts
@@ -38,118 +47,52 @@ export async function onOpenDoc(docId: string) {
 import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
-export async function mountEditor(docId: string) {
-  const doc = await onOpenDoc(docId)
+export async function mountEditor(docId: string, button: HTMLButtonElement) {
+  const { doc } = await onOpenDoc(docId)
   const text = doc.getText('content')
 
-  render(text.toString())
-  text.observe(() => render(text.toString()))
+  function showText() {
+    render(text.toString())
+  }
+
+  showText()
+  text.observe(showText)
   button.onclick = () => text.insert(0, 'Hello ')
 
-  // Return a cleanup callback for component unmount:
-  return () => close(doc)
+  return () => {
+    button.onclick = null
+    text.unobserve(showText)
+    void close(doc)
+  }
 }
 ```
 
-## Show who's writing
-
-To show everyone's caret and name, join a <Link href="/room">room</Link>, and return it with the document:
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-import { Doc } from '@telefunc/yjs'
-import { Room } from '@telefunc/room'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = new Doc(`doc:${docId}`)
-  Doc.allow(doc, { edit: true })
-  const room = await Room.getOrCreate(`doc:${docId}`)
-  Room.allow(room, { presence: true })
-  const me = await room.join({
-    identity: user.id,
-    meta: { name: user.name, color: user.color }
-  })
-  return { doc, room, me }
-}
-```
-
-In the browser, connect the two with `me.awareness()`, and pass the result to your editor, as in the <Link href="#use-it-with-tiptap">TipTap example</Link>:
-
-```ts
-// Editor.ts
-// Environment: client
-
-import '@telefunc/yjs/awareness' // Adds me.awareness()
-import { onOpenDoc } from './Editor.telefunc'
-
-const { doc, room, me } = await onOpenDoc(docId)
-const awareness = me.awareness(doc) // [!code highlight]
-```
-
-### Many documents in one room
-
-On a board where each card has its own text, join one room for the board, and call `me.awareness(doc)` for each card you open.
-
-If you gave that room a `Presence` type, as in <Link href="/room#create-and-join-a-room" />, add the carets to it:
-
-```ts ts-only
-// Board.telefunc.ts
-// Environment: server
-
-import type { AwarenessPresence } from '@telefunc/yjs/awareness'
-
-type Presence = {
-  cursor?: { x: number; y: number }
-  awareness?: AwarenessPresence // [!code highlight]
-}
-```
+Call the returned function when the user leaves. <Link href="/close">`close(doc)`</Link> sends the last edits and closes the document on that page.
 
 ## Save a document
 
-Open the document with `Doc.open()` in place of `new Doc()`, and say how your app loads and saves it:
+Use one row per document. In the example your app creates the row, and `save` updates it with the whole document as a `Uint8Array`. Telefunc groups nearby edits into one save and saves again when the last person leaves.
+
+Read from your primary database in `load`. Return the bytes you stored, or `null` before the first save. Telefunc calls `load` when a server opens the document and before each save. For a temporary document, omit both `load` and `save`.
+
+Always open a document in the same room with the same name. On a board, for example, use one room for the board and each card's ID as the name of its document.
+
+## Show who's writing
+
+Join the room in `onOpenDoc()` before returning the document:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = await Doc.open(`doc:${docId}`, {
-    load: () => db.docs.getBytes(docId), // Returns null for a new document
-    save: (bytes) => db.docs.setBytes(docId, bytes) // Adds the row, or replaces its bytes
-  })
-  Doc.allow(doc, { edit: true })
-  return doc
-}
+Room.allow(room, { presence: true })
+const me = await room.join({
+  identity: user.id,
+  meta: { name: user.name, color: user.color },
+})
 ```
 
-`save` gets the whole document as a `Uint8Array`, about two seconds after an edit and when the last person leaves. One row per document is enough.
-
-Before you delete a document, close it for everyone who has it open:
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-export async function onDeleteDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canDelete(user, docId))) throw Abort()
-
-  await Doc.close(`doc:${docId}`)
-  await db.docs.delete(docId)
-}
-```
+Return `{ doc, room, me }`. On the page, `doc.awareness(me)` gives your editor a Yjs `Awareness` with the carets of people editing this document. Their names and colors come from `meta`. Use `doc.awareness()` to see theirs without sharing yours.
 
 ## Use it with TipTap
 
@@ -159,7 +102,7 @@ export async function onDeleteDoc(docId: string) {
 npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
 ```
 
-Give it the document and `me.awareness(doc)`, here with React:
+Pass the document and its awareness to the two collaboration extensions:
 
 ```tsx
 // RichEditor.tsx
@@ -170,7 +113,6 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import '@telefunc/yjs/awareness'
 import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
@@ -200,7 +142,10 @@ function Editor({ doc, me }: Opened) {
     extensions: [
       StarterKit.configure({ undoRedo: false }), // Yjs brings its own
       Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: me.meta }),
+      CollaborationCaret.configure({
+        provider: { awareness: doc.awareness(me) },
+        user: me.meta,
+      }),
     ],
   })
   return <EditorContent editor={editor} />
@@ -209,7 +154,7 @@ function Editor({ doc, me }: Opened) {
 
 ## Decide who may read and edit
 
-A page can read the document you return, and edit it only if you allow that:
+A page can read the document you return. To let the user edit, call `Doc.allow()` once before returning it:
 
 ```ts
 // Environment: server
@@ -230,7 +175,7 @@ Doc.allow(doc, {
 
 Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page.
 
-A change that's refused, or larger than <Link href="/config#maxpayloadsize">`maxPayloadSize`</Link>, is undone on the page. To tell the user:
+If the server refuses an edit or the edit exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the page undoes it and keeps syncing. Tell the user with `doc.onError()`:
 
 ```ts
 // Environment: client
@@ -240,21 +185,33 @@ doc.onError(() => toast('Your last change was undone'))
 
 ## Come back after losing the connection
 
-When your server restarts, or someone is offline for more than a minute, their document emits `sync` with `false`. They can go on writing. Call your function again to connect it:
+People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. To show their connection status, read `doc.isConnected` in `doc.onChange()`. The callback also runs when the content changes or the document closes.
 
-```ts
-// Environment: client
+When the connection ends, `doc.isClosed` becomes `true` and `doc.onClose()` tells you why:
 
-doc.on('sync', (isSynced) => {
-  if (!isSynced) showButton('Reconnect', () => onOpenDoc(docId))
-})
-```
-
-You get the same document back, so your editor stays as it is, and what they wrote meanwhile is sent. If you show carets, call `me.awareness(doc)` again with the new `me`.
+| Reason | What to do |
+|---|---|
+| `NetworkError` | Call `onOpenDoc(docId)` again. You get the same document with your local edits. Use the new `me` for carets. |
+| `Abort` | The user lost read access. Close the editor. |
+| `null` | The document closed normally. |
 
 ## Close a document
 
-Call <Link href="/close">`close()`</Link> with what your function returned, as in the first example. It sends the last edits, and the others see that the person left.
+To close the document for everyone, call `Doc.close()` on the server. It saves outstanding changes. Wait for it before deleting the row:
+
+```ts ts-only
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
+
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  await Doc.close({ room, name: 'text' })
+  await db.docs.delete(docId)
+}
+```
 
 ## Put it online
 
