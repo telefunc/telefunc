@@ -1,6 +1,6 @@
 // Compares the checks of `shield()` with the algorithm that Shield.lean proves right: the same types and values to both.
 //
-//   node compare.ts                      without Lean, for CI: the small cases against the proven answers in answers.txt
+//   node compare.ts                      without Lean, for CI: some of both, against the proven answers in answers.txt
 //   node compare.ts small <part> <parts>   all types and values up to a size, against the proven program
 //   node compare.ts random <seed> <count>  random ones, most of them almost of their type
 //   node compare.ts numbers              what counts as a number in a template literal type
@@ -30,8 +30,14 @@ config.log = { shieldErrors: { dev: false, prod: false } }
 for (const name of packageNames) addPackageType(name, (value: unknown) => live[name]?.includes(Object(value)))
 
 const ANSWERS = new URL('./answers.txt', import.meta.url)
-/** The small cases of CI */
+type Sizes = { types: number; values: number }
+type Case = { question: string; answer: string }
+/** A type with its cases, and what the checks say to each */
+type Cases = { table: string; cases: Case[] }
+
+/** The cases of CI: small ones, then random ones */
 const CI_SIZES = { types: 4, values: 2 }
+const CI_RANDOM = 100_000
 /** All types of the first size with all values of the second */
 const SIZES = [
   { types: 5, values: 3 },
@@ -123,23 +129,18 @@ class Comparison {
   private asked: string[] = []
   private tables = 0
 
-  /** `table` comes before its values. */
-  addTable(table: string): void {
+  async add({ table, cases }: Cases): Promise<void> {
     this.question += table
     this.tables++
-  }
-
-  add(question: string, answer: string, table: string): void {
-    this.question += question
-    this.answers.push(answer)
-    this.asked.push(table + question)
-  }
-
-  async compareSome(): Promise<void> {
+    for (const { question, answer } of cases) {
+      this.question += question
+      this.answers.push(answer)
+      this.asked.push(table + question)
+    }
     if (this.tables >= TABLES_AT_ONCE || this.answers.length > 20_000) await this.compareAll()
   }
 
-  async compareAll(): Promise<void> {
+  private async compareAll(): Promise<void> {
     const { question, answers, asked } = this
     this.question = ''
     this.answers = []
@@ -172,63 +173,64 @@ class Comparison {
   }
 }
 
-type Small = { value: unknown; text: string }
-
-function getSmallValues(size: number): Small[] {
-  return getValues(size).map((value) => ({ value, text: writeValue(value) }))
-}
-
-async function compareSmall(part: number, parts: number): Promise<void> {
-  const comparison = new Comparison()
-  for (const sizes of SIZES) {
-    const values = getSmallValues(sizes.values)
-    let place = 0
-    for (const entries of getTypes(sizes.types)) {
-      if (place++ % parts !== part) continue
-      const table = writeTable(entries)
-      const checks = new Checks(entries)
-      comparison.addTable(table)
-      for (const { value, text } of values) comparison.add(`V${text}\n`, checks.getAnswer(value, text), table)
-      await comparison.compareSome()
-    }
-  }
-  await comparison.end()
-}
-
-async function compareRandom(seed: number, count: number): Promise<void> {
-  const random = new Random(seed)
-  const comparison = new Comparison()
-  for (let cases = 0; cases < count; ) {
-    const entries = random.getTable()
-    const table = writeTable(entries)
+/** Every `parts`-th type, from `part` on */
+function* getSmallCases(sizes: Sizes, part = 0, parts = 1): Generator<Cases> {
+  const values = getValues(sizes.values).map((value) => ({ value, text: writeValue(value) }))
+  let place = 0
+  for (const entries of getTypes(sizes.types)) {
+    if (place++ % parts !== part) continue
     const checks = new Checks(entries)
-    comparison.addTable(table)
-    for (let i = 0; i < 40; i++, cases++) {
-      const value = random.getValue(entries, 0)
-      const text = writeValue(value)
-      comparison.add(`V${text}\n`, checks.getAnswer(value, text), table)
-      if (writeValue(value) !== text) throw new Error(`The value changed: ${table}${text}`)
-    }
-    for (const later of getLaterCases(random, entries)) {
-      const { places, value } = later
-      const question = `L[${places.map((place) => `${place};`).join('')}]${writeValue(value)}\n`
-      comparison.add(question, checks.getLaterAnswer(places, value), table)
-      cases++
-    }
-    await comparison.compareSome()
+    const cases = values.map(({ value, text }) => ({ question: `V${text}\n`, answer: checks.getAnswer(value, text) }))
+    yield { table: writeTable(entries), cases }
   }
-  await comparison.end()
 }
 
-function getLaterCases(random: Random, entries: readonly Entry[]): { places: number[]; value: unknown }[] {
+function* getRandomCases(seed: number, count: number): Generator<Cases> {
+  const random = new Random(seed)
+  for (let done = 0; done < count; ) {
+    const entries = random.getTable()
+    const checks = new Checks(entries)
+    const cases = Array.from({ length: 40 }, () => getRandomCase(random, entries, checks))
+    cases.push(...getLaterCases(random, entries, checks))
+    done += cases.length
+    yield { table: writeTable(entries), cases }
+  }
+}
+
+function getRandomCase(random: Random, entries: readonly Entry[], checks: Checks): Case {
+  const value = random.getValue(entries, 0)
+  const text = writeValue(value)
+  const answer = checks.getAnswer(value, text)
+  if (writeValue(value) !== text) throw new Error(`The value changed: ${writeTable(entries)}${text}`)
+  return { question: `V${text}\n`, answer }
+}
+
+/** What a page sends later on, for a live value that is at some of the places */
+function getLaterCases(random: Random, entries: readonly Entry[], checks: Checks): Case[] {
   const all = entries.flatMap((entry, place) => {
     if (entry.kind === 'live') return [{ place, type: entry.later.a }]
     return []
   })
   if (all.length === 0) return []
-  const some = all.filter(() => random.once(2))
+  const places = all.filter(() => random.once(2)).map(({ place }) => place)
   const { type = 'any' } = random.pick(all)
-  return [{ places: some.map(({ place }) => place), value: random.getValue(entries, type) }]
+  const value = random.getValue(entries, type)
+  const question = `L[${places.map((place) => `${place};`).join('')}]${writeValue(value)}\n`
+  return [{ question, answer: checks.getLaterAnswer(places, value) }]
+}
+
+async function compareSmall(part: number, parts: number): Promise<void> {
+  const comparison = new Comparison()
+  for (const sizes of SIZES) {
+    for (const cases of getSmallCases(sizes, part, parts)) await comparison.add(cases)
+  }
+  await comparison.end()
+}
+
+async function compareRandom(seed: number, count: number): Promise<void> {
+  const comparison = new Comparison()
+  for (const cases of getRandomCases(seed, count)) await comparison.add(cases)
+  await comparison.end()
 }
 
 /** All texts of up to six of these characters */
@@ -236,51 +238,51 @@ async function compareNumbers(): Promise<void> {
   const comparison = new Comparison()
   let texts = ['']
   for (let length = 0; length <= 6; length++) {
-    for (const text of texts) {
-      let answer = '0'
-      if (isNumberText(text)) answer = '1'
-      comparison.add(`N"${text}"\n`, answer, '')
-      await comparison.compareSome()
+    for (let start = 0; start < texts.length; start += 1000) {
+      const cases = texts.slice(start, start + 1000).map((text) => {
+        return { question: `N"${text}"\n`, answer: String(Number(isNumberText(text))) }
+      })
+      await comparison.add({ table: '', cases })
     }
     texts = texts.flatMap((text) => [...'-0129.e+ x'].map((character) => text + character))
   }
   await comparison.end()
 }
 
-/** One line for each type: a hash of the answers for all small values */
+function* getCiCases(): Generator<Cases> {
+  yield* getSmallCases(CI_SIZES)
+  yield* getRandomCases(1, CI_RANDOM)
+}
+
+/** One line for each type: a hash of its answers */
 function hash(answers: string[]): string {
   return createHash('sha256').update(answers.join('\n')).digest('hex').slice(0, 8)
 }
 
 async function writeAnswers(): Promise<void> {
   const program = new Program()
-  const values = getSmallValues(CI_SIZES.values)
-  const question = values.map(({ text }) => `V${text}\n`).join('')
   const lines: string[] = []
-  for (const entries of getTypes(CI_SIZES.types)) {
-    lines.push(hash(await program.ask(writeTable(entries) + question, values.length)))
+  for (const { table, cases } of getCiCases()) {
+    const questions = cases.map(({ question }) => question).join('')
+    lines.push(hash(await program.ask(table + questions, cases.length)))
   }
   program.end()
   writeFileSync(ANSWERS, `${lines.join('\n')}\n`)
-  console.log(`${lines.length} types, ${lines.length * values.length} cases`)
 }
 
 function compareWithAnswers(): void {
   const proven = readFileSync(ANSWERS, 'utf8').trimEnd().split('\n')
-  const values = getSmallValues(CI_SIZES.values)
   let count = 0
+  let types = 0
   let different = 0
-  for (const entries of getTypes(CI_SIZES.types)) {
-    const checks = new Checks(entries)
-    const answers = values.map(({ value, text }) => checks.getAnswer(value, text))
-    if (hash(answers) !== proven[count]) {
-      different++
-      if (different <= 20) console.log(`Another answer than the proven one for ${JSON.stringify(entries)}`)
-    }
-    count++
+  for (const { table, cases } of getCiCases()) {
+    count += cases.length
+    if (hash(cases.map(({ answer }) => answer)) === proven[types++]) continue
+    different++
+    if (different <= 20) console.log(`Another answer than the proven one, for a value of ${table}`)
   }
-  console.log(`${count * values.length} cases of ${count} types, ${different} types different`)
-  if (count !== proven.length || different > 0) process.exitCode = 1
+  console.log(`${count} cases of ${types} types, ${different} types different`)
+  if (types !== proven.length || different > 0) process.exitCode = 1
 }
 
 const [mode, first, second] = process.argv.slice(2)
