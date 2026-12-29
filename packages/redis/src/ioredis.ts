@@ -22,7 +22,7 @@ export {
   isUnsent,
   isTimedOut,
   commandTimeoutOf,
-  lastClusterReply,
+  replyOf,
   slotOf,
   servingNode,
   nodeAddress,
@@ -119,24 +119,31 @@ class StoreRequest extends Command {
    *  longer has its script (NOSCRIPT), which that socket then forgets: the request ran
    *  nothing, and a resend goes as EVAL. */
   lostScript(error: unknown): boolean {
-    if (this.script === undefined || !isReplyError(error) || !error.message.startsWith('NOSCRIPT ')) {
-      return false
-    }
-    if (this.socket !== undefined) sockets.get(this.socket)?.ran.delete(this.script.sha)
+    if (!replyOf(error)?.startsWith('NOSCRIPT ')) return false
+    this.forgetScript()
     return true
+  }
+
+  /** The node it was written to may have refused it before it read the script. */
+  private forgetScript(): void {
+    if (this.script === undefined || this.socket === undefined) return
+    sockets.get(this.socket)?.ran.delete(this.script.sha)
   }
 
   /** What `error` leaves open: ioredis also fails with a lost connection a request it never wrote to
    *  it, or that another node refused. */
   mayHaveRun(error: unknown): boolean {
-    return this.unanswered || isReplyError(error) || lastClusterReply(error) !== undefined
+    return this.unanswered || replyOf(error) !== undefined
   }
 
   /** From its `sendCommand()` on, as a Cluster then hears each refusal through `reject`. */
   watchRefusals(): void {
     const { reject } = this
     this.reject = (error) => {
-      if (isReplyError(error)) this.unanswered = false
+      if (isReplyError(error)) {
+        this.unanswered = false
+        this.forgetScript()
+      }
       reject(error)
     }
   }
@@ -397,18 +404,18 @@ function commandTimeoutOf(redis: RedisClient): number | undefined {
  *  reply ends the command, whatever it is. */
 const GAVE_UP = /^Too many Cluster redirections\. Last error: ReplyError: /
 
-/** The reply that ended a Cluster command ioredis gave up once its redirections ran
- *  out, as Redis worded it. Every try before it was redirected, so it didn't run:
- *  ioredis tries a command again only on MOVED, ASK, TRYAGAIN and CLUSTERDOWN, each
+/** The reply that ended a command, as Redis worded it, also where ioredis gave the command up
+ *  on a Cluster once its redirections ran out. Every try before that one was redirected, so it
+ *  didn't run: ioredis tries a command again only on MOVED, ASK, TRYAGAIN and CLUSTERDOWN, each
  *  answered before the command runs, as the backend's command client never retries a
  *  closed connection (`retryDelayOnFailover: 0`, `createCommandClient()`). So the
  *  last reply tells what the command did. */
-function lastClusterReply(error: unknown): string | undefined {
+function replyOf(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined
-  if (isRedirection(error)) return error.message
   const gaveUp = GAVE_UP.exec(error.message)
-  if (gaveUp === null) return undefined
-  return error.message.slice(gaveUp[0].length)
+  if (gaveUp !== null) return error.message.slice(gaveUp[0].length)
+  if (isReplyError(error)) return error.message
+  return undefined
 }
 
 /** An error Redis replied with, as ioredis gives it: by its name, as an app may load
@@ -454,7 +461,7 @@ function createCommandClient(redis: RedisClient): RedisClient {
   if (isCluster(redis)) {
     commands = redis.duplicate([], {
       scaleReads: 'master',
-      // A closed connection fails its command (`lastClusterReply()` counts on it).
+      // A closed connection fails its command (`replyOf()` counts on it).
       retryDelayOnFailover: 0,
       enableOfflineQueue: false,
       // How soon a failover is seen by the subscriptions, which its slot map tells
