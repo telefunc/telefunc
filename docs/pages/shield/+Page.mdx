@@ -83,9 +83,11 @@ It refuses undeclared fields, `NaN`, infinite numbers and invalid dates. Values 
 
 ### Limitations
 
-The build fails if TypeScript can't find an argument's type or if it depends on a type parameter, as in `Pick<User, Key>`.
+Telefunc checks each argument separately, using the constraint of each type parameter.
+For `key: K, value: User[K]`, use `shield()` with a schema for the pair if the value must match the key.
+
+The build fails if Telefunc can't resolve an argument's type, e.g. `Pick<User, Key>` when `Key` varies by call.
 For fixed keys, use e.g. `Pick<User, 'id'>`. Use `Partial<User>` only if every field is optional.
-If the keys vary by call, use `shield()`.
 
 On [StackBlitz](https://stackblitz.com) or without Telefunc's Vite or Webpack plugin (e.g. with <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>), use `shield()`. TypeScript infers the argument types from it.
 
