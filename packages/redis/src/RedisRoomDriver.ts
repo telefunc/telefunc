@@ -27,6 +27,8 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   CommitOptions,
   ExpiringCellsRead,
   CommitTarget,
@@ -108,6 +110,11 @@ class RedisRoomDriver implements RoomDriver {
 
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     return this.connection.run(REDIS_COMMANDS.headExchange, { roomId, expected, next })
+  }
+
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    const laneKey = this.kit.encodeLaneKey(this.kit.OPERATION_COMMIT_LANE)
+    return this.connection.run(REDIS_COMMANDS.checkIn, { roomId, inc, laneKey, request })
   }
 
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {

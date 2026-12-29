@@ -4,6 +4,7 @@ export {
   ROOM_CLOUDFLARE_PREFIX,
   ROOM_HEARTBEAT_INTERVAL_MS,
   ROOM_LEASE_TTL_MS,
+  ROOM_LAST_CALL_MS,
   ROOM_REPLAY_HOLD_BYTES_MAX,
   ROOM_REPLAY_HOLD_ENTRY_BYTES,
   ROOM_TAIL_ATTACH_TIMEOUT_MS,
@@ -27,9 +28,13 @@ export {
 }
 
 const ROOM_HEARTBEAT_INTERVAL_MS = 30_000
-// Four heartbeats: a server's lease in a room lapses only after several
+// Three heartbeats: a server's lease in a room lapses only after several
 // renewals in a row were missed.
-const ROOM_LEASE_TTL_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
+const ROOM_LEASE_TTL_MS = ROOM_HEARTBEAT_INTERVAL_MS * 3
+// What a lapsed lease gets once more before it is ended: time for its server's next
+// heartbeat. A second less than one, so the next heartbeat of the server that found it
+// lapsed ends it, where the whole interval would have it come just too early.
+const ROOM_LAST_CALL_MS = ROOM_HEARTBEAT_INTERVAL_MS - 1_000
 // The live frames a holder's replays hold back; past it they go out at once, and a
 // retained frame read later goes out only on a lane the holder got nothing on meanwhile.
 const ROOM_REPLAY_HOLD_BYTES_MAX = 1024 * 1024
@@ -72,8 +77,7 @@ const ROOM_DEPARTING_RECORD_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
 // The largest departing record that says who left: half of what a Durable Object's row
 // takes, the smallest limit of a store.
 const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
-// A lease on work that another server takes over once it lapses: a close's,
-// and a reap's claim on a lapsed lease.
+// A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */

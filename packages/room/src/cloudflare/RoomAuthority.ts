@@ -1,5 +1,5 @@
 export { RoomAuthority }
-export type { AcceptedCommitWire, CommitWire, OperationWire, RegisterWire, RenewWire }
+export type { AcceptedCommitWire, CheckInWire, CommitWire, OperationWire, RegisterWire, RenewWire }
 
 // A room's authority owns its time, state and fanout.
 
@@ -17,6 +17,8 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   CommitOptions,
   CommitTarget,
   RetainedFrame,
@@ -83,6 +85,7 @@ import {
 } from './routes.js'
 import {
   compareExchangeCells,
+  cellLapsed,
   heldCell,
   compareExchangeHead,
   dropCellPrefix,
@@ -93,6 +96,8 @@ import {
   hasIncarnation,
   nextMaintenanceDeadline,
   readCells,
+  storedCells,
+  keepCell,
   readCellPage,
   readLiveHead,
   readListedEntry,
@@ -205,6 +210,9 @@ type RegisterWire = LeaseRegistered | 'dropped'
 /** A route renewed, lapsed on its own, or deleted with its dropped incarnation. */
 type RenewWire = 'renewed' | 'lapsed' | 'dropped'
 
+/** A check-in's answer, with that of each route it renewed. */
+type CheckInWire = { checked: CheckedIn; renewals: RenewWire[] }
+
 const ROOM_MAINTENANCE_RETRY_MS = 30_000
 /** When the alarm hands on a stored commit whose hand-on this run of the object hasn't settled. */
 const ROOM_HANDOFF_RESUME_MS = 10_000
@@ -285,6 +293,28 @@ class RoomAuthority {
     return readCells(this.ctx.storage.sql, inc, cellSelection(sel), Date.now())
   }
 
+  /** A server's check-in, which also renews its routes here. */
+  async checkIn(inc: string, request: CheckIn, routes: RouteInstallation[]): Promise<CheckInWire> {
+    const renewals = await this.renewRoutes(routes)
+    return { checked: this.checkedIn(inc, request, Date.now()), renewals }
+  }
+
+  private checkedIn(inc: string, { keep, keys, lapsing }: CheckIn, now: number): CheckedIn {
+    const { sql } = this.ctx.storage
+    const head = readLiveHead(sql, now)
+    if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
+    const kept = keep !== undefined && keepCell(sql, inc, keep, now)
+    return {
+      kind: 'checked-in',
+      kept,
+      head: publicHead(head, head.config),
+      cells: storedCells(sql, inc, cellSelection({ keys }), now).cells,
+      lapsed: storedCells(sql, inc, cellSelection({ prefix: lapsing }), now).lapsed,
+      controlSeq: this.sequences.last(sequenceKey(inc, CONTROL_LANE_KEY))?.seq ?? 0,
+      now,
+    }
+  }
+
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
     return readExpiringCells(this.ctx.storage.sql, inc, keys, Date.now())
   }
@@ -295,12 +325,7 @@ class RoomAuthority {
 
   async compareExchangeCells(inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     const now = Date.now()
-    const outcome = this.transaction(
-      (tx) => compareExchangeCells(tx, { inc, exchange, now }),
-      (result) => result.kind === 'extended',
-    )
-    if (outcome.kind === 'extended') return { kind: 'committed', counters: new Map() }
-    return outcome
+    return this.transaction((tx) => compareExchangeCells(tx, { inc, exchange, now }))
   }
 
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
@@ -317,7 +342,7 @@ class RoomAuthority {
     if (snapshot === null || !commitPreconditionHolds(snapshot.head, commit)) {
       return { kind: 'stale-incarnation' }
     }
-    const unheld = opts?.required && this.unheldCell(snapshot, inc, opts.required, now)
+    const unheld = opts?.required && this.unheldCell(snapshot, inc, opts.required)
     if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
 
     const key = encodeLaneKey(lane)
@@ -356,16 +381,9 @@ class RoomAuthority {
     return this.snapshot
   }
 
-  /** Cache found cells until the first live one can lapse. */
-  private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells, now: number): string | undefined {
+  private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells): string | undefined {
     return unheldRequiredCell(required, (key) =>
-      getOrCreate(snapshot.cells, key, () => {
-        const cell = heldCell(this.ctx.storage.sql, inc, key, now)
-        if (cell?.lapsesAt != null && !cell.lapsed) {
-          snapshot.until = Math.min(snapshot.until, cell.lapsesAt + 1)
-        }
-        return cell
-      }),
+      getOrCreate(snapshot.cells, key, () => heldCell(this.ctx.storage.sql, inc, key)),
     )
   }
 
@@ -499,8 +517,8 @@ class RoomAuthority {
     }
     const { value, writes } = recordRequest(request, {
       now,
-      cell: (key) => heldCell(sql, inc, key, now)?.bytes,
-      lapsed: (key) => heldCell(sql, inc, key, now)?.lapsed === true,
+      cell: (key) => heldCell(sql, inc, key),
+      lapsed: (key) => cellLapsed(sql, inc, key, now),
     })
     if (lease !== null && writesNothing(writes)) return { kind: 'unwritten', value }
     const applied = applyOperation(tx, { inc, value, writes, now })
@@ -929,7 +947,7 @@ function applyOperation<Value>(
   if (writes.counts.length > 0) counts = writes.counts
   const exchange = { expect: [], mutations: writes.mutations, counts }
   const exchanged = compareExchangeCells(tx, { inc, exchange, now })
-  assert(exchanged.kind === 'committed' || exchanged.kind === 'extended')
+  assert(exchanged.kind === 'committed')
   for (const member of writes.members) {
     sequences.forget(sequenceKey(inc, encodeLaneKey({ kind: 'inbox', member })), undo)
     sequences.forget(sequencePrefix(inc) + binaryLaneKeyPrefix(member), undo)
@@ -943,21 +961,13 @@ function applyOperation<Value>(
   if (writes.commit !== null) {
     handoff = storeControlHandoff(tx, { inc, payload: writes.commit, now })
   }
-  let counters: Map<string, CellCounter>
-  if (exchanged.kind === 'committed') counters = exchanged.counters
-  else counters = new Map()
   return {
     kind: 'done',
     value,
-    counters,
+    counters: exchanged.counters,
     handoff,
     expiring: writes.expiring.length > 0,
-    wrote:
-      exchanged.kind === 'committed' ||
-      writes.prefixes.length > 0 ||
-      writes.members.length > 0 ||
-      writes.expiring.length > 0 ||
-      handoff !== null,
+    wrote: !writesNothing(writes),
   }
 }
 

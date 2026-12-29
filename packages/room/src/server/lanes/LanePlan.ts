@@ -34,11 +34,11 @@ type LaneDelivery =
     }
   | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its roster read again, a hold on what they bring from
- *  the first that dropped on, a catch-up with the authority once each is back (a closed
- *  room's lanes too), a look at the heartbeat, as the lanes changed, or the mark a control
- *  subscription, new or recovered, starts at. */
-type LaneEvent = 'roster-needed' | 'lanes-cut' | 'lanes-back' | 'gapped' | 'lanes-changed' | 'control-subscribed'
+/** What the lanes ask of the view: its first roster, a hold on the messages they bring from
+ *  the first cut on, a check-in with the room once each is back (a closed room's lanes too),
+ *  the end of a view that missed messages, a look at the heartbeat, as the lanes changed, or
+ *  a look at what committed before the control lane's subscription was ready. */
+type LaneEvent = 'roster-needed' | 'messages-cut' | 'lanes-back' | 'gapped' | 'lanes-changed' | 'control-subscribed'
 
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
@@ -157,6 +157,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** Whether this process owns an inbox, which a member it owns reads. */
   get ownsInbox(): boolean {
     return this.inbox.size > 0
+  }
+
+  /** Whether something here needs to know who is in the room. */
+  get needsRoster(): boolean {
+    return !this.model.closed && (this.roles.listened || this.wants.wantsBinary)
   }
 
   get controlEstablished(): boolean {
@@ -296,19 +301,13 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     const model = this.model
     const open = !model.closed
     const observing = open && this.roles.observed
-    const becomesObserved = observing && !this._observing
     if (observing) this.control.start()
     else this.control.stop()
     this._observing = observing
     if (open && (this.roles.tailHeld || this.wants.wantsText)) this.semantic.start()
     else this.semantic.stop()
     this.syncPresenceLane()
-    const needsRoster = this.roles.listened || (open && this.wants.wantsBinary)
-    // A known roster is read again for a new observer; an unknown one,
-    // once something here needs it.
-    const rereadsRoster = becomesObserved && model.rosterKnown
-    const readsRoster = open && !model.rosterKnown && needsRoster
-    if (rereadsRoster || readsRoster) this.owner.laneEvent('roster-needed')
+    if (!model.rosterKnown && this.needsRoster) this.owner.laneEvent('roster-needed')
     this.syncDemandLane()
     this.owner.laneEvent('lanes-changed')
   }
@@ -716,11 +715,12 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
 
   onLaneCut(lane: LaneSubscription): void {
     this.cutLanes.add(lane)
-    this.owner.laneEvent('lanes-cut')
+    const { kind } = lane.address
+    if (kind === 'control' || kind === 'demand' || kind === 'presence') return
+    this.owner.laneEvent('messages-cut')
   }
 
-  /** An ended lane isn't subscribed again: the view's catch-up finds a dropped
-   *  incarnation's close. */
+  /** An ended lane isn't subscribed again: a check-in finds a dropped incarnation's close. */
   onLaneBack(lane: LaneSubscription): void {
     this.cutLanes.delete(lane)
     if (!this.cut) this.owner.laneEvent('lanes-back')

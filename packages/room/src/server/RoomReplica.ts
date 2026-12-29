@@ -147,7 +147,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The served handles that take what a lane carries: those with a listener or a tail. A
    *  message goes to each, so it costs nothing per handle that takes none. */
   private readonly receivers = new Set<RoomHandle>()
-  /** Null unless a lane dropped. */
+  /** Null unless a lane that brings messages dropped. */
   private missed: MissedDeliveries | null = null
   /** What the served handles are to the room, which the lane plan reads. */
   private readonly roles = {
@@ -233,7 +233,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The view shows every member that joined until now. */
   async catchUpMembers(): Promise<void> {
-    await this.authority.checkCoverage()
+    await this.authority.catchUpMembers()
     this.staleReads.caughtUp()
   }
 
@@ -616,26 +616,28 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return this.missed?.senders ?? null
   }
 
-  /** `LanePlanOwner`: the roster read again, a hold on what the lanes bring, a catch-up with
-   *  the authority, which finds a close the lanes missed, the end of a view that missed
-   *  messages, the heartbeat, which runs while the lanes need it, or the mark a control
-   *  subscription starts at. */
+  /** `LanePlanOwner`: the first roster read, a hold on the messages the lanes bring, a
+   *  check-in with the room, which finds what the lanes missed, a close too, the end of a
+   *  view that missed messages, or the heartbeat, which runs while the lanes need it. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
-      case 'lanes-cut':
+      case 'messages-cut':
         this.missed ??= new MissedDeliveries()
         return
       case 'lanes-back':
-        return void this.authority.reconcileAuthority().catch(reportRoomError)
+        return void this.heartbeat.checkIn().catch(reportRoomError)
       case 'gapped':
         return this.disconnect()
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
       case 'control-subscribed':
-        return this.authority.controlSubscribed()
+        this.authority.controlSubscribed()
+        // Else the check-in waits until every lane is back.
+        if (!this.lanePlan.cut) void this.heartbeat.checkIn().catch(reportRoomError)
+        return
     }
   }
 

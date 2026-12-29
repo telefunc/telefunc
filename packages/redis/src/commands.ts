@@ -26,6 +26,8 @@ import type {
   RoomHead,
   RoomSubscriptionSource,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   ExpiringCellsRead,
   RequiredCells,
   RoomPlaneKit,
@@ -653,13 +655,8 @@ return '{"head":' .. cjson.encode(head) .. '}'
 // whether it lapsed by `now` ('1' or '0'), to reply. With beside, each such cell also
 // gets what its reference names: 'none' where the cell has none (as does every cell
 // outside of), else 'cell' and the named cell's value, or 'gone' where that cell is
-// absent or lapsed, so a reply's tag ends ':beside'.
+// absent, so a reply's tag ends ':beside'.
 const CELLS_REPLY_LUA = `
-local function tf_lapsed(key, now)
-  local raw_lapse = redis.call('HGET', KEYS[5], key)
-  ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. key")}
-  return lapsed
-end
 local function tf_cells_reply(reply, keys, first, now, beside, of, reference, target)
   beside = beside == '1'
   if beside then reply[1] = reply[1] .. ':beside' end
@@ -669,7 +666,9 @@ local function tf_cells_reply(reply, keys, first, now, beside, of, reference, ta
       reply[#reply + 1] = keys[i]
       reply[#reply + 1] = value
       reply[#reply + 1] = redis.call('HGET', KEYS[4], keys[i])
-      reply[#reply + 1] = tf_lapsed(keys[i], now) and '1' or '0'
+      local raw_lapse = redis.call('HGET', KEYS[5], keys[i])
+      ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. keys[i]")}
+      reply[#reply + 1] = lapsed and '1' or '0'
       if beside then
         local named = false
         if string.sub(keys[i], 1, #of) == of then
@@ -680,7 +679,6 @@ local function tf_cells_reply(reply, keys, first, now, beside, of, reference, ta
           reply[#reply + 1] = ''
         else
           local cell = redis.call('HGET', KEYS[3], target .. named)
-          if cell and tf_lapsed(target .. named, now) then cell = false end
           reply[#reply + 1] = cell and 'cell' or 'gone'
           reply[#reply + 1] = cell or ''
         end
@@ -700,6 +698,52 @@ if ARGV[6] == 'prefix' then
   keys, first = redis.call('ZRANGEBYLEX', KEYS[2], '[' .. ARGV[7], '(' .. ARGV[7] .. '\\255'), 1
 end
 return tf_cells_reply({'cells', string.format('%.0f', now)}, keys, first, now, ARGV[2], ARGV[3], ARGV[4], ARGV[5])
+`
+
+// A server's check-in (`CheckIn`): its cell written again, at a version of its own, as a
+// plan that read it lapsed expects the version it read; then what the server asked.
+//   KEYS: [1]=head [2]=cell-index [3]=values [4]=versions [5]=lapses [6]=control order
+//   [7]=rev ARGV: [1]=inc [2..4]=the key of the cell to keep, its bytes and its lapse in
+//   ms ('' three times for none) [5]=the prefix of the lapsed cells [6..]=the cell keys
+//   Reply: {'checked-in', now, '1' where it kept the cell or '0', the head, the control
+//   lane's place, {key, value, ...}, {lapsed key, ...}}
+const CHECK_IN_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${ORDER_RECORD_LUA}
+local now = tf_now()
+${headReadLua('KEYS[1]')}
+local head = tf_live_head(raw_head, KEYS[1], now)
+if not head or head.inc ~= ARGV[1] or head.state ~= 'open' then return {'stale-incarnation'} end
+${heldCallLua('local raw_order', 'string', "'GET', KEYS[6]", 'KEYS[6]')}
+local place = tf_lane_order(raw_order)
+if not place then ${orderRefusal('KEYS[6]')} end
+${holdsCheckLua('KEYS[2]', CELL_HOLDS[3])}
+${holdsCheckLua('KEYS[3]', CELL_HOLDS[4])}
+${holdsCheckLua('KEYS[4]', CELL_HOLDS[5])}
+${holdsCheckLua('KEYS[5]', CELL_HOLDS[6])}
+local kept = ARGV[2] ~= '' and redis.call('HGET', KEYS[3], ARGV[2])
+local lapsed_keys = {}
+for _, key in ipairs(redis.call('ZRANGEBYLEX', KEYS[2], '[' .. ARGV[5], '(' .. ARGV[5] .. '\\255')) do
+  local raw_lapse = redis.call('HGET', KEYS[5], key)
+  ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. key")}
+  if lapsed and not (kept and key == ARGV[2]) then lapsed_keys[#lapsed_keys + 1] = key end
+end
+local cells = {}
+for i = 6, #ARGV do
+  local value = redis.call('HGET', KEYS[3], ARGV[i])
+  if value then
+    cells[#cells + 1] = ARGV[i]
+    cells[#cells + 1] = value
+  end
+end
+if kept then
+  ${incrementableLua('KEYS[7]')}
+  tf_allowed('INCR', KEYS[7])
+  tf_allowed('HSET', KEYS[4], '', '')
+  if kept ~= ARGV[3] then redis.call('HSET', KEYS[3], ARGV[2], ARGV[3]) end
+  redis.call('HSET', KEYS[4], ARGV[2], redis.call('INCR', KEYS[7]))
+  redis.call('HSET', KEYS[5], ARGV[2], string.format('%.0f', now + tonumber(ARGV[4])))
+end
+return {'checked-in', string.format('%.0f', now), kept and '1' or '0', raw_head,
+  string.format('%.0f', place), cells, lapsed_keys}
 `
 
 // The expiring cells of the keys that Redis hasn't expired yet, after the
@@ -961,10 +1005,9 @@ const COMMIT_KEYS = {
   retainedLanes: 11,
   /** The member each retained frame of a lane other than a binary one is from. */
   retainedOwners: 12,
-  cellLapses: 13,
   /** The lane's kept messages (`KEEP_LUA`). */
-  kept: 14,
-  keptOlder: 15,
+  kept: 13,
+  keptOlder: 14,
 } as const
 
 /** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). */
@@ -1025,7 +1068,6 @@ const COMMIT_HOLD = {
   trackLanes: 'set',
   retainedLanes: 'set',
   retainedOwners: 'hash',
-  cellLapses: 'hash',
 } satisfies Partial<Record<keyof typeof COMMIT_KEYS, Hold>>
 
 /** Lua that takes `raw_order`, what a lane's order record at `orderKey` answered, into the
@@ -1039,7 +1081,7 @@ if not base then ${orderRefusal(orderKey)} end`
 
 const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}
 local head_key, order_key, incarnation_keys_key = ${COMMIT_KEY.head}, ${COMMIT_KEY.order}, ${COMMIT_KEY.incarnationKeys}
-local cell_values_key, cell_lapses_key = ${COMMIT_KEY.cellValues}, ${COMMIT_KEY.cellLapses}
+local cell_values_key = ${COMMIT_KEY.cellValues}
 local retained_key, retained_lanes_key = ${COMMIT_KEY.retained}, ${COMMIT_KEY.retainedLanes}
 local owners_key, track_lanes_key = ${COMMIT_KEY.retainedOwners}, ${COMMIT_KEY.trackLanes}
 local member_retained_key, track_retained_key = ${COMMIT_KEY.memberRetained}, ${COMMIT_KEY.trackRetained}
@@ -1059,8 +1101,7 @@ if head and head.inc == ${COMMIT_ARG.inc} then
   end
 end
 if not ok then return '{"kind":"stale-incarnation"}' end
--- Each required cell is there, and one under the beside's of has a reference whose target is there, not lapsed: a
--- cell's lapse field is there exactly while the cell is.
+-- Each required cell is there, and one under the beside's of has a reference whose target is there.
 local required_beside, required_of = ${COMMIT_ARG.requiredBeside} == '1', ${COMMIT_ARG.requiredOf}
 for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   local key = ARGV[i]
@@ -1069,13 +1110,7 @@ for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   if held and required_beside and string.sub(key, 1, #required_of) == required_of then
     local reference = ${COMMIT_ARG.requiredReference} .. string.sub(key, #required_of + 1)
     local named = redis.call('HGET', cell_values_key, reference)
-    held = false
-    if named then
-      local target = ${COMMIT_ARG.requiredTarget} .. named
-      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, "'HGET', cell_lapses_key, target", 'cell_lapses_key')}
-      ${lapsedLua('lapsed', 'raw_lapse', 'now', "cell_lapses_key .. ' of ' .. target")}
-      held = raw_lapse ~= false and not lapsed
-    end
+    held = named and redis.call('HEXISTS', cell_values_key, ${COMMIT_ARG.requiredTarget} .. named) == 1
   end
   if not held then
     return '{"kind":"stale-cell","index":' .. (i - ${COMMIT_ARGS.requiredCells + 1}) .. '}'
@@ -1651,6 +1686,26 @@ const REDIS_COMMANDS = {
     },
     parse: (reply): CellsRead => cellsRead(reply),
   }),
+  checkIn: command({
+    writes: true,
+    script: scriptOf(CHECK_IN_LUA),
+    numberOfKeys: 7,
+    binaryReply: true,
+    invoke: (prefix, { roomId, inc, laneKey, request }: RoomInc & { laneKey: string; request: CheckIn }) => {
+      const { keep, keys, lapsing } = request
+      let kept: (string | Buffer)[] = ['', '', '']
+      if (keep !== undefined) kept = [keep.key, toBuffer(keep.bytes), String(keep.lapsesInMs)]
+      return {
+        keys: [
+          ...cellReadKeys(prefix, { roomId, inc }),
+          orderKey(prefix, roomId, inc, laneKey),
+          revKey(prefix, roomId, inc),
+        ],
+        argv: [inc, ...kept, lapsing, ...keys],
+      }
+    },
+    parse: (reply): CheckedIn => checkedIn(reply),
+  }),
   readExpiringCells: command({
     writes: false,
     script: scriptOf(READ_EXPIRING_CELLS_LUA),
@@ -2120,6 +2175,22 @@ function encodeNext(next: HeadNext): string {
   return JSON.stringify(payload)
 }
 
+function checkedIn(reply: unknown): CheckedIn {
+  const [kind, now, kept, head, controlSeq, cells, lapsed] = list(reply)
+  if (bytes(kind).toString() === 'stale-incarnation') return { kind: 'stale-incarnation' }
+  const read = new Map<string, Uint8Array>()
+  eachPair(list(cells), 0, (key, value) => read.set(bytes(key).toString(), Uint8Array.from(bytes(value))))
+  return {
+    kind: 'checked-in',
+    now: Number(bytes(now).toString()),
+    kept: bytes(kept).toString() === '1',
+    head: publicHead(JSON.parse(bytes(head).toString())),
+    controlSeq: Number(bytes(controlSeq).toString()),
+    cells: read,
+    lapsed: new Set(list(lapsed).map((key) => bytes(key).toString())),
+  }
+}
+
 /** A cells read script's reply: its tag, the time it read at, a full page's last key
  *  (`after`), then each cell's key, value, version and whether it lapsed, followed under a
  *  ':beside' tag by what its reference names (`CELLS_REPLY_LUA`). */
@@ -2297,7 +2368,6 @@ function commitInvocation(
   keys[COMMIT_KEYS.trackLanes] = trackLanes
   keys[COMMIT_KEYS.retainedLanes] = retainedLanesKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.retainedOwners] = retainedOwnersKey(prefix, roomId, inc)
-  keys[COMMIT_KEYS.cellLapses] = cellLapsesKey(prefix, roomId, inc)
   const [kept, keptOlder] = keptKeys(prefix, roomId, inc, laneKey)
   keys[COMMIT_KEYS.kept] = kept
   keys[COMMIT_KEYS.keptOlder] = keptOlder

@@ -1,6 +1,6 @@
-// A member counts as a participant only while its own lease can host, as the store observes it beside the member's
-// cell, on Redis and Valkey: a lease claimed by a reap, lapsed or removed
-// hosts no one, whatever the order of the reads and the reaps around it.
+// A member counts as a participant only while its own lease hosts it, as the store observes it beside the member's
+// cell, on Redis and Valkey: a lease a reap ended or removed hosts no one, whatever the order of the reads and the
+// reaps around it.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
@@ -15,41 +15,27 @@ import type {
   OperationResult,
   OperationValue,
 } from '@telefunc/room/backend'
-import { hostingLease, joinedByAnotherServer, leaveRecordBytes } from '../test/servers.js'
-import { endReached, reached, runs, STORES } from '../test/stores.js'
+import {
+  endLease,
+  hostingLease,
+  incarnationOf,
+  joinedByAnotherServer,
+  lapseLease,
+  leaveRecordBytes,
+} from '../test/servers.js'
+import { endReached, reached, runs, STORES, until } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 afterAll(() => endReached())
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
 
 /** What the Redis backend commits at most (packages/redis/src/commands.ts). */
 const CEILING = 28 * 1024 * 1024
-
-/** The incarnation whose cells are `values`. */
-function incarnationOf(values: string): string {
-  return values.slice(0, -':values'.length)
-}
-
-/** Lets `lease` of the incarnation whose cells are `values` lapse, as the backend keeps a cell's lapse. */
-async function lapseLease(admin: Redis, values: string, lease: string) {
-  await admin.hset(`${incarnationOf(values)}:lapses`, `session:${lease}`, '0')
-}
-
-/** Moves `lease` to `cleaner`'s claim, a cell lapsing 15 s from now by the store's clock, as a reap's claim does. */
-async function claimLease(admin: Redis, values: string, lease: string, cleaner: string) {
-  const incarnation = incarnationOf(values)
-  const [seconds, micros] = await admin.time()
-  const claim = `session:claim:${lease}`
-  await removeCell(admin, values, `session:${lease}`)
-  await admin.hset(values, claim, cleaner)
-  await admin.hset(`${incarnation}:versions`, claim, crypto.randomUUID())
-  await admin.zadd(`${incarnation}:cells`, 0, claim)
-  await admin.hset(
-    `${incarnation}:lapses`,
-    claim,
-    String(Number(seconds) * 1000 + Math.floor(Number(micros) / 1000) + 15_000),
-  )
-}
+/** How often a server checks in with its rooms (packages/room/src/server/common/constants.ts). */
+const CHECK_IN_EVERY_MS = 30_000
 
 /** Removes the cell `key` of the incarnation whose cells are `values`, as the backend removes one. */
 async function removeCell(admin: Redis, values: string, key: string) {
@@ -92,11 +78,11 @@ async function observed(id: string, member: string) {
   return { listed, count: info?.count, sent }
 }
 
-describe.runIf(runs)('a member whose lease a reap claimed, while the reap is refused', () => {
+describe.runIf(runs)('a member whose lease a reap ended, and then stopped', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: is no participant: not listed, not counted, and a send to it is told it is gone`, async () => {
+    it(`${store.name}: is no participant, and the next reader removes it with its lease`, async () => {
       const admin = await reached(store)
-      const id = `hosting-claimed-${i}`
+      const id = `hosting-ended-${i}`
       await Room.create(id)
       const member = await joinedByAnotherServer(String(admin.options.host), id)
       const { values, lease } = await hostingLease(admin, id, member)
@@ -104,10 +90,58 @@ describe.runIf(runs)('a member whose lease a reap claimed, while the reap is ref
       beforeOperation(id, 'leave', refused)
       await Room.getParticipants(id).catch(() => {})
       vi.restoreAllMocks()
+      const ended = `session:ended:${lease}`
+      const stopped = await admin.hexists(values, ended)
       const seen = await observed(id, member)
+      const left = [await admin.hexists(values, `m:${member}`), await admin.hexists(values, ended)]
       admin.disconnect()
 
-      expect(seen).toEqual({ listed: false, count: 0, sent: true })
+      expect({ stopped, ...seen, left }).toEqual({
+        stopped: 1,
+        listed: false,
+        count: 0,
+        sent: true,
+        left: [0, 0],
+      })
+    }, 60_000)
+  }
+})
+
+describe.runIf(runs)("a server whose lease lapsed, as a stopped server's did", () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: keeps its participant at its next check-in, and removes the stopped server's with its lease`, async () => {
+      const admin = await reached(store)
+      const id = `hosting-check-in-${i}`
+      // Opens the subscriber's connection, whose pings then stay on the real clock.
+      await Room.join((await Room.create(`${id}-other`)).id)
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      const room = await Room.create(id)
+      const mine = await room.join()
+      const theirs = await joinedByAnotherServer(String(admin.options.host), id)
+      // The view is caught up: nothing else has the check-in read the roster.
+      const joined = (await Room.get(id)).getParticipants().map((each) => each.id)
+      const left: string[] = []
+      room.onLeave((participant) => left.push(participant.id))
+      const own = await hostingLease(admin, id, mine.id)
+      const { values, lease: stopped } = await hostingLease(admin, id, theirs)
+      await lapseLease(admin, values, own.lease)
+      await lapseLease(admin, values, stopped)
+      await vi.advanceTimersByTimeAsync(CHECK_IN_EVERY_MS)
+      const removed = await until(async () => (await admin.hexists(values, `sm:${stopped}:${theirs}`)) === 0, 10_000)
+      await until(async () => left.length > 0, 10_000)
+      const renewed = Number(await admin.hget(`${incarnationOf(values)}:lapses`, `session:${own.lease}`)) > Date.now()
+      const listed = (await Room.getParticipants(id)).map((each) => each.id)
+      await Room.close(id)
+      await Room.close(`${id}-other`)
+      admin.disconnect()
+
+      expect({ joined, removed, left, renewed, listed }).toEqual({
+        joined: [mine.id, theirs],
+        removed: true,
+        left: [theirs],
+        renewed: true,
+        listed: [mine.id],
+      })
     }, 60_000)
   }
 })
@@ -136,11 +170,11 @@ describe.runIf(runs)('a member joined under a lease the reader’s lease scan mi
       }
       vi.spyOn(RedisRoomDriver.prototype, 'readCellPages').mockImplementation(holdingMembers)
       const reading = Room.getParticipants(id)
-      // P joins under a new lease, which a reap claims and the store then refuses.
+      // P joins under a new lease, which a reap ends.
       const p = await joinedByAnotherServer(host, id)
       const { values, lease } = await hostingLease(admin, id, p)
-      await claimLease(admin, values, lease, 'another reap')
-      // Q joins live after P's claim.
+      await endLease(admin, values, lease)
+      // Q joins live after it.
       const q = await joinedByAnotherServer(host, id)
       held.resolve()
       const listed = (await reading).map((each) => each.id)
@@ -151,22 +185,16 @@ describe.runIf(runs)('a member joined under a lease the reader’s lease scan mi
   }
 })
 
-describe.runIf(runs)('a reader whose claim on a lapsed lease another reap took first', () => {
+describe.runIf(runs)('a reader of a lapsed lease that another reap ended first', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: rereads the members and leaves out the lease’s member`, async () => {
       const admin = await reached(store)
-      const id = `hosting-lost-claim-${i}`
+      const id = `hosting-ended-first-${i}`
       await Room.create(id)
       const member = await joinedByAnotherServer(String(admin.options.host), id)
       const { values, lease } = await hostingLease(admin, id, member)
       await lapseLease(admin, values, lease)
-      // Just before this reader's claim, another reap claims the lease.
-      let first = true
-      beforeOperation(id, 'claimLease', async () => {
-        if (!first) return
-        first = false
-        await claimLease(admin, values, lease, 'another reap')
-      })
+      beforeOperation(id, 'endLease', () => endLease(admin, values, lease))
       const listed = (await Room.getParticipants(id)).map((each) => each.id)
       admin.disconnect()
 
@@ -202,7 +230,7 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
       vi.spyOn(RedisRoomDriver.prototype, 'runJoin').mockImplementation(losingReply)
       await Room.join(id).catch(() => {})
       vi.restoreAllMocks()
-      // A reap claims the lease, and the lease is removed.
+      // A reap ends the lease and removes it.
       const [values] = await admin.keys(`tf:0:room:{${id}}:g:*:values`)
       if (values === undefined) throw new Error(`room ${id} has no cells`)
       const leases = (await admin.hkeys(values)).filter((key) => key.startsWith('session:'))
@@ -220,14 +248,14 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
 
 describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s leave and not a hidden tab’s', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: goes through where the hidden tab is on a lapsed lease: it hosts no one, so it is not checked`, async () => {
+    it(`${store.name}: goes through where the hidden tab is on an ended lease: it hosts no one, so it is not checked`, async () => {
       const admin = await reached(store)
       const id = `hosting-hidden-tab-${i}`
       await Room.create(id)
       const visible = await Room.join(id, { identity: 'u1' })
       const hidden = await joinedByAnotherServer(String(admin.options.host), id, { identity: 'u1', hidden: true })
       const { values, lease } = await hostingLease(admin, id, hidden)
-      await lapseLease(admin, values, lease)
+      await endLease(admin, values, lease)
       // The visible tab's leave is exactly the ceiling; the hidden tab's is 14 bytes over it.
       const reason = 'r'.repeat(CEILING - leaveRecordBytes(visible.id, '', false))
       const removed = await Room.removeParticipant(id, { identity: 'u1', reason }).then(
@@ -246,15 +274,15 @@ describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s 
   }
 })
 
-describe.runIf(runs)('a call over the size whose participant is on a lapsed lease', () => {
+describe.runIf(runs)('a call over the size whose participant is on an ended lease', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: Room.send() by id to it is told the participant is gone, and the lease is reaped`, async () => {
       const admin = await reached(store)
-      const id = `hosting-lapsed-target-${i}`
+      const id = `hosting-ended-target-${i}`
       await Room.create(id)
       const member = await joinedByAnotherServer(String(admin.options.host), id)
       const { values, lease } = await hostingLease(admin, id, member)
-      await lapseLease(admin, values, lease)
+      await endLease(admin, values, lease)
       const told = await Room.send(id, { id: member }, 'x'.repeat(CEILING + 1)).then(
         () => 'resolved',
         (error: unknown) => (error instanceof RoomError ? error.code : String(error)),
@@ -265,9 +293,9 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
       expect({ told, stored }).toEqual({ told: 'PARTICIPANT_NOT_FOUND', stored: 0 })
     }, 60_000)
 
-    it(`${store.name}: Room.removeParticipant() by an identity whose tabs are all on lapsed leases goes through, and the reap removes them`, async () => {
+    it(`${store.name}: Room.removeParticipant() by an identity whose tabs are all on ended leases goes through, and the reap removes them`, async () => {
       const admin = await reached(store)
-      const id = `hosting-lapsed-identity-${i}`
+      const id = `hosting-ended-identity-${i}`
       await Room.create(id)
       const host = String(admin.options.host)
       const tabs = [
@@ -276,7 +304,7 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
       ]
       for (const tab of tabs) {
         const { values, lease } = await hostingLease(admin, id, tab)
-        await lapseLease(admin, values, lease)
+        await endLease(admin, values, lease)
       }
       const removed = await Room.removeParticipant(id, { identity: 'u1', reason: 'r'.repeat(CEILING + 1) }).then(
         () => 'removed',

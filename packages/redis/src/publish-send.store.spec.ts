@@ -12,7 +12,7 @@ import { BackendError } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
 import { atPage } from '../test/page.js'
-import { atAnotherServer, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
+import { atAnotherServer, endLease, hostingLease, joinedByAnotherServer, lapsedLease } from '../test/servers.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES, until } from '../test/stores.js'
 import { headKey } from './keys.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
@@ -158,7 +158,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
     }
 
     for (const by of ['id', 'identity'] as const) {
-      it(`${store.name}: Room.send() by ${by}, found by the store lookup a participant's send() to a participant outside its view takes too, where that lookup would reap a lapsed lease, is refused before its first write`, async () => {
+      it(`${store.name}: Room.send() by ${by}, where finding the participant would reap a lapsed lease, is refused before its first write`, async () => {
         const admin = await reached(store)
         const id = `send-large-${i}-${by}`
         await Room.create(id)
@@ -182,7 +182,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
       }, 60_000)
     }
 
-    it(`${store.name}: a participant's send() of data over the size, to a participant of a room another server created and joined it to, found by its lookup in the store, where that lookup would reap a lapsed lease, is refused before its first write`, async () => {
+    it(`${store.name}: a participant's send() of data over the size, to a participant another server joined, in a room with a lapsed lease, is refused before its first write, with no store lookup`, async () => {
       const admin = await reached(store)
       const id = `participant-send-large-${i}`
       const printed = await atAnotherServer(
@@ -204,7 +204,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
 
       expect({ refused, lookups: lookups.count, changed }).toEqual({
         refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
-        lookups: 1,
+        lookups: 0,
         changed: [],
       })
     }, 60_000)
@@ -232,16 +232,16 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
   }
 })
 
-describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on a lapsed lease', () => {
+describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on an ended lease', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: checks the tab that hosts, as the tab on the lapsed lease hosts no one, before and after the reap, and delivers to it`, async () => {
+    it(`${store.name}: checks the tab that hosts, as the tab on the ended lease hosts no one, before and after the reap, and delivers to it`, async () => {
       const admin = await reached(store)
       const id = `send-checked-reaped-${i}`
       await Room.create(id)
       const first = await joinedByAnotherServer(String(admin.options.host), id, { identity: 'u1' })
       const left = await Room.join(id, { identity: 'u1' })
       const { values, lease } = await hostingLease(admin, id, first)
-      await admin.hset(`${values.slice(0, -':values'.length)}:lapses`, `session:${lease}`, '0')
+      await endLease(admin, values, lease)
       const { assertCommittable } = RedisRoomDriver.prototype
       const checked: string[] = []
       vi.spyOn(RedisRoomDriver.prototype, 'assertCommittable').mockImplementation(function (
@@ -258,7 +258,7 @@ describe.runIf(runs)('Room.send() by identity of a tab that hosts and one on a l
       await left.leave()
       admin.disconnect()
 
-      // A tab on a lapsed lease hosts no one, so the lookup leaves it out: the check runs on the first read and on the
+      // A tab on an ended lease hosts no one, so the lookup leaves it out: the check runs on the first read and on the
       // reread after the reap, each time on the tab that hosts.
       expect({ checked, delivered: receipts.length, listed }).toEqual({
         checked: [left.id, left.id],

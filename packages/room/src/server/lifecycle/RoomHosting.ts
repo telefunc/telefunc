@@ -6,14 +6,15 @@ import type { RoomIncarnation } from '../common/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import { eachInFlight } from '../store/inFlight.js'
-import { holdViews, removeView, renewLease } from '../store/lease.js'
+import { checkIn, type RoomCheck } from '../store/checkIn.js'
+import { holdViews, removeView } from '../store/lease.js'
 import { RoomLease } from '../store/RoomLease.js'
 import { evictMember } from '../store/members.js'
 assertIsNotBrowser()
 
 /** What this process hosts in a room incarnation under its lease: the members its
- *  handles join and the pages' views. The heartbeat calls `maintain()`, which
- *  renews the lease and redoes what failed. */
+ *  handles join and the pages' views. The heartbeat calls `checkIn()`, which
+ *  renews the lease, then `maintain()`, which redoes what failed. */
 class RoomHosting {
   readonly lease = new RoomLease()
   private readonly incarnation: RoomIncarnation
@@ -52,11 +53,21 @@ class RoomHosting {
     this.unevicted.add(id)
   }
 
-  /** Renews the lease and evicts again whom it failed to; once the lease was
-   *  lost, or a view write failed, writes every stub's view again in one
-   *  write, after each one's earlier write. */
+  /** Checks in with the room, which renews the lease. */
+  async checkIn(): Promise<RoomCheck | null> {
+    const { id, created } = this.lease
+    const check = await checkIn(getRoomPlane().direct, this.incarnation, { id, created })
+    if (check !== null && created && !check.kept) {
+      this.lease.lost(id)
+      this.viewsLost = true
+    }
+    return check
+  }
+
+  /** Evicts again whom it failed to; once the lease was lost, or a view write failed,
+   *  writes every stub's view again in one write, after each one's earlier write. */
   async maintain(): Promise<void> {
-    await Promise.all([this.renewOrMarkViewsLost(), eachInFlight(this.unevicted, (id) => this.evictAgain(id))])
+    await eachInFlight(this.unevicted, (id) => this.evictAgain(id))
     if (!this.viewsLost) return
     this.viewsLost = false
     const ends = [...this.views.keys()]
@@ -69,12 +80,6 @@ class RoomHosting {
   private async writeViewsAfter(earlier: Promise<unknown>, ends: ServerBroadcastEnd[]): Promise<string[]> {
     await earlier
     return this.writeViews(ends)
-  }
-
-  private async renewOrMarkViewsLost(): Promise<void> {
-    if (!(await renewLease(getRoomPlane().direct, this.incarnation, this.lease))) {
-      this.viewsLost = true
-    }
   }
 
   /** Where it fails, the lease that hosts them lapses, as nothing renews it any more. */

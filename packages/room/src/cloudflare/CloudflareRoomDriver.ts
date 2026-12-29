@@ -7,6 +7,8 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   CommitAccepted,
   CommitOptions,
   CommitTarget,
@@ -91,6 +93,15 @@ class CloudflareRoomDriver implements RoomDriver {
 
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
     return this.call(roomId, (authority) => authority.readCells(inc, sel))
+  }
+
+  /** From a session, with the routes it holds there, over no link of its own: the
+   *  authority of an idle room sleeps again at once. */
+  async checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    const session = currentRoomSessionSubscriptions()
+    if (session !== null) return session.checkIn(roomId, inc, request)
+    const { checked } = await this.stub(roomId).checkIn(inc, request, [])
+    return checked
   }
 
   async readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {

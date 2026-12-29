@@ -31,8 +31,7 @@ import {
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
-  onSendToClaimed,
+  onSendAfterEnd,
 } from './Room.telefunc'
 
 type Channels = Awaited<ReturnType<typeof onOrderChannels>>
@@ -125,8 +124,7 @@ function Page() {
       {card('meta-update-outcome', () => onMetaUpdateOutcome(Number(length.current?.value)))}
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}
       {card('beside-read', () => onBesideRead())}
-      {card('send-after-lapse', () => onSendAfterLapse())}
-      {card('send-to-claimed', () => onSendToClaimed())}
+      {card('send-after-end', () => onSendAfterEnd())}
     </div>
   )
 }

@@ -1,6 +1,7 @@
 export {
   readRoomMeta,
   readRoomMetaSeq,
+  roomMetaSeqOf,
   writeRoomMeta,
   dropReplacedMetaGenerations,
   memberMetaMutations,
@@ -242,7 +243,12 @@ async function readMetaWhole(store: RoomStore, roomId: string, inc: string): Pro
 async function readRoomMetaSeq(store: RoomStore, roomId: string, inc: string): Promise<number | null> {
   const read = await store.reads.readCells(roomId, inc, { keys: [META_SEQ_CELL_KEY] })
   if (read.kind === 'stale-incarnation') return null
-  const seq = read.cells.get(META_SEQ_CELL_KEY)
+  return roomMetaSeqOf(read.cells)
+}
+
+/** How many writes the stored meta reflects, by its counter among `cells`. */
+function roomMetaSeqOf(cells: ReadonlyMap<string, Uint8Array>): number {
+  const seq = cells.get(META_SEQ_CELL_KEY)
   if (seq === undefined) return 0
   return decodeCellCounter(seq).value
 }
@@ -320,8 +326,8 @@ async function writeRoomMeta(
 /** Each generation a replace marked, a page per exchange and a `ROOM_PLAN_SLICE_MS`
  *  slice per turn, its mark going with its last page, and the pending flag with the last
  *  mark's, at the version read with the marks. A marked generation stopped being
- *  `meta:gen` in the exchange that marked it, so whoever finishes a mark, a meta write
- *  or the heartbeat, drops no live key. */
+ *  `meta:gen` in the exchange that marked it, so whichever meta write finishes a mark
+ *  drops no live key. */
 async function dropReplacedMetaGenerations(store: RoomStore, room: RoomIncarnationId): Promise<void> {
   // A page read that fails after a page's delete fails the drop as the delete may have.
   const read = await store.reads.readCells(room.id, room.inc, { prefix: META_DROP_CELL_PREFIX })
