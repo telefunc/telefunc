@@ -4,6 +4,7 @@ import { assert } from '../../utils/assert.js'
 import { getOrCreate } from '../../utils/getOrCreate.js'
 import { toPosixPath } from '../../utils/path.js'
 import { getExtensions, type Extensions } from '../shared/extensionImports.js'
+import { TELEFUNC_FILE_RE } from '../shared/fileSelectors.js'
 import type { Loader } from './types.js'
 
 const extensionsByRoot = new Map<string, Extensions>()
@@ -15,7 +16,7 @@ function getInfo(loader: Loader) {
     assert(typeof context === 'string')
     assert(typeof loader.resource === 'string')
     // Child compilers have their own names. Never send server code to an unknown target.
-    if (loader.resource.includes('.telefunc.')) assert(name === 'client' || name === 'server')
+    if (TELEFUNC_FILE_RE.test(loader.resource)) assert(name === 'client' || name === 'server')
     const root = toPosixPath(context)
     const extensions = getOrCreate(extensionsByRoot, root, () => getExtensions(root))
     return { root, isServerSide: name === 'server', shield, extensions }

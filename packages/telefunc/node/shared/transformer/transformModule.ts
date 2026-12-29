@@ -2,6 +2,7 @@ export { transformModule }
 export type { SourceMap }
 
 import { assert } from '../../../utils/assert.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { addExtensionImports } from '../addExtensionImports.js'
 import type { Extensions } from '../extensionImports.js'
 import { transformTelefuncFileClientSide } from './transformTelefuncFileClientSide.js'
@@ -37,7 +38,7 @@ type Transformed = { code: string; map?: SourceMap }
 async function transformModule(code: string, map: SourceMap | undefined, module: ModuleInfo): Promise<Transformed> {
   const { id, root, isServerSide, extensions } = module
   let res: Transformed | undefined = { code, map }
-  if (id.includes('.telefunc.')) {
+  if (isTelefuncFilePath(id)) {
     if (isServerSide) {
       res = await transformTelefuncFileServerSide(code, id, module)
       assert(res)
