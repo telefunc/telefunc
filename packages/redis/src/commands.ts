@@ -801,15 +801,19 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 `
 
 // A page of a track's binary lanes that have a commit, read as LANE_START_LUA reads one lane,
-// for its every-member subscription, and with the first page the lanes of who left whose
-// messages Redis may still keep, on every track.
+// for its every-member subscription, and with the first page those of who left whose
+// messages Redis may still keep.
 //   KEYS: [1]=head [2]=the track's lane set [3]=the lanes of who left
-//   ARGV: [1]=inc [2]=SSCAN cursor
+//   ARGV: [1]=inc [2]=SSCAN cursor [3]=what a lane key of the track ends with
 //   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next cursor, {lane key, ...}},
 //   {lane key, ...}}
 const TRACK_LANES_LUA = `${ROOM_START_LUA}
 local left = {}
-if ARGV[2] == '0' then left = redis.call('ZRANGEBYSCORE', KEYS[3], string.format('%.0f', tf_now()), '+inf') end
+if ARGV[2] == '0' then
+  for _, lane in ipairs(redis.call('ZRANGEBYSCORE', KEYS[3], string.format('%.0f', tf_now()), '+inf')) do
+    if string.sub(lane, -#ARGV[3]) == ARGV[3] then left[#left + 1] = lane end
+  end
+end
 return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
 `
 
@@ -1496,8 +1500,6 @@ type CommitInput = RoomInc & {
   kit: RoomPlaneKit
 }
 
-type TrackLanesInput = RoomInc & { track: string; cursor: string; kit: RoomPlaneKit }
-
 /** `payload` and `id` as a commit's. */
 type PublishInput = { route: BroadcastRoute; payload: string | Buffer; id: Buffer; keep: Keep | null }
 
@@ -1742,17 +1744,16 @@ const REDIS_COMMANDS = {
     writes: false,
     ...startRead(TRACK_LANES_LUA),
     numberOfKeys: 3,
-    invoke: (prefix, { roomId, inc, track, cursor }: TrackLanesInput) => ({
+    invoke: (prefix, { roomId, inc, track, cursor }: RoomInc & { track: string; cursor: string }) => ({
       keys: [headKey(prefix, roomId), trackLanesKey(prefix, roomId, inc, track), leftLanesKey(prefix, roomId, inc)],
-      argv: [inc, cursor],
+      argv: [inc, cursor, `:${encodeURIComponent(track)}`],
     }),
-    parse: (reply, { track, kit }): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
+    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
       if (reply === null) return null
       if (isEnded(reply)) return 'ended'
       const [authority, page, left] = list(reply)
       const [cursor, lanes] = twoOf(list(page))
-      const leftOnTrack = texts(left).filter((laneKey) => binaryLaneOf(kit, laneKey).track === track)
-      return { authority: text(authority), read: { cursor: text(cursor), lanes: [...texts(lanes), ...leftOnTrack] } }
+      return { authority: text(authority), read: { cursor: text(cursor), lanes: [...texts(lanes), ...texts(left)] } }
     },
   }),
   laneMarks: command({
