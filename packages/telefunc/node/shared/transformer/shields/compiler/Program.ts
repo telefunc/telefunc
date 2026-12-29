@@ -1,5 +1,4 @@
 export { Program }
-export type { Questions }
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,26 +6,29 @@ import { fileURLToPath } from 'node:url'
 import { createFileSystemLayer } from 'typescript/fs'
 import type {
   API,
-  APIRequestGenerator,
   Checker,
   FileNotifications,
   Program as Compiled,
   Snapshot,
   SyntheticProjectId,
-  Type,
-} from 'typescript/sync'
+} from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
 import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
 import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
 import { toPosixPath } from '../../../../../utils/path.js'
 import { AppFiles } from './AppFiles.js'
-
-/** Asks TypeScript with `yield*`. As each question is a round trip, `Program.askAll()` sends those of many together. */
-type Questions<Answer> = APIRequestGenerator<Answer>
+import { Declarations } from './Declarations.js'
+import { NamedTypes } from './NamedTypes.js'
 
 type ProgramOptions = { root: string; extensions: string[]; tsconfig: string | undefined }
 
-type Loaded = { snapshot: Snapshot; compiled: Compiled<SyntheticProjectId>; files: AppFiles }
+type Loaded = {
+  snapshot: Snapshot
+  compiled: Compiled<SyntheticProjectId>
+  files: AppFiles
+  declarations: Declarations
+  namedTypes: NamedTypes
+}
 
 const OPTIONS_WITHOUT_TSCONFIG = {
   target: 'esnext',
@@ -52,16 +54,16 @@ class Program {
   }
 
   /** Reads what changed on disk since the last time. */
-  refresh(telefuncFile: string): void {
+  async refresh(telefuncFile: string): Promise<void> {
     const isNew = !this.current?.files.has(telefuncFile)
     this.telefuncFiles.add(telefuncFile)
     if (!this.current) {
-      this.current = this.load()
+      this.current = await this.load()
       return
     }
     const { changed, deleted } = this.current.files.findChanges()
     if (!isNew && !this.isStale && changed.length === 0 && deleted.length === 0) return
-    this.current = this.reload(this.current, { changed, deleted })
+    this.current = await this.reload(this.current, { changed, deleted })
     this.isStale = false
   }
 
@@ -82,22 +84,16 @@ class Program {
     return this.getLoaded().compiled
   }
 
-  askAll<Answer>(questions: Questions<Answer>[]): Answer[] {
-    return this.api.batch(...questions)
+  get declarations(): Declarations {
+    return this.getLoaded().declarations
   }
 
-  /** A type that `helperTypes.ts` exports */
-  getHelperType(name: string): Type {
-    const { checker } = this
-    const symbol = checker.getSymbolOfSourceFile(getHelperTypesPath())
-    assert(symbol)
-    const exported = checker.getExportsOfModule(symbol).find((exported) => exported.name === name)
-    assert(exported)
-    return checker.getDeclaredTypeOfSymbol(exported)
+  get namedTypes(): NamedTypes {
+    return this.getLoaded().namedTypes
   }
 
   /** The app's files that may decide the types of `telefuncFile` */
-  getDependencies(telefuncFile: string): string[] {
+  getDependencies(telefuncFile: string): Promise<string[]> {
     return this.getLoaded().files.getDependencies(telefuncFile)
   }
 
@@ -106,30 +102,35 @@ class Program {
     return this.current
   }
 
-  private load(): Loaded {
-    const { settings, fileSystem } = this.prepare()
-    const snapshot = this.api.createSnapshot({ createPrograms: [settings], fileSystem })
+  private async load(): Promise<Loaded> {
+    const { settings, fileSystem } = await this.prepare()
+    const snapshot = await this.api.createSnapshot({ createPrograms: [settings], fileSystem })
     return this.toLoaded(snapshot, snapshot.operation.createdPrograms[0])
   }
 
-  private reload(before: Loaded, fileNotifications: FileNotifications): Loaded {
-    const { settings, fileSystem } = this.prepare()
+  private async reload(before: Loaded, fileNotifications: FileNotifications): Promise<Loaded> {
+    const { settings, fileSystem } = await this.prepare()
     const { id } = before.compiled
     const reconfigurePrograms = [{ ...settings, id }]
-    const snapshot = before.snapshot.update({ reconfigurePrograms, fileNotifications, fileSystem })
+    const snapshot = await before.snapshot.update({ reconfigurePrograms, fileNotifications, fileSystem })
     const compiled = snapshot.getProgram(id)
     assert(compiled)
-    before.snapshot.dispose()
+    await before.snapshot.dispose()
     return this.toLoaded(snapshot, compiled)
   }
 
-  private toLoaded(snapshot: Snapshot, compiled: Loaded['compiled']): Loaded {
-    return { snapshot, compiled, files: new AppFiles(compiled, this.options.tsconfig) }
+  private async toLoaded(snapshot: Snapshot, compiled: Loaded['compiled']): Promise<Loaded> {
+    const [names, namedTypes] = await Promise.all([
+      compiled.getSourceFileNames(),
+      NamedTypes.load(compiled.getProject().checker, getHelperTypesPath()),
+    ])
+    const files = new AppFiles(compiled, names, this.options.tsconfig)
+    return { snapshot, compiled, files, declarations: new Declarations(compiled), namedTypes }
   }
 
   /** The program: the user's files, all telefunc files, our own types, and those of the installed packages */
-  private prepare() {
-    const { fileNames, options } = this.readConfig()
+  private async prepare() {
+    const { fileNames, options } = await this.readConfig()
     for (const file of fileNames) if (isTelefuncFilePath(file) && isTypeScriptFile(file)) this.telefuncFiles.add(file)
     const rootFiles = new Set([...fileNames, ...this.telefuncFiles, getHelperTypesPath(), this.extensionsFile])
     return {

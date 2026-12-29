@@ -31,12 +31,13 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(app.root, { recursive: true }))
 
 describe('what TypeScript accepts, and nothing else', () => {
-  it('TypeScript accepts and refuses the calls of the examples', () => {
-    const errors = examples.flatMap(({ name }, i) => {
+  it('TypeScript accepts and refuses the calls of the examples', async () => {
+    const errors: string[] = []
+    for (const [i, { name }] of examples.entries()) {
       const file = path.posix.join(app.root, `example${i}.telefunc.ts`)
-      const diagnostics = useProgram(file, app, ({ compiled }) => compiled.getSemanticDiagnostics(file))
-      return diagnostics.map(({ text }) => `${name}: ${text}`)
-    })
+      const diagnostics = await useProgram(file, app, ({ compiled }) => compiled.getSemanticDiagnostics(file))
+      errors.push(...diagnostics.map(({ text }) => `${name}: ${text}`))
+    }
     expect(errors).toEqual([])
   }, 60_000)
 
@@ -153,16 +154,30 @@ export async function onGrow(a: Grow<string>) {}`,
 export const onAny = imported.wrap(async (a: string) => {})`,
       ["`onAny()` isn't known to TypeScript"],
     ],
-  ])('%s', (_name, code, messages) => {
+  ])('%s', async (_name, code, messages) => {
     write('problem.telefunc.ts', code)
     onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'problem.telefunc.ts')))
     let error = ''
     try {
-      generate('problem.telefunc.ts')
+      await generate('problem.telefunc.ts')
     } catch (err) {
       error = String(err)
     }
     for (const message of [...messages, 'problem.telefunc.ts', 'shield()']) expect(error).toContain(message)
+  })
+
+  it.each([
+    "File & { name: 'a.png' }",
+    'Uint8Array & { length: 32 }',
+    "RegExp & { flags: 'g' }",
+    'Date & RegExp',
+    "Map<string, string> & Map<string, 'x'>",
+    "Set<string> & Set<'x'>",
+    'string[] & { length: 2 }',
+  ])('a type that says more than what the server checks: %s', async (type) => {
+    write('narrowed.telefunc.ts', `export async function onCall(a: ${type}) {}`)
+    onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'narrowed.telefunc.ts')))
+    await expect(generate('narrowed.telefunc.ts')).rejects.toThrow('`0` of `onCall()` can only be checked')
   })
 
   it.each([
@@ -180,7 +195,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     "K extends 'id' ? number : string",
     '() => Pick<User, K>',
     '[id: number, patch: Pick<User, K>]',
-  ])('a type that depends on a type parameter: %s', (type) => {
+  ])('a type that depends on a type parameter: %s', async (type) => {
     write(
       'generic.telefunc.ts',
       `interface User { id: number; name: string }
@@ -190,7 +205,7 @@ export async function onCall<
 >(a: ${type}) {}`,
     )
     onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'generic.telefunc.ts')))
-    expect(() => generate('generic.telefunc.ts')).toThrow('of `onCall()` depends on a type parameter')
+    await expect(generate('generic.telefunc.ts')).rejects.toThrow('of `onCall()` depends on a type parameter')
   })
 
   it('refuse the calls of a function that a telefunction returned, and the log says why', async () => {
@@ -244,7 +259,7 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   const { onSave } = await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(true)
   const dependencies: string[] = []
-  generate('edited.telefunc.ts', dependencies)
+  await generate('edited.telefunc.ts', dependencies)
   const [todo, globals] = [path.posix.join(app.root, 'todo.ts'), path.posix.join(app.root, 'global.d.ts')]
   expect(dependencies).toEqual(expect.arrayContaining([todo, globals]))
 
@@ -254,7 +269,7 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   expect(await isCallAccepted(onSave, [{ id: 1, text: 'a' }])).toBe(true)
 
   fs.rmSync(path.posix.join(app.root, 'todo.ts'))
-  expect(() => generate('edited.telefunc.ts')).toThrow("Cannot find module './todo'")
+  await expect(generate('edited.telefunc.ts')).rejects.toThrow("Cannot find module './todo'")
   write('todo.ts', `export interface Todo { text: string }`)
   await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ text: 'a' }])).toBe(true)
@@ -263,12 +278,12 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
 it('reads a telefunc file again that was deleted and comes back', async () => {
   write('one.telefunc.ts', 'export async function onOne(id: number) {}')
   write('other.telefunc.ts', 'export async function onOther(id: number) {}')
-  const before = generate('one.telefunc.ts', [], ['onOne'])
+  const before = await generate('one.telefunc.ts', [], ['onOne'])
   fs.rmSync(path.posix.join(app.root, 'one.telefunc.ts'))
   write('other.telefunc.ts', 'export async function onOther(id: string) {}')
-  generate('other.telefunc.ts')
+  await generate('other.telefunc.ts')
   write('one.telefunc.ts', 'export async function onOne(id: number) {}')
-  expect(generate('one.telefunc.ts', [], ['onOne'])).toBe(before)
+  expect(await generate('one.telefunc.ts', [], ['onOne'])).toBe(before)
 })
 
 it('finds the tsconfig that a tsconfig refers to', async () => {
@@ -307,7 +322,7 @@ function write(file: string, content: string): void {
   fs.writeFileSync(path.posix.join(app.root, file), content)
 }
 
-function generate(file: string, dependencies: string[] = [], names: string[] = []): string {
+function generate(file: string, dependencies: string[] = [], names: string[] = []): Promise<string> {
   return generateShields({
     telefuncFile: path.posix.join(app.root, file),
     exportList: names.map((exportName) => ({ exportName, localName: null })),
@@ -320,7 +335,7 @@ function generate(file: string, dependencies: string[] = [], names: string[] = [
 async function load(file: string): Promise<any> {
   const exported = await import(pathToFileURL(path.posix.join(app.root, file)).href)
   const names = Object.keys(exported).filter((name) => name !== 'default')
-  const code = generate(file, [], names).replace(/^import .*$/m, '')
+  const code = (await generate(file, [], names)).replace(/^import .*$/m, '')
   new Function('__setShields', ...names, code)(setShields, ...names.map((name) => exported[name]))
   return exported
 }

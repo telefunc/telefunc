@@ -3,8 +3,8 @@ export { Declarations }
 import { SyntaxKind } from 'typescript/ast'
 import { isCallExpression, isParameterDeclaration, isVariableDeclaration } from 'typescript/ast/is'
 import { getCombinedModifierFlags } from 'typescript/ast/utils'
-import { ModifierFlags, SymbolFlags, type Symbol, type Type } from 'typescript/sync'
-import type { Program, Questions } from './Program.js'
+import { ModifierFlags, SymbolFlags, type Program as Compiled, type Symbol, type Type } from 'typescript/async'
+import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 
 /** These can be `private`: a parameter of a constructor too, as `constructor(private id: string) {}`. */
 const CLASS_MEMBERS = new Set([
@@ -17,53 +17,48 @@ const CLASS_MEMBERS = new Set([
 
 /** What the code that declares a field, a parameter or a telefunction says beside its type */
 class Declarations {
-  private readonly shield: Type
-  private readonly libraryFiles = new Map<string, boolean>()
+  private readonly libraryFiles = new Map<string, Promise<boolean>>()
 
-  constructor(private readonly program: Program) {
-    this.shield = program.getHelperType('Shield')
-  }
+  constructor(private readonly compiled: Compiled) {}
 
   /** Without symbol keys, private fields, and JavaScript's own methods such as `then()` */
-  *filterPublic(fields: readonly Symbol[]): Questions<Symbol[]> {
-    const found: Symbol[] = []
-    for (const field of fields) if (yield* this.isPublic(field)) found.push(field)
-    return found
+  async filterPublic(fields: readonly Symbol[]): Promise<Symbol[]> {
+    const arePublic = await Promise.all(fields.map((field) => this.isPublic(field)))
+    return fields.filter((_, i) => arePublic[i])
   }
 
-  private *isPublic({ escapedName, flags, valueDeclaration }: Symbol): Questions<boolean> {
+  private async isPublic({ escapedName, flags, valueDeclaration }: Symbol): Promise<boolean> {
     // The names of symbol keys start with `__@`, and those of `#private` fields with `__#`
     if (escapedName.startsWith('__@') || escapedName.startsWith('__#')) return false
     if (!valueDeclaration) return true
-    if (flags & SymbolFlags.Method && (yield* this.isOfLibrary(valueDeclaration.path))) return false
+    if (flags & SymbolFlags.Method && (await this.isOfLibrary(valueDeclaration.path))) return false
     if (!CLASS_MEMBERS.has(valueDeclaration.kind)) return true
-    const declaration = valueDeclaration.resolve()
+    const declaration = await valueDeclaration.resolve()
     if (!declaration) return true
     return !(getCombinedModifierFlags(declaration) & ModifierFlags.NonPublicAccessibilityModifier)
   }
 
   /** `(a = 1)`: a page can leave out `a`, but its type is `number`. */
-  hasDefault({ valueDeclaration }: Symbol): boolean {
-    const declaration = valueDeclaration?.resolve()
+  async hasDefault({ valueDeclaration }: Symbol): Promise<boolean> {
+    const declaration = await valueDeclaration?.resolve()
     if (!declaration || !isParameterDeclaration(declaration)) return false
     return declaration.initializer !== undefined
   }
 
-  /** `export const onSave = shield(...)` */
-  isShielded({ valueDeclaration }: Symbol): boolean {
-    const declaration = valueDeclaration?.resolve()
+  /** `export const onSave = shield(...)`: `shield` is the type of our function. */
+  async isShielded({ valueDeclaration }: Symbol, shield: Type): Promise<boolean> {
+    const declaration = await valueDeclaration?.resolve()
     if (!declaration || !isVariableDeclaration(declaration)) return false
     const { initializer } = declaration
     if (!initializer || !isCallExpression(initializer)) return false
-    return this.program.checker.getTypeAtLocation(initializer.expression).id === this.shield.id
+    const called = await this.compiled.getProject().checker.getTypeAtLocation(initializer.expression)
+    return called.id === shield.id
   }
 
-  private *isOfLibrary(file: string): Questions<boolean> {
-    const known = this.libraryFiles.get(file)
-    if (known !== undefined) return known
-    const metadata = yield* this.program.compiled.getSourceFileMetadata.gen(file)
-    const isOfLibrary = metadata?.isDefaultLibrary === true
-    this.libraryFiles.set(file, isOfLibrary)
-    return isOfLibrary
+  private isOfLibrary(file: string): Promise<boolean> {
+    return getOrCreate(this.libraryFiles, file, async () => {
+      const metadata = await this.compiled.getSourceFileMetadata(file)
+      return metadata?.isDefaultLibrary === true
+    })
   }
 }

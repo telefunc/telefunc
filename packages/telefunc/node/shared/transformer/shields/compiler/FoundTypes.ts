@@ -1,10 +1,9 @@
-export { TypeQueue, inside }
-export type { At, FoundType, Position, Problem, Reason, Task }
+export { FoundTypes, inside }
+export type { At, FoundType, Position, Problem, Reason }
 
-import { TypeFlags, type Type } from 'typescript/sync'
+import { TypeFlags, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
-import type { Program, Questions } from './Program.js'
 
 /** Where a value of a type comes from.
  *  - `argument`: from a page, with its call. The server checks it.
@@ -36,41 +35,39 @@ type At = {
   stopsBuild: boolean
 }
 
-/** A type that's left to read, and its place among the types found */
-type Task = At & { type: Type; place: number }
-
 /** A type can contain larger and larger instances of itself, without an end. The input types of a Prisma client of 300
  *  models have 44,000 types, and each is found within a few levels. */
 const ENDLESS = { levels: 200, types: 200_000 }
 
-/** The types that were found, each once, and those of them that are left to read */
-class TypeQueue {
+/** The types that were found, each once */
+class FoundTypes {
   readonly types: FoundType[] = []
   readonly problems: Problem[] = []
   private readonly places = new Map<string, number>()
-  private tasks: Task[] = []
 
-  constructor(private readonly program: Program) {}
+  constructor(private readonly read: (type: Type, at: At) => Promise<Entry | Ref>) {}
 
-  /** `type` is read later, unless its name says it all. */
-  add(type: Type, at: At): Ref {
+  /** Reads `type` and all that it's made of. */
+  async add(type: Type, at: At): Promise<Ref> {
     if (type.isErrorType()) return this.giveUp(type, at, "isn't known to TypeScript")
     const scalar = getScalar(type)
     if (scalar !== undefined) return scalar
     const id = `${at.position} ${at.stopsBuild} ${type.id}`
     const known = this.places.get(id)
+    // Also one that is still being read: a type can contain itself.
     if (known !== undefined) return known
     if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) {
       return this.giveUp(type, at, 'contains larger and larger types')
     }
-    const place = this.addPlace({ read: 'any', position: at.position })
+    const found: FoundType = { read: 'any', position: at.position }
+    const place = this.addPlace(found)
     this.places.set(id, place)
-    this.tasks.push({ ...at, type, place })
+    found.read = await this.read(type, at)
     return place
   }
 
   /** Object keys are strings. */
-  addKey(type: Type, at: At): Ref {
+  async addKey(type: Type, at: At): Promise<Ref> {
     if (type.flags & TypeFlags.Number) return 'numericString'
     return this.add(type, { ...at, position: 'message' })
   }
@@ -87,19 +84,13 @@ class TypeQueue {
 
   /** What isn't checked by its type is refused, and the log says why. */
   giveUp(type: Type, at: At, reason: Reason): Ref {
-    if (at.stopsBuild) this.problems.push({ path: at.path, type, reason })
+    if (at.stopsBuild) this.addProblem({ path: at.path, type, reason })
     if (at.position === 'message') return this.addEntry({ kind: 'unreadable', reason }, at)
     return 'any'
   }
 
-  /** Reads all types that are left, and those that they lead to. TypeScript is asked about all of a level together. */
-  readAll(read: (task: Task) => Questions<Entry | Ref>): void {
-    while (this.tasks.length > 0) {
-      const { tasks } = this
-      this.tasks = []
-      const reads = this.program.askAll(tasks.map(read))
-      for (const [i, { place, position }] of tasks.entries()) this.types[place] = { read: getAt(reads, i), position }
-    }
+  addProblem(problem: Problem): void {
+    this.problems.push(problem)
   }
 
   private addPlace(found: FoundType): number {

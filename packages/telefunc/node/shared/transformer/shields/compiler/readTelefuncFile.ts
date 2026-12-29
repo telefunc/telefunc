@@ -1,76 +1,45 @@
-export { TelefuncFileReader }
-export type { FoundTypes }
+export { readTelefuncFile }
+export type { TelefuncFileTypes }
 
-import { SignatureKind, SymbolFlags, TypeFlags, type Signature, type Symbol } from 'typescript/sync'
-import { getAt } from '../../../../../utils/getAt.js'
+import { SignatureKind, SymbolFlags, TypeFlags, type Checker, type Symbol } from 'typescript/async'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
-import type { Program, Questions } from './Program.js'
-import { TypeQueue, type At, type FoundType, type Problem } from './TypeQueue.js'
+import type { FoundType, Problem } from './FoundTypes.js'
+import type { Program } from './Program.js'
 import { TypeReader } from './TypeReader.js'
 
 /** `telefunctions` are by the names of their exports. */
-type FoundTypes = { types: FoundType[]; telefunctions: Map<string, Ref>; problems: Problem[] }
-
-type Telefunction = { name: string; signatures: readonly Signature[]; isShielded: boolean }
+type TelefuncFileTypes = { types: readonly FoundType[]; telefunctions: Map<string, Ref>; problems: readonly Problem[] }
 
 /** Reads the types of a telefunc file's functions. */
-class TelefuncFileReader {
-  private readonly queue: TypeQueue
-  private readonly reader: TypeReader
-
-  constructor(private readonly program: Program) {
-    this.queue = new TypeQueue(program)
-    this.reader = new TypeReader(program, this.queue)
+async function readTelefuncFile(telefuncFile: string, program: Program): Promise<TelefuncFileTypes> {
+  const { checker } = program
+  const reader = new TypeReader(program)
+  const module = await checker.getSymbolOfSourceFile(telefuncFile)
+  if (!module) return { types: [], telefunctions: new Map(), problems: [] }
+  const exports = await checker.getExportsOfModule(module)
+  const refs = await Promise.all(exports.map((exported) => readExport(exported, reader, checker)))
+  const telefunctions = new Map<string, Ref>()
+  for (const [i, { name }] of exports.entries()) {
+    const ref = refs[i]
+    if (ref !== undefined) telefunctions.set(name, ref)
   }
+  const { types, problems } = reader.found
+  return { types, telefunctions, problems }
+}
 
-  read(telefuncFile: string): FoundTypes {
-    const telefunctions = new Map<string, Ref>()
-    for (const telefunction of this.findTelefunctions(telefuncFile)) {
-      telefunctions.set(telefunction.name, this.readTelefunction(telefunction))
-    }
-    this.queue.readAll((task) => this.reader.read(task))
-    const { types, problems } = this.queue
-    return { types, telefunctions, problems }
-  }
+/** `undefined` for what isn't a function */
+async function readExport(exported: Symbol, reader: TypeReader, checker: Checker): Promise<Ref | undefined> {
+  const symbol = await resolveAlias(exported, checker)
+  if (!(symbol.flags & SymbolFlags.Value)) return undefined
+  const type = await checker.getTypeOfSymbol(symbol)
+  const { name } = exported
+  if (type.flags & TypeFlags.Any) reader.found.addProblem({ path: [name], type, reason: "isn't known to TypeScript" })
+  const signatures = await checker.getSignaturesOfType(type, SignatureKind.Call)
+  if (signatures.length === 0) return undefined
+  return reader.readTelefunction({ name, symbol, signatures })
+}
 
-  private findTelefunctions(telefuncFile: string): Telefunction[] {
-    const { checker } = this.program
-    const telefunctions: Telefunction[] = []
-    const module = checker.getSymbolOfSourceFile(telefuncFile)
-    if (!module) return telefunctions
-    for (const exported of checker.getExportsOfModule(module)) {
-      const symbol = this.resolveAlias(exported)
-      if (!(symbol.flags & SymbolFlags.Value)) continue
-      const { name } = exported
-      const type = checker.getTypeOfSymbol(symbol)
-      if (type.flags & TypeFlags.Any) {
-        this.queue.problems.push({ path: [name], type, reason: "isn't known to TypeScript" })
-      }
-      const signatures = checker.getSignaturesOfType(type, SignatureKind.Call)
-      if (signatures.length === 0) continue
-      telefunctions.push({ name, signatures, isShielded: this.reader.declarations.isShielded(symbol) })
-    }
-    return telefunctions
-  }
-
-  private readTelefunction({ name, signatures, isShielded }: Telefunction): Ref {
-    const { functions } = this.reader
-    const argument: At = { path: [name], position: 'argument', stopsBuild: true }
-    const shielded: At = { path: [name], position: 'shielded', stopsBuild: false }
-    const returned: At = { path: [name], position: 'returned', stopsBuild: false }
-    let args: Ref
-    if (isShielded) args = this.ask(functions.readArguments(signatures, shielded))
-    else args = this.ask(functions.readArguments(signatures, argument))
-    const result = this.ask(functions.readAnswers(signatures, returned))
-    return this.queue.addEntry({ kind: 'live', value: 'function', later: { args, return: result } }, returned)
-  }
-
-  private resolveAlias(symbol: Symbol): Symbol {
-    if (symbol.flags & SymbolFlags.Alias) return this.program.checker.getAliasedSymbol(symbol)
-    return symbol
-  }
-
-  private ask<Answer>(questions: Questions<Answer>): Answer {
-    return getAt(this.program.askAll([questions]), 0)
-  }
+async function resolveAlias(symbol: Symbol, checker: Checker): Promise<Symbol> {
+  if (symbol.flags & SymbolFlags.Alias) return checker.getAliasedSymbol(symbol)
+  return symbol
 }

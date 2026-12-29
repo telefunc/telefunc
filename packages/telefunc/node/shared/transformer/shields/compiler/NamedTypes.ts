@@ -1,46 +1,62 @@
 export { NamedTypes }
 
-import { SymbolFlags, TypeFlags, type Symbol, type Type } from 'typescript/sync'
+import { SymbolFlags, TypeFlags, type Checker, type Symbol, type Type } from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
-import type { Program, Questions } from './Program.js'
 
 type NamedType = { name: string; type: Type; required: string[] }
 
 /** The types that the server knows by name: `Date`, `File`, ..., and those of packages */
 class NamedTypes {
-  /** The name of the `[TELEFUNC_SHIELDS]` key */
-  readonly markerName: string
-  private readonly named: NamedType[]
+  private constructor(
+    private readonly checker: Checker,
+    private readonly named: readonly NamedType[],
+    /** The name of the `[TELEFUNC_SHIELDS]` key */
+    readonly markerName: string,
+    /** The type of `shield()` */
+    readonly shield: Type,
+  ) {}
 
-  constructor(private readonly program: Program) {
-    const { checker } = program
-    const symbols = checker.getPropertiesOfType(program.getHelperType('NamedTypes'))
-    const types = checker.getTypeOfSymbol(symbols)
-    this.named = types.map((type, i) => this.describe(type, symbols[i])).filter((named) => named !== undefined)
-    const [marker] = checker.getPropertiesOfType(program.getHelperType('ShieldsMarker'))
-    assert(marker)
-    this.markerName = marker.escapedName
+  /** `helperTypes` is the path of `helperTypes.ts`. */
+  static async load(checker: Checker, helperTypes: string): Promise<NamedTypes> {
+    const module = await checker.getSymbolOfSourceFile(helperTypes)
+    assert(module)
+    const exports = await checker.getExportsOfModule(module)
+    const getType = async (name: string): Promise<Type> => {
+      const exported = exports.find((exported) => exported.name === name)
+      assert(exported)
+      return checker.getDeclaredTypeOfSymbol(exported)
+    }
+    const [named, marker, shield] = await Promise.all(['NamedTypes', 'ShieldsMarker', 'Shield'].map(getType))
+    assert(named && marker && shield)
+    const [symbols, [key]] = await Promise.all([
+      checker.getPropertiesOfType(named),
+      checker.getPropertiesOfType(marker),
+    ])
+    assert(key)
+    const described = await Promise.all(symbols.map((symbol) => describe(symbol, checker)))
+    const known = described.filter((named) => named !== undefined)
+    return new NamedTypes(checker, known, key.escapedName, shield)
   }
 
   /** The most specific one: a `File` is also a `Blob`. */
-  *find(type: Type, properties: readonly Symbol[]): Questions<string | undefined> {
-    const { checker } = this.program
+  async find(type: Type, properties: readonly Symbol[]): Promise<string | undefined> {
     const names = new Set<string>(properties.map((property) => property.escapedName))
     let found: NamedType | undefined
     for (const named of this.named) {
       // Spares most questions
       if (!named.required.every((name) => names.has(name))) continue
-      if (!(yield* checker.isTypeAssignableTo.gen(type, named.type))) continue
-      if (!found || (yield* checker.isTypeAssignableTo.gen(named.type, found.type))) found = named
+      if (!(await this.checker.isTypeAssignableTo(type, named.type))) continue
+      if (!found || (await this.checker.isTypeAssignableTo(named.type, found.type))) found = named
     }
     return found?.name
   }
+}
 
-  private describe(type: Type, symbol: Symbol | undefined): NamedType | undefined {
-    // The user's program doesn't know it, for example `File` without the DOM types
-    if (!symbol || type.flags & TypeFlags.Any) return undefined
-    const properties = this.program.checker.getPropertiesOfType(type)
-    const required = properties.filter(({ flags }) => !(flags & SymbolFlags.Optional))
-    return { name: symbol.name, type, required: required.map(({ escapedName }) => escapedName) }
-  }
+async function describe(symbol: Symbol, checker: Checker): Promise<NamedType | undefined> {
+  const type = await checker.getTypeOfSymbol(symbol)
+  // The user's program doesn't know it, for example `File` without the DOM types
+  if (type.flags & TypeFlags.Any) return undefined
+  const properties = await checker.getPropertiesOfType(type)
+  const required = properties.filter(({ flags }) => !(flags & SymbolFlags.Optional))
+  return { name: symbol.name, type, required: required.map(({ escapedName }) => escapedName) }
 }

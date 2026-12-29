@@ -3,7 +3,7 @@ export type { App }
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { API } from 'typescript/sync'
+import { API } from 'typescript/async'
 import { getGlobalObject } from '../../../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 import { Program } from './Program.js'
@@ -23,36 +23,44 @@ class Compiler {
    *  long. */
   private readonly nearby = new Map<string | undefined, Program>()
 
+  /** Settles once no file is being read. */
+  private idle: Promise<unknown> = Promise.resolve()
+
   constructor(private readonly app: App) {
     this.api = new API({ cwd: app.root })
   }
 
-  /** The program of `telefuncFile`, as it's on disk now */
-  getProgram(telefuncFile: string): Program {
-    const program = this.findProgram(telefuncFile)
-    program.refresh(telefuncFile)
-    return program
+  /** Calls `use()` with the program of `telefuncFile`, as it's on disk now. One file waits for the other, as loading
+   *  the program again ends the one before. */
+  use<Result>(telefuncFile: string, use: (program: Program) => Promise<Result>): Promise<Result> {
+    const result = this.idle.then(async () => {
+      const program = await this.findProgram(telefuncFile)
+      await program.refresh(telefuncFile)
+      return use(program)
+    })
+    this.idle = result.catch(() => {})
+    return result
   }
 
-  private findProgram(telefuncFile: string): Program {
+  private async findProgram(telefuncFile: string): Promise<Program> {
     const nearest = findNearestTsConfig(path.posix.dirname(telefuncFile))
     const nearby = this.nearby.get(nearest)
     if (nearby?.includes(telefuncFile)) return nearby
-    const tsconfig = this.findTsConfig(telefuncFile)
+    const tsconfig = await this.findTsConfig(telefuncFile)
     const program = getOrCreate(this.programs, tsconfig, () => new Program(this.api, { ...this.app, tsconfig }))
     this.nearby.set(nearest, program)
     return program
   }
 
-  close(): void {
-    this.api.close()
+  async close(): Promise<void> {
+    await this.api.close()
   }
 
   /** As editors do: the nearest one, or one that it refers to, if it includes the file */
-  private findTsConfig(telefuncFile: string): string | undefined {
-    const snapshot = this.api.createSnapshot({ openFiles: [telefuncFile] })
+  private async findTsConfig(telefuncFile: string): Promise<string | undefined> {
+    const snapshot = await this.api.createSnapshot({ openFiles: [telefuncFile] })
     const [opened] = snapshot.operation.openedFiles
-    snapshot.dispose()
+    await snapshot.dispose()
     return opened.project.configFileName
   }
 }
@@ -71,13 +79,17 @@ const { compilers } = getGlobalObject('shields/compiler/Compiler.ts', {
 })
 
 /** Calls `use()` with the program of `telefuncFile`. If TypeScript fails, the next call starts it anew. */
-function useProgram<Result>(telefuncFile: string, app: App, use: (program: Program) => Result): Result {
+async function useProgram<Result>(
+  telefuncFile: string,
+  app: App,
+  use: (program: Program) => Promise<Result>,
+): Promise<Result> {
   const compiler = getOrCreate(compilers, app.root, () => new Compiler(app))
   try {
-    return use(compiler.getProgram(telefuncFile))
+    return await compiler.use(telefuncFile, use)
   } catch (err) {
     compilers.delete(app.root)
-    compiler.close()
+    await compiler.close()
     throw err
   }
 }

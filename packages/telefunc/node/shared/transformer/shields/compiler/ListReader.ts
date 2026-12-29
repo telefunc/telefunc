@@ -1,39 +1,46 @@
 export { ListReader }
 
-import { all, ElementFlags, IndexKind, type TupleTypeReference, type Type } from 'typescript/sync'
-import { getAt } from '../../../../../utils/getAt.js'
+import { ElementFlags, IndexKind, type TupleTypeReference, type Type } from 'typescript/async'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
-import type { Program, Questions } from './Program.js'
-import { inside, type At, type TypeQueue } from './TypeQueue.js'
+import { inside, type At, type FoundTypes } from './FoundTypes.js'
+import type { Program } from './Program.js'
 
 /** Reads arrays, tuples and the parameters of functions */
 class ListReader {
   constructor(
     private readonly program: Program,
-    private readonly queue: TypeQueue,
+    private readonly found: FoundTypes,
   ) {}
 
   /** For the parameters `(a, b, ...list)`, `first` are the types of `a` and `b`, and `type` is that of `list`. */
-  *read(type: Type, at: At, first: Ref[] = []): Questions<Entry> {
-    if (type.isTupleType()) return yield* this.readTuple(type, at, first)
-    const item = yield* this.program.checker.getIndexTypeOfType.gen(type, IndexKind.Number)
+  async read(type: Type, at: At, first: Ref[] = []): Promise<Entry> {
+    if (type.isTupleType()) return this.readTuple(type, at, first)
+    const { checker } = this.program
+    const [item, head] = await Promise.all([
+      checker.getIndexTypeOfType(type, IndexKind.Number),
+      checker.getPropertyOfType(type, '0'),
+    ])
     // `(...args: any)`
     if (!item) return { kind: 'list', first, rest: 'any' }
-    return { kind: 'list', first, rest: this.queue.add(item, inside(at, '[]')) }
+    const rest = await this.found.add(item, inside(at, '[]'))
+    if (!head) return { kind: 'list', first, rest }
+    // `string[] & { 0: string }` isn't empty.
+    const headType = await checker.getTypeOfSymbol(head)
+    return { kind: 'list', first: [...first, await this.found.add(headType, inside(at, String(first.length)))], rest }
   }
 
-  private *readTuple(tuple: TupleTypeReference, at: At, first: Ref[]): Questions<Entry> {
-    const [{ fixedLength, elementFlags }, types] = yield* all(
-      tuple.getTarget.gen(),
-      this.program.checker.getTypeArguments.gen(tuple),
-    )
-    const refs = types.map((type, i) => this.queue.add(type, inside(at, String(first.length + i))))
+  private async readTuple(tuple: TupleTypeReference, at: At, first: Ref[]): Promise<Entry> {
+    const [{ fixedLength, elementFlags }, types] = await Promise.all([
+      tuple.getTarget(),
+      this.program.checker.getTypeArguments(tuple),
+    ])
+    const refs = await Promise.all(types.map((type, i) => this.found.add(type, inside(at, String(first.length + i)))))
     if (refs.length === fixedLength) return { kind: 'list', first: [...first, ...refs] }
     const lastStart = elementFlags.findLastIndex((flags) => flags & ElementFlags.NonRequired) + 1
     return {
       kind: 'list',
       first: [...first, ...refs.slice(0, fixedLength)],
-      rest: this.queue.addUnion(refs.slice(fixedLength, lastStart), at),
+      rest: this.found.addUnion(refs.slice(fixedLength, lastStart), at),
       last: refs.slice(lastStart),
     }
   }

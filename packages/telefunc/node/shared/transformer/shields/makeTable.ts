@@ -4,8 +4,8 @@ export type { ShieldTable }
 import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
-import type { FoundTypes } from './compiler/TelefuncFileReader.js'
-import type { FoundType } from './compiler/TypeQueue.js'
+import type { FoundType } from './compiler/FoundTypes.js'
+import type { TelefuncFileTypes } from './compiler/readTelefuncFile.js'
 import { getRefs, replaceRefs } from './refs.js'
 
 /** `telefunctions` gives the place of each one's type, by the name of its export. */
@@ -13,7 +13,7 @@ type ShieldTable = { entries: Entry[]; telefunctions: Map<string, Ref> }
 
 /** Makes the table that the server reads. Most types that a telefunction returns stay out of it: the server only needs
  *  those that lead to a function or a channel, and what tells them apart. */
-function makeTable({ types, telefunctions }: FoundTypes): ShieldTable {
+function makeTable({ types, telefunctions }: TelefuncFileTypes): ShieldTable {
   const maker = new TableMaker(types)
   const added = new Map<string, Ref>()
   for (const [name, ref] of telefunctions) added.set(name, maker.add(ref))

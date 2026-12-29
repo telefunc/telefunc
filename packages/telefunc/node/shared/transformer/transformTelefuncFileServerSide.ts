@@ -23,7 +23,7 @@ async function transformTelefuncFileServerSide(
   // Without types, a telefunction takes arguments only with a `shield()`.
   if (isTypeScriptFile(id)) {
     const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
-    code.push(generateShields({ telefuncFile: id, exportList, app, addDependencies }))
+    code.push(await generateShields({ telefuncFile: id, exportList, app, addDependencies }))
   }
 
   const { magicString, getMagicStringResult } = getMagicString(src, id)

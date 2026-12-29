@@ -1,90 +1,79 @@
 export { FunctionReader }
 
-import { TypeFlags, type Signature, type Symbol, type Type } from 'typescript/sync'
+import { TypeFlags, type Signature, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
-import type { Declarations } from './Declarations.js'
+import { inside, type At, type FoundTypes } from './FoundTypes.js'
 import { getConstraint } from './getConstraint.js'
 import type { ListReader } from './ListReader.js'
-import type { Program, Questions } from './Program.js'
-import { inside, type At, type TypeQueue } from './TypeQueue.js'
-
-type Readers = { queue: TypeQueue; lists: ListReader; declarations: Declarations }
+import type { Program } from './Program.js'
 
 /** Reads what functions take and answer, by their signatures: an overloaded function has several. */
 class FunctionReader {
-  private readonly queue: TypeQueue
-  private readonly lists: ListReader
-  private readonly declarations: Declarations
-
   constructor(
     private readonly program: Program,
-    { queue, lists, declarations }: Readers,
-  ) {
-    this.queue = queue
-    this.lists = lists
-    this.declarations = declarations
-  }
+    private readonly found: FoundTypes,
+    private readonly lists: ListReader,
+  ) {}
 
-  /** A page calls the functions that it gets, and answers the calls of those that it sent. */
-  *read(signatures: readonly Signature[], at: At): Questions<Entry | Ref> {
+  /** Of a function that a page gets, the arguments come from the page. Of one that it sent, the answer does. */
+  async read(signatures: readonly Signature[], at: At): Promise<Entry | Ref> {
     if (at.position === 'message') return 'function'
     const message: At = { ...at, position: 'message' }
-    let later: Record<string, Ref>
-    if (at.position === 'returned') later = { args: yield* this.readArguments(signatures, message) }
-    else later = { return: yield* this.readAnswers(signatures, message) }
-    return { kind: 'live', value: 'function', later }
-  }
-
-  *readArguments(signatures: readonly Signature[], at: At): Questions<Ref> {
-    const lists: Ref[] = []
-    for (const signature of signatures) lists.push(...(yield* this.readParameters(signature, at)))
-    return this.queue.addUnion(lists, at)
-  }
-
-  *readAnswers(signatures: readonly Signature[], at: At): Questions<Ref> {
-    const refs: Ref[] = []
-    for (const signature of signatures) refs.push(yield* this.readAnswer(signature, inside(at, '(return)')))
-    return this.queue.addUnion(refs, at)
-  }
-
-  private *readParameters(signature: Signature, at: At): Questions<Ref[]> {
-    const parameters = yield* signature.getParameters.gen()
-    if (!signature.hasRestParameter) {
-      return [this.queue.addEntry({ kind: 'list', first: yield* this.readFirst(parameters, at) }, at)]
+    if (at.position === 'returned') {
+      return { kind: 'live', value: 'function', later: { args: await this.readArguments(signatures, message) } }
     }
-    const first = yield* this.readFirst(parameters.slice(0, -1), at)
-    const rest = getAt(parameters, parameters.length - 1)
-    return yield* this.readLists(yield* this.program.checker.getTypeOfSymbol.gen(rest), at, first)
+    return { kind: 'live', value: 'function', later: { return: await this.readAnswers(signatures, message) } }
   }
 
-  private *readFirst(parameters: readonly Symbol[], at: At): Questions<Ref[]> {
+  async readArguments(signatures: readonly Signature[], at: At): Promise<Ref> {
+    const lists = await Promise.all(signatures.map((signature) => this.readParameters(signature, at)))
+    return this.found.addUnion(lists.flat(), at)
+  }
+
+  async readAnswers(signatures: readonly Signature[], at: At): Promise<Ref> {
+    const answers = signatures.map((signature) => this.readAnswer(signature, inside(at, '(return)')))
+    return this.found.addUnion(await Promise.all(answers), at)
+  }
+
+  private async readParameters(signature: Signature, at: At): Promise<Ref[]> {
+    const parameters = await signature.getParameters()
+    if (!signature.hasRestParameter) {
+      return [this.found.addEntry({ kind: 'list', first: await this.readFirst(parameters, at) }, at)]
+    }
+    const first = await this.readFirst(parameters.slice(0, -1), at)
+    const rest = getAt(parameters, parameters.length - 1)
+    return this.readLists(await this.program.checker.getTypeOfSymbol(rest), at, first)
+  }
+
+  private async readFirst(parameters: readonly Symbol[], at: At): Promise<Ref[]> {
     if (parameters.length === 0) return []
-    const types = yield* this.program.checker.getTypeOfSymbol.gen(parameters)
-    return types.map((type, i) => {
-      const ref = this.queue.add(type, inside(at, String(i)))
-      if (this.declarations.hasDefault(getAt(parameters, i))) return this.queue.addUnion([ref, 'undefined'], at)
-      return ref
+    const types = await this.program.checker.getTypeOfSymbol(parameters)
+    const refs = types.map(async (type, i) => {
+      const ref = await this.found.add(type, inside(at, String(i)))
+      if (!(await this.program.declarations.hasDefault(getAt(parameters, i)))) return ref
+      return this.found.addUnion([ref, 'undefined'], at)
     })
+    return Promise.all(refs)
   }
 
   /** The lists that start with `first` and go on as `type`: several for `...args: [string] | [number, number]`. */
-  private *readLists(type: Type, at: At, first: Ref[]): Questions<Ref[]> {
-    const list = yield* getConstraint(type, this.program.checker)
-    if (typeof list === 'string') return [this.queue.giveUp(type, at, list)]
+  private async readLists(type: Type, at: At, first: Ref[]): Promise<Ref[]> {
+    const list = await getConstraint(type, this.program)
+    if (typeof list === 'string') return [this.found.giveUp(type, at, list)]
     // `(...args: never)` can't be called.
     if (list.flags & TypeFlags.Never) return []
-    if (!list.isUnionType()) return [this.queue.addEntry(yield* this.lists.read(list, at, first), at)]
-    const lists: Ref[] = []
-    for (const member of yield* list.getTypes.gen()) lists.push(...(yield* this.readLists(member, at, first)))
-    return lists
+    if (!list.isUnionType()) return [this.found.addEntry(await this.lists.read(list, at, first), at)]
+    const members = await list.getTypes()
+    const lists = await Promise.all(members.map((member) => this.readLists(member, at, first)))
+    return lists.flat()
   }
 
-  private *readAnswer(signature: Signature, at: At): Questions<Ref> {
-    const type = yield* signature.getReturnType.gen()
+  private async readAnswer(signature: Signature, at: At): Promise<Ref> {
+    const type = await signature.getReturnType()
     // TypeScript lets a function that returns a value be passed as `() => void`.
     if (type.flags & TypeFlags.Void) return 'any'
-    const awaited = yield* this.program.checker.getAwaitedType.gen(type)
-    return this.queue.add(awaited ?? type, at)
+    const awaited = await this.program.checker.getAwaitedType(type)
+    return this.found.add(awaited ?? type, at)
   }
 }

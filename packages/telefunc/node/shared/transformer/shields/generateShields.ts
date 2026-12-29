@@ -5,7 +5,7 @@ import { isWebContainer } from '../../../../utils/isWebContainer.js'
 import type { ExportList } from '../getExportList.js'
 import { useProgram, type App } from './compiler/Compiler.js'
 import type { Program } from './compiler/Program.js'
-import { TelefuncFileReader } from './compiler/TelefuncFileReader.js'
+import { readTelefuncFile } from './compiler/readTelefuncFile.js'
 import { describeProblem } from './describeProblem.js'
 import { makeTable, type ShieldTable } from './makeTable.js'
 
@@ -19,7 +19,7 @@ type TelefuncFile = {
 
 /** The code that tells the server the types of a telefunc file's functions, see `setShields()`. It throws if the server
  *  couldn't check an argument. */
-function generateShields({ telefuncFile, exportList, app, addDependencies }: TelefuncFile): string {
+async function generateShields({ telefuncFile, exportList, app, addDependencies }: TelefuncFile): Promise<string> {
   if (isWebContainer()) {
     assertWarning(
       false,
@@ -28,8 +28,8 @@ function generateShields({ telefuncFile, exportList, app, addDependencies }: Tel
     )
     return ''
   }
-  const generated = useProgram(telefuncFile, app, (program) => {
-    addDependencies(program.getDependencies(telefuncFile))
+  const generated = await useProgram(telefuncFile, app, async (program) => {
+    addDependencies(await program.getDependencies(telefuncFile))
     return generate(telefuncFile, exportList, program)
   })
   // Not thrown inside `useProgram()`: that would take it for a failure of TypeScript.
@@ -38,12 +38,12 @@ function generateShields({ telefuncFile, exportList, app, addDependencies }: Tel
 }
 
 type Generated = { code: string } | { problem: string }
-function generate(telefuncFile: string, exportList: ExportList, program: Program): Generated {
-  const found = new TelefuncFileReader(program).read(telefuncFile)
+async function generate(telefuncFile: string, exportList: ExportList, program: Program): Promise<Generated> {
+  const found = await readTelefuncFile(telefuncFile, program)
   const [problem] = found.problems
   if (!problem) return { code: writeCode(makeTable(found), exportList) }
   program.invalidate()
-  return { problem: describeProblem(problem, telefuncFile, program) }
+  return { problem: await describeProblem(problem, telefuncFile, program) }
 }
 
 function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportList): string {

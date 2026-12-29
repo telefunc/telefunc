@@ -183,6 +183,17 @@ export function onCall(a: \`user_\${string}\` & Brand, b: \`\${number & Brand}px
     ],
   },
   {
+    name: 'a branded date, and lists that are not empty',
+    code: `interface NonEmpty extends Array<string | number> { 0: string }
+export function onCall(a: Date & { __brand: 'Day' }, b: string[] & { 0: string }, c: NonEmpty) {}`,
+    accepted: ["new Date(0) as any, ['a', 'b'] as any, ['a', 1] as any"],
+    refused: [
+      "'a' as const, ['a'] as any, ['a'] as any",
+      "new Date(0) as any, [] as const, ['a'] as any",
+      "new Date(0) as any, ['a'] as any, [1, 'a'] as const",
+    ],
+  },
+  {
     name: 'placeholders side by side in a template literal type',
     code: 'export function onCall(a: `id-${number}${number}-end`, b: `${string}${number}`) {}',
     accepted: ["'id-12-end', 'a1'"],
@@ -317,7 +328,7 @@ export function onCall(x: B & { c: 1 }) {}`,
     code: `type Brand = { __brand: 'Brand' }
 interface Row { tag: string | string[]; at: string | number | Date; size: string | [number, number]; id: (string & Brand) | number }
 type Narrowed = Row & { tag: string[]; at: Date | boolean; size: [number, number]; id: string }
-export function onCall(a: Narrowed, b?: 'a' | (string & {})) {}`,
+export function onCall(a: Narrowed, b?: 'a' | (string & {}), c?: { at: string } & { at: Date }) {}`,
     accepted: ["{ tag: ['a'], at: new Date(0), size: [1, 2], id: 'a' as any }, 'b'"],
     refused: [
       "{ tag: 'a', at: new Date(0), size: [1, 2], id: 'a' as any }",
@@ -325,6 +336,7 @@ export function onCall(a: Narrowed, b?: 'a' | (string & {})) {}`,
       "{ tag: ['a'], at: 1, size: [1, 2], id: 'a' as any }",
       "{ tag: ['a'], at: new Date(0), size: 'a', id: 'a' as any }",
       "{ tag: ['a'], at: new Date(0), size: [1, 2], id: 1 }",
+      "{ tag: ['a'], at: new Date(0), size: [1, 2], id: 'a' as any }, 'b', { at: 'a' }",
     ],
   },
   {

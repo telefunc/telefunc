@@ -2,7 +2,7 @@ export { AppFiles }
 
 import fs from 'node:fs'
 import { isStringLiteral } from 'typescript/ast/is'
-import type { Program as Compiled } from 'typescript/sync'
+import type { Program as Compiled } from 'typescript/async'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 
 type Changes = { changed: string[]; deleted: string[] }
@@ -10,13 +10,14 @@ type Changes = { changed: string[]; deleted: string[] }
 /** The app's own files in a loaded TypeScript program: when each was last changed, and what it imports. */
 class AppFiles {
   private readonly modified: ReadonlyMap<string, number | undefined>
-  private readonly imports = new Map<string, string[]>()
+  private readonly imports = new Map<string, Promise<string[]>>()
 
   constructor(
     private readonly compiled: Compiled,
+    names: readonly string[],
     private readonly tsconfig: string | undefined,
   ) {
-    const files: string[] = compiled.getSourceFileNames().filter((file) => !file.includes('/node_modules/'))
+    const files = names.filter((file) => !file.includes('/node_modules/'))
     if (tsconfig) files.push(tsconfig)
     this.modified = new Map(files.map((file) => [file, getModified(file)]))
   }
@@ -38,28 +39,29 @@ class AppFiles {
   }
 
   /** The files that may decide the types of `file`: what it imports, and what's declared globally */
-  getDependencies(file: string): string[] {
-    const global = [...this.modified.keys()].filter((file) => file === this.tsconfig || file.endsWith('.d.ts'))
-    const found = new Set([file, ...global])
-    // This loop also goes over the files that it adds
-    for (const importer of found) {
-      const imports = getOrCreate(this.imports, importer, () => this.readImports(importer))
-      for (const imported of imports) found.add(imported)
+  async getDependencies(file: string): Promise<string[]> {
+    const found = new Set<string>()
+    const add = async (added: string): Promise<void> => {
+      if (found.has(added)) return
+      found.add(added)
+      const imports = await getOrCreate(this.imports, added, () => this.readImports(added))
+      await Promise.all(imports.map(add))
     }
+    const global = [...this.modified.keys()].filter((file) => file === this.tsconfig || file.endsWith('.d.ts'))
+    await Promise.all([file, ...global].map(add))
     found.delete(file)
     return [...found]
   }
 
-  private readImports(file: string): string[] {
+  private async readImports(file: string): Promise<string[]> {
     const { compiled } = this
-    const specifiers = compiled.getSourceFile(file)?.imports ?? []
-    const imports: string[] = []
-    for (const specifier of specifiers) {
-      if (!isStringLiteral(specifier)) continue
-      const resolved = compiled.getResolvedModuleFromModuleSpecifier(specifier, file)?.resolvedFileName
-      if (resolved !== undefined && this.modified.has(resolved)) imports.push(resolved)
-    }
-    return imports
+    const source = await compiled.getSourceFile(file)
+    const specifiers = source?.imports.filter(isStringLiteral) ?? []
+    const modules = await Promise.all(
+      specifiers.map((specifier) => compiled.getResolvedModuleFromModuleSpecifier(specifier, file)),
+    )
+    const imports: string[] = modules.flatMap((module) => module?.resolvedFileName ?? [])
+    return imports.filter((imported) => this.has(imported))
   }
 }
 
