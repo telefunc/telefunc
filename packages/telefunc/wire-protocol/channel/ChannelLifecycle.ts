@@ -186,10 +186,8 @@ class ChannelLifecycle {
     if (this.closeFired) return () => {}
     const remove = listeners.add(callback, options)
     // A function of its own: unlike a message listener, it doesn't hold the channel open.
-    const unlisten = () => {
-      untether(unlisten)
-      remove()
-    }
+    const unlisten = () => remove()
+    untether(unlisten)
     return unlisten
   }
 
