@@ -241,8 +241,8 @@ class ResponseValues {
   }
 }
 
-/** Runs the page's calls of a function that the response of `run` holds, and serializes what the function answers.
- *  The page can hold the function for hours, so what the telefunction returned isn't kept. */
+/** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
+ *  what the function answers. The page can hold the function for hours, so what the telefunction returned isn't kept. */
 function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
   const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }

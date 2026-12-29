@@ -15,14 +15,14 @@ import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
 
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
-/** Set where code runs that has no context of its own: `getContext()` throws there. */
+/** Set where `getContext()` throws: in listeners, and in functions that a telefunction returned. */
 const WITHHELD_CONTEXT: unique symbol = Symbol.for('telefunc.withheldContext')
 
 function getContext<Context extends object = Telefunc.Context>(): Context & TelefuncBuiltins {
   const raw = getRawContext()
   assertUsage(
     !raw?.[WITHHELD_CONTEXT],
-    '[getContext()] There is no context in a callback, or in a function that your telefunction returned: call getContext() in the telefunction, and keep what you need in a variable',
+    '[getContext()] There is no context in a server-side listener, or in a function that your telefunction returned: call getContext() in the telefunction, and keep what you need in a variable, see https://telefunc.com/getContext#access',
   )
   assertUsage(
     raw,
@@ -80,10 +80,8 @@ function composeContext(provided: object | null | undefined): Context {
 /** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers
  *  other users' messages gets no user's context, whoever's code delivered the message. */
 function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
-  const raw = getRawContext()
-  // Outside any context there is none to withhold, and inside a withheld
-  // one it is withheld already.
-  if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
+  // Outside any context there is none to withhold.
+  if (!getRawContext()) return fn(...args)
   return restoreContext(withheldContext(), () => fn(...args))
 }
 
