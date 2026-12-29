@@ -18,8 +18,6 @@ npm install zod
 
 ## 2. Write your functions
 
-They get the services they need, and call them:
-
 ```ts ts-only
 // server/src/telefunctions.ts
 // Environment: server
@@ -111,7 +109,7 @@ const context = { user: await getUser(req) }
 const isHandled = await telefunc.serve({ req, res, context })
 ```
 
-`getUser()` is your own function. Your telefunctions read the user with <Link href="/getContext">`getContext()`</Link>.
+`getUser()` is your own function. In `onLoadOrders`, read `const { user } = getContext()`, <Link href="/permissions">check the user</Link> and pass their ID to `orders.list()`.
 
 ## If your server is on another domain
 

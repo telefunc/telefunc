@@ -1,7 +1,5 @@
 import { Link } from '@brillout/docpress'
 
-Using Telefunc with [React Native](https://reactnative.dev).
-
 Your functions run on a server, and your app calls them with `createClient()`. No build plugin is needed.
 
 ## 1. Install Telefunc
@@ -49,6 +47,8 @@ app.all('/_telefunc', async (c) => {
 })
 serve({ fetch: app.fetch, port: 3000 })
 ```
+
+From the project root, run `node server/index.ts` and leave it running.
 
 ## 3. Call them from your app
 

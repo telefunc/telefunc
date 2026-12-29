@@ -4,7 +4,7 @@ import { Link } from '@brillout/docpress'
 
 Call the functions of <Link href="/install#without-transformer">your own server</Link>. Your editor knows their names, arguments and results:
 
-```ts
+```ts ts-only
 // Environment: client
 
 import { createClient } from 'telefunc/client'
@@ -12,7 +12,8 @@ import type { Telefunctions } from './server/telefunctions'
 
 const api = createClient<Telefunctions>()
 
-await api.onNewTodo('Buy milk')
+const todos = await api.onNewTodo('Buy milk')
+console.log(todos)
 ```
 
 It works in a browser, in a React Native app, <Link href="#server-side-rendering">while your server renders a page</Link>, and <Link href="#call-another-server">from one server to another</Link>.
