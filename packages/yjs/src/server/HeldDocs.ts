@@ -21,8 +21,8 @@ class HeldDocs {
     for (const held of this.held()) if (held !== origin) Y.applyUpdate(held, update, HeldDocs)
   }
 
-  close(): void {
-    for (const held of this.held()) held._close(null)
+  close(err: Error | null): void {
+    for (const held of this.held()) held._close(err)
   }
 
   /** Those that the app still holds; it forgets the others. */

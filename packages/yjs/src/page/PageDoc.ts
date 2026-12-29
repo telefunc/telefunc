@@ -42,7 +42,7 @@ class PageDoc extends Y.Doc {
     return watchingAwareness(this)
   }
 
-  /** `false` while Telefunc reconnects, and once the doc is closed. */
+  /** `false` while Telefunc reconnects, and once the doc is closed. On a server, `true` until it is closed. */
   get isConnected(): boolean {
     return !this.isReconnecting && !this.isClosed
   }
@@ -59,13 +59,14 @@ class PageDoc extends Y.Doc {
 
   /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or your `close()`, an `Abort` once the page may
    *  not read it any longer, or a `NetworkError` if the connection is gone. After that one, call your telefunction again:
-   *  it returns this same doc, open again. */
+   *  it returns this same doc, open again. On a server, a `NetworkError` if it was disconnected from the others and missed
+   *  edits. */
   readonly onClose = (callback: (err: Error | null) => void, options?: ListenerOptions): (() => void) => {
     if (this.closed && !options?.signal?.aborted) this.call(callback, this.closed.err)
     return this.closeListeners.add(callback, options)
   }
 
-  /** Calls `callback` when the connection dropped, which Telefunc tries to restore. */
+  /** Calls `callback` when the connection dropped, which Telefunc tries to restore. Never on a server. */
   readonly onDisconnect = (callback: () => void, options?: ListenerOptions): (() => void) => {
     return this.disconnectListeners.add(callback, options)
   }
@@ -110,7 +111,7 @@ class PageDoc extends Y.Doc {
     this.closeWith(err)
   }
 
-  /** @internal For good: with `null`, or an `Abort`. */
+  /** @internal For good. */
   _close(err: Error | null): void {
     this._carets.disconnected()
     this.destroy()

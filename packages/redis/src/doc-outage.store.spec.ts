@@ -1,7 +1,8 @@
-// A doc of `@telefunc/yjs` whose last page on the server that saves it leaves while that server can't reach the store,
-// on Redis and Valkey: another server that has the doc open goes on with it.
+// A doc of `@telefunc/yjs` on a server that can't reach the store, on Redis and Valkey: another server goes on with it
+// where the last page leaves meanwhile, and the doc closes where the server missed edits for good.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { config } from 'telefunc'
 import { close } from 'telefunc/client'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
@@ -14,10 +15,16 @@ import { runs, STORES } from '../test/stores.js'
 
 const rows = standaloneRows()
 afterAll(() => rows.end())
-afterEach(() => void vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  config.broadcast = {}
+})
 
 /** When a server saves and leaves a doc that no page there has open, whoever hosts it (`ServerDoc.ts`). */
 const UNUSED_MS = 10_000
+
+/** How long an outage may last, in a row that outlasts it. */
+const RECONNECT_TIMEOUT_MS = 1_000
 
 /** The other server has the doc open, says so, and waits until this one is back. */
 const OTHER_APP = `
@@ -35,15 +42,20 @@ const openedAt = Date.now()
 await app.set('opened:' + id, '')
 while (!(await app.exists('back:' + id))) await sleep(10)`
 
-/** Doc `name` of room `id`, as a page of this server has it open and may edit it. */
-async function openAtPage(admin: Redis, id: string, name: string) {
+/** Doc `name` of room `id`, on this server. */
+async function openHere(admin: Redis, id: string, name: string) {
   const room = await Room.getOrCreate(id)
-  const doc = await Doc.open({
+  return await Doc.open({
     room,
     name,
     load: () => admin.getBuffer(`app:${name}`),
     save: (bytes) => admin.set(`app:${name}`, Buffer.from(bytes)),
   })
+}
+
+/** The same, as a page of this server has it open and may edit it. */
+async function openAtPage(admin: Redis, id: string, name: string) {
+  const doc = await openHere(admin, id, name)
   Doc.allow(doc, { edit: true })
   return await atPage(doc)
 }
@@ -105,6 +117,46 @@ console.log(Date.now() - openedAt < ${UNUSED_MS})`,
       at.admin.disconnect()
 
       expect(answers).toEqual(['true'])
+    }, 60_000)
+  }
+})
+
+describe.runIf(runs)('a server that is away for longer than edits are kept', () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: closes the doc with a NetworkError, and opens it again with what it missed`, async () => {
+      config.broadcast = { reconnectTimeout: RECONNECT_TIMEOUT_MS }
+      const at = await rows.reached(store)
+      const id = `doc-gone-${i}`
+      const page = await openAtPage(at.admin, id, 'text')
+      const onServer = await openHere(at.admin, id, 'text')
+      const closes = new Map<string, string | undefined>()
+      page.onClose((err) => closes.set('page', err?.name))
+      onServer.onClose((err) => closes.set('server', err?.name))
+      const elsewhere = atAnotherServer(
+        at.host,
+        id,
+        `const { config } = await import('telefunc')
+config.broadcast = { reconnectTimeout: ${RECONNECT_TIMEOUT_MS} }${OTHER_APP.replace(
+          "while (!(await app.exists('back:' + id))) await sleep(10)",
+          `while (!(await app.exists('back:' + id))) {
+  doc.getText().insert(0, 'milk ')
+  await sleep(100)
+}`,
+        )}
+while (!(await app.exists('done:' + id))) await sleep(10)`,
+      )
+      await whileCutOff(at, id, () => new Promise((resolve) => setTimeout(resolve, 5 * RECONNECT_TIMEOUT_MS)))
+      await vi.waitFor(() => expect(closes.size).toBe(2), 10_000)
+      const told = Object.fromEntries(closes)
+      const again = await openAtPage(at.admin, id, 'text')
+      const text = again.getText().toString()
+      await close(again)
+      await at.admin.set(`done:${id}`, '')
+      await elsewhere
+      at.admin.disconnect()
+
+      expect(told).toEqual({ page: 'NetworkError', server: 'NetworkError' })
+      expect([again === page, text.includes('milk milk')]).toEqual([true, true])
     }, 60_000)
   }
 })

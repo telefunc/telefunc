@@ -3,7 +3,7 @@ export type { DocHome }
 
 import type { Room } from '@telefunc/room'
 import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
-import type { ServerReplacerContext } from 'telefunc'
+import { NetworkError, type ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
@@ -247,8 +247,7 @@ class ServerDoc {
     if (this.hasEnded) return
     this.flush()
     this.end()
-    if (cause === 'failed') this.abortPages()
-    else this.closePages()
+    this.closePages(cause)
     if (cause === 'closed') await this.storage?.stop()
     else if (!this.isInGoodHands) await this.saveAlone()
     await this.leave()
@@ -281,15 +280,27 @@ class ServerDoc {
     await this.servers.leave().catch(handleCallbackBug)
   }
 
-  private closePages(): void {
+  /** The docs of the app's code close too: an edit made in one later would open the doc again. */
+  private closePages(cause: PartEnd): void {
+    if (cause === 'failed') {
+      this.abortPages()
+      this.heldDocs.close(messagesLostError())
+      return
+    }
     for (const page of this.pages) void page.channel.close()
-    // An edit that the app's code makes later would open the doc again
-    this.heldDocs.close()
+    this.heldDocs.close(null)
   }
 
   private abortPages(): void {
     for (const page of this.pages) page.channel.abort(SERVER_FELL_BEHIND)
   }
+}
+
+function messagesLostError(): NetworkError {
+  return new NetworkError(
+    'Doc closed: this server was disconnected from its broadcast backend, and edits made meanwhile are gone. Open the doc again.',
+    true,
+  )
 }
 
 function messageOf(edits: Edit[]): Uint8Array {
