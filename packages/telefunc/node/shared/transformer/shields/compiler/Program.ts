@@ -51,7 +51,6 @@ class Program {
       this.current = await this.load()
       return
     }
-    // Not in a build: it takes a look at each file of the app.
     let changes: Changes = { changed: [], deleted: [], times: new Map() }
     if (canChange) changes = this.current.files.findChanges()
     if (!isNew && !this.isStale && changes.changed.length === 0 && changes.deleted.length === 0) return

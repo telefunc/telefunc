@@ -12,8 +12,7 @@ type TelefuncFile = {
   telefuncFile: string
   exportList: ExportList
   app: App
-  /** Gets the other files that decide the types: once one of them changes, the code is to be generated again. A build has
-   *  none, as no file changes while it runs. */
+  /** Files whose changes should trigger another transform. */
   addDependencies?: (files: string[]) => void
 }
 

@@ -9,8 +9,7 @@ import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
 
-/** `addDependencies()` gets the other files that decide the result. Without it, no file changes from now on: that's how a
- *  build runs. */
+/** When the host tracks dependencies, tell it which files contributed types. */
 async function transformTelefuncFileServerSide(
   src: string,
   id: string,
