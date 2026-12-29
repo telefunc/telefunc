@@ -222,10 +222,9 @@ class ServerConnection {
   }
 
   /** Opens it with the first scope wanted that is new, and takes the others once it is open. */
-  private open(): Opened {
+  private open(wanted = this.wanted()): Opened {
     clearTimeout(this.reopenTimer)
     const { links, target, extension, newName, connect } = this.options
-    const wanted = this.wanted()
     const first = wanted.find(({ last }) => last === null)
     const scopes = wanted.map(({ scope }) => scope)
     const name = newName()
@@ -282,12 +281,13 @@ class ServerConnection {
   private refused(opened: Opened, scope: string): void {
     if (this.current !== opened) return
     this.current = null
-    this.attempts.get(scope)?.ended()
+    this.attempts.get(scope)?.stop()
     this.reopen()
   }
 
   private reopen(): void {
-    if (this.wanted().length > 0) this.open()
+    const wanted = this.wanted()
+    if (wanted.length > 0) this.open(wanted)
   }
 
   private async takeScopes(opened: Opened, scopes: string[]): Promise<void> {
@@ -306,7 +306,7 @@ class ServerConnection {
     } while (answer.more)
     for (const scope of answer.refused) {
       opened.asked.delete(scope)
-      this.attempts.get(scope)?.ended()
+      this.attempts.get(scope)?.stop()
     }
     this.took(opened, scopes, answer.place)
   }
@@ -532,11 +532,6 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.transition('gapped')
   }
 
-  /** The object refused the scope: nothing more comes on it. */
-  ended(): void {
-    this.stop()
-  }
-
   /** The connection didn't open in time: one that never took its scope ends with why. */
   failed(reason: unknown): void {
     if (this.state() === 'establishing' && !this.takenByOperation) this.stop(reason)
@@ -546,7 +541,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.stop()
   }
 
-  private stop(reason?: unknown): void {
+  stop(reason?: unknown): void {
     this.transition('closed', reason)
     this.early = []
     this.memory.release()
