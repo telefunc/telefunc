@@ -37,6 +37,7 @@ import type {
 import { assert } from './assert.js'
 import { scriptOf, type StoreScript } from './ioredis.js'
 import { keptMsMax, type Keep } from './KeepBudget.js'
+import { WORD, ID_BYTES, COMMIT_BYTES, ID_AT, PREV_AT, HEADER_BYTES, LANE, BROADCAST } from './orderLayout.js'
 import type { OutgoingMessage } from './messageId.js'
 import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts, twoOf } from './replies.js'
 import {
@@ -275,31 +276,25 @@ local function tf_ordering_frame(seq, ts, id, prev, payload)
 end
 `
 
-// Order records, packed little-endian, which `decodeOrderRecord()` reads: a Room lane's
-// '<dc14c16dd>', its last commit's place and id, its last reliable one, which a server that
-// missed it reads later, and when its recent list started and that list's bytes (`KEEP_LUA`);
-// a Broadcast key's '<dddc14c14c16c16dddd>', its seq, each kind's place, the id of each kind's
-// last publish, each kind's last reliable one, and the text's list, then the binary's.
-// A reliable commit is `commitLua`'s 16 bytes, its place and its time, all zero for none.
-// An id is the 14 bytes of messageId.ts, all zero for none. A record Telefunc didn't write,
-// or one whose next count would pass 2^53 - 1, is refused before the script's first write, as
-// any value Telefunc didn't write is (`refuseLua`).
+// A Room lane counts its commits. A Broadcast key also counts both kinds together.
+// Each keeps its last id and last reliable commit, all zero for none. Refuse an invalid
+// record or a count past the last safe integer before the first write.
 const orderRefusal = (key: string) =>
   refuseLua('ERR', `${key} .. " holds no order record Telefunc writes, or one at the last safe integer"`)
 const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} < ${TF_MAX_INTEGER}`
 // A missing Broadcast record (new, evicted or flushed) starts at authority time `time`
 // (Redis TIME's pair) in microseconds, above every seq it issued.
 const firstSeqOf = (time: string) => `tonumber(${time}[1]) * 1000000 + tonumber(${time}[2])`
-const NO_COMMIT_LUA = `string.rep('\\0', 16)`
+const NO_COMMIT_LUA = `string.rep('\\0', ${COMMIT_BYTES})`
 const commitLua = (place: string) => `struct.pack('<dd', ${place}, now)`
 // Declares tf_lane_order(raw): a Room lane's record decoded, zeros and no id for none, nil
 // for one that `orderRefusal` refuses.
 const ORDER_RECORD_LUA = `
 local function tf_lane_order(raw)
-  local no_id = string.rep('\\0', 14)
+  local no_id = string.rep('\\0', ${ID_BYTES})
   if not raw then return 0, no_id, ${NO_COMMIT_LUA}, 0, 0 end
-  if #raw ~= 54 then return nil end
-  local place, id, reliable, kept_started, kept_bytes = struct.unpack('<dc14c16dd', raw)
+  if #raw ~= ${LANE.bytes} then return nil end
+  local place, id, reliable, kept_started, kept_bytes = struct.unpack('${LANE.format}', raw)
   if not (${countOk('place')}) or (place == 0) ~= (id == no_id) then return nil end
   return place, id, reliable, kept_started, kept_bytes
 end
@@ -310,7 +305,7 @@ end
 // their fence token ahead of its frame, after a byte no frame starts with.
 const COMMIT_PRELUDE = `${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
 local function tf_order_record(place, id, reliable, kept_started, kept_bytes)
-  return struct.pack('<dc14c16dd', place, id, reliable, kept_started, kept_bytes)
+  return struct.pack('${LANE.format}', place, id, reliable, kept_started, kept_bytes)
 end
 local function tf_publish(channel, token, frame)
   if token ~= '' then frame = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. token .. frame end
@@ -412,7 +407,9 @@ local at, wanted, found = tonumber(ARGV[1]), {}, {}
 for i = 2, #ARGV do wanted[ARGV[i]] = true end
 for i = #KEYS, 1, -1 do
   for _, frame in ipairs(redis.call('LRANGE', KEYS[i], 1, -1)) do
-    if wanted[string.sub(frame, at + 17, at + 30)] then found[#found + 1] = string.sub(frame, at + 1, at + 44) end
+    if wanted[string.sub(frame, at + ${ID_AT + 1}, at + ${PREV_AT})] then
+      found[#found + 1] = string.sub(frame, at + 1, at + ${HEADER_BYTES})
+    end
   end
 end
 return found
@@ -430,15 +427,15 @@ local kept_key, kept_older_key, keep_ms, list_bytes = KEYS[3], KEYS[4], ARGV[4],
 local t = redis.call('TIME')
 local now = ${msOfTime('t')}
 -- The key's record, or a missing one's start.
-local no_id = string.rep('\\0', 14)
+local no_id = string.rep('\\0', ${ID_BYTES})
 local seq, text, binary, text_id, binary_id = ${firstSeqOf('t')}, 0, 0, no_id, no_id
 local text_reliable, binary_reliable = ${NO_COMMIT_LUA}, ${NO_COMMIT_LUA}
 local text_started, text_bytes, binary_started, binary_bytes = 0, 0, 0, 0
 ${heldCallLua('local raw', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
 if raw then
-  if #raw ~= 116 then ${orderRefusal('KEYS[1]')} end
+  if #raw ~= ${BROADCAST.bytes} then ${orderRefusal('KEYS[1]')} end
   seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
-    text_started, text_bytes, binary_started, binary_bytes = struct.unpack('<dddc14c14c16c16dddd', raw)
+    text_started, text_bytes, binary_started, binary_bytes = struct.unpack('${BROADCAST.format}', raw)
   if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
     and (text == 0) == (text_id == no_id) and (binary == 0) == (binary_id == no_id)) then
     ${orderRefusal('KEYS[1]')}
@@ -466,7 +463,7 @@ else
   binary_started, binary_bytes = kept_started, kept_bytes
 end
 redis.call('SET', KEYS[1],
-  struct.pack('<dddc14c14c16c16dddd', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
+  struct.pack('${BROADCAST.format}', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
     text_started, text_bytes, binary_started, binary_bytes))
 redis.call('PUBLISH', KEYS[2], frame)
 return {seq, now}
@@ -864,9 +861,9 @@ const BROADCAST_START_LUA = `${AUTHORITY_LUA}
 ${heldCallLua('local raw', 'string', `'GET', KEYS[1]`, 'KEYS[1]')}
 if raw or tf_former then return {authority, raw or ''} end
 local t = redis.call('TIME')
-local no_id = string.rep('\\0', 14)
+local no_id = string.rep('\\0', ${ID_BYTES})
 local none = ${NO_COMMIT_LUA}
-raw = struct.pack('<dddc14c14c16c16dddd', ${firstSeqOf('t')}, 0, 0, no_id, no_id, none, none, 0, 0, 0, 0)
+raw = struct.pack('${BROADCAST.format}', ${firstSeqOf('t')}, 0, 0, no_id, no_id, none, none, 0, 0, 0, 0)
 redis.call('SET', KEYS[1], raw)
 return {authority, raw}
 `
@@ -1543,23 +1540,28 @@ const startRead = (lua: string) => ({
 type RoomInc = { roomId: string; inc: string }
 type DirectoryPutInput = { roomId: string; listing: string; checkAt: number; minDelayMs: number }
 
-type CommitInput = RoomInc & {
-  lane: LaneId
+/** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
+type ControlCommit = {
   laneKey: string
   channels: CommitChannels
   /** Its own bytes, as a request can go past the call. */
   payload: Buffer
   message: OutgoingMessage
-  retain: boolean
-  /** Null for a commit no server that missed it reads later. */
-  keep: Keep | null
-  owner: string | undefined
-  closingLease: string | undefined
-  required: RequiredCells | undefined
   /** The token of its lane channel's delivery fence, `''` for none. */
   fenceToken: string
-  kit: RoomPlaneKit
 }
+
+type CommitInput = RoomInc &
+  ControlCommit & {
+    lane: LaneId
+    retain: boolean
+    /** Null for a commit no server that missed it reads later. */
+    keep: Keep | null
+    owner: string | undefined
+    closingLease: string | undefined
+    required: RequiredCells | undefined
+    kit: RoomPlaneKit
+  }
 
 /** `payload` and `message` as a commit's. */
 type PublishInput = { route: BroadcastRoute; payload: string | Buffer; message: OutgoingMessage; keep: Keep | null }
@@ -1607,9 +1609,6 @@ type OperationPacket = {
    *  the fence token and the commit's id; empty without a commit. */
   commit: [keys: number, argv: number] | []
 }
-
-/** An operation's commit on `kit.OPERATION_COMMIT_LANE`, by that lane's route. */
-type ControlCommit = Pick<CommitInput, 'laneKey' | 'channels' | 'payload' | 'message' | 'fenceToken'>
 
 /** What OPERATION applies: an operation's writes, the version each cell its plan read was
  *  at ('' while absent), each member it drops with the lanes its order hash had and the
@@ -2364,7 +2363,7 @@ type KeptAfter = { before: Commit | null; frames: Buffer[] }
 type KeptLane = { kind: keyof typeof FRAME_AT; order: string; kept: KeptKeys }
 
 /** By a lane's kind, how many bytes lead a kept frame's ordering frame. */
-const FRAME_AT = { room: 0, text: 8, binary: 8 }
+const FRAME_AT = { room: 0, text: WORD, binary: WORD }
 
 /** A script's `keep_ms` and `list_bytes` (`KEEP_LUA`). */
 function keepArgv(keep: Keep | null): [keepMs: string, listBytes: string] {

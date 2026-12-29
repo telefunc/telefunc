@@ -35,6 +35,7 @@ import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/serve
 import { runs, STORES } from '../test/stores.js'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { RedisConnection } from './RedisConnection.js'
+import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 const CLOSED = 'Backend subscription closed'
 
@@ -196,12 +197,31 @@ const MISSED_CHANGES = [
 await Room.join(id, { meta: { name: 'Bob' } })
 await Room.removeParticipant(id, { id: ana.id })`,
     told: ['join Bob', 'last from Ana', 'leave Ana'],
+    present: ['Ana, Bob'],
   },
   {
     name: 'another person replaced the only one and sent a text',
     change: `const replacement = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: 'Ana again' } })
 await replacement.publish('hello')`,
     told: ['last from Ana', 'leave Ana', 'join Ana again', 'hello from Ana again'],
+    present: ['Ana again'],
+  },
+  {
+    name: 'another person replaced the only one, and was replaced twice, each but the first sending a text',
+    change: `for (const name of ['Ana 2', 'Ana 3', 'Ana 4']) {
+  const ana = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name } })
+  if (name !== 'Ana 2') await ana.publish('hello')
+}`,
+    told: [
+      'last from Ana',
+      'leave Ana',
+      'join Ana 3',
+      'hello from Ana 3',
+      'leave Ana 3',
+      'join Ana 4',
+      'hello from Ana 4',
+    ],
+    present: ['Ana 3', 'Ana 4'],
   },
 ]
 
@@ -258,6 +278,14 @@ function heard(room: Room): string[] {
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`))
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' })
   return told
+}
+
+/** Who `room` lists at each join, as its listener is told of it. */
+function presentAtJoins(room: Room): string[] {
+  const present: string[] = []
+  const listed = () => room.getParticipants().map(({ meta }) => meta.name)
+  room.onJoin(() => void present.push(listed().sort().join(', ')))
+  return present
 }
 
 /** Puts back what the store held of room `id` at this moment, as a failover to a replica that lags does. */
@@ -375,7 +403,7 @@ await visitor.leave()`,
       expect(sorted(7, told.length)).toEqual(['leave leaver', 'leave visitor'])
     }, 60_000)
 
-    for (const [j, { name, change, told }] of MISSED_CHANGES.entries()) {
+    for (const [j, { name, change, told, present }] of MISSED_CHANGES.entries()) {
       it(`${store.name}: ${name}: the server and its page tell it in an order that never empties the room`, async () => {
         const at = await rows.reached(store)
         const id = `outage-${i}-change-${j}`
@@ -383,6 +411,7 @@ await visitor.leave()`,
         const page = await atPage(room)
         const server = heard(room)
         const client = heard(page)
+        const views = [presentAtJoins(room), presentAtJoins(page)]
         const ana = await Room.join(id, { identity: 'ana', meta: { name: 'Ana' } })
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
         try {
@@ -393,6 +422,8 @@ await visitor.leave()`,
           at.subscriber.to(at.host)
           const all = ['join Ana', ...told]
           await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: all }), { timeout: 10_000 })
+          const atJoins = ['Ana', ...present]
+          expect(views).toEqual([atJoins, atJoins])
         } finally {
           await Room.close(id)
           errors.mockRestore()
@@ -400,6 +431,43 @@ await visitor.leave()`,
         }
       }, 60_000)
     }
+
+    it(`${store.name}: Ana is replaced, then sends 60 texts at once with Bob: the server and its page get them in order`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-burst`
+      const room = await Room.create(id)
+      const page = await atPage(room)
+      const server: unknown[] = []
+      const client: unknown[] = []
+      room.subscribe((text) => void server.push(text))
+      page.subscribe((text) => void client.push(text))
+      const joined = vi.fn()
+      page.onJoin(joined)
+      const ana = await Room.join(id, { identity: 'ana' })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await vi.waitFor(() => expect(joined).toHaveBeenCalled(), { timeout: 10_000 })
+        await ana.publish('before')
+        await vi.waitFor(() => expect(client).toEqual(['before']), { timeout: 10_000 })
+        at.subscriber.to('')
+        const sent = await atAnotherServer(
+          at.host,
+          id,
+          `const people = [await Room.join(id), await Room.join(id, { identity: 'ana', unique: 'replace' })]
+const send = async (_, i) => ({ text: String(i), ...(await people[i % 2].publish(String(i))) })
+const sent = await Promise.all(Array.from({ length: 60 }, send))
+for (const { text } of sent.sort((a, b) => a.seq - b.seq)) console.log(text)`,
+        )
+        at.subscriber.to(at.host)
+        const all = ['before', ...sent]
+        await vi.waitFor(() => expect(client).toHaveLength(all.length), { timeout: 10_000 })
+        expect({ server, client }).toEqual({ server: all, client: all })
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
 
     for (const [j, { name, meanwhile, asItReads, told, people }] of CHANGES_AS_IT_READS.entries()) {
       it(`${store.name}: ${name} as the view reads who is there: the server and its page tell it once, and list who is there`, async () => {
@@ -442,6 +510,70 @@ await visitor.leave()`,
         }
       }, 60_000)
     }
+
+    it(`${store.name}: the first check-in fails once the view is back, then its read of who is there: what it missed doesn't wait for the next heartbeat`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-check-in`
+      const room = await Room.create(id)
+      const told = heard(room)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await Room.join(id, { meta: { name: 'Bob' } })
+        at.subscriber.to('')
+        await atAnotherServer(
+          at.host,
+          id,
+          `const ana = await Room.join(id, { meta: { name: 'Ana' } })
+await ana.publish('missed')`,
+        )
+        for (const command of ['checkIn', 'readLaneOrder'] as const) {
+          vi.spyOn(RedisRoomDriver.prototype, command).mockRejectedValueOnce(new Error('the reply was lost'))
+        }
+        at.subscriber.to(at.host)
+        // The next heartbeat is up to 30 s away.
+        await vi.waitFor(() => expect(told).toEqual(['join Bob', 'join Ana', 'missed from Ana']), { timeout: 5_000 })
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
+    it(`${store.name}: a person who came, sent a text and left as the view reads who is there, which its connection brings after the read: it tells who joined, the text, and who left`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-after-read`
+      const room = await Room.create(id)
+      const told = heard(room)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await Room.join(id, { meta: { name: 'Bob' } })
+        at.subscriber.to('')
+        await atAnotherServer(at.host, id, `await Room.join(id, { meta: { name: 'Cid' } })`)
+        const { readLaneOrder } = RedisRoomDriver.prototype
+        vi.spyOn(RedisRoomDriver.prototype, 'readLaneOrder').mockImplementationOnce(async function (
+          this: RedisRoomDriver,
+          ...args
+        ) {
+          at.subscriber.hold('toClient')
+          await atAnotherServer(
+            at.host,
+            id,
+            `const ana = await Room.join(id, { meta: { name: 'Ana' } })
+await ana.publish('hi')
+await ana.leave()`,
+          )
+          setTimeout(() => at.subscriber.flow('toClient'), 300)
+          return await readLaneOrder.apply(this, args)
+        })
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(told).toHaveLength(5), { timeout: 10_000 })
+        expect(told).toEqual(['join Bob', 'join Cid', 'join Ana', 'hi from Ana', 'leave Ana'])
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
 
     it(`${store.name}: another person joined, and the only one left goes as the view comes back: it tells who joined first`, async () => {
       const at = await rows.reached(store)

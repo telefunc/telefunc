@@ -37,12 +37,15 @@ import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './Room
 // A member's cells: written with its join under a lease, removed with its
 // leave, each one operation.
 
-type JoinArgs = {
-  lease: LeaseState
-  hold: HoldConfig | null
+type Joining = {
   join: Extract<RoomCtrlEnvelope, { __r: 'join' }>
   /** Joins only while no other unique join's member has its identity, but one of `replaces`. */
   unique: boolean
+}
+
+type JoinArgs = Joining & {
+  lease: LeaseState
+  hold: HoldConfig | null
   /** Who leaves as it joins. */
   replaces: LeaveArgs[]
 }
@@ -73,7 +76,7 @@ const JOIN: RoomOperation<'join', JoinArgs, Joined | 'lease-lost' | 'identity-ta
       if (taken && !leaving.some(({ member }) => member.unique)) return 'identity-taken'
       record.unique = true
     }
-    for (const { leave, member } of leaving) removeMember(tx, member, leave)
+    for (const { leave, member } of leaving) removeMember(tx, member, { ...leave, replacedBy: id })
     if (identity !== undefined) record.identity = identity
     if (hidden) record.hidden = true
     tx.write({ key: memberCellKey(id), bytes: encodeRoomRecord(record) })
@@ -95,9 +98,9 @@ const JOIN: RoomOperation<'join', JoinArgs, Joined | 'lease-lost' | 'identity-ta
   },
 }
 
-/** `meta`: the member's, where who removes it knows it and it isn't too large. `replaced`:
- *  the join that removes it takes its place. */
-type LeaveArgs = { id: string; meta?: ParticipantMeta; cause: WireLeaveCause; replaced?: true }
+/** `meta`: the member's, where who removes it knows it and it isn't too large. */
+type Removed = { id: string; meta?: ParticipantMeta }
+type LeaveArgs = Removed & { cause: WireLeaveCause; replacedBy?: string }
 
 /** A leave: the member's record, identity marker, lease mark, meta, DM replies,
  *  lanes and the frames it retained go, with its leave event, and its departing
@@ -123,10 +126,10 @@ function storedMember(tx: OperationTx, id: string): RoomMemberRecord | null {
 }
 
 /** What a leave writes besides the room's holds and its event. */
-function removeMember(tx: OperationTx, record: RoomMemberRecord, { id, meta, cause, replaced }: LeaveArgs): void {
+function removeMember(tx: OperationTx, record: RoomMemberRecord, { id, meta, cause, replacedBy }: LeaveArgs): void {
   const departure: Departure = { cause }
   if (meta !== undefined) departure.join = joinOf({ ...record, id, meta })
-  if (replaced) departure.replaced = replaced
+  if (replacedBy !== undefined) departure.replacedBy = replacedBy
   tx.write({ key: memberCellKey(id), bytes: null })
   tx.writeExpiring({
     key: departingCellKey(id),
@@ -176,21 +179,17 @@ function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): Si
 
 const cellTextEncoder = new TextEncoder()
 
-/** A member to remove: its meta is what its departing record keeps of it. */
-type Removed = Pick<LeaveArgs, 'id' | 'meta'>
-
 /** Joins a member under the lease in place of `replaced`, once its inbox delivers
  *  (`options.inbox`). False for a unique one whose identity is taken. */
 async function joinMember(
   store: RoomStore,
   room: RoomIncarnation,
   lease: RoomLease,
-  { join, unique, replaced }: Pick<JoinArgs, 'join' | 'unique'> & { replaced: readonly Removed[] },
-  options: JoinOperationOptions,
+  { join, unique, replaced, options }: Joining & { replaced: readonly Removed[]; options: JoinOperationOptions },
 ): Promise<boolean> {
   const { id, inc, hold } = room
   const maxBytes = ROOM_DEPARTING_RECORD_MAX_BYTES / replaced.length
-  const replaces = replaced.map((member) => leaveOf(member, replacedCause(), { maxBytes, replaced: true }))
+  const replaces = replaced.map((member) => leaveOf(member, replacedCause(), maxBytes))
   const joined = await runHosted(lease, async (state) => {
     const args = { lease: state, hold, join, unique, replaces }
     return await settledOperation(id, await store.runJoin(id, inc, JOIN, args, options))
@@ -203,14 +202,9 @@ async function joinMember(
 
 /** The leave of a member, with its meta unless its departing record would be over `maxBytes`,
  *  too large for a store, so a member can leave whatever its meta is. */
-function leaveOf(
-  { id, meta }: Removed,
-  leaveCause: LeaveCause,
-  { maxBytes, replaced }: { maxBytes: number; replaced?: true },
-): LeaveArgs {
+function leaveOf({ id, meta }: Removed, leaveCause: LeaveCause, maxBytes: number): LeaveArgs {
   const cause = leaveCauseToWire(leaveCause)
   const leave: LeaveArgs = { id, cause }
-  if (replaced) leave.replaced = replaced
   if (encodeRoomRecord({ cause, meta }).byteLength <= maxBytes) leave.meta = meta
   return leave
 }
@@ -218,7 +212,7 @@ function leaveOf(
 /** Removes a member with its leave, if it is still there. */
 async function evictMember(store: RoomStore, room: RoomIncarnation, member: Removed, cause: LeaveCause): Promise<void> {
   const { hold } = room
-  const leave = leaveOf(member, cause, { maxBytes: ROOM_DEPARTING_RECORD_MAX_BYTES })
+  const leave = leaveOf(member, cause, ROOM_DEPARTING_RECORD_MAX_BYTES)
   try {
     const left = await runOperation(store, room, LEAVE, { ...leave, hold })
     if (left.value === null) return
@@ -231,7 +225,7 @@ async function evictMember(store: RoomStore, room: RoomIncarnation, member: Remo
 }
 
 /** What a join counts: the holds it changed, and itself unless it is hidden. */
-function joinHold({ hold, hidden, holds }: Pick<JoinArgs, 'hold'> & { hidden?: boolean; holds: number }): HoldDelta {
+function joinHold({ hold, hidden, holds }: { hold: HoldConfig | null; hidden?: boolean; holds: number }): HoldDelta {
   if (hidden && holds === 0) return holdDelta(null, 0)
   return holdDelta(hold, holds, { joining: !hidden })
 }

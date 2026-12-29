@@ -42,11 +42,14 @@ async function onBinaryBroadcastAcrossReconnect() {
  *  kept down, then once it may come back: `kept` in Redis for the servers that miss them, or not. */
 async function onBroadcastSubscriberDropped(kept: boolean) {
   const key = `room:subscriber-dropped:${crypto.randomUUID()}`
-  const received = { text: 0, binary: 0 }
+  const text: number[] = []
+  const binary: number[] = []
   let opened = 0
   const onOpen = () => void opened++
-  const unsubscribeText = Broadcast.subscribe(key, () => received.text++, { onOpen })
-  const unsubscribeBinary = Broadcast.subscribeBinary(key, () => received.binary++, { onOpen })
+  const unsubscribeText = Broadcast.subscribe<number>(key, (n) => text.push(n), { onOpen })
+  const unsubscribeBinary = Broadcast.subscribeBinary(key, (bytes) => binary.push(Buffer.from(bytes).readUInt16BE()), {
+    onOpen,
+  })
   const before = reported.length
   const monitorBug = `broadcast-listener-bug: delivery loss monitor ${key}`
   if (!kept) config.broadcast.maxMemory = 1
@@ -57,25 +60,30 @@ async function onBroadcastSubscriberDropped(kept: boolean) {
     if (losses === 1) throw new Error(`${monitorBug}:thrown`)
     return Promise.reject(new Error(`${monitorBug}:rejected`))
   }
-  const publish = async (count: number) => {
+  const publish = async (start: number) => {
     const published: unknown[] = []
-    for (let i = 0; i < count; i++) {
-      published.push(Broadcast.publish(key, i), Broadcast.publishBinary(key, new Uint8Array(1)))
+    for (let i = start; i < start + 100; i++) {
+      published.push(Broadcast.publish(key, i), Broadcast.publishBinary(key, new Uint8Array([i >> 8, i])))
     }
     await Promise.all(published)
   }
   try {
     await Promise.all([unsubscribeText.opened, unsubscribeBinary.opened])
-    await publish(100)
+    await publish(0)
     await whileRedisSubscribersDown(() => publish(100))
     // Until the subscription is back, and is told what is gone or got it all.
-    const settled = () => losses === 2 || (received.text === 200 && received.binary === 200)
+    const settled = () => losses === 2 || (text.length === 200 && binary.length === 200)
     for (let tries = 1; !settled() && tries <= 200; tries++) await sleep(50)
-    const back = { ...received }
-    await publish(100)
-    for (let tries = 1; received.binary < back.binary + 100 && tries <= 200; tries++) await sleep(50)
+    const total = binary.length + 100
+    const complete = () => text.length === total && binary.length === total
+    await publish(200)
+    for (let tries = 1; !complete() && tries <= 200; tries++) await sleep(50)
     const bugs = reported.slice(before).filter((message) => message.startsWith(monitorBug))
-    return { received, opened, bugs: bugs.map((message) => message.slice(monitorBug.length + 1)).sort() }
+    return {
+      received: { text, binary },
+      opened,
+      bugs: bugs.map((message) => message.slice(monitorBug.length + 1)).sort(),
+    }
   } finally {
     config.broadcast = {}
     unsubscribeText()
@@ -321,7 +329,7 @@ async function onPublishAcrossSeqBoundary() {
   // The transport's order record for the key, under its default prefix and the client's database: its seq, then what
   // it says of each kind, none published yet (zero).
   const orderKey = `tf:${redis.options.db ?? 0}:seq:{${encodeURIComponent(key)}}`
-  const record = Buffer.alloc(100)
+  const record = Buffer.alloc(116)
   record.writeDoubleLE(2 ** 32 - 2, 0)
   await redis.set(orderKey, record)
   const received: { text: string; seq: number }[] = []

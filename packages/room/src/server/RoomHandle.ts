@@ -31,7 +31,7 @@ import type { LanePlan } from './lanes/LanePlan.js'
 import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
-import type { RoomHosting } from './lifecycle/RoomHosting.js'
+import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { RoomWrites } from './RoomWrites.js'
 import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
@@ -61,7 +61,7 @@ type RoomHandleOptions = {
   /** For the handle's writes. */
   acks: PendingDmAcks
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
-  hosting: RoomHosting
+  replicaLease: ReplicaLease
   /** Of the run of the room's host this handle is for, null for any other. */
   claim: string | null
 }
@@ -101,7 +101,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   /** Resolves once whoever that run joined has left. */
   private joinedLeft: Promise<unknown> = Promise.resolve()
 
-  constructor({ replica, lanePlan, roster, incomingDemand, acks, hosting, claim }: RoomHandleOptions) {
+  constructor({ replica, lanePlan, roster, incomingDemand, acks, replicaLease, claim }: RoomHandleOptions) {
     this.replica = replica
     this.lanePlan = lanePlan
     this.roster = roster
@@ -110,7 +110,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.state = new RoomState({ model: replica.model, owner: this })
     this.remotes = new RoomRemotes({ state: this.state, adder: 'app' })
     this.local = new LocalHolder({ state: this.state, participants: this.localParticipants })
-    this.admissions = new Admissions({ owner: this, replica, hosting })
+    this.admissions = new Admissions({ owner: this, replica, replicaLease })
     this.writes = new RoomWrites({
       owner: this,
       replica,

@@ -42,7 +42,7 @@ import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
 import { MissedDeliveries } from './lifecycle/MissedDeliveries.js'
 import { RoomHost } from './lifecycle/RoomHost.js'
-import { RoomHosting } from './lifecycle/RoomHosting.js'
+import { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import type { StoredRoomMeta } from './store/meta.js'
 import {
   heldTextWeight,
@@ -60,6 +60,7 @@ import type { RoomStub } from './RoomStub.js'
 import type { RoomParticipantStub } from './RoomParticipantStub.js'
 import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from './lanes/LanePlan.js'
+import type { LaneSubscription } from './lanes/LaneSubscription.js'
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
 
@@ -135,7 +136,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly staleReads: StaleReads
   private readonly roster: RosterStream
   /** Hosts the members the handles join and the pages' views. */
-  private readonly hosting: RoomHosting
+  private readonly replicaLease: ReplicaLease
   /** This server's part in running the room's host (`Room.host()`). */
   readonly host: RoomHost
   /** In-flight `send(…, { ack: true })`s; a leave of either end, or a
@@ -172,8 +173,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
     const onFailed = () => this.heartbeat.sooner()
-    this.hosting = new RoomHosting({ incarnation, onFailed })
-    this.host = new RoomHost({ replica: this, lease: this.hosting.lease, onFailed })
+    this.replicaLease = new ReplicaLease({ incarnation, onFailed })
+    this.host = new RoomHost({ replica: this, lease: this.replicaLease.lease, onFailed })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,
@@ -212,13 +213,16 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       lanePlan,
     })
     this.heartbeat = new RoomHeartbeat({
-      hosting: this.hosting,
+      replicaLease: this.replicaLease,
       host: this.host,
       incarnation,
       model,
       lanePlan,
       demandExchange,
       authority: this.authority,
+      held: () => {
+        if (!lanePlan.cut) return this.missed?.outage
+      },
     })
     this.staleReads = new StaleReads({ model, lanePlan })
   }
@@ -233,7 +237,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       roster: this.roster,
       incomingDemand: this.incomingDemand,
       acks: this.acks,
-      hosting: this.hosting,
+      replicaLease: this.replicaLease,
       claim,
     })
   }
@@ -324,7 +328,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.handleChanged(handle)
     this.stubs.add(stub)
     this.rosterClients.add(stub)
-    this.hosting.hostView(stub.end)
+    this.replicaLease.hostView(stub.end)
     this.placeAtPage(stub, page)
     this.lanePlan.holderChanged(stub)
   }
@@ -352,7 +356,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.stubs.delete(stub)
     this.host.someoneLeft()
     this.rosterClients.delete(stub)
-    void this.hosting.dropView(stub.end)
+    void this.replicaLease.dropView(stub.end)
     this.lanePlan.holderGone(stub)
     this.presenceWanted(stub, null)
   }
@@ -599,8 +603,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   // What the replica's parts ask of it
 
   /** `LanePlanOwner`: a lane's frame, to the handler for its kind. */
-  laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void {
-    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info)
+  laneDelivered(delivery: LaneDelivery, info: OrderingInfo, lane: LaneSubscription): void {
+    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info, lane)
     switch (delivery.kind) {
       case 'control':
         return this.onControl(delivery.text, info)
@@ -617,24 +621,26 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     missed: MissedDeliveries,
     delivery: Exclude<LaneDelivery, { kind: 'control' }>,
     info: OrderingInfo,
+    lane: LaneSubscription,
   ): void {
     let bytes: number
     if (delivery.kind === 'binary') bytes = heldWeight(delivery.framed)
     else bytes = heldTextWeight(delivery.text)
-    const deliver = () => this.laneDelivered(delivery, info)
+    const deliver = () => this.laneDelivered(delivery, info, lane)
+    const message = { time: info.timestamp, from: senderOf(delivery), deliver }
     // With no memory left for it, it is gone.
-    if (!missed.hold(bytes, { time: info.timestamp, from: senderOf(delivery), deliver })) this.disconnect()
+    if (!missed.hold(bytes, lane, message)) this.disconnect()
   }
 
-  private releaseMissed(replacements: Replacements = new Map()): void {
+  private releaseMissed(replacements?: Replacements): void {
     const { missed } = this
     if (missed === null) return
     this.missed = null
     // A listener made as someone joined holds their messages, which a leave would drop.
-    missed.deliver(replacements, (replacement) => {
+    missed.deliver((replacement) => {
       this.flushReplays()
       this.applyJoin(replacement)
-    })
+    }, replacements)
     this.flushReplays()
     this.failUnanswered(missed.askedHost)
   }
@@ -652,8 +658,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** `AuthoritySyncOwner` */
-  heldSenders(): ReadonlySet<string> | null {
-    return this.missed?.senders ?? null
+  heldSenders(): ReadonlySet<string> | undefined {
+    return this.missed?.senders
   }
 
   /** `AuthoritySyncOwner` */
@@ -846,7 +852,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     const members = [...this.owners.keys()].filter((id) => id !== this.incarnation.inc)
     this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
     this.teardown()
-    void this.hosting.evictDisconnected(members).catch(reportRoomError)
+    void this.replicaLease.evictDisconnected(members).catch(reportRoomError)
     void this.host.letGo().catch(reportRoomError)
   }
 

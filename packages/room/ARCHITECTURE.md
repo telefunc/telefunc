@@ -127,6 +127,12 @@ memory the head's exchange ends the incarnation it stops naming. In every store 
 as its caller may have read the head before a turn that named it: Redis checks the head in each page's script. An
 inbox or control commit's `delivery`, its handoff to the subscriptions, settles after the step, outside it.
 
+**When a server comes back.** If one lane drops, the replica holds messages from all lanes. Redis replays each lane
+in order. Once all lanes are back, the replica checks whether it needs a fresh roster. It merges any changes since
+the read, announces senders before their messages and departures after their last message, then shows pages the
+updated roster. If a reliable message is gone for good, this server closes its views and releases the host. Other
+servers can keep the room open.
+
 **Redis's operation packet.** `OPERATION_LUA` (`redis/src/commands.ts`) takes a number of KEYS and ARGV that depends on
 the operation. `operation.invoke()` in the same file alone lays them out past the script's fixed KEYS: the plan it sends
 (`OperationPacket`) gives the script the index of each entry's KEYS and ARGV. The lane commit's own KEYS and ARGV, which `commitLane()` and an operation share, can't drift: `COMMIT_KEYS`

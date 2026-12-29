@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { NO_MESSAGE, type MessageId } from './messageId.js'
-import { NO_START as fresh, type LaneRecord } from './orderRecord.js'
+import { NO_START, type LaneRecord } from './orderRecord.js'
 
 /** A Redis node's history of one lane: each commit names the one before it, as commands.ts's scripts write it. Its
  *  messages come from a connection of its own. */
@@ -109,8 +109,8 @@ describe('LaneHistory', () => {
       const M = route(log)
       const A = new Node()
       const history = lane(E, M)
-      history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
-      history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
+      history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
+      history.establish(M, { start: NO_START, early: [], resuming: false, history: 'a' })
       for (let i = 1; i <= 10; i++) {
         const frame = A.commit(`x${i}`, E)
         E.offer(history, frame)
@@ -139,8 +139,8 @@ describe('LaneHistory', () => {
     const E = route(log)
     const M = route(log)
     const history = lane(E, M)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
-    history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
+    history.establish(M, { start: NO_START, early: [], resuming: false, history: 'a' })
     for (const prefix of ['a', 'b']) {
       // The second run starts at place 1 again, as after its order record was deleted.
       const node = new Node()
@@ -166,8 +166,8 @@ describe('LaneHistory', () => {
     const M = route(log)
     const A = new Node()
     const history = lane(E, M)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
-    history.establish(M, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
+    history.establish(M, { start: NO_START, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     for (const frame of [x1, ...Array.from({ length: 33 }, (_, i) => A.commit(`x${i + 2}`, E))]) E.offer(history, frame)
     M.offer(history, { ...x1, via: M })
@@ -179,7 +179,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     const x2 = A.commit('x2', E)
     const x3 = A.commit('x3', E)
@@ -197,7 +197,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     for (const frame of [x1, A.commit('x2', E), A.commitAgain(x1), A.commit('x3', E)]) E.offer(history, frame)
     expect(log).toEqual(['x1', 'x2', 'x3'])
@@ -208,7 +208,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     const x1 = A.commit('x1', E)
     const B = Node.promoted(A)
     const [x2, x3] = [A.commit('x2', E), A.commit('x3', E)]
@@ -224,7 +224,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     E.offer(history, A.commit('x1', E))
     // Restarted empty: two commits of the new history reached the new subscription before its start read.
     const B = new Node()
@@ -240,15 +240,21 @@ describe('LaneHistory', () => {
       const E = route(log)
       const A = new Node()
       const history = lane(E)
-      history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+      history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
       const [x1, x2, x3] = [A.commit('x1', E), A.commit('x2', E), A.commit('x3', E)]
       for (const frame of [x1, x2, x3]) E.offer(history, frame)
       // The new authority holds the lane as it stood at x3, at x2, or past it with two commits the route never brought.
-      const B = Object.assign(new Node(), form === 'behind' ? { place: 2, last: x2.id } : { place: 3, last: x3.id })
+      const B = Node.promoted(A)
+      let expected = 'y6'
+      if (form === 'behind') {
+        B.place = 2
+        B.last = x2.id
+        expected = 'y6 rewound'
+      }
       if (form === 'ahead') for (const i of [4, 5]) B.commit(`y${i}`, E)
       history.establish(E, { start: B.start(), early: [], resuming: true, history: 'b' })
       E.offer(history, B.commit('y6', E))
-      expect(log.slice(3)).toEqual(form === 'behind' ? ['y6 rewound'] : ['y6'])
+      expect(log.slice(3)).toEqual([expected])
     }
   })
 
@@ -257,7 +263,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     for (const i of [1, 2]) E.offer(history, A.commit(`x${i}`, E))
     // Another history whose start the lane never saw.
     const B = new Node()
@@ -273,7 +279,7 @@ describe('LaneHistory', () => {
     const E = route(log)
     const A = new Node()
     const history = lane(E)
-    history.establish(E, { start: fresh, early: [], resuming: false, history: 'a' })
+    history.establish(E, { start: NO_START, early: [], resuming: false, history: 'a' })
     const [x1, x2, x3] = [A.commit('x1', E), A.commit('x2', E), A.commit('x3', E)]
     for (const frame of [x1, x2, x3]) E.offer(history, frame)
     for (const i of [4, 5]) A.commit(`x${i}`, E)

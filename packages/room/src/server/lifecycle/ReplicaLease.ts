@@ -1,4 +1,4 @@
-export { RoomHosting }
+export { ReplicaLease }
 
 import type { ServerBroadcastEnd } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -15,7 +15,7 @@ assertIsNotBrowser()
 /** What this process hosts in a room incarnation under its lease: the members its
  *  handles join and the pages' views. The heartbeat calls `checkIn()`, which
  *  renews the lease, then `maintain()`, which redoes what failed. */
-class RoomHosting {
+class ReplicaLease {
   readonly lease = new RoomLease()
   private readonly incarnation: RoomIncarnation
   /** Each stub end's latest view write, from its attach or a rewrite, to the key it
@@ -65,7 +65,7 @@ class RoomHosting {
   /** Checks in with the room, which renews the lease. */
   async checkIn(asksHost: boolean): Promise<RoomCheck | null> {
     const { id, created } = this.lease
-    const check = await checkIn(getRoomPlane().direct, this.incarnation, { id, created }, asksHost)
+    const check = await checkIn(getRoomPlane().direct, this.incarnation, { id, created, asksHost })
     if (check !== null && created && !check.kept) {
       this.lease.lost(id)
       this.viewsLost = true

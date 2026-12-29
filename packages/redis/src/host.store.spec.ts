@@ -1,6 +1,5 @@
 // `Room.host()` between servers, on Redis and Valkey: one server at a time runs a room's host, and the store refuses
 // what a run that ended still sends.
-import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Room, type LocalParticipant } from '@telefunc/room'
 import { atAnotherServer } from '../test/servers.js'
@@ -10,20 +9,13 @@ import { RedisRoomDriver } from './RedisRoomDriver.js'
 afterAll(() => endReached())
 afterEach(() => {
   vi.restoreAllMocks()
-  vi.useRealTimers()
 })
 
-/** How often a server asks who is there (`ServerSigns.ts`). */
-const ROUND_MS = 3_000
-
-/** Another server hosts room `id`, saves a score, and stops without a word. */
-async function hostedElsewhere(admin: Redis, id: string): Promise<void> {
-  const work = `
+/** Another server hosts room `id` and saves a score. */
+const saveScore = `
 const { promise, resolve } = Promise.withResolvers()
 await Room.host(await Room.get(id), async (room, host) => resolve(await host.setMeta({ score: 7 })))
 await promise`
-  await atAnotherServer(String(admin.options.host), id, work)
-}
 
 describe.runIf(runs)("a room's host whose server stopped", () => {
   for (const [i, store] of STORES.entries()) {
@@ -31,7 +23,7 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       const admin = await reached(store)
       const id = `host-unheard-${i}`
       const room = await Room.create(id)
-      await hostedElsewhere(admin, id)
+      await atAnotherServer(String(admin.options.host), id, saveScore)
       const ran: unknown[] = []
       const host = await Room.host(room, (_room, { meta }) => void ran.push(meta))
       const ranBefore = ran.length
@@ -47,18 +39,20 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       const admin = await reached(store)
       const id = `host-silent-${i}`
       const room = await Room.create(id)
-      await hostedElsewhere(admin, id)
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-      let ran = 0
-      await Room.host(room, () => void ran++)
-      await admin.del(await admin.keys('tf:0:{servers}:*'))
-      await vi.waitFor(
-        () => {
-          vi.advanceTimersByTime(ROUND_MS)
-          expect(ran).toBe(1)
-        },
-        { timeout: 10_000 },
+      const stopped = atAnotherServer(
+        String(admin.options.host),
+        id,
+        `${saveScore}
+await redis.rpush('ready', id)
+await redis.blpop('stop', 20)`,
       )
+      expect(await admin.blpop('ready', 10)).toEqual(['ready', id])
+      const ran: unknown[] = []
+      await Room.host(room, (_room, { meta }) => void ran.push(meta))
+      expect(ran).toHaveLength(0)
+      await admin.rpush('stop', id)
+      await stopped
+      await vi.waitFor(() => expect(ran).toEqual([{ score: 7 }]), { timeout: 25_000 })
       admin.disconnect()
     }, 60_000)
   }

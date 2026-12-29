@@ -48,7 +48,7 @@ function isClosable(value: object): value is Closable {
 async function close(value: object): Promise<void> {
   const closables = closablesIn(value)
   assertUsage(
-    closables.length > 0 || isContainer(value),
+    closables.length > 0 || isData(value),
     '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
   )
   const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
@@ -57,7 +57,7 @@ async function close(value: object): Promise<void> {
 
 /** Whether `value` is data alone, such as a result with no stream in it. */
 function hasNothingToClose(value: unknown): boolean {
-  return isContainer(value) && closablesIn(value).length === 0
+  return isData(value) && closablesIn(value).length === 0
 }
 
 /** What `close(value)` ends: `value`, and what is in it, looking only into plain objects and arrays. */
@@ -76,4 +76,17 @@ function collectObjects(value: unknown, reached: Set<object>): void {
 
 function isContainer(value: unknown): value is object {
   return Array.isArray(value) || isPlainObject(value)
+}
+
+/** The objects @brillout/json-serializer returns, and blobs (including files). */
+function isData(value: unknown): boolean {
+  return (
+    isContainer(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Uint8Array ||
+    value instanceof Blob
+  )
 }

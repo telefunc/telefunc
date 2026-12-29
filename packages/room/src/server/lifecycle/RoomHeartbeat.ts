@@ -1,7 +1,7 @@
 export { RoomHeartbeat }
 
 import { getRoomPlane } from '../../backend/plane.js'
-import { unrefTimer } from 'telefunc/__internal'
+import { unrefTimer, type Outage } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
@@ -14,13 +14,13 @@ import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
-import type { RoomHosting } from './RoomHosting.js'
+import type { ReplicaLease } from './ReplicaLease.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 
 type RoomHeartbeatOptions = {
   /** What this server checks in with, and redoes where it failed. */
-  hosting: RoomHosting
+  replicaLease: ReplicaLease
   /** Told who runs the room's host, where this server has a part in it. */
   host: RoomHost
   incarnation: RoomIncarnation
@@ -29,6 +29,8 @@ type RoomHeartbeatOptions = {
   /** Renews what this process told of its demand. */
   demandExchange: DemandExchange
   authority: AuthoritySync
+  /** While messages are held for what a check-in finds, with every lane back. */
+  held: () => Outage | undefined
 }
 
 /** Graceful departures use events; the heartbeat checks in with the room, which renews
@@ -43,23 +45,26 @@ class RoomHeartbeat {
   private ticking = false
   /** Whether something of the last check-in failed that no beat waits for. */
   private unfinished = false
+  private retry: ReturnType<typeof setTimeout> | null = null
 
-  private readonly hosting: RoomHosting
+  private readonly replicaLease: ReplicaLease
   private readonly host: RoomHost
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
+  private readonly held: RoomHeartbeatOptions['held']
 
-  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
-    this.hosting = hosting
-    this.host = host
-    this.incarnation = incarnation
-    this.model = model
-    this.lanePlan = lanePlan
-    this.demandExchange = demandExchange
-    this.authority = authority
+  constructor(options: RoomHeartbeatOptions) {
+    this.replicaLease = options.replicaLease
+    this.host = options.host
+    this.incarnation = options.incarnation
+    this.model = options.model
+    this.lanePlan = options.lanePlan
+    this.demandExchange = options.demandExchange
+    this.authority = options.authority
+    this.held = options.held
   }
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
@@ -74,9 +79,17 @@ class RoomHeartbeat {
     }
   }
 
-  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo. */
+  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo.
+   *  While messages are held for it, it goes again as soon as a send would. */
   sooner(): void {
     if (this.timer) this.beatEvery(ROOM_HEARTBEAT_INTERVAL_MS)
+    const outage = this.held()
+    if (outage === undefined || this.retry !== null) return
+    const again = () => {
+      this.retry = null
+      if (this.held() !== undefined) void this.checkInNow()
+    }
+    this.retry = unrefTimer(setTimeout(again, outage.nextDelay()))
   }
 
   private beatEvery(ms: number): void {
@@ -95,7 +108,7 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.hosting.owes || this.demandExchange.owes || this.unfinished) return
+    if (this.replicaLease.owes || this.demandExchange.owes || this.unfinished) return
     if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
@@ -128,7 +141,7 @@ class RoomHeartbeat {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
-    const check = await this.hosting.checkIn(asksHost)
+    const check = await this.replicaLease.checkIn(asksHost)
     if (check === null) {
       this.authority.roomClosed()
       return
@@ -139,7 +152,7 @@ class RoomHeartbeat {
     const beside = [
       this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
-      this.hosting.maintain(),
+      this.replicaLease.maintain(),
     ]
     void this.finish(beside)
     const work = [this.authority.checkMeta(check.metaSeq)]

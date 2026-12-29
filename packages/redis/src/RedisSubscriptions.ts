@@ -10,6 +10,8 @@ import {
   heldFrameBytes,
   markHandled,
   MemoryAccount,
+  RETRY_DELAY_MIN_MS,
+  RETRY_DELAY_MAX_MS,
   unrefTimer,
   type Deferred,
 } from 'telefunc/__internal'
@@ -137,8 +139,6 @@ const NO_LONGER_KEPT =
   "messages published while this server's Redis subscription was down are gone: it was down for longer than " +
   '`config.broadcast.reconnectTimeout`, or they passed `maxKeyMemory` or `maxMemory`, or Redis lost them'
 
-const RECONNECT_DELAY_MIN_MS = 50
-const RECONNECT_DELAY_MAX_MS = 2_000
 // A partition closes no socket, and pub/sub is silent while nothing is
 // published, so only a ping can tell.
 const SUBSCRIBER_PING_MS = 10_000
@@ -165,7 +165,7 @@ class RedisSubscriptions {
   private nextId = 0
   private syncing: Promise<void> = Promise.resolve()
   private syncQueued = false
-  private reconnectDelay = RECONNECT_DELAY_MIN_MS
+  private reconnectDelay = RETRY_DELAY_MIN_MS
   /** An establishing attempt reports no failure, so the first one of an outage is reported here. */
   private outageReported = false
   /** The subscriber's logins refused in a row, each on the node after the last one's. */
@@ -173,7 +173,7 @@ class RedisSubscriptions {
   /** The next try of start reads that failed, the wait before it, and whether
    *  this run of failures was reported. */
   private readRetry: ReturnType<typeof setTimeout> | null = null
-  private readRetryDelay = RECONNECT_DELAY_MIN_MS
+  private readRetryDelay = RETRY_DELAY_MIN_MS
   private readFailureReported = false
 
   constructor(private readonly connection: RedisConnection) {}
@@ -263,7 +263,7 @@ class RedisSubscriptions {
     // attempt, which starts afresh.
     this.disconnect()
     this.outageReported = false
-    this.reconnectDelay = RECONNECT_DELAY_MIN_MS
+    this.reconnectDelay = RETRY_DELAY_MIN_MS
   }
 
   private async connect(): Promise<void> {
@@ -327,7 +327,7 @@ class RedisSubscriptions {
   reconnect(): void {
     if (this.socket.phase === 'idle') return
     this.loseAll(new Error("Telefunc's Redis backend moved to a client installed with other connection options"))
-    this.reconnectDelay = RECONNECT_DELAY_MIN_MS
+    this.reconnectDelay = RETRY_DELAY_MIN_MS
     void this.connect()
   }
 
@@ -414,7 +414,7 @@ class RedisSubscriptions {
     }
     const timer = unrefTimer(setTimeout(() => void this.connect(), this.reconnectDelay))
     this.socket = { phase: 'waiting', timer }
-    this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_DELAY_MAX_MS)
+    this.reconnectDelay = Math.min(this.reconnectDelay * 2, RETRY_DELAY_MAX_MS)
   }
 
   private disconnect(): void {
@@ -456,7 +456,7 @@ class RedisSubscriptions {
     // connects: a SUBSCRIBE Redis can't serve keeps backing off, and a node
     // that refused the login at it counts as refusing.
     this.refusedLogins = 0
-    this.reconnectDelay = RECONNECT_DELAY_MIN_MS
+    this.reconnectDelay = RETRY_DELAY_MIN_MS
     this.outageReported = false
   }
 
@@ -546,7 +546,7 @@ class RedisSubscriptions {
       return this.retryRead(attempt, error)
     }
     if (!this.isCurrent(id)) return
-    this.readRetryDelay = RECONNECT_DELAY_MIN_MS
+    this.readRetryDelay = RETRY_DELAY_MIN_MS
     this.readFailureReported = false
     if (starts !== null && starts !== 'ended') return attempt.markReady(starts, losses)
     // Ended, as its head says or before it was ready; with no head saying so
@@ -568,7 +568,7 @@ class RedisSubscriptions {
         this.syncChannels()
       }, this.readRetryDelay),
     )
-    this.readRetryDelay = Math.min(this.readRetryDelay * 2, RECONNECT_DELAY_MAX_MS)
+    this.readRetryDelay = Math.min(this.readRetryDelay * 2, RETRY_DELAY_MAX_MS)
   }
 
   /** What the backend reports of an error of the subscriber connection

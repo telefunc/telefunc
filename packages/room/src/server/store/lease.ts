@@ -133,7 +133,7 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
 
 type Reap = { store: RoomStore; done: Promise<boolean> }
 
-const REAPS = Symbol('telefunc.room.reaps')
+const REAPS = Symbol.for('telefunc.room.reaps')
 
 /** Given the lapsed leases of an answer, by their cells' keys: gives each its last call, or
  *  ends it and removes what it hosted. Whether one is ended: only that changes who is in

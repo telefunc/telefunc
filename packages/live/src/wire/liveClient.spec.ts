@@ -360,7 +360,10 @@ describe('a Live in the browser', () => {
     state.write()
     await vi.waitFor(() => expect(state.signals.length).toBe(1))
     state.callAgain = callAgain
-    for (const channel of state.channels.values()) channel.reconnect()
+    for (const channel of state.channels.values()) {
+      channel.disconnect()
+      channel.reconnect()
+    }
     state.write()
     await vi.waitFor(() => expect(live.data).toBe(2), { timeout: 4000 })
     // The call that got no answer was ended.
@@ -677,6 +680,7 @@ describe('a Live watch() gives TanStack Query', () => {
     state.write()
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(true))
     isAnswered = true
+    firstChannel(state.channels).disconnect()
     firstChannel(state.channels).reconnect()
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
     expect(state.calls).toBe(2)

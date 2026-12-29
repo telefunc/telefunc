@@ -10,6 +10,8 @@ import { PageIndex } from '../lanes/PageIndex.js'
 import { PublishedTracks } from '../lanes/PublishedTracks.js'
 import { RoomDemand } from '../lanes/RoomDemand.js'
 import type { RoomIncarnation } from '../common/protocol.js'
+import { joinMember } from '../store/members.js'
+import { RoomLease } from '../store/RoomLease.js'
 import { AuthoritySync, type AuthorityChange } from './AuthoritySync.js'
 import { newRoomHold } from './hold.js'
 import { RosterStream } from './RosterStream.js'
@@ -23,7 +25,7 @@ function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyContro
     laneDelivered() {},
     laneEvent() {},
     applyControl,
-    heldSenders: () => null,
+    heldSenders: () => undefined,
     needsRosterRead: () => false,
     deliverMissed: () => true,
   }
@@ -79,14 +81,23 @@ describe('AuthoritySync', () => {
 
   it('reads the roster again when a check finds the control lane past the read under way', async () => {
     const room = await openRoom()
-    const { authority } = replicaParts(room, null, vi.fn())
-    vi.spyOn(LanePlan.prototype, 'replan').mockResolvedValue()
-    const read = vi.spyOn(RosterStream.prototype, 'reconcile')
-    const first = authority.refreshMembers()
-    // Somebody joined after that read: seq 1, which came before this server's subscription.
-    await authority.checkCoverage(1, authority.coveredSeq)
-    await first
-    expect(read).toHaveBeenCalledTimes(2)
+    const { authority, model } = replicaParts(room, null, vi.fn())
+    let check: Promise<void> | undefined
+    vi.spyOn(LanePlan.prototype, 'replan')
+      .mockResolvedValue()
+      .mockImplementationOnce(async () => {
+        // The first read found nobody. Ana joins before the control subscription starts.
+        await joinMember(getRoomPlane().direct, room, new RoomLease(), {
+          join: { __r: 'join', id: 'ana', meta: { name: 'Ana' }, joinedAt: Date.now() },
+          unique: false,
+          replaced: [],
+          options: { inbox: { member: 'ana', ready: Promise.resolve() } },
+        })
+        check = authority.checkCoverage(1, authority.coveredSeq)
+      })
+    await authority.refreshMembers()
+    await check
+    expect(model.metaOf('ana')).toEqual({ name: 'Ana' })
   })
 
   it('leaves a view as it closed when the room closes during a coverage check', async () => {

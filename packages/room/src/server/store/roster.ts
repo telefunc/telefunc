@@ -92,8 +92,8 @@ async function readDepartures(
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
     if (raw === undefined) continue
-    const { cause, replaced, join } = departureOf(raw)
-    const departure: Departure = { cause: leaveCauseFromWire(cause), replaced: replaced === true }
+    const { cause, replacedBy, join } = departureOf(raw)
+    const departure: Departure = { cause: leaveCauseFromWire(cause), replacedBy }
     if (join !== undefined) departure.member = joinedMember(join)
     departing.set(id, departure)
   }
