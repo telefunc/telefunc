@@ -1705,8 +1705,8 @@ async function onThrowingListener(roomId: string) {
 }
 
 /** What each of two listeners of one handle got of Alice's frames m1…m80 on track 't': one listens to her every track,
- *  the other to every member's 't'. `startOver`: Redis loses her member order record after m40, so what follows can't be
- *  told from a history this server missed. */
+ *  the other to every member's 't'. `startOver`: Redis loses her member order record after m40, so her frames start at
+ *  place 1 again. */
 async function onTwoRoutes(roomId: string, startOver: boolean) {
   const room = allowAll(await Room.get(roomId))
   const alice = await room.join({ meta: { name: 'Alice' } })
@@ -1736,18 +1736,13 @@ async function onTwoRoutes(roomId: string, startOver: boolean) {
     if (redis === undefined) throw new Error('onTwoRoutes(): startOver needs REDIS_URL')
     const pattern = `*room:{${encodeURIComponent(roomId)}}:g:*:om:${encodeURIComponent(alice.id)}`
     for (const key of await redis.keys(pattern)) recordsLost += await redis.del(key)
-    let closed: string | null = null
-    view.onClose(({ type }) => void (closed = type))
-    await alice.publishBinary(frame(41), { track: 't' })
-    await until(() => closed !== null)
-    return { recordsLost, closed, ...heard }
   }
   for (let n = 41; n <= 80; n++) await alice.publishBinary(frame(n), { track: 't' })
   await until(() => lists.every((list) => list.includes('m80')))
   // Long enough for a second copy to arrive.
   await sleep(200)
   await alice.leave()
-  return { recordsLost, closed: null, ...heard }
+  return { recordsLost, ...heard }
 }
 
 /** A server's join on a closed room, through a handle with no listeners, so it doesn't hear of the close. */

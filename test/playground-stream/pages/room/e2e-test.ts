@@ -573,7 +573,7 @@ function testRoom(lane: LaneView) {
     'two-routes',
     "room: a handle that hears a member's track through her every track and every member's track gets each of her frames once on each listener",
     (r) => {
-      expect(r).deep.equal({ recordsLost: 0, closed: null, ...twoRoutesHeard(80) })
+      expect(r).deep.equal(twoRoutesHeard(0))
     },
   )
   testRoomScenario<{ onServer: string | null; duringRule: string | null }>(
@@ -2527,19 +2527,19 @@ function testRoomRedisSubscriberDropped() {
   )
 }
 
-type TwoRoutes = { recordsLost: number; closed: string | null; everyTrack: string[]; everyMember: string[] }
+type TwoRoutes = { recordsLost: number; everyTrack: string[]; everyMember: string[] }
 
-const twoRoutesHeard = (count: number) => {
-  const each = Array.from({ length: count }, (_, n) => `m${n + 1}`)
-  return { everyTrack: each, everyMember: each }
+const twoRoutesHeard = (recordsLost: number): TwoRoutes => {
+  const each = Array.from({ length: 80 }, (_, n) => `m${n + 1}`)
+  return { recordsLost, everyTrack: each, everyMember: each }
 }
 
 function testRoomRedisOrderStartsOver() {
   testRoomScenario<TwoRoutes>(
     'two-routes-start-over',
-    "room: a server that can't tell what it missed, as Redis lost a member's order record, closes its room as disconnected",
+    "room: a handle that hears a member's track through two subscriptions gets each of her frames once on each listener, also once Redis lost her order record and her frames start over",
     (r) => {
-      expect(r).deep.equal({ recordsLost: 1, closed: 'disconnected', ...twoRoutesHeard(40) })
+      expect(r).deep.equal(twoRoutesHeard(1))
       expectLog('Room delivery handoff')
     },
   )
