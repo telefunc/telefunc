@@ -5,7 +5,7 @@ import { API } from 'typescript/async'
 import { createDeferred } from '../../../../../utils/createDeferred.js'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 import { closeCompiler, compilers } from './compilers.js'
-import { Program } from './Program.js'
+import { ProgramLoader, type Program } from './Program.js'
 import { TsConfigs } from './TsConfigs.js'
 
 type App = {
@@ -23,7 +23,7 @@ class Compiler {
   private readonly api: API
   private readonly tsconfigs: TsConfigs
   /** By their tsconfig */
-  private readonly programs = new Map<string | undefined, Program>()
+  private readonly loaders = new Map<string | undefined, ProgramLoader>()
   /** TypeScript's first answer. It rejects where TypeScript can't run. */
   readonly started: Promise<unknown>
   /** Settles once no file is being read. */
@@ -41,8 +41,8 @@ class Compiler {
   use<Result>({ telefuncFile, canChange }: Asked, use: (program: Program) => Promise<Result>): Promise<Result> {
     const read = async () => {
       const tsconfig = await this.tsconfigs.find(telefuncFile, canChange)
-      const program = getOrCreate(this.programs, tsconfig, () => new Program(this.api, { ...this.app, tsconfig }))
-      await program.refresh(telefuncFile, canChange)
+      const loader = getOrCreate(this.loaders, tsconfig, () => new ProgramLoader(this.api, { ...this.app, tsconfig }))
+      const program = await loader.refresh(telefuncFile, canChange)
       return use(program)
     }
     const result = this.idle.then(() => this.untilCrash(read()))

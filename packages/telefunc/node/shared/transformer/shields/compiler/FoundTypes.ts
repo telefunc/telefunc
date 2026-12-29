@@ -1,5 +1,5 @@
 export { FoundTypes, inside }
-export type { At, FoundType, Position, Problem, Reason }
+export type { At, FoundType, Problem, Reason }
 
 import { TypeFlags, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
@@ -42,7 +42,7 @@ const ENDLESS = { levels: 200, types: 200_000 }
 /** The types that were found, each once */
 class FoundTypes {
   readonly types: FoundType[] = []
-  readonly problems: Problem[] = []
+  problem: Problem | undefined
   /** The files that declare the types */
   readonly files = new Set<string>()
   private readonly places = new Map<string, number>()
@@ -86,7 +86,7 @@ class FoundTypes {
 
   /** An unreadable message type rejects values at runtime when the build can continue. */
   giveUp(type: Type, at: At, reason: Reason): Ref {
-    if (at.stopsBuild) this.problems.push({ path: at.path, type, reason })
+    if (at.stopsBuild) this.problem ??= { path: at.path, type, reason }
     if (at.position === 'message') return this.addEntry({ kind: 'unreadable', reason }, at)
     return 'any'
   }

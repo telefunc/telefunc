@@ -1,4 +1,4 @@
-export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs, OptionalUndefined }
+export type { StandardSchemaV1, ShieldArg, InferInputs, InferOutput, InferOutputs }
 
 /** The part of the Standard Schema spec that Telefunc uses, see https://standardschema.dev */
 interface StandardSchemaV1<Input = unknown, Output = Input> {
@@ -30,8 +30,6 @@ declare namespace StandardSchemaV1 {
     readonly input: Input
     readonly output: Output
   }
-  type InferInput<Schema extends StandardSchemaV1> = NonNullable<Schema['~standard']['types']>['input']
-  type InferOutput<Schema extends StandardSchemaV1> = NonNullable<Schema['~standard']['types']>['output']
 }
 
 /** A schema, or a plain `{ field: schema }` object whose values are schemas or such objects. */
@@ -39,20 +37,16 @@ type ShieldArg = StandardSchemaV1 | FieldMap
 // The wire format only carries string fields
 type FieldMap = { readonly [field: string]: ShieldArg; readonly [field: symbol]: never }
 
-type InferInput<Arg> = Arg extends StandardSchemaV1
-  ? StandardSchemaV1.InferInput<Arg>
+type Infer<Arg, Side extends 'input' | 'output'> = Arg extends StandardSchemaV1
+  ? NonNullable<Arg['~standard']['types']>[Side]
   : Arg extends FieldMap
-    ? OptionalUndefined<{ -readonly [Field in keyof Arg]: InferInput<Arg[Field]> }>
+    ? OptionalUndefined<{ -readonly [Field in keyof Arg]: Infer<Arg[Field], Side> }>
     : never
-type InferOutput<Arg> = Arg extends StandardSchemaV1
-  ? StandardSchemaV1.InferOutput<Arg>
-  : Arg extends FieldMap
-    ? OptionalUndefined<{ -readonly [Field in keyof Arg]: InferOutput<Arg[Field]> }>
-    : never
+type InferOutput<Arg> = Infer<Arg, 'output'>
 
 /** The parameters a caller passes: trailing ones whose schema accepts `undefined` are optional. */
 type InferInputs<Args extends readonly ShieldArg[]> = TrailingOptional<{
-  -readonly [I in keyof Args]: InferInput<Args[I]>
+  -readonly [I in keyof Args]: Infer<Args[I], 'input'>
 }>
 /** The parameters the telefunction receives: what the schemas parsed. */
 type InferOutputs<Args extends readonly ShieldArg[]> = { -readonly [I in keyof Args]: InferOutput<Args[I]> }

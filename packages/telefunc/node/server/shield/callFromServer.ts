@@ -11,23 +11,26 @@ import type { UserShield } from './userShield.js'
 
 /** Calls a telefunction that has a `shield()` as the server's own code does. */
 function callFromServer({ handler, schemas }: UserShield, args: unknown[]): unknown {
-  const context = getRawContext()
+  let pending: Promise<unknown>
   try {
     const validated = validateArguments(schemas, args)
-    if (isPromise(validated)) {
-      const pending = callAfterValidation(handler, validated, context)
-      return toPendingCall(pending)
+    if (!isPromise(validated)) {
+      const accepted = getAccepted(validated)
+      const result = handler(...accepted)
+      if (isAsyncGenerator(result)) return result
+      return Promise.resolve(result)
     }
-    const accepted = getAccepted(validated)
-    const result = handler(...accepted)
-    if (isAsyncGenerator(result)) return result
-    return Promise.resolve(result)
+    pending = callAfterValidation(handler, validated)
   } catch (err) {
-    return toPendingCall(Promise.reject(err))
+    pending = Promise.reject(err)
   }
+  // The telefunction may be an `async function*`: `for await` works on the promise too.
+  addAsyncGeneratorMethods(pending)
+  return pending
 }
 
-async function callAfterValidation(handler: Function, pending: Promise<Validated<unknown[]>>, context: Context | null) {
+async function callAfterValidation(handler: Function, pending: Promise<Validated<unknown[]>>) {
+  const context = getRawContext()
   const args = getAccepted(await pending)
   const result = restoreContext(context, () => handler(...args))
   if (isAsyncGenerator(result)) return readInCallerContext(result, context)
@@ -47,12 +50,6 @@ function readInCallerContext(generator: AsyncGenerator<unknown>, context: Contex
       await this.return(undefined)
     },
   }
-}
-
-/** The telefunction may be an `async function*`: `for await` works on the promise too. */
-function toPendingCall(result: Promise<unknown>): Promise<unknown> {
-  addAsyncGeneratorMethods(result)
-  return result
 }
 
 /** Throws what the server's own code gets: it may know why. */

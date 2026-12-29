@@ -1,11 +1,7 @@
 export { Mismatch }
-export type { Issue }
 
 import { isProduction } from '../../../../utils/isProduction.js'
 import { getTypeName } from './getTypeName.js'
-
-/** The form that Standard Schema gives it */
-type Issue = { message: string; path: PropertyKey[] }
 
 /** Why a value isn't of its type, and where in it */
 class Mismatch {
@@ -31,7 +27,7 @@ class Mismatch {
     return this.at(key)
   }
 
-  toIssue(): Issue {
+  toIssue() {
     return { message: this.getMessage(), path: this.path.toReversed() }
   }
 
