@@ -436,8 +436,8 @@ for _, key in ipairs({ KEYS[2], KEYS[3] }) do
     if wanted[string.sub(frame, at + 17, at + 24)] then found[#found + 1] = string.sub(frame, at + 1, at + 32) end
   end
 end
--- Both times are rounded down to a millisecond.
-return { now - last_missing - 1, found }
+-- Both times are rounded down to a millisecond. DragonflyDB answers a float as text.
+return { math.floor(now - last_missing - 1), found }
 `
 
 // Broadcast publish: next per-key seq, then one PUBLISH of this publish's place among the
