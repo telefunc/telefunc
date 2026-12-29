@@ -609,7 +609,8 @@ class RoomAuthority {
 
   /** Hands a commit to each session DO in commit order, through one relay per
    *  bucket when needed. A relay settles a delivery that is neither owed nor kept at its
-   *  intake, and logs subsequent session RPC losses. All others await the session DOs. A missing receiver counts as a loss for owed deliveries. */
+   *  intake, and logs subsequent session RPC losses. All others await the session DOs. A
+   *  missing receiver counts as a loss for owed deliveries. */
   private forward({ inc, laneKeys, routes, payload, info, id, place, before, owed, lossy }: Forward): Promise<void> {
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
     const delivery: BroadcastDelivery = { routes: routed, payload, info, id, place, before }
