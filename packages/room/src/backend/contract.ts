@@ -128,7 +128,8 @@ type RoomHead = {
  *  the only writer and decides every transition. */
 type HeadExpectation =
   | { form: 'absent' }
-  | { form: 'rev'; rev: string }
+  /** At `rev`, with each of `cells` in its incarnation as it was read. */
+  | { form: 'rev'; rev: string; cells?: CellExpectation[] }
   /** At `rev`, closing, and the close lease has lapsed. */
   | { form: 'takeover'; rev: string }
   /** At `rev`, closing under `lease`. */

@@ -82,15 +82,6 @@ function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounte
   return record
 }
 
-/** Null once the incarnation is gone, and for a room without hold
- *  timeouts, which counts nothing. */
-async function readHoldRecord(room: RoomIncarnation): Promise<HoldRecord | null> {
-  if (room.hold === null) return null
-  const read = await getRoomPlane().direct.reads.readCells(room.id, room.inc, { keys: HOLD_CELL_KEYS })
-  if (read.kind === 'stale-incarnation') return null
-  return storedHoldRecord(room.hold, read)
-}
-
 /** The record from the counters among the cells read. */
 function storedHoldRecord(hold: HoldConfig, { cells, now }: Pick<RoomCheck, 'cells' | 'now'>): HoldRecord {
   const counters = new Map<string, CellCounter>()
@@ -219,9 +210,19 @@ function cancelClose(id: string, inc: string): void {
   closeTimers.delete(id)
 }
 
+/** Closes the room if nothing has held it for its timeout, in one step with the counts
+ *  that say so: whoever joins meanwhile keeps it open. */
 async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
-  const record = await readHoldRecord(room)
-  if (record?.closesIn === undefined) return // held again
-  if (record.closesIn > 0) return scheduleClose(room, record.closesIn)
-  await getRoomPlane().call((store) => closeIncarnation(store, room.id, room.inc))
+  const { id, inc, hold } = room
+  if (hold === null) return
+  const plane = getRoomPlane()
+  for (;;) {
+    const read = await plane.direct.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+    if (read.kind === 'stale-incarnation') return
+    const { closesIn } = storedHoldRecord(hold, read)
+    if (closesIn === undefined) return
+    if (closesIn > 0) return scheduleClose(room, closesIn)
+    const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
+    if ((await plane.call((store) => closeIncarnation(store, id, { inc, cells }))) !== null) return
+  }
 }

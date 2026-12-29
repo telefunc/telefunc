@@ -52,16 +52,18 @@ function isOpenIncarnation<H extends Omit<RoomHead, 'expiresAt'>>(head: H | null
   return head?.currentInc === inc && head.state === 'open'
 }
 
+/** `cellVersion`: the version of a cell in the incarnation `current` names, null where it is absent. */
 function headExpectationHolds(
   expected: HeadExpectation,
   current: Omit<RoomHead, 'expiresAt'> | null,
-  now: number,
+  { now, cellVersion }: { now: number; cellVersion: (key: string) => string | null },
 ): boolean {
   if (expected.form === 'absent') return current === null
   if (current === null || current.rev !== expected.rev) return false
   switch (expected.form) {
     case 'rev':
-      return true
+      if (expected.cells === undefined) return true
+      return expected.cells.every(({ key, version }) => cellVersion(key) === version)
     case 'takeover':
       return current.state === 'closing' && current.closeLease !== undefined && current.closeLease.until < now
     case 'finalize':
