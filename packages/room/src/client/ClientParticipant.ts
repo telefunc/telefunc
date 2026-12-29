@@ -14,6 +14,7 @@ import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
  *  room it joined through (`ClientRoomHandle`), or, for one a telefunction returned
  *  alone, its own channel (`LoneMember`). */
 interface PageLink extends MemberLink {
+  readonly roomId: string
   /** Whether the participant's channel is connected. */
   readonly isConnected: boolean
   /** The sender of a message to the participant, live, where its link has a room of its own. */
@@ -33,6 +34,11 @@ class ClientParticipant extends ParticipantBase<PageLink> {
 
   get isConnected(): boolean {
     return this.link.isConnected
+  }
+
+  /** @internal */
+  get _roomId(): string {
+    return this.link.roomId
   }
 
   override _onDisconnected(): void {

@@ -47,6 +47,7 @@ import {
   roomResult,
   type StubEndpoint,
 } from './pageRequests.js'
+import type { PresenceState } from '../types.js'
 import { assert } from '../utils/assert.js'
 assertIsNotBrowser()
 
@@ -245,6 +246,10 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   holds(member: string): boolean {
     return !this.left && member === this.participant.id
+  }
+
+  allowsPresence(member: string, presence: PresenceState): boolean {
+    return this.room.writes.allowsPresence(member, presence)
   }
 
   suppresses(member: string): boolean {

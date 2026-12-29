@@ -1,0 +1,146 @@
+export { HostSlot }
+export type { HostSlotOptions }
+
+import { getRoomPlane } from '../../backend/plane.js'
+import type { HostTurn } from '../../shared/protocol.js'
+import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
+import { reportRoomError } from '../common/reportRoomError.js'
+import type { RoomReplica } from '../RoomReplica.js'
+import type { RoomLease } from '../store/RoomLease.js'
+assertIsNotBrowser()
+
+type HostSlotOptions = {
+  replica: RoomReplica
+  /** What its runs are held under. */
+  lease: RoomLease
+}
+
+/** What one server at a time hosts in a room, as this server sees it: the room's host
+ *  (`RoomHost`) or a part of the room (`RoomPart`). While this server stands by, it takes
+ *  the slot where nobody hosts. The store decides who does: a server that is wrongly held
+ *  for gone costs a handover. */
+abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: string }> {
+  protected readonly replica: RoomReplica
+  protected readonly lease: RoomLease
+  /** The newest record heard of, by an event, a check-in or this server's own operation. */
+  protected record: Turn | null = null
+  /** The run here, once it holds the slot. */
+  protected run: Run | null = null
+  protected taking: Promise<void> | null = null
+  private watched: { server: string; stop: () => void } | null = null
+
+  constructor({ replica, lease }: HostSlotOptions) {
+    this.replica = replica
+    this.lease = lease
+  }
+
+  /** Whether this server takes the slot once it is free. */
+  protected abstract get standsBy(): boolean
+  protected abstract newRun(): Run
+  /** The record once the store was asked to give `run` the slot, also where another server
+   *  hosts: one whose claim is `gone` doesn't count. */
+  protected abstract takeFor(run: Run, gone: string | null): Promise<Turn>
+  protected abstract releaseClaim(claim: string): Promise<Turn | null>
+  /** `record` is newer than what this server knew, where `ended` was the claim of a run. */
+  protected abstract heard(record: Turn, ended: string | undefined): void
+  /** `run` holds the slot. */
+  protected abstract begin(run: Run): void
+  /** `run` holds the slot no more, or never did. */
+  protected abstract end(run: Run): void
+
+  /** The slot is as `record` says, unless a newer record was heard of; null before its
+   *  first run. */
+  told(record: Turn | null): void {
+    this.hear(record)
+    this.follow()
+  }
+
+  /** A failover rewound the store, and the turns with it: whatever it says next is newer. */
+  rewound(): void {
+    if (this.record !== null) this.record = { ...this.record, turn: 0 }
+  }
+
+  /** The server of the run that holds `claim` seems gone: it missed its signs of life, or
+   *  doesn't answer. */
+  holderGone(claim: string): void {
+    if (!this.standsBy || this.run !== null || this.taking !== null) return
+    if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
+  }
+
+  protected get isHeldHere(): boolean {
+    return this.record?.holder?.lease === this.lease.id
+  }
+
+  /** Nobody hosts elsewhere. */
+  protected get isVacant(): boolean {
+    return !this.record?.holder || this.isHeldHere
+  }
+
+  /** Does what the record asks of this server: take the slot, or watch the server that
+   *  hosts. */
+  protected follow(): void {
+    if (this.replica.model.closed || this.taking !== null) return
+    if (this.run !== null || !this.standsBy) return this.watch(undefined)
+    if (this.isVacant) void this.take(null).catch(reportRoomError)
+    else this.watch(this.record?.holder?.server)
+  }
+
+  protected watch(server: string | undefined): void {
+    if (this.watched?.server === server) return
+    this.watched?.stop()
+    this.watched = null
+    const { signs } = getRoomPlane()
+    if (server === undefined || signs === undefined) return
+    const stop = signs.watch(server, () => {
+      const claim = this.record?.holder?.claim
+      if (claim !== undefined) this.holderGone(claim)
+    })
+    this.watched = { server, stop }
+  }
+
+  protected take(gone: string | null): Promise<void> {
+    this.taking ??= this.takeOnce(gone)
+    return this.taking
+  }
+
+  private async takeOnce(gone: string | null): Promise<void> {
+    const run = this.newRun()
+    try {
+      this.hear(await this.takeFor(run, gone))
+      if (!this.replica.model.closed && this.record?.holder?.claim === run.claim) {
+        this.run = run
+        this.begin(run)
+      }
+    } finally {
+      this.taking = null
+      if (this.run !== run) this.end(run)
+    }
+    this.follow()
+  }
+
+  protected async release(claim: string): Promise<void> {
+    this.told(await this.releaseClaim(claim))
+  }
+
+  protected endRun(): void {
+    const { run } = this
+    this.run = null
+    if (run !== null) this.end(run)
+  }
+
+  private hear(record: Turn | null): void {
+    if (record === null || this.replica.model.closed || !isNewer(record, this.record)) return
+    const ended = this.record?.holder?.claim
+    const claim = record.holder?.claim
+    this.record = record
+    if (ended === claim) this.heard(record, undefined)
+    else this.heard(record, ended)
+    if (this.run !== null && this.run.claim !== claim) this.endRun()
+  }
+}
+
+/** Each run is a turn, which begins with a holder and ends without one. */
+function isNewer(record: HostTurn, known: HostTurn | null): boolean {
+  if (known === null || record.turn > known.turn) return true
+  return record.turn === known.turn && record.holder === null && known.holder !== null
+}

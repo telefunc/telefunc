@@ -3,18 +3,21 @@ export {
   holdMember,
   letGoOfMember,
   holdsMember,
+  roomOfHeld,
   heldConnection,
   heldConnectionChanged,
   heldPresence,
   heldPresenceChanged,
   addRoom,
   roomsOf,
+  followRoom,
   holdRoomOpen,
   releaseRoom,
 }
 
+import { tetherTo } from 'telefunc/__internal'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
-import type { LocalParticipant } from '../types.js'
+import type { LocalParticipant, RoomSnapshotView } from '../types.js'
 import type { ClientParticipant } from './ClientParticipant.js'
 import type { ClientRoomHandle } from './ClientRoomHandle.js'
 
@@ -67,6 +70,11 @@ function holdsMember(id: string): boolean {
   return heldMembers.has(id)
 }
 
+/** The room of participant `id`, while this page holds it. */
+function roomOfHeld(id: string): string | undefined {
+  return heldMembers.get(id)?._roomId
+}
+
 function heldConnection(id: string): boolean | null {
   if (!connectedMembers.has(id)) return null
   return heldMembers.get(id)?.isConnected ?? null
@@ -95,6 +103,20 @@ function addRoom(room: ClientRoomHandle): () => void {
 
 function* roomsOf(roomId: string): Generator<ClientRoomHandle> {
   for (const room of liveRooms()) if (room.id === roomId) yield room
+}
+
+/** Calls `callback` with room `roomId` as this page has it, now and as it changes, until the
+ *  returned function, which holds the room open, is called. Null where no telefunction
+ *  returned the room to the page. */
+function followRoom(roomId: string, callback: (room: RoomSnapshotView) => void): (() => void) | null {
+  for (const { remotes } of roomsOf(roomId)) {
+    if (remotes.room === null || remotes.room.isClosed) continue
+    const stop = remotes.room.onChange(callback)
+    tetherTo(stop, remotes.room)
+    callback(remotes.snapshot())
+    return stop
+  }
+  return null
 }
 
 /** The page's rooms still reachable; it forgets the others. */

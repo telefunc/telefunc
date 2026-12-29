@@ -63,7 +63,7 @@ import {
   type RoomRosterEvent,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope } from './common/protocol.js'
-import type { LeaveCause } from '../types.js'
+import type { LeaveCause, PresenceState } from '../types.js'
 import { toggle } from '../utils/sets.js'
 import {
   MemberMessageBodies,
@@ -279,6 +279,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   suppresses(member: string): boolean {
     return this.members.get(member) === false
+  }
+
+  allowsPresence(member: string, presence: PresenceState): boolean {
+    return this.room.writes.allowsPresence(member, presence)
   }
 
   atPage({ suppressed, held }: PageMembers): void {

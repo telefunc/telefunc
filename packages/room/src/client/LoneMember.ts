@@ -79,6 +79,10 @@ class LoneMember implements PageLink, RoomStateOwner {
     end.onReconnect(() => participant._onReconnected())
   }
 
+  get roomId(): string {
+    return this.mirror.model.roomId
+  }
+
   get isConnected(): boolean {
     return this.end.isConnected
   }

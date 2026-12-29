@@ -28,6 +28,7 @@ import { endHolder, hostRecordIn } from './host.js'
 import { eachInFlight, failingAfter } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
+import { releasePartsOf } from './part.js'
 import { isLastCall, lastCallMutation, leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 assertIsNotBrowser()
 
@@ -155,7 +156,8 @@ async function reapLease(store: RoomStore, room: RoomIncarnation, id: string): P
   // views would still hand over; a failed removal is told once the evictions,
   // which wait for each leave's handoff, settled.
   const evicting = evictMembers(store, room, id)
-  await Promise.all([evicting, failingAfter(evicting, removeViews(store, room, id))])
+  const removing = [removeViews(store, room, id), releasePartsOf(store, room, id)]
+  await Promise.all([evicting, ...removing.map((step) => failingAfter(evicting, step))])
   await runOperation(store, room, REMOVE_LEASE, { id })
   return true
 }

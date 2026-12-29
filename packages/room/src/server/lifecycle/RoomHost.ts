@@ -2,46 +2,24 @@ export { RoomHost }
 
 import { handleCallbackBug } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
-import type { HostRecord, MemberSnapshot } from '../../shared/protocol.js'
+import type { HostRecord } from '../../shared/protocol.js'
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import type { RoomHandle } from '../RoomHandle.js'
-import type { RoomReplica } from '../RoomReplica.js'
 import { releaseHost, takeHost } from '../store/host.js'
-import type { RoomLease } from '../store/RoomLease.js'
 import { readMembersById } from '../store/roster.js'
 import { HostRun, type RunHost } from './HostRun.js'
+import { HostSlot } from './HostSlot.js'
 assertIsNotBrowser()
-
-type RoomHostOptions = {
-  replica: RoomReplica
-  /** What its runs are held under. */
-  lease: RoomLease
-}
 
 /** A `Room.host()` call: the handle it was made with, and what it runs. */
 type HostCall = { handle: RoomHandle; run: RunHost }
 
-/** This server's part in running the room's host. Once `Room.host()` was called here it stands
- *  by, and takes the host where nobody runs it. The store decides who does: a server that is
- *  wrongly held for gone costs a handover. */
-class RoomHost {
-  private readonly replica: RoomReplica
-  private readonly lease: RoomLease
+/** This server's part in running the room's host, once `Room.host()` was called here. */
+class RoomHost extends HostSlot<HostRecord, HostRun> {
   /** The newest `Room.host()` call here, while this server stands by. */
   private standingBy: HostCall | null = null
-  /** The newest record heard of, by an event, a check-in or this server's own operation. */
-  private record: HostRecord | null = null
-  /** The run here, once it holds the host. */
-  private run: HostRun | null = null
-  private taking: Promise<void> | null = null
-  private watched: { server: string; stop: () => void } | null = null
-
-  constructor({ replica, lease }: RoomHostOptions) {
-    this.replica = replica
-    this.lease = lease
-  }
 
   /** Whether this server knows of a host, so that its check-ins ask who runs it. */
   get isKnown(): boolean {
@@ -63,12 +41,13 @@ class RoomHost {
       if (this.taking !== null) await this.taking
       else if (this.run === null && (isFirst || this.isVacant)) await this.take(null)
     } catch (error) {
-      if (this.standsBy(handle)) this.withdraw()
+      if (this.isFor(handle)) this.withdraw()
       throw error
     }
   }
 
-  standsBy(handle: RoomHandle): boolean {
+  /** Whether this server stands by for the handle. */
+  isFor(handle: RoomHandle): boolean {
     return this.standingBy?.handle === handle
   }
 
@@ -79,31 +58,17 @@ class RoomHost {
     if (this.standingBy?.handle.wasHeld && !this.replica.isHeld) this.withdraw()
   }
 
-  /** The host is as `record` says, unless a newer record was heard of; null before its first run. */
-  told(record: HostRecord | null): void {
+  override told(record: HostRecord | null): void {
     // What was sent before any run was known here waits under the host's id. An event tells
     // of a change, so it went to a run that ended.
     if (!this.isKnown) this.replica.hostRunEnded(this.replica.incarnation.inc)
-    this.hear(record)
-    this.follow()
+    super.told(record)
   }
 
   /** The store refused a write that requires `claim`. */
   runEnded(claim: string): void {
     const { record } = this
     if (record?.holder?.claim === claim) this.told({ ...record, holder: null })
-  }
-
-  /** A failover rewound the store, and the host's turns with it: whatever it says next is newer. */
-  rewound(): void {
-    if (this.record !== null) this.record = { ...this.record, turn: 0 }
-  }
-
-  /** The server of the run that holds `claim` seems gone: it missed its signs of life, or no
-   *  subscription heard a message to it. */
-  holderGone(claim: string): void {
-    if (this.standingBy === null || this.run !== null || this.taking !== null) return
-    if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
   }
 
   /** `host.leave()`, by the run that holds `claim`: another server takes over, and this one
@@ -120,89 +85,58 @@ class RoomHost {
     this.endRun()
   }
 
-  private get isHeldHere(): boolean {
-    return this.record?.holder?.lease === this.lease.id
+  protected get standsBy(): boolean {
+    return this.standingBy !== null
   }
 
-  /** Nobody runs it elsewhere. */
-  private get isVacant(): boolean {
-    return !this.record?.holder || this.isHeldHere
-  }
-
-  private hear(record: HostRecord | null): void {
-    if (record === null || this.replica.model.closed || !isNewer(record, this.record)) return
-    const ended = this.record?.holder?.claim
-    const claim = record.holder?.claim
-    this.record = record
-    this.replica.hostJoined(record.joinedAt)
-    if (ended !== undefined && ended !== claim) this.replica.hostRunEnded(ended)
-    if (this.run !== null && this.run.claim !== claim) this.endRun()
-  }
-
-  /** Does what the record asks of this server: take the host, let go of it, or watch the
-   *  server that runs it. */
-  private follow(): void {
-    if (this.replica.model.closed || this.taking !== null) return
-    if (this.run !== null) return this.watch(undefined)
-    const holder = this.record?.holder
-    if (this.standingBy === null) {
-      // Its run failed, and so did its release.
-      if (holder && this.isHeldHere) void this.release(holder.claim).catch(reportRoomError)
-      return
-    }
-    if (this.isVacant) void this.take(null).catch(reportRoomError)
-    else this.watch(holder?.server)
-  }
-
-  private watch(server: string | undefined): void {
-    if (this.watched?.server === server) return
-    this.watched?.stop()
-    this.watched = null
-    const { signs } = getRoomPlane()
-    if (server === undefined || signs === undefined) return
-    const stop = signs.watch(server, () => {
-      const claim = this.record?.holder?.claim
-      if (claim !== undefined) this.holderGone(claim)
-    })
-    this.watched = { server, stop }
-  }
-
-  private take(gone: string | null): Promise<void> {
-    this.taking ??= this.takeOnce(gone)
-    return this.taking
-  }
-
-  private async takeOnce(gone: string | null): Promise<void> {
+  protected newRun(): HostRun {
     assert(this.standingBy !== null)
-    const run = new HostRun(this.replica, this.standingBy.run)
-    try {
-      const { incarnation, model } = this.replica
-      // Before it takes the host: a message to the host waits here until the app listens.
-      await this.replica.openInbox(incarnation.inc)
-      const server = getRoomPlane().signs?.server ?? null
-      const taker = { claim: run.claim, server, gone }
-      const record = await getRoomPlane().call((store) => takeHost(store, incarnation, this.lease, taker))
-      this.hear(record)
-      let saved: MemberSnapshot | undefined
-      // Read once it holds the host, as the run before it can save nothing more.
-      if (record.holder?.claim === run.claim && record.turn > 1) {
-        const { direct } = getRoomPlane()
-        ;[saved] = await readMembersById(direct, incarnation, [incarnation.inc])
-      }
-      if (!model.closed && this.record?.holder?.claim === run.claim) {
-        this.run = run
-        void this.play(run, saved)
-      }
-    } finally {
-      this.taking = null
-      if (this.run !== run) run.end()
-    }
-    this.follow()
+    return new HostRun(this.replica, this.standingBy.run)
   }
 
-  private async play(run: HostRun, saved: MemberSnapshot | undefined): Promise<void> {
+  protected async takeFor(run: HostRun, gone: string | null): Promise<HostRecord> {
+    const { incarnation } = this.replica
+    // Before it takes the host: a message to the host waits here until the app listens.
+    await this.replica.openInbox(incarnation.inc)
+    const { signs, direct } = getRoomPlane()
+    const taker = { claim: run.claim, server: signs?.server ?? null, gone }
+    const record = await getRoomPlane().call((store) => takeHost(store, incarnation, this.lease, taker))
+    // Read once it holds the host, as the run before it can save nothing more.
+    if (record.holder?.claim === run.claim && record.turn > 1) {
+      const [saved] = await readMembersById(direct, incarnation, [incarnation.inc])
+      run.saved = saved
+    }
+    return record
+  }
+
+  protected releaseClaim(claim: string): Promise<HostRecord | null> {
+    return getRoomPlane().call((store) => releaseHost(store, this.replica.incarnation, claim))
+  }
+
+  protected heard({ joinedAt }: HostRecord, ended: string | undefined): void {
+    this.replica.hostJoined(joinedAt)
+    if (ended !== undefined) this.replica.hostRunEnded(ended)
+  }
+
+  protected override follow(): void {
+    const holder = this.record?.holder
+    // Its run failed, and so did its release.
+    const isLeftOver = !this.standsBy && this.run === null && this.taking === null && this.isHeldHere
+    if (holder && isLeftOver && !this.replica.model.closed) void this.release(holder.claim).catch(reportRoomError)
+    else super.follow()
+  }
+
+  protected begin(run: HostRun): void {
+    void this.play(run)
+  }
+
+  protected end(run: HostRun): void {
+    run.end()
+  }
+
+  private async play(run: HostRun): Promise<void> {
     try {
-      await run.start(saved)
+      await run.start()
     } catch (error) {
       handleCallbackBug(error)
       if (this.run !== run) return
@@ -210,11 +144,6 @@ class RoomHost {
       this.endRun()
       await this.release(run.claim).catch(reportRoomError)
     }
-  }
-
-  private async release(claim: string): Promise<void> {
-    const { incarnation } = this.replica
-    this.told(await getRoomPlane().call((store) => releaseHost(store, incarnation, claim)))
   }
 
   private withdraw(): void {
@@ -228,16 +157,4 @@ class RoomHost {
     if (call !== null) this.replica.handleChanged(call.handle)
     if (before !== null) this.replica.handleChanged(before.handle)
   }
-
-  private endRun(): void {
-    const { run } = this
-    this.run = null
-    run?.end()
-  }
-}
-
-/** Each run is a turn, which begins with a holder and ends without one. */
-function isNewer(record: HostRecord, known: HostRecord | null): boolean {
-  if (known === null || record.turn > known.turn) return true
-  return record.turn === known.turn && record.holder === null && known.holder !== null
 }

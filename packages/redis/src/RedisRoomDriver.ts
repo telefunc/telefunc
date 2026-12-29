@@ -58,7 +58,7 @@ import {
   type CommitChannels,
   type CommitRoute,
 } from './keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable } from './commands.js'
+import { LANE_PAGE_SIZE, PUBLISH_MAX_BYTES, REDIS_COMMANDS, assertCommittable } from './commands.js'
 import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
 import type { RedisConnection } from './RedisConnection.js'
@@ -85,6 +85,7 @@ type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
  *  keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
   readonly signs: RedisServerSigns
+  readonly maxMessageBytes = PUBLISH_MAX_BYTES
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
   /** A Cluster's last commit per lane, by the lane's channel. */

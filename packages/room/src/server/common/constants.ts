@@ -22,6 +22,7 @@ export {
   ROOM_TOMBSTONE_TTL_MS,
   ROOM_DEPARTING_RECORD_MS,
   ROOM_CLOSE_LEASE_MS,
+  PART_CLOSING_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
   ROOM_ALLOW_USAGE,
 }
@@ -75,6 +76,9 @@ const ROOM_TOMBSTONE_TTL_MS = 60_000
 const ROOM_DEPARTING_RECORD_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
 // A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
+// How long the close of a part waits for a host that stopped without a word: a save of its
+// may take 30 seconds.
+const PART_CLOSING_MS = 35_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */
 const ROOM_LAPSE_AFTER_CLOSE_MS = 5_000

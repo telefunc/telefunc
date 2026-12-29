@@ -4,6 +4,7 @@ export {
   LANE_PAGE_SIZE,
   REDIS_COMMANDS,
   assertCommittable,
+  PUBLISH_MAX_BYTES,
 }
 export type { RedisCommand }
 

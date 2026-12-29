@@ -16,6 +16,8 @@ export type {
   RoomCtrlEnvelope,
   HostHolder,
   HostRecord,
+  HostTurn,
+  PartRecord,
   RoomMetaEntry,
   RoomMetaUpdate,
   RoomDataEvent,
@@ -125,13 +127,22 @@ type RoomCtrlEnvelope =
   | { __r: 'presence-ask'; instance: string }
   // Who runs the room's host changed.
   | ({ __r: 'host' } & HostRecord)
+  // Who hosts a part of the room changed, or the part was closed.
+  | ({ __r: 'part'; name: string } & PartRecord)
 
-/** Who runs the room's host: the run's claim, which its writes require in the store, the
- *  lease it runs under, and its server, where the backend names servers (`ServerSigns`). */
+/** Who hosts: the claim of its run, which a write of the room's host requires in the store,
+ *  the lease it runs under, and its server, where the backend names servers
+ *  (`ServerSigns`). */
 type HostHolder = { claim: string; lease: string; server?: string }
-/** The room's host, which `holder` runs, null while nobody does. `turn` counts its runs:
- *  of two records the newer one is known, whichever way each came. */
-type HostRecord = { turn: number; joinedAt: number; holder: HostHolder | null }
+/** What one server at a time hosts, `holder` null while nobody does. `turn` goes up with
+ *  each run: of two records the newer one is known, whichever way each came. */
+type HostTurn = { turn: number; holder: HostHolder | null }
+/** The room's host. */
+type HostRecord = HostTurn & { joinedAt: number }
+/** A part of the room (`RoomPart`). `closes` counts how often it was closed, which counts
+ *  as a turn too; until `closing`, by the authority's clock, its last host may still be
+ *  saving, and nobody opens it. */
+type PartRecord = HostTurn & { closes: number; closing?: number }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */

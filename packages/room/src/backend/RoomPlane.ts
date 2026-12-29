@@ -34,11 +34,14 @@ class RoomPlane {
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
   readonly signs: ServerSigns | undefined
+  /** `RoomDriver.maxMessageBytes`. */
+  readonly maxMessageBytes: number
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
     this.signs = driver.signs
+    this.maxMessageBytes = driver.maxMessageBytes
     const reads: RoomReads = {
       readHead: (roomId) => driver.readHead(roomId),
       readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),

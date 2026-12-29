@@ -22,6 +22,8 @@ type RunHost = (room: Room, host: LocalParticipant) => StopHost | Promise<StopHo
 class HostRun {
   /** Each write of the run requires it in the store (`store/host.ts`). */
   readonly claim = crypto.randomUUID()
+  /** The host as the runs before it left it. */
+  saved: MemberSnapshot | undefined
   private readonly app: RunHost
   private readonly room: ServerRoom
   private readonly handle: RoomHandle
@@ -37,8 +39,9 @@ class HostRun {
     this.host = this.handle.holdHost()
   }
 
-  /** Runs the app's function; `saved` is the host as the runs before it left it. */
-  async start(saved: MemberSnapshot | undefined): Promise<void> {
+  /** Runs the app's function. */
+  async start(): Promise<void> {
+    const { saved } = this
     this.hideSign = getRoomPlane().signs?.show()
     if (saved !== undefined) this.host._acceptMeta({ seq: saved.metaSeq, meta: saved.meta })
     this.cleanup = await withoutContext(this.app, this.room, this.host)

@@ -9,11 +9,14 @@ import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { allSettledOrThrow } from '../store/inFlight.js'
+import { HOST_CELL_KEY } from '../store/cells.js'
+import { hostRecordIn } from '../store/host.js'
 import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
+import type { RoomParts } from './RoomPart.js'
 import type { RoomHosting } from './RoomHosting.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
@@ -23,6 +26,8 @@ type RoomHeartbeatOptions = {
   hosting: RoomHosting
   /** Told who runs the room's host, where this server has a part in it. */
   host: RoomHost
+  /** Told who hosts each part of the room open here. */
+  parts: RoomParts
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
@@ -42,15 +47,18 @@ class RoomHeartbeat {
 
   private readonly hosting: RoomHosting
   private readonly host: RoomHost
+  private readonly parts: RoomParts
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
 
-  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
+  constructor(options: RoomHeartbeatOptions) {
+    const { hosting, host, parts, incarnation, model, lanePlan, demandExchange, authority } = options
     this.hosting = hosting
     this.host = host
+    this.parts = parts
     this.incarnation = incarnation
     this.model = model
     this.lanePlan = lanePlan
@@ -88,12 +96,15 @@ class RoomHeartbeat {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
-    const check = await this.hosting.checkIn(asksHost)
+    const asked = this.parts.cellKeys
+    if (asksHost) asked.push(HOST_CELL_KEY)
+    const check = await this.hosting.checkIn(asked)
     if (check === null) {
       this.authority.roomClosed()
       return
     }
-    if (asksHost) this.host.told(check.host)
+    if (asksHost) this.host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
+    this.parts.checkedIn(check.cells)
     await allSettledOrThrow([
       this.hosting.maintain(),
       this.authority.checkMeta(check.metaSeq),

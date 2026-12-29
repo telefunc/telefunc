@@ -14,6 +14,7 @@ export {
   roomFailureOf,
   ctrlEnvelopeOf,
   hostRecordOf,
+  partRecordOf,
   dmEnvelopeOf,
 }
 
@@ -26,6 +27,7 @@ import { isRoomErrorCode } from './RoomError.js'
 import type {
   HostHolder,
   HostRecord,
+  PartRecord,
   MemberMetaUpdate,
   RoomCtrlEnvelope,
   RoomDmEnvelope,
@@ -184,6 +186,8 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
       return { __r: tag, instance: textOf(fields.instance, "A presence ask's instance") }
     case 'host':
       return { __r: tag, ...hostRecordOf(fields) }
+    case 'part':
+      return { __r: tag, name: textOf(fields.name, "A part's name"), ...partRecordOf(fields) }
     case 'closed':
       return { __r: tag, ...leaveCauseOf(fields) }
   }
@@ -194,15 +198,28 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
 function hostRecordOf(fields: Record<string | symbol, unknown>): HostRecord {
   const turn = numberOf(fields.turn, "The host's turn")
   const joinedAt = numberOf(fields.joinedAt, "The host's join time")
-  if (fields.holder === null) return { turn, joinedAt, holder: null }
-  const { claim, lease, server } = fieldsOf(fields.holder, "The host's holder")
+  return { turn, joinedAt, holder: hostHolderOf(fields.holder) }
+}
+
+/** Who hosts a part, as its cell and its event carry it. */
+function partRecordOf(fields: Record<string | symbol, unknown>): PartRecord {
+  const turn = numberOf(fields.turn, "A part's turn")
+  const closes = numberOf(fields.closes, "A part's closes")
+  const record: PartRecord = { turn, closes, holder: hostHolderOf(fields.holder) }
+  if (fields.closing !== undefined) record.closing = numberOf(fields.closing, "A part's closing time")
+  return record
+}
+
+function hostHolderOf(value: unknown): HostHolder | null {
+  if (value === null) return null
+  const { claim, lease, server } = fieldsOf(value, "The host's holder")
   const holder: HostHolder = {
     claim: textOf(claim, "The host's claim"),
     lease: textOf(lease, "The host's lease"),
   }
   const named = optionalText(server, "The host's server")
   if (named !== undefined) holder.server = named
-  return { turn, joinedAt, holder }
+  return holder
 }
 
 /** A DM, as an inbox lane carries it or a recipient's stub relays it. */

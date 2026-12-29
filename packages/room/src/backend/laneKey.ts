@@ -17,6 +17,7 @@ function encodeLaneKey(lane: RoomSubscriptionSource['lane']): string {
   if (lane.kind === 'semantic' || lane.kind === 'control' || lane.kind === 'demand' || lane.kind === 'presence') {
     return lane.kind
   }
+  if (lane.kind === 'part') return `part:${encodeURIComponent(lane.name)}`
   if (lane.kind === 'inbox') return `inbox:${encodeURIComponent(lane.member)}`
   if (lane.kind === 'binary-all') return everyTrackLaneKey(lane.member)
   if (lane.kind === 'binary-track') return everyMemberLaneKey(lane.track)
@@ -43,6 +44,7 @@ function everyMemberLaneKey(track: string): string {
 function decodeLaneKey(key: string): LaneId {
   if (key === 'semantic' || key === 'control' || key === 'demand') return { kind: key }
   const [kind, member = '', track = ''] = key.split(':')
+  if (kind === 'part') return { kind: 'part', name: decodeURIComponent(member) }
   if (kind === 'inbox') return { kind: 'inbox', member: decodeURIComponent(member) }
   assert(kind === 'binary', `Not a lane key: ${key}`)
   return { kind: 'binary', member: decodeURIComponent(member), track: decodeURIComponent(track) }

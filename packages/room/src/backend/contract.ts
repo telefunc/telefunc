@@ -90,11 +90,13 @@ type RoomPlaneKit = {
 }
 
 /** Each lane is its own ordering domain: one semantic, one control, one demand, one per
- *  member for inbox, and one per (member, track) for binary. */
+ *  part of the room (`RoomPart`), one per member for inbox, and one per (member, track) for
+ *  binary. */
 type LaneId =
   | { kind: 'semantic' }
   | { kind: 'control' }
   | { kind: 'demand' }
+  | { kind: 'part'; name: string }
   | { kind: 'binary'; member: string; track: string }
   | { kind: 'inbox'; member: string }
 
@@ -396,6 +398,8 @@ type ServerSigns = {
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readonly signs?: ServerSigns
+  /** The bytes a commit's payload has at most, as long as nothing of it is stored. */
+  readonly maxMessageBytes: number
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>
