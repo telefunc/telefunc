@@ -140,9 +140,12 @@ npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
 
 worker: {
   // ...
-  compatibilityFlags: ['nodejs_compat'],
   env: {
-    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
+    HYPERDRIVE: bindings.hyperdrive({
+      id: '<your hyperdrive config id>',
+      // Your local database, for `vite dev`
+      dev: { connectionString: 'postgres://user:password@localhost:5432/app' },
+    }),
   },
 }
 ```
