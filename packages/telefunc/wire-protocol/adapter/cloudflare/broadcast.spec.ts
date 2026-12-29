@@ -1170,6 +1170,33 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       expect({ heard, reported: reported.mock.calls }).toEqual({ heard: ['one', 'two', 'late', 'three'], reported: [] })
     })
 
+    it('a message lost on its way as its Durable Object restarts is told as gone where a later one of it comes', async () => {
+      vi.useFakeTimers()
+      const heard: string[] = []
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject, sessions, session, restart } = worker(1)
+      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
+      await vi.advanceTimersByTimeAsync(0)
+      const publish = async (text: string, from = sessions.first) => {
+        void inObject(() => Broadcast.publish('room:test', text), from)
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await publish('one')
+      state.waitForDelivery = () => new Promise(() => {})
+      await publish('lost', session('telefunc-shard-weur-2'))
+      const arrives = Promise.withResolvers<void>()
+      state.waitForDelivery = () => arrives.promise
+      await publish('late', sessions.second)
+      state.waitForDelivery = undefined
+      restart()
+      arrives.resolve()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await publish('two')
+      subscriber()
+      const told = reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of'))
+      expect({ heard, told: told.length }).toEqual({ heard: ['one', 'late', 'two'], told: 1 })
+    })
+
     it('a connection that ends 10 s after it opened is open again 100 ms later', async () => {
       vi.useFakeTimers()
       vi.spyOn(Math, 'random').mockReturnValue(1)

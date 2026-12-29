@@ -439,13 +439,18 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     }
   }
 
-  /** What came late of a run before `place`'s was sent before all of that run. */
+  /** What came late of a run before `place`'s was sent before all of that run. One missed
+   *  before it is gone with its run. */
   passEarlierRuns({ run }: Place): void {
     const early = this.early
     this.early = []
     for (const message of early) {
-      if (message.place === undefined || message.place.run === run) this.early.push(message)
-      else this.pass(message)
+      if (message.place === undefined || message.place.run === run) {
+        this.early.push(message)
+        continue
+      }
+      if (this.missedBefore(message) !== null) this.gap()
+      this.pass(message)
     }
   }
 
