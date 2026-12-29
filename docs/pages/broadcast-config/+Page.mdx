@@ -16,7 +16,7 @@ import { config } from 'telefunc'
 config.broadcast = {
   reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis (ms)
   maxMemory: '64m',          // About how much memory this server's messages can use, in Redis or waiting for it (bytes or e.g. '64m')
-  maxKeyMemory: '4m',        // About how much of it one key's text messages can use in Redis, and its binary messages
+  maxKeyMemory: '4m',        // The same for one key: once for its text messages, once for its binary messages
   onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
 }
 ```
