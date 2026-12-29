@@ -432,6 +432,17 @@ export async function onLoad(id: Id, name: Name) {}`,
     expect(await isCallAccepted(onLoad, ['id-1', 1])).toBe(false)
   })
 
+  it('keeps optional and nullable values when the app disables strictNullChecks', async () => {
+    const compilerOptions = { ...options, strictNullChecks: false }
+    write('nullable/tsconfig.json', JSON.stringify({ compilerOptions }))
+    write('nullable/load.telefunc.ts', 'export function onLoad(filter?: { query?: string; after: string | null }) {}')
+    const { onLoad } = await load('nullable/load.telefunc.ts')
+    expect(await isCallAccepted(onLoad, [])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{ after: null }])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{ after: 'May' }])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{}])).toBe(false)
+  })
+
   it('without `types` knows the global types of all `@types` packages', async () => {
     write('types/tsconfig.json', JSON.stringify({ compilerOptions: options }))
     write('types/node_modules/@types/geo/index.d.ts', 'declare type Point = { x: number }')
