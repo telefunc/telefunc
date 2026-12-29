@@ -2,10 +2,10 @@ export { PageEdits }
 
 import type { ClientReviverContext } from 'telefunc/client'
 import * as Y from 'yjs'
-import type { Edits } from '../shared/contracts.js'
-import type { PageDoc } from './PageDoc.js'
-import { readMessage, readRefusal, takenBackMessage, updateMessage } from '../shared/syncMessages.js'
 import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from '../shared/compare.js'
+import type { Edits } from '../shared/contracts.js'
+import { readMessage, readRefusal, takenBackMessage, updateMessage } from '../shared/syncMessages.js'
+import type { PageDoc } from './PageDoc.js'
 import { blankBefore, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
 type Channel = Pick<

@@ -4,11 +4,11 @@ import type { LocalParticipant, ParticipantMeta } from '@telefunc/room'
 import { roomOfHeld } from '@telefunc/room/__internal'
 import { createEncoder, toUint8Array, writeVarString, writeVarUint } from 'lib0/encoding'
 import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
+import type { PageDoc } from '../page/PageDoc.js'
+import { assertUsage } from '../shared/assertUsage.js'
+import { whileHeld } from '../shared/whileHeld.js'
 import { STATE_MAX_LENGTH } from './carets.js'
 import type { PageCarets } from './PageCarets.js'
-import type { PageDoc } from '../page/PageDoc.js'
-import { assertUsage } from '../shared/permissions.js'
-import { whileHeld } from '../shared/whileHeld.js'
 
 type Me = Pick<LocalParticipant, 'id' | 'onLeave'>
 /** What a participant shows: the state their editor set, as JSON, and the participant's `meta`. */

@@ -1,14 +1,15 @@
-export { Doc, HOME }
+export { Doc, HOME, PERMISSIONS }
 
 import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
 import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import type * as Y from 'yjs'
+import { PageDoc } from '../page/PageDoc.js'
+import { assertUsage } from '../shared/assertUsage.js'
 import { AppStore, type DocStore } from '../storage/AppStore.js'
 import { HeldDocs } from './HeldDocs.js'
-import { PageDoc } from '../page/PageDoc.js'
-import { assertUsage } from '../shared/permissions.js'
+import type { DocPermissions } from './permissions.js'
 import { ServerDoc, type DocHome } from './ServerDoc.js'
 
 type DocName = {
@@ -22,12 +23,15 @@ type OpenDoc = DocName & (DocStore | { load?: undefined; save?: undefined })
 
 // On the doc itself, as an app and a library of its may each load a copy of this package
 const HOME: unique symbol = Symbol.for('telefunc.yjs.home')
+const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
 
 /** A Yjs doc that a telefunction can return: every page and server that opens the same `name` in the same room shares
  *  it. */
 class Doc extends PageDoc {
   /** @internal */
-  readonly [HOME]: DocHome
+  readonly [HOME]: DocHome;
+  /** @internal `null` until `Doc.allow()` is called. */
+  [PERMISSIONS]: DocPermissions | null = null
 
   /** @internal */
   constructor(roomId: string, home: DocHome) {
@@ -55,6 +59,20 @@ class Doc extends PageDoc {
     await serverDoc.opening
     if (serverDoc.hasEnded) throw Abort()
     return doc
+  }
+
+  /** Says what the page you return `doc` to may do. Call it before you return `doc`. */
+  static allow(doc: Doc, { edit, read }: DocPermissions): void {
+    assertUsage(
+      edit === undefined || typeof edit === 'boolean' || typeof edit === 'function',
+      'Doc.allow() edit should be a boolean or a function',
+    )
+    assertUsage(read === undefined || typeof read === 'function', 'Doc.allow() read should be a function')
+    assertUsage(
+      !doc[PERMISSIONS],
+      'Call Doc.allow() once, before you return the doc: call Doc.open() in each call of your telefunction',
+    )
+    doc[PERMISSIONS] = { edit, read }
   }
 
   /** Closes a doc for everyone who has it open. Await it before you delete the doc: `save` doesn't run after it. */

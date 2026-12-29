@@ -1,7 +1,7 @@
 export { DocCarets }
 
-import type { Caret } from './carets.js'
 import type { DocPage } from '../server/DocPage.js'
+import type { Caret } from './carets.js'
 
 /** The carets in a doc as this server knows them: one per participant, who shows it at one page. */
 class DocCarets {

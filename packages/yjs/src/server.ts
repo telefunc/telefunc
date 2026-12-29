@@ -3,11 +3,12 @@ import '@telefunc/room/server'
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'
-import { assertUsage, settlePermissions, type DocPermissions } from './shared/permissions.js'
+import { HOME, PERMISSIONS, type Doc } from './server/Doc.js'
+import type { DocPermissions } from './server/permissions.js'
+import { ServerDoc } from './server/ServerDoc.js'
+import { assertUsage } from './shared/assertUsage.js'
 import { DOC_PREFIX } from './shared/contracts.js'
 import type { DocContract, Edits } from './shared/contracts.js'
-import { HOME, type Doc } from './server/Doc.js'
-import { ServerDoc } from './server/ServerDoc.js'
 
 /** Returns a doc as what this server's copy of it holds, which its page then stays in step with. */
 const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
@@ -16,7 +17,9 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
   replace(doc, context) {
     assertUsage(isOpened(doc), 'Return a doc of `Doc.open()` of `@telefunc/yjs` instead of a `new Y.Doc()`')
     const home = doc[HOME]
-    const permissions = settlePermissions(doc)
+    // Set, so that a later `Doc.allow()` can't change it
+    doc[PERMISSIONS] ??= {}
+    const permissions = doc[PERMISSIONS]
     const channel = context.createChannel()
     const metadata: DocContract['metadata'] = {
       channelId: channel.id,

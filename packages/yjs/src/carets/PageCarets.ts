@@ -3,8 +3,8 @@ export { PageCarets }
 import type { ClientReviverContext } from 'telefunc/client'
 import { Tick } from 'telefunc/__internal'
 import type { ParticipantMeta } from '@telefunc/room'
-import type { Caret } from './carets.js'
 import { caretsMessage, readNamedCarets, watchMessage } from '../shared/syncMessages.js'
+import type { Caret } from './carets.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'sendBinary'>
 

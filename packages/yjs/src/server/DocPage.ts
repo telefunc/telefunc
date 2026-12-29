@@ -5,12 +5,12 @@ import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import * as Y from 'yjs'
-import type { Caret, NamedCaret } from '../carets/carets.js'
+import { CaretFeed } from '../carets/CaretFeed.js'
+import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
-import { assertUsage, type DocPermissions, type Rule } from '../shared/permissions.js'
+import { isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from '../shared/syncMessages.js'
+import { askRule, type DocPermissions, type Rule } from './permissions.js'
 import { Servers } from './Servers.js'
-import { caretsMessage, isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from '../shared/syncMessages.js'
-import { withoutContext } from './withoutContext.js'
 
 type Channel = Pick<
   ReturnType<ServerReplacerContext['createChannel']>,
@@ -32,21 +32,23 @@ class DocPage {
   /** The messages that wait for the `read` rule. */
   private unsent: Uint8Array[] = []
   private isAskingToRead = false
-  private isWatching = false
-  /** The carets that wait for the page to take the ones before. */
-  private unsentCarets = new Map<string, Caret>()
-  private isSendingCarets = false
-  /** What the page was told last of each participant. */
-  private readonly toldCarets = new Map<string, { caret: Caret; meta: ParticipantMeta }>()
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
+  /** The carets of others, for the page. */
+  readonly carets: CaretFeed
 
   constructor(
     private readonly doc: Y.Doc,
     readonly channel: Channel,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
-  ) {}
+  ) {
+    this.carets = new CaretFeed({
+      mayRead: () => this.mayRead(),
+      send: (message) => this.deliver(message),
+      metaOf: owner.metaOf,
+    })
+  }
 
   /** Applies the edits the page may make, in the order they arrive. */
   listen(): void {
@@ -64,7 +66,7 @@ class DocPage {
   /** Whether the message is about carets. */
   private takeCarets(message: Uint8Array): boolean {
     if (isWatch(message)) {
-      this.isWatching = true
+      this.carets.start()
       this.owner.onWatch()
       return true
     }
@@ -100,46 +102,6 @@ class DocPage {
     }
   }
 
-  /** One message at a time: a caret that moves meanwhile is sent once, where it is then. */
-  sendCarets(carets: Caret[]): void {
-    if (!this.isWatching) return
-    for (const caret of carets) if (this.isNews(caret)) this.unsentCarets.set(caret[0], caret)
-    if (this.unsentCarets.size > 0 && !this.isSendingCarets) void this.sendUnsentCarets()
-  }
-
-  private isNews(caret: Caret): boolean {
-    const [me, , state] = caret
-    if (state === null) return true
-    const meta = this.owner.metaOf(me)
-    // Told once their name is known
-    if (!meta) return false
-    const told = this.toldCarets.get(me)
-    return told?.caret !== caret || told.meta !== meta
-  }
-
-  private async sendUnsentCarets(): Promise<void> {
-    this.isSendingCarets = true
-    while (this.unsentCarets.size > 0 && !this.channel.isClosed && (await this.mayRead())) {
-      const carets = [...this.unsentCarets.values()].map((caret) => this.named(caret))
-      this.unsentCarets.clear()
-      await this.deliver(caretsMessage(carets))
-    }
-    this.isSendingCarets = false
-  }
-
-  private named(caret: Caret): NamedCaret {
-    const [me, clientID, state] = caret
-    const meta = this.owner.metaOf(me)
-    const told = this.toldCarets.get(me)
-    if (state === null || !meta) {
-      this.toldCarets.delete(me)
-      return [me, clientID, null]
-    }
-    this.toldCarets.set(me, { caret, meta })
-    if (told?.meta === meta) return caret
-    return [...caret, meta]
-  }
-
   sendEdit(message: Uint8Array): void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
@@ -153,7 +115,7 @@ class DocPage {
 
   private async sendAllowed(): Promise<void> {
     this.isAskingToRead = true
-    while (this.unsent.length > 0 && !this.channel.isClosed) {
+    while (this.unsent.length > 0) {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
@@ -165,6 +127,7 @@ class DocPage {
 
   /** The doc closes on a page that may read it no longer. */
   private async mayRead(): Promise<boolean> {
+    if (this.channel.isClosed) return false
     const { read } = this.permissions
     if (!read) return true
     const { isAllowed, abortValue } = await askRule(read)
@@ -198,17 +161,4 @@ function takeWaiting({ store }: Y.Doc): Uint8Array[] {
   store.pendingStructs = null
   store.pendingDs = null
   return [pendingStructs?.update, pendingDs].filter((edit) => edit != null)
-}
-
-/** A rule that throws allows nothing. */
-async function askRule(rule: Rule): Promise<{ isAllowed: boolean; abortValue?: unknown }> {
-  try {
-    const isAllowed = await withoutContext(rule)
-    assertUsage(typeof isAllowed === 'boolean', 'A function of Doc.allow() should return true or false')
-    return { isAllowed }
-  } catch (err) {
-    if (err instanceof Abort) return { isAllowed: false, abortValue: err.abortValue }
-    handleCallbackBug(err)
-    return { isAllowed: false }
-  }
 }

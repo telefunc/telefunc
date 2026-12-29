@@ -22,10 +22,7 @@ class HeldDocs {
   }
 
   close(): void {
-    for (const held of this.held()) {
-      held.destroy()
-      held._close(null)
-    }
+    for (const held of this.held()) held._close(null)
   }
 
   /** Those that the app still holds; it forgets the others. */

@@ -1,4 +1,4 @@
-export { PageDoc }
+export { PageDoc, guidOf }
 
 import type { LocalParticipant } from '@telefunc/room'
 import type { ClientReviverContext } from 'telefunc/client'
@@ -7,7 +7,6 @@ import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { awarenessOf, watchingAwareness } from '../carets/awareness.js'
 import { PageCarets } from '../carets/PageCarets.js'
-import { assertUsage, PERMISSIONS, type DocPermissions } from '../shared/permissions.js'
 import { whileHeld } from '../shared/whileHeld.js'
 
 type Channel = Pick<
@@ -18,8 +17,6 @@ type ListenerOptions = { signal?: AbortSignal }
 
 /** A Yjs doc that a telefunction returned: every page and server that has it open shares it. */
 class PageDoc extends Y.Doc {
-  /** @internal */
-  [PERMISSIONS]: DocPermissions | null = null
   /** @internal */
   readonly _carets: PageCarets
   private isReconnecting = false
@@ -33,23 +30,9 @@ class PageDoc extends Y.Doc {
 
   /** @internal */
   constructor(roomId: string, name: string) {
-    super({ guid: JSON.stringify([roomId, name]) })
+    super({ guid: guidOf(roomId, name) })
     this._carets = new PageCarets(roomId)
     this.on('update', () => this.tell(this.changeListeners))
-  }
-
-  /** Says what the page you return `doc` to may do. Call it before you return `doc`. */
-  static allow(doc: PageDoc, { edit, read }: DocPermissions): void {
-    assertUsage(
-      edit === undefined || typeof edit === 'boolean' || typeof edit === 'function',
-      'Doc.allow() edit should be a boolean or a function',
-    )
-    assertUsage(read === undefined || typeof read === 'function', 'Doc.allow() read should be a function')
-    assertUsage(
-      !doc[PERMISSIONS],
-      'Call Doc.allow() once, before you return the doc: call Doc.open() in each call of your telefunction',
-    )
-    doc[PERMISSIONS] = { edit, read }
   }
 
   /** The Yjs awareness of the doc, for your editor: the carets of everyone in the room who has the doc open, and yours
@@ -117,10 +100,24 @@ class PageDoc extends Y.Doc {
       }),
     )
     this.tell(this.changeListeners)
+    this.emit('sync', [true, this])
   }
 
-  /** @internal */
+  /** @internal The connection is gone: the doc can open again. */
+  _lose(err: Error): void {
+    this._carets.disconnected()
+    this.emit('sync', [false, this])
+    this.closeWith(err)
+  }
+
+  /** @internal For good: with `null`, or an `Abort`. */
   _close(err: Error | null): void {
+    this._carets.disconnected()
+    this.destroy()
+    this.closeWith(err)
+  }
+
+  private closeWith(err: Error | null): void {
     this.closed = { err }
     this.tell(this.changeListeners)
     this.tell(this.closeListeners, err)
@@ -143,4 +140,9 @@ class PageDoc extends Y.Doc {
   private call<Args extends unknown[]>(callback: (...args: Args) => void, ...args: Args): void {
     invokeChannelListener(callback, args, (error) => this.report(error))
   }
+}
+
+/** The ID of the doc `name` in the room `roomId`. */
+function guidOf(roomId: string, name: string): string {
+  return JSON.stringify([roomId, name])
 }

@@ -2,8 +2,8 @@ export { DocStorage }
 
 import { handleCallbackBug, raceTimeout } from 'telefunc/__internal'
 import * as Y from 'yjs'
-import type { AppStore } from './AppStore.js'
 import { holdsMore, snapshotOf } from '../shared/compare.js'
+import type { AppStore } from './AppStore.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
