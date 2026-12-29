@@ -16,7 +16,15 @@ import { RosterStream } from './RosterStream.js'
 /** A server's view of room `incarnation` with no members, or whose roster isn't read yet (`seed: null`), its parts
  *  wired as `RoomReplica` wires them. `applyControl` hears what the authority sync hands its replica. */
 function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyControl: (change: AuthorityChange) => void) {
-  const owner = { onMemberLeft() {}, onMemberMeta() {}, laneDelivered() {}, laneEvent() {}, applyControl }
+  const owner = {
+    onMemberLeft() {},
+    onMemberMeta() {},
+    laneDelivered() {},
+    laneEvent() {},
+    applyControl,
+    heldSenders: () => null,
+    deliverMissed: () => true,
+  }
   const model = new RoomModel({ roomId: incarnation.id, meta: [], seed, metaSeq: 0, owner })
   const incomingDemand = new RoomDemand({ ownedMembers: new Map(), publishedTracks: new PublishedTracks() })
   const demandExchange = new DemandExchange({ incarnation, incomingDemand })

@@ -51,7 +51,8 @@ type WireState = {
   /** close: what the page's close() resolved to, once the channel opened and the server's messages arrived. */
   release: { channelId: string; close: string } | null
   upload: { channelId: string; sent: number } | null
-  /** What the page's end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close', each with isConnected. */
+  /** What the page's end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close', each with isConnected,
+   *  and 'change', with isClosed and isConnected. */
   connection: { channelId: string; events: string[] } | null
   /** What the page's end saw: 'open', 'check' ('closing' once a close started), 'disconnect', 'reconnect', 'close', each with isConnected. */
   chat: { channelId: string; events: string[] } | null
@@ -131,6 +132,7 @@ function WireDemo() {
     channel.onDisconnect(() => report('disconnect'))
     channel.onReconnect(() => report('reconnect'))
     channel.onClose(() => report('close'))
+    channel.onChange(() => report(`change:${channel.isClosed}`))
   }, [])
 
   const closeOnDisconnect = useCallback(async () => {

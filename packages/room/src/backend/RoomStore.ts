@@ -15,6 +15,7 @@ import type {
   HeadNext,
   CommitKept,
   LaneId,
+  SteppedMessage,
   JoinOperationOptions,
   OperationArgs,
   OperationName,
@@ -77,6 +78,12 @@ class RoomStore {
       if (result.kind === 'accepted') assertDriverOrdering(result)
       return result
     })
+  }
+
+  /** `RoomDriver.sendAfterStep()`: what it writes counts by itself. */
+  async sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
+    if (this.driver.sendAfterStep !== undefined) return await this.driver.sendAfterStep(roomId, message)
+    return await message.send(await message.step())
   }
 
   /** The commit's size rule, asked before the call writes anything else: it writes

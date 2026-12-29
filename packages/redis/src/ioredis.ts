@@ -11,6 +11,8 @@ export {
   createSubscriberSocket,
   subscriberNodeCount,
   nextReady,
+  wasReady,
+  lastFailure,
   ClusterNodesFailed,
   isCluster,
   deploymentOf,
@@ -22,10 +24,12 @@ export {
   commandTimeoutOf,
   lastClusterReply,
   slotOf,
+  servingNode,
+  nodeAddress,
   formerMaster,
   REDIRECTION,
 }
-export type { ClientState, RedisClient, SubscriberSocket, FormerMaster, StoreScript }
+export type { ClientState, RedisClient, SocketState, SubscriberSocket, FormerMaster, StoreScript }
 
 import { createHash } from 'node:crypto'
 import { Writable } from 'node:stream'
@@ -34,8 +38,9 @@ import { Cluster, Command, Redis } from 'ioredis'
 import { isObject } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { globalObject } from './globalObject.js'
+import { MessageSender, type OutgoingMessage } from './messageId.js'
 
-const { clients, socketScripts } = globalObject
+const { clients, sockets } = globalObject
 
 type RedisClient = Redis | Cluster
 
@@ -45,11 +50,17 @@ type ClientState = {
   lastError: unknown
   /** By a Cluster's node: what each answered since the Cluster last read its slots. */
   readonly nodeErrors: Map<string, unknown>
+  wasReady: boolean
   /** The wait for its next `ready` (`nextReady()`). */
   ready: Promise<void> | null
   /** The node a Cluster's subscriber was last duplicated from. */
   subscriberNode: Redis | null
 }
+
+/** What the backend keeps of a socket: the scripts it ran, by SHA1, and it as a sender of
+ *  messages. Its first request of a script sends the source (EVAL), later ones the SHA1
+ *  (EVALSHA), as Redis keeps a script it ran until it restarts or SCRIPT FLUSH. */
+type SocketState = { readonly ran: Set<string>; readonly sender: MessageSender }
 
 function stateOf(client: RedisClient): ClientState {
   const state = clients.get(client)
@@ -75,13 +86,22 @@ const SLICE_BYTES = 1024 * 1024
  *  its key count, its keys, then its arguments), as an ioredis command of its own, sent
  *  with `sendRequest()`. ioredis serializes it onto the socket it writes it to
  *  (`toWritable()`): a script as EVAL or EVALSHA by what that socket ran, a request over
- *  a slice slice by slice. `bytes` keeps the reply's bulk strings as bytes. */
+ *  a slice slice by slice. `bytes` keeps the reply's bulk strings as bytes; `messages`
+ *  are the ones it brings, whose ids are among its arguments. */
 class StoreRequest extends Command {
   private readonly script: StoreScript | undefined
   /** The socket it was last written to. */
   private socket: object | undefined
+  /** It was written, and Redis didn't answer that yet. */
+  private unanswered: boolean
+  private readonly messages: readonly OutgoingMessage[]
 
-  constructor(sent: StoreCommand, args: (string | Buffer)[], bytes: boolean) {
+  constructor(
+    sent: StoreCommand,
+    args: (string | Buffer)[],
+    bytes: boolean,
+    messages: readonly OutgoingMessage[] = [],
+  ) {
     let replyEncoding: BufferEncoding | null = 'utf8'
     if (bytes) replyEncoding = null
     if (sent.kind === 'raw') {
@@ -91,6 +111,8 @@ class StoreRequest extends Command {
       super('evalsha', [sent.sha, ...args], { replyEncoding })
       this.script = sent
     }
+    this.messages = messages
+    this.unanswered = false
   }
 
   /** Whether `error` is Redis's answer that the socket the request was written to no
@@ -100,8 +122,32 @@ class StoreRequest extends Command {
     if (this.script === undefined || !isReplyError(error) || !error.message.startsWith('NOSCRIPT ')) {
       return false
     }
-    if (this.socket !== undefined) socketScripts.get(this.socket)?.delete(this.script.sha)
+    if (this.socket !== undefined) sockets.get(this.socket)?.ran.delete(this.script.sha)
     return true
+  }
+
+  /** What `error` leaves open: ioredis also fails with a lost connection a request it never wrote to
+   *  it, or that another node refused. */
+  mayHaveRun(error: unknown): boolean {
+    return this.unanswered || isReplyError(error) || lastClusterReply(error) !== undefined
+  }
+
+  /** From its `sendCommand()` on, as a Cluster then hears each refusal through `reject`. */
+  watchRefusals(): void {
+    const { reject } = this
+    this.reject = (error) => {
+      if (isReplyError(error)) this.unanswered = false
+      reject(error)
+    }
+  }
+
+  /** The slot whose node it goes to once, for a request ioredis shouldn't pick a node for: a lossy
+   *  message sent again could come after a newer one, and so could a PUBLISH, which has no key, on
+   *  another node. */
+  get onlySlot(): number | null {
+    if (this.name === 'publish') return slotOf(String(this.args[0]))
+    if (this.messages.some(({ lossy }) => lossy)) return this.getSlot()
+    return null
   }
 
   /** Ends the socket it was written to, whose reply didn't come in time: every later
@@ -113,9 +159,12 @@ class StoreRequest extends Command {
 
   override toWritable(socket: object): string | Buffer {
     this.socket = socket
+    this.unanswered = true
     if (this.script !== undefined) {
-      let ran = socketScripts.get(socket)
-      if (ran === undefined) socketScripts.set(socket, (ran = new Set()))
+      let state = sockets.get(socket)
+      if (state === undefined) sockets.set(socket, (state = { ran: new Set(), sender: new MessageSender() }))
+      const { ran, sender } = state
+      for (const message of this.messages) message.sentBy(sender)
       const again = ran.has(this.script.sha)
       ran.add(this.script.sha)
       if (again) {
@@ -126,10 +175,9 @@ class StoreRequest extends Command {
         this.args[0] = this.script.lua
       }
     }
-    const bytes = frameBytes(this.name, this.args)
     // A socket that isn't a Node stream gets the frame whole.
-    if (bytes <= SLICE_BYTES || !(socket instanceof Writable)) return super.toWritable(socket)
-    const slices = slicesOf(framePieces(this.name, this.args), bytes)
+    if (!(socket instanceof Writable)) return super.toWritable(socket)
+    const slices = slicesOf(framePieces(this.name, this.args))
     const last = slices.pop()
     assert(last !== undefined)
     // ioredis writes what this returns right after, so the frame reaches
@@ -139,24 +187,23 @@ class StoreRequest extends Command {
   }
 }
 
-/** The length in bytes of the RESP frame of a command `name` with `args`, as ioredis
- *  writes it: each argument is `$<length>\r\n<argument>\r\n`. */
-function frameBytes(name: string, args: readonly unknown[]): number {
-  let bytes = Buffer.byteLength(frameHead(name, args), 'utf8')
-  for (const arg of args) {
-    const length = Buffer.byteLength(argument(arg), 'utf8')
-    bytes += String(length).length + length + 5
-  }
-  return bytes
-}
-
-/** The RESP frame of a command `name` with `args`, as the pieces ioredis joins. */
+/** The RESP frame of a command `name` with `args`, each `$<length>\r\n<argument>\r\n`: the text
+ *  between two arguments of bytes is one piece, as each piece costs a `Buffer`. */
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
-  const pieces: (string | Buffer)[] = [frameHead(name, args)]
+  const pieces: (string | Buffer)[] = []
+  let text = frameHead(name, args)
   for (const arg of args) {
     const piece = argument(arg)
-    pieces.push(`$${Buffer.byteLength(piece, 'utf8')}\r\n`, piece, '\r\n')
+    text += `$${Buffer.byteLength(piece, 'utf8')}\r\n`
+    if (typeof piece === 'string') {
+      text += piece
+    } else {
+      pieces.push(text, piece)
+      text = ''
+    }
+    text += '\r\n'
   }
+  pieces.push(text)
   return pieces
 }
 
@@ -171,7 +218,7 @@ function argument(arg: unknown): string | Buffer {
 
 /** The frame's pieces as slices of at most `SLICE_BYTES`: a piece longer than a
  *  slice is cut into views of itself. */
-function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[] {
+function slicesOf(pieces: readonly (string | Buffer)[]): Buffer[] {
   const slices: Buffer[] = []
   let pending: Buffer[] = []
   let pendingBytes = 0
@@ -195,17 +242,25 @@ function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[]
     }
   }
   if (pendingBytes > 0) flush()
-  assert(slices.reduce((sum, slice) => sum + slice.length, 0) === bytes)
   return slices
 }
 
 /** Sends `request` on `client`: its reply, as its `bytes` says. */
 async function sendRequest(client: RedisClient, request: StoreRequest): Promise<unknown> {
-  void client.sendCommand(request)
+  if (isCluster(client)) {
+    const { onlySlot } = request
+    // With a slot of the caller's, ioredis hands a redirection back.
+    if (onlySlot !== null) void client.sendCommand(request, undefined, { slot: onlySlot })
+    else void client.sendCommand(request)
+    request.watchRefusals()
+  } else {
+    void client.sendCommand(request)
+  }
   try {
     return await request.promise
   } catch (error) {
     if (isTimedOut(error)) request.endStalledSocket()
+    if (isCluster(client) && isRedirection(error)) client.refreshSlotsCache()
     throw error
   }
 }
@@ -350,6 +405,7 @@ const GAVE_UP = /^Too many Cluster redirections\. Last error: ReplyError: /
  *  last reply tells what the command did. */
 function lastClusterReply(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined
+  if (isRedirection(error)) return error.message
   const gaveUp = GAVE_UP.exec(error.message)
   if (gaveUp === null) return undefined
   return error.message.slice(gaveUp[0].length)
@@ -441,6 +497,7 @@ function recordAttempts(client: RedisClient): void {
   const state: ClientState = {
     lastError: new Error('Connection is closed.'),
     nodeErrors: new Map(),
+    wasReady: false,
     ready: null,
     subscriberNode: null,
   }
@@ -453,6 +510,7 @@ function recordAttempts(client: RedisClient): void {
     client.on('refresh', () => state.nodeErrors.clear())
   }
   client.on('ready', () => {
+    state.wasReady = true
     state.lastError = new Error('Connection is closed.')
     state.nodeErrors.clear()
   })
@@ -461,6 +519,16 @@ function recordAttempts(client: RedisClient): void {
 /** A key's Cluster slot. */
 function slotOf(key: string): number {
   return new Command('exists', [key]).getSlot()
+}
+
+/** The node that serves `key`, connected: a Cluster connects to a node with its first command. */
+async function servingNode(client: RedisClient, key: string): Promise<Redis> {
+  if (!isCluster(client)) return client
+  await client.exists(key)
+  const [address] = client.slots[slotOf(key)] ?? []
+  const node = client.nodes('master').find(({ options }) => nodeAddress(options) === address)
+  if (node === undefined) throw new Error('Connection is closed.')
+  return node
 }
 
 /** Replication evidence from a Cluster node that used to serve a slot. A partial resync
@@ -490,6 +558,11 @@ const NO_REPLICATION_ID = /^0+$/
 /** A Cluster's redirection of a command to another node, which ioredis
  *  follows until its redirections run out. */
 const REDIRECTION = /^(MOVED|ASK) /
+
+/** A redirection ioredis handed back (`sendRequest()`). */
+function isRedirection(error: unknown): boolean {
+  return isReplyError(error) && REDIRECTION.test(error.message)
+}
 
 /** `node`, a Cluster node as the slot map named it; null where it can't be
  *  reached or answers otherwise. */
@@ -639,6 +712,15 @@ function nextReady(client: RedisClient): Promise<void> {
   state.ready = ready
   if (client.status === 'wait') void client.connect().catch(() => {})
   return ready
+}
+
+function wasReady(client: RedisClient): boolean {
+  return stateOf(client).wasReady
+}
+
+/** What the client's last connection attempt ended with. */
+function lastFailure(client: RedisClient): unknown {
+  return endedWith(stateOf(client))
 }
 
 /** What the client's last connection attempt ended with (`recordAttempts()`): for a

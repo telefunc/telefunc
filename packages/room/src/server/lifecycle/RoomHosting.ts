@@ -65,9 +65,12 @@ class RoomHosting {
   }
 
   /** Evicts again whom it failed to; once the lease was lost, or a view write failed,
-   *  writes every stub's view again in one write, after each one's earlier write. */
+   *  writes every stub's view again in one write, after each one's earlier write. Each is
+   *  taken as it starts, so a call beside one under way does neither twice. */
   async maintain(): Promise<void> {
-    await eachInFlight(this.unevicted, (id) => this.evictAgain(id))
+    const ids = [...this.unevicted]
+    this.unevicted.clear()
+    await eachInFlight(ids, (id) => this.evictAgain(id))
     if (!this.viewsLost) return
     this.viewsLost = false
     const ends = [...this.views.keys()]
@@ -82,9 +85,22 @@ class RoomHosting {
     return this.writeViews(ends)
   }
 
+  /** Where it fails, the lease that hosts them lapses, as nothing renews it any more. */
+  async evictDisconnected(ids: readonly string[]): Promise<void> {
+    await eachInFlight(ids, (id) => this.evict(id))
+  }
+
   private async evictAgain(id: string): Promise<void> {
-    await getRoomPlane().call((store) => evictMember(store, this.incarnation, id, { type: 'disconnected' }))
-    this.unevicted.delete(id)
+    try {
+      await this.evict(id)
+    } catch (error) {
+      this.evictLater(id)
+      throw error
+    }
+  }
+
+  private async evict(id: string): Promise<void> {
+    await getRoomPlane().call((store) => evictMember(store, this.incarnation, { id }, { type: 'disconnected' }))
   }
 
   /** The stub ends' views' keys, in order; none and the views lost if the write failed. */

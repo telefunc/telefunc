@@ -1,6 +1,7 @@
 export { VideoChat }
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Abort } from 'telefunc/client'
 import { onGetCall, onJoinCall, onSwitchHere } from './VideoChat.telefunc'
 import { booleanAt, numberAt, present } from '../../../checked'
 
@@ -63,12 +64,12 @@ function Person({ call, name }: { call: Call; name: string }) {
       setMessages((messages) => [...messages.slice(-49), { name: from?.meta.name ?? '', text: message.text }])
     })
 
-    me.onLeave((cause) => {
+    me.onLeave((err) => {
       stopChat()
       stopSending()
       stopReceiving()
       for (const track of camera.getTracks()) track.stop()
-      setMovedAway(cause.type === 'removed')
+      setMovedAway(err instanceof Abort)
       setMe(null)
     })
     setMovedAway(false)

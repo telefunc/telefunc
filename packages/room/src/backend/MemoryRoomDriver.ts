@@ -378,8 +378,11 @@ class MemoryRoomDriver implements RoomDriver {
   }
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
-    const current = this.liveHead(roomId, this.rooms.get(roomId))
-    if (!headExpectationHolds(expected, current, Date.now())) {
+    const room = this.rooms.get(roomId)
+    const current = this.liveHead(roomId, room)
+    const cells = room?.incarnations.get(current?.currentInc ?? '')?.cells
+    const cellVersion = (key: string) => cells?.get(key)?.version ?? null
+    if (!headExpectationHolds(expected, current, { now: Date.now(), cellVersion })) {
       if (current === null) return { kind: 'conflict', current: null }
       return { kind: 'conflict', current: publicHead(current, copyBytes(current.config)) }
     }

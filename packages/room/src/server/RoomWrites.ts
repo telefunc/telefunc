@@ -348,13 +348,19 @@ class RoomWrites {
     if (rule === null && onAfterSend === undefined) return await this.commitDm(store, envelope)
     // Its size is checked before the lookup, whose reap may write, and before the rule.
     const { lane } = inboxOf(this.incarnation.id, this.incarnation.inc, to)
-    store.assertCommittable(lane, encodeRoomRecord(envelope), 'delivered')
-    const target = await this.resolveMember(to, store)
-    if (!target) throw participantGoneError(to)
-    if (rule !== null) await rule(sender, target, data)
-    const info = await this.commitDm(store, envelope)
-    if (onAfterSend !== undefined) await runAfterHook(() => onAfterSend(sender, target, data, info))
-    return info
+    const payload = encodeRoomRecord(envelope)
+    store.assertCommittable(lane, payload, 'delivered')
+    const send = async (target: Sender | null) => {
+      if (!target) throw participantGoneError(to)
+      if (rule !== null) await rule(sender, target, data)
+      const info = await this.commitDm(store, envelope)
+      if (onAfterSend !== undefined) await runAfterHook(() => onAfterSend(sender, target, data, info))
+      return info
+    }
+    const entry = this.replica.model.entry(to)
+    if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
+    const step = () => this.readMember(to, store)
+    return await store.sendAfterStep(this.incarnation.id, { bytes: () => payload.byteLength, step, send })
   }
 
   /** Commits the DM as it is now: a rule may have changed it. One to the room's host is for
@@ -385,16 +391,15 @@ class RoomWrites {
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
     const { claims } = this
-    await storeDmReply(direct, this.incarnation, { sender: to, ackId, reply: frame, claims })
-    const acked = await this.commit(direct, target, frame, { required: hostedMembers([to], claims) })
+    const step = () => storeDmReply(direct, this.incarnation, { sender: to, ackId, reply: frame, claims })
+    const send = () => this.commit(direct, target, frame, { required: hostedMembers([to], claims) })
+    const acked = await direct.sendAfterStep(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
 
-  /** The member as the view lists it, or else as the store does. Its reads and writes, a reap
-   *  of a lapsed lease among them, are steps of the call `store` is of. */
-  private async resolveMember(id: string, store: RoomStore): Promise<Sender | null> {
-    const entry = this.replica.model.entry(id)
-    if (entry) return senderSnapshot(id, entry.meta.object, entry.identity)
+  /** A member the view doesn't list. The reads and writes, a reap of a lapsed lease among
+   *  them, are steps of the call `store` is of. */
+  private async readMember(id: string, store: RoomStore): Promise<Sender | null> {
     const [member] = await reapAndReadMembersById(store, this.incarnation, [id])
     if (member === undefined) return null
     return senderSnapshot(id, member.meta, member.identity ?? null)

@@ -5,6 +5,7 @@ import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { LaneId, RetainedOf } from '../backend/contract.js'
+import { NetworkError } from 'telefunc'
 import { hostLocal, type OrderingInfo, type PublishBody } from 'telefunc/__internal'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
@@ -14,11 +15,17 @@ import { RoomDemand } from './lanes/RoomDemand.js'
 import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
 import { DM_FAILURE } from '../shared/errors.js'
-import { joinedMember, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
+import { joinedMember, joinOf, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
-import { RoomModel, type RoomSeed, type ServerModelOwner } from '../shared/RoomModel.js'
-import type { LeaveCause } from '../types.js'
+import {
+  RoomModel,
+  type Replacement,
+  type Replacements,
+  type RoomSeed,
+  type ServerModelOwner,
+} from '../shared/RoomModel.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -32,10 +39,17 @@ import {
 } from './lanes/lanes.js'
 import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
+import { MissedDeliveries } from './lifecycle/MissedDeliveries.js'
 import { RoomHost } from './lifecycle/RoomHost.js'
 import { RoomHosting } from './lifecycle/RoomHosting.js'
 import type { StoredRoomMeta } from './store/meta.js'
-import type { LaneHolder, ReplayHold, TextWantsChange } from './lifecycle/replay.js'
+import {
+  heldTextWeight,
+  heldWeight,
+  type LaneHolder,
+  type ReplayHold,
+  type TextWantsChange,
+} from './lifecycle/replay.js'
 import { ServerRoom } from './room.js'
 import type { RoomHandle } from './RoomHandle.js'
 import { RosterStream } from './lifecycle/RosterStream.js'
@@ -143,6 +157,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The served handles that take what a lane carries: those with a listener or a tail. A
    *  message goes to each, so it costs nothing per handle that takes none. */
   private readonly receivers = new Set<RoomHandle>()
+  /** Null unless a lane that brings messages dropped. */
+  private missed: MissedDeliveries | null = null
   /** What the served handles are to the room, which the lane plan reads. */
   private readonly roles = {
     observed: false,
@@ -421,11 +437,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   }
 
   /** Applies a roster event to the model and relays what it changed to the clients: as
-   *  the lane carried it when `carried` is given, else as applied. A leave reaches them
-   *  from `onMemberLeft`, whatever applied it, and an update as each one it let apply, in
-   *  seq order. A failover's rewind of the control lane, and of the meta cells, which
-   *  share its slot, makes the view forget its meta seqs. */
-  applyControl(event: RoomChangeEvent | AuthorityChange, carried?: () => PublishBody): void {
+   *  its lane carried it when `lane` is given, else as applied. A join and a leave reach them
+   *  from `onMemberJoined` and `onMemberLeft`, whatever applied it, and an update as each one
+   *  it let apply, in seq order. A failover's rewind of the control lane, and of the meta
+   *  cells, which share its slot, makes the view forget its meta seqs. */
+  applyControl(event: RoomChangeEvent | AuthorityChange, lane?: { seq: number; body: () => PublishBody }): void {
     if (event.__r === 'rewound') {
       this.model.forgetMetaSeqs()
       for (const [id, owner] of this.owners) owner.metaRewound(id)
@@ -433,17 +449,17 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       this.host.rewound()
       return
     }
-    const relay = () => this.relayControl(event, carried ?? (() => unorderedEventBody(event)))
+    const relay = () => this.relayControl(event, lane?.body ?? (() => unorderedEventBody(event)))
     switch (event.__r) {
-      case 'join':
-        if (!this.model.applyJoin(joinedMember(event))) return
-        this.pages.memberChanged(event.id)
-        this.lanePlan.attributionChanged()
-        this.lanePlan.memberChanged(event.id)
-        relay()
+      case 'join': {
+        const { replaces = [] } = event
+        const join = { member: joinedMember(event), replaces, seq: lane?.seq }
+        if (this.missed === null || replaces.length === 0) this.applyJoin(join)
+        else this.missed.replacements.set(event.id, join)
         return
+      }
       case 'leave':
-        this.model.applyLeave(event.id, leaveCauseFromWire(event))
+        this.applyLeave(event.id, leaveCauseFromWire(event))
         return
       case 'p-meta':
         if (this.model.applyParticipantMeta(event.id, event)) relay()
@@ -456,14 +472,30 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         if (this.model.metaWaiting) this.authority.metaWaiting()
         return
       case 'closed':
-        // What the replays hold came before the close: it goes out while
-        // the views that want it are open.
-        for (const handle of this.receivers) handle.local.replay.flushAll()
-        for (const stub of this.stubs) stub.replay.flushAll()
+        // Once every lane is back, the view finds the close again.
+        if (this.lanePlan.cut) return
+        // What the lanes missed and the replays hold came before the close:
+        // it goes out while the views that want it are open.
+        this.releaseMissed()
+        this.flushReplays()
         if (!this.model.applyClosed()) return
         relay()
         this.teardown()
     }
+  }
+
+  private applyJoin({ member, ...join }: Replacement & { seq?: number }): void {
+    if (!this.model.applyJoin(member, join)) return
+    this.pages.memberChanged(member.id)
+    this.lanePlan.attributionChanged()
+    this.lanePlan.memberChanged(member.id)
+  }
+
+  /** A leave, as its event says or a write of this server's. While what the lanes missed waits, it
+   *  waits too, until the member's messages are out. */
+  applyLeave(id: string, cause: LeaveCause): void {
+    if (this.missed === null) this.model.applyLeave(id, cause)
+    else this.missed.leaves.push({ id, cause })
   }
 
   /** A stamp newer than the sender's meta here is the update this view missed so far: it
@@ -558,6 +590,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** `LanePlanOwner`: a lane's frame, to the handler for its kind. */
   laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void {
+    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info)
     switch (delivery.kind) {
       case 'control':
         return this.onControl(delivery.text, info)
@@ -570,30 +603,93 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     }
   }
 
-  /** `LanePlanOwner`: the first roster read, the heartbeat, which runs while the lanes need
-   *  it, or a check-in with the room, which finds what the lanes missed, a close too. */
+  private holdMissed(
+    missed: MissedDeliveries,
+    delivery: Exclude<LaneDelivery, { kind: 'control' }>,
+    info: OrderingInfo,
+  ): void {
+    let bytes: number
+    let from: string | null = null
+    if (delivery.kind === 'binary') {
+      bytes = heldWeight(delivery.framed)
+      const frame = decodeBinaryFrame(delivery.framed)
+      assert(frame)
+      from = frame.from
+    } else {
+      bytes = heldTextWeight(delivery.text)
+      if (delivery.kind === 'semantic') from = decodeDataEnvelope(delivery.text).from
+    }
+    // With no memory left for it, it is gone.
+    if (!missed.hold(bytes, from, () => this.laneDelivered(delivery, info))) this.disconnect()
+  }
+
+  private releaseMissed(replacements: Replacements = new Map()): void {
+    const { missed } = this
+    if (missed === null) return
+    this.missed = null
+    for (const [id, replacement] of replacements) missed.replacements.set(id, replacement)
+    // A listener made as someone joined holds their messages, which a leave would drop.
+    missed.deliver((replacement) => {
+      this.flushReplays()
+      this.applyJoin(replacement)
+    })
+    this.flushReplays()
+    for (const { id, cause } of missed.leaves) this.applyLeave(id, cause)
+  }
+
+  private flushReplays(): void {
+    for (const handle of this.receivers) handle.local.replay.flushAll()
+    for (const stub of this.stubs) stub.replay.flushAll()
+  }
+
+  /** `AuthoritySyncOwner`: what the lanes missed goes out, unless one is cut again. */
+  deliverMissed(replacements?: Replacements): boolean {
+    if (this.lanePlan.cut) return false
+    this.releaseMissed(replacements)
+    return true
+  }
+
+  /** `AuthoritySyncOwner` */
+  heldSenders(): ReadonlySet<string> | null {
+    return this.missed?.senders ?? null
+  }
+
+  /** `LanePlanOwner`: the first roster read, a hold on what the lanes bring, a
+   *  check-in with the room, which finds what the lanes missed, a close too, the end of a
+   *  view that missed messages, or the heartbeat, which runs while the lanes need it. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
+      case 'lane-cut':
+        this.missed ??= new MissedDeliveries()
+        return
+      case 'lanes-back':
+        return void this.heartbeat.checkIn().catch(reportRoomError)
+      case 'gapped':
+        return this.disconnect()
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
+      case 'control-rewound':
+        return this.authority.controlRewound()
       case 'control-subscribed':
         this.authority.controlSubscribed()
-        return void this.heartbeat.checkIn().catch(reportRoomError)
-      case 'lane-ended':
-        return void this.heartbeat.checkIn().catch(reportRoomError)
+        // Else the check-in waits until every lane is back.
+        if (!this.lanePlan.cut) void this.heartbeat.checkIn().catch(reportRoomError)
+        return
     }
   }
 
   private onControl(serialized: string, info: OrderingInfo): void {
-    this.authority.controlDelivered(info)
+    const read = this.authority.controlDelivered(info)
     const ctrl = decodeCtrlEnvelope(serialized)
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
     if (ctrl.__r === 'host') return this.host.told(ctrl)
-    this.applyControl(ctrl, () => orderedBody(serialized, info))
+    // The read lists the member already, unless it left since.
+    if (ctrl.__r === 'join' && read) return
+    this.applyControl(ctrl, { seq: info.seq, body: () => orderedBody(serialized, info) })
   }
 
   private onTextData(serialized: string, info: OrderingInfo): void {
@@ -677,6 +773,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.authority.memberMetaGap()
   }
 
+  /** Every join of a member new to the view reaches the clients here, once, whatever applied it,
+   *  with those they know that it replaces: its page's room is never empty in between. */
+  onMemberJoined({ member, replaces }: Replacement): void {
+    const join = joinOf(member)
+    const known = replaces.filter((id) => this.model.memberHidden(id) === false)
+    if (known.length > 0) join.replaces = known
+    this.relayControl(join, () => unorderedEventBody(join))
+  }
+
   /** Every leave the model applies, event or reconcile, runs the member's cleanup. A
    *  removal then closes the room's views at each page here it was held at, unless that
    *  page holds another of the room's participants. */
@@ -714,6 +819,21 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.pages.closeRemoved(removedFrom, cause)
   }
 
+  /** Messages this view missed are gone, so everyone it serves leaves, as after a drop of
+   *  their own that lasted too long. The room goes on, and the next `Room.get()` here gets a
+   *  view of its own. */
+  private disconnect(): void {
+    if (this.model.closed) return
+    this.missed?.drop()
+    this.missed = null
+    replicasHere().delete(this.incarnation.inc)
+    for (const stub of [...this.stubs]) stub.end.endGapped()
+    const members = [...this.owners.keys()]
+    this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
+    this.teardown()
+    void this.hosting.evictDisconnected(members).catch(reportRoomError)
+  }
+
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */
   private teardown(): void {
     this.acks.settleAll(DM_FAILURE.roomClosed) // no recipient will reply now
@@ -730,6 +850,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.presenceExchange.close()
     void this.lanePlan.replan()
   }
+}
+
+function messagesLostError(): NetworkError {
+  return new NetworkError(
+    'Room closed: this server was disconnected from its broadcast backend, and messages sent meanwhile are gone. Get the room again.',
+    true,
+  )
 }
 
 /** Holds the live frames `hold` covers while `reading` reads what is retained. Past the

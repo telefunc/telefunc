@@ -29,6 +29,9 @@ import {
 
 const method = 'POST'
 
+/** What a proxy answers while it can't reach the server, such as during a restart. */
+const STATUS_CODES_SERVER_AWAY = new Set([502, 503, 504])
+
 async function makeHttpRequest(callContext: {
   telefuncUrl: string
   httpRequestBody: string | Blob
@@ -43,6 +46,7 @@ async function makeHttpRequest(callContext: {
   usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
+  callAgain: ClientReviverContext['callAgain']
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
@@ -102,6 +106,8 @@ async function makeHttpRequest(callContext: {
       ' (if enabled: https://telefunc.com/log)',
     )
     throw new ShieldValidationError(errMsg)
+  } else if (STATUS_CODES_SERVER_AWAY.has(statusCode)) {
+    throw new ConnectionError()
   } else if (statusCode === STATUS_CODE_MALFORMED_REQUEST) {
     const responseBody = await response.text()
     assertUsage(responseBody === STATUS_BODY_MALFORMED_REQUEST, wrongInstallation({ method, callContext }))

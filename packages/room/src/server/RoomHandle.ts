@@ -40,7 +40,8 @@ import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { JoinOptions, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
 import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
@@ -258,8 +259,9 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
-    await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
-    this.model.applyLeave(id, cause)
+    const member = { id, meta: this.model.metaOf(id) }
+    await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
+    this.tellLeave(id, cause)
   }
 
   /** The member's holder is gone: ownership ends even if eviction fails,
@@ -268,7 +270,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
     await this.admissions.evictOrLater(id, cause)
-    this.model.applyLeave(id, cause)
+    this.tellLeave(id, cause)
+  }
+
+  /** The member's holder is told now, also where the others are told later. */
+  private tellLeave(id: string, cause: LeaveCause): void {
+    this.replica.applyLeave(id, cause)
+    this.memberLeft(id, cause)
   }
 
   /** Neither the room nor the handle's run of its host is over, as far as this process

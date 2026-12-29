@@ -209,6 +209,12 @@ export const LOSSY_RTT_WINDOW_MS = 10_000
 /** The most a broadcast's or a Room's `messages()` loop holds behind, and a participant
  *  holds before its first `listen()`: publishes don't wait for their listeners. */
 export const PUBLISH_HOLD_BYTES = 2 * 1024 * 1024
+/** How long a server can be away from its broadcast backend and miss nothing. */
+export const BROADCAST_RECONNECT_TIMEOUT_MS = 60_000
+/** What one server's messages take in its broadcast backend while kept for servers that are away. */
+export const BROADCAST_KEPT_MAX_BYTES = 64 * 1024 * 1024
+/** What the kept messages of one broadcast key or room lane take. */
+export const BROADCAST_KEY_KEPT_MAX_BYTES = 4 * 1024 * 1024
 /** The most one server channel holds for its page, however large `config.channel.maxMemory`: a sender that awaits each
  *  send holds one, so only sends nobody awaits reach it. */
 export const CHANNEL_HOLD_MAX_BYTES = 320 * 1024 * 1024

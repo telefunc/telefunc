@@ -51,7 +51,7 @@ function Chat() {
 
 /** A watcher is hidden, so it has no draft to share. */
 function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: true }) {
-  const { participants, count } = useSyncExternalStore(chat.onChange, chat.snapshot)
+  const { participants, count, isConnected: isRoomConnected } = useSyncExternalStore(chat.onChange, chat.snapshot)
   const [typing, setTyping] = useState<Presence>([])
   const [draft, setDraft] = useState('')
   const [isConnected, setIsConnected] = useState(me.isConnected)
@@ -66,6 +66,8 @@ function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: t
       chat.subscribe((text) => log(String(text))),
       chat.onPresence(setTyping),
       chat.onLeave((member) => log(`${member.meta.name} left`)),
+      chat.onDisconnect(() => log(`The room dropped: ${chat.isConnected}, ${chat.snapshot().isConnected}`)),
+      chat.onReconnect(() => log(`The room is back: ${chat.isConnected}, ${chat.snapshot().isConnected}`)),
     ]
     return () => unlisten.forEach((off) => off())
   }, [chat, me])
@@ -81,6 +83,7 @@ function ChatView({ chat, me, watching }: { chat: ChatRoom; me: Me; watching?: t
     <div>
       <h2>Chat</h2>
       <p id="chat-status">{isConnected ? 'Connected' : 'Reconnecting…'}</p>
+      <p id="chat-room-status">{isRoomConnected ? 'Connected' : 'Reconnecting…'}</p>
       <button id="chat-rename" onClick={() => me.updateMeta({ name: `${me.meta.name}!` })}>
         {me.meta.name}
       </button>

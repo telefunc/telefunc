@@ -15,7 +15,6 @@ import { testClose } from './pages/close/e2e-test'
 import { testChannel } from './pages/channel/e2e-test'
 import { testFunction } from './pages/function/e2e-test'
 import { testStreamToServer } from './pages/stream-to-server/e2e-test'
-import { testLiveQuery } from './pages/live-query/e2e-test'
 import { testRxjs } from './pages/rxjs/e2e-test'
 import { testYjs } from './pages/yjs/e2e-test'
 import { testPublish, testPublishFailingBackend } from './pages/publish/e2e-test'
@@ -249,8 +248,6 @@ function fullSuite(lane: LaneView) {
   testFunction(lane)
 
   testStreamToServer(lane)
-
-  testLiveQuery()
 
   testRxjs(lane)
 

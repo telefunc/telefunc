@@ -1,7 +1,7 @@
 export { RedisRoomDriver }
 
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
-import { BackendCall } from 'telefunc/__internal'
+import { BackendCall, createDeferred, markHandled } from 'telefunc/__internal'
 import type {
   CellCounter,
   CellsExchange,
@@ -21,6 +21,7 @@ import type {
   OperationValue,
   OperationWrites,
   RoomDriver,
+  SteppedMessage,
   RoomHead,
   RoomOperation,
   CellSelector,
@@ -42,14 +43,17 @@ import type {
 import { decodeRetainedFrame } from './orderingFrame.js'
 import { addressOf, isCluster, type RedisClient } from './ioredis.js'
 import { staleStart } from './redisFailure.js'
+import type { Keep } from './KeepBudget.js'
 import {
   channelKey,
   directoryIndexKey,
   directoryTagsKey,
+  headKey,
   incarnationInvalidationChannel,
   incarnationKeysKey,
+  keptKeys,
+  laneOrder,
   memberOrderKey,
-  orderKey,
   retainedKey,
   retainedLanesKey,
   retainedOfKey,
@@ -58,14 +62,15 @@ import {
   type CommitChannels,
   type CommitRoute,
 } from './keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable } from './commands.js'
-import { decodeLaneOrder, laneWhere, type LaneStart, type StartRead, type Starts } from './orderRecord.js'
+import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
+import { OutgoingMessage } from './messageId.js'
 import type { RedisConnection } from './RedisConnection.js'
-import { neverReachedSubscription, type DeliveryFence, type Ordering } from './RedisSubscriptions.js'
+import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
 import { RedisServerSigns } from './ServerSigns.js'
-import type { WaitRule } from './NewSubscriptionWait.js'
+import type { KeptMessage, SendPlace } from './WaitingSends.js'
 
 /** A member an operation drops, with the lanes its order hash had and the
  *  binary lanes it retained when read. */
@@ -87,8 +92,10 @@ class RedisRoomDriver implements RoomDriver {
   readonly signs: RedisServerSigns
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
-  /** A Cluster's last commit per lane, by the lane's channel. */
-  private readonly laneTurns = new Map<string, Promise<void>>()
+  /** By room, its last message with a step before it (`sendAfterStep()`): settled once that one is on its way. */
+  private readonly stepped = new Map<string, Promise<unknown>>()
+  /** Each room's last operation that lost twice, by incarnation: settled once it is done. */
+  private readonly retries = new Map<string, Promise<void>>()
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
@@ -184,28 +191,54 @@ class RedisRoomDriver implements RoomDriver {
     return this.operate(roomId, inc, join, args)
   }
 
-  /** Plans and applies `operation` until it applies over the cells it
-   *  read, or its incarnation is gone. */
+  /** Tries `operation` until it applies over the cells it read, or its incarnation is gone.
+   *  One that lost to another write twice goes on once those of its room that did before it
+   *  here are done, so that they don't make each other lose again. Many lose once only, as a
+   *  server's first joins do to the one that writes its lease. */
   private async operate<Args, Value>(
     roomId: string,
     inc: string,
     operation: RoomOperation<string, Args, Value>,
     args: Args,
   ): Promise<OperationResult<Value>> {
-    for (;;) {
-      const planned = await this.planOperation(roomId, inc, operation, args)
-      if (planned === null) return { kind: 'stale-incarnation' }
-      const outcome = await this.applyOperation(roomId, inc, planned)
-      if (outcome.kind === 'conflict') continue
-      if (outcome.kind === 'stale-incarnation') return outcome
-      const done: OperationResult<Value> = {
-        kind: 'done',
-        value: planned.value,
-        counters: outcome.counters,
-      }
-      if (outcome.commit !== undefined) done.commit = outcome.commit
-      return done
+    for (let tries = 0; tries < 2; tries++) {
+      const result = await this.tryOperation(roomId, inc, operation, args)
+      if (result !== null) return result
     }
+    const previous = this.retries.get(inc)
+    const turn = createDeferred()
+    this.retries.set(inc, turn.promise)
+    try {
+      await previous
+      for (;;) {
+        const result = await this.tryOperation(roomId, inc, operation, args)
+        if (result !== null) return result
+      }
+    } finally {
+      if (this.retries.get(inc) === turn.promise) this.retries.delete(inc)
+      turn.resolve()
+    }
+  }
+
+  /** Null where another write changed a cell `operation` read before it applied. */
+  private async tryOperation<Args, Value>(
+    roomId: string,
+    inc: string,
+    operation: RoomOperation<string, Args, Value>,
+    args: Args,
+  ): Promise<OperationResult<Value> | null> {
+    const planned = await this.planOperation(roomId, inc, operation, args)
+    if (planned === null) return { kind: 'stale-incarnation' }
+    const outcome = await this.applyOperation(roomId, inc, planned)
+    if (outcome.kind === 'conflict') return null
+    if (outcome.kind === 'stale-incarnation') return outcome
+    const done: OperationResult<Value> = {
+      kind: 'done',
+      value: planned.value,
+      counters: outcome.counters,
+    }
+    if (outcome.commit !== undefined) done.commit = outcome.commit
+    return done
   }
 
   /** Runs the plan until a run asks for no cell it hadn't read. In each run a cell not
@@ -278,18 +311,27 @@ class RedisRoomDriver implements RoomDriver {
     }
     const lane = this.kit.OPERATION_COMMIT_LANE
     const { laneKey, channels } = commitRoute(this.connection.prefix, { roomId, inc, lane }, this.kit)
-    const operate = async (payload: Uint8Array) => {
+    const payload = Buffer.from(writes.commit)
+    const message = new OutgoingMessage(false)
+    const operate = async () => {
       const fence = this.connection.subscriptions.prepareFence(channels.lane)
-      const commit = { laneKey, channels, payload, fenceToken: fence.token }
-      const run = () => this.connection.run(REDIS_COMMANDS.operation, { ...input, commit })
+      const commit = { laneKey, channels, payload, message, fenceToken: fence.token }
       try {
-        return { fence, outcome: await this.inLaneTurn(channels.lane, run) }
+        return { fence, outcome: await this.connection.run(REDIS_COMMANDS.operation, { ...input, commit }) }
       } catch (error) {
         fence.cancel()
         throw error
       }
     }
-    const { fence, outcome } = await this.inCommitTurn(channels, writes.commit, operate)
+    const { fence, outcome } = await this.connection.sends.send({
+      place: () => commitSendPlace(channels),
+      bytes: () => payload.byteLength,
+      outlastsOutage: false,
+      turn: 'alone',
+      run: operate,
+      message,
+      kept: null,
+    })
     if (outcome.kind !== 'done') {
       fence.cancel()
       return outcome
@@ -299,26 +341,71 @@ class RedisRoomDriver implements RoomDriver {
   }
 
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    const route = commitRoute(this.connection.prefix, target, this.kit)
-    const { channels } = route
-    const send = (owned: Uint8Array) =>
-      this.inLaneTurn(channels.lane, () => this.sendCommit(target, route, owned, opts))
+    const { connection } = this
+    const route = commitRoute(connection.prefix, target, this.kit)
+    const { laneKey, channels } = route
+    const owned = Buffer.from(payload)
+    const lossy = opts?.lossy === true
+    const message = new OutgoingMessage(lossy)
+    const outlastsOutage = isMessageLane(target.lane) && !lossy
+    let keep: Keep | null = null
+    if (outlastsOutage) keep = connection.kept.keep(owned.byteLength)
+    const run = (redis: Pick<RedisConnection, 'run'>) =>
+      this.sendCommit(redis, target, route, { payload: owned, message, keep }, opts)
     // A close commits under its lease, which would lapse before the wait ends.
-    if (opts?.closingLease !== undefined) return send(payload)
-    return this.inCommitTurn(channels, payload, send)
+    if (opts?.closingLease !== undefined) return run(connection)
+    let kept: KeptMessage<CommitResult> | null = null
+    if (keep !== null && keep.listBytes > 0) {
+      kept = {
+        lane: () => ({
+          kind: 'room',
+          order: laneOrder(connection.prefix, target, laneKey).key,
+          kept: keptKeys(connection.prefix, target.roomId, target.inc, laneKey),
+        }),
+        answer: ({ seq, timestamp }) => ({ kind: 'accepted', seq, timestamp }),
+      }
+    }
+    let turn: 'package' | 'free' = 'package'
+    if (lossy) turn = 'free'
+    return connection.sends.send({
+      place: () => commitSendPlace(channels),
+      bytes: () => owned.byteLength,
+      outlastsOutage,
+      turn,
+      run,
+      message,
+      kept,
+    })
   }
 
-  /** Sends now, or in its turn behind the sends that wait for a new subscription. */
-  private inCommitTurn<T>(
-    channels: CommitChannels,
-    payload: Uint8Array,
-    send: (owned: Uint8Array) => Promise<T>,
-  ): Promise<T> {
-    const { sends } = this.connection
-    if (!sends.sendsMayWait) return send(payload)
-    const waiting = sends.waitTurn(commitWaitRule(channels), payload)
-    if (waiting === null) return send(payload)
-    return waiting.run(send)
+  async sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
+    const queue = headKey(this.connection.prefix, roomId)
+    const step = this.connection.sends.send({
+      place: () => ({ queue, channels: [], failsOn: [] }),
+      bytes: message.bytes,
+      outlastsOutage: true,
+      turn: 'free',
+      run: message.step,
+      message: null,
+      kept: null,
+    })
+    const before = this.stepped.get(roomId)
+    const sent = this.sendOnceStepped(message, step, before)
+    const started = Promise.allSettled([before, sent])
+    this.stepped.set(roomId, started)
+    await started
+    if (this.stepped.get(roomId) === started) this.stepped.delete(roomId)
+    return await (await sent).sending
+  }
+
+  /** A Cluster can answer a later step first, so each message also waits for the ones before it to start. */
+  private async sendOnceStepped<Done, Sent>(
+    message: SteppedMessage<Done, Sent>,
+    step: Promise<Done>,
+    before: Promise<unknown> | undefined,
+  ): Promise<{ sending: Promise<Sent> }> {
+    const [done] = await Promise.all([step, before])
+    return { sending: markHandled(message.send(done)) }
   }
 
   /** A delivered payload is published, and a stored one is also committed,
@@ -344,6 +431,8 @@ class RedisRoomDriver implements RoomDriver {
     if (fanIn) laneChannel = (laneKey) => channelKey(prefix, roomId, inc, laneKey)
     let ordering: Ordering = (on) => this.readStarts(source, on)
     if (kind === 'presence') ordering = 'relay'
+    let readKept: ReadKept | null = null
+    if (isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
@@ -355,9 +444,9 @@ class RedisRoomDriver implements RoomDriver {
       },
       laneChannel,
       ordering,
+      readKept,
       receiver,
-      reportMissed: (count) =>
-        this.kit.reportLaneLost(source.roomId, source.lane, neverReachedSubscription(count, 'commit')),
+      reportGap: () => this.kit.reportLaneLost(source.roomId, source.lane, NO_LONGER_KEPT),
       holder,
     })
   }
@@ -375,6 +464,14 @@ class RedisRoomDriver implements RoomDriver {
     return this.connection.run(REDIS_COMMANDS.laneStart, { ...source, laneKey }, on)
   }
 
+  /** On a fan-in channel, of the lane `fanInKey` names; on another, of the source's own. */
+  private readKept({ roomId, inc, lane }: RoomSubscriptionSource, fanInKey: string, after: number) {
+    let laneKey = fanInKey
+    if (laneKey === '') laneKey = this.kit.encodeLaneKey(lane)
+    const keys = keptKeys(this.connection.prefix, roomId, inc, laneKey)
+    return this.connection.run(REDIS_COMMANDS.keptAfter, { keys, after })
+  }
+
   /** A fan-in start reads page by page: every page from the history of the
    *  first, or it is read again. */
   private sameAuthority(first: string | null, read: StartRead<unknown>): string {
@@ -384,27 +481,11 @@ class RedisRoomDriver implements RoomDriver {
     return read.authority
   }
 
-  /** A Cluster re-sends a command Redis refused with TRYAGAIN (its slot migrating) or
-   *  CLUSTERDOWN (a failover) after a delay, so a later commit on the lane could land
-   *  first: each is sent once the one before it on its `laneChannel` was answered. */
-  private inLaneTurn<T>(laneChannel: string, commit: () => Promise<T>): Promise<T> {
-    if (!isCluster(this.connection.client)) return commit()
-    const previous = this.laneTurns.get(laneChannel)
-    let committing: Promise<T>
-    if (previous === undefined) committing = commit()
-    else committing = previous.then(commit)
-    const release = () => {
-      if (this.laneTurns.get(laneChannel) === turn) this.laneTurns.delete(laneChannel)
-    }
-    const turn: Promise<void> = committing.then(release, release)
-    this.laneTurns.set(laneChannel, turn)
-    return committing
-  }
-
   private async sendCommit(
+    redis: Pick<RedisConnection, 'run'>,
     target: CommitTarget,
     route: CommitRoute,
-    payload: Uint8Array,
+    message: Pick<CommitInput, 'payload' | 'message' | 'keep'>,
     opts: CommitOptions | undefined,
   ): Promise<CommitResult> {
     const { roomId, inc, lane } = target
@@ -415,13 +496,13 @@ class RedisRoomDriver implements RoomDriver {
     }
     let reply
     try {
-      reply = await this.connection.run(REDIS_COMMANDS.commit, {
+      reply = await redis.run(REDIS_COMMANDS.commit, {
         roomId,
         inc,
         lane,
         laneKey,
         channels,
-        payload,
+        ...message,
         retain: opts?.retain === true,
         owner: opts?.owner,
         closingLease: opts?.closingLease,
@@ -443,13 +524,10 @@ class RedisRoomDriver implements RoomDriver {
   async readLaneOrder(roomId: string, inc: string, lane: LaneId): Promise<{ seq: number } | null> {
     const laneKey = this.kit.encodeLaneKey(lane)
     const { prefix } = this.connection
+    const { key, field } = laneOrder(prefix, { roomId, inc, lane }, laneKey)
     let record: Buffer | null
-    if (lane.kind === 'inbox' || lane.kind === 'binary') {
-      const memberKey = memberOrderKey(prefix, roomId, inc, lane.member)
-      record = await this.connection.send(RAW_COMMANDS.hgetBytes, memberKey, laneKey)
-    } else {
-      record = await this.connection.send(RAW_COMMANDS.getBytes, orderKey(prefix, roomId, inc, laneKey))
-    }
+    if (field === null) record = await this.connection.send(RAW_COMMANDS.getBytes, key)
+    else record = await this.connection.send(RAW_COMMANDS.hgetBytes, key, field)
     if (record === null) return null
     return { seq: decodeLaneOrder(record, laneWhere(roomId, laneKey)).place }
   }
@@ -575,7 +653,7 @@ class RedisRoomDriver implements RoomDriver {
     member: string,
     on?: RedisClient,
   ): Promise<Starts | 'ended' | null> {
-    const starts = new Map<string, LaneStart>()
+    const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
     let cursor = '0'
     do {
@@ -598,7 +676,7 @@ class RedisRoomDriver implements RoomDriver {
     track: string,
     on?: RedisClient,
   ): Promise<Starts | 'ended' | null> {
-    const starts = new Map<string, LaneStart>()
+    const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
     let cursor = '0'
     do {
@@ -612,6 +690,7 @@ class RedisRoomDriver implements RoomDriver {
         { roomId, inc, lanes: page.read.lanes, kit: this.kit },
         on,
       )
+      if (marks === null || marks === 'ended') return marks
       authority = this.sameAuthority(authority, marks)
       for (const [i, laneKey] of page.read.lanes.entries()) {
         const mark = marks.read[i]
@@ -622,14 +701,17 @@ class RedisRoomDriver implements RoomDriver {
   }
 }
 
+/** Whether the lane carries an app's messages. What Room says on the others is read or asked for again whole. */
+function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
+  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
+}
+
 /** A binary commit also reaches its member's every-track and its track's every-member
- *  channels, and its waiting bytes count against its member's. */
-function commitWaitRule({ lane, everyTrack, everyMember }: CommitChannels): WaitRule {
-  if (everyTrack === null || everyMember === null) {
-    return { queue: lane, channels: [lane], failsOn: [lane], budget: lane }
-  }
+ *  channels. */
+function commitSendPlace({ lane, everyTrack, everyMember }: CommitChannels): SendPlace {
+  if (everyTrack === null || everyMember === null) return { queue: lane, channels: [lane], failsOn: [lane] }
   const channels = [lane, everyTrack, everyMember]
-  return { queue: lane, channels, failsOn: channels, budget: everyTrack }
+  return { queue: lane, channels, failsOn: channels }
 }
 
 /** An accepted commit, with the delivery its frame's fence token proves. */

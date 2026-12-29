@@ -21,8 +21,10 @@ export {
   ROOM_META_REPAIR_MS,
   ROOM_TOMBSTONE_TTL_MS,
   ROOM_DEPARTING_RECORD_MS,
+  ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
+  ROOM_UNRENEWED_LAPSE_MS,
   ROOM_ALLOW_USAGE,
 }
 
@@ -73,11 +75,16 @@ const ROOM_TOMBSTONE_TTL_MS = 60_000
 // which reads the roster of a view behind the control lane, so a view that missed the
 // leave event reads the record before the backend expires it.
 const ROOM_DEPARTING_RECORD_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
+// The largest departing record that says who left: half of what a Durable Object's row
+// takes, the smallest limit of a store.
+const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
 // A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */
 const ROOM_LAPSE_AFTER_CLOSE_MS = 5_000
+// A held room no server has renewed for that long has no server left.
+const ROOM_UNRENEWED_LAPSE_MS = 10 * ROOM_HEARTBEAT_INTERVAL_MS
 /** The name Room's Cloudflare extension registers its `durableObject` under. */
 const ROOM_CLOUDFLARE_EXTENSION = 'room'
 /** The name a region's directory registers its `durableObject` under. */

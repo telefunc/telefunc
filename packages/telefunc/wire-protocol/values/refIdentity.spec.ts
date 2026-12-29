@@ -10,7 +10,7 @@ import { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js'
 import { wrapProxy } from '../../utils/wrapProxy.js'
 import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
-import { createRequestContext } from '../../node/server/context/requestContext.js'
+import { RequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
 import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
@@ -55,6 +55,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     registerChannel(channel) {
       registeredChannels.push(channel)
     },
+    answerCall: () => Promise.reject(new Error('Unexpected call')),
     createBroadcastChannel() {
       const end = new ServerBroadcastEnd()
       context.registerChannel(end)
@@ -74,6 +75,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,
+    isRoot: false,
   }
   const replacer = createStreamingReplacer(
     () => context,
@@ -104,6 +106,8 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     receiveStream() {
       throw new Error('registry-level harness does not stream')
     },
+    callAgain: () => Promise.reject(new Error('Unexpected call again')),
+    reviveAnswer: () => Promise.reject(new Error('Unexpected answer')),
   }
   const reviver = createStreamingReviver(
     context,
@@ -443,7 +447,7 @@ async function roundTrip(
     config.extensions.push({ name: extensionName, responseTypes: opts.serverExtensions })
   }
   try {
-    const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+    const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
     const result = serializeTelefunctionResult({
       telefunctionReturn,
       telefunctionName: 'testFn',
@@ -471,8 +475,10 @@ async function roundTrip(
         ...id,
         abort,
         requestCloseHandlers: [],
+        usesChannels: false,
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
+        callAgain: () => Promise.reject(new Error('Unexpected call again')),
       },
       {
         transports: ['sse'],
@@ -662,7 +668,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       body,
       headers: { 'x-telefunc-request': 'txt' },
     })
-    const requestContext = createRequestContext(request)
+    const requestContext = new RequestContext(request)
 
     const parsed = await parseHttpRequest({
       request,
@@ -693,7 +699,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
     const requestStartConfig = getServerConfig()
     registerExtension()
     try {
-      const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+      const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
 
       const result = serializeTelefunctionResult({
         telefunctionReturn: { __lateResponse: true, mark: 'response-mark' },

@@ -95,14 +95,16 @@ class RoomHeartbeat {
       return
     }
     if (asksHost) this.host.told(check.host)
-    const work: Promise<unknown>[] = [
-      this.hosting.maintain(),
-      this.authority.checkMeta(check.metaSeq),
+    // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
+    // server hosted, can outlast several.
+    const beside = [
+      this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
+      this.hosting.maintain(),
     ]
+    for (const work of beside) void work.catch(reportRoomError)
+    const work = [this.authority.checkMeta(check.metaSeq)]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
-    // Beside the beats, which renew the lease: the roster read it may wait for can outlast several.
-    void this.authority.checkCoverage(check.controlSeq, before).catch(reportRoomError)
     await allSettledOrThrow(work)
   }
 }
