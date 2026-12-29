@@ -12,7 +12,7 @@ Know when a <Link href="/stream">stream</Link> is over, to stop what you started
 
 ## `context.onClose()`
 
-```ts
+```ts ts-only
 // Ticker.telefunc.ts
 // Environment: server
 
@@ -50,7 +50,9 @@ channel.onClose((err) => {
 })
 ```
 
-`err` is `null` after a normal `close()`. See <Link href="/channel#errors" />.
+After a normal `close()`, `err` is `null`. A temporary <Link href="/channel#reconnection">disconnect</Link> leaves the channel open.
+
+Rooms, shared documents and live queries also have `onClose()`. See <Link href="/room-methods#room">room errors</Link>, <Link href="/yjs#come-back-after-losing-the-connection">document errors</Link> and <Link href="/channel#errors">channel errors</Link>.
 
 ## See also
 

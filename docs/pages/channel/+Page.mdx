@@ -16,8 +16,8 @@ You may not need one. To show who's here or to chat, use a <Link href="/room">ro
 
 Create it in a telefunction, and return its `client`:
 
-```js
-// Clock.telefunc.js
+```ts
+// Clock.telefunc.ts
 // Environment: server
 
 import { Channel } from 'telefunc'
@@ -71,7 +71,7 @@ type ServerToClient = (event: { type: 'opponent-moved'; board: string }) => void
 
 export async function onPlay() {
   const channel = new Channel<ClientToServer, ServerToClient>()
-  // ...
+  channel.listen((move) => game.play(move))
   return { channel: channel.client }
 }
 ```
@@ -117,7 +117,7 @@ Everyone who gets a `BroadcastChannel` with the same `key` can publish to it, an
 
 ### Chat {#chat-example}
 
-```ts
+```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
@@ -221,13 +221,31 @@ Subscribers get the messages of a key in the order they were published. The seco
 
 To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
 
-With several servers, broadcasts need <Link href="/redis">Redis</Link>.
+With <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects catches up on missed messages within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
 
 ## When the connection drops {#reconnection}
 
-Telefunc connects again by itself, and sends what was missed on both sides. If you want to show it, use `isConnected`, `onDisconnect()` and `onReconnect()`.
+Telefunc reconnects automatically. Messages sent while offline arrive in order within the <Link href="/channel-config">time and memory limits</Link>. A `lossy` message can be skipped.
 
-After a minute without a connection, the channel closes with a `NetworkError`. Call your function again to open a new one. You can <Link href="/channel-config">change the time</Link>.
+To show the connection status in the browser, read `isConnected` and `isClosed` whenever `onChange()` runs:
+
+```ts
+// Clock.ts
+// Environment: client
+
+function showStatus() {
+  if (channel.isClosed) return showMessage('Clock stopped')
+  if (!channel.isConnected) return showMessage('Reconnecting…')
+  showMessage('Connected')
+}
+
+showStatus()
+const stop = channel.onChange(showStatus)
+```
+
+For an action that should run only when the connection drops or comes back, use `onDisconnect()` or `onReconnect()`. <Link href="/room">Rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> have the same methods.
+
+If the channel can't catch up, it closes with a `NetworkError`. Call your telefunction again to open a new channel.
 
 ## Errors
 
@@ -236,7 +254,7 @@ After a minute without a connection, the channel closes with a `NetworkError`. C
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
-| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed more messages than the replay buffer holds | Closed | Recreate if needed |
+| `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed messages that can't be resent | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
@@ -260,13 +278,15 @@ After a normal `close()`, `onClose()` gets `null`.
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
-| `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
+| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
+| `isConnected` | Whether the other side is connected. |
+| `isClosed` | `true` once the channel starts closing. |
 | `opened` | Promise that resolves when the channel opens. |
 | `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
 | `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
 | `abort(value?)` | Terminate immediately. |
 
-`onOpen()` and `onClose()` return a function that removes the callback. `listen()`, `listenBinary()`, `onOpen()` and `onClose()` also accept `{ signal }` as their second argument: aborting it removes the callback.
+The two listen methods and all the `on…()` methods return a function that removes the callback. You can also pass `{ signal }` as the second argument to remove it on abort.
 
 ## `BroadcastChannel` methods {#broadcastchannel-methods}
 
@@ -280,13 +300,17 @@ After a normal `close()`, `onClose()` gets `null`.
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
-| `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
+| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
+| `isConnected` | Whether the other side is connected. |
+| `isClosed` | `true` once the channel starts closing. |
 | `opened` | Promise that resolves when the channel opens. |
 | `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
 | `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
 | `abort(abortValue?)` | Terminate immediately. |
 
-Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs each time the subscription takes effect, so you can refresh what you missed while the server was disconnected from Redis.
+Subscriptions and event handlers return a function to stop listening. You can also pass `{ signal }` after the callback to stop on abort.
+
+On the server, `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` also take `onOpen`. It runs each time the subscription takes effect, including after Redis reconnects.
 
 ## See also
 

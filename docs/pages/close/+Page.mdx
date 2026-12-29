@@ -29,15 +29,16 @@ function Chat() {
 
 ## `close()`
 
-Pass what your telefunction returned. Everything in it closes, however deep: channels, generators, rooms, live queries. What's already on its way still arrives.
+Pass a single resource, or pass what the telefunction returned to close all the resources in its plain objects and arrays. What's already on its way still arrives.
 
 ```ts
 // Environment: client
 
 import { close } from 'telefunc/client'
 
-const dashboard = await onLoadDashboard()
-close(dashboard)
+const board = await onOpen(boardId)
+await close(board.notes) // Only the document
+// Or call close(board) to close the room and the document together
 ```
 
 ## `abort()`
@@ -59,7 +60,7 @@ If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { s
 
 | What you have | How to close it |
 |---|---|
-| An `async function*` | `break` out of the `for await` loop, or call `gen.return()` |
+| An `async function*` | `break` out of the `for await` loop, or call `gen.return(undefined)` |
 | A `ReadableStream` | `reader.cancel()` |
 | A <Link href="/channel#channel-methods">channel</Link> | `channel.close()`, or `channel.abort(value?)` to stop at once |
 | Your participant in a <Link href="/room">room</Link> | `me.leave()` |
