@@ -44,6 +44,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       log.logText.includes('Test: a listener throws') ||
       // testRefusedDelivery()'s session refuses a delivery, which its relay reports.
       log.logText.includes('Test: the session refused the delivery') ||
+      // testLossyBurst() holds a session's deliveries, on a slow machine for longer than a session may answer none.
+      log.logText.includes("Cloudflare Broadcast delivery of 'lossy-burst:") ||
       // testRoomRefusedMessage()'s private message, which its room reports as lost.
       log.logText.includes("Room delivery handoff of 'row-limit:") ||
       // testKilledSession()'s session dies taking a delivery, which workerd and its relay report.
