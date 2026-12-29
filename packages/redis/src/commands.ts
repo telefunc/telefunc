@@ -48,7 +48,6 @@ import {
   type Starts,
 } from './orderRecord.js'
 import {
-  broadcastKeptKeys,
   broadcastPublishKeys,
   broadcastSequenceKey,
   cellIndexKey,
@@ -1616,7 +1615,7 @@ const REDIS_COMMANDS = {
       if (typeof data === 'string') assertPublishable(Buffer.byteLength(data))
       else assertPublishable(data.byteLength)
       return {
-        keys: [...broadcastPublishKeys(prefix, route), ...broadcastKeptKeys(prefix, route)],
+        keys: broadcastPublishKeys(prefix, route),
         // ioredis sends a string as UTF-8.
         argv: [payload, route.kind, message.id, ...keepArgv(keep)],
         message,

@@ -79,11 +79,11 @@ function broadcastSequenceKey(prefix: string, key: string): string {
 function broadcastChannel(prefix: string, route: BroadcastRoute): string {
   return channelOf(prefix, route.kind, broadcastTag(route.key))
 }
-/** A publish's keys, its key's order record and its kind's channel, from
- *  one encoding of its key. */
-function broadcastPublishKeys(prefix: string, route: BroadcastRoute): [order: string, channel: string] {
-  const tag = broadcastTag(route.key)
-  return [sequenceKeyOf(prefix, tag), channelOf(prefix, route.kind, tag)]
+/** A publish's keys, from one encoding of its key: the key's order record, its kind's
+ *  channel, and the lists that keep it. */
+function broadcastPublishKeys(prefix: string, { key, kind }: BroadcastRoute): string[] {
+  const tag = broadcastTag(key)
+  return [sequenceKeyOf(prefix, tag), channelOf(prefix, kind, tag), ...keptKeysOf(prefix, kind, tag)]
 }
 function sequenceKeyOf(prefix: string, tag: string): string {
   return `${prefix}seq:${tag}`
@@ -94,7 +94,9 @@ function channelOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): s
   return `${prefix}${kindTag}:${tag}`
 }
 function broadcastKeptKeys(prefix: string, { key, kind }: BroadcastRoute): KeptKeys {
-  const tag = broadcastTag(key)
+  return keptKeysOf(prefix, kind, broadcastTag(key))
+}
+function keptKeysOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): KeptKeys {
   return [`${prefix}kept:${kind}:${tag}`, `${prefix}kept-older:${kind}:${tag}`]
 }
 
