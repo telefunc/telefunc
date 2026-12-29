@@ -19,6 +19,29 @@ afterEach(async () => {
   fs.rmSync(root, { recursive: true })
 })
 
+it('follows a tsconfig that refers to one that refers to the one of the app', async () => {
+  const [ui, app] = [{ path: './tsconfig.ui.json' }, { path: './tsconfig.app.json' }]
+  const paths = { '@/*': ['./src/*'] }
+  write('tsconfig.json', JSON.stringify({ files: [], references: [ui] }))
+  write('tsconfig.ui.json', JSON.stringify({ files: [], references: [app] }))
+  // In a circle too
+  const composite = { ...compilerOptions, paths, composite: true }
+  write('tsconfig.app.json', JSON.stringify({ compilerOptions: composite, include: ['src'], references: [ui] }))
+  write('src/id.ts', 'export type Id = `id-${number}`')
+  const code = `import type { Id } from '@/id'\nexport async function onLoad(id: Id) {}`
+  write('src/load.telefunc.ts', code)
+  write('server/load.telefunc.ts', code)
+  expect(await generate('src/load.telefunc.ts')).toContain('id-')
+  expect(await generate('server/load.telefunc.ts')).toContain('id-')
+})
+
+it('knows the global types of `@types` packages without a tsconfig', async () => {
+  write('node_modules/@types/geo/index.d.ts', 'declare type Point = { latitude: number }')
+  write('node_modules/@types/geo/package.json', '{ "name": "@types/geo", "types": "index.d.ts" }')
+  write('point.telefunc.ts', 'export async function onLoad(point: Point) {}')
+  expect(await generate('point.telefunc.ts')).toContain('latitude')
+})
+
 it.each([0, 200])('starts TypeScript anew if its process ended %d ms before a question', async (ms) => {
   write('tsconfig.json', JSON.stringify({ compilerOptions }))
   write('id.telefunc.ts', "export async function onLoad(id: 'an-id') {}")
