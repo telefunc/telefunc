@@ -112,6 +112,7 @@ it('an untyped returned function takes no arguments unless checks are off', asyn
   expect(await callReturnedFunction(saveDraft, [1], checked)).toEqual([1])
   const guarded = shield(shield.type.string, saveDraft)
   expect(() => callReturnedFunction(guarded, [1], checked)).toThrow(ShieldRefusal)
+  expect(log.at(-1)).toContain('returned function `saveDraft()`')
 })
 
 it('reads only own fields of an argument', async () => {
