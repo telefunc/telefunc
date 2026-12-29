@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url'
 import { createFileSystemLayer } from 'typescript/fs'
 import type { API, Checker, Program as Compiled, Snapshot, SyntheticProjectId } from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
-import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
-import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
 import { toPosixPath } from '../../../../../utils/path.js'
 import { addTimes, AppFiles, type Changes, type Times } from './AppFiles.js'
 import { Declarations } from './Declarations.js'
@@ -52,13 +50,16 @@ class Program {
   /** Reads `telefuncFile` if it's new, and what changed on disk since the last time. */
   async refresh(telefuncFile: string, canChange: boolean): Promise<void> {
     const isNew = !this.current?.files.has(telefuncFile)
+    let changes: Changes = { changed: [], deleted: [], times: new Map() }
+    if (this.current && canChange) changes = this.current.files.findChanges()
+    const { tsconfig } = this.options
+    // The app may have left some out.
+    if (tsconfig && changes.changed.includes(tsconfig)) this.telefuncFiles.clear()
     this.telefuncFiles.add(telefuncFile)
     if (!this.current) {
       this.current = await this.load()
       return
     }
-    let changes: Changes = { changed: [], deleted: [], times: new Map() }
-    if (canChange) changes = this.current.files.findChanges()
     if (!isNew && !this.isStale && changes.changed.length === 0 && changes.deleted.length === 0) return
     this.current = await this.reload(this.current, changes)
     this.isStale = false
@@ -131,7 +132,6 @@ class Program {
     const { tsconfig, root } = this.options
     if (tsconfig) addTimes(times, [tsconfig])
     const { fileNames, options } = await readTsConfig(tsconfig, root, this.api)
-    for (const file of fileNames) if (isTelefuncFilePath(file) && isTypeScriptFile(file)) this.telefuncFiles.add(file)
     const rootFiles = new Set([...fileNames, ...this.telefuncFiles, getHelperTypesPath(), this.extensionsFile])
     addTimes(times, rootFiles)
     return {
