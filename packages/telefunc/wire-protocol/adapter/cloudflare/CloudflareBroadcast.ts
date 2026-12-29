@@ -236,7 +236,9 @@ class CloudflareBroadcast implements BroadcastDriver {
       delivery.lossy = true
       mode = 'lossy-publish'
     } else {
-      delivery.place = kept.keep(kind, { scopes: [kind], payload, info })
+      const scopes = [kind]
+      delivery.place = kept.keep(kind, { scopes, payload, info })
+      delivery.before = servers.follow(scopes, delivery.place.at)
     }
     const forwarding = this.forward(links, { key, delivery, members: servers.takersOf([kind]), mode })
     if (lossy) {

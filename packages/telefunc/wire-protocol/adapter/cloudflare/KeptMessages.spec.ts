@@ -15,7 +15,7 @@ describe("a Durable Object's kept messages", () => {
 
   /** What a server whose last message on each of `scopes` is at `last` missed. */
   function missed(kept: KeptMessages, last: Place, scopes: string[]) {
-    const { gapped, messages, more } = kept.missed('session', new Map(scopes.map((scope) => [scope, last])))
+    const { gapped, messages, more } = kept.missed(new Map(scopes.map((scope) => [scope, last])))
     return { gapped, payloads: messages.map(({ payload }) => payload), more }
   }
 
@@ -84,18 +84,6 @@ describe("a Durable Object's kept messages", () => {
     expect(missed(kept, start, ['a'])).toEqual({ gapped: [], payloads: ['1'], more: false })
   })
 
-  it('a message a server refused is a gap where a later one reached it, told once, and else comes again', () => {
-    const kept = new KeptMessages()
-    const before = keep(kept, 'a', '1')
-    const refused = keep(kept, 'a', '2')
-    const after = keep(kept, 'a', '3')
-    kept.refused(['session'], refused)
-    expect(missed(kept, after, ['a'])).toEqual({ gapped: ['a'], payloads: [], more: false })
-    expect(missed(kept, after, ['a'])).toEqual({ gapped: [], payloads: [], more: false })
-    kept.refused(['session'], refused)
-    expect(missed(kept, before, ['a'])).toEqual({ gapped: [], payloads: ['2', '3'], more: false })
-  })
-
   it('what is larger than one answer comes in several, each from where the last ended', () => {
     config.broadcast = { maxKeyMemory: '20m' }
     const kept = new KeptMessages()
@@ -103,7 +91,7 @@ describe("a Durable Object's kept messages", () => {
     for (const n of ['1', '2', '3']) keep(kept, 'a', n.repeat(3 * 1024 * 1024))
     const parts: string[][] = []
     for (;;) {
-      const { messages, place, more } = kept.missed('session', new Map([['a', last]]))
+      const { messages, place, more } = kept.missed(new Map([['a', last]]))
       parts.push(messages.map(({ payload }) => String(payload).slice(0, 1)))
       last = place
       if (!more) break

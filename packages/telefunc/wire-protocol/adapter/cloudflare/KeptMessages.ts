@@ -20,8 +20,7 @@ function isUpTo(place: Place, last: Place | null): boolean {
 }
 
 type Message = { payload: BroadcastPayload; info: OrderingInfo }
-/** `refusedBy`: the session Durable Objects that didn't take it as it was handed on. */
-type KeptMessage = Message & { at: number; bytes: number; refusedBy?: Set<string> }
+type KeptMessage = Message & { at: number; bytes: number }
 type Lane = {
   /** The scopes its messages reach. */
   scopes: readonly string[]
@@ -96,25 +95,17 @@ class KeptMessages {
     })
   }
 
-  /** `sessions` didn't take the message at `place`: later ones may have reached them. */
-  refused(sessions: readonly string[], { at }: Place): void {
-    for (const { messages } of this.lanes.values()) {
-      for (const message of messages) if (message.at === at) message.refusedBy = new Set(sessions)
-    }
-  }
-
-  /** What each scope of `after` had after its place there, for the Durable Object `session`. */
-  missed(session: string, after: ReadonlyMap<string, Place>): MissedMessages {
+  /** What each scope of `after` had after its place there. */
+  missed(after: ReadonlyMap<string, Place>): MissedMessages {
     const gapped = new Set<string>()
     const messages: (MissedMessage & { bytes: number })[] = []
     for (const lane of this.lanes.values()) {
       const wanted = lane.scopes.filter((scope) => after.has(scope))
       if (wanted.length === 0) continue
-      const refusedAt = this.takeRefusal(session, lane)
       let from = Infinity
       for (const scope of wanted) {
         const at = this.atOf(after.get(scope) ?? FIRST_PLACE)
-        if (lane.droppedAt > at || refusedAt <= at) gapped.add(scope)
+        if (lane.droppedAt > at) gapped.add(scope)
         from = Math.min(from, at)
       }
       for (const { payload, info, bytes, at } of lane.messages) {
@@ -123,13 +114,6 @@ class KeptMessages {
     }
     messages.sort((a, b) => a.place.at - b.place.at)
     return { gapped: [...gapped], ...this.firstPart(messages) }
-  }
-
-  /** The first message of `lane` that `session` refused, which is told once; Infinity where none is. */
-  private takeRefusal(session: string, lane: Lane): number {
-    let first = Infinity
-    for (const { at, refusedBy } of lane.messages) if (refusedBy?.delete(session)) first = Math.min(first, at)
-    return first
   }
 
   private firstPart(messages: (MissedMessage & { bytes: number })[]): Omit<MissedMessages, 'gapped'> {

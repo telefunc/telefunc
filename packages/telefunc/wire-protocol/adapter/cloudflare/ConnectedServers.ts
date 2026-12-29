@@ -61,8 +61,9 @@ class ConnectedServers {
   private readonly owner: ServersOwner
   /** By the id of the server's session Durable Object. */
   private readonly servers = new Map<string, Connected>()
-  /** By scope, the servers that take it, by that id. */
-  private readonly takers = new Map<string, Map<string, MemberPlacement>>()
+  /** By scope, the servers that take it, by that id, and the last kept message that went out
+   *  on it since (`Place.at`). */
+  private readonly takers = new Map<string, { placements: Map<string, MemberPlacement>; lastAt: number }>()
 
   constructor(host: ServerSocketHost, owner: ServersOwner) {
     this.host = host
@@ -173,9 +174,21 @@ class ConnectedServers {
   takersOf(scopes: readonly string[]): MemberPlacement[] {
     const placements = new Map<string, MemberPlacement>()
     for (const scope of scopes) {
-      for (const [session, placement] of this.takers.get(scope) ?? []) placements.set(session, placement)
+      for (const [session, placement] of this.takers.get(scope)?.placements ?? []) placements.set(session, placement)
     }
     return [...placements.values()]
+  }
+
+  /** The kept message at `at` goes out on `scopes`: the one before it on each, 0 where none
+   *  went out since a server took it. */
+  follow(scopes: readonly string[], at: number): number[] {
+    return scopes.map((scope) => {
+      const taken = this.takers.get(scope)
+      if (taken === undefined) return 0
+      const before = taken.lastAt
+      taken.lastAt = at
+      return before
+    })
   }
 
   /** Those of `sessions` whose connection, if any, didn't open after the message at `at`: one
@@ -209,13 +222,14 @@ class ConnectedServers {
   private addScope(connected: Connected, scope: string, kept: 'attached' | 'stored'): void {
     connected.scopes.set(scope, kept)
     const session = sessionOf(connected.connection)
-    getOrCreate(this.takers, scope, () => new Map()).set(session, { member: session, bucket: connected.bucket })
+    const { placements } = getOrCreate(this.takers, scope, () => ({ placements: new Map(), lastAt: 0 }))
+    placements.set(session, { member: session, bucket: connected.bucket })
   }
 
   private removeTaker(connection: string, scope: string): void {
-    const takers = this.takers.get(scope)
-    takers?.delete(sessionOf(connection))
-    if (takers?.size === 0) this.takers.delete(scope)
+    const placements = this.takers.get(scope)?.placements
+    placements?.delete(sessionOf(connection))
+    if (placements?.size === 0) this.takers.delete(scope)
   }
 
   /** Its socket counts as open here until its server answers the close, so its attachment

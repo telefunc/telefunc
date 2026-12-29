@@ -28,7 +28,6 @@ import {
   type TakenScopes,
 } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
 import { KeptMessages, type Place } from '../wire-protocol/adapter/cloudflare/KeptMessages.js'
-import { sessionOf } from '../wire-protocol/adapter/cloudflare/serverNames.js'
 import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
 import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
@@ -254,7 +253,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     /** In one turn, so all that comes after what it answers reaches the server on the scopes. */
     private takeScopes = (connection: string, scopes: string[], after: Map<string, Place>): TakenScopes | null => {
       if (!this.servers().hasConnection(connection)) return null
-      const missed = this.kept.missed(sessionOf(connection), after)
+      const missed = this.kept.missed(after)
       if (missed.more) return { ...missed, refused: [] }
       const refused = this.servers().take(connection, scopes)
       if (refused === null) return null
@@ -262,9 +261,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     }
 
     private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
-      if (place === undefined) return this.servers().reconnect(sessions)
-      const lacking = this.servers().openedBefore(sessions, place.at)
-      this.kept.refused(lacking, place)
+      let lacking = sessions
+      if (place !== undefined) lacking = this.servers().openedBefore(sessions, place.at)
       this.servers().reconnect(lacking)
     }
 

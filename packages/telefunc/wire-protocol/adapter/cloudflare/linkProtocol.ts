@@ -62,6 +62,9 @@ type BroadcastDelivery = {
   payload: BroadcastPayload
   info: OrderingInfo
   place?: Place
+  /** With `place`, by route, the number of the kept message before it there (`Place.at`),
+   *  0 where none went out since a server took it: who doesn't have that one missed it. */
+  before?: number[]
   owed?: true
   lossy?: true
 }

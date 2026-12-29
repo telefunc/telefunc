@@ -61,7 +61,7 @@ type CloudflareLinks = Pick<Links, 'call'>
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
   /** The servers with a connection open to this Durable Object, and what each takes. */
-  servers: Pick<ConnectedServers, 'hasConnection' | 'hasServer' | 'take' | 'takersOf'>
+  servers: Pick<ConnectedServers, 'hasConnection' | 'hasServer' | 'take' | 'takersOf' | 'follow'>
   /** The messages this Durable Object keeps for the servers that miss them. */
   kept: Pick<KeptMessages, 'keep' | 'forget'>
   /** Asks a server's session Durable Object whether it still is that run: false starts another. */

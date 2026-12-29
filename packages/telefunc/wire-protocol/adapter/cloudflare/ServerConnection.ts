@@ -56,8 +56,10 @@ type WebSocketEnd = { close(code: number, reason: string): void }
 /** A connection's socket, and the object's last message as it took the first scope. */
 type OpenedSocket = { socket: WebSocketEnd; place: Place }
 
-/** Takes a scope's messages, each with its place where the object keeps it. */
-type ScopeReceiver = { deliver(payload: BackendPayload, info: OrderingInfo, place?: Place): void }
+/** A scope's message, with its place where the object keeps it, and the number of the one
+ *  kept before it there (`BroadcastDelivery.before`). */
+type ScopeMessage = { payload: BackendPayload; info: OrderingInfo; place?: Place; before?: number }
+type ScopeReceiver = { deliver(message: ScopeMessage): void }
 
 type Subscription = {
   scope: string
@@ -118,8 +120,13 @@ class ServerConnection {
       return
     }
     const place = opened.taken.get(attempt.scope)
-    if (place !== undefined) attempt.taken(place)
+    if (place !== undefined) attempt.takenAgain(place)
     else if (!opened.asked.has(attempt.scope)) void this.takeScopes(opened, [attempt.scope])
+  }
+
+  /** `attempt` missed a message. */
+  missedBy({ scope }: ScopeAttempt): void {
+    if (this.current !== null) void this.takeScopes(this.current, [scope])
   }
 
   /** `attempt` closed. */
@@ -368,7 +375,6 @@ type ScopeAttemptOptions = {
   takenByOperation: boolean
   onGap?: () => void
 }
-type ScopeMessage = { payload: BackendPayload; info: OrderingInfo; place?: Place }
 
 /** A subscription to what an object sends on a scope: ready while the scope is taken on
  *  this server's connection to the object, and it got what it missed before. */
@@ -378,6 +384,12 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   takenByOperation: boolean
   /** Up to where it has what came on the scope: null until the scope was taken. */
   last: Place | null = null
+  /** The run `last` was of before its own: what still comes of it came late. */
+  private earlierRun: string | null = null
+  /** Whether messages came while nobody wanted them, up to the next one. */
+  private skipped = false
+  /** A message it missed, until it gets it. */
+  private missing: Place | null = null
   private awaySince = 0
   /** What came while it wasn't back: it waits for what was missed before it. */
   private early: ScopeMessage[] = []
@@ -392,17 +404,32 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.stopReceiving = options.receive(this)
   }
 
-  deliver(payload: BackendPayload, info: OrderingInfo, place?: Place): void {
-    const message = { payload, info, place }
+  /** What comes after one it missed waits until it has that one. */
+  deliver(message: ScopeMessage): void {
+    if (this.state() === 'ready') this.missing = this.missedBefore(message)
+    if (this.missing !== null && this.state() === 'ready') {
+      this.cut()
+      this.options.connection.missedBy(this)
+    }
     if (this.state() === 'away' || this.state() === 'gapped') this.early.push(message)
     else this.pass(message)
   }
 
+  private missedBefore({ place, before = 0 }: ScopeMessage): Place | null {
+    if (place === undefined || place.run === this.earlierRun) return null
+    const { skipped, last } = this
+    this.skipped = false
+    const missed = { run: place.run, at: before }
+    if (skipped || last === null || before === 0 || isUpTo(missed, last)) return null
+    return missed
+  }
+
   /** Hands on a message it doesn't have yet. */
   pass({ payload, info, place }: ScopeMessage): void {
-    if (place !== undefined) {
+    if (place !== undefined && place.run !== this.earlierRun) {
       if (isUpTo(place, this.last)) return
-      this.last = place
+      this.advance(place)
+      if (this.missing?.run === place.run && this.missing.at === place.at) this.missing = null
     }
     // A receiver's bug is no lost message, and those after it still arrive.
     try {
@@ -422,16 +449,34 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     }
   }
 
+  /** The object told all it still has up to `place`. */
   reached(place: Place): void {
-    if (!isUpTo(place, this.last)) this.last = place
+    if (!isUpTo(place, this.last)) this.advance(place)
+    const { missing } = this
+    if (missing === null || (missing.run === place.run && missing.at > place.at)) return
+    this.missing = null
+    this.gap()
+  }
+
+  private advance(place: Place): void {
+    if (this.last !== null && this.last.run !== place.run) this.earlierRun = this.last.run
+    this.last = place
   }
 
   taken(place: Place): void {
+    this.skipped = false
     this.reached(place)
     this.transition('ready')
     const early = this.early
     this.early = []
-    for (const message of early) this.pass(message)
+    for (const message of early) this.deliver(message)
+  }
+
+  /** Taken since before this server stopped wanting it for a moment, at `place`: what came
+   *  meanwhile isn't missed. */
+  takenAgain(place: Place): void {
+    this.taken(place)
+    this.skipped = true
   }
 
   /** Its connection ended. */

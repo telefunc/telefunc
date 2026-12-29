@@ -575,11 +575,13 @@ class RoomAuthority {
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
     const keptAs = routeScope(inc, encodeLaneKey(lane))
     let place: Place | undefined
+    let before: number[] | undefined
     if (isMessageLane(lane) && !lossy) {
       const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
       place = this.kept.keep(keptAs, { scopes, payload, info: mark })
+      before = this.servers.follow(scopes, place.at)
     }
-    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, place, owed, lossy })
+    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, place, before, owed, lossy })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
@@ -600,9 +602,9 @@ class RoomAuthority {
    *  bucket when needed. Non-owed relay deliveries settle at relay intake, and the relay
    *  logs subsequent session RPC losses. Direct and owed deliveries await the session
    *  DOs. A missing receiver counts as a loss for owed deliveries. */
-  private forward({ inc, laneKeys, routes, payload, info, place, owed, lossy }: Forward): Promise<void> {
+  private forward({ inc, laneKeys, routes, payload, info, place, before, owed, lossy }: Forward): Promise<void> {
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
-    const delivery: BroadcastDelivery = { routes: routed, payload, info, place }
+    const delivery: BroadcastDelivery = { routes: routed, payload, info, place, before }
     if (owed) delivery.owed = true
     if (lossy) delivery.lossy = true
     return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, routes)
@@ -837,6 +839,7 @@ type Forward = {
   payload: Uint8Array
   info: OrderingInfo
   place?: Place
+  before?: number[]
   owed: boolean
   lossy: boolean
 }
