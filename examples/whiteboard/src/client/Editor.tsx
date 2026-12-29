@@ -14,7 +14,6 @@ import { useTheme } from './useTheme'
 const TOOLBAR_HEIGHT = 60
 /** From the title of the starter board to its middle, with some space above it */
 const TITLE_HEIGHT = 240
-const OFFLINE = 'You’re offline. What you draw is sent when you’re back.'
 
 const plusIcon = (
   <svg viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
@@ -32,7 +31,6 @@ function Editor({ session }: { session: Session }) {
   useEffect(() => {
     if (editor) return dragToDrawLines(editor)
   }, [editor])
-  useOfflineToast(editor, session)
   useRememberView(editor, session)
 
   return (
@@ -96,13 +94,4 @@ function useRememberView(editor: ExcalidrawImperativeAPI | null, { boardId }: Se
       remember(`view:${boardId}`, JSON.stringify({ scrollX, scrollY, zoom }))
     })
   }, [editor, boardId])
-}
-
-function useOfflineToast(editor: ExcalidrawImperativeAPI | null, { me }: Session): void {
-  useEffect(() => {
-    return me.onChange(() => {
-      if (me.isConnected) editor?.setToast(null)
-      else editor?.setToast({ message: OFFLINE, duration: Infinity })
-    })
-  }, [editor, me])
 }

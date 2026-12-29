@@ -54,7 +54,7 @@ function shareElements(editor: ExcalidrawImperativeAPI, { doc, draw }: Session) 
       }
     }
     if (missed.length > 0) show(missed)
-    // It fails after a long time offline. The board is then opened again, and gets what's newer here.
+    // It fails once the connection was lost for long. After "Reconnect", the board gets what's newer here.
     if (!isSending) send().catch(() => {})
   }
 

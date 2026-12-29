@@ -27,6 +27,10 @@ body {
   text-align: center;
 }
 
+.message p {
+  margin: 0 0 16px;
+}
+
 /* "Click to start multiple points", see dragToDrawLines.ts */
 #root:has(
     [data-testid='toolbar-arrow']:checked,
@@ -79,6 +83,31 @@ body {
   margin-top: 1rem;
   padding-top: 1rem;
   border-top: 1px solid var(--dialog-border-color);
+}
+
+/* Above the board, and below its toolbar */
+
+#connection {
+  position: fixed;
+  inset: 4.5rem 0 auto;
+  z-index: 5;
+  height: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#connection .Island {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: calc(100vw - 2rem);
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+  color: var(--text-primary-color);
+  font: 0.875rem / 1.4 var(--ui-font);
+  pointer-events: auto;
 }
 
 .field {

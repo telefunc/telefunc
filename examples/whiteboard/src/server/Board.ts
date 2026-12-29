@@ -1,15 +1,21 @@
 export { Board }
+export type { BoardRoom }
 
 import { env } from 'cloudflare:workers'
+import type { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import * as Y from 'yjs'
 import { isNewer } from '../isNewer'
 import { LIMITS } from '../limits'
+import type { Person, Presence } from '../people'
 import { BoardElement } from './BoardElement'
 
 const BOARD_IS_FULL = 'This board is full, so changes aren’t kept. Start a new board from the menu.'
 const TOO_MUCH_AT_ONCE = 'That’s too much at once. The others can’t see it.'
 const NOT_SHARED = 'Something here can’t be shared, such as an image or a very long line.'
+
+/** The people on a board. */
+type BoardRoom = Room<{}, Person, never, Presence>
 
 /** A board as one person has it open. Every change to its document reaches everyone who has it open. */
 class Board {
@@ -19,11 +25,13 @@ class Board {
   private isDrawing = false
   private isFull = false
 
-  static async open(boardId: string): Promise<Board> {
-    const storage = env.BoardStorage.getByName(boardId)
-    const doc = await Doc.open(boardId, {
+  static async open(room: BoardRoom): Promise<Board> {
+    const storage = env.BoardStorage.getByName(room.id)
+    const doc = await Doc.open({
+      room,
+      name: 'board',
       load: () => storage.load(),
-      save: (board) => storage.save(board),
+      save: (bytes) => storage.save(bytes),
     })
     return new Board(doc)
   }
