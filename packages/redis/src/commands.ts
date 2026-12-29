@@ -327,12 +327,13 @@ const LAST_MISSING_LUA = `last_missing = -kept_started
 // the recent list is `keep_ms` old, or full, it takes the older one's place, so nothing is
 // trimmed message by message, and a message is kept for `keep_ms` to twice that. A server that
 // missed a commit that isn't kept has no use for what came before it, so both lists go with
-// it, and with a recent list that Redis dropped.
+// it, and with a recent list that Redis dropped. It leaves a head of its own place: where there
+// is no list, no reliable commit was made for `keep_ms`.
 //
 // A script's first write, after its checks: RPUSHX answers 0 where there is no list, and refuses
 // a key of another type itself. It reads `keep_ms` ('' for a commit that isn't reliable),
-// `list_bytes` (0 for one that isn't kept), `kept_key`, `kept_older_key`, `frame`, `now`, and
-// `reliable`, the place of the last one before it; it takes `kept_started` and `kept_bytes`
+// `list_bytes` (0 for one that isn't kept), `kept_key`, `kept_older_key`, `frame`, `now`, its
+// `place`, and `reliable`, the place of the last one before it; it takes `kept_started` and `kept_bytes`
 // from the lane's order record and leaves them as the script writes them there: for a commit
 // that isn't kept, its time, negative, and 0.
 const KEEP_LUA = `
@@ -360,9 +361,11 @@ if keep_ms ~= '' then
     kept_started, kept_bytes = -now, 0
     if list_bytes > 0 then
       redis.call('RPUSH', kept_key, struct.pack('<dd', reliable, last_missing), frame)
-      redis.call('PEXPIREAT', kept_key, string.format('%.0f', now + 2 * keep_ms))
       kept_started, kept_bytes = now, #frame
+    else
+      redis.call('RPUSH', kept_key, struct.pack('<dd', place, now))
     end
+    redis.call('PEXPIREAT', kept_key, string.format('%.0f', now + 2 * keep_ms))
   end
 end
 `
@@ -391,7 +394,8 @@ local function tf_take(key)
   return (struct.unpack('<d', head))
 end
 local before = tf_take(KEYS[1])
-if before and before > after then
+if not before then return missed end
+if before > after then
   local recent = missed
   missed = {}
   before = tf_take(KEYS[2])
@@ -1088,6 +1092,7 @@ else
 end
 ${laneOrderLua('order_key')}
 local seq = base + 1
+local place = seq
 local first_binary = binary and not raw_order
 local frame = tf_ordering_frame(seq, now, id, prev, ${COMMIT_ARG.payload})
 -- The calls past the first write, then the keys they reach that no command above read.

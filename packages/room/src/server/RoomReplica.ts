@@ -447,6 +447,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
         if (this.model.metaWaiting) this.authority.metaWaiting()
         return
       case 'closed':
+        // Once every lane is back, the view finds the close again.
+        if (this.lanePlan.cut) return
         // What the lanes missed and the replays hold came before the close:
         // it goes out while the views that want it are open.
         this.releaseMissed()

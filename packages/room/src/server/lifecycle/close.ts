@@ -3,6 +3,7 @@ export { closeIncarnation, takeOverClose, cleanupFinalizedIncarnation }
 import { assert } from '../../utils/assert.js'
 import type { RoomHead } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
+import { getBroadcastConfig } from 'telefunc/__internal'
 import { ROOM_CLOSE_LEASE_MS, ROOM_TOMBSTONE_TTL_MS } from '../common/constants.js'
 import { commitLane, configFromHead, controlLane, encodeRoomRecord } from '../lanes/lanes.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -73,7 +74,8 @@ async function finishClose(store: RoomStore, roomId: string, closing: RoomHead):
     { form: 'finalize', rev: closing.rev, lease: lease.id },
     {
       head: { rev: crypto.randomUUID(), currentInc: null, state: 'closed', config: closing.config },
-      ttlMs: ROOM_TOMBSTONE_TTL_MS,
+      // A server that is away finds the room closed, not gone.
+      ttlMs: Math.max(ROOM_TOMBSTONE_TTL_MS, getBroadcastConfig().reconnectTimeout),
     },
   )
   if (finalized.kind === 'conflict') return false
