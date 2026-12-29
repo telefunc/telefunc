@@ -39,8 +39,8 @@ export async function onOpenDoc(docId: string) {
   const doc = await Doc.open({
     room,
     name: 'text',
-    load: () => db.docs.getBytes(docId), // Returns null for a new document
-    save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
+    load: () => db.docs.getBytes(docId), // null until the first save
+    save: (bytes) => db.docs.updateBytes(docId, bytes), // Your app already created the row
   })
   Doc.allow(doc, { edit: true })
   return { doc }
@@ -62,21 +62,21 @@ export async function mountEditor(docId: string) {
 
   render(text.toString())
   text.observe(() => render(text.toString()))
-  text.insert(0, 'Hello')
+  helloButton.onclick = () => text.insert(0, 'Hello ')
 
   // Call it when the user leaves the document: the last edits are still sent
   return () => close(doc)
 }
 ```
 
-Everyone who opens the same `name` in the same room edits the same document. One room can hold many documents, such as the cards of a board, but always open a document in the same room.
+Everyone who opens the same `name` in the same room gets the same document. One room can hold many documents, such as the cards of a board, but always open a document in the same room.
 
 Your server runs `save` about two seconds after an edit and when the last user leaves. It gets the whole document, so one row per document is enough. Leave out `load` and `save` for a document that may be gone once nobody has it open.
 
 
 ## Example: TipTap with carets
 
-To show who is writing where, join the <Link href="/room">room</Link> and return `me` too:
+To show who is writing where, `onOpenDoc()` also joins the <Link href="/room">room</Link> and returns `me`:
 
 ```ts
 // Editor.telefunc.ts
@@ -94,15 +94,16 @@ export async function onOpenDoc(docId: string) {
     save: (bytes) => db.docs.updateBytes(docId, bytes),
   })
   Doc.allow(doc, { edit: true })
-  Room.allow(room, { presence: true })
-  const me = await room.join({ meta: { name: user.name, color: user.color } })
-  return { doc, me }
+  Room.allow(room, { presence: true }) // [!code ++]
+  const me = await room.join({ meta: { name: user.name, color: user.color } }) // [!code ++]
+  return { doc } // [!code --]
+  return { doc, me } // [!code ++]
 }
 ```
 
-Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know how to show. The name and color beside a caret come from the participant's `meta`. You can share mouse pointers with it too, for example `awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })`.
+Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know how to show. The name and color beside a caret come from the participant's `meta`.
 
-[TipTap](https://tiptap.dev) takes both in its collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+[TipTap](https://tiptap.dev) takes the document and its awareness in the collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
 
 ```tsx
 // RichEditor.tsx
@@ -147,7 +148,7 @@ export function RichEditor({ docId }: { docId: string }) {
 }
 ```
 
-[TanStack Query](https://tanstack.com/query) drops the data about a second after the editor unmounts. Close it then, so that the user goes offline:
+[TanStack Query](https://tanstack.com/query) drops the data soon after the editor unmounts. Let your app's query client close it then, so that the user goes offline:
 
 ```ts
 // queryClient.ts
@@ -167,7 +168,9 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 ## Reconnect
 
-Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document:
+Telefunc reconnects by itself. The user can go on writing meanwhile, and what they wrote is sent once they're back.
+
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document:
 
 ```tsx
 // Connection.tsx
@@ -176,7 +179,6 @@ Telefunc reconnects by itself. When your server restarts, or the user is offline
 import { useSyncExternalStore } from 'react'
 import type { Doc } from '@telefunc/yjs'
 
-// `reopen` calls onOpenDoc() again, such as the `refetch` above
 export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
   const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
   const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
@@ -186,8 +188,6 @@ export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
   return null
 }
 ```
-
-The user can go on writing meanwhile, and what they wrote is sent once they're back.
 
 To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link>, and `null` if it was closed.
 
