@@ -4,7 +4,7 @@ export type { StubEndpoint }
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import type { LaterCheck } from 'telefunc'
+import type { ValueShield } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
@@ -16,7 +16,7 @@ assertIsNotBrowser()
 type StubEndpoint = {
   end: ServerBroadcastEnd
   /** By the names of `RoomShield` */
-  later: LaterCheck
+  shield: ValueShield
 }
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
@@ -93,14 +93,14 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
 }
 
 /** The presence a page sent for its member `id`, `null` for none. */
-type PagePresence = { writes: RoomWrites; id: string; presence: string | null; later: LaterCheck }
+type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ValueShield }
 
 /** Whether the presence's type and then the app's rule admit a page's presence; one no
  *  client library sends ends the page's wire. */
-function admitsPresence({ writes, id, presence, later }: PagePresence): boolean {
+function admitsPresence({ writes, id, presence, shield }: PagePresence): boolean {
   if (presence === null) return true
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  if (later.getRefusal('presence', state)) return false
+  if (shield.refuses('presence', state)) return false
   return writes.allowsPresence(id, state)
 }

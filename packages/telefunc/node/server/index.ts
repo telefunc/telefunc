@@ -13,7 +13,7 @@ export type { FileDownload, BlobDownload, DownloadProgress } from '../../wire-pr
 export { ShieldValidationError, isShieldValidationError } from '../../shared/ShieldValidationError.js'
 export { shield } from './shield.js'
 export type { BuiltinShield } from './shield/builtin.js'
-export type { LaterCheck } from './shield/LaterCheck.js'
+export type { ValueShield } from './shield/ValueShield.js'
 export { onBug } from './runTelefunc/onBug.js'
 export { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 export { Broadcast, BroadcastChannel } from '../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -42,7 +42,7 @@ export type {
 export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
-export { setShields as __setShields, setUnchecked as __setUnchecked } from './shield/check.js'
+export { setShields as __setShields, setUnchecked as __setUnchecked } from './shield/telefunctionTypes.js'
 
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'

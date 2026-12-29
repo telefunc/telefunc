@@ -4,7 +4,7 @@ export type { Entry, Ref }
 import { assert } from '../../../../utils/assert.js'
 import { CollectionType } from './CollectionType.js'
 import { ListType } from './ListType.js'
-import { LiveType } from './LiveType.js'
+import { ShieldedType } from './ShieldedType.js'
 import { ObjectType } from './ObjectType.js'
 import { ConstType, getScalar, TemplateType, UnreadableType } from './scalars.js'
 import type { Type } from './Type.js'
@@ -22,37 +22,34 @@ type Entry =
   | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
   | { kind: 'map' | 'set'; item: Ref }
   | { kind: 'union'; members: Ref[] }
-  | { kind: 'live'; value: Ref; later: Record<string, Ref> }
+  | { kind: 'shielded'; value: Ref; shields: Record<string, Ref> }
   | { kind: 'unreadable'; reason: string }
 
 /** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
 class TypeTable {
-  private entries: readonly Entry[] | undefined
+  private readonly entries: readonly Entry[]
   private readonly types = new Map<number, Type>()
 
-  constructor(private readonly json: string) {}
+  constructor(json: string) {
+    this.entries = JSON.parse(json)
+  }
 
   get(ref: Ref): Type {
     if (typeof ref === 'string') return getScalar(ref)
     const known = this.types.get(ref)
     if (known) return known
-    const type = this.make(this.getEntry(ref))
+    const entry = this.entries[ref]
+    assert(entry)
+    const type = this.make(entry)
     this.types.set(ref, type)
     return type
   }
 
   /** The type of a function that a page may call */
-  getLive(ref: Ref): LiveType {
+  getShielded(ref: Ref): ShieldedType {
     const type = this.get(ref)
-    assert(type instanceof LiveType)
+    assert(type instanceof ShieldedType)
     return type
-  }
-
-  private getEntry(place: number): Entry {
-    this.entries ??= JSON.parse(this.json) as Entry[]
-    const entry = this.entries[place]
-    assert(entry)
-    return entry
   }
 
   private make(entry: Entry): Type {
@@ -64,10 +61,12 @@ class TypeTable {
       case 'template':
         return new TemplateType(entry.texts, entry.placeholders)
       case 'object':
-        return new ObjectType(() => ({
-          fields: new Map(Object.entries(entry.fields).map(([key, ref]) => [key, this.get(ref)])),
-          indexes: entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) })),
-        }))
+        return new ObjectType(() => {
+          const fields = new Map<string, Type>()
+          for (const [key, ref] of Object.entries(entry.fields)) fields.set(key, this.get(ref))
+          const indexes = entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) }))
+          return { fields, indexes }
+        })
       case 'list':
         return new ListType(() => ({
           first: this.getAll(entry.first),
@@ -80,8 +79,8 @@ class TypeTable {
         return new CollectionType(Set, () => this.get(entry.item))
       case 'union':
         return new UnionType(() => this.getAll(entry.members))
-      case 'live':
-        return new LiveType(this.get(entry.value), (name) => this.getOptional(entry.later[name]))
+      case 'shielded':
+        return new ShieldedType(this.get(entry.value), (name) => this.getOptional(entry.shields[name]))
       case 'unreadable':
         return new UnreadableType(entry.reason)
     }

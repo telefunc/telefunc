@@ -8,11 +8,11 @@ assertIsNotBrowser()
 
 const functionReviver: ReviverType<FunctionContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_FUNCTION,
-  revive: ({ channelId }, { createChannel, later }) => {
+  revive: ({ channelId }, { createChannel, shield }) => {
     const channel = createChannel({ id: channelId, ack: true })
     const fn = async (...args: unknown[]) => {
       const res = await channel.send(args, { ack: true })
-      later.check('return', res)
+      shield.check('return', res)
       return res
     }
     return {

@@ -1,4 +1,4 @@
-export { createStreamingReplacer, createReplacer }
+export { createStreamingReplacer, createStreamingDetector }
 
 import { asyncGeneratorReplacer } from './asyncGenerator.js'
 import { readableStreamReplacer } from './readableStream.js'
@@ -53,10 +53,7 @@ function createStreamingReplacer(
   serialized: Serialized,
   extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
 ) {
-  return createReplacer(serialized, [...serverTypes, ...extensionTypes])
-}
-
-function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract, ServerReplacerContext>[]) {
+  const types: ReplacerType<TypeContract, ServerReplacerContext>[] = [...serverTypes, ...extensionTypes]
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
   return function replacer(_key: string, value: unknown, serializer: (v: unknown) => string) {
@@ -85,4 +82,10 @@ function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract
     }
     return undefined
   }
+}
+
+/** Finds what only the result of a telefunction can hold: a channel, a stream, ... */
+function createStreamingDetector(extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[]) {
+  const types = [...serverTypes, ...extensionTypes]
+  return (value: unknown): boolean => types.some((type) => type.detect(value))
 }

@@ -1,5 +1,5 @@
 export { FoundTypes, inside }
-export type { At, FoundType, Position, Problem, Reason }
+export type { At, FoundType, Problem, Reason }
 
 import { TypeFlags, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
@@ -7,13 +7,13 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 
 /** Where a value of a type comes from.
  *  - `argument`: from a page, with its call. The server checks it.
- *  - `message`: from a page, later on. The server checks it. It can't hold functions or channels.
- *  - `shielded`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
+ *  - `message`: what a page sends to a function or a channel. The server checks it. It can't hold functions or channels.
+ *  - `schemaArgument`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
  *  - `returned`: from a telefunction. The server only looks for functions and channels. */
-type Position = 'argument' | 'message' | 'shielded' | 'returned'
+type Position = 'argument' | 'message' | 'schemaArgument' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
-type FoundType = { read: Entry | Ref; position: Position }
+type FoundType = { definition: Entry | Ref; position: Position }
 
 /** Why the server can't check a type: `The type of ... depends on a type parameter` */
 type Reason =
@@ -42,7 +42,7 @@ const ENDLESS = { levels: 200, types: 200_000 }
 /** The types that were found, each once */
 class FoundTypes {
   readonly types: FoundType[] = []
-  readonly problems: Problem[] = []
+  problem: Problem | undefined
   /** The files that declare the types */
   readonly files = new Set<string>()
   private readonly places = new Map<string, number>()
@@ -61,10 +61,10 @@ class FoundTypes {
     if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) {
       return this.giveUp(type, at, 'contains larger and larger types')
     }
-    const found: FoundType = { read: 'any', position: at.position }
+    const found: FoundType = { definition: 'any', position: at.position }
     const place = this.addPlace(found)
     this.places.set(id, place)
-    found.read = await this.read(type, at)
+    found.definition = await this.read(type, at)
     return place
   }
 
@@ -75,7 +75,7 @@ class FoundTypes {
   }
 
   addEntry(entry: Entry, { position }: At): Ref {
-    return this.addPlace({ read: entry, position })
+    return this.addPlace({ definition: entry, position })
   }
 
   addUnion(refs: Ref[], at: At): Ref {
@@ -84,15 +84,11 @@ class FoundTypes {
     return this.addEntry({ kind: 'union', members }, at)
   }
 
-  /** What isn't checked by its type is refused, and the log says why. */
+  /** An unreadable message type rejects values at runtime when the build can continue. */
   giveUp(type: Type, at: At, reason: Reason): Ref {
-    if (at.stopsBuild) this.addProblem({ path: at.path, type, reason })
+    if (at.stopsBuild) this.problem ??= { path: at.path, type, reason }
     if (at.position === 'message') return this.addEntry({ kind: 'unreadable', reason }, at)
     return 'any'
-  }
-
-  addProblem(problem: Problem): void {
-    this.problems.push(problem)
   }
 
   /** `symbols` are of types and their fields. */

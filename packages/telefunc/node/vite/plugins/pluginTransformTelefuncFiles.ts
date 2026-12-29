@@ -2,7 +2,7 @@ export { pluginTransformTelefuncFiles }
 
 import type { Plugin } from 'vite'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
-import { closeCompiler } from '../../shared/transformer/shields/compiler/Compiler.js'
+import { closeCompiler } from '../../shared/transformer/shields/compiler/compilers.js'
 import { transformTelefuncFileServerSide } from '../../shared/transformer/transformTelefuncFileServerSide.js'
 import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'

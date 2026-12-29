@@ -21,8 +21,8 @@ function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): Mayb
   if (args.length > schemas.length) {
     return { issues: [{ message: `Got ${args.length} arguments, expected at most ${schemas.length}` }] }
   }
-  const results = waitForAll(schemas.map((schema, i) => validateValue(schema, args[i], [i])))
-  return mapMaybePromise(results, (results) => {
+  const checks = schemas.map((schema, i) => validateValue(schema, args[i], [i]))
+  return mapMaybePromise(waitForAll(checks), (results) => {
     const issues = collectIssues(results)
     if (issues.length > 0) return { issues }
     return { value: results.map(({ value }) => value) }
@@ -30,13 +30,15 @@ function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): Mayb
 }
 
 function validateValue(schema: ShieldArg, value: unknown, path: PropertyKey[]): MaybePromise<Validated<unknown>> {
-  if (isStandardSchema(schema)) return mapMaybePromise(callSchema(schema, value), (result) => addPath(result, path))
+  if (isStandardSchema(schema)) {
+    const validation = callSchema(schema, value)
+    return mapMaybePromise(validation, (result) => addPath(result, path))
+  }
   if (!isPlainObject(value)) return { issues: [{ message: 'Expected an object', path }] }
   return validateFields(schema, value, path)
 }
 
-/** A schema that throws counts as one that rejects. Else, nobody would handle the rejection of an asynchronous one that
- *  started before it, and that ends the server's process. */
+// A synchronous throw must still let Promise.all() handle rejections from schemas already running.
 function callSchema(schema: StandardSchemaV1, value: unknown): MaybePromise<StandardSchemaV1.Result<unknown>> {
   try {
     return schema['~standard'].validate(value)
@@ -52,10 +54,11 @@ function validateFields(
   path: PropertyKey[],
 ): MaybePromise<Validated<unknown>> {
   const fields = Object.entries(schemas)
-  const results = waitForAll(
-    fields.map(([field, schema]) => validateValue(schema, getOwn(object, field), [...path, field])),
-  )
-  return mapMaybePromise(results, (results) => {
+  const checks = fields.map(([field, schema]) => {
+    const value = getOwn(object, field)
+    return validateValue(schema, value, [...path, field])
+  })
+  return mapMaybePromise(waitForAll(checks), (results) => {
     const issues = collectIssues(results)
     if (issues.length > 0) return { issues }
     const output = {}

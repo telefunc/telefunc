@@ -1,5 +1,5 @@
 export { createRequestReviver }
-export type { Revive }
+export type { RequestType }
 
 import type { Reviver } from '@brillout/json-serializer/parse'
 import { fileReviver } from './file.js'
@@ -17,11 +17,9 @@ assertIsNotBrowser()
 const serverRequestTypes = [fileReviver, blobReviver, readableStreamReviver, functionReviver]
 
 type RequestType = ReviverType<TypeContract, ServerReviverContext>
-/** Makes the value that the page sent, with a context of its own. */
-type Revive = (context: ServerReviverContext) => ReturnType<RequestType['revive']>
+type ReviveArgument = (type: RequestType, metadata: Record<string, unknown>) => unknown
 
-/** Puts the files, functions, streams, ... that the page sent in their places, as `handOut()` returns them. */
-function createRequestReviver(extensionTypes: RequestType[], handOut: (revive: Revive) => unknown): Reviver {
+function createRequestReviver(extensionTypes: RequestType[], reviveArgument: ReviveArgument): Reviver {
   const types: RequestType[] = [...serverRequestTypes, ...extensionTypes]
   return (_path, value) => {
     const type = types.find(({ prefix }) => value.startsWith(prefix))
@@ -29,7 +27,7 @@ function createRequestReviver(extensionTypes: RequestType[], handOut: (revive: R
     // Without this reviver: a value inside the metadata is only text
     const metadata = parsePeerText(value.slice(type.prefix.length))
     assertProtocol(isObject(metadata), `${type.prefix} metadata is not an object`)
-    const replacement = handOut((context) => type.revive(metadata, context))
+    const replacement = reviveArgument(type, metadata)
     return { replacement, resolved: true }
   }
 }

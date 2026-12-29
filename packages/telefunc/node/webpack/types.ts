@@ -1,4 +1,4 @@
-export type { Loader, FilesLoader }
+export type { Loader, FilesLoader, Compiler }
 
 import type { config } from '../server/serverConfig.js'
 import type { SourceMap } from '../shared/transformer/transformModule.js'
@@ -24,4 +24,10 @@ type Webpack = {
 
 type Turbopack = {
   rootContext: string
+}
+
+type Compiler = {
+  context: string
+  // Since webpack 5: https://webpack.js.org/api/compiler-hooks/#shutdown
+  hooks: { shutdown?: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
 }

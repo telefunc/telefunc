@@ -4,7 +4,7 @@ export type { ReadUndeclared }
 import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
-import { Check, type LiveValues } from './Check.js'
+import { Check, type ShieldedValues } from './Check.js'
 import { CollectionType } from './CollectionType.js'
 import { ListType } from './ListType.js'
 import { ObjectType } from './ObjectType.js'
@@ -21,10 +21,15 @@ const dropUndeclared: ReadUndeclared = () => DROPPED
 
 type Collection = Map<unknown, unknown> | Set<unknown>
 
-/** The value that the telefunction gets for `value`, or a `Mismatch`. `value` itself never changes. `live` has the
- *  functions, channels, ... that were made for the page: only a call can hold some. */
-function readValue(type: Type, value: unknown, readUndeclared: ReadUndeclared, live: LiveValues = new Set()): unknown {
-  const check = new Check(live)
+/** The value that the telefunction gets for `value`, or a `Mismatch`. `value` itself never changes. Only a
+ *  call can hold functions and channels, which `shielded` has. */
+function readValue(
+  type: Type,
+  value: unknown,
+  readUndeclared: ReadUndeclared,
+  shielded: ShieldedValues = new Set(),
+): unknown {
+  const check = new Check(shielded)
   try {
     const refusal = type.check(value, check)
     if (refusal) return refusal
@@ -80,7 +85,12 @@ class FieldReader {
   private readList(lists: readonly ListType[], value: unknown[]): unknown[] | Mismatch {
     let output = value
     for (const [i, element] of value.entries()) {
-      const types = lists.map((list) => list.getType(i, list.getLength(value))).filter((type) => type !== undefined)
+      const types: Type[] = []
+      for (const list of lists) {
+        const length = list.getLength(value)
+        const type = list.getType(i, length)
+        if (type) types.push(type)
+      }
       const read = this.read(types, element)
       if (read instanceof Mismatch) return read.at(i)
       if (Object.is(read, element)) continue

@@ -14,8 +14,6 @@ type Changes = { changed: string[]; deleted: string[]; times: Times }
 /** For a file that may have changed since TypeScript read it: it counts as changed at the next look. */
 const UNKNOWN = -1
 
-const DECLARATION_FILE = /\.d\.[cm]?ts$/
-
 /** The files in a loaded TypeScript program that can change while the app is developed: when each was last changed, and
  *  what it imports. They're the app's own files, and those of packages that declare a type of a telefunction: the client of
  *  an ORM can be generated into `node_modules`. */
@@ -36,11 +34,11 @@ class AppFiles {
   ) {
     this.names = new Map(names.map((name) => [compiled.getCanonicalFileName(name), name]))
     this.times = new Map([...times].filter(([file]) => file === tsconfig || this.getName(file) !== undefined))
-    this.addTimes(names.filter((file) => !isOfPackage(file)))
+    this.trackFiles(names.filter((file) => !isOfPackage(file)))
   }
 
-  /** From now on, a change of these files counts too. */
-  private addTimes(files: Iterable<string>): void {
+  /** Files first seen during compilation may already have changed since TypeScript read them. */
+  private trackFiles(files: Iterable<string>): void {
     for (const file of files) {
       if (this.has(file)) continue
       let time = getTime(file)
@@ -81,17 +79,17 @@ class AppFiles {
       const imports = await getOrCreate(this.imports, added, () => this.readImports(added))
       await Promise.all(imports.map(add))
     }
-    const global = [...this.times.keys()].filter((file) => DECLARATION_FILE.test(file) && !isOfPackage(file))
+    const global = [...this.times.keys()].filter((file) => isDeclarationFile(file) && !isOfPackage(file))
     if (this.tsconfig) global.push(this.tsconfig)
     await Promise.all([file, ...global, ...declaring].map(add))
-    this.addTimes(found)
+    this.trackFiles(found)
     found.delete(file)
     return [...found]
   }
 
   private async readImports(file: string): Promise<string[]> {
     // The client of an ORM can be 20 MB. The types that such a file imports are found where they're declared.
-    if (DECLARATION_FILE.test(file) || isOfPackage(file)) return []
+    if (isDeclarationFile(file) || isOfPackage(file)) return []
     const { compiled } = this
     const source = await compiled.getSourceFile(file)
     const specifiers = source?.imports.filter(isStringLiteral) ?? []
@@ -116,4 +114,8 @@ function isOfPackage(file: string): boolean {
 
 function getTime(file: string): number | undefined {
   return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs
+}
+
+function isDeclarationFile(file: string): boolean {
+  return ['.d.ts', '.d.mts', '.d.cts'].some((extension) => file.endsWith(extension))
 }

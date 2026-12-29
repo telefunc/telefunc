@@ -50,8 +50,13 @@ class TemplateType extends ScalarType {
 
 /** What the build couldn't read, in a function that a telefunction returned: no value is of it, and the log says why. */
 class UnreadableType extends ScalarType {
-  constructor(reason: string) {
+  constructor(private readonly reason: string) {
     super(`a type that ${reason}`, () => false)
+  }
+
+  override check(value: unknown): Mismatch {
+    const message = `Its type ${this.reason}, so every value is refused, see https://telefunc.com/shield`
+    return new Mismatch(value, this, message)
   }
 }
 

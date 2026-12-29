@@ -4,6 +4,7 @@ import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { config as serverConfig } from './serverConfig.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
@@ -113,22 +114,7 @@ describe('createClient()', () => {
   })
 
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
-    // A response revived as what calls its telefunction again, as `@telefunc/live` revives a `Live`.
-    const again = {}
-    const prefix = '!TelefuncAgain:'
-    const replace = () => ({ metadata: {}, close() {}, abort() {} })
-    serverConfig.extensions.push({
-      name: 'again',
-      responseTypes: [{ prefix, detect: (v): v is object => v === again, replace }],
-    })
-    clientConfig.extensions.push({
-      name: 'again',
-      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
-    })
-    onTestFinished(() => {
-      serverConfig.extensions.pop()
-      clientConfig.extensions.pop()
-    })
+    const again = registerAgain()
     const users: number[] = []
     const load = shield({ user: shield.type.number }, async ({ user }) => {
       users.push(user)
@@ -147,6 +133,33 @@ describe('createClient()', () => {
     filter.user = 3
     await callAgain()
     expect(users).toEqual([1, 1])
+  })
+
+  it('lets a returned function answer with plain data, and with nothing that a telefunction itself returns', async () => {
+    const again = registerAgain()
+    const answers = {
+      data: async () => new Map([['at', new Date(0)]]),
+      channel: async () => ({ rows: [new Channel().client] }),
+      generator: async () => (async function* () {})(),
+      promise: async () => ({ name: Promise.resolve('a') }),
+      stream: async () => new ReadableStream(),
+      fn: async () => ({ next: () => 1 }),
+      extension: async () => ({ again }),
+    }
+    const client = createClient<{ load: () => Promise<typeof answers> }>({
+      fetch: async (input, init) => {
+        const request = new Request(new URL(String(input), 'http://a'), init)
+        const response = await serve({ request, telefunctions: { load: async () => answers } })
+        return new Response(response.getReadableWebStream(), { status: response.statusCode, headers: response.headers })
+      },
+    })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const loaded = await client.load()
+    const { data, ...refused } = loaded
+    expect(await data()).toEqual(new Map([['at', new Date(0)]]))
+    for (const load of Object.values(refused)) await expect(load()).rejects.toThrow()
+    await close(loaded)
   })
 
   const { gc } = globalThis as { gc?: () => void }
@@ -526,3 +539,24 @@ describe('new Telefunc({ telefunctions, client })', () => {
     expect(await client.constructorKey()).toMatchObject({ constructor: null, ok: true })
   })
 })
+
+/** Registers a value that a telefunction can return and that is revived as what calls the telefunction again, as
+ *  `@telefunc/live` revives a `Live`. */
+function registerAgain(): object {
+  const again = {}
+  const prefix = '!TelefuncAgain:'
+  const replace = () => ({ metadata: {}, close() {}, abort() {} })
+  serverConfig.extensions.push({
+    name: 'again',
+    responseTypes: [{ prefix, detect: (v): v is object => v === again, replace }],
+  })
+  clientConfig.extensions.push({
+    name: 'again',
+    responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
+  })
+  onTestFinished(() => {
+    serverConfig.extensions.pop()
+    clientConfig.extensions.pop()
+  })
+  return again
+}

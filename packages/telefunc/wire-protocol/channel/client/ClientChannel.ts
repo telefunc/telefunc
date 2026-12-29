@@ -70,8 +70,6 @@ type ClientChannelOptions = {
   channelId: string
   ack?: boolean
   maxFrameBytes?: number
-  /** Reads the server's answers to its ack requests. */
-  parseAnswer?: (text: string) => unknown
   /** The shared connection that carries the channel. */
   connection: ClientConnectionOptions
 }
@@ -99,9 +97,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   })
   /** The ack requests sent and not yet answered, by seq. Each takes `any`:
    *  text, binary and publish sends resolve with different types, each
-   *  with `parseAnswer(text)` of the answer. */
+   *  with `parse(text)` of the answer. */
   private readonly pendingAcks = new Map<number, Deferred<any>>()
-  private readonly parseAnswer: (text: string) => unknown
   protected selfTime = new SelfTime()
   /** Paces fire-and-forget TEXT and BINARY sends to what the server grants; see `constants.ts`. */
   protected sendCredit: SendCredit
@@ -113,16 +110,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its lossy sends, kept in a mailbox until the wire's path has room for them. */
   private readonly lossySends = new LossyStream<LossySend>(this.lossyHost())
 
-  constructor({
-    channelId,
-    ack = false,
-    maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES,
-    parseAnswer = parse,
-    connection,
-  }: ClientChannelOptions) {
+  constructor({ channelId, ack = false, maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES, connection }: ClientChannelOptions) {
     this.id = channelId
     this.ack = ack
-    this.parseAnswer = parseAnswer
     this._maxFrameBytes = maxFrameBytes
     // Registration caps the credit windows at what the server's `maxMemory` allows.
     const owner: CreditOwner = {
@@ -213,12 +203,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.sendCredit.decrement(
       this.connection.sendSequenced(this, 'data', encode.text, serialized)?.byteLength ?? 0,
     )
-  }
-
-  /** @internal `send(data, { ack: true })`, of `data` serialized before. */
-  _sendSerialized(data: string): Promise<ChannelAck<ClientToServer>> {
-    if (this.stopped) throw this.lifecycle.sendRefusal()
-    return this.sendAckReq<ChannelAck<ClientToServer>, string>(encode.textAckReq, data).receipt
   }
 
   sendBinary(data: Uint8Array): Promise<void>
@@ -487,7 +471,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     try {
       switch (status) {
         case ACK_STATUS.OK:
-          pending.resolve(this.parseAnswer(text))
+          pending.resolve(parse(text))
           return
         case ACK_STATUS.ABORT:
           pending.reject(makeAbortError(parse(text)))

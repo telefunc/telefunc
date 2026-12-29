@@ -1,7 +1,7 @@
 export { TypeReader }
 
-import { SignatureKind, TypeFlags } from 'typescript/async'
-import type { Signature, Symbol, TemplateLiteralType, Type, UnionType } from 'typescript/async'
+import { SignatureKind, SymbolFlags, TypeFlags } from 'typescript/async'
+import type { Symbol, TemplateLiteralType, Type, UnionType } from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
@@ -18,10 +18,8 @@ const TEXT_PATTERN = 'is a text pattern that only TypeScript can check (use `str
 
 /** What a page sends with a call: the types check it, or a `shield()` does. */
 const ARGUMENT = { position: 'argument', stopsBuild: true } as const
-const SHIELDED = { position: 'shielded', stopsBuild: false } as const
+const SCHEMA_ARGUMENT = { position: 'schemaArgument', stopsBuild: false } as const
 const RETURNED = { position: 'returned', stopsBuild: false } as const
-
-type Telefunction = { name: string; symbol: Symbol; signatures: readonly Signature[] }
 
 /** Reads types, each with all that it's made of. */
 class TypeReader {
@@ -35,17 +33,28 @@ class TypeReader {
     this.functions = new FunctionReader(program, this.found, this.lists)
   }
 
-  async readTelefunction({ name, symbol, signatures }: Telefunction): Promise<Ref> {
-    const { declarations, namedTypes } = this.program
-    const path = [name]
+  /** A telefunction by its exported name, or `undefined` for what isn't a function. */
+  async readExport(exported: Symbol): Promise<Ref | undefined> {
+    const { checker, declarations, namedTypes } = this.program
+    let symbol = exported
+    if (symbol.flags & SymbolFlags.Alias) symbol = await checker.getAliasedSymbol(symbol)
+    if (!(symbol.flags & SymbolFlags.Value)) return undefined
+    const path = [exported.name]
+    const type = await checker.getTypeOfSymbol(symbol)
+    if (type.flags & TypeFlags.Any) {
+      this.found.problem ??= { path, type, reason: "isn't known to TypeScript" }
+    }
+    const signatures = await checker.getSignaturesOfType(type, SignatureKind.Call)
+    if (signatures.length === 0) return undefined
+
     let argument: At = { path, ...ARGUMENT }
-    if (await declarations.isShielded(symbol, namedTypes.shield)) argument = { path, ...SHIELDED }
+    if (await declarations.isShielded(symbol, namedTypes.shield)) argument = { path, ...SCHEMA_ARGUMENT }
     const returned: At = { path, ...RETURNED }
     const [args, result] = await Promise.all([
       this.functions.readArguments(signatures, argument),
       this.functions.readAnswers(signatures, returned),
     ])
-    return this.found.addEntry({ kind: 'live', value: 'function', later: { args, return: result } }, returned)
+    return this.found.addEntry({ kind: 'shielded', value: 'function', shields: { args, return: result } }, returned)
   }
 
   private async read(type: Type, at: At): Promise<Entry | Ref> {
@@ -97,7 +106,7 @@ class TypeReader {
     if (marker) {
       // Only a call can hold a channel, ...
       if (at.position === 'message') return 'never'
-      return { kind: 'live', value: name ?? 'instance', later: await this.readMarker(marker, at) }
+      return { kind: 'shielded', value: name ?? 'instance', shields: await this.readMarker(marker, at) }
     }
     if (name === 'array') return this.lists.read(type, at)
     if (name === 'map' || name === 'set') return this.readCollection(type, name, at)
@@ -148,11 +157,11 @@ class TypeReader {
     return { kind: 'template', texts: [...template.texts], placeholders }
   }
 
-  /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
+  /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends to the value */
   private async readMarker(marker: Symbol, at: At): Promise<Record<string, Ref>> {
     const { checker } = this.program
-    const later = await checker.getPropertiesOfType(await checker.getTypeOfSymbol(marker))
-    return this.addFields(await this.getFields(later), { ...at, position: 'message' })
+    const shields = await checker.getPropertiesOfType(await checker.getTypeOfSymbol(marker))
+    return this.addFields(await this.getFields(shields), { ...at, position: 'message' })
   }
 
   private async getFields(symbols: readonly Symbol[]): Promise<Field[]> {

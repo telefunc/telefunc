@@ -1,17 +1,17 @@
 export { Check }
-export type { LiveValues }
+export type { ShieldedValues }
 
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { isObject } from '../../../../utils/isObject.js'
 import type { Type } from './Type.js'
 import { UnionType } from './UnionType.js'
 
-type LiveValues = { has(value: unknown): boolean }
+/** The functions, channels, ... that aren't just what the page wrote */
+type ShieldedValues = { has(value: unknown): boolean }
 
 /** `accepts()` caches answers for objects so nested unions can share the check of a common member. */
 class Check {
-  /** `live` has the functions, channels, ... that aren't just what the page wrote. */
-  constructor(readonly live: LiveValues) {}
+  constructor(readonly shielded: ShieldedValues) {}
 
   /** Whether an object has a field that one of its types doesn't declare. Most values have none. */
   foundUndeclared = false
