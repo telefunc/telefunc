@@ -1,5 +1,5 @@
 export { FoundTypes, inside }
-export type { At, FoundType, Position, Problem, Reason }
+export type { At, FoundType, Problem, Reason }
 
 import { TypeFlags, type Symbol, type Type } from 'typescript/async'
 import { getAt } from '../../../../../utils/getAt.js'
