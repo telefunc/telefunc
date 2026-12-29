@@ -4,7 +4,7 @@ export type { View }
 import { RoomError } from '@telefunc/room/client'
 import { Abort, close } from 'telefunc/client'
 import { onJoinGame } from '../Game.telefunc'
-import { addMark, COMPUTER } from '../shared'
+import { addMark, COMPUTER, NEW_GAME } from '../shared'
 import type { Answers, GameState, Line, Message, Pen, Secret } from '../shared'
 import type { Mark, Request, Shape } from '../server/messages'
 import { Sketch } from './sketch'
@@ -15,8 +15,9 @@ type RequestOf<T extends Request['type']> = Extract<Request, { type: T }>
 
 /** What the page shows. */
 type View = {
-  /** `resting` is when nobody looked for a while, `busy` when too many come from this network. */
-  status: 'joining' | 'playing' | 'reconnecting' | 'resting' | 'full' | 'busy'
+  /** `lost` is when the connection didn't come back, `resting` when nobody looked for a while, and `busy` when too
+   *  many come from this network. */
+  status: 'joining' | 'playing' | 'reconnecting' | 'lost' | 'resting' | 'full' | 'busy'
   playerId: string
   state: GameState | null
   /** The players whose connection dropped. */
@@ -29,13 +30,10 @@ type View = {
 }
 
 const SEND_EVERY_MS = 33
-const RETRY_MS = 500
-/** Past the end of a phase by this much, the server that hosted the game is gone. */
-const OVERDUE_MS = 4_000
 /** A page that is hidden or paused for longer leaves, so that it costs nothing. The score is kept. */
 const REST_AFTER_MS = 60_000
 
-/** This page's side of a game: it joins, stays joined, and keeps what there is to show. */
+/** This page's side of a game: it joins, and keeps what there is to show. */
 class GameClient {
   readonly sketch = new Sketch()
   pen: Pen | null = null
@@ -56,11 +54,6 @@ class GameClient {
   constructor(gameId: string) {
     this.gameId = gameId
     void this.join()
-    setInterval(() => {
-      const { state, status } = this.view
-      if (status !== 'playing' || !state) return
-      if (this.timeLeft(state) < -OVERDUE_MS) void this.join()
-    }, 1000)
     document.addEventListener('visibilitychange', () => this.updateRest())
   }
 
@@ -74,17 +67,15 @@ class GameClient {
     return endsAt - (Date.now() + this.clockOffset)
   }
 
-  /** Asks the host. If it is gone, joining again starts another one, which gets the request too.
-   *  Returns `null` to who asks too often. */
+  /** Asks the host. Returns `null` without an answer: to who asks too often, or while another server takes over. */
   async ask<T extends Request['type']>(request: RequestOf<T>): Promise<Answers[T] | null> {
     if (!this.joined) await this.join()
+    if (!this.joined) return null
     try {
-      return await this.send(request)
+      return await send(this.joined, request)
     } catch (err) {
-      if (!(err instanceof RoomError)) throw err
-      if (err.code === 'NOT_ALLOWED') return null
-      await this.join()
-      return await this.send(request)
+      if (err instanceof RoomError) return null
+      throw err
     }
   }
 
@@ -117,42 +108,27 @@ class GameClient {
     this.joined?.me.publish({ mark }).catch(() => {})
   }
 
-  private async send<T extends Request['type']>(request: RequestOf<T>): Promise<Answers[T]> {
-    if (!this.joined) throw new Error('Not in a game yet.')
-    const { me, hostId } = this.joined
-    // `send()` can't know the type of an answer.
-    return (await me.send(hostId, request, { ack: true })) as Answers[T]
-  }
-
-  /** Joins until it works. Callers meanwhile share the attempt. */
-  private join(): Promise<void> {
+  /** Joins the game, or comes back to it. Callers meanwhile share the attempt. */
+  join(): Promise<void> {
     this.joining ??= this.tryToJoin().finally(() => (this.joining = null))
     return this.joining
   }
 
   private async tryToJoin(): Promise<void> {
-    const previous = this.joined
-    this.joined = null
-    if (previous) {
-      this.show({ status: 'reconnecting' })
-      void close(previous)
-    }
-    while (!this.joined) {
-      try {
-        this.joined = await onJoinGame(this.gameId, visitorKey())
-        await this.follow(this.joined)
-      } catch (err) {
-        this.joined = null
-        if (err instanceof Abort && err.abortValue === 'full') return this.show({ status: 'full' })
-        if (err instanceof Abort && err.abortValue === 'busy') return this.show({ status: 'busy' })
-        if (!(err instanceof Abort)) console.warn(err)
-        await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
-      }
+    this.show({ status: 'joining' })
+    let joined: Joined | null = null
+    try {
+      joined = await onJoinGame(this.gameId, visitorKey())
+      await this.follow(joined)
+      this.joined = joined
+    } catch (err) {
+      if (joined) void close(joined)
+      this.show({ status: statusOf(err) })
     }
   }
 
   private async follow(joined: Joined): Promise<void> {
-    const { room, me } = joined
+    const { room, me, host } = joined
     me.listen((message) => this.learn(message as Secret))
     room.onPresence((people) => {
       const artist = people.find(({ participant }) => participant.identity === this.view.state?.artist)
@@ -161,15 +137,19 @@ class GameClient {
     me.onDisconnect(() => this.show({ status: 'reconnecting' }))
     me.onReconnect(() => this.show({ status: 'playing' }))
     me.onLeave(() => {
-      if (this.joined === joined) void this.join()
+      if (this.joined !== joined) return
+      this.joined = null
+      this.show({ status: 'lost' })
     })
 
-    const missed = await this.send({ type: 'catchUp' })
+    const missed = await send(joined, { type: 'catchUp' })
     this.clockOffset = missed.now - Date.now()
     this.sketch.replace(missed.turn, missed.shapes)
     const { playerId, turn, word, choices, lines } = missed
     this.show({ status: 'playing', playerId, secretTurn: turn, word, choices, lines, ...stateOf(joined) })
-    room.onChange(() => this.showState(stateOf(joined)))
+    const showState = () => this.showState(stateOf(joined))
+    room.onChange(showState)
+    host.onChange(showState)
     // The room kept what was published meanwhile
     room.subscribe((message: Message, { seq }) => {
       if (seq <= missed.seq) return
@@ -217,9 +197,21 @@ class GameClient {
   }
 }
 
-function stateOf({ room }: Joined): Pick<View, 'state' | 'away'> {
-  const { meta, participants } = room.snapshot()
+async function send<T extends Request['type']>({ me, host }: Joined, request: RequestOf<T>): Promise<Answers[T]> {
+  // `send()` can't know the type of an answer.
+  return (await me.send(host, request, { ack: true })) as Answers[T]
+}
+
+function statusOf(err: unknown): View['status'] {
+  if (!(err instanceof Abort)) return 'lost'
+  if (err.abortValue === 'full') return 'full'
+  return 'busy'
+}
+
+function stateOf({ room, host }: Joined): Pick<View, 'state' | 'away'> {
+  const state = { ...NEW_GAME, ...host.meta }
+  const { participants } = room.snapshot()
   const connected = participants.filter(({ isConnected }) => isConnected).map(({ identity }) => identity)
-  const away = meta.players.map(({ id }) => id).filter((id) => id !== COMPUTER && !connected.includes(id))
-  return { state: meta, away: new Set(away) }
+  const away = state.players.map(({ id }) => id).filter((id) => id !== COMPUTER && !connected.includes(id))
+  return { state, away: new Set(away) }
 }

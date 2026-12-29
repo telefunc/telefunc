@@ -20,7 +20,7 @@ const Invite = lazy(() => import('./Invite'))
 
 function App({ client }: { client: GameClient }) {
   const view = useSyncExternalStore(client.subscribe, client.getView)
-  useConnectionNotice(view)
+  useConnectionNotice(client, view)
   return (
     <LazyMotion features={loadMotion} strict>
       <MotionConfig reducedMotion="user">
@@ -109,7 +109,8 @@ function Closed({ title, text }: { title: string; text: string }) {
   )
 }
 
-function useConnectionNotice({ status }: View) {
+/** Telefunc reconnects by itself for a minute. After that, it's up to you. */
+function useConnectionNotice(client: GameClient, { status }: View) {
   useEffect(() => {
     if (status !== 'reconnecting') return
     const notice = toast.loading('Connection lost. Trying again…', { duration: Infinity })
@@ -117,4 +118,12 @@ function useConnectionNotice({ status }: View) {
       toast.dismiss(notice)
     }
   }, [status])
+  useEffect(() => {
+    if (status !== 'lost') return
+    const action = { label: 'Reconnect', onClick: () => void client.join() }
+    const notice = toast('Connection lost', { duration: Infinity, action })
+    return () => {
+      toast.dismiss(notice)
+    }
+  }, [client, status])
 }

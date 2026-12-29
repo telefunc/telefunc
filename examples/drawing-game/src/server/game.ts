@@ -1,10 +1,9 @@
 // The rules of the game. A hidden participant of the room runs them, so the word stays on the server.
-export { Game, NEW_GAME }
+export { Game }
 export type { GameRoom }
 
-import type { LocalParticipant, Room } from '@telefunc/room'
-import { Room as Rooms } from '@telefunc/room'
-import { addMark, COMPUTER, visibleShapes } from '../shared'
+import { Room, type LocalParticipant } from '@telefunc/room'
+import { addMark, COMPUTER, NEW_GAME, visibleShapes } from '../shared'
 import type { Answers, CatchUp, GameState, Line, Message, Pen } from '../shared'
 import type { Phase, Picture, Player, Secret } from '../shared'
 import { doodle, recognize } from './computer'
@@ -12,9 +11,9 @@ import { LIMITS } from './limits'
 import { Request, type Shape } from './messages'
 import { hide, judge, newName, pickWords } from './words'
 
-type GameRoom = Room<GameState, {}, Message, Pen>
+type GameRoom = Room<{}, {}, Message, Pen>
+type GameHost = LocalParticipant<Partial<GameState>, Message, Pen>
 
-const ROUNDS = 2
 const CHOOSE_MS = 15_000
 const DRAW_MS = 70_000
 const REVEAL_MS = 6_000
@@ -33,22 +32,9 @@ const COMPUTER_GUESSES_EVERY_MS = 3_000
 /** Dark text is readable on each of them. */
 const COLORS = ['#ff7f50', '#4d9dff', '#ffc21f', '#33c481', '#ff7eb6', '#25c2c7', '#9d86ff', '#ff6464']
 
-const NEW_GAME: GameState = {
-  phase: 'choosing',
-  endsAt: 0,
-  lasts: 0,
-  round: 1,
-  rounds: ROUNDS,
-  turn: 0,
-  artist: '',
-  hint: '',
-  players: [],
-  ready: [],
-}
-
 class Game {
   private readonly room: GameRoom
-  private readonly host: LocalParticipant<{}, Message, Pen>
+  private readonly host: GameHost
   private readonly state: GameState
   /** Everyone who has been here, so that who comes back finds their score. */
   private readonly players = new Map<string, Player>()
@@ -65,22 +51,22 @@ class Game {
   private timers: ReturnType<typeof setTimeout>[] = []
   private endPhase = () => {}
   private someoneCame = () => {}
+  private isOver = false
 
-  /** Hosts the game in `room`. It goes on from the room's `meta`, which outlives a restart of the server.
-   *  Returns the id to send requests to. */
-  static async host(room: GameRoom): Promise<string> {
-    const host = await room.join({ identity: 'host', hidden: true })
+  /** Runs the game of `room` on this server. It goes on from the host's `meta`, which outlives a server. */
+  static run(room: GameRoom, host: GameHost): () => void {
     const game = new Game(room, host)
     void game.run()
-    return host.id
+    return () => game.stop()
   }
 
-  private constructor(room: GameRoom, host: LocalParticipant<{}, Message, Pen>) {
+  private constructor(room: GameRoom, host: GameHost) {
     this.room = room
     this.host = host
-    this.state = { ...room.meta, players: [], ready: [] }
+    const saved = { ...NEW_GAME, ...host.meta }
+    this.state = { ...saved, players: [], ready: [] }
     this.lastActiveTurn = this.state.turn
-    for (const player of room.meta.players) this.players.set(player.id, { ...player })
+    for (const player of saved.players) this.players.set(player.id, { ...player })
 
     host.listen((message, { from }) => this.answer(from?.identity, message))
     room.onJoin(({ identity }) => this.welcome(identity))
@@ -89,17 +75,19 @@ class Game {
       this.endIfAllGuessed()
     })
     room.subscribe((message, { seq }) => this.record(message, seq))
-    room.onClose(() => {
-      this.endPhase()
-      this.someoneCame()
-    })
+  }
+
+  private stop(): void {
+    this.isOver = true
+    this.endPhase()
+    this.someoneCame()
   }
 
   // The course of a game
 
   private async run(): Promise<void> {
-    while (!this.room.isClosed) {
-      for (let round = 1; round <= ROUNDS; round++) await this.playRound(round)
+    while (!this.isOver) {
+      for (let round = this.state.round; round <= this.state.rounds; round++) await this.playRound(round)
       await this.phase('podium', PODIUM_MS)
       this.startOver()
     }
@@ -174,7 +162,7 @@ class Game {
     this.pictures = []
     this.usedWords.clear()
     for (const player of this.players.values()) player.score = 0
-    this.show({ ready: [] })
+    this.show({ round: 1, ready: [] })
   }
 
   // The computer, which plays while you are alone
@@ -333,7 +321,7 @@ class Game {
   }
 
   private async someoneIsHere(): Promise<void> {
-    while (this.playersHere().length === 0 && !this.room.isClosed) {
+    while (this.playersHere().length === 0 && !this.isOver) {
       await new Promise<void>((resolve) => (this.someoneCame = resolve))
     }
   }
@@ -349,7 +337,7 @@ class Game {
 
   /** Shows a phase until its time is up, or `endPhase()`. It takes the timers started for it along. */
   private async phase(phase: Phase, lasts: number, changes: Partial<GameState> = {}): Promise<void> {
-    if (!this.room.isClosed) {
+    if (!this.isOver) {
       this.show({ phase, lasts, endsAt: Date.now() + lasts, ...changes })
       await new Promise<void>((resolve) => {
         this.endPhase = resolve
@@ -392,7 +380,7 @@ class Game {
     if (artist) players.add(artist)
     const update = { ...changes, players: [...players].map((player) => ({ ...player })) }
     Object.assign(this.state, update)
-    this.send(Rooms.updateMeta(this.room.id, update))
+    this.send(this.host.updateMeta(update))
   }
 
   private line(type: Line['type'], { id, name }: Player, text = ''): Line {
@@ -404,13 +392,13 @@ class Game {
   }
 
   private tell({ id }: Player, secret: Secret): void {
-    if (id !== COMPUTER) this.send(Rooms.send(this.room.id, { identity: id }, secret))
+    if (id !== COMPUTER) this.send(Room.send(this.room.id, { identity: id }, secret))
   }
 
   /** Whoever a message can't reach has left, and catches up when they are back. */
   private send(sending: Promise<unknown>): void {
     sending.catch((error) => {
-      if (!this.room.isClosed) console.error(error)
+      if (!this.isOver) console.error(error)
     })
   }
 }

@@ -1,10 +1,10 @@
 A drawing and guessing game on [Cloudflare Workers](https://workers.cloudflare.com/): one draws a word, the others guess it. Alone, you play with the computer. Share the link, and friends join in the middle of a game.
 
-- **The game runs in the room, with [`@telefunc/room`](https://telefunc.com/room):** a hidden participant hosts it. It picks the words, judges the guesses and keeps the time.
+- **The game runs in the room, with [`@telefunc/room`](https://telefunc.com/room):** `Room.host()` runs it on one server at a time. The host picks the words, judges the guesses and keeps the time.
 - **The word stays on the server:** the host tells it in a private message to the artist, and to who guessed it. A guess that contains the word is shown to nobody else.
-- **Everyone sees the same:** the room's `meta` holds what is public (players, scores, letters, time). The drawing and the guesses are messages to everyone, and the artist's pen is presence.
+- **Everyone sees the same:** the host's `meta` holds what is public (players, scores, letters, time). The drawing and the guesses are messages to everyone, and the artist's pen is presence.
 - **[`Room.allow()`](https://telefunc.com/room-methods) says what a page may do:** only the artist draws, and everything else goes to the host. Zod checks each message, and `src/server/limits.ts` limits what one visitor can use.
-- **It repairs itself:** after a lost connection a page joins again and asks for what it missed. The room keeps what others send meanwhile (`tail: true`). If the server restarts, the next page to join starts a new host, which goes on from the room's `meta`.
+- **It goes on when a server stops:** another one takes over, from the host's `meta`. A page that comes back asks for what it missed, and the room keeps what others send meanwhile (`tail: true`).
 
 ## How the code is organized
 
@@ -15,7 +15,7 @@ A drawing and guessing game on [Cloudflare Workers](https://workers.cloudflare.c
 | [`src/server/messages.ts`](src/server/messages.ts), [`src/server/limits.ts`](src/server/limits.ts) | What a page may send, and how much. |
 | [`src/server/computer.ts`](src/server/computer.ts), [`src/server/words.ts`](src/server/words.ts) | The computer that draws and guesses, and the words. |
 | [`src/shared.ts`](src/shared.ts) | The types and the drawing that both sides know. |
-| [`src/client/GameClient.ts`](src/client/GameClient.ts) | A page's side of the game: join, stay joined, catch up. |
+| [`src/client/GameClient.ts`](src/client/GameClient.ts) | A page's side of the game: join, and catch up. |
 | [`src/client/ink.ts`](src/client/ink.ts), [`src/client/usePen.ts`](src/client/usePen.ts) | The canvas, and the pen for mouse, touch and keyboard. |
 | [`src/client/`](src/client/) | The React interface. `ui/` has the parts from shadcn/ui. |
 

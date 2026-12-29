@@ -1,5 +1,5 @@
 // What the server and the browser both know: the shape of a game, and how a drawing builds up.
-export { CANVAS, COLORS, SIZES, COMPUTER, addMark, visibleShapes }
+export { CANVAS, COLORS, SIZES, COMPUTER, NEW_GAME, addMark, visibleShapes }
 export type { GameState, Phase, Player, Line, Message, Secret, CatchUp, Picture, Pen, Answers }
 
 import type { Mark, Shape } from './server/messages'
@@ -29,7 +29,7 @@ type Phase = 'choosing' | 'drawing' | 'reveal' | 'podium' | 'paused'
 /** `gain` is what this turn brought: more than 0 once the player guessed the word. */
 type Player = { id: string; name: string; color: string; score: number; gain: number }
 
-/** The room's `meta`: what everyone may see. */
+/** The host's `meta`: what everyone may see. */
 type GameState = {
   phase: Phase
   endsAt: number
@@ -43,6 +43,19 @@ type GameState = {
   players: readonly Player[]
   /** Who wants the next game to start. */
   ready: readonly string[]
+}
+
+const NEW_GAME: GameState = {
+  phase: 'choosing',
+  endsAt: 0,
+  lasts: 0,
+  round: 1,
+  rounds: 2,
+  turn: 0,
+  artist: '',
+  hint: '',
+  players: [],
+  ready: [],
 }
 
 /** A line of the chat. */
