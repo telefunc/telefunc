@@ -25,7 +25,7 @@ type Entry =
   | ['union', ...members: Ref[]]
   | ['live', value: Ref, later: Record<string, Ref>]
 
-/** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's types. */
+/** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
 class TypeTable {
   private entries: readonly Entry[] | undefined
   private readonly types = new Map<number, Type>()

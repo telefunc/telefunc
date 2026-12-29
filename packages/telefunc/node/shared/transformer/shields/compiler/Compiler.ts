@@ -14,8 +14,8 @@ type App = {
   extensions: string[]
 }
 
-/** Runs TypeScript for an app, in a process that ends with this one. The programs in it are kept: loading one takes most
- *  of the time. */
+/** Runs TypeScript for an app, in a process that ends with this one. The programs in it are kept: loading one takes
+ *  most of the time. */
 class Compiler {
   private readonly api: API
   private readonly programs = new Map<string | undefined, Program>()

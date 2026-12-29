@@ -31,7 +31,7 @@ class BuiltinShield<T> implements StandardSchemaV1<T, T> {
   }
 }
 
-/** What `shield.type`'s combinators take: `shield.type.*` validators, and plain `{ field: validator }` objects of them */
+/** What `shield.type`'s combinators take: `shield.type.*` validators, and `{ field: validator }` objects of them */
 type BuiltinArg = BuiltinShield<unknown> | BuiltinRecord
 type BuiltinRecord = { readonly [field: string]: BuiltinArg; readonly [field: symbol]: never }
 type Unwrap<T> = T extends BuiltinShield<infer Value>

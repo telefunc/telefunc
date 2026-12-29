@@ -5,7 +5,7 @@ import { getLiveTypes } from './LiveTypeFinder.js'
 import type { LiveType } from './LiveType.js'
 import type { Type } from './Type.js'
 
-/** Finds the functions and channels that a page sent, with their types, where `type` isn't what checks the arguments. */
+/** Finds the functions and channels that a page sent, with their types, where a `shield()` checks the arguments. */
 function findSentTypes(args: unknown[], type: Type): [value: unknown, type: LiveType][] {
   const found: [unknown, LiveType][] = []
   const values: [unknown, readonly Type[]][] = [[args, [type]]]

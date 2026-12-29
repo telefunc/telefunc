@@ -4,7 +4,7 @@ import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
 import type { ShieldTable } from './linkTable.js'
 import { replaceRefs } from './refs.js'
 
-/** Enough for the types of an app: merging the parts of two types makes the types equal, for the next round to merge. */
+/** Enough for the types of an app: once the parts of two types are merged, the next round merges the types. */
 const MAX_ROUNDS = 10
 
 /** Types with the same content become one: it halves the table of most files. */

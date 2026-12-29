@@ -8,8 +8,8 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { enter, type Step, type Way } from './generics.js'
 import type { Program, Questions } from './Program.js'
 
-/** What the server does with a value of a type. It checks what a page sends. In what a `shield()` checks (`sent`) and in
- *  what a telefunction returns (`returned`), it only looks for functions and channels: a page sends more for them. */
+/** What the server does with a value of a type. It checks what a page sends. In what a `shield()` checks (`sent`) and
+ *  in what a telefunction returns (`returned`), it only looks for functions and channels: a page sends more for them. */
 type Position = 'checked' | 'sent' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */

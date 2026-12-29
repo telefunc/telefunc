@@ -34,7 +34,7 @@ type ParsedArguments = {
 function parseArguments({ args, telefuncId, requestContext, gcRegistry, reviverContext }: Call): ParsedArguments {
   const sent = new Map<unknown, LaterCheck>()
 
-  /** The telefunction gets the value in a wrapper: once it drops that, the value closes, and the page lets go of its own. */
+  /** The telefunction gets the value in a wrapper: once it drops that, the value closes, also on the page. */
   const handOut = (revive: Revive) => {
     const later = new LaterCheck(telefuncId)
     const { value, close, abort } = reportBug(() => revive({ ...reviverContext, later }))

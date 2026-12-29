@@ -14,8 +14,8 @@ type Validated<Value> = { value: Value; issues?: undefined } | { value?: undefin
 type MaybePromise<T> = T | Promise<T>
 type FieldMap = Exclude<ShieldArg, StandardSchemaV1>
 
-/** A promise only if a schema validates asynchronously. All schemas start before the first `await`, so that each can call
- *  `getContext()`. */
+/** A promise only if a schema validates asynchronously. All schemas start before the first `await`, so that each can
+ *  call `getContext()`. */
 function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): MaybePromise<Validated<unknown[]>> {
   if (args.length > schemas.length) {
     return { issues: [{ message: `Got ${args.length} arguments, expected at most ${schemas.length}` }] }

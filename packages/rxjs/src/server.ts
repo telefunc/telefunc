@@ -24,8 +24,8 @@ import {
   type ObservableMetadata,
 } from './shared.js'
 
-/** The type of what a page sends for a Subject or an Observable: `later.check('next', value)` checks it. No value has the
- *  field: only the types are read, when the server is built. */
+/** The type of what a page sends for a Subject or an Observable: `later.check('next', value)` checks it. No value has
+ *  the field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {
     readonly [TELEFUNC_SHIELDS]: { next: T }

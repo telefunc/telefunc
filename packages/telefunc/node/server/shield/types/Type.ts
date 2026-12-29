@@ -9,7 +9,7 @@ interface Type {
   readonly name: string
   /** The value to go on with, or `REFUSED` after telling `walk` why. It never changes `value`. */
   read(value: unknown, walk: Walk): unknown | typeof REFUSED
-  /** Whether `value` may be of this type, as far as it shows without looking inside: it tells the members of a union apart. */
+  /** Whether `value` may be of this type, without a look inside: it tells the members of a union apart. */
   fits(value: unknown): boolean
   /** The types of what `value` holds at `key`: they lead to the functions and channels inside a value. */
   inside(value: object, key: string): readonly Type[]

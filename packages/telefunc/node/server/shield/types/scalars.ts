@@ -72,8 +72,8 @@ const scalars = {
 /** Whether a value may be of a type, as far as it shows without looking inside */
 type Fits = (value: unknown) => boolean
 
-// Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own types,
-// so it makes them itself.
+// Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own
+// types, so it makes them itself.
 const { packageTypes } = getGlobalObject('shield/types/scalars.ts', { packageTypes: new Map<string, Fits>() })
 
 /** Adds a package's type, by the name it has in `Telefunc.ShieldTypeMap`. */

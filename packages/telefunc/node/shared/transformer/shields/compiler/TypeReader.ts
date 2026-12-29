@@ -87,7 +87,7 @@ class TypeReader {
     return yield* this.readFields(type, properties, at)
   }
 
-  /** What a returned object sends instead of itself: a Mongoose document has fields that lead to all types of Mongoose. */
+  /** What a returned object sends instead of itself: the fields of a Mongoose document lead to all its types. */
   private *readToJson(properties: readonly Symbol[], at: Task): Questions<Ref | undefined> {
     const { checker } = this.program
     const toJson = properties.find((property) => property.name === 'toJSON')

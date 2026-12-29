@@ -1,8 +1,8 @@
 export { examples }
 export type { Example }
 
-/** `accepted` and `refused` are the TypeScript code of the arguments of `onCall()`, or of the function in its result that
- *  `called` names. A call with a callback is also refused if that answers something of another type. */
+/** `accepted` and `refused` are the TypeScript code of the arguments of `onCall()`, or of the function in its result
+ *  that `called` names. A call with a callback is also refused if that answers something of another type. */
 type Example = {
   name: string
   code: string

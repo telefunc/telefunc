@@ -9,7 +9,7 @@ class LiveType implements Type {
 
   constructor(
     private readonly value: Type,
-    /** The type of what the page sends later on: the `args` of a function, its `return`, the `data` of a channel, ... */
+    /** The type of what the page sends later on: the `args` of a function, its `return`, a channel's `data`, ... */
     readonly getLater: (name: string) => Type | undefined,
   ) {
     this.name = value.name

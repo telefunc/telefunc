@@ -57,8 +57,8 @@ class FunctionReader {
     return this.queue.addUnion(refs, at.position)
   }
 
-  /** What generic functions take or answer if their type parameters are the constraints. It isn't found inside some types
-   *  of libraries: the signatures then still have the type parameters, and `TypeReader` reads the constraint of each. */
+  /** What generic functions take or answer if their type parameters are the constraints. It isn't found inside some
+   *  types of libraries. Their signatures then keep the type parameters, whose constraints `TypeReader` reads. */
   private *getConstrained(signatures: readonly Signature[], { way }: At): Questions<Type | undefined> {
     if (!signatures.some(isGeneric)) return undefined
     return yield* this.generics.getType(way)

@@ -9,8 +9,8 @@ import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
 import { refuseUndeclared, type Undeclared } from './types/Walk.js'
 
-/** Checks what a page sends later on to a function, a channel, or an object of a package. The names are those of its type:
- *  `args` and `return` for a function, else those that `[TELEFUNC_SHIELDS]` declares. */
+/** Checks what a page sends later on to a function, a channel, or an object of a package. The names are `args` and
+ *  `return` for a function, else those that its type declares at `[TELEFUNC_SHIELDS]`. */
 class LaterCheck {
   private readonly types: LiveType[] = []
 
