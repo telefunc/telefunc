@@ -275,6 +275,7 @@ class ServerConnection {
     opened.established = true
     this.openedInWindow = true
     if (first !== null) this.took(opened, [first], answer.place)
+    for (const scope of others) this.attempts.get(scope)?.beginReplay(answer.place.run)
     if (others.length > 0) await this.takeScopes(opened, others)
     if (this.current === opened) this.completeSince = answer.openedAt
   }
@@ -407,6 +408,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   private missing: Place | null = null
   private readonly senders = new HeardSenders()
   private awaySince = 0
+  private replayRun: string | null = null
   /** What came while it wasn't back: it waits for what was missed before it. */
   private early: { message: ScopeMessage; bytes: number }[] = []
   private readonly memory = new MemoryAccount()
@@ -493,7 +495,15 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.last = place
   }
 
+  /** A replacement socket can open before replay finishes. A new run has lost the old run's messages. */
+  beginReplay(run: string): void {
+    if (this.last === null) return
+    if (this.replayRun !== null && this.replayRun !== run) this.gap()
+    this.replayRun = run
+  }
+
   taken(place: Place): void {
+    this.replayRun = null
     this.skipped = false
     this.reached(place)
     this.transition('ready')
