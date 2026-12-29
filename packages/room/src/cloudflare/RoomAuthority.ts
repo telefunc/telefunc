@@ -128,7 +128,7 @@ type AcceptedCommitWire = {
 type AcceptedCommit = {
   kind: 'accepted'
   mark: OrderingInfo
-  laneKeys: string[]
+  scopes: [string, ...string[]]
   routes: MemberPlacement[]
 }
 type CommitWire = AcceptedCommitWire | StaleCommit
@@ -346,20 +346,18 @@ class RoomAuthority {
     if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
 
     const key = encodeLaneKey(lane)
-    let laneKeys: string[]
+    const scopes: AcceptedCommit['scopes'] = [routeScope(inc, key)]
     if (lane.kind === 'binary') {
-      laneKeys = [key, everyTrackLaneKey(lane.member), everyMemberLaneKey(lane.track)]
-    } else {
-      laneKeys = [key]
+      scopes.push(routeScope(inc, everyTrackLaneKey(lane.member)))
+      scopes.push(routeScope(inc, everyMemberLaneKey(lane.track)))
     }
-    const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
     const routes = this.servers.takersOf(scopes)
     const orderKey = sequenceKey(inc, key)
     let blockSize: number | undefined
     if (lane.kind === 'control') blockSize = 1
     if (opts?.retain !== true) {
       const mark = this.sequences.next(orderKey, now, { blockSize })
-      return { kind: 'accepted', mark, laneKeys, routes }
+      return { kind: 'accepted', mark, scopes, routes }
     }
     const { owner } = opts
     const retain = ({ sql, sequences, undo }: Transaction) => {
@@ -368,7 +366,7 @@ class RoomAuthority {
       return mark
     }
     const mark = this.transaction(retain, () => true)
-    return { kind: 'accepted', mark, laneKeys, routes }
+    return { kind: 'accepted', mark, scopes, routes }
   }
 
   /** The live head as commits read it, read again once it or a required cell read with it
@@ -405,12 +403,12 @@ class RoomAuthority {
     const head = this.commitSnapshot(now)?.head ?? null
     for (const [inc, payloads] of relays) {
       if (!isOpenIncarnation(head, inc)) continue
-      const routes = this.servers.takersOf([routeScope(inc, PRESENCE_LANE_KEY)])
+      const scopes = [routeScope(inc, PRESENCE_LANE_KEY)]
       this.relayBatches++
       const forward: Forward = {
         inc,
-        laneKeys: [PRESENCE_LANE_KEY],
-        routes,
+        scopes,
+        routes: this.servers.takersOf(scopes),
         payload: encodeRelays(payloads),
         info: { seq: this.relayBatches, timestamp: now },
         owed: false,
@@ -547,10 +545,10 @@ class RoomAuthority {
     const handing = this.handingOn.get(key)
     if (handing !== undefined) return handing
     const { inc, laneKey, seq, timestamp, payload } = handoff
-    const routes = this.servers.takersOf([routeScope(inc, laneKey)])
+    const scopes = [routeScope(inc, laneKey)]
+    const routes = this.servers.takersOf(scopes)
     const info = { seq, timestamp }
-    const laneKeys = [laneKey]
-    const delivery = this.forward({ inc, laneKeys, routes, payload, info, owed: true, lossy: false })
+    const delivery = this.forward({ inc, scopes, routes, payload, info, owed: true, lossy: false })
     const handed = this.settleHandOn(handoff, delivery)
     this.handingOn.set(key, handed)
     return handed
@@ -578,18 +576,16 @@ class RoomAuthority {
   private async deliver({ target, payload, id, accepted, lossy }: Delivered): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const { roomId, inc, lane } = target
-    const { mark, laneKeys, routes } = accepted
+    const { mark, scopes, routes } = accepted
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const keptAs = routeScope(inc, encodeLaneKey(lane))
     let place: Place | undefined
     let before: number[] | undefined
     if (isMessageLane(lane) && !lossy) {
-      const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
-      place = this.kept.keep(keptAs, { scopes, payload, info: mark, id })
+      place = this.kept.keep(scopes[0], { scopes, payload, info: mark, id })
       // A private message that doesn't arrive is told to its sender, and forgotten here.
       if (!owed) before = this.servers.follow(scopes, place.at)
     }
-    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, id, place, before, owed, lossy })
+    const delivery = this.forward({ inc, scopes, routes, payload, info: mark, id, place, before, owed, lossy })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed && place === undefined) {
       // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
@@ -602,7 +598,7 @@ class RoomAuthority {
     if (lost === null) return receipt
     receipt.lost = lost
     // Its sender is told that it was lost.
-    if (place !== undefined) this.kept.forget(keptAs, place)
+    if (place !== undefined) this.kept.forget(scopes[0], place)
     return receipt
   }
 
@@ -610,8 +606,8 @@ class RoomAuthority {
    *  bucket when needed. A relay settles a delivery that is neither owed nor kept at its
    *  intake, and logs subsequent session RPC losses. All others await the session DOs. A
    *  missing receiver counts as a loss for owed deliveries. */
-  private forward({ inc, laneKeys, routes, payload, info, id, place, before, owed, lossy }: Forward): Promise<void> {
-    const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
+  private forward({ inc, scopes, routes, payload, info, id, place, before, owed, lossy }: Forward): Promise<void> {
+    const routed = scopes.map(laneRoute)
     const delivery: BroadcastDelivery = { routes: routed, payload, info, id, place, before }
     if (owed) delivery.owed = true
     if (lossy) delivery.lossy = true
@@ -844,11 +840,11 @@ type Delivered = {
   accepted: AcceptedCommit
   lossy: boolean
 }
-/** A frame committed on `laneKeys`, for the session DO of every route; `owed` where a
+/** A frame committed on `scopes`, for the session DO of every route; `owed` where a
  *  receiver must take it, `lossy` where a newer one of its lane may replace it. */
 type Forward = {
   inc: string
-  laneKeys: readonly string[]
+  scopes: readonly string[]
   routes: MemberPlacement[]
   payload: Uint8Array
   info: OrderingInfo

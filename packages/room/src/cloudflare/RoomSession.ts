@@ -94,13 +94,13 @@ class RoomSession extends RoomCalls {
   }
 
   subscribe({ roomId, inc, lane, registeredBy }: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
-    const laneKey = encodeLaneKey(lane)
+    const scope = routeScope(inc, encodeLaneKey(lane))
     let taking: BackendReceiver
     if (lane.kind === 'presence') taking = eachRelay(receiver)
     else taking = takeOnce(lane, receiver)
     return this.connectionTo(roomId).subscribe({
-      scope: routeScope(inc, laneKey),
-      route: laneRoute(inc, laneKey),
+      scope,
+      route: laneRoute(scope),
       receiver: taking,
       takenByOperation: registeredBy === 'operation',
     })
