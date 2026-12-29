@@ -227,7 +227,6 @@ class Servers implements PartOwner {
   }
 
   onMissed(): void {
-    this.made++
     this.carets.forgetOthers()
     this.owner.onCarets()
     void this.agreeAgain()
