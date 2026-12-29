@@ -2,6 +2,7 @@ export { pluginTransformTelefuncFiles }
 
 import type { Plugin } from 'vite'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
+import { closeCompiler } from '../../shared/transformer/shields/compiler/Compiler.js'
 import { transformTelefuncFileServerSide } from '../../shared/transformer/transformTelefuncFileServerSide.js'
 import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'
@@ -37,6 +38,14 @@ function pluginTransformTelefuncFiles(): Plugin[] {
             for (const file of files) this.addWatchFile(file)
           })
         },
+      },
+      // The end of a build, or of the development server
+      async closeBundle() {
+        // `vite build --watch` goes on after a build.
+        if (isDev || !this.meta.watchMode) await closeCompiler(root)
+      },
+      async closeWatcher() {
+        await closeCompiler(root)
       },
     },
   ]

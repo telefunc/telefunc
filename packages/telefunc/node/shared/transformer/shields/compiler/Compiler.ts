@@ -1,11 +1,11 @@
-export { useProgram }
+export { useProgram, closeCompiler }
 export type { App }
 
-import { API } from 'typescript/async'
 import { getGlobalObject } from '../../../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 import { Program } from './Program.js'
 import { TsConfigs } from './TsConfigs.js'
+import { TypeScriptProcess } from './TypeScriptProcess.js'
 
 type App = {
   root: string
@@ -16,10 +16,10 @@ type App = {
 /** `canChange`: whether files can have changed since the last time */
 type Asked = { telefuncFile: string; canChange: boolean }
 
-/** Runs TypeScript for an app, in a process that ends with this one. The programs in it are kept: loading one takes
- *  most of the time. */
+/** Runs TypeScript for an app, in a process that ends with this one, or once it's closed. The programs in it are kept:
+ *  loading one takes most of the time. */
 class Compiler {
-  private readonly api: API
+  private readonly typescript: TypeScriptProcess
   private readonly tsconfigs: TsConfigs
   /** By their tsconfig */
   private readonly programs = new Map<string | undefined, Program>()
@@ -27,25 +27,28 @@ class Compiler {
   private idle: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly app: App) {
-    this.api = new API({ cwd: app.root })
-    this.tsconfigs = new TsConfigs(this.api)
+    this.typescript = new TypeScriptProcess(app.root)
+    this.tsconfigs = new TsConfigs(this.typescript.api)
   }
 
   /** Calls `use()` with the program of `telefuncFile`, as it's on disk now. One file waits for the other, as loading
    *  the program again ends the one before. */
   use<Result>({ telefuncFile, canChange }: Asked, use: (program: Program) => Promise<Result>): Promise<Result> {
-    const result = this.idle.then(async () => {
+    const { api } = this.typescript
+    const read = async () => {
       const tsconfig = await this.tsconfigs.find(telefuncFile, canChange)
-      const program = getOrCreate(this.programs, tsconfig, () => new Program(this.api, { ...this.app, tsconfig }))
+      const program = getOrCreate(this.programs, tsconfig, () => new Program(api, { ...this.app, tsconfig }))
       await program.refresh(telefuncFile, canChange)
       return use(program)
-    })
+    }
+    const result = this.idle.then(() => this.typescript.use(read))
     this.idle = result.catch(() => {})
     return result
   }
 
   async close(): Promise<void> {
-    await this.api.close()
+    await this.idle
+    await this.typescript.close()
   }
 }
 
@@ -60,8 +63,15 @@ async function useProgram<Result>(asked: Asked, app: App, use: (program: Program
   try {
     return await compiler.use(asked, use)
   } catch (err) {
-    compilers.delete(app.root)
-    await compiler.close()
+    // Not one that was started since
+    if (compilers.get(app.root) === compiler) await closeCompiler(app.root)
     throw err
   }
+}
+
+/** Ends TypeScript's process for the app at `root`. The next telefunc file starts it anew, and reads all files again. */
+async function closeCompiler(root: string): Promise<void> {
+  const compiler = compilers.get(root)
+  compilers.delete(root)
+  await compiler?.close()
 }
