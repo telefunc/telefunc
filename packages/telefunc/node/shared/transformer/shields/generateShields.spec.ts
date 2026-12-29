@@ -180,6 +180,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     'string[] & { length: 2 }',
     'string[] & { 1: string }',
     'Uint8Array & { 0: 1 }',
+    'Date & { [key: string]: string }',
   ])('a type that says more than what the server checks: %s', async (type) => {
     write('narrowed.telefunc.ts', `export async function onCall(a: ${type}) {}`)
     onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'narrowed.telefunc.ts')))
