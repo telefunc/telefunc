@@ -63,6 +63,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     // run that ended.
     if (!this.isKnown) this.replica.hostRunEnded()
     super.told(record)
+    this.releaseFailedRun()
   }
 
   /** The store refused a write that requires `claim`. */
@@ -137,6 +138,13 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
       this.endRun()
       await this.release(run.claim).catch(reportRoomError)
     }
+  }
+
+  /** Where the release of a run that failed did too, this server still holds the host. */
+  private releaseFailedRun(): void {
+    if (this.standsBy || this.run !== null || this.taking !== null) return
+    const holder = this.record?.holder
+    if (holder && this.isHeldHere) void this.release(holder.claim).catch(reportRoomError)
   }
 
   private withdraw(): void {

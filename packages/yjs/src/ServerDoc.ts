@@ -90,7 +90,7 @@ class ServerDoc {
   private async open(): Promise<void> {
     const { servers, storage } = this
     try {
-      if (!(await servers.open(this.home.room, this.home.name))) return await this.endAs('closed')
+      if (!(await servers.open(this.home.room, this.home.name))) return
       let hasLoadedAsHost: boolean
       do {
         // Until this server hosted the doc, the one before it may have saved

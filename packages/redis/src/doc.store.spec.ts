@@ -15,25 +15,29 @@ afterEach(() => void vi.useRealTimers())
 const ROUND_MS = 3_000
 
 /** The app of the other server: it keeps the doc where `openHere()` does. */
-const OTHER_APP = `
+const OTHER_SERVER = `
 const { Doc } = await import('@telefunc/yjs')
 const { setTimeout: sleep } = await import('node:timers/promises')
 const app = new Redis({ host: process.argv[1] })
 const room = await Room.getOrCreate(id)
 let saves = 0
-const doc = await Doc.open({
-  room,
-  name: 'text',
-  load: () => app.getBuffer('app:' + id),
-  save: (bytes) => (saves++, app.set('app:' + id, Buffer.from(bytes))),
-})
+const open = () =>
+  Doc.open({
+    room,
+    name: 'text',
+    load: () => app.getBuffer('app:' + id),
+    save: (bytes) => (saves++, app.set('app:' + id, Buffer.from(bytes))),
+  })`
+
+const OTHER_APP = `${OTHER_SERVER}
+const doc = await open()
 const text = doc.getText()
 const holds = async (word) => {
   while (!text.toString().includes(word)) await sleep(10)
 }`
 
-/** The doc on this server, and how often this server saved it. */
-async function openHere(admin: Redis, id: string) {
+/** The doc on this server, and how often this server saved it, each time once `mayEnd` resolves. */
+async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
   const saved = { times: 0 }
   const room = await Room.getOrCreate(id)
   const doc = await Doc.open({
@@ -42,10 +46,11 @@ async function openHere(admin: Redis, id: string) {
     load: () => admin.getBuffer(`app:${id}`),
     async save(bytes) {
       saved.times++
+      await mayEnd
       await admin.set(`app:${id}`, Buffer.from(bytes))
     },
   })
-  return { room, saved, text: doc.getText() }
+  return { room, doc, saved, text: doc.getText() }
 }
 
 async function storedText(admin: Redis, id: string): Promise<string | null> {
@@ -133,6 +138,45 @@ console.log(saves)`,
       admin.disconnect()
 
       expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '1' })
+    }, 60_000)
+
+    it(`${store.name}: can't be opened while a close waits for a save, and is saved once it is opened again`, async () => {
+      const admin = await reached(store)
+      const id = `doc-refused-${i}`
+      const elsewhere = atAnotherServer(
+        String(admin.options.host),
+        id,
+        `${OTHER_SERVER}
+const told = async (what) => {
+  while (!(await app.exists(what + id))) await sleep(10)
+}
+await told('closing:')
+await open().then(() => console.log('opened'), () => console.log('refused'))
+await app.set('answered:' + id, '')
+await told('saved:')`,
+      )
+      const { promise: saveEnds, resolve: endSave } = Promise.withResolvers<void>()
+      const { room, doc, saved, text } = await openHere(admin, id, saveEnds)
+      text.insert(0, 'milk ')
+      await vi.waitFor(() => expect(saved.times).toBe(1), 10_000)
+      const destroyed = new Promise((resolve) => doc.on('destroy', resolve))
+      let isClosed = false
+      const closing = Doc.close({ room, name: 'text' }).then(() => (isClosed = true))
+      await destroyed
+      await expect(openHere(admin, id)).rejects.toThrow()
+      await admin.set(`closing:${id}`, '')
+      await vi.waitFor(async () => expect(await admin.exists(`answered:${id}`)).toBe(1), 10_000)
+      const wasClosed = isClosed
+      endSave()
+      await closing
+      const again = await openHere(admin, id)
+      again.text.insert(0, 'eggs ')
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs milk '), 10_000)
+      await admin.set(`saved:${id}`, '')
+      const answers = await elsewhere
+      admin.disconnect()
+
+      expect({ wasClosed, answers }).toEqual({ wasClosed: false, answers: ['refused'] })
     }, 60_000)
   }
 })

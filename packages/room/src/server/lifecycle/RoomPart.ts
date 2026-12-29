@@ -209,6 +209,8 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   }
 
   private endAs(cause: PartEnd): void {
-    if (this.isOpen) this.owner.onEnd(cause)
+    if (!this.isOpen) return
+    this.isOpen = false
+    this.owner.onEnd(cause)
   }
 }
