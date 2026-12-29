@@ -128,6 +128,17 @@ describe('shield', () => {
     // Once an asynchronous schema ended, the telefunction still has the context of its caller
     const getUser = shield(length, async () => getContext<{ user: string }>().user)
     expect(await provideTelefuncContext({ user: 'a' }, () => getUser('b'))).toBe('a')
+    // Each pull reads the context of the call, also once the caller is in another one
+    const users = shield(length, async function* () {
+      yield getContext<{ user: string }>().user
+      yield getContext<{ user: string }>().user
+    })
+    const reading = provideTelefuncContext({ user: 'inner' }, () => users('a'))
+    const read: string[] = []
+    await provideTelefuncContext({ user: 'outer' }, async () => {
+      for await (const user of reading) read.push(user)
+    })
+    expect(read).toEqual(['inner', 'inner'])
     await expect(count(1 as never)).rejects.toThrow(ShieldValidationError)
     await expect(count(1 as never).next()).rejects.toThrow(ShieldValidationError)
     const syncCount = shield(shield.type.number, (n) =>
