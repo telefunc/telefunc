@@ -449,6 +449,20 @@ it('takes a time that grows with the number of types', { timeout: 8_000 }, async
   expect(await generate('many.telefunc.ts', [], ['on999'])).toContain('__setShields')
 })
 
+it('reads thousands of types that lead to each other', async () => {
+  const count = 8_000
+  const nodes = Array.from(
+    { length: count },
+    (_, i) => `interface Node${i} { id: ${i}; next?: Node${(i + 1) % count} }`,
+  )
+  const all = nodes.map((_, i) => `a${i}?: Node${i}`)
+  const code = `interface All { ${all.join('; ')} }\nexport async function onLoad(a: All | (() => void)) {}`
+  write('nodes.telefunc.ts', `${nodes.join('\n')}\n${code}`)
+  const { onLoad } = await load('nodes.telefunc.ts')
+  expect(await isCallAccepted(onLoad, [{ a1: { id: 1, next: { id: 2 } } }])).toBe(true)
+  expect(await isCallAccepted(onLoad, [{ a1: { id: 1, next: { id: 1 } } }])).toBe(false)
+})
+
 it.each([
   [false, true, true],
   [{ dev: false }, true, false],

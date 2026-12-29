@@ -66,7 +66,7 @@ class TableMaker {
       }
       for (const ref of getRefs(read)) getOrCreate(holders, this.resolve(ref), () => []).push(place)
     }
-    // This loop also goes over the types that it adds
+    // These loops also go over the types that they add
     for (const place of found) {
       for (const holder of holders.get(place) ?? []) found.add(holder)
     }
@@ -74,16 +74,15 @@ class TableMaker {
     for (const place of found) {
       if (this.getEntry(place).kind === 'union') this.addParts(place, compared)
     }
+    for (const place of compared) this.addParts(place, compared)
     return new Set([...found, ...compared])
   }
 
-  /** Adds all that the type at `place` is made of. */
+  /** Adds the types that the one at `place` is made of. */
   private addParts(place: number, parts: Set<number>): void {
     for (const ref of getRefs(this.getEntry(place))) {
       const part = this.resolve(ref)
-      if (typeof part === 'string' || parts.has(part)) continue
-      parts.add(part)
-      this.addParts(part, parts)
+      if (typeof part === 'number') parts.add(part)
     }
   }
 
