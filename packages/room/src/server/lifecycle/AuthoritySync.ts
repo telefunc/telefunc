@@ -258,7 +258,7 @@ class AuthoritySync {
     if (baseline === null || !this.current()) return
     const mark = await this.controlMark(getRoomPlane().direct)
     if (mark <= Math.max(baseline, this.received, this.covered)) return
-    const reached = createDeferred<void>()
+    const reached = createDeferred()
     const waiter = { seq: mark, reached: () => reached.resolve() }
     this.waiters.add(waiter)
     try {
