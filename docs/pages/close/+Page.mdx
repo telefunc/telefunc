@@ -83,7 +83,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 | API | Side | Graceful / immediate | Closes |
 |---|---|---|---|
-| `close(value)` | client | Graceful | Everything in the returned value (walked recursively) |
+| `close(value)` | client | Graceful | Everything in the returned value (walked recursively), or one value of it |
 | `gen.return()` / `break` | client | Graceful | One `AsyncGenerator` |
 | `reader.cancel()` | client | Graceful | One `ReadableStream` |
 | <Link href="/channel#channel-methods"><code>channel.close()</code></Link> | client & server | Graceful | One `Channel` / `BroadcastChannel` (both ends) |
@@ -97,7 +97,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 ## `close()`
 
-Gracefully closes *all* streams: in one call, it closes every stream the telefunction call opened.
+Gracefully closes *all* streams: in one call, it closes every stream the telefunction call opened. Pass one of them to close only that one.
 
 ```ts
 // Environment: client
@@ -110,7 +110,10 @@ const result = await onLoadDashboard()
 // Read what you need...
 const { value } = await result.stream.next()
 
-// Then close everything at once
+// Close one of them
+close(result.channel)
+
+// Or everything at once
 close(result)
 ```
 

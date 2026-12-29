@@ -6,7 +6,7 @@ import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setAbortController } from '../../../client/abort.js'
-import { setCloseHandlers, type CloseHandler } from '../../../client/close.js'
+import { setCloseHandler, addCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -31,7 +31,6 @@ type DirectCall = {
   abort: CallAbort
   gcRegistry: GcRegistry
   context: Context | null
-  closeHandlers: WeakMap<object, CloseHandler>
 }
 
 /** The call of a client that `new Telefunc({ telefunctions, client })` bound: the telefunction runs in this process, in
@@ -63,12 +62,12 @@ async function runDirect(
   }
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
-  const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context, closeHandlers: new WeakMap() }
+  const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context }
   const ret = ownLiveValues(value, call, new WeakMap())
   // As over HTTP, `close()` and `abort()` take what the call returned.
-  if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
-    setAbortController(ret, abort.controller)
-    setCloseHandlers(ret, call.closeHandlers)
+  if (isObjectOrFunction(ret)) {
+    if (Object.isExtensible(ret)) setAbortController(ret, abort.controller)
+    addCloseHandlers(ret, [])
   }
   return ret
 }
@@ -150,7 +149,7 @@ function ownReads(
   const value = toValue(generator)
   // The GC registry keeps `close`, which keeps the generator, not `value`.
   ownValue(value, { close, abort: reading.abort, onEnd }, call)
-  call.closeHandlers.set(value, close)
+  setCloseHandler(value, close)
   return value
 }
 
@@ -168,7 +167,7 @@ function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<o
     // Nothing can read a generator that comes after close() or the call's abort
     if (isStopped) return void value.return(undefined).catch(() => {})
     const generator = ownLiveValues(value, call, owned) as object
-    call.closeHandlers.set(promise, call.closeHandlers.get(generator)!)
+    shareCloseHandlers(promise, generator)
     resolve(generator)
   }, reject)
   const close = () => stop(new Error('Stream ended before promise resolved'))
@@ -176,7 +175,7 @@ function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<o
   // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
   promise.then(forgetAbort, forgetAbort)
   const closeValue = isPendingCall(source) ? addAsyncGeneratorMethods(promise, { stop: close }) : close
-  call.closeHandlers.set(promise, closeValue)
+  setCloseHandler(promise, closeValue)
   return promise
 }
 
