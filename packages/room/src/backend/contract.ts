@@ -168,14 +168,13 @@ type HeadExchangeResult =
 type CommitKept = 'delivered' | 'stored'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the
- *  write, by the authority's clock (at once where it is negative): a read then lists it
- *  among `lapsed`, and a commit that requires it as a target refuses (`RequiredCells`). A
- *  write without it leaves a cell that never lapses. */
+ *  write, by the authority's clock (at once where it is negative): it stays there, and a
+ *  read lists it among `lapsed`. A write without it leaves a cell that never lapses. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key
- *  past `of` and, where that cell is there and hasn't lapsed, the cell `target` + its
- *  bytes, in the same turn: a reference the driver follows without decoding a cell. */
+ *  past `of` and, where that cell is there, the cell `target` + its bytes, in the same
+ *  turn: a reference the driver follows without decoding a cell. */
 type CellsBeside = { of: string; reference: string; target: string }
 
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
@@ -201,7 +200,7 @@ type CellsRead =
       /** The keys of the cells found that lapsed before `now` (`CellMutation`). */
       lapsed: Set<string>
       /** With `beside`: by the key of each cell under `of` whose reference is there, the
-       *  cell it names, `null` where that cell is absent or lapsed. */
+       *  cell it names, `null` where that cell is absent. */
       beside?: Map<string, Uint8Array | null>
     }
   | StaleIncarnation
@@ -228,8 +227,8 @@ type CellsExchangeResult =
   | StaleIncarnation
 
 /** Cells a commit requires, checked in its atomic step: each of `keys` is there, and with
- *  `beside`, each of them under `of` has a reference whose target is there and hasn't
- *  lapsed. A commit that finds one that doesn't hold is `stale-cell`, with its key. */
+ *  `beside`, each of them under `of` has a reference whose target is there. A commit that
+ *  finds one that doesn't hold is `stale-cell`, with its key. */
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
 /** `owner`: with `retain`, the member the frame is from;

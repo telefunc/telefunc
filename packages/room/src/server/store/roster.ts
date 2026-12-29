@@ -24,16 +24,15 @@ import {
 import { reapLeases } from './lease.js'
 
 // The room's members as read from its cells, each read after reaping the lapsed
-// leases it found. A member counts only while it hosts: the lease it joined under,
-// read beside its record in the same turn, is there and not lapsed, as the store
-// gives it beside the record.
+// leases it found. A member counts only while it hosts: the cell of the lease it
+// joined under, read beside its record in the same turn, is there.
 
-/** The members that host, and the ids of those a read left out as their lease can't. */
+/** The members that host, and the ids of those a read left out as their lease ended. */
 type Roster = { members: MemberSnapshot[]; leaving: ReadonlySet<string> }
 
 /** Whether the member whose record is `key` in `read` hosts: the read gives its lease
- *  beside it, as it does only for a live lease. A member is written and removed with its
- *  lease's reference, so a record read without one is a bug. */
+ *  beside it until that ended. A member is written and removed with its lease's reference,
+ *  so a record read without one is a bug. */
 function hosts(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean {
   const lease = read.beside?.get(key)
   if (lease === undefined) {
@@ -44,18 +43,15 @@ function hosts(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean
 
 const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
 
-/** Live members, read again after a lapsed lease's were removed. */
+/** The members that host, read again after a lapsed lease's were removed. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
   return await reapAndRead(store, room, () => readRoster(store, room))
 }
 
-/** What `read` reads, or reads again once each lapsed lease had its last call or was
- *  ended. The leases are read first: one that another server gives its last call between
- *  the two reads hosts in the second. */
+/** What `read` reads, or reads again once a lapsed lease was ended. */
 async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () => Promise<T>): Promise<T> {
   const [{ lapsed }, value] = await Promise.all([readPrefixAt(store, room, LEASE_CELL_PREFIX), read()])
-  if (lapsed.size === 0) return value
-  await reapLeases(store, room, lapsed)
+  if (!(await reapLeases(store, room, lapsed))) return value
   return await read()
 }
 
