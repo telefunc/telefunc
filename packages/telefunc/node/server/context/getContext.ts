@@ -80,8 +80,9 @@ function composeContext(provided: object | null | undefined): Context {
 /** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers
  *  other users' messages gets no user's context, whoever's code delivered the message. */
 function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
-  // Outside any context there is none to withhold.
-  if (!getRawContext()) return fn(...args)
+  const raw = getRawContext()
+  // Nothing to withhold: outside any context, or in a withheld one without a request of its own.
+  if (!raw || (raw[WITHHELD_CONTEXT] && !raw[REQUEST_CONTEXT])) return fn(...args)
   return restoreContext(withheldContext(), () => fn(...args))
 }
 
