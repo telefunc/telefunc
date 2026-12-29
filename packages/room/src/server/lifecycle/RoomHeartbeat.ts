@@ -88,7 +88,8 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.timer && !this.hosting.owes) this.beatEvery(getRoomPlane().checkInMs)
+    if (this.hosting.owes || this.demandExchange.owes) return
+    if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
   /** A check-in between two beats: one that fails is tried again as a beat is. */

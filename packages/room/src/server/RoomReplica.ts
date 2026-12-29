@@ -151,7 +151,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
-    this.hosting = new RoomHosting({ incarnation, onFailed: () => this.heartbeat.sooner() })
+    const onFailed = () => this.heartbeat.sooner()
+    this.hosting = new RoomHosting({ incarnation, onFailed })
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,
@@ -163,7 +164,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       ownedMembers: this.owners,
       publishedTracks: this.publishedTracks,
     })
-    this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand })
+    this.demandExchange = new DemandExchange({ incarnation, incomingDemand: this.incomingDemand, onFailed })
     const { model, demandExchange } = this
     this.presenceExchange = new PresenceExchange({
       incarnation,
