@@ -20,8 +20,8 @@ interface LaneSubscriptionOwner {
     registeredBy?: RoomSubscriptionSource['registeredBy'],
   ): BackendSubscription
   onLaneDelivery(lane: LaneSubscription, payload: Uint8Array, info: OrderingInfo): void
-  /** The lane is ready again after a loss, or ended for good: its incarnation was
-   *  dropped, or it failed. */
+  /** The control lane is ready again after a loss, or a lane ended for good: its
+   *  incarnation was dropped, or it failed. */
   onDeliveriesLost(): void
   onLanePending(lane: LaneSubscription, pending: boolean): void
 }
@@ -86,8 +86,9 @@ class LaneSubscription {
       if (state === 'lost') {
         this.ensurePendingReady()
       } else if (state === 'ready') {
-        // Delivering already, it was lost since.
-        if (this._delivering) this.owner.onDeliveriesLost()
+        // Delivering already, it was lost since. A check-in finds what the control lane
+        // dropped, and nothing of what another did.
+        if (this._delivering && this.address.kind === 'control') this.owner.onDeliveriesLost()
         this.settleReady()
       } else if (state === 'closed') {
         void this.ended(subscription)
