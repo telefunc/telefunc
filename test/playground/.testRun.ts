@@ -11,6 +11,7 @@ import {
   fetchHtml,
   editFile,
   editFileRevert,
+  sleep,
 } from '@brillout/test-e2e'
 import { testCounter } from '../utils'
 
@@ -122,12 +123,15 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       await autoRetry(async () => expect(await callOnLoad(aged)).deep.equal({ status: 200, message: 'Welcome Jon' }))
       expect(await callOnLoad(jon)).deep.equal(REFUSED)
 
+      // Vite's watcher ignores a second change to the same file within 50 ms.
+      await sleep(100)
       editFile('./pages/index/User.ts', (code) => code.replace('age: number', 'age: Missing'))
       await autoRetry(async () => expect((await callOnLoad(jon)).status).toBe(500))
       expectLog("The type of the argument `0.age` of `onLoad()` isn't known to TypeScript", {
         filter: (log) => log.logSource === 'stderr',
       })
 
+      await sleep(100)
       editFileRevert()
       await autoRetry(async () => expect(await callOnLoad(jon)).deep.equal({ status: 200, message: 'Welcome Jon' }))
       expectLog('Shield Validation Error', { filter: (log) => log.logSource === 'stderr' })
