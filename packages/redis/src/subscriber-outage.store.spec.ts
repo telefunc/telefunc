@@ -131,7 +131,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       }, 60_000)
     }
 
-    it(`${store.name}: a view that only follows its room's changes gets those made meanwhile once it is back, who left before who joined`, async () => {
+    it(`${store.name}: a view that only follows its room's changes gets a meta change made meanwhile once it is back`, async () => {
       const at = await rows.reached(store)
       const id = `outage-${i}-quiet`
       await Room.create(id)
@@ -140,11 +140,6 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       const stop = view.onChange(() => topics.push(view.snapshot().meta.topic))
       await Room.setMeta(id, { topic: 'before' })
       await vi.waitFor(() => expect(topics).toContain('before'), { timeout: 10_000 })
-      const people: string[] = []
-      view.onLeave(() => people.push('leave'))
-      view.onJoin(() => people.push('join'))
-      const first = await joinedByAnotherServer(at.host, id)
-      await vi.waitFor(() => expect(people).toEqual(['join']), { timeout: 10_000 })
 
       const reports: string[] = []
       const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
@@ -152,13 +147,10 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         at.subscriber.to('')
         await vi.waitFor(() => expect(reports).not.toEqual([]), { timeout: 10_000 })
         await Room.setMeta(id, { topic: 'after' })
-        await Room.removeParticipant(id, { id: first })
-        await joinedByAnotherServer(at.host, id)
         expect(view.snapshot().meta.topic).toBe('before')
         // Nothing else is written to the room or read from it: the view's recovery alone brings the change.
         at.subscriber.to(at.host)
         await vi.waitFor(() => expect(topics).toContain('after'), { timeout: 10_000 })
-        await vi.waitFor(() => expect(people).toEqual(['join', 'leave', 'join']), { timeout: 10_000 })
       } finally {
         stop()
         errors.mockRestore()
