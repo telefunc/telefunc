@@ -360,7 +360,7 @@ export default {
 }
 ```
 
-Set up the Worker as in <Link href="/stream/cloudflare" />, with `telefunc()` in its Vite config.
+Keep `server/index.ts` as your Worker. Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, and import `'./server/index.ts'` in `cloudflare.config.ts`.
 :::
 
 ### 3. Call them

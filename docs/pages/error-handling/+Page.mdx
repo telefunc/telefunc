@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 If the connection drops after the server saves a to-do, the browser may never get the answer. Ask the user to check the list before trying again.
 
-In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`. Replace the last two lines of `add()`, after validation, with this block.
+In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`. Replace the last two lines of `add()` with this block.
 
 ```tsx ts-only
 try {

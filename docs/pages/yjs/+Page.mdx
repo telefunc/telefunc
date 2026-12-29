@@ -117,7 +117,7 @@ import { onOpenDoc } from './Editor.telefunc'
 
 // Render it inside <Suspense>, with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
-  const { data, refetch } = useSuspenseQuery({
+  const { data, refetch, isFetching } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
     staleTime: 'static', // The document stays current by itself
@@ -141,7 +141,7 @@ export function RichEditor({ docId }: { docId: string }) {
   if (isClosed && !lost) return <p>Document closed.</p>
   return (
     <>
-      {isClosed && <button onClick={() => refetch()}>Reconnect</button>}
+      {isClosed && <button disabled={isFetching} onClick={() => refetch()}>Reconnect</button>}
       <EditorContent editor={editor} />
     </>
   )

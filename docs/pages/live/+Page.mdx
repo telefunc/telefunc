@@ -109,7 +109,7 @@ await sql`select * from todos`.execute(db).live()
 
 ## 4. Show it
 
-With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. The same `watch()` works with React, Vue, Solid, Svelte and Angular. For the React setup, <Link href="/realtime#3-watch-it-in-the-browser">add the provider</Link> first.
+With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. The same `watch()` works with React, Vue, Solid, Svelte and Angular. In React, install `@tanstack/react-query` and <Link href="/realtime#3-watch-it-in-the-browser">add the provider</Link>.
 
 ```tsx
 // TodoList.tsx
@@ -119,16 +119,16 @@ import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onLoad } from './TodoList.telefunc'
 
-function TodoList({ userId }: { userId: string }) {
+export default function TodoList() {
   const { data: todos } = useQuery({
-    queryKey: ['todos', userId],
+    queryKey: ['todos'],
     queryFn: watch(onLoad), // [!code highlight]
   })
   return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
 
-Open the <Link href="/realtime#3-watch-it-in-the-browser">form from Make it live</Link> in another tab and add a to-do. This list updates too.
+<Link href="/realtime" /> adds a form to this list, to try it with two tabs.
 
 If your function takes arguments, pass them after the function, as in `watch(onLoadProject, projectId)`.
 

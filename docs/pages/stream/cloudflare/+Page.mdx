@@ -13,7 +13,7 @@ npm install --save-dev vite @cloudflare/vite-plugin cf
 
 Add the Telefunc handler to your Worker:
 
-```ts
+```ts ts-only
 // worker.ts
 // Environment: server
 
@@ -56,7 +56,7 @@ export default defineConfig({
 
 Build the Worker with Telefunc's Vite plugin and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
 
-```ts
+```ts ts-only
 // vite.config.ts
 
 import { defineConfig } from 'vite'
@@ -89,7 +89,7 @@ The first run writes the types of your Worker, such as `Env`, to `.cloudflare/ty
 
 Tell your functions who's calling, for <Link href="/getContext">`getContext()`</Link>:
 
-```ts
+```ts ts-only
 // worker.ts
 // Environment: server
 
