@@ -98,7 +98,7 @@ function initSchema(sql: SqlStore): void {
     CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
-       lapses_at INTEGER, PRIMARY KEY (inc, key));
+       lapses_at INTEGER, PRIMARY KEY (inc, key)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS expiring_cell
       (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key));
     CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
@@ -112,7 +112,6 @@ function initSchema(sql: SqlStore): void {
     CREATE TABLE IF NOT EXISTS handoff
       (inc TEXT NOT NULL, seq INTEGER NOT NULL, lane_key TEXT NOT NULL, ts INTEGER NOT NULL, payload BLOB NOT NULL,
        resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq));
-    DROP TABLE IF EXISTS stored_answer;
     CREATE TABLE IF NOT EXISTS join_answer
       (scope TEXT PRIMARY KEY, inc TEXT NOT NULL, commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT,
        kept_until INTEGER NOT NULL) WITHOUT ROWID;

@@ -15,7 +15,7 @@ import {
   markHandled,
   unrefTimer,
 } from 'telefunc/__internal'
-import { publicTrack, type BinaryFrame } from '../shared/binary.js'
+import { isMemberId, publicTrack, type BinaryFrame } from '../shared/binary.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import {
   DM_FAILURE,
@@ -36,7 +36,6 @@ import type {
   RoomResult,
   RoomDmEnvelope,
   SenderStamp,
-  MemberSnapshot,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import type { ParticipantMeta, PresenceState, RoomSendReceipt, Sender } from '../types.js'
@@ -45,14 +44,10 @@ import { reportRoomError } from './common/reportRoomError.js'
 import {
   SEMANTIC_LANE,
   acceptedOrThrow,
-  commitFitsBeforeWriting,
   commitLane,
   deliveredOrThrow,
   encodeRoomRecord,
   inboxOf,
-  type CommitFitsBeforeWriting,
-  type CommitsOf,
-  type SizedCommit,
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
 import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store/dmReplies.js'
@@ -318,44 +313,49 @@ class RoomWrites {
     return await getRoomPlane().call((store) => this.publishDmIn(store, dm))
   }
 
-  /** The DM as steps of the call `store` is of: the reap that finding the recipient may
-   *  do, its `send` rule, the send, and its after-send hook. */
+  /** The DM as steps of the call `store` is of. Its commit refuses one over the size, and one
+   *  to a member that isn't in the room, so only a rule or a hook has the recipient looked up. */
   private async publishDmIn(store: RoomStore, input: DmInput): Promise<RoomSendReceipt> {
     const { actor, from, to, data, ackId, field } = input
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const rule = pageRule(this.owner, 'send', actor)
-    const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
-    const dm = new ParticipantDm(inbox.lane, () => {
-      const envelope: RoomDmEnvelope = {
-        __r: 'dm',
-        to,
-        from,
-        ...this.stampedSender(from, this.memberSender(from)),
-        data,
-      }
-      if (ackId) envelope.ackId = ackId
-      if (field !== undefined) envelope.field = field
-      return envelope
-    })
+    // A page may name anyone: what is no member's id makes no lane.
+    if (!isMemberId(to)) throw participantGoneError(to)
+    const onAfterSend = this.owner.permissions?.onAfterSend
+    const sender = this.memberSender(from)
+    const envelope: RoomDmEnvelope = { __r: 'dm', to, from, ...this.stampedSender(from, sender), data }
+    if (ackId) envelope.ackId = ackId
+    if (field !== undefined) envelope.field = field
+    let payload = encodeRoomRecord(envelope)
+    if (rule === null && onAfterSend === undefined) return await this.commitDm(store, envelope, payload)
+    // Its size is checked before the lookup, whose reap may write, and before the rule.
+    const { lane } = inboxOf(this.incarnation.id, this.incarnation.inc, to)
+    store.assertCommittable(lane, payload, 'delivered')
     const send = async (target: Sender | null) => {
       if (!target) throw participantGoneError(to)
-      // Its size is checked before the rule, whether the view or the store listed the recipient.
-      let payload = dm.checked(store)
-      const sender = this.memberSender(from)
       if (rule !== null) {
         await rule(sender, target, data)
-        payload = dm.encode()
+        // The rule may have changed the message it was given.
+        payload = encodeRoomRecord(envelope)
       }
-      const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })
-      const info = deliveredOrThrow(this.incarnation.id, committed)
-      const onAfterSend = this.owner.permissions?.onAfterSend
-      if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
+      const info = await this.commitDm(store, envelope, payload)
+      if (onAfterSend !== undefined) await runAfterHook(() => onAfterSend(sender, target, data, info))
       return info
     }
     const entry = this.replica.model.entry(to)
     if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
-    const step = () => this.readMember(to, store, commitFitsBeforeWriting(store, dm))
-    return await store.sendAfterStep(this.incarnation.id, { bytes: () => dm.encode().byteLength, step, send })
+    const step = () => this.readMember(to, store)
+    return await store.sendAfterStep(this.incarnation.id, { bytes: () => payload.byteLength, step, send })
+  }
+
+  private async commitDm(
+    store: RoomStore,
+    { from, to }: RoomDmEnvelope,
+    payload: Uint8Array,
+  ): Promise<RoomSendReceipt> {
+    const { id, inc } = this.incarnation
+    const required = hostedMembers(from, to)
+    return deliveredOrThrow(id, await commitLane(store, inboxOf(id, inc, to), payload, { required }))
   }
 
   /** A sender that left had its wait failed by its leave; only a closed room is an
@@ -373,48 +373,11 @@ class RoomWrites {
   }
 
   /** A member the view doesn't list. The reads and writes, a reap of a lapsed lease among
-   *  them, are steps of the call `store` is of, which runs `fits` before them. */
-  private async readMember(id: string, store: RoomStore, fits: CommitFitsBeforeWriting): Promise<Sender | null> {
-    const [member] = await reapAndReadMembersById(store, this.incarnation, [id], fits)
+   *  them, are steps of the call `store` is of. */
+  private async readMember(id: string, store: RoomStore): Promise<Sender | null> {
+    const [member] = await reapAndReadMembersById(store, this.incarnation, [id])
     if (member === undefined) return null
     return senderSnapshot(id, member.meta, member.identity ?? null)
-  }
-}
-
-/** A participant's DM to one member, checked for its size before the `send` rule runs: by
- *  the lookup that finds the member in the store, before that lookup's reap, or else by
- *  `checked()` once the view lists it. A rule may change the message it is given, so
- *  where one ran, the message it let through is encoded again, and its commit applies the
- *  store's size rule to it; else the bytes checked are the bytes committed. */
-class ParticipantDm implements CommitsOf {
-  private message: RoomDmEnvelope | null = null
-  /** The bytes the lookup checked, where it found the member. */
-  private encoded: Uint8Array | null = null
-
-  /** `envelope` is made once, with the sender as it is before the rule waits. */
-  constructor(
-    private readonly lane: LaneId,
-    private readonly envelope: () => RoomDmEnvelope,
-  ) {}
-
-  commits(members: readonly MemberSnapshot[]): SizedCommit[] {
-    if (members.length === 0) return []
-    this.encoded ??= this.encode()
-    return [{ lane: this.lane, payload: this.encoded, kept: 'delivered' }]
-  }
-
-  /** The envelope's bytes, checked against `store`'s size rule unless the lookup did. */
-  checked(store: RoomStore): Uint8Array {
-    if (this.encoded !== null) return this.encoded
-    const payload = this.encode()
-    store.assertCommittable(this.lane, payload, 'delivered')
-    return payload
-  }
-
-  /** The message the envelope holds, encoded as it is now. */
-  encode(): Uint8Array {
-    this.message ??= this.envelope()
-    return encodeRoomRecord(this.message)
   }
 }
 
