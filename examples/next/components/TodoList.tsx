@@ -7,7 +7,6 @@ import { onNewTodo } from './TodoList.telefunc'
 
 function TodoList({ todoItemsInitial }: { todoItemsInitial: { text: string }[] }) {
   const [todoItems, setTodoItems] = useState(todoItemsInitial)
-  const [text, setText] = useState('')
   return (
     <>
       <ul>
@@ -16,15 +15,13 @@ function TodoList({ todoItemsInitial }: { todoItemsInitial: { text: string }[] }
         ))}
         <li>
           <form
-            onSubmit={async (ev) => {
-              ev.preventDefault()
-              setText('')
+            action={async (formData) => {
+              const text = String(formData.get('text'))
               const { todoItems } = await onNewTodo({ text })
               setTodoItems(todoItems)
             }}
           >
-            <input type="text" onChange={(ev) => setText(ev.target.value)} value={text} />{' '}
-            <button type="submit">Add to-do</button>
+            <input type="text" name="text" /> <button type="submit">Add to-do</button>
           </form>
         </li>
       </ul>
