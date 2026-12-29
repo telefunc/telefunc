@@ -93,10 +93,9 @@ function Page() {
         const { channel, room } = channels.current
         const from = param('page')
         const me = await room.join({ meta: { name: from } })
-        for (let n = 1; n <= PUBLISHES; n++) {
-          void channel.publish({ from, n })
-          void me.publish({ from, n })
-        }
+        const publishes: Promise<unknown>[] = []
+        for (let n = 1; n <= PUBLISHES; n++) publishes.push(channel.publish({ from, n }), me.publish({ from, n }))
+        await Promise.all(publishes)
         return 'published'
       })}
       {card('order-received', async () => order.current)}

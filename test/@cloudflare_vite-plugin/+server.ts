@@ -48,15 +48,26 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       override take(frames: Frame[]) {
         frames.forEach(trace)
         // A batch no test acts on goes to the session as it came.
-        if (frames.every((frame) => effectOf(frame) === null)) return link.take(frames)
+        if (frames.every((frame) => effectOf(frame) === null && !isRestart(frame))) return link.take(frames)
         return super.take(frames)
       }
     })(async (frame) => {
       await effectOf(frame)?.()
-      const [answer] = await link.take([frame])
+      const answering = link.take([frame])
+      this.resetOnce(frame)
+      const [answer] = await answering
       if (answer.ok) return answer.value
       throw answer.error.error
     })
+  }
+
+  /** Test-only: the object resets as it took the 15th message of the page named `restart`, before it answers it or
+   *  any before it. */
+  private resetOnce(frame: Frame): void {
+    const object = this.ctx.id.toString()
+    if (!isRestart(frame) || resetObjects.has(object)) return
+    resetObjects.add(object)
+    this.ctx.abort('Test: the object was reset')
   }
 
   /** Test-only: records the forwards and deliveries of the message `/__region-trace` names. */
@@ -125,7 +136,8 @@ type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array
 type Frame =
   | { kind: 'forward'; delivery: DeliveryRequest; members: string[] }
   | { kind: 'deliver'; delivery: DeliveryRequest }
-  | { kind: 'call' | 'publish' }
+  | { kind: 'publish'; request: Pick<DeliveryRequest, 'payload'> }
+  | { kind: 'call'; method: string; args: unknown[] }
 type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: { error: unknown } }
 type SessionLink = RpcTarget & { take(frames: Frame[]): Promise<TakeAnswer[]> }
 
@@ -162,6 +174,7 @@ async function withClockAhead<T>(ms: number, work: () => Promise<T>): Promise<T>
 }
 const refusedConnections = new Set<string>()
 const refusedDeliveries = new Set<string>()
+const resetObjects = new Set<string>()
 let roomCalls: { object: string | null; method: string; room: unknown }[] | null = null
 
 // Test-only: the Room deliveries of the message `/__region-trace` names, as the regions test counts them.
@@ -174,8 +187,16 @@ function isTraced({ routes, payload }: DeliveryRequest): boolean {
   if (tracedMessage === null || !routes.some(({ key }) => key.startsWith('__telefunc_room__:'))) return false
   return payloadText({ routes, payload }).includes(tracedMessage)
 }
-function payloadText({ payload }: DeliveryRequest): string {
+function payloadText({ payload }: Pick<DeliveryRequest, 'payload'>): string {
   return typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
+}
+/** Whether the frame publishes the 15th message of the page named `restart`. */
+function isRestart(frame: Frame): boolean {
+  let payload: unknown
+  if (frame.kind === 'publish') payload = frame.request.payload
+  if (frame.kind === 'call' && frame.method === 'commitLane') payload = frame.args[1]
+  if (typeof payload !== 'string' && !(payload instanceof Uint8Array)) return false
+  return payloadText({ payload }).includes('"from":"restart","n":15}')
 }
 const TEST_COLO = /(?:^|;\s*)test-colo=([A-Z]+)/
 const TEST_SESSION = /(?:^|;\s*)test-session=([\w-]+)/

@@ -38,7 +38,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
       // testRefusedPresence()'s authority refuses a connection, and the subscription it ended is reported.
       log.logText.includes('Test: the authority refused the connection') ||
       log.logText.includes('Backend subscription closed: text:refused-presence') ||
-      // testEndedConnection() resets a key's authority, which workerd reports.
+      // testEndedConnection() and testRestartWhilePublishing() reset an object, which workerd reports.
       log.logText.includes('Test: the object was reset') ||
       // testRoomStorage()'s server listener throws, as a test of what Room does then.
       log.logText.includes('Test: a listener throws') ||
@@ -73,6 +73,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   testRoom()
   // Under `vite dev`, @cloudflare/vite-plugin awaits each Durable Object call apart, so one stub's calls can run out of order.
   if (!isDev) testRoomOrderAcrossSessions()
+  if (!isDev) testRestartWhilePublishing()
   if (!isDev) testRoomJoinRoundTrip()
   testRoomJoinInbox()
   testRoomAcrossSessions()
@@ -722,6 +723,21 @@ function testRoomOrderAcrossSessions() {
         expect({ lane, second: fieldOf(second, lane) }).deep.equal({ lane, second: fieldOf(first, lane) })
       }
     })
+    for (const page of pages) await page.context().close()
+  })
+}
+
+function testRestartWhilePublishing() {
+  test("Room and Broadcast: what a page publishes as the room's and the key's Durable Object restart reaches each session once, in order, and no publish fails", async () => {
+    const pages = await openSessions(crypto.randomUUID(), ['restart', 'listens'])
+    for (const page of pages) expect(await clickRoomCard(page, 'order-subscribe')).toBe('subscribed')
+    expect(await clickRoomCard(present(pages[0], 'the page that publishes'), 'order-publish')).toBe('published')
+    const messages = Array.from({ length: 30 }, (_, i) => `restart:${i + 1}`)
+    for (const page of pages) {
+      await autoRetry(async () => {
+        expect(await clickRoomCard(page, 'order-received')).deep.equal({ broadcast: messages, room: messages })
+      })
+    }
     for (const page of pages) await page.context().close()
   })
 }
