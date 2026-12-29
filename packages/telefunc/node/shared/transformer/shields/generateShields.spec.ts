@@ -119,6 +119,11 @@ export async function onGrow(a: Grow<string>) {}`,
     ],
     [
       'an uppercase text',
+      'export async function onOrder(id: Uppercase<string>) {}',
+      ['`0` of `onOrder()` is a text pattern that only TypeScript can check (use `string`)'],
+    ],
+    [
+      'an uppercase text inside another one',
       'export async function onOrder(id: `${Uppercase<string>}_ID`) {}',
       ['`0` of `onOrder()` is a text pattern that only TypeScript can check (use `string`)'],
     ],
@@ -139,7 +144,7 @@ export async function onGrow(a: Grow<string>) {}`,
     ],
     [
       'a class',
-      'export async function onCreate(a: { type: new () => Date }) {}',
+      'export async function onCreate(a: { type: { new (): Date; tag: string } }) {}',
       ['`0.type` of `onCreate()` can only be checked by TypeScript'],
     ],
     [

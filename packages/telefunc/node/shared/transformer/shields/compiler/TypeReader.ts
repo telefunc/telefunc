@@ -43,6 +43,8 @@ class TypeReader {
     const constraint = yield* getConstraint(type, this.program.checker)
     if (typeof constraint === 'string') return this.queue.giveUp(type, task, constraint)
     if (constraint.id !== type.id) return this.queue.add(constraint, task)
+    // `Uppercase<string>`
+    if (type.isStringMappingType()) return this.queue.giveUp(type, task, TEXT_PATTERN)
     if (type.isTemplateLiteralType()) return yield* this.readTemplate(type, task)
     if (type.isTupleType()) return yield* this.lists.read(type, task)
     return yield* this.readObject(type, task)
@@ -79,10 +81,12 @@ class TypeReader {
 
   private *readObject(type: Type, at: Task): Questions<Entry | Ref> {
     const { checker } = this.program
-    const [properties, signatures] = yield* all(
+    const [properties, signatures, constructors] = yield* all(
       checker.getPropertiesOfType.gen(type),
       checker.getSignaturesOfType.gen(type, SignatureKind.Call),
+      checker.getSignaturesOfType.gen(type, SignatureKind.Construct),
     )
+    if (constructors.length > 0) return this.queue.giveUp(type, at, 'can only be checked by TypeScript')
     if (signatures.length > 0) return yield* this.functions.read(signatures, at)
     const name = yield* this.namedTypes.find(type, properties)
     const marker = properties.find((property) => property.escapedName === this.namedTypes.markerName)

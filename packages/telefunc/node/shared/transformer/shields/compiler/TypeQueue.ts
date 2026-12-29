@@ -118,8 +118,7 @@ function getScalar({ flags }: Type): Ref | undefined {
   if (flags & (TypeFlags.Undefined | TypeFlags.Void)) return 'undefined'
   if (flags & TypeFlags.Null) return 'null'
   if (flags & TypeFlags.Boolean) return 'boolean'
-  // With `Lowercase<string>`, whose letters aren't checked
-  if (flags & (TypeFlags.String | TypeFlags.StringMapping)) return 'string'
+  if (flags & TypeFlags.String) return 'string'
   if (flags & (TypeFlags.Number | TypeFlags.Enum)) return 'number'
   if (flags & TypeFlags.BigInt) return 'bigint'
   // A symbol can't be sent
