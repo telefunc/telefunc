@@ -19,7 +19,8 @@ async function openPart(room: unknown, name: string, owner: PartOwner): Promise<
   return await server.openPart(room, name, owner)
 }
 
-/** Ends the part `name` of `room` on every server that has it open, and resolves once nobody can still be saving it. */
+/** Ends the part `name` of `room` on every server that has it open. Resolves once the server that hosts it has left it,
+ *  or after 35 seconds. One that hosted it before that server isn't waited for, though it may still be saving. */
 async function closePart(room: unknown, name: string): Promise<void> {
   const server = await loadRoomServer()
   await server.closePart(room, name)

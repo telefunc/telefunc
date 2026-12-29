@@ -141,7 +141,7 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 
 const ASK_AGAIN_MS = 100
 
-/** Closes the part, and resolves once nobody can still be saving it. */
+/** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
   const { value } = await runOperation(store, room, CLOSE_PART, { name })
   let isClosing = value?.closing !== undefined
