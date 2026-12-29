@@ -72,6 +72,8 @@ class TelefuncDurableObject extends tf.TelefuncDurableObject {
       if (tested instanceof Response) return tested
       return super.fetch(tested ?? c.req.raw)
     })
+    // Another Durable Object's connection to this one.
+    this.app.notFound((c) => super.fetch(c.req.raw))
   }
 
   fetch(request: Request) {
