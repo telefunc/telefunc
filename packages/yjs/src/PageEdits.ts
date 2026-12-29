@@ -6,7 +6,7 @@ import type { Edits } from './contracts.js'
 import type { PageDoc } from './PageDoc.js'
 import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syncMessages.js'
 import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from './compare.js'
-import { blankUpdate, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
+import { blankBefore, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
 
@@ -15,8 +15,6 @@ class PageEdits {
   /** The edits that weren't sent, until they are taken back at the end of the current turn. */
   private unsent: Y.Transaction[] = []
   private error: unknown
-  /** How much of what this page inserted was sent. */
-  private sentClock = 0
   private isTakingBack = false
 
   constructor(
@@ -48,12 +46,10 @@ class PageEdits {
     this.channel = channel
     this.edits = edits
     const server = snapshotOf(update)
-    this.sentClock = server.sv.get(doc.clientID) ?? 0
     if (!holdsMore(doc, server)) return
     try {
       if (edits === 'refused') throw refusedError()
       void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
-      this.sentClock = Y.getState(doc.store, doc.clientID)
     } catch (error) {
       this.returnTo(server)
       // Else a server that restarted with an older copy lacks what others wrote
@@ -92,11 +88,9 @@ class PageEdits {
     if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
     // Without a connection, `reconnect()` sends it
     if (this.channel.isClosed) return
-    const { store, clientID } = this.doc
-    const blank = blankUpdate(clientID, this.sentClock, edit.beforeState.get(clientID) ?? 0)
+    const blank = blankBefore(edit)
     if (blank) update = Y.mergeUpdates([blank, update])
     void this.channel.sendBinary(updateMessage(update))
-    this.sentClock = Y.getState(store, clientID)
     this.forgetDeleted(edit)
   }
 
@@ -112,7 +106,6 @@ class PageEdits {
 
   /** Takes back all that the server's doc doesn't hold. */
   private returnTo({ sv, ds }: Y.Snapshot): void {
-    this.sentClock = sv.get(this.doc.clientID) ?? 0
     this.takeBack(sv, deletedOnlyIn(this.doc, ds))
   }
 

@@ -178,6 +178,18 @@ test('what an app deletes in answer to a take-back comes back', async () => {
   expect(cards.toJSON()).toEqual(['a', 'b', 'c', 'd'])
 })
 
+test('a page that goes on under the ID of an earlier one deletes nothing of it', async () => {
+  const server = new Doc('doc')
+  for (const word of ['one', 'two']) {
+    const { doc, connection } = openPage(server, 'applied')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server), connection.channel)
+    doc.clientID = 1
+    doc.getArray('words').push([word])
+    await exchange({ connection })
+  }
+  expect(server.getArray('words').toArray()).toEqual(['one', 'two'])
+})
+
 test('what was written without a connection arrives, or is undone where it is refused', async () => {
   const server = new PageDoc('room', 'doc')
   const page = openPage(server, 'applied')

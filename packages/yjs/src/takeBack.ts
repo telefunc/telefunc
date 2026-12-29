@@ -1,4 +1,4 @@
-export { takeBack, isOfTakenBack, blankUpdate, skipTakenBack }
+export { takeBack, isOfTakenBack, blankBefore, skipTakenBack }
 
 import * as Y from 'yjs'
 import type { Ranges } from './compare.js'
@@ -161,11 +161,20 @@ function parentOf({ parent }: Y.Item): Y.AbstractType<unknown> {
   return parent
 }
 
-/** An update that inserts nothing in the place of what this page inserted between two clocks. */
-function blankUpdate(clientID: number, from: number, to: number): Uint8Array | null {
-  if (to <= from) return null
+/** An update with the blanks right before what `edit` inserted, which the server may not know. */
+function blankBefore({ doc, beforeState }: Y.Transaction): Uint8Array | null {
+  const { store, clientID } = doc
+  const structs = store.clients.get(clientID) ?? []
+  const end = beforeState.get(clientID) ?? 0
+  let start = end
+  while (start > 0) {
+    const struct = structs[Y.findIndexSS(structs, start - 1)]
+    if (!(struct instanceof Y.GC)) break
+    start = struct.id.clock
+  }
+  if (start === end) return null
   const blank = new Y.Doc()
-  blank.store.clients.set(clientID, [new Y.GC(Y.createID(clientID, from), to - from)])
+  blank.store.clients.set(clientID, [new Y.GC(Y.createID(clientID, start), end - start)])
   return Y.encodeStateAsUpdate(blank)
 }
 
