@@ -5,13 +5,14 @@ import { getBroadcastConfig } from '../../../node/server/serverConfig.js'
 import { DriverAttempt, type BackendPayload, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { HeardSenders, type MessageId } from '../../backend/HeardSenders.js'
+import { channelMemory, MemoryAccount } from '../../channel/server/channelMemory.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { extensionStub } from './extensions.js'
 import { viewedInvoke, type CallOptions, type Invoke, type Links, type LinkTarget } from './Links.js'
 import type { TelefuncExtensionStub } from './linkProtocol.js'
 import { SERVER_LEFT, type ServerHello } from './ConnectedServers.js'
-import { FIRST_PLACE, isUpTo, type MissedMessages, type Place } from './KeptMessages.js'
+import { FIRST_PLACE, isUpTo, payloadBytes, type MissedMessages, type Place } from './KeptMessages.js'
 import { CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isAnswer, TransientRetry } from './transientRetry.js'
 
 // A session Durable Object's connection to an object it takes messages from. It tells the
@@ -407,7 +408,8 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   private readonly senders = new HeardSenders()
   private awaySince = 0
   /** What came while it wasn't back: it waits for what was missed before it. */
-  private early: ScopeMessage[] = []
+  private early: { message: ScopeMessage; bytes: number }[] = []
+  private readonly memory = new MemoryAccount()
   private readonly options: ScopeAttemptOptions
   private readonly stopReceiving: () => void
 
@@ -426,8 +428,10 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
       this.cut()
       this.options.connection.missedBy(this)
     }
-    if (this.state() === 'away' || this.state() === 'gapped') this.early.push(message)
-    else this.pass(message)
+    if (this.state() !== 'away' && this.state() !== 'gapped') return this.pass(message)
+    const bytes = channelMemory.heldFrameBytes(payloadBytes(message.payload))
+    if (!this.memory.tryHold(bytes)) return this.gap()
+    this.early.push({ message, bytes })
   }
 
   private missedBefore({ place, before = 0 }: ScopeMessage): Place | null {
@@ -463,11 +467,13 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   passEarlierRuns({ run }: Place): void {
     const early = this.early
     this.early = []
-    for (const message of early) {
+    for (const entry of early) {
+      const { message, bytes } = entry
       if (message.place === undefined || message.place.run === run) {
-        this.early.push(message)
+        this.early.push(entry)
         continue
       }
+      this.memory.letGo(bytes)
       if (this.missedBefore(message) !== null) this.gap()
       this.pass(message)
     }
@@ -493,7 +499,10 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.transition('ready')
     const early = this.early
     this.early = []
-    for (const message of early) this.deliver(message)
+    for (const { message, bytes } of early) {
+      this.memory.letGo(bytes)
+      this.deliver(message)
+    }
   }
 
   /** Taken since before this server stopped wanting it for a moment, at `place`: what came
@@ -538,6 +547,8 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
 
   private stop(reason?: unknown): void {
     this.transition('closed', reason)
+    this.early = []
+    this.memory.release()
     this.stopReceiving()
     this.options.connection.unwanted(this)
   }

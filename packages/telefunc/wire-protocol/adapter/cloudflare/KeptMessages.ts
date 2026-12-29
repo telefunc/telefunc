@@ -1,4 +1,4 @@
-export { KeptMessages, FIRST_PLACE, isUpTo }
+export { KeptMessages, FIRST_PLACE, isUpTo, payloadBytes }
 export type { MissedMessage, MissedMessages, Place }
 
 import { getBroadcastConfig } from '../../../node/server/serverConfig.js'
