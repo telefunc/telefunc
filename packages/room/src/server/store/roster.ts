@@ -43,7 +43,7 @@ function hosts(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean
 
 const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
 
-/** The members that host, read again after a lapsed lease's were removed. */
+/** The members that host, as `reapAndRead()` reads them. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
   return await reapAndRead(store, room, () => readRoster(store, room))
 }
@@ -88,7 +88,7 @@ function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<reado
   for (const [key, raw] of cells) yield [memberIdOfCellKey(key), raw]
 }
 
-/** Read again after a lapsed lease's members were removed. `checkBeforeWriting` runs on
+/** Those of `ids` that host, as `reapAndRead()` reads them. `checkBeforeWriting` runs on
  *  each read's members before what follows it: on the first read's before the reap, the
  *  lookup's first write, so a call its own commit would refuse writes nothing; on the
  *  reread's before the call's own commits to them. */
@@ -156,7 +156,7 @@ function memberSnapshot(id: string, record: RoomMemberRecord, meta: ParticipantM
   return snapshot
 }
 
-/** Read again after a lapsed lease's members were removed. */
+/** How many members host and aren't hidden, as `reapAndRead()` reads them. */
 async function reapAndCountRoster(store: RoomStore, room: RoomIncarnation): Promise<number> {
   return await reapAndRead(store, room, () => countRoster(store, room))
 }
