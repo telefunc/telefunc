@@ -10,12 +10,13 @@ import { walk } from './walk.js'
 function* findLiveTypes(type: Type, value: unknown, live: LiveValues): Generator<[value: unknown, type: LiveType]> {
   const check = new Check(live)
   const getParts = ([type, value]: Part): readonly Part[] => {
-    const parts = type.getParts(value)
-    if (!(type instanceof UnionType)) return parts
+    if (!(type instanceof UnionType)) return type.getParts(value)
     const accepting = check.getAccepting([type], value)
-    // A function never goes without a type
-    if (accepting.length === 0) return parts
+    // Results and arguments checked by a schema may match none of the generated types.
+    if (accepting.length === 0) return type.getParts(value)
     return accepting.map((member) => [member, value])
   }
-  for (const [found, inner] of walk(type, value, getParts)) if (found instanceof LiveType) yield [inner, found]
+  for (const [found, inner] of walk(type, value, getParts)) {
+    if (found instanceof LiveType) yield [inner, found]
+  }
 }

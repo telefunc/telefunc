@@ -4,7 +4,7 @@ import { getOwn } from '../../../../utils/getOwn.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isPlainObject } from '../../../../utils/isPlainObject.js'
 import type { Check } from './Check.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import { ConstType } from './scalars.js'
 import { CompoundType, type Part, type Type } from './Type.js'
 import { UnionType } from './UnionType.js'
@@ -26,8 +26,8 @@ class ObjectType extends CompoundType<ObjectTypes> {
     return this.tags.every(([key, type]) => type.fits(getOwn(value, key)))
   }
 
-  check(value: unknown, check: Check): Refusal | undefined {
-    if (!isPlainObject(value)) return new Refusal(value, this)
+  check(value: unknown, check: Check): Mismatch | undefined {
+    if (!isPlainObject(value)) return new Mismatch(value, this)
     const { fields } = this.inner
     for (const [key, type] of fields) {
       const refusal = type.check(getOwn(value, key), check)

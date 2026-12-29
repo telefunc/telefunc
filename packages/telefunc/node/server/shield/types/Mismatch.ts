@@ -1,4 +1,4 @@
-export { Refusal }
+export { Mismatch }
 export type { Issue }
 
 import { isProduction } from '../../../../utils/isProduction.js'
@@ -8,7 +8,7 @@ import { getTypeName } from './getTypeName.js'
 type Issue = { message: string; path: PropertyKey[] }
 
 /** Why a value isn't of its type, and where in it */
-class Refusal {
+class Mismatch {
   /** From the inside out */
   private readonly path: PropertyKey[] = []
 

@@ -12,7 +12,7 @@ import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { findLiveTypes } from './types/findLiveTypes.js'
 import type { LiveType } from './types/LiveType.js'
 import { readValue, refuseUndeclared } from './types/readValue.js'
-import { Refusal } from './types/Refusal.js'
+import { Mismatch } from './types/Mismatch.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
 import { getUserShield, type UserShield } from './userShield.js'
@@ -78,7 +78,7 @@ function checkCall(call: Call): MaybePromise<Checked> {
 /** Checks a page's call of a function that a telefunction returned. */
 function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): MaybePromise<Checked> {
   if (!Array.isArray(args)) {
-    const refusal = new Refusal(args, { name: 'array' })
+    const refusal = new Mismatch(args, { name: 'array' })
     return refuse(later.telefuncId, { subject: 'the arguments', value: args, issues: [refusal.toIssue()] })
   }
   const userShield = getUserShield(fn)
@@ -91,7 +91,7 @@ function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): Mayb
 function checkByType(call: Call, type: Type): Checked {
   const { telefunction, args, telefuncId, sent } = call
   const read = readValue(type, args, refuseUndeclared, sent)
-  if (read instanceof Refusal) {
+  if (read instanceof Mismatch) {
     return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [read.toIssue()] })
   }
   assert(Array.isArray(read))

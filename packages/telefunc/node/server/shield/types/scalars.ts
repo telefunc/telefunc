@@ -10,7 +10,7 @@ import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { SERVER_BROADCAST_BRAND, SERVER_CHANNEL_BRAND } from '../../../../wire-protocol/channel/server/brands.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
 import { isNumberText, isOfTemplate } from './isOfTemplate.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import type { Type } from './Type.js'
 
 /** A type that isn't made of others: `fits()` says it all. */
@@ -20,9 +20,9 @@ class ScalarType implements Type {
     readonly fits: Fits,
   ) {}
 
-  check(value: unknown): Refusal | undefined {
+  check(value: unknown): Mismatch | undefined {
     if (this.fits(value)) return undefined
-    return new Refusal(value, this)
+    return new Mismatch(value, this)
   }
 
   getParts(): [] {

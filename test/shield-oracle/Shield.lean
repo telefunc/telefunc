@@ -360,7 +360,7 @@ def flatMapOf (f : α → Option (List β)) : List α → Option (List β)
     | some ys, some others => some (ys ++ others)
     | _, _ => none
 
-/-- What's read: `refused` is a `Refusal`. Lean leaves out which field it names. -/
+/-- What's read: `refused` is a `Mismatch`. Lean leaves out which field it names. -/
 inductive Read (α : Type) where
   | running | refused | gets (value : α)
   deriving Repr

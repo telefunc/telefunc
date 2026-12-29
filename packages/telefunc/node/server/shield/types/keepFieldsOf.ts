@@ -4,7 +4,7 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { ObjectType } from './ObjectType.js'
 import type { ReadUndeclared } from './readValue.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import type { Type } from './Type.js'
 import { walk } from './walk.js'
 
@@ -19,6 +19,6 @@ function keepFieldsOf(previous: unknown, type: Type): ReadUndeclared {
   }
   return (key, field, objects) => {
     if (objects.some((object) => kept.get(object)?.has(stringify([key, field])))) return field
-    return new Refusal(field)
+    return new Mismatch(field)
   }
 }

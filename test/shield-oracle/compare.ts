@@ -20,7 +20,7 @@ const { DIST = '../../packages/telefunc/dist', PROGRAM = './shield' } = process.
 const shield = `${DIST}/node/server/shield`
 const { TypeTable } = await import(`${shield}/types/TypeTable.js`)
 const { readValue, refuseUndeclared, dropUndeclared } = await import(`${shield}/types/readValue.js`)
-const { Refusal } = await import(`${shield}/types/Refusal.js`)
+const { Mismatch } = await import(`${shield}/types/Mismatch.js`)
 const { addPackageType } = await import(`${shield}/types/scalars.js`)
 const { isNumberText } = await import(`${shield}/types/isOfTemplate.js`)
 const { findLiveTypes } = await import(`${shield}/types/findLiveTypes.js`)
@@ -62,7 +62,7 @@ class Checks {
   getAnswer(value: unknown, text: string): string {
     const accepted = this.getAccepted(value)
     const read = readValue(this.type, value, dropUndeclared, made)
-    if (read instanceof Refusal) return `${accepted}|0|`
+    if (read instanceof Mismatch) return `${accepted}|0|`
     if (read === value) return `${accepted}|${text}|${this.findLive(value)}`
     return `${accepted}|${writeValue(read)}|${this.findLive(value)}`
   }
@@ -77,7 +77,7 @@ class Checks {
 
   private getAccepted(value: unknown): string {
     const read = readValue(this.type, value, refuseUndeclared, made)
-    if (read instanceof Refusal) return '0'
+    if (read instanceof Mismatch) return '0'
     if (Object.is(read, value)) return '1'
     return 'changed'
   }

@@ -9,7 +9,7 @@ import { CollectionType } from './types/CollectionType.js'
 import { ListType } from './types/ListType.js'
 import { ObjectType } from './types/ObjectType.js'
 import { dropUndeclared, readValue } from './types/readValue.js'
-import { Refusal } from './types/Refusal.js'
+import { Mismatch } from './types/Mismatch.js'
 import { ConstType, scalars, type Constant } from './types/scalars.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
@@ -24,7 +24,7 @@ class BuiltinShield<T> implements StandardSchemaV1<T, T> {
       vendor: 'telefunc',
       validate: (value) => {
         const read = readValue(type, value, dropUndeclared)
-        if (read instanceof Refusal) return { issues: [read.toIssue()] }
+        if (read instanceof Mismatch) return { issues: [read.toIssue()] }
         return { value: read as T }
       },
     }
@@ -54,8 +54,7 @@ const builtin = {
   blob: new BuiltinShield<Blob>(scalars.blob),
   readableStream: new BuiltinShield<ReadableStream>(scalars.readableStream),
   function: new BuiltinShield<Function>(scalars.function),
-  // TypeScript's `any`
-  any: new BuiltinShield<ReturnType<typeof JSON.parse>>(scalars.any),
+  any: new BuiltinShield<any>(scalars.any),
   never: new BuiltinShield<never>(scalars.never),
   const: <const T extends Constant>(value: T) => new BuiltinShield<T>(new ConstType(value)),
   array: <T extends BuiltinArg>(item: T) => {

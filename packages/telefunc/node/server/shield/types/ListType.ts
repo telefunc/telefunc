@@ -1,7 +1,7 @@
 export { ListType }
 
 import type { Check } from './Check.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import { CompoundType, type Part, type Type } from './Type.js'
 
 /** `rest` is the type of each element between `first` and `last`. */
@@ -15,8 +15,8 @@ class ListType extends CompoundType<ListTypes> {
     return Array.isArray(value)
   }
 
-  check(value: unknown, check: Check): Refusal | undefined {
-    if (!this.fits(value)) return new Refusal(value, this)
+  check(value: unknown, check: Check): Mismatch | undefined {
+    if (!this.fits(value)) return new Mismatch(value, this)
     const length = this.getLength(value)
     for (let i = 0; i < length; i++) {
       const refusal = checkElement(value[i], this.getType(i, length), check)
@@ -52,9 +52,9 @@ class ListType extends CompoundType<ListTypes> {
   }
 }
 
-function checkElement(element: unknown, type: Type | undefined, check: Check): Refusal | undefined {
+function checkElement(element: unknown, type: Type | undefined, check: Check): Mismatch | undefined {
   if (type) return type.check(element, check)
   // `onSave(todo, undefined)` is as good as `onSave(todo)`
   if (element === undefined) return undefined
-  return new Refusal(element)
+  return new Mismatch(element)
 }

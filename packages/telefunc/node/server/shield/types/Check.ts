@@ -7,8 +7,7 @@ import { UnionType } from './UnionType.js'
 
 type LiveValues = { has(value: unknown): boolean }
 
-/** What the types say about the parts of one value. A type is asked about a part only once: a union asks each of its
- *  members, so three unions inside each other would ask 2 * 2 * 2 times. */
+/** `accepts()` caches each answer so nested unions can share the check of a common member. */
 class Check {
   /** `live` has the functions, channels, ... that aren't just what the page wrote. */
   constructor(private readonly live: LiveValues) {}
@@ -33,7 +32,7 @@ class Check {
     })
   }
 
-  /** With the members that accept `value` in place of each union */
+  /** Selects union members by shape, checking their contents only when several fit. */
   getAccepting(types: readonly Type[], value: unknown): readonly Type[] {
     const accepting = new Set<Type>()
     for (const type of types) {

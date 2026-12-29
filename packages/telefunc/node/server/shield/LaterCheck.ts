@@ -5,7 +5,7 @@ import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
 import type { LiveType } from './types/LiveType.js'
 import { readValue, refuseUndeclared, type ReadUndeclared } from './types/readValue.js'
-import { Refusal } from './types/Refusal.js'
+import { Mismatch } from './types/Mismatch.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
 
@@ -54,7 +54,7 @@ class LaterCheck {
 
   private read({ name, type, value }: Sent, readUndeclared: ReadUndeclared): ShieldRefusal | undefined {
     const read = readValue(type, value, readUndeclared)
-    if (!(read instanceof Refusal)) return undefined
+    if (!(read instanceof Mismatch)) return undefined
     return refuse(this.telefuncId, { subject: `the \`${name}\` of a value`, value, issues: [read.toIssue()] })
   }
 
