@@ -129,22 +129,14 @@ function leaveRecord(id: string, cause: WireLeaveCause, hidden: boolean): Uint8A
   return encodeRoomRecord(leave)
 }
 
-/** The leave events `members`' removal commits, as their size goes. A leave
- *  event's length depends only on its cause and on `hidden`, as member ids have
- *  one length: one record per visibility. */
+/** The departing records `members`' removal stores, as their size goes: each holds more
+ *  than the leave event committed with it. */
 function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): SizedCommit[] {
   const wire = leaveCauseToWire(cause)
-  const commits: SizedCommit[] = []
-  for (const hidden of [false, true]) {
-    const member = members.find((each) => (each.hidden === true) === hidden)
-    if (member !== undefined)
-      commits.push({
-        lane: OPERATION_COMMIT_LANE,
-        payload: leaveRecord(member.id, wire, hidden),
-        kept: 'stored',
-      })
-  }
-  return commits
+  return members.map((member) => {
+    const departure: Departure = { cause: wire, join: joinOf(member) }
+    return { lane: OPERATION_COMMIT_LANE, payload: encodeRoomRecord(departure), kept: 'stored' }
+  })
 }
 
 const cellTextEncoder = new TextEncoder()
