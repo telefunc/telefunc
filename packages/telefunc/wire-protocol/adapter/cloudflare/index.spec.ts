@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => {
     }
   }
 
+  /** What the Worker exports, by name. */
+  const workerExports: Record<string, unknown> = {}
+
   /** A JSON answer of Telefunc's `serve()`, as far as the adapter reads it. */
   function jsonResponse(): Pick<HttpResponse, 'statusCode' | 'headers' | 'getReadableWebStream'> {
     return {
@@ -51,6 +54,7 @@ const mocks = vi.hoisted(() => {
   }
 
   return {
+    workerExports,
     crosswsAdapter,
     crosswsFactory: vi.fn(() => crosswsAdapter),
     setAdapterLimits: vi.fn(),
@@ -66,6 +70,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('cloudflare:workers', () => ({
   RpcTarget: class {},
+  exports: mocks.workerExports,
   DurableObject: class {
     protected readonly ctx: DurableObjectState
     protected readonly env: Cloudflare.Env
@@ -114,7 +119,8 @@ import { assert } from '../../../utils/assert.js'
 import { durableObjectState, webSocket } from '../../test/cloudflareRuntime.js'
 import { GcRegistry } from '../../../utils/GcRegistry.js'
 
-function createBinding() {
+/** Exports a `TelefuncDurableObject` from the Worker. */
+function exportDurableObject() {
   const fetch = vi.fn(async (request: Request) => new Response(request.headers.get('x-telefunc-shard') ?? 'missing'))
   const get = vi.fn((id: { name: string }, options?: { locationHint: string }) => {
     void id
@@ -127,15 +133,14 @@ function createBinding() {
       return other.name === name
     },
   }))
-  const jurisdiction = vi.fn(() => binding)
-  const binding = { get, idFromName, jurisdiction }
-  /** The Worker's env, whose `TelefuncDurableObject` is the binding. */
-  const bindings = { TelefuncDurableObject: binding }
-  const env: Cloudflare.Env = bindings
-  return { binding, env, get, fetch, idFromName, jurisdiction }
+  const jurisdiction = vi.fn(() => namespace)
+  const namespace = { get, idFromName, jurisdiction }
+  mocks.workerExports.TelefuncDurableObject = namespace
+  return { get, fetch, jurisdiction }
 }
 
 beforeEach(() => {
+  delete mocks.workerExports.TelefuncDurableObject
   mocks.crosswsFactory.mockClear()
   mocks.crosswsAdapter.handleDurableInit.mockReset()
   mocks.crosswsAdapter.handleDurableUpgrade.mockReset()
@@ -154,16 +159,13 @@ afterEach(() => disposeBackend())
 
 describe('cloudflare adapter entrypoint', () => {
   it('routes by the home its page names and forwards routing headers', async () => {
-    const { env, get, fetch } = createBinding()
+    const { get, fetch } = exportDurableObject()
     const tf = new Telefunc()
     const request = new Request('https://telefunc.test/_telefunc?session=my-token&home=oc', {
       headers: { 'x-telefunc-request': 'txt' },
     })
 
-    await tf.serve({
-      request,
-      env,
-    })
+    await tf.serve({ request })
 
     expect(mocks.transportInstances).toHaveLength(1)
     expect(get).toHaveBeenCalledWith(expect.objectContaining({ name: 'telefunc-shard-oc-0' }), { locationHint: 'oc' })
@@ -184,42 +186,37 @@ describe('cloudflare adapter entrypoint', () => {
       new Request('https://telefunc.test/_telefunc', { method: 'POST' }),
       new Request('https://telefunc.test/_telefunc?_telefunc=txt', { headers: { upgrade: 'websocket' } }),
     ]) {
-      await expect(tf.serve({ request, env: {} })).resolves.toBeUndefined()
+      await expect(tf.serve({ request })).resolves.toBeUndefined()
     }
   })
 
-  it('asserts when binding is missing for telefunc traffic', async () => {
+  it('asserts when the Worker does not export the class for telefunc traffic', async () => {
     const tf = new Telefunc()
 
     await expect(
       tf.serve({
         request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
-        env: {},
       }),
-    ).rejects.toThrow('Missing Cloudflare Durable Object binding')
+    ).rejects.toThrow('Cloudflare doesn\'t know the Durable Object "TelefuncDurableObject"')
   })
 
   it('returns 400 for websocket upgrades when websocket transport is disabled', async () => {
-    const { env } = createBinding()
+    exportDurableObject()
     mocks.getServerConfig.mockReturnValue({ channel: { transports: [] } })
     const tf = new Telefunc()
     const request = new Request('https://telefunc.test/_telefunc?_telefunc=ws', { headers: { upgrade: 'websocket' } })
 
-    const response = await tf.serve({
-      request,
-      env,
-    })
+    const response = await tf.serve({ request })
 
     expect(response?.status).toBe(400)
   })
 
-  it('applies jurisdiction wrapping before binding lookups', async () => {
-    const { env, jurisdiction } = createBinding()
+  it('applies the jurisdiction to the exported Durable Object', async () => {
+    const { jurisdiction } = exportDurableObject()
     const tf = new Telefunc({ jurisdiction: 'eu' })
 
     await tf.serve({
       request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
-      env,
     })
 
     expect(jurisdiction).toHaveBeenCalledWith('eu')
@@ -245,7 +242,7 @@ describe('cloudflare adapter entrypoint', () => {
   })
 
   it('wires the durable object runtime and delegates fetch and websocket methods', async () => {
-    const { binding, env } = createBinding()
+    const env: Cloudflare.Env = {}
     const tf = new Telefunc({ context: vi.fn(async () => ({ userId: 'user-1' })) })
     const DurableClass = tf.TelefuncDurableObject
     const ctx = durableObjectState('telefunc-shard-weur-1')
@@ -264,9 +261,7 @@ describe('cloudflare adapter entrypoint', () => {
       new Request('https://telefunc.test/_telefunc', { headers: { upgrade: 'websocket' } }),
     )
     expect(upgradeResponse).toBeInstanceOf(Response)
-    expect(mocks.crosswsAdapter.handleDurableInit).toHaveBeenCalledWith(instance, ctx, {
-      TelefuncDurableObject: binding,
-    })
+    expect(mocks.crosswsAdapter.handleDurableInit).toHaveBeenCalledWith(instance, ctx, env)
     expect(mocks.crosswsAdapter.handleDurableUpgrade).toHaveBeenCalled()
 
     const response = await instance.fetch(

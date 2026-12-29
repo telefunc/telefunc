@@ -7,6 +7,7 @@ export {
   departingCellKey,
   identityCellKey,
   identityCellPrefix,
+  uniqueCellKey,
   HOLDS_CELL_KEY,
   JOINS_CELL_KEY,
   LEASE_CELL_PREFIX,
@@ -68,6 +69,10 @@ function identityCellPrefix(identity: string): string {
 }
 function identityCellKey(identity: string, memberId: string): string {
   return identityCellPrefix(identity) + memberId
+}
+/** There while the member of a unique join has `identity`, written and removed with its record. */
+function uniqueCellKey(identity: string): string {
+  return `unique:${encodeURIComponent(identity)}`
 }
 /** Counters: what holds the room, counted in the compare-exchange that
  *  adds or removes a hold, and its joins. */

@@ -1,16 +1,16 @@
 export { pluginDev }
 
 import type { Plugin, ResolvedConfig } from 'vite'
+import { applyDev } from '../../../utils/isDev.js'
 import { getPackageNodeModulesDirectory } from '../../../utils/requireResolve.js'
 import { addTelefuncMiddleware } from '../shared/addTelefuncMiddleware.js'
-import { apply } from '../shared/apply.js'
 
 function pluginDev(): Plugin[] {
   let isCloudflarePlugin = false
   return [
     {
       name: 'telefunc:pluginDev',
-      apply: apply('dev'),
+      apply: applyDev,
       config: {
         handler() {
           return {
@@ -42,7 +42,7 @@ function pluginDev(): Plugin[] {
     },
     {
       name: 'telefunc:pluginDev:serverMiddleware',
-      apply: apply('dev', { skipMiddlewareMode: true }),
+      apply: (config, env) => applyDev(config, env) && !config.server?.middlewareMode,
       // Ensure that SvelteKit's configureServer() has precedence, see https://github.com/telefunc/telefunc/pull/54
       enforce: 'post',
       configureServer: {
