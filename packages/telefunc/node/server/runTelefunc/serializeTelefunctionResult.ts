@@ -13,7 +13,6 @@ import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/Server
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { LaterCheck } from '../shield/LaterCheck.js'
-import { Check, keepUndeclared } from '../shield/types/Check.js'
 import { findLiveTypes } from '../shield/types/findLiveTypes.js'
 import type { Type } from '../shield/types/Type.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
@@ -109,8 +108,7 @@ class ResponseValues {
   addTypes(): void {
     const { resultType, telefunctionReturn } = this.run
     if (!resultType) return
-    const found = findLiveTypes(resultType, telefunctionReturn, new Check(keepUndeclared))
-    for (const [value, type] of found) this.laterOf(value).addType(type)
+    for (const [value, type] of findLiveTypes(resultType, telefunctionReturn)) this.laterOf(value).addType(type)
   }
 
   /** The context the replacer of `value` stages what it carries through. */

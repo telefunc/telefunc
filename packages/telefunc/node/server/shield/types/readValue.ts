@@ -1,0 +1,111 @@
+export { readValue, refuseUndeclared, dropUndeclared }
+export type { ReadUndeclared }
+
+import { isObject } from '../../../../utils/isObject.js'
+import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
+import { Check } from './Check.js'
+import { CollectionType } from './CollectionType.js'
+import { ListType } from './ListType.js'
+import { ObjectType } from './ObjectType.js'
+import { Refusal } from './Refusal.js'
+import type { Type } from './Type.js'
+
+/** What's read instead of a field that is left out */
+const DROPPED = Symbol('dropped')
+
+/** Reads a field that none of the types of its object declares: gives the field, `DROPPED`, or a `Refusal`. */
+type ReadUndeclared = (key: string, field: unknown, objects: readonly ObjectType[]) => unknown
+const refuseUndeclared: ReadUndeclared = (_key, field) => new Refusal(field)
+const dropUndeclared: ReadUndeclared = () => DROPPED
+
+type Collection = Map<unknown, unknown> | Set<unknown>
+
+/** The value that the telefunction gets for `value`, or a `Refusal`. `value` itself never changes. */
+function readValue(type: Type, value: unknown, readUndeclared: ReadUndeclared): unknown {
+  const check = new Check()
+  try {
+    const refusal = type.check(value, check)
+    if (refusal) return refusal
+    if (!check.foundUndeclared) return value
+    return new FieldReader(check, readUndeclared).read([type], value)
+  } catch (err) {
+    // The call stack is full: no value of an app is that deep.
+    if (err instanceof RangeError) return new Refusal(value, { name: 'fewer levels' })
+    throw err
+  }
+}
+
+/** Goes through a value that its types accept, for the fields that none of them declares. In a union, what one of the
+ *  members declares is declared: `{ a: 1, b: 2 }` is of `{ a: number } | { b: number }`. */
+class FieldReader {
+  constructor(
+    private readonly check: Check,
+    private readonly readUndeclared: ReadUndeclared,
+  ) {}
+
+  /** `value` is of all `types`. */
+  read(types: readonly Type[], value: unknown): unknown {
+    if (!isObject(value)) return value
+    const accepting = this.check.getAccepting(types, value)
+    if (accepting.every((type) => type instanceof ObjectType)) return this.readObject(accepting, value)
+    if (Array.isArray(value) && accepting.every((type) => type instanceof ListType)) {
+      return this.readList(accepting, value)
+    }
+    if (isCollection(value) && accepting.every((type) => type instanceof CollectionType)) {
+      return this.readCollection(accepting, value)
+    }
+    // The type says nothing about what's inside: `any`, `{}`, a channel
+    return value
+  }
+
+  private readCollection(collections: readonly CollectionType[], value: Collection): unknown {
+    const items = [...value]
+    const read = this.readList(
+      collections.map((collection) => collection.items),
+      items,
+    )
+    if (read === items) return value
+    if (read instanceof Refusal) return read
+    if (value instanceof Map) return Reflect.construct(Map, [read])
+    return Reflect.construct(Set, [read])
+  }
+
+  private readList(lists: readonly ListType[], value: unknown[]): unknown {
+    let output = value
+    for (const [i, element] of value.entries()) {
+      const types = lists.map((list) => list.getType(i, list.getLength(value))).filter((type) => type !== undefined)
+      const read = this.read(types, element)
+      if (read instanceof Refusal) return read.at(i)
+      if (Object.is(read, element)) continue
+      if (output === value) output = [...value]
+      output[i] = read
+    }
+    return output
+  }
+
+  private readObject(objects: readonly ObjectType[], value: Record<string, unknown>): unknown {
+    let output = value
+    for (const key of Object.keys(value)) {
+      const read = this.readField(objects, key, value[key])
+      if (read instanceof Refusal) {
+        if (objects.some((object) => object.inner.fields.has(key))) return read.at(key)
+        return read.atUnknownKey(key)
+      }
+      if (Object.is(read, value[key])) continue
+      if (output === value) output = { ...value }
+      if (read === DROPPED) delete output[key]
+      else setOwnProperty(output, key, read)
+    }
+    return output
+  }
+
+  private readField(objects: readonly ObjectType[], key: string, field: unknown): unknown {
+    const types = objects.flatMap((object) => object.getTypes(key))
+    if (types.length === 0) return this.readUndeclared(key, field, objects)
+    return this.read(types, field)
+  }
+}
+
+function isCollection(value: unknown): value is Collection {
+  return value instanceof Map || value instanceof Set
+}

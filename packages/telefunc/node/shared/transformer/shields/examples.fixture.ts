@@ -253,6 +253,24 @@ export function onCall(a: Partial<Omit<User, 'id'>>, b: Pick<User, 'id'>[], c: {
     refused: ["['say', 1]", "['move', 1]"],
   },
   {
+    name: 'a value of several members of a union',
+    code: `type A = { a: number }
+type B = { b: number }
+export function onCall(x: A | B, y: { at: A } | { at: B }) {}`,
+    accepted: ['{ a: 1, b: 2 }, { at: { a: 1, b: 2 } }'],
+    refused: [
+      "{ a: 1, b: 'x' }, { at: { a: 1 } }",
+      '{ a: 1, c: 2 }, { at: { a: 1 } }',
+      '{ a: 1 }, { at: { a: 1, c: 2 } }',
+    ],
+  },
+  {
+    name: 'a callback after a rest element, in a call that lacks what comes last',
+    code: 'export function onCall(...args: [...number[], () => string, (() => 1) | undefined]) {}',
+    accepted: ["() => 'a', undefined", "1, () => 'a', () => 1"],
+    refused: ["1, () => 'a', () => 2", '1, () => 2, () => 1', '() => 1'],
+  },
+  {
     name: 'a union told apart by a boolean',
     code: `export function onCall(a: { ok: true; value: number } | { ok: false; error: string }) {}`,
     accepted: ['{ ok: true, value: 1 }', "{ ok: false, error: 'a' }"],

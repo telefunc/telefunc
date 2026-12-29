@@ -18,8 +18,8 @@ class ScalarType implements Type {
     readonly fits: Fits,
   ) {}
 
-  read(value: unknown): unknown {
-    if (this.fits(value)) return value
+  check(value: unknown): Refusal | undefined {
+    if (this.fits(value)) return undefined
     return new Refusal(value, this)
   }
 

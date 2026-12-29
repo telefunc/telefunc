@@ -2,6 +2,7 @@ export { CompoundType }
 export type { Type, Part }
 
 import type { Check } from './Check.js'
+import type { Refusal } from './Refusal.js'
 
 /** A type that the server checks values against. */
 interface Type {
@@ -9,8 +10,9 @@ interface Type {
   readonly name: string
   /** Whether `value` looks like this type from the outside: it tells the members of a union apart. */
   fits(value: unknown): boolean
-  /** The value that the telefunction gets, or a `Refusal`. `value` itself never changes. */
-  read(value: unknown, check: Check): unknown
+  /** Why `value` isn't of this type, if it isn't. A field that no type declares is none of its business: `readValue()`
+   *  looks for those. */
+  check(value: unknown, check: Check): Refusal | undefined
   /** What's directly inside `value`, for example the fields of an object */
   getParts(value: unknown): readonly Part[]
 }
@@ -32,6 +34,6 @@ abstract class CompoundType<Inner> implements Type {
   }
 
   abstract fits(value: unknown): boolean
-  abstract read(value: unknown, check: Check): unknown
+  abstract check(value: unknown, check: Check): Refusal | undefined
   abstract getParts(value: unknown): readonly Part[]
 }

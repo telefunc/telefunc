@@ -5,10 +5,10 @@ import { assertUsage } from '../../../utils/assert.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { assertSchema, isStandardSchema } from './schema/assertSchema.js'
 import type { OptionalUndefined, StandardSchemaV1 } from './schema/StandardSchema.js'
-import { Check, dropUndeclared } from './types/Check.js'
 import { CollectionType } from './types/CollectionType.js'
 import { ListType } from './types/ListType.js'
 import { ObjectType } from './types/ObjectType.js'
+import { dropUndeclared, readValue } from './types/readValue.js'
 import { Refusal } from './types/Refusal.js'
 import { ConstType, scalars, type Constant } from './types/scalars.js'
 import type { Type } from './types/Type.js'
@@ -23,7 +23,7 @@ class BuiltinShield<T> implements StandardSchemaV1<T, T> {
       version: 1,
       vendor: 'telefunc',
       validate: (value) => {
-        const read = new Check(dropUndeclared).read(type, value)
+        const read = readValue(type, value, dropUndeclared)
         if (read instanceof Refusal) return { issues: [read.toIssue()] }
         return { value: read as T }
       },

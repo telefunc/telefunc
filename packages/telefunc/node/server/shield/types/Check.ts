@@ -1,59 +1,37 @@
-export { Check, DROPPED, refuseUndeclared, dropUndeclared, keepUndeclared }
-export type { ReadUndeclared }
+export { Check }
 
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
-import { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
+import { UnionType } from './UnionType.js'
 
-/** What's read instead of a field that is left out */
-const DROPPED = Symbol('dropped')
-
-/** Reads a field that its object's type doesn't declare: gives the field, `DROPPED`, or a `Refusal`. */
-type ReadUndeclared = (object: Type, key: string, field: unknown) => unknown
-const refuseUndeclared: ReadUndeclared = (_object, _key, field) => new Refusal(field)
-const dropUndeclared: ReadUndeclared = () => DROPPED
-const keepUndeclared: ReadUndeclared = (_object, _key, field) => field
-
-/** One check of one value. The types read the value, and ask here what to do with a field that they don't declare, and
- *  which member of a union a value is of. */
+/** What the types say about the parts of one value. A type is asked about a part only once: a union asks each of its
+ *  members, so three unions inside each other would ask 2 * 2 * 2 times. */
 class Check {
-  /** What `readOnce()` read */
-  private readonly known = new Map<Type, Map<unknown, unknown>>()
-  private strict: Check | undefined
-
-  constructor(readonly readUndeclared: ReadUndeclared) {}
-
-  /** The value that the telefunction gets, or a `Refusal` */
-  read(type: Type, value: unknown): unknown {
-    try {
-      return type.read(value, this)
-    } catch (err) {
-      // The call stack is full: no value of an app is that deep.
-      if (err instanceof RangeError) return new Refusal(value, { name: 'fewer levels' })
-      throw err
-    }
-  }
-
-  /** The same, but only once for each value: a union reads it as each member, so three unions inside each other would
-   *  read it 2 * 2 * 2 times. */
-  readOnce(type: Type, value: unknown): unknown {
-    const known = getOrCreate(this.known, type, () => new Map<unknown, unknown>())
-    return getOrCreate(known, value, () => this.read(type, value))
-  }
+  /** Whether an object has a field that one of its types doesn't declare. Most values have none. */
+  foundUndeclared = false
+  private readonly known = new Map<Type, Map<unknown, boolean>>()
 
   accepts(type: Type, value: unknown): boolean {
-    return !(this.readOnce(type, value) instanceof Refusal)
+    const known = getOrCreate(this.known, type, () => new Map<unknown, boolean>())
+    return getOrCreate(known, value, () => {
+      try {
+        return type.check(value, this) === undefined
+      } catch (err) {
+        if (err instanceof RangeError) return false
+        throw err
+      }
+    })
   }
 
-  /** The first of `types` that declares all fields of `value`, else the first one that accepts it */
-  findBest(types: readonly Type[], value: unknown): Type | undefined {
-    const strict = this.getStrict()
-    return types.find((type) => strict.accepts(type, value)) ?? types.find((type) => this.accepts(type, value))
-  }
-
-  private getStrict(): Check {
-    if (this.readUndeclared === refuseUndeclared) return this
-    this.strict ??= new Check(refuseUndeclared)
-    return this.strict
+  /** With the members that accept `value` in place of each union */
+  getAccepting(types: readonly Type[], value: unknown): readonly Type[] {
+    const accepting = types.flatMap((type) => {
+      if (!(type instanceof UnionType)) return type
+      const members = type.getFitting(value)
+      if (members.length === 1) return this.getAccepting(members, value)
+      const accepting = members.filter((member) => this.accepts(member, value))
+      return this.getAccepting(accepting, value)
+    })
+    return [...new Set(accepting)]
   }
 }

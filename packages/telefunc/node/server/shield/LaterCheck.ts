@@ -2,9 +2,9 @@ export { LaterCheck }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
-import { Check, refuseUndeclared, type ReadUndeclared } from './types/Check.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
 import type { LiveType } from './types/LiveType.js'
+import { readValue, refuseUndeclared, type ReadUndeclared } from './types/readValue.js'
 import { Refusal } from './types/Refusal.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
@@ -23,7 +23,7 @@ class LaterCheck {
     if (!this.types.includes(type)) this.types.push(type)
   }
 
-  /** Whether `name` has a type: anything is accepted otherwise. */
+  /** Whether a type declares `name`: anything is accepted otherwise. */
   has(name: string): boolean {
     return this.getType(name) !== undefined
   }
@@ -50,18 +50,13 @@ class LaterCheck {
   }
 
   private read({ name, type, value }: Sent, readUndeclared: ReadUndeclared): ShieldRefusal | undefined {
-    const read = new Check(readUndeclared).read(type, value)
+    const read = readValue(type, value, readUndeclared)
     if (!(read instanceof Refusal)) return undefined
     return refuse(this.telefuncId, { subject: `the \`${name}\` of a value`, value, issues: [read.toIssue()] })
   }
 
   private getType(name: string): Type | undefined {
-    const types: Type[] = []
-    for (const live of this.types) {
-      const type = live.getLater(name)
-      if (!type) return undefined
-      types.push(type)
-    }
+    const types = this.types.map((type) => type.getLater(name)).filter((type) => type !== undefined)
     if (types.length < 2) return types[0]
     return new UnionType(() => types)
   }

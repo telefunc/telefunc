@@ -15,23 +15,20 @@ class UnionType extends CompoundType<readonly Type[]> {
     return this.inner.some((member) => member.fits(value))
   }
 
-  read(value: unknown, check: Check): unknown {
-    const members = this.getFitting(value)
-    const [member] = members
-    if (!member) return new Refusal(value, this)
+  check(value: unknown, check: Check): Refusal | undefined {
+    const fitting = this.getFitting(value)
     // The only member says which field it refuses
-    if (members.length === 1) return member.read(value, check)
-    const best = check.findBest(members, value)
-    if (!best) return new Refusal(value, this)
-    return check.readOnce(best, value)
+    if (fitting.length === 1) return fitting[0]?.check(value, check)
+    if (fitting.some((member) => check.accepts(member, value))) return undefined
+    return new Refusal(value, this)
+  }
+
+  getParts(value: unknown): Part[] {
+    return this.inner.map((member) => [member, value])
   }
 
   /** The members that `value` looks like */
   getFitting(value: unknown): readonly Type[] {
     return this.inner.filter((member) => member.fits(value))
-  }
-
-  getParts(value: unknown): Part[] {
-    return this.inner.map((member) => [member, value])
   }
 }

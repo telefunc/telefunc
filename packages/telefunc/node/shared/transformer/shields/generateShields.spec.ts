@@ -9,7 +9,6 @@ import { config } from '../../../server/serverConfig.js'
 import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
-import { Check, keepUndeclared } from '../../../server/shield/types/Check.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
 import { addPackageType } from '../../../server/shield/types/scalars.js'
 import { useProgram } from './compiler/Compiler.js'
@@ -287,7 +286,7 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
 /** What checks the page's calls of the functions in `result` */
 function findLaters(result: unknown, onCall: Function): Map<unknown, LaterCheck> {
   const found = new Map<unknown, LaterCheck>()
-  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result, new Check(keepUndeclared))) {
+  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result)) {
     const later = new LaterCheck(telefuncId)
     later.addType(type)
     found.set(value, later)

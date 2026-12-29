@@ -7,9 +7,9 @@ import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
 import type { LaterCheck } from './LaterCheck.js'
 import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
-import { Check, keepUndeclared, refuseUndeclared } from './types/Check.js'
 import { findLiveTypes } from './types/findLiveTypes.js'
 import type { LiveType } from './types/LiveType.js'
+import { readValue, refuseUndeclared } from './types/readValue.js'
 import { Refusal } from './types/Refusal.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
@@ -56,7 +56,7 @@ function checkCall(call: Call): MaybePromise<Checked> {
   const argsType = type?.getLater('args')
   const userShield = getUserShield(telefunction)
   if (userShield) {
-    if (argsType) addSentTypes(call, argsType, new Check(keepUndeclared))
+    if (argsType) addSentTypes(call, argsType)
     return checkByUser(userShield, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
@@ -73,13 +73,12 @@ function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): Ma
 
 function checkByType(call: Call, type: Type): Checked {
   const { telefunction, args, telefuncId } = call
-  const check = new Check(refuseUndeclared)
-  const read = check.read(type, args)
+  const read = readValue(type, args, refuseUndeclared)
   if (read instanceof Refusal) {
     return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [read.toIssue()] })
   }
   assert(Array.isArray(read))
-  addSentTypes(call, type, check)
+  addSentTypes(call, type)
   return { handler: telefunction, args: read }
 }
 
@@ -101,9 +100,9 @@ function checkUntyped(fn: Function, args: unknown[], telefuncId: TelefuncId): Ch
 }
 
 /** From here on, what the page sends for the functions and channels in the arguments is checked. */
-function addSentTypes({ args, sent }: Call, argsType: Type, check: Check): void {
+function addSentTypes({ args, sent }: Call, argsType: Type): void {
   if (sent.size === 0) return
-  for (const [value, type] of findLiveTypes(argsType, args, check)) sent.get(value)?.addType(type)
+  for (const [value, type] of findLiveTypes(argsType, args)) sent.get(value)?.addType(type)
 }
 
 function getType(telefunction: Function): LiveType | undefined {

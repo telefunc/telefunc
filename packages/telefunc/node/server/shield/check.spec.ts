@@ -98,7 +98,7 @@ describe('a hostile call', () => {
       async (arg) => received.push(arg),
     )
     expect((await call(onCall, '[{"name":"a"}]')).statusCode).toBe(200)
-    expect(received[0].constructor).toBe(undefined)
+    expect(Object.keys(received[0])).toEqual(['name'])
     expect((await call(onCall, '[{"name":"a","__proto__":{"isAdmin":true}}]')).statusCode).toBe(422)
     expect((await call(onCall, '[{"name":"a","toString":"a"}]')).statusCode).toBe(422)
     expect((await call(onCall, '[{"constructor":{"prototype":{}},"name":"a"}]')).statusCode).toBe(422)
@@ -270,8 +270,9 @@ describe('what a page sends later on', () => {
     expect([later.has('data'), accepts('a'), accepts(1)]).toEqual([true, true, false])
     addType(scalars.number)
     expect([accepts('a'), accepts(1), accepts(true)]).toEqual([true, true, false])
+    // `Channel<string> | Doc`: only one of them declares `data`
     addType(undefined)
-    expect([later.has('data'), accepts(true)]).toEqual([false, true])
+    expect([later.has('data'), accepts('a'), accepts(true)]).toEqual([true, true, false])
   })
 
   it('may keep what the type does not declare, in an object of the same type', () => {

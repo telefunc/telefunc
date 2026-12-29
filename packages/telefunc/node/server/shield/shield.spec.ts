@@ -43,19 +43,6 @@ describe('shield', () => {
     // @ts-expect-error A `{ field: validator }` object has only string keys
     expect(() => t.array({ [Symbol('key')]: t.string })).toThrow('symbol key')
 
-    // A declared field that a record lacks is `undefined`, not the inherited `Object.prototype.constructor`
-    const input = JSON.parse('{}')
-    const constructorType = shield(
-      t.optional({ constructor: t.optional(t.string) }),
-      async (x) => typeof x?.constructor,
-    )
-    expect(await constructorType(input)).toBe('undefined')
-    expect(Object.hasOwn(input, 'constructor')).toBe(false)
-    const constructorTypes = shield(t.array({ constructor: t.optional(t.string) }), async (xs) =>
-      xs.map((x) => typeof x.constructor),
-    )
-    expect(await constructorTypes(JSON.parse('[{}, { "constructor": "a" }]'))).toEqual(['undefined', 'string'])
-
     // Fields the shield doesn't declare are dropped, at any depth
     const S = { name: t.string }
     const cases = [
@@ -64,6 +51,13 @@ describe('shield', () => {
       [t.nullable(S), { name: 'a', extra: 1 }, { name: 'a' }],
       [t.array(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
       [t.or(S, t.number), { name: 'a', extra: 1 }, { name: 'a' }],
+      [t.or(S, { ...S, role: t.string }), { name: 'a', role: 'b', extra: 1 }, { name: 'a', role: 'b' }],
+      [
+        t.or(t.array(S), t.array({ role: t.optional(t.string) })),
+        [{ name: 'a', role: 'b' }],
+        [{ name: 'a', role: 'b' }],
+      ],
+      [t.array({ constructor: t.optional(t.string) }), [{}], [{}]],
       [t.tuple(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],
       [t.object(S), { k: { name: 'a', extra: 1 } }, { k: { name: 'a' } }],
       [t.map(t.string, S), new Map([['k', { name: 'a', extra: 1 }]]), new Map([['k', { name: 'a' }]])],
@@ -76,12 +70,12 @@ describe('shield', () => {
     }
     const record = shield(t.object(S), async (x) => x.constructor)
     expect(await record({ constructor: { name: 'a', extra: 1 } } as never)).toStrictEqual({ name: 'a' })
-    // A union takes the first branch that keeps every field, else the first that accepts the input
+    // In a union, a field is declared if a member that accepts the input declares it
     const contact = shield(t.or({ email: t.optional(t.string) }, { phone: t.string }), async (x) => x)
     expect(await contact({ phone: '123' })).toStrictEqual({ phone: '123' })
     const update = shield(t.or({ id: t.number }, { id: t.number, title: t.string }), async (x) => x)
     expect(await update({ id: 1, title: 'x' })).toStrictEqual({ id: 1, title: 'x' })
-    expect(await update({ id: 1, title: 'x', extra: 1 } as never)).toStrictEqual({ id: 1 })
+    expect(await update({ id: 1, title: 5 } as never)).toStrictEqual({ id: 1 })
   })
 
   it('shield - Standard Schema', async () => {

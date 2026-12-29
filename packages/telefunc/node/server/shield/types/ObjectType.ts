@@ -3,8 +3,7 @@ export { ObjectType }
 import { getOwn } from '../../../../utils/getOwn.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isPlainObject } from '../../../../utils/isPlainObject.js'
-import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
-import { DROPPED, type Check } from './Check.js'
+import type { Check } from './Check.js'
 import { Refusal } from './Refusal.js'
 import { ConstType } from './scalars.js'
 import { CompoundType, type Part, type Type } from './Type.js'
@@ -16,7 +15,6 @@ type ObjectTypes = {
   indexes?: readonly Index[]
 }
 type Index = { key: Type; value: Type }
-type PlainObject = Record<string, unknown>
 
 class ObjectType extends CompoundType<ObjectTypes> {
   readonly name = 'object'
@@ -28,22 +26,22 @@ class ObjectType extends CompoundType<ObjectTypes> {
     return this.tags.every(([key, type]) => type.fits(getOwn(value, key)))
   }
 
-  read(value: unknown, check: Check): unknown {
+  check(value: unknown, check: Check): Refusal | undefined {
     if (!isPlainObject(value)) return new Refusal(value, this)
     const { fields } = this.inner
-    let output = value
     for (const [key, type] of fields) {
-      const read = type.read(getOwn(value, key), check)
-      if (read instanceof Refusal) return read.at(key)
-      if (!Object.is(read, value[key])) output = change(value, output, key, read)
+      const refusal = type.check(getOwn(value, key), check)
+      if (refusal) return refusal.at(key)
     }
     for (const key of Object.keys(value)) {
       if (fields.has(key)) continue
-      const read = this.readOther(key, value[key], check)
-      if (read instanceof Refusal) return read.atUnknownKey(key)
-      if (!Object.is(read, value[key])) output = change(value, output, key, read)
+      const types = this.getTypes(key)
+      if (types.length === 0) check.foundUndeclared = true
+      const refusing = types.find((type) => !check.accepts(type, value[key]))
+      const refusal = refusing?.check(value[key], check)
+      if (refusal) return refusal.atUnknownKey(key)
     }
-    return output
+    return undefined
   }
 
   getParts(value: unknown): Part[] {
@@ -56,16 +54,8 @@ class ObjectType extends CompoundType<ObjectTypes> {
     return Object.entries(value).filter(([key]) => this.getTypes(key).length === 0)
   }
 
-  /** A field that `fields` don't declare: it's of all index signatures that its key fits. */
-  private readOther(key: string, field: unknown, check: Check): unknown {
-    const [type, ...others] = this.getTypes(key)
-    if (!type) return check.readUndeclared(this, key, field)
-    const refusing = others.find((other) => !check.accepts(other, field))
-    if (refusing) return new Refusal(field, refusing)
-    return type.read(field, check)
-  }
-
-  private getTypes(key: string): readonly Type[] {
+  /** The types of the field at `key`: several if it fits several index signatures, none if it isn't declared */
+  getTypes(key: string): readonly Type[] {
     const { fields, indexes = [] } = this.inner
     const type = fields.get(key)
     if (type) return [type]
@@ -79,12 +69,4 @@ class ObjectType extends CompoundType<ObjectTypes> {
 function isTag(type: Type): boolean {
   if (type instanceof UnionType) return type.inner.every(isTag)
   return type instanceof ConstType
-}
-
-/** `output`, a copy of `value` from the first change on, with `field` at `key` */
-function change(value: PlainObject, output: PlainObject, key: string, field: unknown): PlainObject {
-  if (output === value) output = { ...value }
-  if (field === DROPPED) delete output[key]
-  else setOwnProperty(output, key, field)
-  return output
 }

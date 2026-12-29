@@ -1,6 +1,7 @@
 export { LiveType }
 
 import type { Check } from './Check.js'
+import type { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
 
 /** The type of a live value: a function, or an object such as a channel. The page sends more for it later on. */
@@ -19,8 +20,8 @@ class LiveType implements Type {
     return this.value.fits(value)
   }
 
-  read(value: unknown, check: Check): unknown {
-    return this.value.read(value, check)
+  check(value: unknown, check: Check): Refusal | undefined {
+    return this.value.check(value, check)
   }
 
   getParts(): [] {
