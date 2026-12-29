@@ -83,7 +83,7 @@ type AdminResult = {
   system: Array<{ data: string; fromRoom: boolean }>
   receipt: { seq: number; timestamp: number }
   kicked: boolean
-  kickCause: { type: string; reason?: string } | null
+  kickCause: string | null
   closed: boolean
   isClosed: boolean
   count: number
@@ -319,7 +319,10 @@ function testRoom(lane: LaneView) {
     expect(result.received).deep.equal([{ text: 'hello', from: 'Alice' }])
     expect(result.ack.key).match(/^e2e-chat:/)
     expect(result.ack.seq).greaterThan(0)
-    expect(result.updates).deep.equal([42])
+    expect(result.updates).deep.equal([
+      [42, true],
+      [42, false],
+    ])
     expect(result.snapshotChanged).toBe(true)
     expect(result.snapshotStable).toBe(true)
     expect(result.changes).greaterThan(0)
@@ -529,11 +532,11 @@ function testRoom(lane: LaneView) {
       expect(r.kick).toBe('resolved')
       expect(r.close).toBe('resolved')
       expect(r.isClosed).deep.equal([true, true])
-      expect(r.atLeave).deep.equal({ cause: 'closed', isClosed: true, count: 0 })
+      expect(r.atLeave).deep.equal({ cause: 'null', isClosed: true, count: 0 })
       expect(r.unsubscribeInOnClose).toBe('returned')
-      expect(r.closeCause).deep.equal({ type: 'closed' })
+      expect(r.closeCause).toBe('null')
       expect(r.snapshots).deep.equal([true])
-      expect(r.lateOnClose).deep.equal({ type: 'closed' })
+      expect(r.lateOnClose).toBe('null')
       expect(r.lateAbortListeners).toBe(0)
       expect(r.closedAfterSeries).deep.equal({ iterated: ['a', 'b', 'c', 'done'], subscribed: ['a', 'b', 'c'] })
     },
@@ -719,7 +722,7 @@ function testRoom(lane: LaneView) {
       expect(result.receipt.seq).greaterThan(0) // its place in the member's inbox
       expect(result.receipt.timestamp).greaterThan(0)
       expect(result.kicked).toBe(true) // LocalParticipant.onLeave fired on removeParticipant()
-      expect(result.kickCause).deep.equal({ type: 'removed', reason: 'be nice' })
+      expect(result.kickCause).toBe('Abort("be nice")')
       expect(result.closed).toBe(true) // Room.onClose fired on close()
       expect(result.isClosed).toBe(true)
       expect(result.count).toBe(0)
@@ -819,11 +822,11 @@ function testRoom(lane: LaneView) {
       await autoRetry(
         async () => {
           expect(await getResult('#room-result')).deep.equal({
-            droppedLeaves: ['disconnected'],
+            droppedLeaves: ['null'],
             droppedOpen: false,
             leftOpen: false,
             leaverPublish: 'Participant left the room',
-            closedLeaves: ['closed'],
+            closedLeaves: ['null'],
             rejected: 'blocked join of Banned',
             unhandled: 0,
           })
@@ -1004,12 +1007,17 @@ function testRoom(lane: LaneView) {
       expect(r.heard).deep.equal(['other'])
     },
   )
-  testRoomScenario<{ leaves: unknown[]; closes: unknown[]; isClosed: boolean }>(
+  testRoomScenario<{ leaves: string[]; closes: string[]; isOneError: boolean; isClosed: boolean }>(
     'self-removed',
-    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections, and each listener gets a reason of its own",
+    "room: removing the page's participant closes the page's view of the room when they came over two of the page's connections, and each listener gets the same error",
     (r) => {
-      const removed = { type: 'removed', reason: { note: { x: 1 } } }
-      expect(r).deep.equal({ leaves: [removed, removed], closes: [removed, removed], isClosed: true })
+      const removed = 'Abort({"note":{"x":1}})'
+      expect(r).deep.equal({
+        leaves: [removed, removed],
+        closes: [removed, removed],
+        isOneError: true,
+        isClosed: true,
+      })
     },
   )
   testRoomScenario<{
@@ -1035,12 +1043,12 @@ function testRoom(lane: LaneView) {
     'removed',
     "room: a removed participant's page stops receiving the room, whether the page joined the participant on the room or got it with the room or from another call, and a page holding another participant keeps it",
     (r) => {
-      const removed = { type: 'removed', reason: 'be nice' }
+      const removed = 'Abort("be nice")'
       // Its participant leaves with the removal, the view closes with it and gets nothing after, and another participant
       // on the view leaves it as a closed view's do, not as removed.
       const closedByRemoval = { text: ['0'], closes: 1, closeCause: removed, isClosed: true, myCause: removed }
       expect(r).deep.equal({
-        alone: { ...closedByRemoval, pubCause: { type: 'closed' } },
+        alone: { ...closedByRemoval, pubCause: 'null' },
         joined: closedByRemoval,
         together: closedByRemoval,
         two: { text: ['still here'], closes: 0, closeCause: null, isClosed: false },
@@ -1072,7 +1080,7 @@ function testRoom(lane: LaneView) {
           expect(await tabResult(tab)).deep.equal({
             text: [],
             closes: 1,
-            cause: { type: 'removed', reason: 'multi-tab' },
+            cause: 'Abort("multi-tab")',
             isClosed: true,
           }),
         )
@@ -1082,11 +1090,11 @@ function testRoom(lane: LaneView) {
       await page.goto('about:blank')
     }
   })
-  testRoomScenario<{ cause: { type: string; reason?: unknown } | null; count: number; empty: boolean }>(
+  testRoomScenario<{ cause: string | null; count: number; empty: boolean }>(
     'identity',
     'room: removeParticipant({ identity }) kicks; onEmpty fires',
     (r) => {
-      expect(r.cause).deep.equal({ type: 'removed', reason: 'multi-tab' })
+      expect(r.cause).toBe('Abort("multi-tab")')
       expect(r.count).toBe(0)
       expect(r.empty).toBe(true)
     },
@@ -1106,15 +1114,15 @@ function testRoom(lane: LaneView) {
         recipientLeft: string
         senderLeft: string
         seconds: number
-        causes: Array<{ name: unknown; type: string }>
+        causes: Array<{ name: unknown; end: string }>
       }>('#room-result')
       expect(r.recipientLeft).toBe('rejected')
       expect(r.senderLeft).toBe('rejected')
       expect(r.seconds).lessThan(10) // not the 60 s acknowledgement timeout
       expect(r.causes).deep.equal([
-        { name: 'A', type: 'left' },
-        { name: 'B', type: 'left' },
-        { name: 'Closer', type: 'disconnected' },
+        { name: 'A', end: 'null' },
+        { name: 'B', end: 'null' },
+        { name: 'Closer', end: 'NetworkError' },
       ])
     }, CLOSED_TAB_WAIT)
   })
@@ -1162,7 +1170,7 @@ function testRoom(lane: LaneView) {
         await autoRetry(async () => {
           expect(await getResult('#room-result')).deep.equal({
             roomId,
-            events: ['join:Witness', 'join:Mallory', 'leave:Mallory:disconnected'],
+            events: ['join:Witness', 'join:Mallory', 'leave:Mallory:NetworkError'],
             received: ['bye Mallory'],
             // In the `reply` case, Mallory answers this DM malformed.
             dm: 'rejected',
@@ -1206,7 +1214,7 @@ function testRoom(lane: LaneView) {
       await context.close()
       await autoRetry(async () => {
         expect(await seen()).deep.equal({
-          events: [...back, 'change:away:false', 'disconnect:false', 'leave:disconnected'],
+          events: [...back, 'change:away:false', 'disconnect:false', 'leave:NetworkError'],
           closerConnected: null,
         })
       }, CLOSED_TAB_WAIT)
@@ -1235,6 +1243,8 @@ function testRoom(lane: LaneView) {
             members: ['Alice', 'Bob (you) (reconnecting…)'],
           })
           expect(await bob.activity('Bob')).deep.equal(['Bob lost connection'])
+          expect(await bob.tab.textContent('#chat-room-status')).toBe('Reconnecting…')
+          expect(await bob.activity('The room')).deep.equal(['The room dropped: false, false'])
           expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
         })
         await alice.tab.click('#chat-members button:has-text("Bob")')
@@ -1252,6 +1262,11 @@ function testRoom(lane: LaneView) {
         const bobBack = async () => {
           expect(await bob.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Bob (you)'] })
           expect(await bob.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
+          expect(await bob.tab.textContent('#chat-room-status')).toBe('Connected')
+          expect(await bob.activity('The room')).deep.equal([
+            'The room dropped: false, false',
+            'The room is back: true, true',
+          ])
           expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online')
         }
         await autoRetry(bobBack)
@@ -1387,7 +1402,7 @@ function testRoom(lane: LaneView) {
       }>('#room-result')
       expect(r).deep.include({ settled: true, count: 0, serverCount: 0 })
       // Shown joining at most once, then leaving once.
-      expect(r.events).to.be.deep.oneOf([[], ['join:Closer', 'leave:Closer:disconnected']])
+      expect(r.events).to.be.deep.oneOf([[], ['join:Closer', 'leave:Closer:NetworkError']])
     }, CLOSED_TAB_WAIT)
   })
   test('room: a room nothing holds closes by itself, departureTimeout after its last member left or emptyTimeout after it was created, while the page it was returned to holds it open until that page closes, and Infinity never closes', async () => {
@@ -1461,7 +1476,7 @@ function testRoom(lane: LaneView) {
     memberEvents: string[]
     counts: number[]
     empty: boolean
-    alone: { cause: { type: string } | null; closed: boolean }
+    alone: { cause: string | null; closed: boolean }
   }>(
     'hidden',
     'room: a hidden member is not counted, its meta and leave reach only the page handed it, and it holds no room open',
@@ -1469,9 +1484,9 @@ function testRoom(lane: LaneView) {
       expect(r.counts).deep.equal([1, 1])
       expect(r.events).deep.equal(['join:P', 'leave:P', 'join:Q'])
       expect(r.handedEvents.filter((e) => e.includes('Bot'))).deep.equal([])
-      expect(r.memberEvents).deep.equal(['change:Bot2', 'leave:left'])
+      expect(r.memberEvents).deep.equal(['change:Bot2:true', 'change:Bot2:false', 'leave:null'])
       expect(r.empty).toBe(true)
-      expect(r.alone).deep.equal({ cause: { type: 'closed' }, closed: true })
+      expect(r.alone).deep.equal({ cause: 'null', closed: true })
     },
   )
   testRoomScenario<{ rejected: Record<string, unknown>; replaced: Record<string, unknown>; told: string[] }>(
@@ -1479,37 +1494,39 @@ function testRoom(lane: LaneView) {
     "room: joins at once with one identity: with `unique: 'reject'` one joins, both rooms list it, and the identity is free once it left; with `unique: 'replace'` one stays, the others were replaced, and the room was never empty",
     (r) => {
       expect(r.rejected).deep.equal({ others: 0, listed: [[true], [true]], beside: null, isFreeAgain: true })
-      const replaced = { type: 'removed', reason: 'replaced' }
+      const replaced = 'Abort("replaced")'
       const told = ['join', 'leave', 'join', 'leave', 'join']
       expect(r.replaced).deep.equal({ listed: 1, isATab: true, causes: [replaced, replaced], told })
       expect(r.told).deep.equal(told)
     },
   )
-  testRoomScenario<{ names: string[]; count: number; causes: Array<string | null>; listed: boolean[] }>(
+  testRoomScenario<{ names: string[]; count: number; causes: string[]; listed: boolean[] }>(
     'departed-returned',
     'room: a member returned after it left, held across an await, from an older snapshot or hidden, has left on the page too',
     (r) => {
       expect(r).deep.equal({
         names: [],
         count: 0,
-        causes: ['unknown', 'unknown', 'unknown'],
+        causes: ['RoomError', 'RoomError', 'RoomError'],
         listed: [false, false, false],
       })
     },
   )
-  test('room: React reads a room through useSyncExternalStore with its methods as they are; a member returned with a closed room has left', async () => {
+  test('room: React reads a room through useSyncExternalStore with its methods as they are, connected from the start; a member returned with a closed room has left', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-proxy')
     await autoRetry(async () => {
       const r = await getResult<{
         sameMethods: boolean
+        connected: boolean[]
         detachedCount: number
-        causes: unknown[]
+        causes: string[]
         closedIsClosed: boolean
       }>('#room-result')
       expect(r.sameMethods).toBe(true)
+      expect(r.connected).deep.equal([true, true, true])
       expect(r.detachedCount).greaterThanOrEqual(1)
-      expect(r.causes).deep.equal([{ type: 'closed' }])
+      expect(r.causes).deep.equal(['null'])
       expect(r.closedIsClosed).toBe(true)
       expect(await page.textContent('#room-live-count')).toBe('2')
     })
@@ -1608,9 +1625,9 @@ function testRoom(lane: LaneView) {
         expect(await getResult('#room-result')).deep.equal({
           roomId,
           messages: ['m1', 'm2', 'm3'],
-          leaves: ['Gone:left', 'Me:removed'],
+          leaves: ['Gone:null', 'Me:Abort("while-away")'],
           topic: 'while-away',
-          myCause: { type: 'removed', reason: 'while-away' },
+          myCause: 'Abort("while-away")',
           closed: true,
         })
       })
@@ -1748,7 +1765,7 @@ function testRoom(lane: LaneView) {
         expect(await getResult('#room-result')).deep.equal({
           roomId,
           joined: true,
-          leaves: [['Other', { type: 'removed', reason: 'while-joining' }]],
+          leaves: [['Other', 'Abort("while-joining")']],
           count: 1,
         })
       })
@@ -1976,7 +1993,7 @@ function testRoomFailingBackend(lane: LaneView) {
     expect(await response.json()).deep.equal({ ret: { joined: true, keptMeta: true } })
   })
 
-  test("room: a store write that fails once heals: a failed leave can be retried, a failed join leaves no member, a leave whose event and reply are lost ends once with 'left', a DM whose handoff is lost rejects its send, and a lane the store drops delivers again", async () => {
+  test('room: a store write that fails once heals: a failed leave can be retried, a failed join leaves no member, a leave whose event and reply are lost ends once with null, a DM whose handoff is lost rejects its send, and a lane the store drops delivers again', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-hiccups')
     await autoRetry(async () => {
@@ -1985,13 +2002,13 @@ function testRoomFailingBackend(lane: LaneView) {
           firstLeave: 'Internal Server Error — see server logs',
           publishAfter: 'ok',
           secondLeave: 'ok',
-          leaves: ['Me:left'],
+          leaves: ['Me:null'],
           count: 0,
         },
         join: { firstJoin: 'Internal Server Error — see server logs', count: 1, listed: ['Second'] },
         lost: {
           leave: 'Internal Server Error — see server logs',
-          leaves: ['Leaver:left'],
+          leaves: ['Leaver:null'],
           dm: "Message may not be delivered: its handoff to the recipient failed, and it isn't sent again",
           dms: ['after'],
         },
@@ -2011,7 +2028,7 @@ function testRoomFailingBackend(lane: LaneView) {
       await autoRetry(async () => {
         expect(await getResult('#room-result')).deep.equal({
           roomId,
-          events: ['join:Mallory', 'leave:Mallory:disconnected'],
+          events: ['join:Mallory', 'leave:Mallory:NetworkError'],
         })
         expectLog('failing-backend: runOperation failed')
       })
@@ -2060,10 +2077,10 @@ function testRoomSmallMemory(lane: LaneView) {
         expect(await getResult('#room-result')).deep.equal({
           roomId,
           seen: ['before'],
-          myCause: { type: 'disconnected' },
+          myCause: 'ChannelOverflowError',
           closed: true,
           isClosed: true,
-          leaves: ['Me:disconnected'],
+          leaves: ['Me:NetworkError'],
         })
       })
     })
@@ -2087,7 +2104,7 @@ function testRoomSmallMemory(lane: LaneView) {
         expect(await getResult('#room-result')).deep.equal({
           roomId,
           got: ['before'],
-          myCause: { type: 'disconnected' },
+          myCause: 'ChannelOverflowError',
         })
       })
     })
@@ -2130,7 +2147,7 @@ function testRoomSmallMemory(lane: LaneView) {
     'meta-flood',
     "room: a connected page whose room's events alone are more than the server holds for it is let go",
     (r) => {
-      expect(r).deep.equal({ closeCause: { type: 'disconnected' }, myCause: { type: 'disconnected' } })
+      expect(r).deep.equal({ closeCause: 'ChannelOverflowError', myCause: 'ChannelOverflowError' })
     },
   )
   if (lane.canCutWire)
@@ -2201,7 +2218,7 @@ function testRoomSmallMemory(lane: LaneView) {
     'drawing',
     'room: a page offline while its room sent it more than maxMemory holds on a reliable track is let go at its reconnect, with no gap in that track',
     (r) => {
-      expect(r).deep.include({ closed: true, myCause: { type: 'disconnected' } })
+      expect(r).deep.include({ closed: true, myCause: 'ChannelOverflowError' })
       expect(r.drawing.map(({ n }) => n)).deep.equal(r.drawing.map((_, i) => i))
     },
   )
@@ -2248,7 +2265,7 @@ function testRoomSmallMemory(lane: LaneView) {
           received: ['before'],
           receipt: 'ChannelOverflowError',
           closed: true,
-          myCause: { type: 'disconnected' },
+          myCause: 'ChannelOverflowError',
         })
       })
     })

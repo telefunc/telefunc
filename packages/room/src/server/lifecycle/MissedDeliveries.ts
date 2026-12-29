@@ -3,7 +3,7 @@ export { MissedDeliveries }
 import { MemoryAccount } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { Replacement } from '../../shared/RoomModel.js'
-import type { LeaveCause } from '../../types.js'
+import type { LeaveCause } from '../../shared/leaveCause.js'
 assertIsNotBrowser()
 
 /** What a view's lanes bring from the first that dropped on, until a roster read says who joined:

@@ -408,7 +408,7 @@ function testRedisInstallAgain() {
 }
 
 function testServerCrash() {
-  test("room: within three minutes of a server crashing, its member leaves the other servers' view as 'disconnected', and the room it alone held closes", async () => {
+  test("room: within three minutes of a server crashing, its member leaves the other servers' view with a NetworkError, and the room it alone held closes", async () => {
     const roomId = newId('redis-crash')
     try {
       await joinRoom('a', roomId, 'Alice', 1000)
@@ -417,7 +417,7 @@ function testServerCrash() {
       await request('a', { path: '/api/room-cross-instance/member-leave', roomId, method: 'POST' })
       killInstance('b')
       await retry(3 * 60_000 + 10_000, async () => {
-        expect((await view('a', roomId)).events).to.include.members(['leave:Bob:disconnected', 'close'])
+        expect((await view('a', roomId)).events).to.include.members(['leave:Bob:NetworkError', 'close'])
       })
     } finally {
       startInstance('b')
@@ -427,7 +427,7 @@ function testServerCrash() {
     }
   })
 
-  test("room: a server that stopped watching a room while a member left, longer ago than the room keeps why, sees the member gone with cause 'unknown' once it watches again", async () => {
+  test('room: a server that stopped watching a room while a member left, longer ago than the room keeps why, sees the member gone with a RoomError once it watches again', async () => {
     const roomId = newId('redis-resume')
     try {
       await joinRoom('a', roomId, 'Alice')
@@ -444,7 +444,7 @@ function testServerCrash() {
       await request('a', { path: '/api/room-cross-instance/listen?on=true', roomId, method: 'POST' })
       await retry(30_000, async () => {
         const seen = await view('a', roomId)
-        expect(seen.events).to.include('leave:Bob:unknown')
+        expect(seen.events).to.include('leave:Bob:RoomError')
         expect(Object.keys(seen.members)).deep.equal(['Carol0'])
         expect(Object.keys(seen.stored)).deep.equal(['Carol0'])
       })

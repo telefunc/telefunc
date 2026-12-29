@@ -16,7 +16,8 @@ import { reportRoomError } from './common/reportRoomError.js'
 import { evictMember, joinMember } from './store/members.js'
 import { reapAndResolveIdentity } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
 type AdmissionOptions = {

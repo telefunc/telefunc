@@ -29,8 +29,8 @@ import {
   ownMetaArgument,
   ownMetadata,
   ownParticipantRef,
-  removedCause,
 } from '../shared/arguments.js'
+import { removedCause } from '../shared/leaveCause.js'
 import { assertRoomTimeout, getRoomConfig } from './common/config.js'
 import { ROOM_ALLOW_USAGE } from './common/constants.js'
 

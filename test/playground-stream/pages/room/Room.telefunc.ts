@@ -140,10 +140,11 @@ export {
 import { Buffer } from 'node:buffer'
 import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug } from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
-import { Room, type LeaveCause, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
 import { allowAll } from '../../allow-all'
 import { sleep } from '../../sleep'
+import { endOf } from '../endOf'
 import { redis, whileRedisSubscribersDown } from '../../redis'
 import { cleanupState } from '../../cleanup-state'
 import { byteAt, entryOf, messageOf, numberOf, present, textOf } from '../../../checked'
@@ -639,8 +640,8 @@ async function onJoinUniqueReplace(roomId: string) {
   room.onEmpty(() => told.push('empty'))
   const tabs = [await Room.join(roomId, options)]
   tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
-  const causes: LeaveCause[] = []
-  for (const tab of tabs) tab.onLeave((cause) => causes.push(cause))
+  const causes: string[] = []
+  for (const tab of tabs) tab.onLeave((err) => causes.push(endOf(err)))
   const listed = await Room.getParticipants(roomId, { identity: 'ann' })
   return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes, told }
 }
@@ -653,19 +654,19 @@ async function onHiddenLeave(roomId: string) {
   await entryOf(hiddenBots, roomId).leave()
 }
 
-const hiddenAfterPlayers = new Map<string, { cause: LeaveCause | null; closed: boolean; refs: unknown[] }>()
+const hiddenAfterPlayers = new Map<string, { cause: string | null; closed: boolean; refs: unknown[] }>()
 
 /** A hidden member stays after the room's only player left; nothing else holds the room. */
 async function onHiddenAfterPlayers(roomId: string) {
   const room = await Room.create(roomId, { departureTimeout: 500 })
   const bot = await room.join({ hidden: true, meta: { name: 'Bot' } })
-  const state: { cause: LeaveCause | null; closed: boolean; refs: unknown[] } = {
+  const state: { cause: string | null; closed: boolean; refs: unknown[] } = {
     cause: null,
     closed: false,
     refs: [room, bot],
   }
   hiddenAfterPlayers.set(roomId, state)
-  bot.onLeave((cause) => (state.cause = cause))
+  bot.onLeave((err) => (state.cause = endOf(err)))
   room.onClose(() => (state.closed = true))
   const player = await room.join({ meta: { name: 'P' } })
   await player.leave()
@@ -680,7 +681,7 @@ async function onGetHiddenAfterPlayers(roomId: string) {
 async function onCloseRoomWithMember(roomId: string) {
   const room = allowAll(await Room.create(roomId))
   const member = room.getParticipant((await room.join({ meta: { name: 'Gone' } })).id)
-  const { promise: closed, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise: closed, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   await Room.close(roomId)
   await closed
@@ -744,7 +745,7 @@ async function onCloseWhileSubscribing() {
     Array.from({ length: 10 }, async (_, i) => {
       await Room.create(prefix + i)
       const room = await Room.get(prefix + i)
-      const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+      const { promise, resolve } = Promise.withResolvers<Error | null>()
       room.onClose(resolve)
       room.subscribe(() => {})
       room.subscribeBinary(() => {}, { track: 'cam' })
@@ -814,7 +815,7 @@ async function onRoomOverflow(roomId: string) {
   const room = await Room.get(roomId)
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   const leaves: string[] = []
-  room.onLeave((member, cause) => leaves.push(`${member.meta.name}:${cause.type}`))
+  room.onLeave((member, err) => leaves.push(`${member.meta.name}:${endOf(err)}`))
   overflows.set(roomId, { leaves, refs: [room, speaker] })
   onServerAction(`roomOverflow_${roomId}`, async () => {
     for (let n = 0; n < 16; n++) await speaker.publish(String(n).padEnd(128 * 1024))

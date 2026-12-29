@@ -12,7 +12,8 @@ import {
 import { RoomModel, type RoomModelOwner, type SenderClaim } from '../shared/RoomModel.js'
 import { RosterIntake } from './RosterIntake.js'
 import { heldConnection, heldPresence } from './page.js'
-import type { LeaveCause, Sender } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { Sender } from '../types.js'
 
 /** The events that change who is in the room and its meta, which a mirror
  *  applies as they arrive. */

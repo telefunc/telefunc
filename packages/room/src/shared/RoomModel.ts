@@ -6,7 +6,7 @@ import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
 import { MemberMeta, sameValue, wholeUpdate, type MetaRewinds } from './MemberMeta.js'
-import { ownLeaveCause, REPLACED, senderSnapshot, unknownLeaveCause } from './arguments.js'
+import { senderSnapshot } from './arguments.js'
 import { fieldValue, ownFieldValue } from './participantFields.js'
 import type {
   MemberMetaUpdate,
@@ -16,7 +16,8 @@ import type {
   SenderStamp,
   WholeMemberUpdate,
 } from './protocol.js'
-import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
+import { replacedCause, unknownLeaveCause, type LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
 /** A membership event as this model got it, whether it applied it or not. `seq`: a join's on
@@ -73,7 +74,7 @@ type SenderClaim = { from: string } & Partial<Omit<SenderStamp, 'fromMeta'>> & {
 
 const NO_FIELDS: Readonly<Record<string, unknown>> = Object.freeze({})
 /** A member's leave when its room closed, and how a room closes by default. */
-const CLOSED: LeaveCause = ownLeaveCause({ type: 'closed' })
+const CLOSED: LeaveCause = { type: 'closed' }
 
 /** How the members a close takes leave: as the room closed, but a page's
  *  room that closed because its participant was removed takes the others
@@ -153,6 +154,8 @@ class RoomModel {
   private _rosterKnown: boolean
   /** How the room closed for this model; `null` while it is open. */
   private _closedCause: LeaveCause | null = null
+  /** False while a page reconnects. */
+  private reachesRoom = true
   private seedCount = 0
 
   constructor(opts: RoomModelOptions) {
@@ -177,6 +180,17 @@ class RoomModel {
 
   get closedCause(): LeaveCause | null {
     return this._closedCause
+  }
+
+  /** Whether the room is open and this side reaches it. */
+  get connected(): boolean {
+    return this.reachesRoom && !this.closed
+  }
+
+  setConnected(connected: boolean): void {
+    if (this.closed) return
+    this.reachesRoom = connected
+    this.bumpState()
   }
 
   /** Whether this model holds the authoritative member list (vs just a count). */
@@ -305,8 +319,9 @@ class RoomModel {
   }
 
   /** As this side shows it: its own connection to a member it holds, the
-   *  room's record for any other. */
+   *  room's record for any other. None once it left. */
   isConnected(entry: MemberEntry): boolean {
+    if (entry.left) return false
     return this.owner.heldConnection?.(entry.id) ?? entry.meta.connected
   }
 
@@ -366,7 +381,7 @@ class RoomModel {
     // pre-roster, `count` is the seed adjusted by applied events
     if (!entry.hidden && !this._rosterKnown) this.seedCount++
     this.owner.onMemberJoined?.({ member, replaces })
-    for (const id of replaces) this.applyLeave(id, REPLACED)
+    for (const id of replaces) this.applyLeave(id, replacedCause())
     this.bumpState()
     // A hidden participant is no join event (no count, no `onJoin`), but
     // the roster changed, so `onChange` fires.
@@ -378,11 +393,12 @@ class RoomModel {
   applyLeave(id: string, cause: LeaveCause): void {
     this.recording?.push({ kind: 'leave', id })
     const entry = this.members.get(id)
-    if (entry) this.removeEntry(entry, ownLeaveCause(cause))
+    if (entry) this.removeEntry(entry, cause)
     this.owner.onMemberLeft(id, cause, entry?.hidden ?? null)
   }
 
   private removeEntry(entry: MemberEntry, cause: LeaveCause): void {
+    const wasConnected = this.isConnected(entry)
     entry.left = true
     entry.leaveCause = cause
     this.members.delete(entry.id)
@@ -391,6 +407,7 @@ class RoomModel {
     // handlers and listener release still run.
     if (!entry.hidden && !this._rosterKnown) this.seedCount = Math.max(0, this.seedCount - 1)
     this.bumpState()
+    if (wasConnected) this.memberChanged(entry)
     for (const state of [...this.states]) state.left(entry, cause)
   }
 
@@ -446,9 +463,10 @@ class RoomModel {
    *  Room-level `onLeave`/`onEmpty` intentionally don't fire: `onClose` is the signal. */
   applyClosed(cause: LeaveCause = CLOSED): boolean {
     if (this.closed) return false
-    cause = ownLeaveCause(cause)
-    this._closedCause = cause
     const departed = [...this.members.values()]
+    // Before the room is closed: the page's own participant isn't connected then.
+    const connected = departed.filter((entry) => this.isConnected(entry))
+    this._closedCause = cause
     const departure = departureCause(cause)
     this._rosterKnown = true // authoritatively empty
     this.members.clear()
@@ -459,6 +477,7 @@ class RoomModel {
       entry.left = true
       entry.leaveCause = departure
     }
+    for (const entry of connected) this.memberChanged(entry)
     for (const state of [...this.states]) state.closed(departed, cause, departure)
     return true
   }

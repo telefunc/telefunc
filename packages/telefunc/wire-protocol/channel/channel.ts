@@ -282,10 +282,15 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   /** Called when the channel opens. Returns a function that removes the callback. */
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The other side became unreachable: the channel stays open, and what it sends waits. */
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  /** The other side is back, and what waited is sent. */
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  /** The other side became unreachable: the channel stays open, and what it sends waits.
+   *  Returns a function that removes the callback. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The other side is back, and what waited is sent. Returns a function that removes the callback. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. Returns a function that removes the callback.
+   * https://telefunc.com/channel#reconnection
+   */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Closes gracefully, within `timeout` (5 s by default), and resolves with how the channel ended, as `closed` does. */
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void

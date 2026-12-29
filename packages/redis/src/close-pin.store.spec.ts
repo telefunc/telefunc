@@ -143,8 +143,8 @@ describe.runIf(runs)('a room closed by two closers, one taking over the lapsed l
       const admin = await reached(store)
       const id = `close-observed-${i}`
       const room = await Room.create(id)
-      const observed: string[] = []
-      room.onClose((cause) => void observed.push(cause.type))
+      const observed: Array<Error | null> = []
+      room.onClose((err) => void observed.push(err))
       const commit = RedisRoomDriver.prototype.commitLane
       let closeEvents = 0
       vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
@@ -184,7 +184,7 @@ describe.runIf(runs)('a room closed by two closers, one taking over the lapsed l
       await vi.waitFor(() => expect(room.isClosed).toBe(true), { timeout: 10_000 })
       admin.disconnect()
 
-      expect({ closeEvents, observed }).toEqual({ closeEvents: 2, observed: ['closed'] })
+      expect({ closeEvents, observed }).toEqual({ closeEvents: 2, observed: [null] })
     }, 120_000)
   }
 })
@@ -210,8 +210,8 @@ describe.runIf(runs)('a room that closes as nothing held it for its timeout', ()
         return compareExchangeHead.call(this, roomId, expected, next)
       })
       const room = await Room.create(id, { emptyTimeout: 300, departureTimeout: 300 })
-      const closes: string[] = []
-      room.onClose((cause) => void closes.push(cause.type))
+      const closes: Array<Error | null> = []
+      room.onClose((err) => void closes.push(err))
       const me = await joined.promise
       await sleep(1_000)
       const before = [...closes]
@@ -219,7 +219,7 @@ describe.runIf(runs)('a room that closes as nothing held it for its timeout', ()
       await until(async () => closes.length > 0, 10_000)
       admin.disconnect()
 
-      expect({ before, closes }).toEqual({ before: [], closes: ['closed'] })
+      expect({ before, closes }).toEqual({ before: [], closes: [null] })
     }, 60_000)
   }
 })

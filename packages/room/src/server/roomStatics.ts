@@ -10,8 +10,8 @@ import { RoomError, isRoomError, participantGoneError, roomClosedError } from '.
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
 import type {
-  LeaveCause,
   LocalParticipant,
   ParticipantMeta,
   RemoteParticipant,

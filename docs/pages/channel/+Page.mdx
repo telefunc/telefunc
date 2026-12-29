@@ -110,13 +110,15 @@ channel.send('Hello!')
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
+| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
 | `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
+| `isClosed` | `true` once the channel starts closing. |
 | `opened` | Promise that resolves when the channel opens. |
 | `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
 | `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
 | `abort(value?)` | Terminate immediately. |
 
-> `onOpen()` and `onClose()` return a function that removes the callback. `listen()`, `listenBinary()`, `onOpen()` and `onClose()` also accept `{ signal }` as their second argument: aborting it removes the callback.
+> `listen()`, `listenBinary()` and each `on…()` method return a function that removes the callback. They also accept `{ signal }` as their second argument: aborting it removes the callback.
 
 
 ### TypeScript
@@ -413,7 +415,9 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 | `onOpen(cb)` | Called when the channel opens. |
 | `onClose(cb)` | Called when the channel closes. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
+| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
 | `isConnected` | `true` from `onOpen` until `onClose`, except while the other side is unreachable. |
+| `isClosed` | `true` once the channel starts closing. |
 | `opened` | Promise that resolves when the channel opens. |
 | `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
 | `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
@@ -421,7 +425,7 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen()` / `onClose()` / `close()` / `abort()` methods since there's no instance to manage.
 
-> Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs once the subscription takes effect, and again after messages were lost, so you can refresh your state.
+> Each `on…()` method returns a function that removes the callback. Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs once the subscription takes effect, and again after messages were lost, so you can refresh your state.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -472,7 +476,22 @@ See also:
 
 ## Reconnection
 
-If the connection drops, Telefunc reconnects automatically: messages sent while offline are delivered in order, within the <Link href="/channel-config">memory budget</Link> (`lossy` ones may be skipped), and messages lost in the disconnect are resent while the replay buffer holds them. Use `onDisconnect()`, `onReconnect()`, and `isConnected` to show connection status.
+If the connection drops, Telefunc reconnects automatically: messages sent while offline are delivered in order, within the <Link href="/channel-config">memory budget</Link> (`lossy` ones may be skipped), and messages lost in the disconnect are resent while the replay buffer holds them.
+
+Use `isConnected` and `onChange()` to show the connection status. In React:
+
+```jsx
+// ConnectionStatus.jsx
+// Environment: client
+
+import { useSyncExternalStore } from 'react'
+
+function ConnectionStatus({ channel }) {
+  const isConnected = useSyncExternalStore(channel.onChange, () => channel.isConnected)
+  if (isConnected) return null
+  return <p>Connecting…</p>
+}
+```
 
 > If the client can't get back within <Link href="/channel-config">`reconnectTimeout`</Link>, or missed more messages than the replay buffer holds, the channel closes with `NetworkError`. Call its telefunction again to open a new one.
 

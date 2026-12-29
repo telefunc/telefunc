@@ -13,10 +13,10 @@ import {
   type WireLeaveCause,
 } from '../../shared/protocol.js'
 import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause, ParticipantMeta } from '../../types.js'
+import type { ParticipantMeta } from '../../types.js'
 import { getBroadcastConfig } from 'telefunc/__internal'
+import { replacedCause, type LeaveCause } from '../../shared/leaveCause.js'
 import { assert } from '../../utils/assert.js'
-import { REPLACED } from '../../shared/arguments.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
 import { encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
@@ -190,7 +190,7 @@ async function joinMember(
 ): Promise<boolean> {
   const { id, inc, hold } = room
   const maxBytes = ROOM_DEPARTING_RECORD_MAX_BYTES / replaced.length
-  const replaces = replaced.map((member) => leaveOf(member, REPLACED, { maxBytes, replaced: true }))
+  const replaces = replaced.map((member) => leaveOf(member, replacedCause(), { maxBytes, replaced: true }))
   const joined = await runHosted(lease, async (state) => {
     const args = { lease: state, hold, join, unique, replaces }
     return await settledOperation(id, await store.runJoin(id, inc, JOIN, args, options))

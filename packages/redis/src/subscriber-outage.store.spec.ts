@@ -2,10 +2,10 @@
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view gets the texts sent before, closes, and no lane is reported closed. One that listens to a track
-//   can't tell who sent on it meanwhile, so it closes as disconnected.
+//   can't tell who sent on it meanwhile, so it closes with `NetworkError`.
 // - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
 //   in order, then what is published after.
-// - Messages were published that Redis doesn't keep: the view closes as disconnected.
+// - Messages were published that Redis doesn't keep: the view closes with `NetworkError`.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
 //   each message with its sender's meta, then who left.
@@ -83,9 +83,9 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: 'the room closed on purpose, and the view listens to a track: it closes as disconnected, and no lane is reported closed',
+    name: 'the room closed on purpose, and the view listens to a track: it closes with `NetworkError`, and no lane is reported closed',
     during: (_at: StandaloneRow, id: string) => Room.close(id),
-    closes: 'disconnected',
+    closes: 'NetworkError',
     reported: false,
   },
   {
@@ -150,12 +150,12 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: "messages were published that Redis doesn't keep: the view closes as disconnected, and no lane is reported closed",
+    name: "messages were published that Redis doesn't keep: the view closes with `NetworkError`, and no lane is reported closed",
     during: async (at: StandaloneRow, id: string) => {
       config.broadcast.maxMemory = 0
       await publishMeanwhile(at, id)
     },
-    closes: 'disconnected',
+    closes: 'NetworkError',
     reported: false,
   },
   {
@@ -230,9 +230,9 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         const view = await Room.create(id)
         const texts: unknown[] = []
         const frames: number[] = []
-        const causes: string[] = []
+        const closes: string[] = []
         const unsubscribe = [
-          view.onClose((cause) => void causes.push(cause.type)),
+          view.onClose((err) => void closes.push(err?.name ?? 'closed')),
           view.subscribe((data) => void texts.push(data)),
         ]
         const expected: number[] = []
@@ -254,7 +254,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
           await outage.during(at, id)
           if (!outage.bringsBack) at.subscriber.to(at.host)
           if (outage.closes !== null) {
-            await vi.waitFor(() => expect(causes).toEqual([outage.closes]), { timeout: 10_000 })
+            await vi.waitFor(() => expect(closes).toEqual([outage.closes]), { timeout: 10_000 })
             expect(texts).toEqual(['before', ...(outage.receives ?? [])])
             // The room the outage created again, if any.
             await Room.close(id)

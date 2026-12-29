@@ -5,6 +5,7 @@ import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { LaneId, RetainedOf } from '../backend/contract.js'
+import { NetworkError } from 'telefunc'
 import { hostLocal, type OrderingInfo, type PublishBody } from 'telefunc/__internal'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { EVERY_MEMBER, EVERY_TRACK, decodeBinaryFrame, type BinaryWantChange } from '../shared/binary.js'
@@ -24,7 +25,7 @@ import {
   type RoomSeed,
   type ServerModelOwner,
 } from '../shared/RoomModel.js'
-import type { LeaveCause } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -799,7 +800,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     replicasHere().delete(this.incarnation.inc)
     for (const stub of [...this.stubs]) stub.end.endGapped()
     const members = [...this.owners.keys()]
-    this.model.applyClosed({ type: 'disconnected' })
+    this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
     this.teardown()
     void this.hosting.evictDisconnected(members).catch(reportRoomError)
   }
@@ -819,6 +820,13 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.presenceExchange.close()
     void this.lanePlan.replan()
   }
+}
+
+function messagesLostError(): NetworkError {
+  return new NetworkError(
+    'Room closed: this server was disconnected from its broadcast backend, and messages sent meanwhile are gone. Get the room again.',
+    true,
+  )
 }
 
 /** Holds the live frames `hold` covers while `reading` reads what is retained. Past the
