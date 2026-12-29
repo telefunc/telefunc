@@ -7,7 +7,7 @@ import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
-import { firstAnswer, ON_RECONNECT } from '../live/firstAnswer.js'
+import { firstAnswer } from '../live/firstAnswer.js'
 import { callEach, callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
@@ -138,10 +138,6 @@ class ClientLive<T> implements Live<T> {
     this.stop()
     void this.closing.close(null)
     return { data: this.value, channel: this.channel, hadStale: this.hadStale, isConnected: this.connected }
-  }
-
-  [ON_RECONNECT](callback: () => void, opts: { signal: AbortSignal }): void {
-    this.channel.onReconnect(callback, opts)
   }
 
   private end(err: Error | null, endChannel: (channel: StaleChannel) => unknown): Promise<Error | null> {
