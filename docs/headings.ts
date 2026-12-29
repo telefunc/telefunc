@@ -295,6 +295,12 @@ const headings = [
   },
   {
     level: 2,
+    titleInNav: '`shield`',
+    title: '`shield` (config)',
+    url: '/shield-config',
+  },
+  {
+    level: 2,
     title: '`log`',
     url: '/log',
   },

@@ -5,6 +5,8 @@ import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
+import { isProduction } from '../../../utils/isProduction.js'
+import { isShieldEnabled } from '../serverConfig.js'
 import type { LaterCheck } from './LaterCheck.js'
 import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { findLiveTypes } from './types/findLiveTypes.js'
@@ -99,7 +101,7 @@ function checkByUser(
 
 /** Nothing says what the arguments of `fn` should be, so it takes none. */
 function checkUntyped(fn: Function, args: unknown[], telefuncId: TelefuncId): Checked {
-  if (args.length === 0) return { handler: fn, args }
+  if (args.length === 0 || !isEnabled()) return { handler: fn, args }
   return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [{ message: UNTYPED }] })
 }
 
@@ -111,7 +113,12 @@ function addSentTypes({ args, sent }: Call, argsType: Type): void {
 
 function getType(telefunction: Function): LiveType | undefined {
   const shield = shields.get(telefunction)
-  if (!shield) return undefined
+  if (!shield || !isEnabled()) return undefined
   const { file, ref } = shield
   return getOrCreate(tables, file, () => new TypeTable(file.json)).getLive(ref)
+}
+
+/** Asked at each call: the server file can set it after a telefunc file was loaded. */
+function isEnabled(): boolean {
+  return isShieldEnabled(!isProduction())
 }

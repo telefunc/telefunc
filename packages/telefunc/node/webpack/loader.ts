@@ -12,7 +12,7 @@ const extensionsByRoot = new Map<string, Extensions>()
 
 export default async function (this: Loader, input: string, inputMap?: SourceMap): Promise<void> {
   this.async()
-  const { id, root, isClientSide, isServerSide } = getInfo(this)
+  const { id, root, isClientSide, isServerSide, isDev } = getInfo(this)
   const posixId = toPosixPath(id)
   const isTelefuncFile = posixId.includes('.telefunc.')
   const posixRoot = toPosixPath(root)
@@ -27,7 +27,7 @@ export default async function (this: Loader, input: string, inputMap?: SourceMap
       for (const file of files) this.addDependency(path.normalize(file))
     }
     if (isClientSide) res = await transformTelefuncFileClientSide(input, posixId, posixRoot)
-    else res = await transformTelefuncFileServerSide(input, posixId, posixRoot, addDependencies)
+    else res = await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev, addDependencies)
     assert(res)
   }
   // The extension imports go on the first line of code, so the source map's lines stay valid

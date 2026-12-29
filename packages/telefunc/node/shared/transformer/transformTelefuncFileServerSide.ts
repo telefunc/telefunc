@@ -4,6 +4,7 @@ import { ExportList, getExportList } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
 import { assertPosixPath } from '../../../utils/path.js'
 import { generateShields } from './shields/generateShields.js'
+import { isShieldEnabled } from '../../server/serverConfig.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
@@ -13,6 +14,7 @@ async function transformTelefuncFileServerSide(
   src: string,
   id: string,
   appRootDir: string,
+  isDev: boolean,
   addDependencies: (files: string[]) => void,
 ) {
   assertPosixPath(id)
@@ -21,7 +23,7 @@ async function transformTelefuncFileServerSide(
   const exportList = await getExportList(src, id)
   const code = ['', decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)]
   // Without types, a telefunction takes arguments only with a `shield()`.
-  if (isTypeScriptFile(id)) {
+  if (isTypeScriptFile(id) && isShieldEnabled(isDev)) {
     const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
     code.push(await generateShields({ telefuncFile: id, exportList, app, addDependencies }))
   }

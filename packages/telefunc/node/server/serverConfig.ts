@@ -1,5 +1,6 @@
 export { configUser as config }
 export { getServerConfig }
+export { isShieldEnabled }
 export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
@@ -149,6 +150,14 @@ type ConfigUser = {
   root?: string
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
+  /**
+   * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
+   *
+   * https://telefunc.com/shield-config
+   *
+   * @default true
+   */
+  shield?: boolean | { dev?: boolean; prod?: boolean }
   log?: {
     /** Whether to log shield errors */
     shieldErrors?:
@@ -330,6 +339,15 @@ function getServerConfig(): ConfigResolved {
   }
 }
 
+/** `config.shield`: whether the types of telefunctions check what a page sends. Not in `getServerConfig()`, as each call
+ *  asks for it. */
+function isShieldEnabled(isDev: boolean): boolean {
+  const { shield = true } = configState
+  if (typeof shield === 'boolean') return shield
+  if (isDev) return shield.dev ?? true
+  return shield.prod ?? true
+}
+
 function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved {
   const reconnectTimeout = channel.reconnectTimeout ?? CHANNEL_RECONNECT_TIMEOUT_MS
   return {
@@ -472,6 +490,11 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
   } else if (prop === 'disableNamingConvention') {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
+  } else if (prop === 'shield') {
+    assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
+    if (hasProp(val, 'dev')) assertUsage(hasProp(val, 'dev', 'boolean'), 'config.shield.dev should be a boolean')
+    if (hasProp(val, 'prod')) assertUsage(hasProp(val, 'prod', 'boolean'), 'config.shield.prod should be a boolean')
+    configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
     assertUsage(isObject(val), 'config.log should be an object')
     if (hasProp(val, 'shieldErrors')) {

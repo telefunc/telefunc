@@ -6,6 +6,7 @@ export type { SourceMap }
 type Loader = {
   _compiler: Compiler
   resource: string
+  mode: 'production' | 'development'
   // https://webpack.js.org/api/loaders/#thisasync
   async: () => void
   // https://webpack.js.org/api/loaders/#thisadddependency

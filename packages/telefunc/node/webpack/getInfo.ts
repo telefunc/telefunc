@@ -8,6 +8,7 @@ function getInfo(loader: Loader): {
   root: string
   isClientSide: boolean
   isServerSide: boolean
+  isDev: boolean
 } {
   // Child compilers (e.g. Workbox InjectManifest) use their own names
   const { name } = loader._compiler
@@ -17,5 +18,5 @@ function getInfo(loader: Loader): {
   assert(typeof root === 'string')
   assert(typeof loader.resource === 'string')
   const id = loader.resource
-  return { id, root, isClientSide, isServerSide }
+  return { id, root, isClientSide, isServerSide, isDev: loader.mode === 'development' }
 }

@@ -92,6 +92,45 @@ describe('a call of a page', () => {
   })
 })
 
+describe('config.shield', () => {
+  afterEach(() => void (config.shield = true))
+
+  it.each<[typeof config.shield, inDev: boolean, inProd: boolean]>([
+    [true, true, true],
+    [{}, true, true],
+    [{ dev: false }, false, true],
+    [{ prod: false }, true, false],
+    [false, false, false],
+  ])('%j', async (setting, inDev, inProd) => {
+    const typed = withArgs([{ kind: 'list', first: ['string'] }])
+    const untyped = async (_arg: unknown) => {}
+    const shielded = shield(shield.type.string, async () => {})
+    // The server file can set it after the telefunc files are loaded.
+    config.shield = setting
+    for (const [isProduction, isOn] of [
+      [false, inDev],
+      [true, inProd],
+    ] as const) {
+      environment.isProduction = isProduction
+      let refusedIfOn = 200
+      if (isOn) refusedIfOn = 422
+      expect((await call(typed, '[1]')).statusCode).toBe(refusedIfOn)
+      expect((await call(untyped, '[1]')).statusCode).toBe(refusedIfOn)
+      expect((await call(shielded, '[1]')).statusCode).toBe(422)
+      expect((await call(typed, '["a"]')).statusCode).toBe(200)
+    }
+  })
+
+  it('also decides what a returned function takes', async () => {
+    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    const save = async (..._args: unknown[]) => {}
+    expect(await checkReturnedCall(save, [1], later)).toBeInstanceOf(ShieldRefusal)
+    config.shield = false
+    expect(await checkReturnedCall(save, [1], later)).toEqual({ handler: save, args: [1] })
+    expect(await checkReturnedCall(shield(shield.type.string, save), [1], later)).toBeInstanceOf(ShieldRefusal)
+  })
+})
+
 describe('a hostile call', () => {
   it('cannot use keys that objects inherit', async () => {
     const received: any[] = []

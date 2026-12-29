@@ -13,6 +13,7 @@ import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
 import { addPackageType } from '../../../server/shield/types/scalars.js'
+import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
 import { useProgram } from './compiler/Compiler.js'
 import { examples, type Example } from './examples.fixture.js'
 import { generateShields } from './generateShields.js'
@@ -298,6 +299,27 @@ it('finds the tsconfig that a tsconfig refers to', async () => {
   write('referring/src/id.telefunc.ts', `import type { Id } from '#id'\nexport async function onLoad(id: Id) {}`)
   const { onLoad } = await load('referring/src/id.telefunc.ts')
   expect([await isCallAccepted(onLoad, ['id-1']), await isCallAccepted(onLoad, ['a'])]).toEqual([true, false])
+})
+
+it.each([
+  [false, false, false],
+  [{ dev: false }, false, true],
+  [{ prod: false }, true, false],
+])('generates nothing where `config.shield` turns it off: %j', async (setting, inDev, inProd) => {
+  config.shield = setting
+  onTestFinished(() => void (config.shield = true))
+  const file = path.posix.join(app.root, 'example0.telefunc.ts')
+  const transform = async (isDev: boolean) => {
+    const transformed = await transformTelefuncFileServerSide(
+      fs.readFileSync(file, 'utf8'),
+      file,
+      app.root,
+      isDev,
+      () => {},
+    )
+    return transformed?.code.includes('__setShields(')
+  }
+  expect([await transform(true), await transform(false)]).toEqual([inDev, inProd])
 })
 
 /** The example, with a function for each of its calls that TypeScript checks */
