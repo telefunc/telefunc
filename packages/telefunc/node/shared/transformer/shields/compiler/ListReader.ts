@@ -17,8 +17,8 @@ class ListReader {
     if (type.isTupleType()) return yield* this.readTuple(type, at, first)
     const item = yield* this.program.checker.getIndexTypeOfType.gen(type, IndexKind.Number)
     // `(...args: any)`
-    if (!item) return ['list', first, 'any']
-    return ['list', first, this.queue.add(item, inside(at, '[]'))]
+    if (!item) return { kind: 'list', first, rest: 'any' }
+    return { kind: 'list', first, rest: this.queue.add(item, inside(at, '[]')) }
   }
 
   private *readTuple(tuple: TupleTypeReference, at: At, first: Ref[]): Questions<Entry> {
@@ -31,9 +31,13 @@ class ListReader {
       if (flags & ElementFlags.Optional) return this.queue.addUnion([ref, 'undefined'], at)
       return ref
     })
-    if (refs.length === fixedLength) return ['list', [...first, ...refs]]
+    if (refs.length === fixedLength) return { kind: 'list', first: [...first, ...refs] }
     const lastStart = elementFlags.findLastIndex((flags) => flags & ElementFlags.NonRequired) + 1
-    const rest = this.queue.addUnion(refs.slice(fixedLength, lastStart), at)
-    return ['list', [...first, ...refs.slice(0, fixedLength)], rest, refs.slice(lastStart)]
+    return {
+      kind: 'list',
+      first: [...first, ...refs.slice(0, fixedLength)],
+      rest: this.queue.addUnion(refs.slice(fixedLength, lastStart), at),
+      last: refs.slice(lastStart),
+    }
   }
 }

@@ -59,7 +59,8 @@ const builtin = {
   never: new BuiltinShield<never>(scalars.never),
   const: <const T extends Constant>(value: T) => new BuiltinShield<T>(new ConstType(value)),
   array: <T extends BuiltinArg>(item: T) => {
-    return new BuiltinShield<Unwrap<T>[]>(toList('array', item))
+    const rest = toType(item, 'array() argument')
+    return new BuiltinShield<Unwrap<T>[]>(new ListType(() => ({ first: [], rest })))
   },
   tuple: <T extends BuiltinArg[]>(...items: T) => {
     const first = items.map((item, i) => toType(item, `tuple() argument ${i}`))
@@ -67,12 +68,12 @@ const builtin = {
   },
   map: <K extends BuiltinArg, V extends BuiltinArg>(key: K, value: V) => {
     const first = [toType(key, 'map() argument 0'), toType(value, 'map() argument 1')]
-    const items = new ListType(() => ({ first: [], rest: new ListType(() => ({ first })) }))
-    return new BuiltinShield<Map<Unwrap<K>, Unwrap<V>>>(new CollectionType(Map, () => items))
+    const item = new ListType(() => ({ first }))
+    return new BuiltinShield<Map<Unwrap<K>, Unwrap<V>>>(new CollectionType(Map, () => item))
   },
   set: <T extends BuiltinArg>(item: T) => {
-    const items = toList('set', item)
-    return new BuiltinShield<Set<Unwrap<T>>>(new CollectionType(Set, () => items))
+    const type = toType(item, 'set() argument')
+    return new BuiltinShield<Set<Unwrap<T>>>(new CollectionType(Set, () => type))
   },
   /** `Record<string, T>` */
   object: <T extends BuiltinArg>(value: T) => {
@@ -90,11 +91,6 @@ const builtin = {
   nullable: <T extends BuiltinArg>(type: T) => {
     return new BuiltinShield<Unwrap<T> | null>(orElse('nullable', type, scalars.null))
   },
-}
-
-function toList(combinator: string, item: BuiltinArg): ListType {
-  const rest = toType(item, `${combinator}() argument`)
-  return new ListType(() => ({ first: [], rest }))
 }
 
 function orElse(combinator: string, arg: BuiltinArg, other: Type): UnionType {

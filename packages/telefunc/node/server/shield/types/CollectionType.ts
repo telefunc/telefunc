@@ -1,21 +1,22 @@
 export { CollectionType }
 
-import type { ListType } from './ListType.js'
-import { CompoundType, type Type } from './Type.js'
+import { ListType } from './ListType.js'
+import type { Type } from './Type.js'
 import { REFUSED, type Walk } from './Walk.js'
 
 type Collection = typeof Map | typeof Set
 
-/** A `Map` or a `Set`, made of the list that iterating it gives */
-class CollectionType extends CompoundType<ListType> {
+/** A `Map` or a `Set`. `defineItem()` gives the type of each item, which is `[key, value]` for a `Map`. */
+class CollectionType implements Type {
   readonly name: string
+  private readonly items: ListType
 
   constructor(
     private readonly Collection: Collection,
-    define: () => ListType,
+    defineItem: () => Type,
   ) {
-    super(define)
     this.name = Collection.name.toLowerCase()
+    this.items = new ListType(() => ({ first: [], rest: defineItem() }))
   }
 
   fits(value: unknown): value is Iterable<unknown> {
@@ -25,7 +26,7 @@ class CollectionType extends CompoundType<ListType> {
   read(value: unknown, walk: Walk): unknown {
     if (!this.fits(value)) return walk.refuse(value, this)
     const items = [...value]
-    const read = this.parts.read(items, walk)
+    const read = this.items.read(items, walk)
     if (read === items) return value
     if (read === REFUSED) return REFUSED
     return Reflect.construct(this.Collection, [read])
@@ -33,6 +34,6 @@ class CollectionType extends CompoundType<ListType> {
 
   /** The serializer sends the items as one list. */
   inside(): readonly Type[] {
-    return [this.parts]
+    return [this.items]
   }
 }

@@ -39,7 +39,7 @@ class Linker {
     const entries: Entry[] = []
     // This loop also goes over the types that it adds
     for (const place of this.places.keys()) {
-      entries.push(replaceRefs(this.flatten(this.getEntry(place)), (ref) => this.link(ref)))
+      entries.push(replaceRefs(this.getEntry(place), (ref) => this.link(ref)))
     }
     return entries
   }
@@ -56,24 +56,8 @@ class Linker {
     const target = this.resolve(ref)
     if (typeof target === 'string') return target === 'null' || target === 'undefined'
     const entry = this.getEntry(target)
-    if (entry[0] === 'union') return getRefs(entry).every((member) => this.isTag(member))
-    return entry[0] === 'const' || entry[0] === 'bigint'
-  }
-
-  /** `(string | null) | undefined` is one union. */
-  private flatten(entry: Entry): Entry {
-    if (entry[0] !== 'union') return entry
-    return ['union', ...new Set(this.getMembers(entry))]
-  }
-
-  private getMembers(union: Entry): Ref[] {
-    return getRefs(union).flatMap((member) => {
-      const target = this.resolve(member)
-      if (typeof target === 'string') return target
-      const entry = this.getEntry(target)
-      if (entry[0] === 'union') return this.getMembers(entry)
-      return target
-    })
+    if (entry.kind === 'union') return entry.members.every((member) => this.isTag(member))
+    return entry.kind === 'const' || entry.kind === 'bigint'
   }
 
   /** The functions and channels, and all types that contain one */
@@ -81,8 +65,8 @@ class Linker {
     const holders = new Map<Ref, number[]>()
     const found = new Set<number>()
     for (const [place, { read }] of this.types.entries()) {
-      if (!Array.isArray(read)) continue
-      if (read[0] === 'live') {
+      if (typeof read !== 'object') continue
+      if (read.kind === 'live') {
         found.add(place)
         continue
       }
@@ -100,7 +84,7 @@ class Linker {
     while (typeof target === 'number') {
       const read = this.types[target]?.read
       assert(read !== undefined)
-      if (Array.isArray(read)) return target
+      if (typeof read === 'object') return target
       target = read
     }
     return target
@@ -108,7 +92,7 @@ class Linker {
 
   private getEntry(place: number): Entry {
     const read = this.types[place]?.read
-    assert(Array.isArray(read))
+    assert(typeof read === 'object')
     return read
   }
 }

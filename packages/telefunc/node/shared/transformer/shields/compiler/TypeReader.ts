@@ -32,9 +32,9 @@ class TypeReader {
 
   *read(task: Task): Questions<Entry | Ref> {
     const { type } = task
-    if (type.isBigIntLiteralType()) return ['bigint', String(type.value)]
-    if (type.isStringLiteralType() || type.isNumberLiteralType()) return ['const', type.value]
-    if (type.isBooleanLiteralType()) return ['const', type.value]
+    if (type.isBigIntLiteralType()) return { kind: 'bigint', digits: String(type.value) }
+    if (type.isStringLiteralType() || type.isNumberLiteralType()) return { kind: 'const', value: type.value }
+    if (type.isBooleanLiteralType()) return { kind: 'const', value: type.value }
     if (type.isUnionType()) return yield* this.readUnion(type, task)
     const constraint = yield* getConstraint(type, this.program.checker)
     if (!constraint) return this.queue.giveUp(type, task, 'depends on a type parameter')
@@ -61,7 +61,7 @@ class TypeReader {
       if (isBoolean && member.isBooleanLiteralType()) return 'boolean'
       return this.queue.add(member, at)
     })
-    return ['union', ...new Set(refs)]
+    return { kind: 'union', members: [...new Set(refs)] }
   }
 
   private *readObject(type: Type, at: Task): Questions<Entry | Ref> {
@@ -76,7 +76,7 @@ class TypeReader {
     if (marker) {
       const value = name ?? 'instance'
       if (at.position === 'message') return value
-      return ['live', value, yield* this.readMarker(marker, at)]
+      return { kind: 'live', value, later: yield* this.readMarker(marker, at) }
     }
     if (name === 'array') return yield* this.lists.read(type, at)
     if (name === 'map' || name === 'set') return yield* this.readCollection(name, properties, at)
@@ -110,10 +110,12 @@ class TypeReader {
       // For example a `Promise`: no page can send what it is.
       return 'never'
     }
-    const indexes = indexInfos.map(({ keyType, valueType }): [Ref, Ref] => {
-      return [this.queue.addKey(keyType, at), this.queue.add(valueType, inside(at, '[]'))]
+    const entry: Entry = { kind: 'object', fields: yield* this.readSymbols(fields, at) }
+    if (indexInfos.length === 0) return entry
+    const indexes = indexInfos.map(({ keyType, valueType }) => {
+      return { key: this.queue.addKey(keyType, at), value: this.queue.add(valueType, inside(at, '[]')) }
     })
-    return ['object', yield* this.readSymbols(fields, at), ...indexes]
+    return { ...entry, indexes }
   }
 
   /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
@@ -143,9 +145,9 @@ class TypeReader {
         // A type may have further signatures, for example one that only passes the value.
         if (!value || !key) continue
         const item = inside(at, '[]')
-        if (name === 'set') return ['set', this.queue.add(value, item)]
+        if (name === 'set') return { kind: 'set', item: this.queue.add(value, item) }
         const keyRef = this.queue.add(key, inside(item, '0'))
-        return ['map', keyRef, this.queue.add(value, inside(item, '1'))]
+        return { kind: 'map', key: keyRef, value: this.queue.add(value, inside(item, '1')) }
       }
     }
     assert(false)
@@ -168,7 +170,7 @@ function* readTemplate(template: TemplateLiteralType): Questions<Entry> {
     if (flags & TypeFlags.BigIntLike) return 'bigint'
     return 'string'
   })
-  return ['template', [...template.texts], placeholders]
+  return { kind: 'template', texts: [...template.texts], placeholders }
 }
 
 function isPrimitive({ flags }: Type): boolean {

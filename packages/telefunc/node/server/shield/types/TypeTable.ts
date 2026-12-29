@@ -15,16 +15,16 @@ type Ref = number | string
 
 /** What the build writes for a type, as JSON. Types can contain themselves, so they refer to each other. */
 type Entry =
-  | ['const', constant: string | number | boolean]
-  | ['bigint', digits: string]
-  | ['template', texts: string[], placeholders: string[]]
-  | ['object', fields: Record<string, Ref>, ...indexes: [key: Ref, value: Ref][]]
-  | ['list', first: Ref[], rest?: Ref, last?: Ref[]]
-  | ['map', key: Ref, value: Ref]
-  | ['set', item: Ref]
-  | ['union', ...members: Ref[]]
-  | ['live', value: Ref, later: Record<string, Ref>]
-  | ['unreadable', reason: string]
+  | { kind: 'const'; value: string | number | boolean }
+  | { kind: 'bigint'; digits: string }
+  | { kind: 'template'; texts: string[]; placeholders: string[] }
+  | { kind: 'object'; fields: Record<string, Ref>; indexes?: { key: Ref; value: Ref }[] }
+  | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
+  | { kind: 'map'; key: Ref; value: Ref }
+  | { kind: 'set'; item: Ref }
+  | { kind: 'union'; members: Ref[] }
+  | { kind: 'live'; value: Ref; later: Record<string, Ref> }
+  | { kind: 'unreadable'; reason: string }
 
 /** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
 class TypeTable {
@@ -57,61 +57,40 @@ class TypeTable {
   }
 
   private make(entry: Entry): Type {
-    switch (entry[0]) {
+    switch (entry.kind) {
       case 'const':
-        return new ConstType(entry[1])
+        return new ConstType(entry.value)
       case 'bigint':
-        return new ConstType(BigInt(entry[1]))
+        return new ConstType(BigInt(entry.digits))
       case 'template':
-        return new TemplateType(entry[1], entry[2])
-      case 'object': {
-        const [, fields, ...indexes] = entry
-        return this.makeObject(fields, indexes)
-      }
+        return new TemplateType(entry.texts, entry.placeholders)
+      case 'object':
+        return new ObjectType(() => ({
+          fields: new Map(Object.entries(entry.fields).map(([key, ref]) => [key, this.get(ref)])),
+          indexes: entry.indexes?.map(({ key, value }) => ({ key: this.get(key), value: this.get(value) })),
+        }))
       case 'list':
-        return this.makeList(entry[1], entry[2], entry[3])
+        return new ListType(() => ({
+          first: this.getAll(entry.first),
+          rest: this.getOptional(entry.rest),
+          last: this.getAll(entry.last ?? []),
+        }))
       case 'map':
-        return this.makeMap(entry[1], entry[2])
+        return new CollectionType(Map, () => new ListType(() => ({ first: this.getAll([entry.key, entry.value]) })))
       case 'set':
-        return new CollectionType(Set, () => this.makeList([], entry[1]))
-      case 'union': {
-        const [, ...members] = entry
-        return new UnionType(() => this.getAll(members))
-      }
+        return new CollectionType(Set, () => this.get(entry.item))
+      case 'union':
+        return new UnionType(() => this.getAll(entry.members))
       case 'live':
-        return this.makeLive(entry[1], entry[2])
+        return new LiveType(this.get(entry.value), (name) => this.getOptional(entry.later[name]))
       case 'unreadable':
-        return new UnreadableType(entry[1])
+        return new UnreadableType(entry.reason)
     }
   }
 
-  private makeObject(fields: Record<string, Ref>, indexes: [key: Ref, value: Ref][]): Type {
-    return new ObjectType(() => ({
-      fields: new Map(Object.entries(fields).map(([key, ref]) => [key, this.get(ref)])),
-      indexes: indexes.map(([key, value]) => ({ key: this.get(key), value: this.get(value) })),
-    }))
-  }
-
-  private makeList(first: Ref[], rest?: Ref, last: Ref[] = []): ListType {
-    return new ListType(() => {
-      const parts = { first: this.getAll(first), last: this.getAll(last) }
-      if (rest === undefined) return parts
-      return { ...parts, rest: this.get(rest) }
-    })
-  }
-
-  private makeMap(key: Ref, value: Ref): Type {
-    const item = this.makeList([key, value])
-    return new CollectionType(Map, () => new ListType(() => ({ first: [], rest: item })))
-  }
-
-  private makeLive(value: Ref, later: Record<string, Ref>): Type {
-    const refs = new Map(Object.entries(later))
-    return new LiveType(this.get(value), (name) => {
-      const ref = refs.get(name)
-      if (ref === undefined) return undefined
-      return this.get(ref)
-    })
+  private getOptional(ref: Ref | undefined): Type | undefined {
+    if (ref === undefined) return undefined
+    return this.get(ref)
   }
 
   private getAll(refs: readonly Ref[]): Type[] {

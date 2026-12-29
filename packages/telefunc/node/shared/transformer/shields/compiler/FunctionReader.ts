@@ -30,10 +30,10 @@ class FunctionReader {
   *read(signatures: readonly Signature[], at: At): Questions<Entry | Ref> {
     if (at.position === 'message') return 'function'
     const message: At = { ...at, position: 'message' }
-    if (at.position === 'returned') {
-      return ['live', 'function', { args: yield* this.readArguments(signatures, message) }]
-    }
-    return ['live', 'function', { return: yield* this.readAnswers(signatures, message) }]
+    let later: Record<string, Ref>
+    if (at.position === 'returned') later = { args: yield* this.readArguments(signatures, message) }
+    else later = { return: yield* this.readAnswers(signatures, message) }
+    return { kind: 'live', value: 'function', later }
   }
 
   *readArguments(signatures: readonly Signature[], at: At): Questions<Ref> {
@@ -51,7 +51,7 @@ class FunctionReader {
   private *readParameters(signature: Signature, at: At): Questions<Ref[]> {
     const parameters = yield* signature.getParameters.gen()
     if (!signature.hasRestParameter) {
-      return [this.queue.addEntry(['list', yield* this.readFirst(parameters, at)], at)]
+      return [this.queue.addEntry({ kind: 'list', first: yield* this.readFirst(parameters, at) }, at)]
     }
     const first = yield* this.readFirst(parameters.slice(0, -1), at)
     const rest = getAt(parameters, parameters.length - 1)

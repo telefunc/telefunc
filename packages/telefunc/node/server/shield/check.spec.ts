@@ -23,7 +23,9 @@ afterEach(() => void vi.restoreAllMocks())
 
 /** The telefunction of the first entry of `table`: what the build writes for `(...args) => Promise<unknown>` */
 function withArgs(table: Entry[], telefunction = async (..._args: unknown[]): Promise<unknown> => 'done') {
-  setShields(JSON.stringify([...table, ['live', 'function', { args: 0 }]]), [[telefunction, table.length]])
+  setShields(JSON.stringify([...table, { kind: 'live', value: 'function', later: { args: 0 } }]), [
+    [telefunction, table.length],
+  ])
   return telefunction
 }
 
@@ -42,9 +44,9 @@ async function call(telefunction: (...args: any[]) => Promise<unknown>, args: st
 describe('a call of a page', () => {
   it('is refused without telling the page why, which the log does', async () => {
     const onCall = withArgs([
-      ['list', [1]],
-      ['object', { ids: 2, name: 'string' }],
-      ['list', [], 'number'],
+      { kind: 'list', first: [1] },
+      { kind: 'object', fields: { ids: 2, name: 'string' } },
+      { kind: 'list', first: [], rest: 'number' },
     ])
     expect((await call(onCall, '[{"ids":[1,2],"name":"a"}]')).statusCode).toBe(200)
     expect(log).toEqual([])
@@ -59,8 +61,8 @@ describe('a call of a page', () => {
 
   it('logs neither values nor keys that a page chose in production', async () => {
     const onCall = withArgs([
-      ['list', [1]],
-      ['object', { name: 'string' }],
+      { kind: 'list', first: [1] },
+      { kind: 'object', fields: { name: 'string' } },
     ])
     const args = '[{"name":"a","secret-key":"secret-value"}]'
     await call(onCall, args)
@@ -89,9 +91,9 @@ describe('a hostile call', () => {
     const received: any[] = []
     const onCall = withArgs(
       [
-        ['list', [1]],
-        ['object', { constructor: 2, name: 'string' }],
-        ['union', 'string', 'undefined'],
+        { kind: 'list', first: [1] },
+        { kind: 'object', fields: { constructor: 2, name: 'string' } },
+        { kind: 'union', members: ['string', 'undefined'] },
       ],
       async (arg) => received.push(arg),
     )
@@ -104,7 +106,7 @@ describe('a hostile call', () => {
   })
 
   it('with a million surplus arguments ends at the first one', async () => {
-    const onCall = withArgs([['list', ['string']]])
+    const onCall = withArgs([{ kind: 'list', first: ['string'] }])
     const surplus = JSON.stringify(['a', ...Array(1_000_000).fill(1)])
     expect((await call(onCall, surplus)).statusCode).toBe(422)
     expect(log[0]).toContain(' 1: Unexpected `number`')
@@ -112,12 +114,12 @@ describe('a hostile call', () => {
 
   it('takes no longer with each level of a union whose members look alike', async () => {
     const twins: Entry[] = [
-      ['list', [1]],
-      ['union', 2, 3],
-      ['object', { child: 4, a: 5 }],
-      ['object', { child: 4, b: 5 }],
-      ['union', 1, 'undefined'],
-      ['union', 'string', 'undefined'],
+      { kind: 'list', first: [1] },
+      { kind: 'union', members: [2, 3] },
+      { kind: 'object', fields: { child: 4, a: 5 } },
+      { kind: 'object', fields: { child: 4, b: 5 } },
+      { kind: 'union', members: [1, 'undefined'] },
+      { kind: 'union', members: ['string', 'undefined'] },
     ]
     const nest = (innermost: string) => `[${'{"child":'.repeat(200)}${innermost}${'}'.repeat(200)}]`
     const onCall = withArgs(twins)
@@ -127,17 +129,17 @@ describe('a hostile call', () => {
 
   it('takes no longer with each level to find a callback in such a union, also where a shield() checks the call', async () => {
     const twins: Entry[] = [
-      ['list', [1]],
-      ['union', 3, 4],
-      ['union', 5, 6],
-      ['object', { child: 7, cb: 8 }],
-      ['object', { child: 9, cb: 8 }],
-      ['object', { child: 7, cb: 8 }],
-      ['object', { child: 9, cb: 8 }],
-      ['union', 1, 'undefined'],
-      ['union', 10, 'undefined'],
-      ['union', 2, 'undefined'],
-      ['live', 'function', { return: 'string' }],
+      { kind: 'list', first: [1] },
+      { kind: 'union', members: [3, 4] },
+      { kind: 'union', members: [5, 6] },
+      { kind: 'object', fields: { child: 7, cb: 8 } },
+      { kind: 'object', fields: { child: 9, cb: 8 } },
+      { kind: 'object', fields: { child: 7, cb: 8 } },
+      { kind: 'object', fields: { child: 9, cb: 8 } },
+      { kind: 'union', members: [1, 'undefined'] },
+      { kind: 'union', members: [10, 'undefined'] },
+      { kind: 'union', members: [2, 'undefined'] },
+      { kind: 'live', value: 'function', later: { return: 'string' } },
     ]
     const nest = (channelId: string) => {
       const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"${channelId}"}`)
@@ -150,13 +152,13 @@ describe('a hostile call', () => {
 
   it('nested deeper than the call stack is refused', async () => {
     const list: Entry[] = [
-      ['list', [1]],
-      ['list', [], 1],
+      { kind: 'list', first: [1] },
+      { kind: 'list', first: [], rest: 1 },
     ]
     const nested = `${'['.repeat(100_000)}${']'.repeat(100_000)}`
     for (const onCall of [
       withArgs(list),
-      withArgs([['list', ['any']]]),
+      withArgs([{ kind: 'list', first: ['any'] }]),
       shield(shield.type.array(shield.type.any), async () => {}),
     ]) {
       expect([400, 422]).toContain((await call(onCall, `[${nested}]`)).statusCode)
@@ -171,12 +173,12 @@ describe('what a page sends later on', () => {
   it('for a callback inside any value has the types of its place', async () => {
     // (a: { cb: () => number }[], b: Map<string, () => string>)
     const table: Entry[] = [
-      ['list', [1, 4]],
-      ['list', [], 2],
-      ['object', { cb: 3 }],
-      ['live', 'function', { return: 'number' }],
-      ['map', 'string', 5],
-      ['live', 'function', { return: 'string' }],
+      { kind: 'list', first: [1, 4] },
+      { kind: 'list', first: [], rest: 2 },
+      { kind: 'object', fields: { cb: 3 } },
+      { kind: 'live', value: 'function', later: { return: 'number' } },
+      { kind: 'map', key: 'string', value: 5 },
+      { kind: 'live', value: 'function', later: { return: 'string' } },
     ]
     const received: any[] = []
     const onCall = withArgs(table, async (...args) => void received.push(...args))
@@ -204,18 +206,18 @@ describe('what a page sends later on', () => {
   it('may keep what the type does not declare, in an object of the same type', () => {
     // { user: { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }; roles?: { name: string }[] }
     const table: Entry[] = [
-      ['object', { user: 1, roles: 8 }],
-      ['union', 2, 5],
-      ['object', { kind: 3, at: 4 }],
-      ['const', 'guest'],
-      ['object', { x: 'number' }],
-      ['object', { kind: 6, at: 7 }],
-      ['const', 'host'],
-      ['object', { y: 'number' }],
-      ['union', 9, 'undefined'],
-      ['list', [], 10],
-      ['object', { name: 'string' }],
-      ['live', 'nonNullish', { data: 0 }],
+      { kind: 'object', fields: { user: 1, roles: 8 } },
+      { kind: 'union', members: [2, 5] },
+      { kind: 'object', fields: { kind: 3, at: 4 } },
+      { kind: 'const', value: 'guest' },
+      { kind: 'object', fields: { x: 'number' } },
+      { kind: 'object', fields: { kind: 6, at: 7 } },
+      { kind: 'const', value: 'host' },
+      { kind: 'object', fields: { y: 'number' } },
+      { kind: 'union', members: [9, 'undefined'] },
+      { kind: 'list', first: [], rest: 10 },
+      { kind: 'object', fields: { name: 'string' } },
+      { kind: 'live', value: 'nonNullish', later: { data: 0 } },
     ]
     const later = new LaterCheck({ telefunctionName: 'onCall' })
     later.addType(new TypeTable(JSON.stringify(table)).getLive(11))

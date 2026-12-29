@@ -62,7 +62,7 @@ class TelefuncFileReader {
     if (isShielded) args = this.ask(functions.readArguments(signatures, shielded))
     else args = this.ask(functions.readArguments(signatures, argument))
     const result = this.ask(functions.readAnswers(signatures, returned))
-    return this.queue.addEntry(['live', 'function', { args, return: result }], returned)
+    return this.queue.addEntry({ kind: 'live', value: 'function', later: { args, return: result } }, returned)
   }
 
   private resolveAlias(symbol: Symbol): Symbol {

@@ -77,13 +77,13 @@ class TypeQueue {
   addUnion(refs: Ref[], at: At): Ref {
     const members = [...new Set(refs)]
     if (members.length === 1) return getAt(members, 0)
-    return this.addEntry(['union', ...members], at)
+    return this.addEntry({ kind: 'union', members }, at)
   }
 
   /** What isn't checked by its type is refused, and the log says why. */
   giveUp(type: Type, at: At, reason: Reason): Ref {
     if (at.stopsBuild) this.problems.push({ path: at.path, type, reason })
-    if (at.position === 'message') return this.addEntry(['unreadable', reason], at)
+    if (at.position === 'message') return this.addEntry({ kind: 'unreadable', reason }, at)
     return 'any'
   }
 

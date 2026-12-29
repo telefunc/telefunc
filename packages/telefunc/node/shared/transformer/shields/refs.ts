@@ -2,6 +2,9 @@ export { getRefs, replaceRefs }
 
 import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
 
+type Fields = Record<string, Ref>
+type Replace = (ref: Ref) => Ref
+
 /** The types that `entry` refers to */
 function getRefs(entry: Entry): Ref[] {
   const refs: Ref[] = []
@@ -13,40 +16,30 @@ function getRefs(entry: Entry): Ref[] {
 }
 
 /** `entry` with `replace(ref)` instead of each type that it refers to */
-function replaceRefs(entry: Entry, replace: (ref: Ref) => Ref): Entry {
-  switch (entry[0]) {
+function replaceRefs(entry: Entry, replace: Replace): Entry {
+  switch (entry.kind) {
     case 'object': {
-      const [kind, fields, ...indexes] = entry
-      return [
-        kind,
-        replaceFields(fields, replace),
-        ...indexes.map(([key, value]) => pair(replace(key), replace(value))),
-      ]
+      const indexes = entry.indexes?.map(({ key, value }) => ({ key: replace(key), value: replace(value) }))
+      return { ...entry, fields: replaceFields(entry.fields, replace), indexes }
     }
     case 'list': {
-      const [kind, first, rest, last = []] = entry
-      if (rest === undefined) return [kind, first.map(replace)]
-      return [kind, first.map(replace), replace(rest), last.map(replace)]
+      const list = { ...entry, first: entry.first.map(replace), last: entry.last?.map(replace) }
+      if (entry.rest !== undefined) list.rest = replace(entry.rest)
+      return list
     }
     case 'map':
-      return ['map', replace(entry[1]), replace(entry[2])]
+      return { ...entry, key: replace(entry.key), value: replace(entry.value) }
     case 'set':
-      return ['set', replace(entry[1])]
-    case 'union': {
-      const [kind, ...members] = entry
-      return [kind, ...members.map(replace)]
-    }
+      return { ...entry, item: replace(entry.item) }
+    case 'union':
+      return { ...entry, members: entry.members.map(replace) }
     case 'live':
-      return ['live', entry[1], replaceFields(entry[2], replace)]
+      return { ...entry, later: replaceFields(entry.later, replace) }
     default:
       return entry
   }
 }
 
-function replaceFields(fields: Record<string, Ref>, replace: (ref: Ref) => Ref): Record<string, Ref> {
+function replaceFields(fields: Fields, replace: Replace): Fields {
   return Object.fromEntries(Object.entries(fields).map(([name, ref]) => [name, replace(ref)]))
-}
-
-function pair(key: Ref, value: Ref): [Ref, Ref] {
-  return [key, value]
 }
