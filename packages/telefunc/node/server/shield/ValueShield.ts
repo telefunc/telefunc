@@ -31,7 +31,7 @@ class ValueShield {
 
   /** Whether a type says what `name` is. */
   has(name: string): boolean {
-    return this.getType(name) !== undefined
+    return this.types.some((type) => type.getShield(name) !== undefined)
   }
 
   /** Throws a `ShieldRefusal` if it refuses `value`. */

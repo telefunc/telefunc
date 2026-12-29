@@ -32,11 +32,7 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
 
 /** The page sends the arguments of a call, and gets what the function returns. */
 class FunctionChannel extends ServerChannel<unknown, unknown> {
-  constructor(private readonly serialize: (answer: unknown) => string) {
+  constructor(protected override readonly serializeAnswer: (answer: unknown) => string) {
     super({ ack: true })
-  }
-
-  protected override serializeAnswer(answer: unknown): string {
-    return this.serialize(answer)
   }
 }

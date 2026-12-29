@@ -22,18 +22,16 @@ type AcceptedCall = { handler: Function; args: unknown[] }
 
 /** Checks a page's call of a telefunction. Throws a `ShieldRefusal` if its arguments are refused. */
 async function checkCall({ telefunction, args, telefuncId, shields }: Call): Promise<AcceptedCall> {
-  const shield = new ValueShield(telefuncId, isUnchecked(telefunction))
   const type = getTelefunctionType(telefunction)
-  if (type) {
-    shield.addType(type)
-    addArgumentTypes(shields, type, args)
-  }
+  if (type && shields.size > 0) addArgumentTypes(shields, type, args)
   const userShield = userShields.get(telefunction)
   if (userShield) {
     const { handler, schemas } = userShield
     const validated = await validateArguments(schemas, args)
     return { handler, args: acceptValidated(validated, args, telefuncId) }
   }
+  const shield = new ValueShield(telefuncId, isUnchecked(telefunction))
+  if (type) shield.addType(type)
   shield.checkArguments(args, shields)
   return { handler: telefunction, args }
 }
@@ -41,6 +39,6 @@ async function checkCall({ telefunction, args, telefuncId, shields }: Call): Pro
 /** From here on, what the page sends to the functions and channels in `args` is checked too. */
 function addArgumentTypes(shields: Call['shields'], telefunctionType: ShieldedType, args: unknown[]): void {
   const argsType = telefunctionType.getShield('args')
-  if (!argsType || shields.size === 0) return
+  if (!argsType) return
   for (const [value, type] of findShielded(argsType, args, shields)) shields.get(value)?.addType(type)
 }
