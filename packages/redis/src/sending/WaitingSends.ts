@@ -131,15 +131,23 @@ class WaitingSends {
     return this.connection.subscriptions.establishingOn(channel).length > 0
   }
 
-  private join(waiting: Waiting): void {
-    const { failure, place, bytes } = waiting
-    const { queue, channels } = place
-    if (this.heldBytes > 0 && this.heldBytes + bytes > getBroadcastConfig().maxMemory) {
-      return waiting.reject(overflowError())
+  /** One send may wait alone, whatever its size. */
+  private hold(waiting: Waiting): boolean {
+    const bytes = this.heldBytes + waiting.bytes
+    if (this.heldBytes > 0 && bytes > getBroadcastConfig().maxMemory) {
+      waiting.reject(overflowError())
+      return false
     }
+    this.heldBytes = bytes
+    return true
+  }
+
+  private join(waiting: Waiting): void {
+    if (!this.hold(waiting)) return
+    const { failure, place } = waiting
+    const { queue, channels } = place
     const known = this.lines.get(queue)
     const line = known ?? { queue, channels, sends: [], outage: null, away: null }
-    this.heldBytes += bytes
     // One that was on its way can fail after a later one began to wait.
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
     line.sends.splice(before + 1, 0, waiting)
@@ -254,24 +262,34 @@ class WaitingSends {
   private goInTurn(waiting: Waiting): void {
     const { queue } = waiting.place
     const behind = this.turns.get(queue)
-    if (behind !== undefined) return void behind.push(waiting)
+    if (behind !== undefined) {
+      if (this.hold(waiting)) behind.push(waiting)
+      return
+    }
     if (waiting.turn === 'free' || !isCluster(this.connection.client)) return void this.goAgain(waiting)
-    const sends = [waiting]
-    this.turns.set(queue, sends)
-    void this.takeTurns(queue, sends)
+    void this.takeTurns(queue, waiting)
   }
 
-  private async takeTurns(queue: string, sends: Waiting[]): Promise<void> {
-    while (sends.length > 0) {
-      const going = sends.splice(0, sizeOfNext(sends))
+  private async takeTurns(queue: string, immediate: Waiting): Promise<void> {
+    const sends: Waiting[] = []
+    this.turns.set(queue, sends)
+    let going = [immediate]
+    for (;;) {
       const [first] = going
-      if (first?.turn === 'free') {
-        void this.goAgain(first)
-        continue
+      if (first?.turn === 'free') void this.goAgain(first)
+      else {
+        const failed = await this.goTogether(going)
+        if (failed.length > 0) {
+          // Give the earlier sends their place back before those that waited for them.
+          for (const waiting of sends) this.heldBytes -= waiting.bytes
+          for (const waiting of failed) this.join(waiting)
+          for (const waiting of sends) this.join(waiting)
+          break
+        }
       }
-      const failed = await this.goTogether(going)
-      if (failed.length === 0) continue
-      for (const waiting of [...failed, ...sends.splice(0)]) this.join(waiting)
+      if (sends.length === 0) break
+      going = sends.splice(0, sizeOfNext(sends))
+      for (const waiting of going) this.heldBytes -= waiting.bytes
     }
     this.turns.delete(queue)
   }
