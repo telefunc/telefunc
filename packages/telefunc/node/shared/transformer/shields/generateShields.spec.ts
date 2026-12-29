@@ -89,7 +89,8 @@ export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
 type Payload<T, U> = { readonly [TELEFUNC_SHIELDS]: { data: T; ack: U; empty: never } }
 export async function onSend(a: Payload<string, void>) {}
 export async function onEither(a: Payload<string, void> | (() => string)) {}
-export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: {} as any } }`,
+class Message { declare readonly [TELEFUNC_SHIELDS]: { data: number; ack: unknown; empty: never } }
+export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: new Message() } }`,
     )
     const { onSend, onEither, onLoad } = await load('marker.telefunc.ts')
     expect(await isCallAccepted(onEither, [() => 'a'])).toBe(true)
@@ -244,7 +245,7 @@ export async function onLoad() {
       'fine.telefunc.ts',
       `import type { Missing } from './missing'
 import { shield } from '${here}/../../../server/shield.ts'
-export async function onLoad(): Promise<Missing> { return null as any }
+export async function onLoad(): Promise<Missing> { return null }
 export async function onLog(a: any, b: unknown) {}
 export const onSave = shield(shield.type.string, async (a: Missing) => {})`,
     )

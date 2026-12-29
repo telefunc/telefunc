@@ -28,13 +28,20 @@ const describeShapes = ([difference, text, number, value]: (typeof returnedShape
   name: `a function of one of two returned shapes, told apart by ${difference}`,
   code: `type TextField = ${text} & { update(value: string): Promise<void> }
 type NumberField = ${number} & { update(value: number): Promise<void> }
-export async function onCall(): Promise<{ field: TextField | NumberField }> {
-  return { field: { ...${value}, update: async () => {} } as NumberField }
-}`,
-  called: '(result.field as NumberField).update',
+const field: NumberField = { ...${value}, update: async () => {} }
+export async function onCall(): Promise<{ field: TextField | NumberField }> { return { field } }`,
+  called: `{
+    if (result.field !== field) throw new Error()
+    return field.update
+  }`,
   accepted: ['1'],
   refused: ["'a'"],
 })
+// A brand changes the static type without changing the value.
+const brand = `type Brand = { __brand: 'Brand' }
+function brand<T>(value: T): T & Brand
+function brand(value: unknown) { return value }`
+
 const examples: Example[] = [
   {
     name: 'recursive types',
@@ -95,10 +102,13 @@ export function onCall(a: Link0) {}`,
   },
   {
     name: 'one of two functions',
-    code: `const isTest = Boolean(1)
-const send = async (to: string, text?: string) => ({ id: 1 })
+    code: `const send = async (to: string, text?: string) => ({ id: 1 })
 const sendFake = async (to: string) => ({ ok: true })
-export const onCall = isTest ? sendFake : send`,
+function choose(isTest: boolean) {
+  if (isTest) return sendFake
+  return send
+}
+export const onCall = choose(true)`,
     accepted: ["'a'", "'a', 'b'"],
     refused: ['', '1', "'a', 1"],
   },
@@ -153,45 +163,44 @@ export function onCall(a: Groups<string>, b: Ids) {}`,
   },
   {
     name: 'branded and template literal types',
-    code: `type UserId = string & { __brand: 'UserId' }
+    code: `${brand}
+type UserId = string & Brand
 type Email = \`\${string}@\${string}.\${string}\`
 export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d?: Email) {}`,
-    accepted: ["'a' as UserId, 'tool-', '1.5px'", "'a' as UserId, 'tool-x', '-1px', 'a@b.c.d'"],
+    accepted: ["brand('a'), 'tool-', '1.5px'", "brand('a'), 'tool-x', '-1px', 'a@b.c.d'"],
     refused: [
       "1, 'tool-x', '1px'",
-      "'a' as UserId, 'tool', '1px'",
-      "'a' as UserId, 'tool-x', 'px'",
-      "'a' as UserId, 'tool-x', 'apx'",
-      "'a' as UserId, 'tool-x', '1px', 'a.b@c'",
+      "brand('a'), 'tool', '1px'",
+      "brand('a'), 'tool-x', 'px'",
+      "brand('a'), 'tool-x', 'apx'",
+      "brand('a'), 'tool-x', '1px', 'a.b@c'",
     ],
   },
   {
     name: 'a type parameter with a brand',
-    code: `export function onCall<T extends string>(a: T & { __brand: 'Id' }) {}`,
-    accepted: ["'a' as any"],
-    refused: ['1', "{ __brand: 'Id' }"],
+    code: `${brand}
+export function onCall<T extends string>(a: T & Brand) {}`,
+    accepted: ["brand('a')"],
+    refused: ['1', "{ __brand: 'Brand' }"],
   },
   {
     name: 'branded template literal types, placeholders and tuples',
-    code: `type Brand = { __brand: 'Brand' }
+    code: `${brand}
 export function onCall(a: \`user_\${string}\` & Brand, b: \`\${number & Brand}px\`, c: [string, number] & Brand) {}`,
-    accepted: ["'user_1' as any, '1px' as any, ['a', 1] as any"],
+    accepted: ["brand('user_1'), `${brand(1)}px`, brand<[string, number]>(['a', 1])"],
     refused: [
-      "'user' as const, '1px' as any, ['a', 1] as any",
-      "'user_1' as any, 'apx' as const, ['a', 1] as any",
-      "'user_1' as any, '1px' as any, [1, 'a'] as const",
+      "brand('user'), `${brand(1)}px`, brand<[string, number]>(['a', 1])",
+      "brand('user_1'), 'apx', brand<[string, number]>(['a', 1])",
+      "brand('user_1'), `${brand(1)}px`, [1, 'a']",
     ],
   },
   {
     name: 'a branded date, and lists that are not empty',
-    code: `interface NonEmpty extends Array<string | number> { 0: string }
-export function onCall(a: Date & { __brand: 'Day' }, b: string[] & { 0: string }, c: NonEmpty) {}`,
-    accepted: ["new Date(0) as any, ['a', 'b'] as any, ['a', 1] as any"],
-    refused: [
-      "'a' as const, ['a'] as any, ['a'] as any",
-      "new Date(0) as any, [] as const, ['a'] as any",
-      "new Date(0) as any, ['a'] as any, [1, 'a'] as const",
-    ],
+    code: `${brand}
+interface NonEmpty extends Array<string | number> { 0: string }
+export function onCall(a: Date & Brand, b: string[] & { 0: string }, c: NonEmpty) {}`,
+    accepted: ["brand(new Date(0)), ['a', 'b'], ['a', 1]"],
+    refused: ["'a', ['a'], ['a']", "brand(new Date(0)), [], ['a']", "brand(new Date(0)), ['a'], [1, 'a']"],
   },
   {
     name: 'placeholders side by side in a template literal type',
@@ -310,18 +319,18 @@ export function onCall(x: A | B, y: { at: A } | { at: B }) {}`,
   },
   {
     name: 'fields narrowed by an intersection',
-    code: `type Brand = { __brand: 'Brand' }
+    code: `${brand}
 interface Row { tag: string | string[]; at: string | number | Date; size: string | [number, number]; id: (string & Brand) | number }
 type Narrowed = Row & { tag: string[]; at: Date | boolean; size: [number, number]; id: string }
 export function onCall(a: Narrowed, b?: 'a' | (string & {}), c?: { at: string } & { at: Date }) {}`,
-    accepted: ["{ tag: ['a'], at: new Date(0), size: [1, 2], id: 'a' as any }, 'b'"],
+    accepted: ["{ tag: ['a'], at: new Date(0), size: [1, 2], id: brand('a') }, 'b'"],
     refused: [
-      "{ tag: 'a', at: new Date(0), size: [1, 2], id: 'a' as any }",
-      "{ tag: ['a'], at: 'a', size: [1, 2], id: 'a' as any }",
-      "{ tag: ['a'], at: 1, size: [1, 2], id: 'a' as any }",
-      "{ tag: ['a'], at: new Date(0), size: 'a', id: 'a' as any }",
+      "{ tag: 'a', at: new Date(0), size: [1, 2], id: brand('a') }",
+      "{ tag: ['a'], at: 'a', size: [1, 2], id: brand('a') }",
+      "{ tag: ['a'], at: 1, size: [1, 2], id: brand('a') }",
+      "{ tag: ['a'], at: new Date(0), size: 'a', id: brand('a') }",
       "{ tag: ['a'], at: new Date(0), size: [1, 2], id: 1 }",
-      "{ tag: ['a'], at: new Date(0), size: [1, 2], id: 'a' as any }, 'b', { at: 'a' }",
+      "{ tag: ['a'], at: new Date(0), size: [1, 2], id: brand('a') }, 'b', { at: 'a' }",
     ],
   },
   {
@@ -377,7 +386,7 @@ export function onCall(a: Pick<Point, 'x'>, b?: Point) {}`,
   },
   {
     name: 'an object with a field that has no value',
-    code: `class JsonNull { private type!: never; id = 1 }
+    code: `class JsonNull { declare private type: never; id = 1 }
 export function onCall(a: string | JsonNull | { gone: never }) {}`,
     accepted: ["'a'"],
     refused: ['{ id: 1 }', '{ gone: undefined }'],
@@ -463,7 +472,11 @@ export function onCall(a: Query<number>) {}`,
   {
     name: 'a function in a returned list, in a Map',
     code: `export async function onCall() { return new Map([['x', [1, { save: async (id: number) => {} }] as const]]) }`,
-    called: "result.get('x')![1].save",
+    called: `{
+      const row = result.get('x')
+      if (!row) throw new Error()
+      return row[1].save
+    }`,
     accepted: ['1'],
     refused: ["'a'"],
   },
@@ -488,7 +501,10 @@ export async function onCall(): Promise<{ watch: Watch }> { return { watch: () =
     name: 'a function in a returned value that contains itself',
     code: `type Node = { [K in 'next' | 'onEvent']: K extends 'next' ? Node | null : (x: string) => void }
 export async function onCall(): Promise<Node> { return { next: { next: null, onEvent: () => {} }, onEvent: () => {} } }`,
-    called: 'result.next!.onEvent',
+    called: `{
+      if (!result.next) throw new Error()
+      return result.next.onEvent
+    }`,
     accepted: ["'a'"],
     refused: ['1'],
   },
