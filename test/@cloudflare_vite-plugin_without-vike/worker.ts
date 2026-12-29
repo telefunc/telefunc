@@ -1,4 +1,7 @@
+import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
+
+config.channel = { transports: ['sse'] }
 
 const telefunc = new Telefunc()
 
