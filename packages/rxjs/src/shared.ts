@@ -155,7 +155,6 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   const sending = subject.subscribe(sender)
   sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
 
-  let subscriberCount = 0
   const listener = listenForSubject(channel)
   let removeOnClose: (() => void) | undefined
   const listen = () => {
@@ -165,6 +164,7 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
     removeOnClose = channel.onClose((err) => end(subject, err)) // at once if it's closed already
   }
   const stopListening = () => {
+    if (subject.observed) return
     listener.receive = undefined
     removeOnClose?.()
     if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
@@ -176,12 +176,8 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
     subscribe(...args: Parameters<typeof subscribe>) {
       const subscription = subscribe.apply(subject, args)
       if (subscription.closed) return subscription
-      subscriberCount++
-      if (subscriberCount === 1) listen()
-      subscription.add(() => {
-        subscriberCount--
-        if (subscriberCount === 0) stopListening()
-      })
+      if (listener.receive === undefined) listen()
+      subscription.add(stopListening)
       return subscription
     },
     unsubscribe() {
@@ -190,10 +186,14 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
       stopListening()
     },
   })
-  // `sender` doesn't count
-  Object.defineProperty(subject, 'observed', { get: () => !subject.closed && subscriberCount > 0 })
+  Object.defineProperty(subject, 'observed', { get: observed })
 
   return { value: subject, unwrapped: true, ...channelEnds(channel) } as const
+}
+
+function observed(this: Subject<unknown>) {
+  if (this.isStopped) return this.observers?.length > 0 // RxJS has already removed `sender`
+  return this.observers.length > 1
 }
 
 // === Observable wiring ===
