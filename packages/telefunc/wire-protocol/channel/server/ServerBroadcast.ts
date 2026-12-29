@@ -26,6 +26,7 @@ import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } 
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
 import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
 import { parse } from '@brillout/json-serializer/parse'
+import { parsePeerText } from '../../wire/protocolViolation.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -292,7 +293,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
 
   /** @internal Without a type, the page's payload is never parsed here. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._later?.has('data')) this._later.check('data', parse(serialized))
+    if (this._later?.has('data')) this._later.check('data', parsePeerText(serialized))
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }
 

@@ -64,7 +64,11 @@ function checkCall(call: Call): MaybePromise<Checked> {
 }
 
 /** Checks a page's call of a function that a telefunction returned. */
-function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): MaybePromise<Checked> {
+function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): MaybePromise<Checked> {
+  if (!Array.isArray(args)) {
+    const refusal = new Refusal(args, { name: 'array' })
+    return refuse(later.telefuncId, { subject: 'the arguments', value: args, issues: [refusal.toIssue()] })
+  }
   const userShield = getUserShield(fn)
   if (userShield) return checkByUser(userShield, args, later.telefuncId)
   if (later.has('args')) return later.getRefusal('args', args) ?? { handler: fn, args }

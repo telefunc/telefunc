@@ -34,6 +34,7 @@ import { hasProp } from '../../../utils/hasProp.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { LaterCheck } from '../../../node/server/shield/LaterCheck.js'
+import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -978,8 +979,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       }
     } catch (err) {
       // Settle the caller AND rethrow: the awaiting `send()` must not hang, and a malformed ack is
-      // still a wire-level violation for the recv turn to act on.
-      pending.reject(toError(err))
+      // still a wire-level violation for the recv turn to act on. For the caller it's an answer of the wrong type.
+      pending.reject(new ShieldRefusal())
       throw err
     } finally {
       this.pendingAcks.delete(ackedSeq)

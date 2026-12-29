@@ -23,7 +23,7 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
     registerChannel(channel)
     channel.listen((args) =>
       answerCall(() =>
-        mapMaybePromise(checkReturnedCall(fn, [...args], later), (checked) => {
+        mapMaybePromise(checkReturnedCall(fn, args, later), (checked) => {
           if (checked instanceof ShieldRefusal) return REFUSED
           return checked.handler(...checked.args)
         }),

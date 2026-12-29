@@ -11,6 +11,7 @@ import { ShieldRefusal } from '../shield/ShieldRefusal.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
 import { isPeerDisconnect } from './isPeerGone.js'
+import { ProtocolViolationError } from '../../../wire-protocol/wire/protocolViolation.js'
 import { encodeStreamError } from '../../../wire-protocol/values/streamError.js'
 import type { ResponseAbortSource } from '../context/requestContext.js'
 
@@ -27,7 +28,7 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
 
 function handleTelefunctionBug(err: unknown): void {
   // Neither a page that left nor one that sent something wrong is a bug: the latter is logged as it's refused.
-  if (isPeerDisconnect(err) || err instanceof ShieldRefusal) return
+  if (isPeerDisconnect(err) || err instanceof ShieldRefusal || err instanceof ProtocolViolationError) return
   callBugListeners(err)
   handleError(err)
 }

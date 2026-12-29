@@ -9,7 +9,6 @@ import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { createRequestReviver, type Revive } from '../../../wire-protocol/values/server/request/registry.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
-import { ProtocolViolationError } from '../../../wire-protocol/wire/protocolViolation.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
 import { LaterCheck } from '../shield/LaterCheck.js'
@@ -60,7 +59,7 @@ function reportBug<T>(revive: () => T): T {
   try {
     return revive()
   } catch (err) {
-    if (!(err instanceof ProtocolViolationError)) handleTelefunctionBug(err)
+    handleTelefunctionBug(err)
     throw err
   }
 }

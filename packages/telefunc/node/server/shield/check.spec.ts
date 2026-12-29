@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasProp } from '../../../utils/hasProp.js'
+import { BroadcastChannel, type ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
+import { ProtocolViolationError } from '../../../wire-protocol/wire/protocolViolation.js'
+import { onBug } from '../runTelefunc/onBug.js'
+import { handleTelefunctionBug } from '../runTelefunc/validateTelefunctionError.js'
 import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
@@ -269,6 +273,25 @@ describe('a hostile call', () => {
 })
 
 describe('what a page sends later on', () => {
+  it('is no bug of the app, whatever it is', async () => {
+    const bugs: unknown[] = []
+    onBug((err) => bugs.push(err))
+    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    const shielded = shield(shield.type.string, async () => {})
+    for (const args of [0, {}, 'ab', new Map([['a', 1]])]) {
+      expect(await checkReturnedCall(async () => {}, args, later)).toBeInstanceOf(ShieldRefusal)
+      expect(await checkReturnedCall(shielded, args, later)).toBeInstanceOf(ShieldRefusal)
+    }
+    const chat = new BroadcastChannel<string>({ key: 'chat' }) as ServerBroadcast<string>
+    later.addType(new LiveType(scalars.instance, () => scalars.string))
+    chat._later = later
+    for (const text of ['{', '["!BigInt:x"]']) {
+      expect(() => chat._onPagePublish(text)).toThrow(ProtocolViolationError)
+    }
+    handleTelefunctionBug(new ProtocolViolationError('sent by a page'))
+    expect(bugs).toEqual([])
+  })
+
   const callback = JSON.stringify('!TelefuncFunction:{"channelId":"a"}')
   const otherCallback = JSON.stringify('!TelefuncFunction:{"channelId":"b"}')
 
