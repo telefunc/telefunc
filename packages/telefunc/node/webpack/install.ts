@@ -2,7 +2,7 @@ export { install }
 
 import path, { resolve } from 'node:path'
 import { getExtensions } from '../shared/extensionImports.js'
-import { closeCompiler } from '../shared/transformer/shields/compiler/Compiler.js'
+import { closeCompiler } from '../shared/transformer/shields/compiler/compilers.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'

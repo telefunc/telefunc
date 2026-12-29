@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { toPosixPath } from '../../../../../utils/path.js'
 import { generateShields } from '../generateShields.js'
-import { closeCompiler } from './Compiler.js'
+import { closeCompiler } from './compilers.js'
 
 const compilerOptions = { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', types: [] }
 

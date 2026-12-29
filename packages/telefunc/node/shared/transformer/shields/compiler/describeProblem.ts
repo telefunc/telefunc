@@ -1,10 +1,10 @@
 export { describeProblem }
 
 import { formatDiagnostics, TypeFlags, type Diagnostic } from 'typescript/async'
-import { isTypeScriptFile } from '../../../../utils/isTypeScriptFile.js'
-import { toFileKey } from '../../../../utils/toFileKey.js'
-import type { Program } from './compiler/Program.js'
-import type { Problem } from './compiler/FoundTypes.js'
+import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
+import { toFileKey } from '../../../../../utils/toFileKey.js'
+import type { Program } from './Program.js'
+import type { Problem } from './FoundTypes.js'
 
 type TelefuncFile = { telefuncFile: string; root: string; program: Program }
 
