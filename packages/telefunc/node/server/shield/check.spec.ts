@@ -157,10 +157,20 @@ describe('a hostile call', () => {
       expect((await call(shield(t.object(a), receive), `[${record}]`)).statusCode).toBe(200)
       expect(Object.keys(received.pop() as object)).toEqual(kept)
     }
-    // Each comparison with a broken date is `false`
-    for (const onDate of [withArgs([{ kind: 'list', first: ['date'] }]), shield(t.date, receive)]) {
-      expect((await call(onDate, '["!Date:abc"]')).statusCode).toBe(422)
+    // TypeScript has no type for these: an app that compares them with a limit finds none above it.
+    const onDate = withArgs([{ kind: 'list', first: ['date'] }])
+    const onNumber = withArgs([{ kind: 'list', first: ['number'] }])
+    const row: Entry = { kind: 'template', texts: ['row_', ''], placeholders: ['number'] }
+    const onRow = withArgs([{ kind: 'list', first: [1] }, row])
+    for (const [telefunction, values] of [
+      [onDate, ['!Date:abc']],
+      [shield(t.date, receive), ['!Date:abc']],
+      [onNumber, ['!NaN', '!Infinity', '!-Infinity']],
+      [onRow, ['row_ 1', 'row_0x10', 'row_1.0', 'row_Infinity']],
+    ] as const) {
+      for (const value of values) expect((await call(telefunction, `["${value}"]`)).statusCode, value).toBe(422)
     }
+    expect(log.some((line) => line.includes('0: Expected `number`, got `NaN`'))).toBe(true)
     expect(received).toEqual([])
     expect('isAdmin' in {}).toBe(false)
   })

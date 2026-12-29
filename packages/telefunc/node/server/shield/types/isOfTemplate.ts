@@ -1,4 +1,4 @@
-export { isOfTemplate }
+export { isOfTemplate, isNumberText }
 
 /** Whether `str` is of the template literal type that has `placeholders` between `texts`: `user_${number}` is
  *  `['user_', '']` and `['number']`.
@@ -20,10 +20,14 @@ function isOfTemplate(str: string, texts: string[], placeholders: string[]): boo
   return isOfPlaceholder(rest, placeholders.at(-1))
 }
 
-function isOfPlaceholder(value: string, placeholder: string | undefined): boolean {
-  const number = Number(value)
-  if (placeholder === 'number') return value !== '' && Number.isFinite(number)
-  // `Number()` reads an integer of 309 digits or more as `Infinity`
-  if (placeholder === 'bigint') return value !== '' && Math.trunc(number) === number
+function isOfPlaceholder(text: string, placeholder: string | undefined): boolean {
+  if (placeholder === 'number') return isNumberText(text)
+  if (placeholder === 'bigint') return /^(0|-?[1-9]\d*)$/.test(text)
   return true
+}
+
+/** Whether `text` is what `String()` writes for a number: `1000`, not `1e3` */
+function isNumberText(text: string): boolean {
+  const number = Number(text)
+  return Number.isFinite(number) && String(number) === text
 }

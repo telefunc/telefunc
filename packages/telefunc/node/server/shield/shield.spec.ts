@@ -232,12 +232,13 @@ describe('shield', () => {
     const onCall = shield(...myTelefunctionShield, async () => true)
     expect(await onCall({ a: 1 }, 'b', [22, 33])).toBe(true)
     expect(await onCall({ a: 0 }, null, [])).toBe(true)
-    expect(await onCall({ a: -Infinity }, { b: 42, arr: [1, undefined, true] }, [22, 33, 44])).toBe(true)
+    expect(await onCall({ a: -1 }, { b: 42, arr: [1, undefined, true] }, [22, 33, 44])).toBe(true)
     expect(await onCall({ a: 0 }, '')).toBe(true)
     const isRefused = async (...args: unknown[]) => {
       await expect(onCall(...(args as Parameters<typeof onCall>))).rejects.toThrow(ShieldValidationError)
     }
     await isRefused({ a: '' }, '')
+    await isRefused({ a: NaN }, '')
     await isRefused({ a: 0 })
     await isRefused({ a: 0 }, { b: 42, arr: [1, undefined, 2] })
     await isRefused({ a: 0 }, '', ['a'])

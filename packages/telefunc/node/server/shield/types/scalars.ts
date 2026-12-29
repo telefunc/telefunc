@@ -7,7 +7,7 @@ import { isCallable } from '../../../../utils/isCallable.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
-import { isOfTemplate } from './isOfTemplate.js'
+import { isNumberText, isOfTemplate } from './isOfTemplate.js'
 import { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
 
@@ -55,7 +55,7 @@ class UnreadableType extends ScalarType {
 
 const scalars = {
   string: new ScalarType('string', (value) => typeof value === 'string'),
-  number: new ScalarType('number', (value) => typeof value === 'number'),
+  number: new ScalarType('number', Number.isFinite),
   boolean: new ScalarType('boolean', (value) => typeof value === 'boolean'),
   bigint: new ScalarType('bigint', (value) => typeof value === 'bigint'),
   undefined: new ConstType(undefined),
@@ -69,7 +69,7 @@ const scalars = {
   /** What isn't a function: a channel, ... */
   instance: new ScalarType('object', isObject),
   /** The keys of `Record<number, X>` */
-  numericString: new ScalarType('numeric string', (value) => String(Number(value)) === value),
+  numericString: new ScalarType('numeric string', (value) => typeof value === 'string' && isNumberText(value)),
   date: new ScalarType('date', (value) => value instanceof Date && !Number.isNaN(value.getTime())),
   regExp: new ScalarType('regExp', (value) => value instanceof RegExp),
   uint8Array: new ScalarType('uint8Array', (value) => value instanceof Uint8Array),

@@ -123,6 +123,7 @@ import {
   onGetSlowJoinRoom,
   onCloseWhenEmpty,
   onCreateRoomWith,
+  onCreateRoomForever,
   onCreateRoomHeld,
   onJoinAndLeaveAsServer,
   onIsOpen,
@@ -1672,7 +1673,7 @@ function Room() {
         }
         await onCreateRoomWith(ids.empty, { emptyTimeout: 1000 })
         await onCreateRoomWith(ids.departed, { emptyTimeout: 60_000, departureTimeout: 1000 })
-        await onCreateRoomWith(ids.never, { emptyTimeout: Infinity, departureTimeout: Infinity })
+        await onCreateRoomForever(ids.never)
         await onJoinAndLeaveAsServer(ids.departed)
         const isOpen = async () => ({
           empty: await onIsOpen(ids.empty),

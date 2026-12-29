@@ -106,6 +106,7 @@ export {
   onGetSlowJoinRoom,
   onCloseWhenEmpty,
   onCreateRoomWith,
+  onCreateRoomForever,
   onCreateRoomHeld,
   onJoinAndLeaveAsServer,
   onIsOpen,
@@ -1435,6 +1436,10 @@ async function onCloseWhenEmpty(roomId: string) {
 
 async function onCreateRoomWith(roomId: string, options: { emptyTimeout?: number; departureTimeout?: number }) {
   await Room.create(roomId, options)
+}
+
+async function onCreateRoomForever(roomId: string) {
+  await Room.create(roomId, { emptyTimeout: Infinity, departureTimeout: Infinity })
 }
 
 /** The page this returns the room to holds it open. */

@@ -166,8 +166,8 @@ export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d
   {
     name: 'a bigint in a template literal type',
     code: 'export function onCall(a: `id-${bigint}`) {}',
-    accepted: ["'id-0'", "'id--12'", "'id-0x1f'", `'id-${'9'.repeat(310)}'`],
-    refused: ["'id-'", "'id-1.5'", "'id-1n'"],
+    accepted: ["'id-0'", "'id--12'", `'id-${'9'.repeat(310)}'`],
+    refused: ["'id-'", "'id-1.5'", "'id-1n'", "'id-1e3'"],
   },
   {
     name: 'strings and keys with special characters',

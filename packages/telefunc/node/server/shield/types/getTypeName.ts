@@ -10,5 +10,8 @@ function getTypeName(value: unknown): string {
   if (Array.isArray(value)) return 'array'
   if (value instanceof Map) return 'map'
   if (value instanceof Set) return 'set'
+  // `NaN`, `Infinity` and `Invalid Date`
+  if (typeof value === 'number' && !scalars.number.fits(value)) return String(value)
+  if (value instanceof Date && !scalars.date.fits(value)) return String(value)
   return OBJECTS.find((name) => scalars[name].fits(value)) ?? typeof value
 }
