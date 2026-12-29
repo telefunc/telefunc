@@ -185,7 +185,7 @@ const regionTrace: { forwards: { members: string[] }[]; deliveries: { member: st
 }
 function isTraced({ routes, payload }: DeliveryRequest): boolean {
   if (tracedMessage === null || !routes.some(({ key }) => key.startsWith('__telefunc_room__:'))) return false
-  return payloadText({ routes, payload }).includes(tracedMessage)
+  return payloadText({ payload }).includes(tracedMessage)
 }
 function payloadText({ payload }: Pick<DeliveryRequest, 'payload'>): string {
   return typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
