@@ -289,36 +289,39 @@ Pass `{ identity, reason }` to remove all of a user's participants. Their `me.on
 
 ## Run a game loop or a bot on the server
 
-Join with `hidden: true` to send and receive messages without appearing in the participant list:
+With `Room.host()`, one server at a time runs your loop. If that server stops, another one that called `Room.host()` for the room runs it within seconds:
 
 ```ts
-// Match.telefunc.ts
+// Game.telefunc.ts
 // Environment: server
 
-import { Abort } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
+import { createGame, type GameState } from './game'
 
-export async function onStartMatch() {
-  const room = await Room.create(crypto.randomUUID(), { emptyTimeout: Infinity, departureTimeout: Infinity })
-  const host = await room.join({ identity: 'host', hidden: true })
-  const game = createGame()
-  host.listen((command) => game.apply(command))
-  const loop = setInterval(() => host.publish(game.state(), { track: 'state', lossy: true }), 50)
-  room.onClose(() => clearInterval(loop))
-  game.onEnd(() => Room.close(room.id))
-  return room.id
-}
-
-export async function onJoinMatch(matchId: string) {
-  const room = await Room.get(matchId)
-  const [host] = room.getParticipants({ hidden: true })
-  if (!host) throw Abort()
+export async function onJoinGame(gameId: string) {
+  const room = await Room.getOrCreate(`game:${gameId}`)
+  const host = await Room.host(room, runGame)
   Room.allow(room, { join: true, send: (from, to) => to.id === host.id })
   return { room, host }
 }
+
+function runGame(room: Room, host: LocalParticipant<Partial<GameState>>) {
+  const game = createGame(host.meta)
+  host.listen((move, { from }) => from && game.move(from.id, move))
+  const tick = setInterval(() => host.publish(game.state(), { track: 'state', lossy: true }), 50)
+  const save = setInterval(() => host.setMeta(game.state()), 1000)
+  return () => {
+    clearInterval(tick)
+    clearInterval(save)
+  }
+}
 ```
 
-Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. They can message only the host, which needs no permission as your server runs it. The host stays hidden from the participant list.
+Players join with `const me = await room.join()` and send their moves with `await me.send(host, move, { ack: true })`. The `host` stays the same whichever server runs it, and isn't in the participant list.
+
+Save what the next server needs with `host.setMeta()`: it goes on from `host.meta`, which is `{}` in a new game. The function you return stops the loop. To hand the game to another server, for example before a deploy, call `host.leave()`.
+
+A bot that shouldn't appear in the participant list joins with `hidden: true`.
 
 ## Stream audio or video
 
@@ -465,7 +468,8 @@ Server-side.
 | `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.host(room, run)` | Run `run(room, host)` on <Link href="#run-a-game-loop-or-a-bot-on-the-server">one server at a time</Link>. Returns the host. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -485,7 +489,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
-| `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |

@@ -61,7 +61,8 @@ A room in one process (`server/`):
 | wants | what a holder asks for: text and binary per member and track (`WantsIndex`), and presence (`PresenceExchange`). |
 | tail | the recent messages a handle holds between its serialization and its client's first subscribe (`TailHold`). |
 | admission | a join under way through one handle: a page's rule, then its inbox, then its record and join event (`Admission`). |
-| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. The next process that finds it lapsed claims it, moving it to a claim cell of its own, and reaps its members (`store/lease.ts`). A member hosts while its lease is there and not lapsed, as reads and commits judge it. |
+| lease | a process's claim on the members and views it hosts, a cell that lapses unless its heartbeat renews it. An outage of the store keeps every process from renewing, so one that finds a lease lapsed gives it a last call, about a heartbeat long, in which its owner renews it as usual. One that finds the last call lapsed ends the lease, so its owner can't renew it, removes its members and views, then the ended lease (`store/lease.ts`); several may do so at once. A member hosts while its lease's cell is there, lapsed or not, as reads and commits judge it: only its end takes it out of the room. |
+| host | the hidden member whose id is the incarnation's, which `Room.host()` runs on one server at a time (`store/host.ts`, `lifecycle/RoomHost.ts`). It joins with its first run and stays until the room closes. Each run (`HostRun`) has a room handle and a claim of its own: a cell that every write through that handle requires, and that goes in the step that hands the host to another run, so a former run is refused. A private message to the host names the claim of the run it is for. |
 | hold | what keeps a room open: its holders and members are counted, and once nothing holds it, it closes after its timeout (`lifecycle/hold.ts`). |
 | roster | the members as the authority lists them, read to correct a view that drifted (`store/roster.ts`, `RosterStream`). |
 | page | one tab's Room ends in a process: its views' and participants' stubs (`PageIndex`). An end is at the page of the response that returned it, which core names by the session the page's client sends with every call (`context.page`), so one page holds the ends of all its calls and connections; a request that names no session is a page of its own. Each server-side room is its own page. No end of a page gets back the messages of a participant it holds that joined with `selfDelivery: false`, and a removal closes the views of each page that held the removed participant and holds no other one of the room. A delivery asks the page as it is then, so what such a participant published before the response that placed it reaches the page's other ends only if it arrives first: on one server it does, through Redis or another Durable Object it may not. |
@@ -88,10 +89,17 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - `commitLane()` takes the lane's next seq, keeps the retained frame, and hands the frame to the lane's subscriptions
   in seq order, if the head's open incarnation is `inc`, or, with `closingLease`, the commit is a control commit and
   the head is closing under that lease. Each cell of `required` must hold too: there, and with its `beside`, its
-  reference's target there and not lapsed (`RequiredCells`).
-- A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. A read lists it among
-  `lapsed` and gives no `beside` target that lapsed; a plan sees it through `tx.lapsed()`. Room's leases and their
-  claims are such cells, so the store, not Room, judges when one lapsed.
+  reference's target there (`RequiredCells`).
+- A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. It stays there: a read
+  lists it among `lapsed`, and a plan sees it through `tx.lapsed()`. Room's leases are such cells, so the store, not
+  Room, judges when one lapsed.
+- `checkIn()` is a server's one call at each heartbeat, and as its control lane starts to deliver: at one authority
+  time it writes the cell the server keeps, its lease, again while that is there, and answers the head, the cells asked
+  for, the lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations
+  plan outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
+- `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
+  for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
+  a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room
   wrote it before. A list, a due read and `directoryGet()` read an entry with its version, and `directoryDelete()`
   deletes it only while it is at the version given, so a repair from an earlier read deletes nothing a put wrote

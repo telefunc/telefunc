@@ -76,7 +76,7 @@ import type { RoomSendReceipt } from '../../types.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
-import { memberIdOfCellKey } from '../store/cells.js'
+import { claimOfCellKey, memberIdOfCellKey } from '../store/cells.js'
 
 const roomTextEncoder = new TextEncoder()
 const roomTextDecoder = new TextDecoder()
@@ -201,7 +201,10 @@ function decodeInboxEnvelope(serialized: string): RoomDmEnvelope | RoomDmAckEnve
   const fields = fieldsOf(parse(serialized), 'An inbox frame')
   if (fields.__r === 'dm-ack') return dmAckEnvelopeOf(fields)
   assert(fields.__r === 'dm', 'An inbox frame of another kind')
-  return dmEnvelopeOf(fields)
+  const dm = dmEnvelopeOf(fields)
+  const claim = optionalText(fields.claim, "A DM's host claim")
+  if (claim !== undefined) dm.claim = claim
+  return dm
 }
 
 /** An ack DM's reply, on its sender's inbox lane or stored until the sender settles it. */
@@ -240,6 +243,7 @@ function memberRecordOf(bytes: Uint8Array): RoomMemberRecord {
   }
   const identity = optionalText(fields.identity, "A member's identity")
   if (identity !== undefined) record.identity = identity
+  if (fields.unique === true) record.unique = true
   if (fields.hidden !== undefined) {
     assert(typeof fields.hidden === 'boolean', "A member's hidden flag is not a boolean")
     record.hidden = fields.hidden
@@ -295,7 +299,10 @@ type LaneAccepted = (CommitAccepted | ReplacedCommit) & { lost?: string }
 
 /** An accepted commit; a member whose cell the commit required and that left; or the
  *  incarnation ended. */
-type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
+type LaneCommit = LaneAccepted | GoneMember | StaleIncarnation | DroppedCommit
+
+/** A member that left; with `claim`, the room's host, whose run of that claim ended. */
+type GoneMember = { kind: 'gone'; member: string; claim?: string }
 
 /** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for
  *  its handoff up to the horizon: a server applies its own joins and leaves as it
@@ -309,12 +316,18 @@ async function commitLane(
   opts?: CommitOptions,
 ): Promise<LaneCommit> {
   const result = await store.commitLane(target, payload, opts)
-  // Required cells are member records, so a missing one names the member that left.
-  if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
+  if (result.kind === 'stale-cell') return goneMember(target.inc, result.key)
   if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
   if (lost === null || target.lane.kind !== 'inbox') return result
   return { ...result, lost }
+}
+
+/** Required cells are member records and claims of the host, whose id is `inc`. */
+function goneMember(inc: string, key: string): GoneMember {
+  const claim = claimOfCellKey(key)
+  if (claim === null) return { kind: 'gone', member: memberIdOfCellKey(key) }
+  return { kind: 'gone', member: inc, claim }
 }
 
 /** A write a call would make, as its size goes: its lane, its payload, and

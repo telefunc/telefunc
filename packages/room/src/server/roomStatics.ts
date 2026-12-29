@@ -60,6 +60,7 @@ import {
 import { reportRoomError } from './common/reportRoomError.js'
 import { metaObject } from '../shared/RoomMetaState.js'
 import { closeIncarnation } from './lifecycle/close.js'
+import type { RunHost } from './lifecycle/HostRun.js'
 import { cancelClose } from './lifecycle/hold.js'
 import { repairRoomIndex } from './store/directory.js'
 import { ROOM_ALLOW_USAGE } from './common/constants.js'
@@ -79,6 +80,7 @@ const roomStatics = {
   get: getRoom,
   getOrCreate: getOrCreateRoom,
   allow: allowRoom,
+  host: hostRoom,
   join: joinRoom,
   list: listRooms,
   setMeta: (id: string, meta: RoomMeta) => writeMeta(id, { replace: meta }),
@@ -193,7 +195,7 @@ function allowRoom(room: Room, permissions: RoomPermissions): void {
   ServerRoom.handleOf(room).allow({ ...permissions })
 }
 
-async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant> {
+async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
   // One call: the room's reads, then the join's.
   const { handle, joining } = await getRoomPlane().call(async (store) => {
     const config = await requireRoom(store, id)
@@ -203,6 +205,7 @@ async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<Loc
     const handle = ServerRoom.handleOf(replica.handle())
     return { handle, joining: await handle.admitParticipant(store, options) }
   })
+  if (joining === null) return null
   return await handle.finishJoin(joining)
 }
 
@@ -262,7 +265,7 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
 
 /** The room's meta written in a call of its own, then the drop it left
  *  (`writeRoomMeta()`) in another: the write answers for its own commit, and a drop that
- *  fails is reported and stays pending for the next meta write or the heartbeat. */
+ *  fails is reported and stays pending for the next meta write. */
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   const { inc, dropLeft } = await getRoomPlane().call(async (store) => {
     const room = await requireRoom(store, id)
@@ -272,6 +275,16 @@ async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
     await getRoomPlane()
       .call((store) => dropReplacedMetaGenerations(store, { id, inc }))
       .catch(reportRoomError)
+}
+
+async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
+  assertUsage(ServerRoom.isServerRoom(room), 'Room.host() expects a room obtained from Room.get()/Room.create()')
+  assertUsage(typeof run === 'function', 'Room.host() expects a function that runs the host')
+  const { replica, remotes } = ServerRoom.handleOf(room)
+  await replica.host.standBy(ServerRoom.handleOf(room), run)
+  const host = remotes.get(replica.incarnation.inc)
+  if (host === null) throw roomClosedError(room.id)
+  return host
 }
 
 async function closeRoom(id: string): Promise<void> {
@@ -308,6 +321,10 @@ async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: Le
       if (ref.kind === 'id') throw roomNotFoundError(id)
       return
     }
+    assertUsage(
+      ref.kind !== 'id' || ref.id !== incarnation.inc,
+      "Room.removeParticipant() can't remove the room's host",
+    )
     // No tab goes while another tab's leave would be refused for its size.
     const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
     const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
@@ -411,5 +428,5 @@ async function sendDm(
   member: string,
   envelope: Uint8Array,
 ): Promise<LaneCommit> {
-  return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers(member) })
+  return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers([member]) })
 }

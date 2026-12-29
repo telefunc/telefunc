@@ -5,6 +5,8 @@ import { assertDriverOrdering, type BackendCall } from 'telefunc/__internal'
 import type {
   CellsExchange,
   CellsExchangeResult,
+  CheckIn,
+  CheckedIn,
   CommitOptions,
   CommitResult,
   CommitTarget,
@@ -63,6 +65,10 @@ class RoomStore {
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     assertCellsExchangeWellFormed(exchange)
     return this.write(() => this.driver.compareExchangeCells(roomId, inc, exchange))
+  }
+
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    return this.write(() => this.driver.checkIn(roomId, inc, request))
   }
 
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {

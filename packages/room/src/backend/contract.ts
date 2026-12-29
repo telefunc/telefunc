@@ -10,6 +10,9 @@ export type {
   CellSelection,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
+  KeptCell,
   ExpiringCell,
   ExpiringCellsRead,
   CommitKept,
@@ -42,6 +45,7 @@ export type {
   OperationTx,
   PresenceLane,
   RoomDriver,
+  ServerSigns,
   RoomOperation,
   RoomHead,
   RoomPlaneKey,
@@ -165,15 +169,13 @@ type HeadExchangeResult =
 type CommitKept = 'delivered' | 'stored'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the
- *  write, by the authority's clock (at once where it is negative): a read then lists it
- *  among `lapsed`, and a commit that requires it as a target refuses (`RequiredCells`). A
- *  write without it leaves a cell that never lapses. Writing a live lapsing cell again
- *  with the same bytes renews it. */
+ *  write, by the authority's clock (at once where it is negative): it stays there, and a
+ *  read lists it among `lapsed`. A write without it leaves a cell that never lapses. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key
- *  past `of` and, where that cell is there and hasn't lapsed, the cell `target` + its
- *  bytes, in the same turn: a reference the driver follows without decoding a cell. */
+ *  past `of` and, where that cell is there, the cell `target` + its bytes, in the same
+ *  turn: a reference the driver follows without decoding a cell. */
 type CellsBeside = { of: string; reference: string; target: string }
 
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
@@ -189,8 +191,7 @@ function cellSelection(sel: CellSelector): CellSelection {
 
 /** The cells found, each with its version, and the authority time of the read; or the
  *  incarnation is no longer the head's. A write gives each cell it writes a version that
- *  cell never had in its incarnation. A write that leaves a live lapsing cell's bytes and
- *  lapse length as they are only moves its lapse, and may keep its version. */
+ *  cell never had in its incarnation. */
 type CellsRead =
   | {
       kind: 'read'
@@ -200,7 +201,7 @@ type CellsRead =
       /** The keys of the cells found that lapsed before `now` (`CellMutation`). */
       lapsed: Set<string>
       /** With `beside`: by the key of each cell under `of` whose reference is there, the
-       *  cell it names, `null` where that cell is absent or lapsed. */
+       *  cell it names, `null` where that cell is absent. */
       beside?: Map<string, Uint8Array | null>
     }
   | StaleIncarnation
@@ -227,8 +228,8 @@ type CellsExchangeResult =
   | StaleIncarnation
 
 /** Cells a commit requires, checked in its atomic step: each of `keys` is there, and with
- *  `beside`, each of them under `of` has a reference whose target is there and hasn't
- *  lapsed. A commit that finds one that doesn't hold is `stale-cell`, with its key. */
+ *  `beside`, each of them under `of` has a reference whose target is there. A commit that
+ *  finds one that doesn't hold is `stale-cell`, with its key. */
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
 /** `owner`: with `retain`, the member the frame is from;
@@ -265,6 +266,8 @@ type CommitAccepted = {
   /** An inbox or control commit's one at-most-once handoff that never retries; a
    *  rejection means the handoff was lost. Other commits have none. */
   delivery?: Promise<void>
+  /** A private message that no server's subscription heard, where the backend can tell. */
+  unheard?: true
 }
 
 /** Why a commit was refused: the incarnation isn't open (or its closing lease lapsed), or
@@ -306,6 +309,35 @@ type ExpiringCell = { key: string; bytes: Uint8Array; ttlMs: number }
 /** The expiring cells of the keys read that haven't expired. */
 type ExpiringCellsRead = { kind: 'read'; cells: Map<string, Uint8Array> } | StaleIncarnation
 
+/** The lapsing cell a server keeps in a room, as it writes it. */
+type KeptCell = { key: string; bytes: Uint8Array; lapsesInMs: number }
+
+/** A server's check-in with a room: what it keeps there, and what it asks. */
+type CheckIn = {
+  /** Written again, lapsed or not, while it is there. */
+  keep?: KeptCell
+  /** The cells to read. */
+  keys: string[]
+  /** The prefix whose lapsed cells to name. */
+  lapsing: string
+}
+
+/** All at one authority time, once the server's cell was written. */
+type CheckedIn =
+  | {
+      kind: 'checked-in'
+      /** Whether the cell to keep was there. */
+      kept: boolean
+      head: RoomHead
+      cells: Map<string, Uint8Array>
+      /** The keys of the lapsed cells under `lapsing`. */
+      lapsed: Set<string>
+      /** The control lane's last seq, 0 before its first. */
+      controlSeq: number
+      now: number
+    }
+  | StaleIncarnation
+
 /** A pure plan, by the name a Cloudflare room authority runs it by. Its
  *  args and value cross an RPC there. */
 type RoomOperation<Name extends string, Args, Value> = {
@@ -346,15 +378,30 @@ type RoomSubscriptionSource = {
   registeredBy?: 'operation'
 }
 
+/** Who is there, one sign of life per server for all its rooms: for a backend that isn't
+ *  told when a server is gone. */
+type ServerSigns = {
+  /** This server, as `watch()` names it. */
+  readonly server: string
+  /** Shows that this server is there, until the returned function is called. */
+  show(): () => void
+  /** Calls `gone` each time `server` is found without a sign of life, until the returned
+   *  function is called. A guess: it may be back. */
+  watch(server: string, gone: () => void): () => void
+}
+
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames,
  *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
+  readonly signs?: ServerSigns
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>
   readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead>
+  /** Keeps the server's cell and answers what it asks, in one call while `inc` is open. */
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn>
   /** The cells under `prefix`, a bounded page at a time, each page read at once:
    *  - The whole read has one order, which keeps the keys sharing the
    *    prefix's next `:`-ended segment together (key order on Redis and

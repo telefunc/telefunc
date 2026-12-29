@@ -45,6 +45,7 @@ const ROOM_AUTHORITY_METHODS = [
   'readHead',
   'compareExchangeHead',
   'readCells',
+  'checkIn',
   'readExpiringCells',
   'readCellPage',
   'compareExchangeCells',

@@ -18,6 +18,13 @@ class PendingDmAcks {
     for (const member of [pending.from, pending.to]) toggleEntry(this.byMember, member, ackId, true)
   }
 
+  /** The wait's message goes to the run of the room's host that holds `claim`: it fails
+   *  with that run, as the host itself never leaves. */
+  sentToRun(ackId: string, claim: string): void {
+    const pending = this.delete(ackId)
+    if (pending !== undefined) this.add(ackId, { ...pending, to: claim })
+  }
+
   settle(ackId: string, reply: RoomResult): void {
     this.delete(ackId)?.settle(reply)
   }

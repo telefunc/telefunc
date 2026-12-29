@@ -5,6 +5,7 @@ import { Redis } from 'ioredis'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { BackendError, Broadcast } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { installRedis } from './index.js'
 import { DEFAULT_PREFIX } from './keys.js'
@@ -138,6 +139,15 @@ async function record(store: Store): Promise<void> {
   const alice = await Room.join(roomId, { meta: { name: 'alice' }, identity: 'u1' })
   await Room.join(roomId, { meta: { name: 'bob' }, identity: 'u2' })
   await alice.setMeta({ name: 'alice2' })
+  await Room.host(room, () => {})
+  // As alice's server checks in at an interval, which keeps the lease she joined under.
+  const { direct } = getRoomPlane()
+  const inc = (await direct.reads.readHead(roomId))?.currentInc ?? ''
+  const leases = await direct.reads.readCells(roomId, inc, { prefix: 'session:' })
+  if (leases.kind !== 'read') throw new Error('the room closed')
+  const [key = ''] = leases.cells.keys()
+  const keep = { key, bytes: new Uint8Array(), lapsesInMs: 90_000 }
+  await direct.checkIn(roomId, inc, { keep, keys: ['holds'], lapsing: 'session:' })
   await alice.publish('from alice')
   await Room.send(roomId, { identity: 'u2' }, 'dm')
   await Room.removeParticipant(roomId, { identity: 'u2' })

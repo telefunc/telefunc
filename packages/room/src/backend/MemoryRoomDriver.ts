@@ -23,6 +23,8 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
   CommitAccepted,
   CommitOptions,
   CommitTarget,
@@ -139,6 +141,7 @@ type RoomRecord = {
 const NO_TARGETS = [] as const
 const SEMANTIC_LANE: LaneId = { kind: 'semantic' }
 const SEMANTIC_LANE_KEY = encodeLaneKey(SEMANTIC_LANE)
+const CONTROL_LANE_KEY = encodeLaneKey(OPERATION_COMMIT_LANE)
 
 function copyBytes(bytes: Uint8Array): Uint8Array {
   return new Uint8Array(bytes)
@@ -232,7 +235,12 @@ function takePage(keys: Iterator<string>, seen: Set<string>): string[] {
 
 const referenceDecoder = new TextDecoder()
 
-function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number, beside?: CellsBeside): CellsRead {
+function cellsRead(
+  incarnation: Incarnation,
+  keys: Iterable<string>,
+  now: number,
+  beside?: CellsBeside,
+): Extract<CellsRead, { kind: 'read' }> {
   const cells = new Map<string, Uint8Array>()
   const versions = new Map<string, string>()
   const lapsed = new Set<string>()
@@ -248,9 +256,8 @@ function cellsRead(incarnation: Incarnation, keys: Iterable<string>, now: number
     const reference = incarnation.cells.get(beside.reference + key.slice(beside.of.length))
     if (reference === undefined) continue
     const target = incarnation.cells.get(beside.target + referenceDecoder.decode(reference.bytes))
-    const live = target !== undefined && !hasLapsed(target.lapsesAt, now)
-    if (live) besides.set(key, copyBytes(target.bytes))
-    else besides.set(key, null)
+    if (target === undefined) besides.set(key, null)
+    else besides.set(key, copyBytes(target.bytes))
   }
   if (besides === undefined) return { kind: 'read', cells, versions, now, lapsed }
   return { kind: 'read', cells, versions, now, lapsed, beside: besides }
@@ -410,6 +417,27 @@ class MemoryRoomDriver implements RoomDriver {
     return cellsRead(incarnation, keys, Date.now(), selection.beside)
   }
 
+  async checkIn(roomId: string, inc: string, { keep, keys, lapsing }: CheckIn): Promise<CheckedIn> {
+    const room = this.rooms.get(roomId)
+    const head = this.liveHead(roomId, room)
+    if (room === undefined || !isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
+    const incarnation = this.incarnation(room, inc)
+    const kept = keep !== undefined && incarnation.cells.has(keep.key)
+    if (kept) applyCells(incarnation, [keep], [])
+    const now = Date.now()
+    const { cells } = cellsRead(incarnation, keys, now)
+    const { lapsed } = cellsRead(incarnation, cellKeysWithPrefix(incarnation, lapsing), now)
+    return {
+      kind: 'checked-in',
+      kept,
+      head: publicHead(head, copyBytes(head.config)),
+      cells,
+      lapsed,
+      controlSeq: incarnation.order.get(CONTROL_LANE_KEY)?.seq ?? 0,
+      now,
+    }
+  }
+
   /** Skips a key it returned that was removed and added again (see `liveKeysWithPrefix`). */
   async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
     let keys: Generator<string> | null = null
@@ -534,12 +562,7 @@ class MemoryRoomDriver implements RoomDriver {
       return { kind: 'stale-incarnation' }
     }
     const incarnation = this.incarnation(room, inc)
-    const unheld =
-      opts?.required &&
-      unheldRequiredCell(opts.required, (key) => {
-        const cell = incarnation.cells.get(key)
-        return cell && { bytes: cell.bytes, lapsed: hasLapsed(cell.lapsesAt, now) }
-      })
+    const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => incarnation.cells.get(key)?.bytes)
     if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
     return await this.commitOn(incarnation, lane, payload, opts)
   }

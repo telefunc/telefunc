@@ -18,7 +18,14 @@ import {
   type LeaseOrder,
   type TelefuncExtensionStub,
 } from 'telefunc/__internal'
-import type { DroppedCommit, LaneId, ReplacedCommit, RoomSubscriptionSource } from '../backend/contract.js'
+import type {
+  CheckIn,
+  CheckedIn,
+  DroppedCommit,
+  LaneId,
+  ReplacedCommit,
+  RoomSubscriptionSource,
+} from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { assert } from '../utils/assert.js'
 import { decodeRelays, laneRoute, laneSlot, routeScope, type RouteInstallation } from './routes.js'
@@ -269,18 +276,42 @@ class RoomSessionSubscriptions {
     this.renewals.delete(roomId)
   }
 
+  /** This session's server checks in with a room, which renews its routes there too. */
+  async checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    const { checked } = await this.renewing(roomId, (routes, options) =>
+      this.callAuthority(roomId, (authority) => authority.checkIn(inc, request, routes), {
+        ...options,
+        opensLink: false,
+      }),
+    )
+    return checked
+  }
+
+  /** The routes of a room this session's server didn't check in with meanwhile. */
   private async renewRoutes(roomId: string): Promise<void> {
+    const renewing = this.renewing(roomId, async (routes, options) => ({
+      renewals: await this.callAuthority(roomId, (authority) => authority.renewRoutes(routes), options),
+    }))
+    await renewing.catch(() => {}) // told to each of its attempts
+  }
+
+  /** Renews the room's routes by the call `send` makes, and returns its answer. */
+  private async renewing<Answer extends { renewals: RenewWire[] }>(
+    roomId: string,
+    send: (routes: RouteInstallation[], options: CallOptions) => Promise<Answer>,
+  ): Promise<Answer> {
     const renewal = this.renewals.get(roomId)
-    assert(renewal !== undefined)
-    const attempts = [...renewal.attempts]
+    clearTimeout(renewal?.timer)
     this.renewals.delete(roomId)
+    const attempts = [...(renewal?.attempts ?? [])]
     const sentAt = Date.now()
-    let results: RenewWire[]
+    const options = { deadline: sentAt + LEASE_RENEW_EVERY_MS, paused: true }
+    let answer: Answer
     try {
-      results = await this.callAuthority(roomId, (authority) => authority.renewRoutes(attempts.map((a) => a.route)), {
-        deadline: sentAt + LEASE_RENEW_EVERY_MS,
-        paused: true,
-      })
+      answer = await send(
+        attempts.map((attempt) => attempt.route),
+        options,
+      )
     } catch (error) {
       const again: CloudflareRoomAttempt[] = []
       const lost: CloudflareRoomAttempt[] = []
@@ -291,16 +322,18 @@ class RoomSessionSubscriptions {
       }
       for (const attempt of lost) attempt.lose(error)
       if (again.length > 0) this.renewAfterPause(roomId, again)
-      return
+      throw error
     }
+    const { renewals } = answer
     // The room counts a renewal it renewed as this session's activity, which keeps its grant there.
-    if (results.includes('renewed')) this.grants.counted(roomId, sentAt)
+    if (renewals.includes('renewed')) this.grants.counted(roomId, sentAt)
     // The authority answers each route in turn.
     attempts.forEach((attempt, index) => {
-      const result = results[index]
+      const result = renewals[index]
       assert(result !== undefined)
       attempt.onRenewal(result, sentAt)
     })
+    return answer
   }
 }
 

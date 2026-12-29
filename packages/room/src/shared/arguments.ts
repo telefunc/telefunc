@@ -23,7 +23,16 @@ import { isObject } from 'telefunc/__internal'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertUsage } from '../utils/assert.js'
 import { freezeMeta } from './freezeMeta.js'
-import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender } from '../types.js'
+import type {
+  JoinOptions,
+  LeaveCause,
+  ParticipantMeta,
+  PublishOptions,
+  RoomMeta,
+  Sender,
+  Unique,
+  UniqueJoinOptions,
+} from '../types.js'
 import { assert } from '../utils/assert.js'
 
 function assertPublishOptions(options: PublishOptions | undefined): void {
@@ -115,11 +124,12 @@ type NormalizedJoinOptions = {
   selfDelivery: boolean
   identity: string | null
   hidden: boolean
+  unique: Unique | null
 }
 /** Validates `join(options)` and resolves each option's default. */
-function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinOptions {
+function normalizeJoinOptions(options: JoinOptions | UniqueJoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
-  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden'], 'join()')
+  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden', 'unique'], 'join()')
   const meta = options?.meta ?? {}
   assertUsage(isRecord(meta), 'join() options.meta should be an object')
   assertUsage(
@@ -133,11 +143,20 @@ function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinO
     options?.hidden === undefined || typeof options.hidden === 'boolean',
     'join() options.hidden should be a boolean',
   )
+  assertUsage(
+    options?.unique === undefined || options.unique === 'reject' || options.unique === 'replace',
+    "join() options.unique should be 'reject' or 'replace'",
+  )
+  assertUsage(
+    options?.unique === undefined || options.identity !== undefined,
+    'join() options.unique needs options.identity',
+  )
   return {
     meta: ownMetadata(meta),
     selfDelivery: options?.selfDelivery !== false,
     identity: options?.identity ?? null,
     hidden: options?.hidden ?? false,
+    unique: options?.unique ?? null,
   }
 }
 

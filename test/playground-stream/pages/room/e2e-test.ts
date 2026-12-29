@@ -1474,6 +1474,28 @@ function testRoom(lane: LaneView) {
       expect(r.alone).deep.equal({ cause: { type: 'closed' }, closed: true })
     },
   )
+  testRoomScenario<{ rejected: Record<string, unknown>; replaced: Record<string, unknown> }>(
+    'unique-join',
+    "room: joins at once with one identity: with `unique: 'reject'` one joins, both rooms list it, and the identity is free once it left; with `unique: 'replace'` one stays, and the others were replaced",
+    (r) => {
+      expect(r.rejected).deep.equal({ others: 0, listed: [[true], [true]], beside: null, isFreeAgain: true })
+      const replaced = { type: 'removed', reason: 'replaced' }
+      expect(r.replaced).deep.equal({ listed: 1, isATab: true, causes: [replaced, replaced] })
+    },
+  )
+  testRoomScenario<Record<string, unknown>>(
+    'host',
+    'room: `Room.host()` runs a host once at a time: a page plays with the same host across its runs, from what the last one saved; one that failed to start is tried again',
+    (r) => {
+      expect(r).deep.equal({
+        isSame: true,
+        answers: [{ run: 1, score: 1 }, 'refused', { run: 2, score: 2 }, { run: 4, score: 3 }],
+        handedOver: { runs: 1, cleanups: 1, refused: true, bots: 0 },
+        isHostListed: true,
+      })
+      expectLog('game-bug: a run that fails')
+    },
+  )
   testRoomScenario<{ names: string[]; count: number; causes: Array<string | null>; listed: boolean[] }>(
     'departed-returned',
     'room: a member returned after it left, held across an await, from an older snapshot or hidden, has left on the page too',

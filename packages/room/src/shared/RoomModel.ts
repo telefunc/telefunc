@@ -26,14 +26,12 @@ type MembershipEvent =
   | { kind: 'meta'; id: string; update: MemberMetaUpdate }
 
 /** A roster as read: its members; why each member that left recently left (a server reads
- *  its departing records); `leaving`, the members a server's read left out as their lease
- *  can't host, whose removal is under way; and `behind` while this side's delivery hadn't
- *  reached what the read covers: a leave event may still be on its way. */
+ *  its departing records); and `leaving`, the members a server's read left out as their
+ *  lease ended: an event tells once they are removed. */
 type RosterRead = {
   members: MemberSnapshot[]
   departing?: ReadonlyMap<string, LeaveCause>
   leaving?: ReadonlySet<string>
-  behind?: boolean
 }
 
 type MemberEntry = {
@@ -504,6 +502,23 @@ class RoomModel {
     // The first roster narrates nothing, and `count` stays the seed until its members are in.
     const narrate = this._rosterKnown
     let narratedDrift = false
+    // Who left first: a member that another replaced leaves before that one joins.
+    for (const id of [...this.members.keys()]) {
+      if (this.members.has(id) && !listed.has(id)) {
+        // No leave event reached this model: its departing record says why it left.
+        // Without one, a member whose lease ended is kept for its event. Any
+        // other left while this model didn't follow the room, and the record expired
+        // since: its cause is `unknown`.
+        let cause = departing.get(id)
+        if (cause === undefined && !roster.leaving?.has(id)) cause = unknownLeaveCause()
+        if (cause !== undefined) {
+          this.applyLeave(id, cause)
+          narratedDrift = true
+        }
+      }
+      yield
+      replay()
+    }
     // A live iteration: a member the replay removes is skipped, one it adds is merged.
     for (const member of listed.values()) {
       narratedDrift = this.mergeRosterMember(member, narrate) || narratedDrift
@@ -513,23 +528,6 @@ class RoomModel {
     if (!narrate) {
       this._rosterKnown = true
       this.bumpState()
-    }
-    for (const id of [...this.members.keys()]) {
-      if (this.members.has(id) && !listed.has(id)) {
-        // No leave event reached this model: its departing record says why it left.
-        // Without one, a model behind the read, or a member whose removal is under way,
-        // is kept for its event. Any other missed the leave while it didn't follow the
-        // room, and the record expired since: its cause is `unknown`.
-        const kept = roster.behind === true || roster.leaving?.has(id) === true
-        let cause = departing.get(id)
-        if (cause === undefined && !kept) cause = unknownLeaveCause()
-        if (cause !== undefined) {
-          this.applyLeave(id, cause)
-          narratedDrift = true
-        }
-      }
-      yield
-      replay()
     }
     return narrate && narratedDrift
   }
