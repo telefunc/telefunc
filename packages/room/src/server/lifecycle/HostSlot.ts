@@ -52,6 +52,11 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   /** `run` holds the slot no more, or never did. */
   protected abstract end(run: Run): void
 
+  /** Whether the store had a record of the slot, so that check-ins ask for it. */
+  get isKnown(): boolean {
+    return this.record !== null
+  }
+
   /** The slot is as `record` says, unless a newer record was heard of; null where the store
    *  has none: before the first run, or once a failover lost it. */
   told(record: Turn | null): void {

@@ -21,11 +21,6 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   /** The newest `Room.host()` call here, while this server stands by. */
   private standingBy: HostCall | null = null
 
-  /** Whether this server knows of a host, so that its check-ins ask who runs it. */
-  get isKnown(): boolean {
-    return this.record !== null
-  }
-
   /** The claim of the run a private message to member `id` goes to, null for anyone but
    *  the host. */
   claimOf(id: string): string | null {

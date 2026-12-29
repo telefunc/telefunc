@@ -75,11 +75,6 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return partCellKey(this.name)
   }
 
-  /** Whether the store had a record of it, so that check-ins ask for it. */
-  get isKnown(): boolean {
-    return this.record !== null
-  }
-
   get isHost(): boolean {
     return this.run !== null && this.record?.holder?.claim === this.run.claim
   }
