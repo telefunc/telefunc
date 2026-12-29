@@ -24,7 +24,7 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
     let { maxFrameBytes } = context
     if (doc.isDestroyed) void channel.close()
     else {
-      const limit = ServerDoc.of(home).connect({ channel, page: context.page, held: doc }, permissions)
+      const limit = ServerDoc.getOrCreate(home).connect({ channel, page: context.page, held: doc }, permissions)
       maxFrameBytes = Math.min(maxFrameBytes, limit)
     }
     const metadata: DocContract['metadata'] = {

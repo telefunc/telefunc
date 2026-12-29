@@ -41,7 +41,7 @@ class Doc extends PageDoc {
     super(roomId, JSON.stringify([roomId, home.name]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== HeldDocs) ServerDoc.of(home).edit(this, update)
+      if (origin !== HeldDocs) ServerDoc.getOrCreate(home).edit(this, update)
     })
   }
 
@@ -58,7 +58,7 @@ class Doc extends PageDoc {
     let store: AppStore | null = null
     if (options.load || options.save) store = new AppStore(options)
     const doc = new Doc(id, { room, inc, name, store, closes: null })
-    const copy = ServerDoc.of(doc[HOME])
+    const copy = ServerDoc.getOrCreate(doc[HOME])
     await copy.opening
     if (!copy.include(doc)) throw Abort()
     return doc

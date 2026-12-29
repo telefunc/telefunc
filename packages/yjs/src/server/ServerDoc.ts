@@ -49,20 +49,26 @@ class ServerDoc {
   private hasEnded = false
 
   /** This server's copy, shared by every call of `Doc.open()`. */
-  static of(home: DocHome): ServerDoc {
-    const serverDocs = serverDocsHere()
-    const key = keyOf(home)
-    return getOrCreate(serverDocs, key, () => new ServerDoc(home, () => serverDocs.delete(key)))
+  static getOrCreate(home: DocHome): ServerDoc {
+    const copies = copiesHere()
+    return getOrCreate(copies, keyOf(home), () => new ServerDoc(home, copies))
   }
 
   /** Resolves once the server that saves the doc has every edit made here. */
   static async handIn(doc: { inc: string; name: string }): Promise<void> {
-    await serverDocsHere().get(keyOf(doc))?.handIn()
+    const copy = copiesHere().get(keyOf(doc))
+    if (!copy) return
+    // An edit in a doc that the app kept waits for it
+    await copy.opening
+    copy.flush()
+    const { isOpening, servers } = copy
+    if (isOpening || servers.isHost || !servers.isAhead) return
+    await servers.agree().catch(handleCallbackBug)
   }
 
   private constructor(
     private readonly home: DocHome,
-    private readonly forget: () => void,
+    private readonly copies: Map<string, ServerDoc>,
   ) {
     this.servers = new Servers(this.doc, this.carets, {
       onHost: () => this.storage?.saveSoon(),
@@ -221,14 +227,6 @@ class ServerDoc {
     return true
   }
 
-  private async handIn(): Promise<void> {
-    // An edit in a doc that the app kept waits for it
-    await this.opening
-    this.flush()
-    if (this.isOpening || this.servers.isHost || !this.servers.isAhead) return
-    await this.servers.agree().catch(handleCallbackBug)
-  }
-
   private get isSaver(): boolean {
     return !this.isOpening && (this.servers.isHost || this.isAlone)
   }
@@ -273,7 +271,7 @@ class ServerDoc {
     }
   }
 
-  /** What isn't saved still is: after `closed` once, by the host, otherwise without the room. */
+  /** On `closed`, only the host saves what isn't saved. Without the room, each server does on its own. */
   private async endAs(cause: PartEnd): Promise<void> {
     if (this.hasEnded) return
     this.flush()
@@ -302,7 +300,7 @@ class ServerDoc {
 
   private end(): void {
     this.hasEnded = true
-    this.forget()
+    this.copies.delete(keyOf(this.home))
     this.stopFollowing()
     this.tick.stop()
   }
@@ -356,7 +354,7 @@ function updatesWithin(maxBytes: number, edits: Edit[]): Uint8Array[] {
 }
 
 /** Per channel host: a Cloudflare session Durable Object has docs of its own. */
-function serverDocsHere(): Map<string, ServerDoc> {
+function copiesHere(): Map<string, ServerDoc> {
   return hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
 }
 
