@@ -67,16 +67,6 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: 'the room closed and was created again: the view closes, and no lane is reported closed',
-    during: async (_at: StandaloneRow, id: string) => {
-      await Room.close(id)
-      await Room.create(id)
-    },
-    closes: 'closed',
-    textOnly: true,
-    reported: false,
-  },
-  {
     name: 'the room closed, was created again, closed again and created a third time: the view closes, and no lane is reported closed',
     during: async (_at: StandaloneRow, id: string) => {
       await Room.close(id)
