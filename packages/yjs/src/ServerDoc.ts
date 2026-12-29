@@ -95,7 +95,7 @@ class ServerDoc {
       do {
         // Until this server hosted the doc, the one before it may have saved
         hasLoadedAsHost = servers.isHost
-        if (storage && !(await storage.load({ isOpening: true }))) return await this.closeForAll()
+        if (storage && !(await storage.open())) return await this.closeForAll()
         await servers.agree({ within: 0 })
       } while (servers.isHost && !hasLoadedAsHost)
     } catch (error) {

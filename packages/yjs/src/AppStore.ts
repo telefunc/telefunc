@@ -16,22 +16,17 @@ type DocStore = {
 
 /** The `load` and `save` of the app, for one doc. */
 class AppStore {
-  /** Whether the app had the doc as a server opened it. If it has it no longer, the doc was deleted. */
-  private wasStored = false
-
   constructor(private readonly store: DocStore) {
     assertUsage(typeof store.load === 'function', 'Doc.open() load should be a function')
     assertUsage(typeof store.save === 'function', 'Doc.open() save should be a function')
   }
 
-  async load({ isOpening }: { isOpening: boolean }): Promise<Uint8Array | null | 'deleted'> {
+  async load(): Promise<Uint8Array | null> {
     const bytes = await withoutContext(() => this.store.load())
     assertUsage(
       bytes === null || bytes instanceof Uint8Array,
       'Doc.open() load should return the bytes that save stored, or null if there are none',
     )
-    if (!bytes && this.wasStored) return 'deleted'
-    if (bytes && isOpening) this.wasStored = true
     return bytes
   }
 

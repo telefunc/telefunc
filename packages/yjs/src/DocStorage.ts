@@ -26,16 +26,18 @@ type Owner = {
 class DocStorage {
   /** What the store held last, all of which the doc holds too. */
   private stored: Uint8Array | null = null
+  /** Whether the app had the doc as this server opened it. If it has it no longer, the doc was deleted. */
+  private wasStored = false
   /** When the first edit was made that the store may lack. */
   private unsavedSince: number | null = null
-  private isRunning = false
+  /** Saves until nothing is left to save. */
+  private running: Promise<void> | null = null
   /** Whether the next save shouldn't wait. */
   private isUrgent = false
   /** The saves that took too long and may still end. */
   private readonly late = new Set<Promise<void>>()
   private isStopped = false
   private endPause = () => {}
-  private idle = Promise.resolve()
 
   constructor(
     private readonly doc: Y.Doc,
@@ -43,20 +45,27 @@ class DocStorage {
     private readonly owner: Owner,
   ) {}
 
+  /** Loads the doc as this server opens it. False where the app deleted it meanwhile. */
+  async open(): Promise<boolean> {
+    const isThere = await this.load()
+    this.wasStored = this.stored !== null
+    return isThere
+  }
+
   /** Gives the doc what is stored of it. False where the app deleted it. */
-  async load({ isOpening }: { isOpening: boolean }): Promise<boolean> {
-    const bytes = await raceTimeout(this.store.load({ isOpening }), TIME_LIMIT_MS, () => {
+  private async load(): Promise<boolean> {
+    const bytes = await raceTimeout(this.store.load(), TIME_LIMIT_MS, () => {
       throw new Error('[@telefunc/yjs] Doc.open() load took over 30 seconds')
     })
-    if (bytes === 'deleted') return false
-    if (!bytes || isSame(bytes, this.stored)) return true
+    if (!bytes) return !this.wasStored
+    if (isSame(bytes, this.stored)) return true
     Y.applyUpdate(this.doc, bytes, DocStorage)
     this.stored = bytes
     return true
   }
 
   get isSaving(): boolean {
-    return this.isRunning || this.late.size > 0
+    return this.running !== null || this.late.size > 0
   }
 
   /** Whether the store may lack an edit. */
@@ -72,12 +81,12 @@ class DocStorage {
 
   /** Saves what isn't saved, where this server is the one that saves. */
   saveSoon(): void {
-    if (!this.isRunning && this.mustSave) this.idle = this.saveEdits()
+    if (!this.running && this.mustSave) this.running = this.saveEdits()
   }
 
   /** Resolves once everything is saved, and no save is under way. */
   async saved(): Promise<void> {
-    await this.idle
+    await this.running
     await Promise.all(this.late)
   }
 
@@ -93,7 +102,7 @@ class DocStorage {
   async stop(): Promise<void> {
     this.isStopped = true
     this.endPause()
-    await this.idle
+    await this.running
   }
 
   private get mustSave(): boolean {
@@ -101,7 +110,6 @@ class DocStorage {
   }
 
   private async saveEdits(): Promise<void> {
-    this.isRunning = true
     let tryAgainAfter = SAVE_AFTER_MS
     await this.pause(SAVE_AFTER_MS)
     while (this.mustSave) {
@@ -117,7 +125,7 @@ class DocStorage {
         tryAgainAfter = Math.min(2 * tryAgainAfter, TRY_AGAIN_AT_MOST_MS)
       }
     }
-    this.isRunning = false
+    this.running = null
     this.isUrgent = false
   }
 
@@ -134,7 +142,7 @@ class DocStorage {
 
   private async save(): Promise<void> {
     const { stored } = this
-    if (!(await this.load({ isOpening: false }))) {
+    if (!(await this.load())) {
       this.unsavedSince = null
       this.owner.onDeleted()
       return
