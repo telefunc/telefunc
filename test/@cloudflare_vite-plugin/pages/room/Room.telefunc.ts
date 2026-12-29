@@ -30,12 +30,11 @@ export {
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLeaseEnded,
-  onSendToClaimed,
+  onSendAfterEnd,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, RoomError, type LeaveCause, type RoomOptions } from '@telefunc/room'
+import { Room, type LeaveCause, type RoomOptions } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -469,10 +468,11 @@ async function onBesideRead() {
   })
 }
 
-// A message reaches a participant only while its lease's cell is there at the commit that delivers it. Whoever reads the
-// room gives a lapsed lease its last call, and ends it once that lapsed too. On Cloudflare a lease lapses 60.5 min after
-// its server last wrote it, and its last call half an hour later (packages/room/src/server/common/liveness.ts).
+// A message reaches a participant only while its lease hosts it at the commit that delivers it, and a lease hosts until
+// a reap ends it. A reap that finds a lease lapsed, 60.5 min after its server last wrote it, gives it a last call of
+// half an hour; one that finds that lapsed too ends it (packages/room/src/server/common/liveness.ts).
 const PAST_LEASE_MS = 62 * 60_000
+const PAST_LAST_CALL_MS = 2 * PAST_LEASE_MS
 /** A room whose clock is set ahead doesn't close by its timeouts. */
 const NEVER_ENDS = { emptyTimeout: Infinity, departureTimeout: Infinity }
 
@@ -489,49 +489,29 @@ function isLeave(method: string, [, request]: unknown[]): boolean {
   return 'name' in request && request.name === 'leave'
 }
 
-/** A `Room.send()` by identity whose tab's lease ends after its lookup, before its inbox commit: its receipts, or
- *  what it was told. */
-async function onSendAfterLeaseEnded() {
+/** A `Room.send()` by identity, then another whose tab's lease a reap ends after its lookup, before its inbox commit,
+ *  while the reap's leave of the tab waits: how many tabs each reached. */
+async function onSendAfterEnd() {
   return inNewRoom(async (room, id) => {
     await room.join({ identity: 'person' })
+    const send = async () => (await Room.send(id, { identity: 'person' }, 'private message')).length
+    const before = await send()
     const commit = holdNextCall(id, isInboxCommit)
-    const sending = Room.send(id, { identity: 'person' }, 'private message')
+    const sending = send()
     await commit.reached
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
+    const leave = holdNextCall(id, isLeave)
+    const authority = authorityOf(id)
+    authorityClocks.set(authority, PAST_LEASE_MS)
     await Room.getParticipants(id)
-    authorityClocks.set(authorityOf(id), 2 * PAST_LEASE_MS)
-    await Room.getParticipants(id)
+    authorityClocks.set(authority, PAST_LAST_CALL_MS)
+    const ending = Room.getParticipants(id)
+    await leave.reached
+    // At the real time the tab's inbox is still subscribed, so a commit the authority took would reach it.
+    authorityClocks.delete(authority)
     commit.release()
-    return await sending
-      .then(
-        (receipts) => ({ receipts: receipts.length }),
-        (error: unknown) => ({ told: failureOf(error).message }),
-      )
-      .finally(() => authorityClocks.delete(authorityOf(id)))
-  })
-}
-
-/** A participant's send to a tab this session's view lists, whose lease and its last call lapsed and which a reap
- *  claimed that stopped before the tab's leave: what the send is told. */
-async function onSendToClaimed() {
-  return inNewRoom(async (room, id) => {
-    const old = await room.join({ identity: 'old' })
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    await Room.getParticipants(id)
-    authorityClocks.set(authorityOf(id), 2 * PAST_LEASE_MS)
-    authorityCalls.set(authorityOf(id), { matches: isLeave, kind: 'refuse', refusal: 'Test: the reap stopped' })
-    const reaped = await outcomeOf(Room.getParticipants(id))
-    const sender = await room.join({ identity: 'live' })
-    const sent = await sender
-      .send(old.id, 'hello')
-      .then(
-        () => 'delivered',
-        (error: unknown) =>
-          error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
-            ? 'participant not found'
-            : failureOf(error).message,
-      )
-      .finally(() => authorityClocks.delete(authorityOf(id)))
-    return { reaped, sent }
+    const after = await sending
+    leave.release()
+    await ending
+    return { before, after }
   }, NEVER_ENDS)
 }

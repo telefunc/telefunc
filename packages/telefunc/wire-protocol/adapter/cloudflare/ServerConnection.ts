@@ -51,10 +51,7 @@ type Opened = {
   taken: Map<string, Place>
 }
 
-type WebSocketEnd = {
-  close(code: number, reason: string): void
-  addEventListener(type: 'close' | 'error', listener: () => void): void
-}
+type WebSocketEnd = { close(code: number, reason: string): void }
 
 /** A connection's socket, and the object's last message as it took the first scope. */
 type OpenedSocket = { socket: WebSocketEnd; place: Place }
@@ -79,7 +76,8 @@ type ServerConnectionOptions = {
   /** Whose object `target` is, null for Broadcast's. */
   extension: string | null
   newName: () => string
-  connect: (target: LinkTarget, hello: Omit<ServerHello, 'bucket'>) => Promise<OpenedSocket>
+  /** `onEnd` is told once the socket ends, from when it is accepted. */
+  connect: (hello: Omit<ServerHello, 'bucket'>, onEnd: () => void) => Promise<OpenedSocket>
   /** Passes the route's messages to the receiver, until the function returned is called. */
   receive: (route: BroadcastRoute, receiver: ScopeReceiver) => () => void
   onClosed: () => void
@@ -185,7 +183,8 @@ class ServerConnection {
         const delay = retry.delayAfter(error)
         // A copy of a call the object didn't answer may still reach it, on this connection.
         if (sent && !isAnswer(error)) this.broke(opened, error)
-        if (delay === null) throw reason
+        // Its page left: it isn't sent again, so it needs no connection.
+        if (delay === null || attempt.state() === 'closed') throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
       }
     }
@@ -212,13 +211,14 @@ class ServerConnection {
     const name = newName()
     const hello = { connection: name, extension, scope: first?.scope ?? null }
     const closeLate = ({ socket }: OpenedSocket) => socket.close(REPLACED, 'late')
-    const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(target, hello)), closeLate)
-    const opened = {
+    const onEnd = () => this.broke(opened, new ConnectionBroken(target.name))
+    const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(hello, onEnd)), closeLate)
+    const opened: Opened = {
       name,
       ready: markHandled(ready),
       established: false,
       asked: new Set(scopes),
-      taken: new Map<string, Place>(),
+      taken: new Map(),
     }
     this.current = opened
     void this.establish(opened, hello.scope)
@@ -245,11 +245,8 @@ class ServerConnection {
     const others = [...opened.asked].filter((scope) => scope !== first)
     let place: Place
     try {
-      const { socket, place: last } = await opened.ready
-      place = last
-      const onEnd = () => this.broke(opened, new ConnectionBroken(this.options.target.name))
-      socket.addEventListener('close', onEnd)
-      socket.addEventListener('error', onEnd)
+      const answer = await opened.ready
+      place = answer.place
     } catch (error) {
       if (error instanceof ScopeRefused && first !== null) return this.refused(opened, first)
       return this.broke(opened, error)

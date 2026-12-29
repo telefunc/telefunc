@@ -52,7 +52,7 @@ import {
   markHandled,
 } from 'telefunc/__internal'
 import type { AcceptedCommitWire, CommitWire, OperationWire } from './RoomAuthority.js'
-import { currentRoomSessionSubscriptions } from './RoomSessionSubscriptions.js'
+import { currentRoomSession } from './RoomSession.js'
 import {
   encodeOperationCall,
   openRegionDirectory,
@@ -89,9 +89,9 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver): DriverAttempt {
-    const subscriptions = currentRoomSessionSubscriptions()
-    assert(subscriptions !== null) // `hostKey()` refused a subscribe outside a session
-    return subscriptions.subscribe(source, receiver)
+    const session = currentRoomSession()
+    assert(session !== null) // `hostKey()` refused a subscribe outside a session
+    return session.subscribe(source, receiver)
   }
 
   async readHead(roomId: string): Promise<RoomHead | null> {
@@ -135,7 +135,7 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    const session = currentRoomSessionSubscriptions()
+    const session = currentRoomSession()
     const { lane } = target
     // Through a session's link, a view would carry its whole buffer across Workers RPC
     // and keep it while it waits.
@@ -188,7 +188,7 @@ class CloudflareRoomDriver implements RoomDriver {
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>> {
     const lane = { kind: 'inbox', member: options.inbox.member } as const
-    const session = currentRoomSessionSubscriptions()
+    const session = currentRoomSession()
     let answer: OperationWire<OperationValue['join']> | null = null
     if (session !== null) {
       answer = await rowLimited(session.runJoinWithInbox({ roomId, inc, lane }, args, options.wanted))
@@ -248,7 +248,7 @@ class CloudflareRoomDriver implements RoomDriver {
     invoke: Invoke<CloudflareRoomAuthorityStub, T>,
     options?: Pick<CallOptions, 'bytes' | 'opensLink'>,
   ): Promise<T> {
-    const session = currentRoomSessionSubscriptions()
+    const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, options))
   }

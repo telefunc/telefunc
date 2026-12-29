@@ -148,7 +148,7 @@ describe('cloudflare adapter entrypoint', () => {
     const { get, fetch } = exportDurableObject()
     const tf = new Telefunc()
     const request = new Request('https://telefunc.test/_telefunc?session=my-token&home=oc', {
-      headers: { 'x-telefunc-request': 'txt' },
+      headers: { 'x-telefunc-request': 'txt', 'x-telefunc-server-hello': '{}' },
     })
 
     await tf.serve({ request })
@@ -162,6 +162,8 @@ describe('cloudflare adapter entrypoint', () => {
     const [forwardedRequest] = forwarded
     expect(forwardedRequest.headers.get('x-telefunc-shard')).toBe('telefunc-shard-oc-0')
     expect(forwardedRequest.headers.get('x-telefunc-broadcast-bucket')).toBe('oc')
+    // Only a session's Durable Object opens a connection to another: a page can't pose as one.
+    expect(forwardedRequest.headers.has('x-telefunc-server-hello')).toBe(false)
   })
 
   it('returns undefined for non-telefunc traffic, on any path', async () => {

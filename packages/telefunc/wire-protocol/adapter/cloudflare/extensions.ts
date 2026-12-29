@@ -56,15 +56,12 @@ type CloudflareRegions = {
   forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
-type CloudflareLinks = {
-  call: Links['call']
-  pausedFor: Links['pausedFor']
-}
+type CloudflareLinks = Pick<Links, 'call'>
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {
   /** The servers with a connection open to this Durable Object, and what each takes. */
-  servers: Pick<ConnectedServers, 'has' | 'hasServer' | 'take' | 'takersOf'>
+  servers: Pick<ConnectedServers, 'hasConnection' | 'hasServer' | 'take' | 'takersOf'>
   /** The messages this Durable Object keeps for the servers that miss them. */
   kept: Pick<KeptMessages, 'keep' | 'forget'>
   /** Asks a server's session Durable Object whether it still is that run: false starts another. */
@@ -99,9 +96,9 @@ type CloudflareMember = {
  *  all a call can reach of it. */
 type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
 
-/** Why a server is no longer connected: it `left`, as it takes nothing more, or it is
- *  `gone`, as its session DO is another run. */
-type ServerEnd = 'left' | 'gone'
+/** Why a server is no longer connected: it `left`, as it takes nothing more, it is `gone`,
+ *  as its session DO is another run, or its connection `broke`, which tells neither. */
+type ServerEnd = 'left' | 'gone' | 'broke'
 
 /** An extension's part of a Durable Object: its methods, its alarm, and what it has to say
  *  of the servers that connect to it. */
@@ -109,7 +106,8 @@ type CloudflareExtensionDurableObject = {
   methods: CloudflareExtensionMethods
   /** Whether anything more comes on `scope`: a server can't take one that ended. */
   hasScope?(scope: string): boolean
-  /** The server's connection here ended, and it opens no other. */
+  /** The server's connection here ended. One that `broke` didn't come back in time, or
+   *  couldn't be asked whether it still runs. */
   serverEnded?(server: string, end: ServerEnd): Promise<void>
   alarm?(): Promise<void>
 }

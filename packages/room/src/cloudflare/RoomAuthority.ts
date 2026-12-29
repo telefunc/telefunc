@@ -240,8 +240,14 @@ class RoomAuthority {
     this.regions = regions
     this.servers = servers
     this.kept = kept
-    this.roomServers = new RoomServers({ sql: ctx.storage.sql, servers, isHere })
-    if (this.roomServers.missing().length > 0) ctx.waitUntil(this.roomServers.askMissing())
+    this.roomServers = new RoomServers({
+      sql: ctx.storage.sql,
+      servers,
+      isHere,
+      runTogether: (inc, requests) => this.runTogether(inc, requests),
+      commitLane: (target, payload) => this.commitLane(target, payload),
+    })
+    if (this.roomServers.nextAsk(Date.now()) < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded())
   }
 
   /** Whether the scope is of a lane that is still committed to: a server can't take one of
@@ -250,8 +256,9 @@ class RoomAuthority {
     return isOpenIncarnation(readLiveHead(this.ctx.storage.sql, Date.now()), incarnationOf(scope))
   }
 
-  serverEnded(server: string, end: ServerEnd): Promise<void> {
-    return this.roomServers.ended(server, end)
+  async serverEnded(server: string, end: ServerEnd): Promise<void> {
+    await this.roomServers.ended(server, end)
+    await this.scheduleMaintenanceIfNeeded()
   }
 
   async readHead(): Promise<RoomHead | null> {
@@ -428,7 +435,7 @@ class RoomAuthority {
     join: OperationCall<'join'>,
     inbox: InboxTake,
   ): Promise<OperationWire<OperationValue['join']> | null> {
-    if (!this.servers.has(inbox.connection)) return null
+    if (!this.servers.hasConnection(inbox.connection)) return null
     return this.operate(inc, decodeOperationCall(join), { take: inbox, valueOf: joinValueOf })
   }
 
@@ -461,6 +468,20 @@ class RoomAuthority {
     if (tookInbox) done.tookInbox = true
     if (handoff !== null && handing !== null) done.commit = await receiptOf(handoff, handing)
     return done
+  }
+
+  /** Runs operations of this object's own in one transaction, and hands their commits on. */
+  private runTogether(inc: string, requests: readonly RoomOperationRequest[]): void {
+    const now = Date.now()
+    const handoffs = this.transaction((tx) => {
+      const committed: Handoff[] = []
+      for (const request of requests) {
+        const outcome = this.operationIn(tx, { inc, request, inbox: undefined, now })
+        if (outcome.kind === 'done' && outcome.handoff !== null) committed.push(outcome.handoff)
+      }
+      return committed
+    })
+    for (const handoff of handoffs) void this.handOn(handoff)
   }
 
   /** An operation's transaction: a copy answered as kept, which it looks up before the
@@ -631,6 +652,7 @@ class RoomAuthority {
     try {
       this.resumeHandoffs(true)
       this.closeDue(Date.now())
+      await this.roomServers.askMissing(Date.now())
       await Promise.allSettled(this.handingOn.values())
       this.runSweep(Date.now())
       await this.scheduleMaintenanceIfNeeded()
@@ -649,7 +671,7 @@ class RoomAuthority {
       const { sql } = tx
       const head = readLiveHead(sql, now)
       const closerStopped = head?.closeLease !== undefined && head.closeLease.until < now
-      const closesAt = closesUnheldAt(sql, now) ?? Infinity
+      const closesAt = closesUnheldAt(sql, now)
       if (!closerStopped && closesAt > now) return null
       assert(head !== null && head.currentInc !== null) // an open or a closing head names its incarnation
       const inc = head.currentInc
@@ -751,16 +773,16 @@ class RoomAuthority {
   private scheduleMaintenanceIfNeeded(): Promise<void> {
     const now = Date.now()
     const { sql } = this.ctx.storage
-    const closesAt = closesUnheldAt(sql, now) ?? Infinity
+    const dueAt = Math.min(closesUnheldAt(sql, now), this.roomServers.nextAsk(now))
     const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
     const current = this.alarmAt
-    let nextAlarm = Math.min(sweepAt, closesAt)
+    let nextAlarm = Math.min(sweepAt, dueAt)
     if (nextAlarm === Infinity) {
       if (current === null) return Promise.resolve()
       this.alarmAt = null
       return this.ctx.storage.deleteAlarm()
     }
-    if (sweepAt <= now) nextAlarm = Math.min(now + ROOM_MAINTENANCE_RETRY_MS, closesAt)
+    if (sweepAt <= now) nextAlarm = Math.min(now + ROOM_MAINTENANCE_RETRY_MS, dueAt)
     if (current === nextAlarm) return Promise.resolve()
     // Never postpone an already-scheduled retry for work that is due now.
     if (sweepAt <= now && current !== undefined && current !== null && current <= nextAlarm) {

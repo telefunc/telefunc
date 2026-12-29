@@ -21,12 +21,7 @@ import {
   SCOPE_REFUSED_STATUS,
   SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
-import {
-  ConnectedServers,
-  SERVER_LEFT,
-  SERVER_TAG,
-  type ServerHello,
-} from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
+import { ConnectedServers, SERVER_TAG, type ServerHello } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
 import {
   SERVERS_EXTENSION,
   type ServerMethods,
@@ -192,7 +187,14 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return this.session
     }
 
-    private servers = (): ConnectedServers => (this.connectedServers ??= new ConnectedServers(this.ctx))
+    private servers = (): ConnectedServers =>
+      (this.connectedServers ??= new ConnectedServers(this.ctx, {
+        hasScope: (scope) => this.ownExtension()?.hasScope?.(scope) !== false,
+        serverEnded: (server, end) => {
+          if (end === 'broke') this.ctx.waitUntil(this.connectionBroke(server))
+          else this.ctx.waitUntil(this.tellEnd(server, end))
+        },
+      }))
 
     private sequences = (): SequenceBlocks => (this.keySequences ??= new SequenceBlocks(this.ctx.storage.sql))
 
@@ -220,6 +222,13 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return durableObject
     }
 
+    /** That of the extension this Durable Object belongs to, if it belongs to one. */
+    private ownExtension = (): CloudflareExtensionDurableObject | undefined => {
+      const name = this.getStoredExtension()
+      if (name === undefined) return undefined
+      return this.getExtensionDurableObject(name)
+    }
+
     /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
     private claimedBy = (name: string): CloudflareExtensionDurableObject => {
       const storedName = this.getStoredExtension()
@@ -234,85 +243,63 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** A server opens its connection. */
     private connectServer = (hello: ServerHello): Response => {
-      let durableObject: CloudflareExtensionDurableObject | undefined
-      if (hello.extension !== null) durableObject = this.claimedBy(hello.extension)
-      if (hello.scope !== null && durableObject?.hasScope?.(hello.scope) === false) {
-        return new Response(null, { status: SCOPE_REFUSED_STATUS })
-      }
+      if (hello.extension !== null) this.claimedBy(hello.extension)
       const { 0: theirs, 1: ours } = new WebSocketPair()
-      const replaced = this.servers().open(ours, hello, this.kept.place.at)
-      if (replaced !== null) this.serverEnded(replaced, 'gone')
+      const opened = this.servers().open(ours, hello, this.kept.place.at)
+      if (!opened) return new Response(null, { status: SCOPE_REFUSED_STATUS })
       const headers = { [PLACE_HEADER]: JSON.stringify(this.kept.place) }
       return new Response(null, { status: 101, headers, webSocket: theirs })
     }
 
     /** In one turn, so all that comes after what it answers reaches the server on the scopes. */
     private takeScopes = (connection: string, scopes: string[], after: Map<string, Place>): TakenScopes | null => {
-      if (!this.servers().has(connection)) return null
-      const refused: string[] = []
-      const name = this.getStoredExtension()
-      if (name !== undefined) {
-        const durableObject = this.getExtensionDurableObject(name)
-        refused.push(...scopes.filter((scope) => durableObject.hasScope?.(scope) === false))
-      }
+      if (!this.servers().hasConnection(connection)) return null
       const missed = this.kept.missed(sessionOf(connection), after)
-      const taken = scopes.filter((scope) => !refused.includes(scope))
-      if (!missed.more) this.servers().take(connection, taken)
+      if (missed.more) return { ...missed, refused: [] }
+      const refused = this.servers().take(connection, scopes)
+      if (refused === null) return null
       return { ...missed, refused }
     }
 
     private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
-      let lacking = sessions
-      if (place !== undefined) {
-        lacking = this.servers().openedBefore(sessions, place.at)
-        this.kept.refused(lacking, place)
-      }
-      for (const server of this.servers().reconnect(lacking)) this.connectionBroke(server)
+      if (place === undefined) return this.servers().reconnect(sessions)
+      const lacking = this.servers().openedBefore(sessions, place.at)
+      this.kept.refused(lacking, place)
+      this.servers().reconnect(lacking)
     }
 
-    /** That doesn't tell that the server is gone, so its object is asked. */
-    private connectionBroke = (server: string): void => {
-      this.ctx.waitUntil(this.awaitServer(server))
-    }
-
-    /** One that is there connects again by itself, for what it misses meanwhile. This object
-     *  would forget that as it falls asleep, so it stays awake until then. */
-    private awaitServer = async (server: string): Promise<void> => {
+    /** A broken connection doesn't tell that its server is gone, so the server's object is
+     *  asked. One that is there connects again by itself, for what it misses meanwhile. This
+     *  object would forget that as it falls asleep, so it stays awake until then. */
+    private connectionBroke = async (server: string): Promise<void> => {
       const until = Date.now() + getBroadcastConfig().reconnectTimeout
       try {
-        if (!(await broadcast.isHere(this.links, server))) return this.serverEnded(server, 'gone')
+        if (!(await broadcast.isHere(this.links, server))) return this.tellEnd(server, 'gone')
+        while (!this.servers().hasServer(server) && Date.now() < until) {
+          await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
+        }
       } catch (error) {
-        // Its leases lapse, or the next run of this object asks again.
         console.error(error)
-        return
       }
-      while (!this.servers().hasServer(server) && Date.now() < until) {
-        await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
-      }
+      if (!this.servers().hasServer(server)) await this.tellEnd(server, 'broke')
     }
 
-    private serverEnded = (server: string, end: ServerEnd): void => {
-      const name = this.getStoredExtension()
-      if (name === undefined) return
-      const ending = this.getExtensionDurableObject(name).serverEnded?.(server, end)
-      if (ending !== undefined) this.ctx.waitUntil(ending)
+    private tellEnd = async (server: string, end: ServerEnd): Promise<void> => {
+      await this.ownExtension()?.serverEnded?.(server, end)
     }
 
     private isServerSocket = (ws: WebSocket): boolean => this.ctx.getTags(ws).includes(SERVER_TAG)
-
-    private serverSocketClosed = (ws: WebSocket, code: number): void => {
-      const server = this.servers().closed(ws)
-      if (server === null) return
-      if (code === SERVER_LEFT) this.serverEnded(server, 'left')
-      else this.connectionBroke(server)
-    }
 
     async fetch(request: Request) {
       const hello = request.headers.get(SERVER_HELLO_HEADER)
       if (hello !== null) return this.connectServer(JSON.parse(decodeURIComponent(hello)))
       return this.getSession().runInHost(async () => {
         const target = readForwardedTarget(request)
-        if (target) this.member.bucket = target.locationBucket
+        if (target) {
+          const { origin, pathname } = new URL(request.url)
+          this.member.url = origin + pathname
+          this.member.bucket = target.locationBucket
+        }
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
           const refusal = await prepareWebSocketUpgrade()
@@ -335,12 +322,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
-      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, code)
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, code)
       return this.getSession().runInHost(() => crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean))
     }
 
     webSocketError(ws: WebSocket) {
-      if (this.isServerSocket(ws)) return this.serverSocketClosed(ws, 1006)
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, 1006)
       return this.getSession().runInHost(() => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
@@ -376,8 +363,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** An extension's `durableObject` schedules its alarms. */
     async alarm(): Promise<void> {
-      const name = this.getStoredExtension()
-      if (name !== undefined) await this.getExtensionDurableObject(name).alarm?.()
+      await this.ownExtension()?.alarm?.()
     }
   }
 

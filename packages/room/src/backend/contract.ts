@@ -87,7 +87,6 @@ type RoomPlaneKit = {
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
   publishedBytes: typeof publishedBytes
-  CHECK_IN_MS: number
 }
 
 /** Each lane is its own ordering domain: one semantic, one control, one demand, one per
@@ -389,15 +388,18 @@ type SteppedMessage<Done, Sent> = {
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
-  /** How often a server with a room open checks in: it renews its lease there and repairs
-   *  what it missed. A server that died is found once its lease lapses, two check-ins
-   *  later, unless the backend tells before. */
-  readonly checkInMs: number
-  /** Only of a backend that closes a room itself, once nothing held it for its timeout. */
-  readonly closesUnheld?: true
-  /** Only of a backend that tells when a server is gone: this server's name, which its
-   *  leases and its demand carry, undefined where it can't host. It holds no `:`. */
+  // Only of a backend that finds out itself when a server is gone, and then removes what it
+  // hosted. On any other, a server that died is gone about four check-ins
+  // later, once its lease and the lease's last call lapsed.
+  /** How often a server with a room open checks in, which renews its lease and repairs what
+   *  it missed: 30 s where the backend doesn't say. */
+  readonly checkInMs?: number
+  /** This server's name, which its leases and its demand carry, undefined where it can't
+   *  host. It holds no `:`, which separates the parts of a cell's key. */
   serverName?(): string | undefined
+  /** Whether the backend closes a room itself, once nothing held it for its timeout: then
+   *  an open room's head never lapses. */
+  readonly closesUnheld?: true
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>

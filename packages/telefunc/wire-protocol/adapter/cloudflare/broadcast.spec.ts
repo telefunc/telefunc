@@ -11,12 +11,13 @@ import {
   CloudflareBroadcast,
   PLACE_HEADER,
   SERVER_HELLO_HEADER,
+  type AnsweredSocket,
   type CloudflareNamespace,
 } from './CloudflareBroadcast.js'
 import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
-import { ConnectedServers, type ServerHello, type ServerSocket } from './ConnectedServers.js'
+import { ConnectedServers, SERVER_LEFT, type ServerHello, type ServerSocket } from './ConnectedServers.js'
 import { KeptMessages, type Place } from './KeptMessages.js'
-import { SERVERS_EXTENSION, type WebSocketEnd } from './ServerConnection.js'
+import { SERVERS_EXTENSION } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import { sessionOf } from './serverNames.js'
 import type {
@@ -52,24 +53,25 @@ function createCloudflareRequest({ colo, continent }: { colo?: string; continent
 function createAuthority() {
   const storage = sqliteStorage()
   const host = { storage, acceptWebSocket() {}, getWebSockets: () => [] }
-  const servers = new ConnectedServers(host)
+  const servers = new ConnectedServers(host, { hasScope: () => true, serverEnded() {} })
   const kept = new KeptMessages()
-  const giveUp = (members: string[]) => void servers.reconnect(members)
+  const giveUp = (members: string[]) => servers.reconnect(members)
   return { sequences: new SequenceBlocks(storage.sql), servers, kept, giveUp }
 }
 type Authority = ReturnType<typeof createAuthority>
 
-/** Both ends of a server's WebSocket: a close at one is heard at the server's. */
+/** Both ends of a server's WebSocket: a close at one is heard at the server's, once that accepted it. */
 function socketPair(onServerClose: (socket: ServerSocket) => void = () => {}) {
   let attachment: unknown = null
   const listeners: (() => void)[] = []
+  const accepted = Promise.withResolvers<void>()
   const ours: ServerSocket = {
-    close: () => queueMicrotask(() => listeners.forEach((listener) => listener())),
+    close: () => void accepted.promise.then(() => listeners.forEach((listener) => listener())),
     serializeAttachment: (value) => void (attachment = structuredClone(value)),
     deserializeAttachment: () => attachment,
   }
-  const theirs: WebSocketEnd & { accept(): void } = {
-    accept() {},
+  const theirs: AnsweredSocket = {
+    accept: () => accepted.resolve(),
     close: () => onServerClose(ours),
     addEventListener: (_type, listener) => void listeners.push(listener),
   }
@@ -103,6 +105,8 @@ function createBasicNamespace(
     onForward: (id: { name: string }, request: BroadcastForwardRequest) => Promise<ForwardLoss | null>
     onDeliver: (id: { name: string }, delivery: BroadcastDelivery) => Promise<number>
     onServer: <Answer>(call: ServerCall, apply: ApplyCall<Answer>) => Promise<Answer>
+    /** Which run of the Durable Objects it is: a link to an earlier one fails. */
+    run: () => number
   }>,
 ): CloudflareNamespace {
   const named = (id: unknown): { name: string } => {
@@ -125,14 +129,19 @@ function createBasicNamespace(
           return serve({ op: method, connection, scopes }, ({ servers }) => servers.release(connection, scopes))
         }
         return serve({ op: 'take', connection, scopes }, ({ servers, kept }) => {
-          if (servers.take(connection, scopes)) return { ...kept.missed(sessionOf(connection), after), refused: [] }
-          return null
+          const refused = servers.take(connection, scopes)
+          if (refused === null) return null
+          return { ...kept.missed(sessionOf(connection), after), refused }
         })
       }
+      const run = overrides?.run ?? (() => 1)
       return {
-        telefuncLink: () =>
-          Object.assign(
+        telefuncLink: () => {
+          const opened = run()
+          return Object.assign(
             new LinkEnd(async (frame) => {
+              if (run() !== opened)
+                throw new Error('The execution context which hosts this callback is no longer running.')
               switch (frame.kind) {
                 case 'publish':
                   return overrides?.onPublish?.(id, frame.request) ?? { seq: 1, timestamp: Date.now() }
@@ -145,12 +154,13 @@ function createBasicNamespace(
               }
             }),
             { [Symbol.dispose]() {} },
-          ),
+          )
+        },
         telefuncDurableObjectCall: call,
         async fetch(_url, { headers }) {
           const hello: ServerHello = JSON.parse(decodeURIComponent(headers[SERVER_HELLO_HEADER] ?? ''))
           return serve({ op: 'connect', hello }, ({ servers, kept }) => {
-            const { ours, theirs } = socketPair((socket) => void servers.closed(socket))
+            const { ours, theirs } = socketPair((socket) => servers.closed(socket, SERVER_LEFT))
             servers.open(ours, hello, kept.place.at)
             const headers = new Headers({ [PLACE_HEADER]: JSON.stringify(kept.place) })
             return { status: 101, headers, webSocket: theirs }
@@ -359,6 +369,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     )
     const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
     member.bucket = 'weur'
+    member.url = 'https://telefunc.test/_telefunc'
     const attempt = member.openSubscription({ key: 'room:test', kind: 'text' }, { deliver() {} })
     const ready = Promise.withResolvers<void>()
     attempt.onStateChange((state) => {
@@ -546,7 +557,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
   /** A session's Durable Object. */
   type Session = { member: CloudflareBroadcastMember; mux: ChannelMux }
 
-  const REFUSAL = 'presence refused: 429 Too Many Requests'
+  const REFUSAL = 'connection refused: 429 Too Many Requests'
 
   /** A Worker whose sessions subscribe through its CloudflareBroadcast. The key's authority takes what reaches it unless
    *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a server
@@ -558,13 +569,15 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       fail?: Error
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
-    } = { refuse: false }
+      run: number
+    } = { refuse: false, run: 1 }
     /** What the sessions asked of the authority. */
     const calls: ServerCall[] = []
     const outgoing = new Map<string, Links>()
     /** The Durable Object's one pool of outgoing links. */
     const linksOf = ({ name }: { name: string }) => getOrCreate(outgoing, name, () => broadcast.links())
     const namespace = createBasicNamespace({
+      run: () => state.run,
       async onServer(call, apply) {
         const { refuse, held, fail } = state
         calls.push(call)
@@ -600,6 +613,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const session = (name: string): Session => {
       const member = broadcast.member(name, broadcast.links())
       member.bucket = 'weur'
+      member.url = 'https://telefunc.test/_telefunc'
       const session = { member, mux: cloudflareSession(member) }
       byName.set(name, session)
       return session
@@ -839,7 +853,41 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     binary()
   })
 
-  // A connection the authority refuses is a subscription that failed, as a refused one is on any other backend.
+  it('a connection that ends as it opens is followed by another', async () => {
+    vi.useFakeTimers()
+    const { state, inObject, dropConnections, takers } = worker()
+    const answered = Promise.withResolvers<void>()
+    state.held = answered.promise
+    const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
+    await vi.advanceTimersByTimeAsync(0)
+    dropConnections()
+    state.held = undefined
+    answered.resolve()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(takers()).toEqual(['telefunc-shard-weur-0'])
+    subscriber()
+  })
+
+  it('the subscribers to a key whose Durable Object restarts right after they published hear again within a second', async () => {
+    vi.useFakeTimers()
+    const { state, inObject, dropConnections } = worker()
+    const heard: unknown[] = []
+    const [text, binary] = inObject(() => [
+      Broadcast.subscribe('room:test', (message) => heard.push(message)),
+      Broadcast.subscribeBinary('room:test', (bytes) => heard.push(bytes)),
+    ])
+    await vi.advanceTimersByTimeAsync(0)
+    await inObject(() => Broadcast.publish('room:test', 'before'))
+    state.run++
+    dropConnections()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await inObject(() => Broadcast.publish('room:test', 'text'))
+    await inObject(() => Broadcast.publishBinary('room:test', new Uint8Array([1])))
+    expect(heard).toEqual(['before', 'text', new Uint8Array([1])])
+    text()
+    binary()
+  })
+
   it('connections open six at a time, and each has 10 s from when it is sent', async () => {
     vi.useFakeTimers()
     const links = createBroadcast().links()
@@ -857,6 +905,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     expect(most).toBe(6)
   })
 
+  // A connection the authority refuses is a subscription that failed, as a refused one is on any other backend.
   describe("where the key's authority refuses the connection", () => {
     it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object connects again", async () => {
       vi.useFakeTimers()
@@ -1161,6 +1210,7 @@ describe("a Durable Object's delivery to a receiver that throws, ahead of anothe
     const broadcast = createBroadcast(unanswered)
     const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
     member.bucket = 'weur'
+    member.url = 'https://telefunc.test/_telefunc'
     const throwing: BroadcastRoute = { key: 'room:throwing', kind: 'text' }
     const healthyRoute: BroadcastRoute = { key: 'room:healthy', kind: 'text' }
     const thrower: unknown[] = []

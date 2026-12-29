@@ -514,29 +514,6 @@ class RoomModel {
     // The first roster narrates nothing, and `count` stays the seed until its members are in.
     const narrate = this._rosterKnown
     let narratedDrift = false
-    const members = this.members
-    const applyLeave = (id: string, cause: LeaveCause) => this.applyLeave(id, cause)
-    function* removeUnlisted(): Generator<void> {
-      for (const id of [...members.keys()]) {
-        if (members.has(id) && !listed.has(id)) {
-          // No leave event reached this model: its departing record says why it left.
-          // Without one, a member whose lease ended is kept for its event. Any
-          // other left while this model didn't follow the room, and the record expired
-          // since: its cause is `unknown`.
-          let cause = departing.get(id)
-          if (cause === undefined && !roster.leaving?.has(id)) cause = unknownLeaveCause()
-          if (cause !== undefined) {
-            applyLeave(id, cause)
-            narratedDrift = true
-          }
-        }
-        yield
-        replay()
-      }
-    }
-    // Who left first, as a member that another replaced leaves before that one joins; but
-    // after what this side holds, which may be from them.
-    if (roster.joined === undefined) yield* removeUnlisted()
     // A live iteration: a member the replay removes is skipped, one it adds is merged.
     for (const member of listed.values()) {
       narratedDrift = this.mergeRosterMember(member, narrate) || narratedDrift
@@ -554,7 +531,23 @@ class RoomModel {
       this._rosterKnown = true
       this.bumpState()
     }
-    if (roster.joined?.()) yield* removeUnlisted()
+    if (roster.joined?.() === false) return narrate && narratedDrift
+    for (const id of [...this.members.keys()]) {
+      if (this.members.has(id) && !listed.has(id)) {
+        // No leave event reached this model: its departing record says why it left.
+        // Without one, a member whose lease ended is kept for its event. Any
+        // other left while this model didn't follow the room, and the record expired
+        // since: its cause is `unknown`.
+        let cause = departing.get(id)
+        if (cause === undefined && !roster.leaving?.has(id)) cause = unknownLeaveCause()
+        if (cause !== undefined) {
+          this.applyLeave(id, cause)
+          narratedDrift = true
+        }
+      }
+      yield
+      replay()
+    }
     return narrate && narratedDrift
   }
 

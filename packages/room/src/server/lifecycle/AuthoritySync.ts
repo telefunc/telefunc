@@ -126,8 +126,8 @@ class AuthoritySync {
 
   /** The control lane was found at `mark`, once this view covered `before`: the roster is
    *  read again only where that is past what the view covers, or the lane doesn't deliver
-   *  to it. One that nothing here needs isn't read: once it is, it is read anew. What the
-   *  lanes missed goes out, after a roster read where there is one. */
+   *  to it. One that nothing here needs or is reading stays unread: once needed, it is read
+   *  anew. What the lanes missed goes out, after a roster read where there is one. */
   async checkCoverage(mark: number, before: number): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
@@ -145,7 +145,8 @@ class AuthoritySync {
 
   /** Whether the view is known to lack nothing up to `mark`, or nothing here needs its roster. */
   private covers(mark: number): boolean {
-    if (!this.model.rosterKnown && !this.lanePlan.needsRoster) return true
+    const unread = !this.model.rosterKnown && this.pendingRefresh === null
+    if (unread && !this.lanePlan.needsRoster) return true
     return this.current() && mark <= this.covered
   }
 
@@ -268,7 +269,7 @@ class AuthoritySync {
     if (baseline === null || !this.current()) return
     const mark = await this.controlMark(getRoomPlane().direct)
     if (mark <= Math.max(baseline, this.received, this.covered)) return
-    const reached = createDeferred<void>()
+    const reached = createDeferred()
     const waiter = { seq: mark, reached: () => reached.resolve() }
     this.waiters.add(waiter)
     try {
@@ -326,8 +327,7 @@ class AuthoritySync {
         if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
       }
       const [departures] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
-      const read: RosterRead = { ...roster, ...departures }
-      if (this.owner.heldSenders() !== null) read.joined = deliverMissed
+      const read: RosterRead = { ...roster, ...departures, joined: deliverMissed }
       if (this.model.closed || !(await this.roster.reconcile(read, events))) return
       this.lanePlan.rosterReconciled()
       // The read once every lane is back covers what this one didn't.

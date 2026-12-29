@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 export { CloudflareBroadcast, SERVER_HELLO_HEADER, PLACE_HEADER, SCOPE_REFUSED_STATUS }
-export type { CloudflareNamespace }
+export type { AnsweredSocket, CloudflareNamespace }
 
 import {
   relayCount,
@@ -71,8 +71,20 @@ type CloudflareStub = TelefuncBroadcastStub & {
   ): Promise<{
     status: number
     headers: { get(name: string): string | null }
-    webSocket: (WebSocketEnd & { accept(): void }) | null
+    webSocket: AnsweredSocket | null
   }>
+}
+
+type AnsweredSocket = WebSocketEnd & {
+  accept(): void
+  addEventListener(type: 'close' | 'error', listener: () => void): void
+}
+
+type ServerOpening = {
+  /** Where the server's pages reach Telefunc. */
+  url: string
+  hello: ServerHello
+  onEnd: () => void
 }
 
 type BroadcastNamespace = {
@@ -172,16 +184,19 @@ class CloudflareBroadcast implements BroadcastDriver {
     }
   }
 
-  /** Opens a server's connection to `target`. */
-  async connect({ name, hint }: LinkTarget, hello: ServerHello): Promise<OpenedSocket> {
+  /** Opens a server's connection to `target`, by a request to where its pages reach
+   *  Telefunc: a class with a `fetch()` of its own hands such a request to Telefunc's. */
+  async connect({ name, hint }: LinkTarget, { url, hello, onEnd }: ServerOpening): Promise<OpenedSocket> {
     const headers = { Upgrade: 'websocket', [SERVER_HELLO_HEADER]: encodeURIComponent(JSON.stringify(hello)) }
-    const response = await this.stubByName(name, hint ?? null).fetch('https://telefunc.internal/', { headers })
+    const response = await this.stubByName(name, hint ?? null).fetch(url, { headers })
     const socket = response.webSocket
     if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
     const place = response.headers.get(PLACE_HEADER)
     if (!socket || place === null) {
       throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
     }
+    socket.addEventListener('close', onEnd)
+    socket.addEventListener('error', onEnd)
     socket.accept()
     return { socket, place: JSON.parse(place) }
   }

@@ -4,7 +4,7 @@ export type { ServerHello, ServerSocket, ServerSocketHost }
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assert } from '../../../utils/assert.js'
-import type { MemberPlacement } from './extensions.js'
+import type { MemberPlacement, ServerEnd } from './extensions.js'
 import { sessionOf, serverOf } from './serverNames.js'
 import { textColumn, type DurableStorage } from './sqlStorage.js'
 
@@ -29,6 +29,14 @@ type ServerSocketHost = {
   getWebSockets(tag: string): ServerSocket[]
 }
 
+/** Whose messages the servers take: the extension this object belongs to, if any. */
+type ServersOwner = {
+  /** Whether anything more comes on `scope`: a server can't take one that ended. */
+  hasScope(scope: string): boolean
+  /** The server's last connection here ended. */
+  serverEnded(server: string, end: ServerEnd): void
+}
+
 type Connected = {
   connection: string
   bucket: string
@@ -50,17 +58,16 @@ const ATTACHED_SCOPES_MAX = 7_500
 
 class ConnectedServers {
   private readonly host: ServerSocketHost
+  private readonly owner: ServersOwner
   /** By the id of the server's session Durable Object. */
   private readonly servers = new Map<string, Connected>()
   /** By scope, the servers that take it, by that id. */
   private readonly takers = new Map<string, Map<string, MemberPlacement>>()
 
-  constructor(host: ServerSocketHost) {
+  constructor(host: ServerSocketHost, owner: ServersOwner) {
     this.host = host
+    this.owner = owner
     const { sql } = host.storage
-    sql.exec(
-      'DROP TABLE IF EXISTS telefunc_lease; DROP TABLE IF EXISTS telefunc_lease_holder; DROP TABLE IF EXISTS telefunc_lease_grant',
-    )
     sql.exec(
       'CREATE TABLE IF NOT EXISTS telefunc_server_scope ' +
         '(connection TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (connection, scope)) WITHOUT ROWID',
@@ -79,32 +86,38 @@ class ConnectedServers {
     }
   }
 
-  /** Returns the server this one replaces, if any: an earlier run of the same session
-   *  Durable Object, which is gone. `openedAt`: this object's last message. */
-  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello, openedAt: number): string | null {
+  /** False, and nothing changed, where the server's first scope ended. It replaces the
+   *  connection its session Durable Object had, whose earlier run, if it was one, is gone.
+   *  `openedAt`: this object's last message. */
+  open(socket: ServerSocket, { connection, bucket, scope }: ServerHello, openedAt: number): boolean {
+    if (scope !== null && !this.owner.hasScope(scope)) return false
     this.host.acceptWebSocket(socket, [SERVER_TAG])
     const earlier = this.servers.get(sessionOf(connection))
     if (earlier !== undefined) this.drop(earlier)
     const connected = this.add({ connection, bucket, socket, scopes: new Map(), openedAt })
     if (scope === null) attach(connected)
     else this.take(connection, [scope])
-    if (earlier === undefined || serverOf(earlier.connection) === serverOf(connection)) return null
-    return serverOf(earlier.connection)
+    if (earlier !== undefined && serverOf(earlier.connection) !== serverOf(connection)) {
+      this.owner.serverEnded(serverOf(earlier.connection), 'gone')
+    }
+    return true
   }
 
-  /** The server whose connection ended, or null where it has another, or was given up here. */
-  closed(socket: ServerSocket): string | null {
+  /** The socket closed: its server's connection ended, unless it has another or was given up here. */
+  closed(socket: ServerSocket, code: number): void {
     const connection = attachmentOf(socket)?.connection
-    if (connection === undefined) return null
+    if (connection === undefined) return
     const connected = this.connected(connection)
-    if (connected === undefined) return null
+    if (connected === undefined) return
     this.remove(connected)
     socket.serializeAttachment(null)
-    return serverOf(connection)
+    let end: ServerEnd = 'broke'
+    if (code === SERVER_LEFT) end = 'left'
+    this.owner.serverEnded(serverOf(connection), end)
   }
 
   /** Whether the connection is open here: a write that names one that isn't changes nothing. */
-  has(connection: string): boolean {
+  hasConnection(connection: string): boolean {
     return this.connected(connection) !== undefined
   }
 
@@ -113,12 +126,18 @@ class ConnectedServers {
     return connected !== undefined && serverOf(connected.connection) === server
   }
 
-  /** False where the connection isn't open here. */
-  take(connection: string, scopes: readonly string[]): boolean {
+  /** Returns the scopes that ended, which it doesn't take, or null where the connection
+   *  isn't open here. */
+  take(connection: string, scopes: readonly string[]): string[] | null {
     const connected = this.connected(connection)
-    if (connected === undefined) return false
+    if (connected === undefined) return null
+    const refused: string[] = []
     for (const scope of scopes) {
       if (connected.scopes.has(scope)) continue
+      if (!this.owner.hasScope(scope)) {
+        refused.push(scope)
+        continue
+      }
       if (attachedLength(connected) + scope.length <= ATTACHED_SCOPES_MAX) {
         this.addScope(connected, scope, 'attached')
         continue
@@ -131,7 +150,7 @@ class ConnectedServers {
       this.addScope(connected, scope, 'stored')
     }
     attach(connected)
-    return true
+    return refused
   }
 
   /** False where the connection isn't open here. */
@@ -166,17 +185,14 @@ class ConnectedServers {
   }
 
   /** Gives up the connections of the session Durable Objects `sessions`, which missed
-   *  what they had to get: each opens another and looks at what it missed. Returns the
-   *  servers they were of. */
-  reconnect(sessions: readonly string[]): string[] {
-    const servers: string[] = []
+   *  what they had to get: each opens another and looks at what it missed. */
+  reconnect(sessions: readonly string[]): void {
     for (const session of sessions) {
       const connected = this.servers.get(session)
       if (connected === undefined) continue
       this.drop(connected)
-      servers.push(serverOf(connected.connection))
+      this.owner.serverEnded(serverOf(connected.connection), 'broke')
     }
-    return servers
   }
 
   private connected(connection: string): Connected | undefined {

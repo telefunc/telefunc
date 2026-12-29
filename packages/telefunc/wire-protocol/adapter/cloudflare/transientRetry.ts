@@ -18,7 +18,7 @@ const TRANSIENT_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_BASE_MS = 100
 /** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
  *  call. A retry of ours starts none later either, from the first attempt; an overload
- *  pause and a lease write's deadline last as long. */
+ *  pause lasts as long. */
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** The properties Workers RPC marks an error it threw across with, which a copy of the

@@ -101,7 +101,6 @@ export type { Place } from '../../wire-protocol/adapter/cloudflare/KeptMessages.
 export { viewedInvoke } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export { CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
-export type { ScopeAttempt } from '../../wire-protocol/adapter/cloudflare/ServerConnection.js'
 export {
   blobColumn,
   integerColumn,
