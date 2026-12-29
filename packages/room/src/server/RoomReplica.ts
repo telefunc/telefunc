@@ -635,14 +635,14 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return this.missed?.senders ?? null
   }
 
-  /** `LanePlanOwner`: the first roster read, a hold on the messages the lanes bring, a
+  /** `LanePlanOwner`: the first roster read, a hold on what the lanes bring, a
    *  check-in with the room, which finds what the lanes missed, a close too, the end of a
    *  view that missed messages, or the heartbeat, which runs while the lanes need it. */
   laneEvent(event: LaneEvent): void {
     switch (event) {
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
-      case 'messages-cut':
+      case 'lane-cut':
         this.missed ??= new MissedDeliveries()
         return
       case 'lanes-back':

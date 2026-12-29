@@ -34,14 +34,14 @@ type LaneDelivery =
     }
   | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its first roster, a hold on the messages they bring from
- *  the first cut on, a check-in with the room once each is back (a closed room's lanes too),
+/** What the lanes ask of the view: its first roster, a hold on what they bring from the
+ *  first cut on, a check-in with the room once each is back (a closed room's lanes too),
  *  the end of a view that missed messages, a look at the heartbeat, as the lanes changed,
  *  everything the control lane carried again, as a failover replaced some of it, or a look
  *  at what committed before its subscription was ready. */
 type LaneEvent =
   | 'roster-needed'
-  | 'messages-cut'
+  | 'lane-cut'
   | 'lanes-back'
   | 'gapped'
   | 'lanes-changed'
@@ -724,8 +724,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   onLaneCut(lane: LaneSubscription): void {
     this.cutLanes.add(lane)
     const { kind } = lane.address
-    if (kind === 'control' || kind === 'demand' || kind === 'presence') return
-    this.owner.laneEvent('messages-cut')
+    if (kind === 'demand' || kind === 'presence') return
+    this.owner.laneEvent('lane-cut')
   }
 
   /** An ended lane isn't subscribed again: a check-in finds a dropped incarnation's close. */

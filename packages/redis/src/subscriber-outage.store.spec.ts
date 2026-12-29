@@ -9,8 +9,8 @@
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
 // - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
 //   each message with its sender's meta, then who left.
-// - The only person left after another joined, or was replaced: it tells who joined before who left, and a replacement
-//   as one change, so nobody hears of an empty room.
+// - The only person left after another joined, meanwhile or as it comes back, or was replaced: it tells who joined
+//   before who left, and a replacement as one change, so nobody hears of an empty room.
 // - A failover lost as many changes as were made since: it reads who is there again, and tells who left.
 // - Its connection is late, and the join it still brings is of someone who left, as a read found meanwhile: it tells
 //   nothing.
@@ -41,22 +41,27 @@ const MANY = Array.from({ length: 50 }, (_, i) => `message ${i}`)
 
 /** Runs `then` once, right before the backend reads what a lane missed; resolves after that read. */
 function beforeTheMissedRead(then: () => Promise<unknown>): Promise<void> {
+  return beforeThe(REDIS_COMMANDS.keptAfter, then)
+}
+
+/** Runs `then` once, right before the backend runs `read`; resolves after it. */
+function beforeThe(read: object, then: () => Promise<unknown>): Promise<void> {
   const { run } = RedisConnection.prototype
   const spy = vi.spyOn(RedisConnection.prototype, 'run')
-  const read = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
   spy.mockImplementation(async function <Input, Output>(
     this: RedisConnection,
     command: RedisCommand<Input, Output>,
     input: Input,
   ): Promise<Output> {
-    if (!Object.is(command, REDIS_COMMANDS.keptAfter)) return await run.bind(this)(command, input)
+    if (!Object.is(command, read)) return await run.bind(this)(command, input)
     spy.mockRestore()
     await then()
-    const missed = await run.bind(this)(command, input)
-    read.resolve()
-    return missed
+    const found = await run.bind(this)(command, input)
+    done.resolve()
+    return found
   })
-  return read.promise
+  return done.promise
 }
 
 const publishMeanwhile = async (_at: StandaloneRow, id: string) => {
@@ -345,6 +350,40 @@ await visitor.leave()`,
         }
       }, 60_000)
     }
+
+    it(`${store.name}: another person joined, and the only one left goes as the view comes back: it tells who joined first`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-back`
+      const room = await Room.create(id)
+      const told: string[] = []
+      room.onJoin((member) => void told.push(`join ${member.meta.name}`))
+      room.onLeave((member) => void told.push(`leave ${member.meta.name}`))
+      room.onEmpty(() => void told.push('empty'))
+      const [ana] = await atAnotherServer(
+        at.host,
+        id,
+        `console.log((await Room.join(id, { meta: { name: 'Ana' } })).id)`,
+      )
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await vi.waitFor(() => expect(told).toEqual(['join Ana']), { timeout: 10_000 })
+        at.subscriber.to('')
+        await atAnotherServer(at.host, id, `await Room.join(id, { meta: { name: 'Bob' } })`)
+        const read = beforeThe(REDIS_COMMANDS.checkIn, async () => {
+          await atAnotherServer(at.host, id, `await Room.removeParticipant(id, { id: '${ana}' })`)
+          // The event of it arrives before the view reads who joined.
+          await sleep(300)
+        })
+        at.subscriber.to(at.host)
+        await read
+        await vi.waitFor(() => expect(told).toHaveLength(3), { timeout: 10_000 })
+        expect(told).toEqual(['join Ana', 'join Bob', 'leave Ana'])
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
 
     it(`${store.name}: a failover lost as many changes as were made since: the view reads who is there again`, async () => {
       const at = await rows.reached(store)
