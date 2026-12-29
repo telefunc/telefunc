@@ -297,16 +297,8 @@ The two listen methods and all the `on…()` methods return a function that remo
 | `publishBinary(data, { lossy? }?)` | Publish raw binary to every subscriber of the key. Returns a receipt. |
 | `subscribeBinary(cb)` | Receive `(data, info)` for binary messages. Returns an unsubscribe function. |
 | `messages({ signal })` | Receive text and binary messages, each with its `info`, in a `for await` loop. |
-| `onOpen(cb)` | Called when the channel opens. |
-| `onClose(cb)` | Called when the channel closes. |
-| `onDisconnect(cb)` / `onReconnect(cb)` | Called when the other side becomes unreachable / is back. See <Link href="#reconnection" />. |
-| `onChange(cb)` | Called when `isConnected` or `isClosed` changes. |
-| `isConnected` | Whether the other side is connected. |
-| `isClosed` | `true` once the channel starts closing. |
-| `opened` | Promise that resolves when the channel opens. |
-| `closed` | Promise that resolves when the channel has closed: with `null`, or with the error it ended with. |
-| `close()` | Close gracefully. Resolves with `null` once closed, or with the error it ended with. |
-| `abort(abortValue?)` | Terminate immediately. |
+
+A broadcast channel has the same <Link href="#channel-methods">connection events, status and close methods</Link> as a channel.
 
 Subscriptions and event handlers return a function to stop listening. You can also pass `{ signal }` after the callback to stop on abort.
 

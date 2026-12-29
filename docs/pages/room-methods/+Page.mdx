@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server & client.
 
-Every method, option and error of `@telefunc/room`. New to rooms? Start with the <Link href="/room">guide</Link>.
+To open your first room, follow the <Link href="/room">Rooms guide</Link>.
 
 ## `Room.*`
 
@@ -72,7 +72,9 @@ The room stays current in the browser while connected. On the server, it stays c
 | `onLeave(cb)` | Call `cb(err)` when you leave. See <Link href="#room">the room callbacks</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
 
-Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
+Properties: `id`, `meta`, `identity`, `selfDelivery`, `presence`, `isConnected` and `demand`.
+
+`demand` lists `{ track, watchers, watcherCount }` for each watched track.
 
 ## Other participants
 

@@ -17,7 +17,7 @@ config.channel.reconnectTimeout = 120_000
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
 | `connectTtl` | `15_000` | How long a new channel waits for the browser to connect (ms) |
-| `pingInterval` | `5_000` | How often the browser checks its connection (ms) |
+| `pingInterval` | `5_000` | How long the browser waits with no traffic before sending a ping (ms) |
 | `maxMemory` | 25% of the memory, or 64 MiB on Cloudflare | What all channels together may hold for browsers that are behind |
 | `maxChannelMemory` | `'320m'` | The same, for one channel |
 | `allowedOrigins` | `[]` | Other origins that may open a <Link href="/transport#websocket">WebSocket</Link> |

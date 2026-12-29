@@ -114,6 +114,10 @@ html:root.dark {
 .doc-page pre {
   box-shadow: 0 18px 40px -28px rgb(20 20 12 / 35%);
 }
+.doc-page pre > code:not([data-language]) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .doc-page pre [data-line] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
