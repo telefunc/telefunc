@@ -3,6 +3,7 @@ export type {
   RoomInfo,
   RoomMeta,
   JoinOptions,
+  UniqueJoinOptions,
   PublishOptions,
   ParticipantMeta,
   PresenceState,

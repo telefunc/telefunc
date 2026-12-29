@@ -8,16 +8,15 @@ Use <Link href="/stream">Telefunc Stream</Link> on [Cloudflare Workers](https://
 
 ## Setup
 
-Install Telefunc, Vite, Cloudflare's Vite plugin and Wrangler:
+Install Telefunc:
 
 ```bash
 npm install telefunc
-npm install --save-dev vite @cloudflare/vite-plugin wrangler
 ```
 
 Add the Telefunc handler to your Worker:
 
-```ts
+```ts ts-only
 // worker.ts
 // Environment: server
 
@@ -28,8 +27,8 @@ const telefunc = new Telefunc()
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 export default {
-  async fetch(request: Request, env: Env) {
-    const response = await telefunc.serve({ request, env })
+  async fetch(request: Request) {
+    const response = await telefunc.serve({ request })
     if (response) return response
 
     // Your app's other routes
@@ -38,34 +37,35 @@ export default {
 }
 ```
 
-Bind its Durable Object in Wrangler:
+Set `"type": "module"` in your `package.json`, and install Vite, Cloudflare's Vite plugin and Cloudflare's CLI:
 
-```jsonc
-// wrangler.jsonc
-{
-  "name": "my-app",
-  "main": "./worker.ts",
-  "compatibility_date": "2026-11-17",
-  // Required on compatibility_date before 2026-08-04
-  "compatibility_flags": ["nodejs_als"],
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
-  },
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
-  ]
-}
+```bash
+npm install --save-dev vite @cloudflare/vite-plugin cf
 ```
 
-If your Worker already uses a KV-backed `TelefuncDurableObject`, bind a new class name on the same Worker or deploy a fresh Worker. Declare the class under `new_sqlite_classes`. Either option ends existing live sessions.
+Declare the Durable Object:
 
-> Run `npx wrangler types` to generate `Env`.
+```ts ts-only
+// cloudflare.config.ts
 
-Build the Worker with <Link href="/vite-plugin">Telefunc's Vite plugin</Link> and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
+import { defineConfig, exports } from 'cf/config'
+import * as entrypoint from './worker.ts' with { type: 'cf-worker' }
 
-```ts
+export default defineConfig({
+  worker: {
+    name: 'my-app',
+    compatibilityDate: '2026-11-17',
+    entrypoint,
+    exports: {
+      TelefuncDurableObject: exports.durableObject({ storage: 'sqlite' }),
+    },
+  },
+})
+```
+
+Add <Link href="/vite-plugin">Telefunc's Vite plugin</Link> and Cloudflare's [Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/):
+
+```ts ts-only
 // vite.config.ts
 
 import { defineConfig } from 'vite'
@@ -90,7 +90,7 @@ Add your page as `index.html`, next to `vite.config.ts`:
 </html>
 ```
 
-Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx vite build` followed by `npx wrangler deploy` to deploy.
+Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to deploy.
 
 > For rooms, also install <Link href="/room#install">`@telefunc/room`</Link>. For apps that use regular telefunctions and streams, see <Link href="/serve" />.
 
@@ -105,6 +105,8 @@ const telefunc = new Telefunc({
   })
 })
 ```
+
+> Vite generates `Env`: set `"include": ["**/*", ".cloudflare/types"]` in your `tsconfig.json`.
 
 See: <Link href="/Telefunc" />.
 
@@ -156,7 +158,7 @@ For broadcasts, await `subscription.opened` before relying on delivery. A reliab
 
 ```js
 const telefunc = new Telefunc({
-  bindingName: 'TelefuncDurableObject',  // The binding's `name` in Wrangler (default)
+  className: 'TelefuncDurableObject',    // The name your Worker exports the class under (default)
   instanceName: 'telefunc',              // Base name for DO instances (default)
   scale: 1,                              // Session DOs per region (default)
   locationFallback: 'weur',              // Fallback region (default)

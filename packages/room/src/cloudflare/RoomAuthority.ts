@@ -167,7 +167,10 @@ type CarriedInbox<Value> = { lease: InboxLease; valueOf(stored: unknown): Value 
 
 /** A join's value as `encodeRoomRecord()` stored it. */
 function joinValueOf(value: unknown): OperationValue['join'] {
-  assert(value === 'joined' || value === 'lease-lost', "A stored join's value is neither 'joined' nor 'lease-lost'")
+  assert(
+    value === 'joined' || value === 'lease-lost' || value === 'identity-taken',
+    "A stored join's value is none that a join answers",
+  )
   return value
 }
 
