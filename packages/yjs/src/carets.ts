@@ -1,4 +1,4 @@
-export { caretsOf }
+export { caretsOf, STATE_MAX_LENGTH }
 export type { Caret }
 
 /** What participant `me` shows in a doc as the Yjs client `clientID`: their awareness state as JSON, or `null` once

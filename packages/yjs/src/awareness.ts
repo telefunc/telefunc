@@ -4,6 +4,7 @@ import type { LocalParticipant, RoomSnapshotView } from '@telefunc/room'
 import { followRoom, roomOfHeld } from '@telefunc/room/__internal'
 import { createEncoder, toUint8Array, writeVarString, writeVarUint } from 'lib0/encoding'
 import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
+import { STATE_MAX_LENGTH } from './carets.js'
 import type { PageDoc } from './PageDoc.js'
 import { assertUsage } from './permissions.js'
 import { whileHeld } from './whileHeld.js'
@@ -33,12 +34,9 @@ function awarenessOf(doc: PageDoc, me: Me): Awareness {
   const awareness = new Awareness(doc)
   const end = follow(doc, awareness)
   awareness.on('change', (_changes: unknown, origin: unknown) => {
-    if (origin !== 'local') return
-    const state = awareness.getLocalState()
-    // As JSON, which Yjs sends too: an editor's caret position is a class instance
-    carets.show([id, awareness.clientID, state && JSON.stringify(state)])
+    if (origin === 'local') carets.show([id, awareness.clientID, localStateOf(awareness)])
   })
-  carets.show([id, awareness.clientID, JSON.stringify(awareness.getLocalState())])
+  carets.show([id, awareness.clientID, localStateOf(awareness)])
   const stopWaiting = me.onLeave(end)
   awareness.on('destroy', () => {
     stopWaiting()
@@ -46,6 +44,18 @@ function awarenessOf(doc: PageDoc, me: Me): Awareness {
   })
   ofMe.set(doc, awareness)
   return awareness
+}
+
+/** As JSON, which Yjs sends too: an editor's caret position is a class instance. */
+function localStateOf(awareness: Awareness): string | null {
+  const state = awareness.getLocalState()
+  if (state === null) return null
+  const json = JSON.stringify(state)
+  assertUsage(
+    json.length <= STATE_MAX_LENGTH,
+    `The state in doc.awareness(me) should be at most ${STATE_MAX_LENGTH} characters of JSON`,
+  )
+  return json
 }
 
 /** The awareness of `doc` for a page that watches: what an editor sets there is shown to nobody. */
