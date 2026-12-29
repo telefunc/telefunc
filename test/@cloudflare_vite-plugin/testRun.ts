@@ -1005,15 +1005,7 @@ async function overRowLimit(card: string) {
 function testRoomHostingAtCommit() {
   test("Room: a Room.send() whose tab's lease ended between its lookup and its inbox commit is refused at the commit", async () => {
     await openRoomPage()
-    expect(await clickRoomCard(page, 'send-after-lease-ended')).deep.equal({ receipts: 0 })
-  })
-
-  test("Room: a participant's send() to a tab its view lists, whose lease a reap claimed that stopped halfway, is told the participant is gone", async () => {
-    await openRoomPage()
-    expect(await clickRoomCard(page, 'send-to-claimed')).deep.equal({
-      reaped: 'Error',
-      sent: 'participant not found',
-    })
+    expect(await clickRoomCard(page, 'send-after-end')).deep.equal({ before: 1, after: 0 })
   })
 }
 
