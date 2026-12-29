@@ -15,6 +15,7 @@ export {
   memberOrderKey,
   laneOrder,
   trackLanesKey,
+  leftLanesKey,
   retainedKey,
   retainedLanesKey,
   retainedOwnersKey,
@@ -152,6 +153,10 @@ function laneOrder(prefix: string, { roomId, inc, lane }: RoomSubscriptionSource
 /** The keys of one track's binary lanes that have a commit. */
 function trackLanesKey(prefix: string, roomId: string, inc: string, track: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:lt:${encodeURIComponent(track)}`
+}
+/** The binary lanes of who left, by when Redis has dropped their messages. */
+function leftLanesKey(prefix: string, roomId: string, inc: string): string {
+  return `${incarnationPrefix(prefix, roomId, inc)}:left`
 }
 function retainedKey(prefix: string, roomId: string, inc: string, laneKey: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:rt:${laneKey}`

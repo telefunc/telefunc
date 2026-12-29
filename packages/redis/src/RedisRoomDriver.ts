@@ -640,11 +640,12 @@ class RedisRoomDriver implements RoomDriver {
     track: string,
     on?: RedisClient,
   ): Promise<Starts | 'ended' | null> {
+    const of = { roomId, inc, track, kit: this.kit }
     const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
     let cursor = '0'
     do {
-      const page = await this.connection.run(REDIS_COMMANDS.trackLanes, { roomId, inc, track, cursor }, on)
+      const page = await this.connection.run(REDIS_COMMANDS.trackLanes, { ...of, cursor }, on)
       if (page === null || page === 'ended') return page
       authority = this.sameAuthority(authority, page)
       cursor = page.read.cursor

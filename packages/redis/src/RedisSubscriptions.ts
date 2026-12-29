@@ -14,6 +14,7 @@ import {
 } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { slotOf, subscriberNodeCount, type FormerMaster, type RedisClient, type SubscriberSocket } from './ioredis.js'
+import { keptMsMax } from './KeepBudget.js'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { decodeLaneFrame } from './orderingFrame.js'
 import { historyOf, NO_ID, type LaneRecord, type LaneStart, type Starts } from './orderRecord.js'
@@ -608,6 +609,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   /** The history its last ready start came from, its node's replication id. Null before
    *  its first. */
   history: string | null = null
+  /** When it last went from ready to away. */
+  private awaySince = 0
   /** The frames that arrived while it awaited confirmation, ordered once
    *  it knows where each lane starts. */
   private early: LaneFrame[] = []
@@ -730,9 +733,13 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     const { readKept } = this
     if (readKept === null || this.establishing) return gone
     const records = new Map(starts)
-    if (!this.frames.lanesEndWithMembers) {
+    const outlasted = performance.now() - this.awaySince > keptMsMax()
+    for (const laneKey of this.lanes.keys()) {
+      if (records.has(laneKey)) continue
       // Its order went with Redis's data.
-      for (const laneKey of this.lanes.keys()) if (!records.has(laneKey)) records.set(laneKey, NO_START)
+      if (!this.frames.lanesEndWithMembers) records.set(laneKey, NO_START)
+      // Its member may have left meanwhile, after messages Redis has dropped since.
+      else if (outlasted) gone.add(laneKey)
     }
     const catchUpLane = async (laneKey: string, record: LaneRecord) => {
       if (!(await this.holdMissed(readKept, laneKey, record))) gone.add(laneKey)
@@ -834,8 +841,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   /** The lanes it had before it was lost that `lanes` misses. Where lanes end with their
-   *  members, such a lane left with its member and goes; otherwise its order went with
-   *  Redis's data, and it joins `lanes`. */
+   *  members, such a lane goes, as its member left and Redis dropped its messages; otherwise
+   *  its order went with Redis's data, and it joins `lanes`. */
   private settleMissingLanes(lanes: Set<string>): void {
     for (const [laneKey, { history }] of this.lanes) {
       if (lanes.has(laneKey)) continue
@@ -864,12 +871,17 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     if (this.state() !== 'ready') return
     for (const { history } of this.lanes.values()) history.dropParked()
     this.rejectFences(error)
-    this.transition('away')
+    this.goAway()
   }
 
   /** It reads where its key stands again, on the connection it has: what
    *  arrives meanwhile waits for that read. */
   reread(): void {
+    this.goAway()
+  }
+
+  private goAway(): void {
+    this.awaySince = performance.now()
     this.transition('away')
   }
 

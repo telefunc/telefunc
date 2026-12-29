@@ -1,4 +1,4 @@
-export { KeepBudget }
+export { KeepBudget, keptMsMax }
 export type { Keep }
 
 import { getBroadcastConfig } from 'telefunc/__internal'
@@ -6,6 +6,11 @@ import { getBroadcastConfig } from 'telefunc/__internal'
 /** How Redis keeps a message for the servers that miss it: for at least `ms`, in a list of at most `listBytes`,
  *  0 where it isn't kept. */
 type Keep = { ms: number; listBytes: number }
+
+/** For how long Redis keeps a message at most: a list goes once it is twice as old as `Keep.ms`. */
+function keptMsMax(): number {
+  return 2 * getBroadcastConfig().reconnectTimeout
+}
 
 /** What a message takes beside its payload, at most: its place, its ordering and its ids. */
 const FRAME_BYTES = 40

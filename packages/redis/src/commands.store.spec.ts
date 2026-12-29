@@ -366,6 +366,7 @@ describe.runIf(runs)('every write script, on a key or value it does not expect',
       const plan = {
         expect: [],
         members: [['a', 1, 0, keys.length + 1]],
+        keptMs: 0,
         semantic: 'semantic',
         prefixes: [],
         mutations: [],

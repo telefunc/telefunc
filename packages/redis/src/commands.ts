@@ -34,7 +34,7 @@ import type {
 } from '@telefunc/room/backend'
 import { assert } from './assert.js'
 import { scriptOf, type StoreScript } from './ioredis.js'
-import type { Keep } from './KeepBudget.js'
+import { keptMsMax, type Keep } from './KeepBudget.js'
 import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts, twoOf } from './replies.js'
 import {
   decodeBroadcastOrder,
@@ -70,6 +70,7 @@ import {
   retainedOfTrackKey,
   revKey,
   trackLanesKey,
+  leftLanesKey,
   type CommitChannels,
   type KeptKeys,
   type LaneOrder,
@@ -800,12 +801,16 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 `
 
 // A page of a track's binary lanes that have a commit, read as LANE_START_LUA reads one lane,
-// for its every-member subscription.
-//   KEYS: [1]=head [2]=the track's lane set
+// for its every-member subscription, and with the first page the lanes of who left whose
+// messages Redis may still keep, on every track.
+//   KEYS: [1]=head [2]=the track's lane set [3]=the lanes of who left
 //   ARGV: [1]=inc [2]=SSCAN cursor
-//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next cursor, {lane key, ...}}}
+//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next cursor, {lane key, ...}},
+//   {lane key, ...}}
 const TRACK_LANES_LUA = `${ROOM_START_LUA}
-return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
+local left = {}
+if ARGV[2] == '0' then left = redis.call('ZRANGEBYSCORE', KEYS[3], string.format('%.0f', tf_now()), '+inf') end
+return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
 `
 
 // Each binary lane's last commit, '' for one whose member's order is gone.
@@ -1183,9 +1188,10 @@ end
 // OPERATION: an operation's writes, while the head names its incarnation open, every cell
 // its plan read is still at the version it read, and each member it drops has the lanes
 // and retained binary frames the executor read: the prefix drops, the mutations and
-// counts at the incarnation's next revision, the members' lane orders, their retained
-// binary frames and the semantic frame of each that owns it as the script finds it, the
-// track lane sets of the members' binary lanes, then its control commit.
+// counts at the incarnation's next revision, the members' retained binary frames and the
+// semantic frame of each that owns it as the script finds it, the track lane sets of the
+// members' binary lanes, then its control commit. A member's lane orders go once Redis has
+// dropped the messages on them, for a server that is away meanwhile.
 //   KEYS: `OPERATION_KEYS`, then the keys the plan gives the index of ARGV:
 //   [1]=inc [2]=the plan, an `OperationPacket` as JSON (its type says what
 //   each field holds and where its KEYS
@@ -1203,6 +1209,8 @@ const OPERATION_KEYS = {
   semanticRetained: 7,
   retainedOwners: 8,
   cellLapses: 9,
+  /** The binary lanes of who left, by when Redis has dropped their messages. */
+  leftLanes: 10,
 } as const
 const OPERATION_KEY = luaRefs('KEYS', OPERATION_KEYS)
 const OPERATION_HOLD = {
@@ -1214,6 +1222,7 @@ const OPERATION_HOLD = {
   semanticRetained: 'string',
   retainedOwners: 'hash',
   cellLapses: 'hash',
+  leftLanes: 'zset',
 } satisfies Partial<Record<keyof typeof OPERATION_KEYS, Hold>>
 /** What each key the plan gives the index of holds, by the plan's field
  *  and the key's place in its entry. */
@@ -1238,6 +1247,7 @@ ${jsonLua('plan', 'ARGV[2]', "'the operation'")}
 local rev_key, incarnation_keys_key = ${OPERATION_KEY.rev}, ${OPERATION_KEY.incarnationKeys}
 local cell_index_key, retained_lanes_key = ${OPERATION_KEY.cellIndex}, ${OPERATION_KEY.retainedLanes}
 local semantic_key, owners_key = ${OPERATION_KEY.semanticRetained}, ${OPERATION_KEY.retainedOwners}
+local left_lanes_key = ${OPERATION_KEY.leftLanes}
 local now = tf_now()
 ${headReadLua(OPERATION_KEY.head)}
 local head = tf_live_head(raw_head, ${OPERATION_KEY.head}, now)
@@ -1256,7 +1266,7 @@ tf_cell_writes_allowed()
 tf_allowed('INCR', rev_key)
 tf_allowed('SADD', incarnation_keys_key, '')
 tf_allowed('SREM', incarnation_keys_key, '')
-for _, member in ipairs(plan.members) do tf_allowed('UNLINK', KEYS[member[4]]) end
+for _, member in ipairs(plan.members) do tf_allowed('PEXPIREAT', KEYS[member[4]], '0') end
 if #plan.members > 0 or #plan.retained > 0 then
   tf_allowed('HGET', owners_key, '')
   tf_allowed('HDEL', owners_key, '')
@@ -1273,6 +1283,10 @@ end
 for _, lane in ipairs(plan.trackLanes) do
   tf_allowed('SREM', KEYS[lane[2]], '')
   tf_allowed('SCARD', KEYS[lane[2]])
+end
+if #plan.trackLanes > 0 then
+  tf_allowed('ZADD', left_lanes_key, '0', '')
+  tf_allowed('ZREMRANGEBYSCORE', left_lanes_key, '0', '0')
 end
 for _, cell in ipairs(plan.expiring) do tf_allowed('SET', KEYS[cell[3]], '', 'PX', '1') end
 local commit_keys, commit_argv = plan.commit[1], plan.commit[2]
@@ -1315,6 +1329,10 @@ end
 ${planHoldsLua('retained', 2)}
 ${planHoldsLua('trackLanes', 2)}
 ${planHoldsLua('expiring', 3)}
+if #plan.trackLanes > 0 then
+  -- The first write checks the lanes of who left, and drops those Redis keeps nothing of.
+  ${heldCallLua('local ended', OPERATION_HOLD.leftLanes, "'ZREMRANGEBYSCORE', left_lanes_key, '-inf', string.format('%.0f', now)", 'left_lanes_key')}
+end
 for _, prefix in ipairs(plan.prefixes) do
   ${heldCallLua('local keys', OPERATION_HOLD.cellIndex, "'ZRANGEBYLEX', cell_index_key, '[' .. prefix, '(' .. prefix .. '\\255'", 'cell_index_key')}
   for _, key in ipairs(keys) do tf_write(key, nil, nil) end
@@ -1330,12 +1348,15 @@ if takes_revision then
   for _, count in ipairs(plan.counts) do tf_count(count[1], count[2], count[3], version, now, counters) end
 end
 if takes_revision or #plan.prefixes > 0 then
-  redis.call('SADD', incarnation_keys_key, rev_key, cell_index_key, ${OPERATION_KEY.cellValues},
-    ${OPERATION_KEY.cellVersions}, ${OPERATION_KEY.cellLapses})
+  local written = { rev_key, cell_index_key, ${OPERATION_KEY.cellValues}, ${OPERATION_KEY.cellVersions},
+    ${OPERATION_KEY.cellLapses} }
+  if #plan.trackLanes > 0 then written[#written + 1] = left_lanes_key end
+  redis.call('SADD', incarnation_keys_key, unpack(written))
 end
+local kept_until = string.format('%.0f', now + plan.keptMs)
 for _, member in ipairs(plan.members) do
   redis.call('SREM', incarnation_keys_key, KEYS[member[4]])
-  redis.call('UNLINK', KEYS[member[4]])
+  redis.call('PEXPIREAT', KEYS[member[4]], kept_until)
   if redis.call('HGET', owners_key, plan.semantic) == member[1] then
     tf_retained_delete(incarnation_keys_key, retained_lanes_key, owners_key, semantic_key, semantic_key, semantic_key,
       'semantic', plan.semantic)
@@ -1346,10 +1367,15 @@ for _, lane in ipairs(plan.retained) do
   tf_retained_delete(incarnation_keys_key, retained_lanes_key, owners_key, KEYS[at], KEYS[at + 1], KEYS[at + 2],
     'binary', lane[1])
 end
+local left = {}
 for _, lane in ipairs(plan.trackLanes) do
   redis.call('SREM', KEYS[lane[2]], lane[1])
   if redis.call('SCARD', KEYS[lane[2]]) == 0 then redis.call('SREM', incarnation_keys_key, KEYS[lane[2]]) end
+  left[#left + 1] = kept_until
+  left[#left + 1] = lane[1]
 end
+-- In parts, as Lua unpacks a few thousand values at most and a member may have as many tracks.
+for at = 1, #left, 1000 do redis.call('ZADD', left_lanes_key, unpack(left, at, math.min(at + 999, #left))) end
 for _, cell in ipairs(plan.expiring) do redis.call('SET', KEYS[cell[3]], ARGV[cell[1]], 'PX', cell[2]) end
 local commit = 'null'
 if commit_keys then
@@ -1470,6 +1496,8 @@ type CommitInput = RoomInc & {
   kit: RoomPlaneKit
 }
 
+type TrackLanesInput = RoomInc & { track: string; cursor: string; kit: RoomPlaneKit }
+
 /** `payload` and `id` as a commit's. */
 type PublishInput = { route: BroadcastRoute; payload: string | Buffer; id: Buffer; keep: Keep | null }
 
@@ -1493,6 +1521,8 @@ type OperationPacket = {
   /** Each member the plan drops, with its lane orders and retained lanes counted as read;
    *  its order hash and retained lanes are its KEYS. */
   members: [member: string, lanes: number, retained: number, keys: number][]
+  /** For how long Redis may still keep a dropped member's messages. */
+  keptMs: number
   /** The semantic lane's key, whose retained frame goes with a dropped member that owns it. */
   semantic: string
   /** The cell prefixes the plan drops, before its mutations. */
@@ -1505,7 +1535,7 @@ type OperationPacket = {
   /** The dropped members' retained binary lanes; a frame's key and its member's and
    *  track's retained lanes are its KEYS. */
   retained: [lane: string, keys: number][]
-  /** The dropped members' binary lanes, which leave their tracks' lane sets, their KEY. */
+  /** The dropped members' binary lanes, which leave their tracks' lane sets, their KEY, for those of who left. */
   trackLanes: [lane: string, keys: number][]
   /** Each expiring cell: its bytes' index in ARGV, its TTL, and its KEY. */
   expiring: [argv: number, ttlMs: number, keys: number][]
@@ -1711,17 +1741,18 @@ const REDIS_COMMANDS = {
   trackLanes: command({
     writes: false,
     ...startRead(TRACK_LANES_LUA),
-    numberOfKeys: 2,
-    invoke: (prefix, { roomId, inc, track, cursor }: RoomInc & { track: string; cursor: string }) => ({
-      keys: [headKey(prefix, roomId), trackLanesKey(prefix, roomId, inc, track)],
+    numberOfKeys: 3,
+    invoke: (prefix, { roomId, inc, track, cursor }: TrackLanesInput) => ({
+      keys: [headKey(prefix, roomId), trackLanesKey(prefix, roomId, inc, track), leftLanesKey(prefix, roomId, inc)],
       argv: [inc, cursor],
     }),
-    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
+    parse: (reply, { track, kit }): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
       if (reply === null) return null
       if (isEnded(reply)) return 'ended'
-      const [authority, page] = twoOf(list(reply))
+      const [authority, page, left] = list(reply)
       const [cursor, lanes] = twoOf(list(page))
-      return { authority: text(authority), read: { cursor: text(cursor), lanes: texts(lanes) } }
+      const leftOnTrack = texts(left).filter((laneKey) => binaryLaneOf(kit, laneKey).track === track)
+      return { authority: text(authority), read: { cursor: text(cursor), lanes: [...texts(lanes), ...leftOnTrack] } }
     },
   }),
   laneMarks: command({
@@ -1890,6 +1921,7 @@ const REDIS_COMMANDS = {
       keys[OPERATION_KEYS.semanticRetained] = retainedKey(prefix, roomId, inc, semanticLaneKey)
       keys[OPERATION_KEYS.retainedOwners] = retainedOwnersKey(prefix, roomId, inc)
       keys[OPERATION_KEYS.cellLapses] = cellLapsesKey(prefix, roomId, inc)
+      keys[OPERATION_KEYS.leftLanes] = leftLanesKey(prefix, roomId, inc)
       const keysAt = (...added: string[]) => keys.push(...added) - added.length + 1
       const argv: (string | Buffer)[] = [inc, '']
       const mutations = writes.mutations.map(({ key, bytes, lapsesInMs }): OperationPacket['mutations'][number] => {
@@ -1934,6 +1966,7 @@ const REDIS_COMMANDS = {
           retained.length,
           keysAt(memberOrderKey(prefix, roomId, inc, member), retainedOfKey(prefix, roomId, inc, member)),
         ]),
+        keptMs: keptMsMax(),
         semantic: semanticLaneKey,
         prefixes: writes.prefixes,
         mutations,
