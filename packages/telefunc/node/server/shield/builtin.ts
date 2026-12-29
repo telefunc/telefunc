@@ -6,7 +6,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { setOwnProperty } from '../../../utils/setOwnProperty.js'
 import { assertSchema, isStandardSchema } from './schema/assertSchema.js'
-import type { OptionalUndefined, StandardSchemaV1 } from './schema/StandardSchema.js'
+import type { InferOutput, InferOutputs, StandardSchemaV1 } from './schema/StandardSchema.js'
 import { CollectionType } from './types/CollectionType.js'
 import { ListType } from './types/ListType.js'
 import { ObjectType } from './types/ObjectType.js'
@@ -36,13 +36,6 @@ class BuiltinShield<T> implements StandardSchemaV1<T, T> {
 /** What `shield.type`'s combinators take: `shield.type.*` validators, and `{ field: validator }` objects of them */
 type BuiltinArg = BuiltinShield<unknown> | BuiltinRecord
 type BuiltinRecord = { readonly [field: string]: BuiltinArg; readonly [field: symbol]: never }
-type Unwrap<T> = T extends BuiltinShield<infer Value>
-  ? Value
-  : T extends readonly unknown[]
-    ? { [K in keyof T]: Unwrap<T[K]> }
-    : T extends Record<string, unknown>
-      ? OptionalUndefined<{ -readonly [K in keyof T]: Unwrap<T[K]> }>
-      : never
 
 const core = {
   string: new BuiltinShield<string>(scalars.string),
@@ -61,36 +54,36 @@ const core = {
   const: <const T extends Constant>(value: T) => new BuiltinShield<T>(new ConstType(value)),
   array: <T extends BuiltinArg>(item: T) => {
     const rest = toType(item, 'array() argument')
-    return new BuiltinShield<Unwrap<T>[]>(new ListType(() => ({ first: [], rest })))
+    return new BuiltinShield<InferOutput<T>[]>(new ListType(() => ({ first: [], rest })))
   },
   tuple: <T extends BuiltinArg[]>(...items: T) => {
     const first = items.map((item, i) => toType(item, `tuple() argument ${i}`))
-    return new BuiltinShield<Unwrap<T>>(new ListType(() => ({ first })))
+    return new BuiltinShield<InferOutputs<T>>(new ListType(() => ({ first })))
   },
   map: <K extends BuiltinArg, V extends BuiltinArg>(key: K, value: V) => {
     const first = [toType(key, 'map() argument 0'), toType(value, 'map() argument 1')]
     const item = new ListType(() => ({ first }))
-    return new BuiltinShield<Map<Unwrap<K>, Unwrap<V>>>(new CollectionType(Map, () => item))
+    return new BuiltinShield<Map<InferOutput<K>, InferOutput<V>>>(new CollectionType(Map, () => item))
   },
   set: <T extends BuiltinArg>(item: T) => {
     const type = toType(item, 'set() argument')
-    return new BuiltinShield<Set<Unwrap<T>>>(new CollectionType(Set, () => type))
+    return new BuiltinShield<Set<InferOutput<T>>>(new CollectionType(Set, () => type))
   },
   /** `Record<string, T>` */
   object: <T extends BuiltinArg>(value: T) => {
     const index = { key: scalars.string, value: toType(value, 'object() argument') }
     const type = new ObjectType(() => ({ fields: new Map(), indexes: [index] }))
-    return new BuiltinShield<Record<string, Unwrap<T>>>(type)
+    return new BuiltinShield<Record<string, InferOutput<T>>>(type)
   },
   or: <T extends BuiltinArg[]>(...members: T) => {
     const types = members.map((member, i) => toType(member, `or() argument ${i}`))
-    return new BuiltinShield<Unwrap<T[number]>>(new UnionType(() => types))
+    return new BuiltinShield<InferOutput<T[number]>>(new UnionType(() => types))
   },
   optional: <T extends BuiltinArg>(type: T) => {
-    return new BuiltinShield<Unwrap<T> | undefined>(orElse('optional', type, scalars.undefined))
+    return new BuiltinShield<InferOutput<T> | undefined>(orElse('optional', type, scalars.undefined))
   },
   nullable: <T extends BuiltinArg>(type: T) => {
-    return new BuiltinShield<Unwrap<T> | null>(orElse('nullable', type, scalars.null))
+    return new BuiltinShield<InferOutput<T> | null>(orElse('nullable', type, scalars.null))
   },
 }
 
