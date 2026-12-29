@@ -574,7 +574,7 @@ function Room() {
         const countAfterJoin = lobby.count
         const updates: unknown[] = []
         const alice = present(lobby.getParticipant(me.id), 'Alice in the lobby')
-        alice.onChange(() => updates.push(alice.meta.score))
+        alice.onChange(() => updates.push([alice.meta.score, alice.isConnected]))
 
         const ack = await me.publish({ text: 'hello' })
         await me.setMeta({ name: 'Alice', score: 42 })
@@ -3120,12 +3120,12 @@ function Room() {
         handed.room.onLeave((m) => handedEvents.push(`leave:${m.meta.name}`))
         const memberEvents: string[] = []
         const bot = present(handed.member, 'the handed member')
-        bot.onChange(() => memberEvents.push(`change:${bot.meta.name}`))
+        bot.onChange(() => memberEvents.push(`change:${bot.meta.name}:${bot.isConnected}`))
         bot.onLeave((err) => memberEvents.push(`leave:${endOf(err)}`))
         const counts = [view.count, handed.room.count]
 
         await onHiddenSetMeta(roomId, 'Bot2')
-        await pollUntil(() => ({ done: memberEvents.includes('change:Bot2') }))
+        await pollUntil(() => ({ done: memberEvents.includes('change:Bot2:true') }))
         await player.leave()
         await pollUntil(() => ({ done: empty }))
         await onHiddenLeave(roomId)

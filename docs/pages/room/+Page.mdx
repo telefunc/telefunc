@@ -542,7 +542,7 @@ Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`,
 | `onPresence(cb)` | Receive this participant's state or `null`, then updates until they leave. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
 
-Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected`.
+Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected` (`false` while their page can't be reached, and once they left).
 
 ### `Room.allow()` permissions
 

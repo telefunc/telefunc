@@ -300,8 +300,9 @@ class RoomModel {
   }
 
   /** As this side shows it: its own connection to a member it holds, the
-   *  room's record for any other. */
+   *  room's record for any other. None once it left. */
   isConnected(entry: MemberEntry): boolean {
+    if (entry.left) return false
     return this.owner.heldConnection?.(entry.id) ?? entry.meta.connected
   }
 
@@ -375,6 +376,7 @@ class RoomModel {
   }
 
   private removeEntry(entry: MemberEntry, cause: LeaveCause): void {
+    const wasConnected = this.isConnected(entry)
     entry.left = true
     entry.leaveCause = cause
     this.members.delete(entry.id)
@@ -383,6 +385,7 @@ class RoomModel {
     // handlers and listener release still run.
     if (!entry.hidden && !this._rosterKnown) this.seedCount = Math.max(0, this.seedCount - 1)
     this.bumpState()
+    if (wasConnected) this.memberChanged(entry)
     for (const state of [...this.states]) state.left(entry, cause)
   }
 
@@ -440,6 +443,7 @@ class RoomModel {
     if (this.closed) return false
     this._closedCause = cause
     const departed = [...this.members.values()]
+    const connected = departed.filter((entry) => this.isConnected(entry))
     const departure = departureCause(cause)
     this._rosterKnown = true // authoritatively empty
     this.members.clear()
@@ -450,6 +454,7 @@ class RoomModel {
       entry.left = true
       entry.leaveCause = departure
     }
+    for (const entry of connected) this.memberChanged(entry)
     for (const state of [...this.states]) state.closed(departed, cause, departure)
     return true
   }

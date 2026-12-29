@@ -319,7 +319,10 @@ function testRoom(lane: LaneView) {
     expect(result.received).deep.equal([{ text: 'hello', from: 'Alice' }])
     expect(result.ack.key).match(/^e2e-chat:/)
     expect(result.ack.seq).greaterThan(0)
-    expect(result.updates).deep.equal([42])
+    expect(result.updates).deep.equal([
+      [42, true],
+      [42, false],
+    ])
     expect(result.snapshotChanged).toBe(true)
     expect(result.snapshotStable).toBe(true)
     expect(result.changes).greaterThan(0)
@@ -1481,7 +1484,7 @@ function testRoom(lane: LaneView) {
       expect(r.counts).deep.equal([1, 1])
       expect(r.events).deep.equal(['join:P', 'leave:P', 'join:Q'])
       expect(r.handedEvents.filter((e) => e.includes('Bot'))).deep.equal([])
-      expect(r.memberEvents).deep.equal(['change:Bot2', 'leave:null'])
+      expect(r.memberEvents).deep.equal(['change:Bot2:true', 'change:Bot2:false', 'leave:null'])
       expect(r.empty).toBe(true)
       expect(r.alone).deep.equal({ cause: 'null', closed: true })
     },

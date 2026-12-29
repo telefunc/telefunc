@@ -512,7 +512,7 @@ interface RemoteParticipant<
   readonly identity: string | null
   /** Unix epoch milliseconds. */
   readonly joinedAt: number
-  /** False while the member's page can't be reached and the room waits for it. */
+  /** False while the member's page can't be reached and the room waits for it, and once they left. */
   readonly isConnected: boolean
 
   /** Receive this member's messages on `track`. Returns an unsubscribe function. */
