@@ -158,7 +158,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
     }
 
     for (const by of ['id', 'identity'] as const) {
-      it(`${store.name}: Room.send() by ${by}, found by the store lookup a participant's send() to a participant outside its view takes too, where that lookup would reap a lapsed lease, is refused before its first write`, async () => {
+      it(`${store.name}: Room.send() by ${by}, where finding the participant would reap a lapsed lease, is refused before its first write`, async () => {
         const admin = await reached(store)
         const id = `send-large-${i}-${by}`
         await Room.create(id)
@@ -182,7 +182,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
       }, 60_000)
     }
 
-    it(`${store.name}: a participant's send() of data over the size, to a participant of a room another server created and joined it to, found by its lookup in the store, where that lookup would reap a lapsed lease, is refused before its first write`, async () => {
+    it(`${store.name}: a participant's send() of data over the size, to a participant another server joined, in a room with a lapsed lease, is refused before its first write, with no store lookup`, async () => {
       const admin = await reached(store)
       const id = `participant-send-large-${i}`
       const printed = await atAnotherServer(
@@ -204,7 +204,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
 
       expect({ refused, lookups: lookups.count, changed }).toEqual({
         refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
-        lookups: 1,
+        lookups: 0,
         changed: [],
       })
     }, 60_000)
