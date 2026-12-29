@@ -38,6 +38,8 @@ class RoomHeartbeat {
   private every = 0
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
+  /** Whether the last check of what this server's view covers failed. */
+  private owesCoverage = false
 
   private readonly hosting: RoomHosting
   private readonly incarnation: RoomIncarnation
@@ -88,7 +90,7 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.hosting.owes || this.demandExchange.owes) return
+    if (this.hosting.owes || this.demandExchange.owes || this.owesCoverage) return
     if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
@@ -131,8 +133,19 @@ class RoomHeartbeat {
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
     ]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
-    // Beside the beats, which renew the lease: the roster read it may wait for can outlast several.
-    void this.authority.checkCoverage(check.controlSeq, before).catch(reportRoomError)
+    void this.checkCoverage(check.controlSeq, before)
     await allSettledOrThrow(work)
+  }
+
+  /** Beside the beats, which renew the lease: the roster read it may wait for can outlast several. */
+  private async checkCoverage(controlSeq: number, before: number): Promise<void> {
+    try {
+      await this.authority.checkCoverage(controlSeq, before)
+      this.owesCoverage = false
+    } catch (error) {
+      reportRoomError(error)
+      this.owesCoverage = true
+      this.sooner()
+    }
   }
 }
