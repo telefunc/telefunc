@@ -563,7 +563,7 @@ function testKilledSession(setKilling: (active: boolean) => void) {
 function testRoomKilledSession(setKilling: (active: boolean) => void) {
   test('Room: a participant whose session dies leaves within seconds, and the room that session emptied still closes', async () => {
     const id = crypto.randomUUID()
-    const [dying, watching] = await openSessions(id, ['p1', 'p2'], { p1: 'LAX' })
+    const [dying, watching] = await openSessions(id, ['p1', 'p2'], { p1: 'LAX', p2: 'FRA' })
     for (const page of [dying, watching]) await clickRoomCard(page, 'listen')
     await clickRoomCard(dying, 'set-presence')
     const expectPresence = (expected: unknown[]) =>
