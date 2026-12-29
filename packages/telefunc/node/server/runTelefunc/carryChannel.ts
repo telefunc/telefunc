@@ -11,7 +11,7 @@ function carryChannel<ClientToServer, ServerToClient>(
 ): void {
   // The response's abort first: registering attaches a page that waits for the channel, which runs its `onOpen`
   // callbacks, and an `Abort()` in one aborts the response.
-  channel._setResponseAbort(requestContext.responseAbort.abort)
+  channel._setResponseAbort((abortValue) => requestContext.responseAbort.abort(abortValue))
   getChannelMux().registerChannel(channel, requestContext.request)
   channel.onClose(requestContext.trackPending())
 }

@@ -155,8 +155,8 @@ const headings = [
   },
   {
     level: 2,
-    title: '`@telefunc/tanstack-query`',
-    url: '/tanstack-query',
+    title: '`@telefunc/live`',
+    url: '/live',
   },
   {
     level: 2,
