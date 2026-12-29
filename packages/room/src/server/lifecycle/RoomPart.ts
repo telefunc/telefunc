@@ -81,7 +81,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return this.run !== null && this.record?.holder?.claim === this.run.claim
   }
 
-  /** Whether some server hosted it before this one does. */
+  /** Whether some server hosted it before this one does: a turn is a host or a close. */
   get hadHost(): boolean {
     return this.record !== null && this.record.turn > this.record.closes + 1
   }

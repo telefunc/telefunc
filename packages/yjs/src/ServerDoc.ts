@@ -283,14 +283,16 @@ function messageOf(edits: Edit[]): Uint8Array {
 /** `edits` in as few updates as fit in messages of `maxBytes`. */
 function updatesWithin(maxBytes: number, edits: Edit[]): Uint8Array[] {
   const groups: Uint8Array[][] = []
-  let bytes = maxBytes
+  let bytes = 0
   for (const { update } of edits) {
+    const group = groups.at(-1)
     bytes += update.byteLength
-    if (bytes > maxBytes) {
-      groups.push([])
-      bytes = update.byteLength
+    if (group && bytes <= maxBytes) {
+      group.push(update)
+      continue
     }
-    groups.at(-1)?.push(update)
+    groups.push([update])
+    bytes = update.byteLength
   }
   return groups.map((updates) => Y.mergeUpdates(updates))
 }
