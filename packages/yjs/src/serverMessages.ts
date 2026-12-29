@@ -17,20 +17,20 @@ const KINDS = ['edit', 'askHost', 'askAll', 'answer', 'tooLarge', 'saveAgain', '
 
 type ServerMessage = {
   kind: (typeof KINDS)[number]
-  /** The server that sent it. */
-  from: string
+  /** The server that sent it, by the client ID of its copy. */
+  from: number
   /** The server that asked. */
-  to?: string
+  to?: number
   update?: Uint8Array
   snapshot?: Y.Snapshot
   carets?: Caret[]
 }
 
-function encodeServerMessage({ kind, from, to = '', update, snapshot, carets }: ServerMessage): Uint8Array {
+function encodeServerMessage({ kind, from, to = 0, update, snapshot, carets }: ServerMessage): Uint8Array {
   return encoding.encode((encoder) => {
     encoding.writeVarUint(encoder, KINDS.indexOf(kind))
-    encoding.writeVarString(encoder, from)
-    encoding.writeVarString(encoder, to)
+    encoding.writeVarUint(encoder, from)
+    encoding.writeVarUint(encoder, to)
     encoding.writeVarUint8Array(encoder, update ?? new Uint8Array())
     encoding.writeVarString(encoder, JSON.stringify(carets ?? []))
     if (snapshot) encoding.writeVarUint8Array(encoder, Y.encodeSnapshot(snapshot))
@@ -41,8 +41,8 @@ function decodeServerMessage(message: Uint8Array): ServerMessage {
   const decoder = decoding.createDecoder(message)
   const kind = KINDS[decoding.readVarUint(decoder)]
   if (!kind) throw new Error('[@telefunc/yjs] The servers run different versions of @telefunc/yjs')
-  const from = decoding.readVarString(decoder)
-  const to = decoding.readVarString(decoder)
+  const from = decoding.readVarUint(decoder)
+  const to = decoding.readVarUint(decoder)
   const update = decoding.readVarUint8Array(decoder)
   const decoded: ServerMessage = { kind, from, to, carets: caretsOf(decoding.readVarString(decoder)) }
   if (update.byteLength > 0) decoded.update = update

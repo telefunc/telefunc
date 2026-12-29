@@ -37,9 +37,8 @@ class DocTooLargeError extends Error {
  *  what the others bring to the doc. */
 class Servers implements PartOwner {
   private part: RoomPart | null = null
-  private readonly id = crypto.randomUUID()
   /** Those heard of. A host that is alone tells nobody what is edited. */
-  private readonly others = new Set<string>()
+  private readonly others = new Set<number>()
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
   private confirmed = 0
@@ -195,7 +194,7 @@ class Servers implements PartOwner {
   onMessage(bytes: Uint8Array): void {
     const message = decodeServerMessage(bytes)
     const { kind, from, to, update, snapshot, carets = [] } = message
-    if (from === this.id) return
+    if (from === this.doc.clientID) return
     if (kind === 'leave') {
       this.others.delete(from)
       return
@@ -206,7 +205,7 @@ class Servers implements PartOwner {
     if (carets.length > 0) this.owner.onCarets()
     if (kind === 'askAll' || (kind === 'askHost' && this.isHost)) void this.reply(message)
     if (kind === 'saveAgain') this.owner.onSaveAgain()
-    if (to !== this.id) return
+    if (to !== this.doc.clientID) return
     if (snapshot && holdsMore(this.doc, snapshot)) void this.publish(missingIn(snapshot, this.doc), [])
     if (kind === 'answer') this.answered('answered')
     if (kind === 'tooLarge') this.answered('too large')
@@ -269,7 +268,7 @@ class Servers implements PartOwner {
   }
 
   private async send(message: Omit<ServerMessage, 'from'>): Promise<void> {
-    await this.opened.publish(encodeServerMessage({ ...message, from: this.id }))
+    await this.opened.publish(encodeServerMessage({ ...message, from: this.doc.clientID }))
   }
 }
 
