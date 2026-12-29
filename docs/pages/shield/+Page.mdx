@@ -21,7 +21,7 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 
 The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
 
-> If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()`, see <Link href="#typescript-automatic" />.
+A telefunction without `shield()` refuses calls with arguments, unless Telefunc reads the types of its arguments from your TypeScript, see <Link href="#typescript-automatic" />.
 
 
 ## Built-in types
@@ -57,54 +57,34 @@ export const onNewTodo = shield(Todo, async (todo) => {
 })
 ```
 
-Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy, and automatic TypeScript shields reject undeclared fields.
+Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy.
 
 > Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
 
 
 ## TypeScript - Automatic
 
-If you use TypeScript with Telefunc's Vite or Webpack plugin, then Telefunc automatically generates `shield()` for each telefunction.
+If you use TypeScript with Telefunc's Vite or Webpack plugin (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.), then you don't need `shield()`: Telefunc checks arguments against your types, in development and in production.
 
 ```ts ts-only
 // hello.telefunc.ts
 
-// No need to define a shield() when using TypeScript: Telefunc automatically generates
-// it. For example here, Telefunc rejects `hello({ name: 42 })` before `hello` runs
-// (the client receives `ShieldValidationError`; field details appear in server logs).
+// For example, Telefunc refuses `hello({ name: 42 })` before `hello` runs: the client
+// receives `ShieldValidationError`, and the server logs which argument was refused.
 export async function hello({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
 ```
 
-With Telefunc, not only can you seamlessly re-use types across your frontend and backend code, but you also get automatic type-safety at runtime. If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
+If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
-> Telefunc guarantees that **every** value arriving at the server is validated — not just a telefunction's top-level arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
+> Telefunc checks **every** value arriving at the server — not just a telefunction's arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
 
-> For a faster development, Telefunc doesn't generate `shield()` and your telefunction arguments aren't validated during development.
-> Telefunc only generates `shield()` upon building your app for production.
-> You can enable the generation of `shield()` for development by setting <Link href="/shield-config">`config.shield.dev`</Link> to `true`.
+> Fields that your types don't declare are refused.
 
-> Telefunc's automatic `shield()` generation only works when Telefunc's Vite or Webpack plugin transpiles your server-side code (Next.js, Vite, Vike, SvelteKit, Nuxt, etc.).
->
-> Without it (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to define `shield()` manually: see <Link href="#typescript-manual" />.
+> If TypeScript can't find the type of an argument (e.g. because of a wrong import), then the build fails and tells you which argument it is. An argument of type `any` isn't checked.
 
-
-## TypeScript - Manual
-
-If you define `shield()` manually (instead of using Telefunc's automatic `shield()` generator as described in <Link href="#typescript-automatic" />), then note that you don't need to define the arguments type twice:
-
-```ts ts-only
-// CreateTodo.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-
-export const onNewTodo = shield(z.string(), async (text) => {
-  // ✅ TypeScript knows that `text` is of type `string`
-})
-```
+> On [StackBlitz](https://stackblitz.com), and without Telefunc's Vite or Webpack plugin (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to use `shield()`: TypeScript then infers the types of the arguments from it.
 
 ## Common types
 
@@ -135,7 +115,7 @@ export const onNewMilestone = shield(
   { name: t.string, deadline: t.nullable(t.date), ownerId: t.optional(t.number) },
   async ({ name, deadline, ownerId }) => {
     // typeof name === 'string'
-    // deadline === null || deadline.constructor === Date
+    // deadline === null || deadline instanceof Date
     // ownerId === undefined || typeof ownerId === 'number'
   }
 )
@@ -156,7 +136,7 @@ List of the built-in types:
 `t.number` | `number` | `typeof value === 'number'`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
 `t.bigint` | `bigint` | `typeof value === 'bigint'`
-`t.date` | `Date` | `value.constructor === Date`
+`t.date` | `Date` | `value instanceof Date`
 `t.regExp` | `RegExp` | `value instanceof RegExp`
 `t.uint8Array` | `Uint8Array` | `value instanceof Uint8Array`
 `t.file` | `File` | A native or uploaded `File`

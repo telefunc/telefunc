@@ -14,4 +14,5 @@ const redirects = {
   '/httpHeaders': '/headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
+  '/shield-config': '/shield',
 } as const satisfies Config['redirects']
