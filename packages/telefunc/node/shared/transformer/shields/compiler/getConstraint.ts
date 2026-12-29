@@ -1,4 +1,4 @@
-export { getConstraint }
+export { getConstraint, leaveOutMixed }
 
 import { SignatureKind, TypeFlags, type Checker, type IntersectionType, type Type } from 'typescript/async'
 import type { Reason } from './FoundTypes.js'
@@ -43,6 +43,20 @@ async function isGeneric(type: Type): Promise<boolean> {
 async function isVariable(type: Type): Promise<boolean> {
   if (type.isIntersectionType()) return some(await type.getTypes(), isVariable)
   return type.isTupleType() || (type.flags & TypeFlags.InstantiableNonPrimitive) !== 0
+}
+
+/** Narrowing `number | Filter` to `Filter` can leave `(number & Filter) | Filter`. Alone the first looks branded.
+ *  Keep intersections of plain objects: `A & { y: string }` declares a field that `A` alone doesn't. */
+async function leaveOutMixed(members: readonly Type[], program: Program): Promise<readonly Type[]> {
+  const kept = new Set(members)
+  for (const type of members) {
+    if (!type.isIntersectionType()) continue
+    const parts = await type.getTypes()
+    if (!(await some(parts, (part) => isBase(part, program)))) continue
+    const others = [...kept].filter((other) => other !== type)
+    if (await some(others, (other) => program.checker.isTypeAssignableTo(type, other))) kept.delete(type)
+  }
+  return [...kept]
 }
 
 /** One type is the base of the others, such as `string`, `[number, number]` or `Date`, and the others are brands on it. An

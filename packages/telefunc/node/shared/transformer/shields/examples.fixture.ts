@@ -318,6 +318,47 @@ export function onCall(x: A | B, y: { at: A } | { at: B }) {}`,
     refused: ["{ ok: true, value: 'a' }", '{ ok: false, value: 1 }'],
   },
   {
+    name: 'a number or a comparison narrowed to a comparison',
+    code: `type Where = { age: number | { $gt: number } }
+export function onCall(where: Where & { age: { $gt: number } }) {}`,
+    accepted: ['{ age: { $gt: 1 } }'],
+    refused: ['{ age: 1 }'],
+  },
+  {
+    name: 'a string or a message narrowed to a message',
+    code: 'export function onCall(a: { value: string | { text: string } } & { value: { text: string } }) {}',
+    accepted: ["{ value: { text: 'x' } }"],
+    refused: ["{ value: 'x' }"],
+  },
+  {
+    name: 'a list or a message narrowed to a message',
+    code: 'export function onCall(a: { value: string[] | { text: string } } & { value: { text: string } }) {}',
+    accepted: ["{ value: { text: 'x' } }"],
+    refused: ["{ value: ['x'] }"],
+  },
+  {
+    name: 'a date or a range narrowed to a range',
+    code: 'export function onCall(a: { at: Date | { from: Date } } & { at: { from: Date } }) {}',
+    accepted: ['{ at: { from: new Date(0) } }'],
+    refused: ['{ at: new Date(0) }'],
+  },
+  {
+    name: 'brands beside a wider type, null or an equivalent brand',
+    code: `${brand}
+type UserId = string & Brand
+type OtherId = string & { __brand: 'Brand' }
+export function onCall(a: UserId | string, b: UserId | null, c: UserId | OtherId) {}`,
+    accepted: ["'id', brand('id'), brand('id')", "'id', null, brand('id')"],
+    refused: ["'id', 1, brand('id')", "1, null, brand('id')", "'id', null, 1"],
+  },
+  {
+    name: 'a field declared only by the intersection in a union',
+    code: `type A = { x: number }
+export function onCall(a: A | (A & { y: string })) {}`,
+    accepted: ['{ x: 1 }', "{ x: 1, y: 's' }"],
+    refused: ['{ x: 1, y: 1 }'],
+  },
+  {
     name: 'fields narrowed by an intersection',
     code: `${brand}
 interface Row { tag: string | string[]; at: string | number | Date; size: string | [number, number]; id: (string & Brand) | number }

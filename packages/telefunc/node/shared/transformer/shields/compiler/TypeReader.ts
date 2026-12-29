@@ -7,7 +7,7 @@ import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { FoundTypes, inside, type At } from './FoundTypes.js'
 import { FunctionReader } from './FunctionReader.js'
-import { getConstraint } from './getConstraint.js'
+import { getConstraint, leaveOutMixed } from './getConstraint.js'
 import { ListReader } from './ListReader.js'
 import type { Field } from './Declarations.js'
 import type { Program } from './Program.js'
@@ -73,7 +73,9 @@ class TypeReader {
       if (signatures.length > 0) return this.functions.read(signatures, at)
     }
     const isBoolean = members.filter((member) => member.isBooleanLiteralType()).length === 2
-    const refs = members.map(async (member) => {
+    let possible = members
+    if (members.some((type) => type.isIntersectionType())) possible = await leaveOutMixed(members, this.program)
+    const refs = possible.map(async (member) => {
       if (isBoolean && member.isBooleanLiteralType()) return 'boolean'
       return this.found.add(member, at)
     })
