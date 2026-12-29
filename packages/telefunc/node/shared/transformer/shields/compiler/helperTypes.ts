@@ -5,6 +5,8 @@
 /// <reference lib="es2015.iterable" preserve="true" />
 
 import type { shield } from '../../../../server/shield.js'
+import type { ClientChannel } from '../../../../../wire-protocol/channel/channel.js'
+import type { BroadcastChannel } from '../../../../../wire-protocol/channel/server/ServerBroadcast.js'
 import type { TELEFUNC_SHIELDS } from './shieldKey.js'
 
 /** Packages add their types: `declare global { namespace Telefunc { interface ShieldTypeMap { foo: Foo } } }` */
@@ -23,6 +25,8 @@ export type NamedTypes = Telefunc.ShieldTypeMap & {
   blob: Blob
   readableStream: ReadableStream
   function: Function
+  channel: ClientChannel<any, any>
+  broadcast: BroadcastChannel<any>
   array: readonly any[]
   map: ReadonlyMap<any, any>
   set: ReadonlySet<any>

@@ -1,7 +1,7 @@
 export { LiveType }
 
 import type { Check } from './Check.js'
-import type { Refusal } from './Refusal.js'
+import { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
 
 /** The type of a live value: a function, or an object such as a channel. The page sends more for it later on. */
@@ -21,6 +21,8 @@ class LiveType implements Type {
   }
 
   check(value: unknown, check: Check): Refusal | undefined {
+    // A page can write an object that looks like one.
+    if (!check.isLive(value)) return new Refusal(value, this)
     return this.value.check(value, check)
   }
 

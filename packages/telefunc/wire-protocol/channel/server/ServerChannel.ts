@@ -1,8 +1,6 @@
 export { Channel, ServerChannel, assertFitsPage, passesPage }
 export type { PublishAckReqFrame }
 
-const SERVER_CHANNEL_BRAND = Symbol.for('telefunc.ServerChannel')
-
 import type {
   ChannelBase,
   ChannelShield,
@@ -26,6 +24,7 @@ import {
 } from '../channel.js'
 import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 
+import { SERVER_CHANNEL_BRAND } from './brands.js'
 import type { IndexedPeer } from './IndexedPeer.js'
 import { getChannelMux, type ChannelMux } from './ChannelMux.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'

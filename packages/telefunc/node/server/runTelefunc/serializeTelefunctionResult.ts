@@ -83,6 +83,9 @@ type Staged =
   | { channel: ServerChannel<any, any>; producer?: undefined }
   | { channel: ServerChannel; producer: StreamingProducer }
 
+/** All that a telefunction returns was made on the server. */
+const OWN = { has: () => true }
+
 /** What one response carries beside its text: the channels and streams its values were replaced with. They're staged
  *  as the response is serialized and started by `finish` once it is sure to go; a response that fails, or whose page
  *  left, ends what only it would carry, and a channel an earlier response carried stays with its page. */
@@ -108,7 +111,7 @@ class ResponseValues {
   addTypes(): void {
     const { resultType, telefunctionReturn } = this.run
     if (!resultType) return
-    for (const [value, type] of findLiveTypes(resultType, telefunctionReturn)) this.laterOf(value).addType(type)
+    for (const [value, type] of findLiveTypes(resultType, telefunctionReturn, OWN)) this.laterOf(value).addType(type)
   }
 
   /** The context the replacer of `value` stages what it carries through. */

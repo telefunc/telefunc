@@ -72,8 +72,8 @@ function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): Ma
 }
 
 function checkByType(call: Call, type: Type): Checked {
-  const { telefunction, args, telefuncId } = call
-  const read = readValue(type, args, refuseUndeclared)
+  const { telefunction, args, telefuncId, sent } = call
+  const read = readValue(type, args, refuseUndeclared, sent)
   if (read instanceof Refusal) {
     return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [read.toIssue()] })
   }
@@ -102,7 +102,7 @@ function checkUntyped(fn: Function, args: unknown[], telefuncId: TelefuncId): Ch
 /** From here on, what the page sends for the functions and channels in the arguments is checked. */
 function addSentTypes({ args, sent }: Call, argsType: Type): void {
   if (sent.size === 0) return
-  for (const [value, type] of findLiveTypes(argsType, args)) sent.get(value)?.addType(type)
+  for (const [value, type] of findLiveTypes(argsType, args, sent)) sent.get(value)?.addType(type)
 }
 
 function getType(telefunction: Function): LiveType | undefined {

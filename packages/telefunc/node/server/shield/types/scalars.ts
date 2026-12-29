@@ -3,9 +3,11 @@ export type { Constant }
 
 import { assert } from '../../../../utils/assert.js'
 import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
+import { hasProp } from '../../../../utils/hasProp.js'
 import { isCallable } from '../../../../utils/isCallable.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
+import { SERVER_BROADCAST_BRAND, SERVER_CHANNEL_BRAND } from '../../../../wire-protocol/channel/server/brands.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
 import { isNumberText, isOfTemplate } from './isOfTemplate.js'
 import { Refusal } from './Refusal.js'
@@ -66,8 +68,10 @@ const scalars = {
   nonNullish: new ScalarType('nonNullish', (value) => value !== undefined && value !== null),
   /** `object` */
   nonPrimitive: new ScalarType('object', isObjectOrFunction),
-  /** What isn't a function: a channel, ... */
-  instance: new ScalarType('object', isObject),
+  channel: new ScalarType('channel', (value) => hasProp(value, SERVER_CHANNEL_BRAND)),
+  broadcast: new ScalarType('broadcast', (value) => hasProp(value, SERVER_BROADCAST_BRAND)),
+  /** An object that a package makes, and that it gave no name */
+  instance: new ScalarType('object of a package', (value) => isObject(value) && !isFromTelefunc(value)),
   /** The keys of `Record<number, X>` */
   numericString: new ScalarType('numeric string', (value) => typeof value === 'string' && isNumberText(value)),
   date: new ScalarType('date', (value) => value instanceof Date && !Number.isNaN(value.getTime())),
@@ -80,6 +84,11 @@ const scalars = {
 }
 
 type Fits = Type['fits']
+
+function isFromTelefunc(value: unknown): boolean {
+  const { file, blob, readableStream, channel, broadcast } = scalars
+  return [file, blob, readableStream, channel, broadcast].some((type) => type.fits(value))
+}
 
 // Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own
 // types, so it makes them itself.

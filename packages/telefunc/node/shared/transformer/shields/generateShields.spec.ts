@@ -311,7 +311,7 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
 /** What checks the page's calls of the functions in `result` */
 function findLaters(result: unknown, onCall: Function): Map<unknown, LaterCheck> {
   const found = new Map<unknown, LaterCheck>()
-  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result)) {
+  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result, { has: () => true })) {
     const later = new LaterCheck(telefuncId)
     later.addType(type)
     found.set(value, later)

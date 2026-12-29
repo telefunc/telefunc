@@ -87,9 +87,9 @@ class TypeReader {
     const name = yield* this.namedTypes.find(type, properties)
     const marker = properties.find((property) => property.escapedName === this.namedTypes.markerName)
     if (marker) {
-      const value = name ?? 'instance'
-      if (at.position === 'message') return value
-      return { kind: 'live', value, later: yield* this.readMarker(marker, at) }
+      // Only a call can hold a channel, ...
+      if (at.position === 'message') return 'never'
+      return { kind: 'live', value: name ?? 'instance', later: yield* this.readMarker(marker, at) }
     }
     if (name === 'array') return yield* this.lists.read(type, at)
     if (name === 'map' || name === 'set') return yield* this.readCollection(name, properties, at)

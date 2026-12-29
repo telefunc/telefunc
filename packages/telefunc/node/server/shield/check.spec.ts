@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hasProp } from '../../../utils/hasProp.js'
+import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
 import { checkReturnedCall, setShields } from './check.js'
@@ -173,6 +175,36 @@ describe('a hostile call', () => {
     expect(log.some((line) => line.includes('0: Expected `number`, got `NaN`'))).toBe(true)
     expect(received).toEqual([])
     expect('isAdmin' in {}).toBe(false)
+  })
+
+  it('cannot pass what it wrote itself for a channel or an object of a package', async () => {
+    const ticket = { subscribe: () => {} }
+    const revive = () => ({ value: ticket, close() {}, abort() {} })
+    config.extensions.push({
+      name: 'tickets',
+      requestTypes: [{ prefix: '!Ticket:', revive }],
+      // As a page's object with a callback at `subscribe` looks
+      shieldTypes: { ticket: (value) => hasProp(value, 'subscribe', 'function') },
+    })
+    for (const name of ['channel', 'broadcast', 'instance', 'ticket']) {
+      const onCall = withArgs([
+        { kind: 'list', first: [1] },
+        { kind: 'live', value: name, later: {} },
+      ])
+      const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${name}"}`)
+      const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${name}"}`)
+      const written = [
+        '{"isAdmin":true}',
+        '["a"]',
+        '"!Map:[]"',
+        '"!Date:2026-01-01"',
+        `{"subscribe":${callback}}`,
+        stream,
+      ]
+      for (const value of written) expect((await call(onCall, `[${value}]`)).statusCode, `${name} ${value}`).toBe(422)
+      const isPackageType = name === 'instance' || name === 'ticket'
+      expect((await call(onCall, '["!Ticket:{}"]')).statusCode, name).toBe(isPackageType ? 200 : 422)
+    }
   })
 
   it('with a million surplus arguments ends at the first one', async () => {

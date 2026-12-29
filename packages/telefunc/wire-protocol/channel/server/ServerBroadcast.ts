@@ -18,6 +18,7 @@ import { Outcome, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe }
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
+import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
 import type { LaterCheck } from '../../../node/server/shield/LaterCheck.js'
@@ -40,8 +41,6 @@ import { assertIsNotBrowser } from '../../../utils/assertIsNotBrowser.js'
 import { Abort } from '../../../node/server/Abort.js'
 import { invokeChannelListener, invokeChannelListeners } from '../../../node/server/context/invokeWithoutContext.js'
 assertIsNotBrowser()
-
-const SERVER_BROADCAST_BRAND: unique symbol = Symbol.for('ServerBroadcast')
 
 class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly [SERVER_BROADCAST_BRAND] = true
