@@ -93,6 +93,8 @@ def readKind : Reader Kind := do
   | 'f' => return .file
   | 's' => return .stream
   | 'F' => return .function
+  | 'C' => return .channel
+  | 'W' => return .broadcast
   | c => return .package [c]
 
 def readKey : Reader Text := do
@@ -136,6 +138,8 @@ def readScalar : Reader Scalar := do
   | 'B' => return .blob
   | 'S' => return .readableStream
   | 'F' => return .function
+  | 'C' => return .channel
+  | 'W' => return .broadcast
   | 'I' => return .instance
   | c => return .package [c]
 
@@ -193,6 +197,8 @@ def writeKind : Kind → String
   | .file => "f"
   | .stream => "s"
   | .function => "F"
+  | .channel => "C"
+  | .broadcast => "W"
   | .package name => String.ofList name
 
 partial def writeValue (out : String) : Value → String
@@ -212,20 +218,23 @@ partial def writeValue (out : String) : Value → String
   | .map entries => entries.foldl (fun out (k, v) => writeValue (writeValue out k) v) (out ++ "<") ++ ">"
   | .set items => items.foldl writeValue (out ++ "(") ++ ")"
 
+/-- `made` of `text.ts`: not the last of the three of a kind -/
+def facts : Facts := { writesNumber := isNumberText, made := fun _ id => id % 10 ≠ 2 }
+
 /-- Enough for each value that `compare.ts` makes: see `ends` -/
 def fuel : Nat := 400
 
 /-- `accepted by the automatic checks|what shield.type returns|the live values, each with the place of its type` -/
 def answer (table : Table) (v : Value) : String :=
-  let accepted := match read isNumberText table false fuel (.place 0) v with
+  let accepted := match read facts table false fuel (.place 0) v with
     | .running => "?"
     | .refused => "0"
     | .gets _ => "1"
-  match read isNumberText table true fuel (.place 0) v with
+  match read facts table true fuel (.place 0) v with
   | .running => "?"
   | .refused => accepted ++ "|0|"
   | .gets w =>
-    let found := (findLiveTypes isNumberText table fuel (.place 0) v).getD []
+    let found := (findLiveTypes facts table fuel (.place 0) v).getD []
     let pairs := found.filterMap fun (_, u, n) => match u with
       | .opaque _ id => some (id, n)
       | _ => none
@@ -234,7 +243,7 @@ def answer (table : Table) (v : Value) : String :=
 
 /-- For a line `L`: what a page sends as `a`, for a live value whose types are at these places -/
 def answerLater (table : Table) (ns : List Nat) (v : Value) : String :=
-  match checkLater isNumberText table fuel ns ['a'] v with
+  match checkLater facts table fuel ns ['a'] v with
   | .running => "?"
   | .refused => "0"
   | .gets _ => "1"

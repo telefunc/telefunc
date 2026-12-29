@@ -9,9 +9,10 @@ const STRINGS = ['', 'a', 'b', '1', '-1', '0', '01', '1.5', '1e3', 'n-1', 'n-a',
 const TEXTS = ['', '-', 'n-', 'a', '--', '1']
 const SCALARS = [
   ...['string', 'number', 'boolean', 'bigint', 'undefined', 'null', 'any', 'never', 'nonNullish', 'nonPrimitive'],
-  ...['numericString', 'date', 'regExp', 'uint8Array', 'file', 'blob', 'readableStream', 'function', 'instance'],
+  ...['numericString', 'date', 'regExp', 'uint8Array', 'file', 'blob', 'readableStream', 'function'],
   ...packageNames,
 ]
+const LIVE = ['function', 'function', 'function', 'channel', 'broadcast', 'instance', 'p', 'q']
 const CONSTANTS: Entry[] = [
   { kind: 'const', value: 'a' },
   { kind: 'const', value: 'b' },
@@ -114,13 +115,16 @@ class Random {
     const first = this.times(3, ref)
     if (this.once(3)) return { kind: 'list', first }
     if (this.once(2)) return { kind: 'list', first, rest: ref() }
-    return { kind: 'list', first, rest: ref(), last: this.times(3, ref) }
+    const last = this.times(3, ref)
+    // The last one can be left out
+    if (this.once(2)) last.push(this.pick(['undefined', 'any']))
+    return { kind: 'list', first, rest: ref(), last }
   }
 
   private getLiveType(ref: () => Ref): Entry {
     const later: Record<string, Ref> = {}
     for (const name of ['a', 'b']) if (this.once(2)) later[name] = ref()
-    return { kind: 'live', value: this.pick(['function', 'function', 'instance', 'p', 'q']), later }
+    return { kind: 'live', value: this.pick(LIVE), later }
   }
 
   /** A value that's of the type or almost */
@@ -195,6 +199,8 @@ class Random {
     list.push(...last.map(inner))
     if (this.once(8)) list.push(this.getAnything(LEVELS))
     if (this.once(8)) list.splice(this.below(list.length + 1), 1)
+    // A page can leave out the last ones
+    if (this.once(4)) list.length = this.below(list.length + 1)
     return list
   }
 
@@ -204,12 +210,16 @@ class Random {
       if (placeholders[i] === 'string') return this.pick(STRINGS) + text
       return this.pick(['0', '1', '12', '-1', '1.5', '-0', '01', '1e21', '1e+21']) + text
     })
-    return [start, ...filled].join('')
+    const text = [start, ...filled].join('')
+    const place = this.below(text.length)
+    if (this.once(4)) return text.slice(0, place) + text.slice(place + 1)
+    return text
   }
 
   private getScalar(name: string, level: number): unknown {
     const kinds: Record<string, string> = {
-      ...{ date: 'd', regExp: 'r', uint8Array: 'y', file: 'f', readableStream: 's', function: 'F', p: 'p', q: 'q' },
+      ...{ date: 'd', regExp: 'r', uint8Array: 'y', file: 'f', readableStream: 's', function: 'F' },
+      ...{ channel: 'C', broadcast: 'W', p: 'p', q: 'q' },
     }
     const kind = kinds[name]
     if (kind !== undefined) return this.pick(live[kind] ?? [])
@@ -231,6 +241,8 @@ class Random {
       case 'blob':
         return this.pick([...(live.b ?? []), ...(live.f ?? [])])
       case 'instance':
+        // An object that the page wrote
+        if (this.once(4)) return this.getAnything(level)
         return this.pick([...(live.p ?? []), ...(live.q ?? [])])
       default:
         return this.getAnything(level)

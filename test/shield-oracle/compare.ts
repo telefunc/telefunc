@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { Random } from './randomCases.ts'
 import { getTypes, getValues } from './smallCases.ts'
-import { live, packageNames, writeTable, writeValue, type Entry } from './text.ts'
+import { live, made, packageNames, writeTable, writeValue, type Entry } from './text.ts'
 
 const { DIST = '../../packages/telefunc/dist', PROGRAM = './shield' } = process.env
 const shield = `${DIST}/node/server/shield`
@@ -55,7 +55,7 @@ class Checks {
 
   getAnswer(value: unknown, text: string): string {
     const accepted = this.getAccepted(value)
-    const read = readValue(this.type, value, dropUndeclared)
+    const read = readValue(this.type, value, dropUndeclared, made)
     if (read instanceof Refusal) return `${accepted}|0|`
     if (read === value) return `${accepted}|${text}|${this.findLive(value)}`
     return `${accepted}|${writeValue(read)}|${this.findLive(value)}`
@@ -70,7 +70,7 @@ class Checks {
   }
 
   private getAccepted(value: unknown): string {
-    const read = readValue(this.type, value, refuseUndeclared)
+    const read = readValue(this.type, value, refuseUndeclared, made)
     if (read instanceof Refusal) return '0'
     if (Object.is(read, value)) return '1'
     return 'changed'
@@ -78,7 +78,7 @@ class Checks {
 
   private findLive(value: unknown): string {
     const found: [id: number, place: number][] = []
-    for (const [inner, type] of findLiveTypes(this.type, value)) {
+    for (const [inner, type] of findLiveTypes(this.type, value, made)) {
       found.push([Number(writeValue(inner).slice(2, -1)), this.places.get(type) ?? -1])
     }
     found.sort(([id, place], [otherId, otherPlace]) => id - otherId || place - otherPlace)

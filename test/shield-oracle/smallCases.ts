@@ -23,6 +23,8 @@ const binary: ((a: Ref, b: Ref) => Entry)[] = [
   (a, b) => ({ kind: 'object', fields: { a }, indexes: [{ key: 'string', value: b }] }),
   (a, b) => ({ kind: 'list', first: [a], rest: b }),
   (a, b) => ({ kind: 'list', first: [], rest: a, last: [b] }),
+  // A page can leave out the last item
+  (a, b) => ({ kind: 'list', first: [], rest: a, last: [b, 'undefined'] }),
   (a, b) => ({ kind: 'union', members: [a, b] }),
 ]
 
@@ -70,7 +72,7 @@ function isLoop(entries: Entry[], place: Ref, steps: number): boolean {
 
 /** All values of up to `size` */
 function getValues(size: number): unknown[] {
-  const leaves = [undefined, 1, 'a', live.F?.[0], live.F?.[1], {}, []]
+  const leaves = [undefined, 1, 'a', live.F?.[0], live.F?.[2], {}, []]
   const values: Sized<unknown> = [[], leaves]
   for (let i = 2; i <= size; i++) {
     const found = (values[i - 1] ?? []).flatMap((a) => [

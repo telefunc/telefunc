@@ -1,6 +1,6 @@
 // Writes tables and values as text, for the proven program: Program.lean reads the same form.
 
-export { writeTable, writeValue, live, packageNames, setOwn }
+export { writeTable, writeValue, live, made, packageNames, setOwn }
 export type { Entry, Ref }
 
 type Ref = number | string
@@ -24,6 +24,16 @@ class PackageObject {
   }
 }
 
+// As in wire-protocol/channel/server/brands.ts
+const CHANNEL: unique symbol = Symbol.for('telefunc.ServerChannel')
+const BROADCAST: unique symbol = Symbol.for('ServerBroadcast')
+class Channel {
+  readonly [CHANNEL] = true
+}
+class Broadcast {
+  readonly [BROADCAST] = true
+}
+
 /** What `live` holds for one of these: its kind in Program.lean, and which one it is */
 const names = new WeakMap<object, string>()
 /** Three of each kind of value that nothing looks into */
@@ -36,9 +46,14 @@ const live: Record<string, object[]> = {
   f: make('f', () => new File([], 'a')),
   s: make('s', () => new ReadableStream()),
   F: make('F', () => () => {}),
+  C: make('C', () => new Channel()),
+  W: make('W', () => new Broadcast()),
   p: make('p', () => new PackageObject('p')),
   q: make('q', () => new PackageObject('q')),
 }
+
+/** Those that a reviver made in this call. The last one of each kind only looks like it. */
+const made = new Set<unknown>(Object.values(live).flatMap((some) => some.slice(0, 2)))
 
 function make(kind: string, create: (i: number) => object): object[] {
   return [0, 1, 2].map((i) => {
@@ -102,6 +117,8 @@ const scalars: Record<string, string> = {
   blob: 'B',
   readableStream: 'S',
   function: 'F',
+  channel: 'C',
+  broadcast: 'W',
   instance: 'I',
   p: 'p',
   q: 'q',

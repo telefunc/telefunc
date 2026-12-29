@@ -20,8 +20,8 @@ inductive Num where
 
 /-- Values that the checks don't look into -/
 inductive Kind where
-  | date | brokenDate | regExp | bytes | blob | file | stream | function
-  /-- An object of a package, for example a channel, by the name of its type -/
+  | date | brokenDate | regExp | bytes | blob | file | stream | function | channel | broadcast
+  /-- An object of a package, for example a `Room`, by the name of its type -/
   | package (name : Text)
   deriving DecidableEq, Repr
 
@@ -52,8 +52,8 @@ inductive Scalar where
   | nonPrimitive
   /-- What a key of `{ [key: number]: T }` is -/
   | numericString
-  | date | regExp | uint8Array | file | blob | readableStream | function
-  /-- An object of any package -/
+  | date | regExp | uint8Array | file | blob | readableStream | function | channel | broadcast
+  /-- An object of a package that gave it no name. Only a live type has it: `Facts.made` says what such an object is. -/
   | instance
   | package (name : Text)
   deriving DecidableEq, Repr
@@ -92,6 +92,14 @@ inductive Entry where
 
 abbrev Table := Nat → Entry
 
+/-- What the checks ask others. Everything below holds whatever the answers are. -/
+structure Facts where
+  /-- Whether `${n}` writes this text for some finite number `n`: JavaScript says it. -/
+  writesNumber : Text → Bool
+  /-- Whether the function, the channel or the object was made for the page in this call, by a reviver. The call has a
+  list of them (`call.sent`). Nothing that a page can write is in it. -/
+  made : Kind → Nat → Bool
+
 /-! # 1. The definition -/
 
 def Const.value : Const → Value
@@ -101,27 +109,25 @@ def Const.value : Const → Value
   | .bigint n => .bigint n
 
 section
-/-! `writesNumber s`: whether `${n}` writes `s` for some finite number `n`. How JavaScript writes numbers isn't part of
-the checks, so everything below holds for every such rule. -/
-variable (writesNumber : Text → Bool) (table : Table)
+variable (facts : Facts) (table : Table)
 
 /-- What a placeholder stands for: what `${n}` writes for a string, a number or a bigint -/
 def Fills : Placeholder → Text → Prop
   | .string, _ => True
-  | .number, s => writesNumber s
+  | .number, s => facts.writesNumber s
   | .bigint, s => ∃ n : Int, (toString n).toList = s
 
 /-- What's between the start and the tail of a template. As for TypeScript, a placeholder ends where the text after it
 first occurs, or after one character if another placeholder follows at once. -/
 inductive OfParts (last : Placeholder) : List (Placeholder × Text) → Text → Prop where
-  | last : Fills writesNumber last s → OfParts last [] s
-  | text : text ≠ [] → Fills writesNumber p filled →
+  | last : Fills facts last s → OfParts last [] s
+  | text : text ≠ [] → Fills facts p filled →
       (∀ before after, filled ++ text ++ s = before ++ text ++ after → filled.length ≤ before.length) →
       OfParts last parts s → OfParts last ((p, text) :: parts) (filled ++ text ++ s)
-  | char : Fills writesNumber p [c] → OfParts last parts s → OfParts last ((p, []) :: parts) (c :: s)
+  | char : Fills facts p [c] → OfParts last parts s → OfParts last ((p, []) :: parts) (c :: s)
 
 def OfTemplate (start : Text) (parts : List (Placeholder × Text)) (last : Placeholder) (tail s : Text) : Prop :=
-  ∃ middle, s = start ++ middle ++ tail ∧ OfParts writesNumber last parts middle
+  ∃ middle, s = start ++ middle ++ tail ∧ OfParts facts last parts middle
 
 /-- What each named type is in JavaScript -/
 def isOfScalar : Scalar → Value → Bool
@@ -143,7 +149,7 @@ def isOfScalar : Scalar → Value → Bool
   | .nonPrimitive, .object _ => true
   | .nonPrimitive, .map _ => true
   | .nonPrimitive, .set _ => true
-  | .numericString, .string s => writesNumber s
+  | .numericString, .string s => facts.writesNumber s
   -- Not a broken date
   | .date, .opaque .date _ => true
   | .regExp, .opaque .regExp _ => true
@@ -154,15 +160,23 @@ def isOfScalar : Scalar → Value → Bool
   | .blob, .opaque .file _ => true
   | .readableStream, .opaque .stream _ => true
   | .function, .opaque .function _ => true
-  | .instance, .opaque (.package _) _ => true
+  | .channel, .opaque .channel _ => true
+  | .broadcast, .opaque .broadcast _ => true
+  -- Not what Telefunc itself makes
+  | .instance, .opaque kind _ => kind ∉ [.function, .blob, .file, .stream, .channel, .broadcast]
   | .package name, .opaque (.package other) _ => name = other
   | _, _ => false
 
+/-- A page can write an object that looks like a channel. So only what was made in this call is one. -/
+def isMade : Value → Bool
+  | .opaque kind id => facts.made kind id
+  | _ => false
+
 /-- Whether an index signature `{ [key: T]: ... }` is for the field `k` -/
 inductive KeyOf : Ref → Text → Prop where
-  | scalar : isOfScalar writesNumber s (.string k) → KeyOf (.name s) k
+  | scalar : isOfScalar facts s (.string k) → KeyOf (.name s) k
   | const : table n = .const (.string k) → KeyOf (.place n) k
-  | template : table n = .template start parts last tail → OfTemplate writesNumber start parts last tail k →
+  | template : table n = .template start parts last tail → OfTemplate facts start parts last tail k →
       KeyOf (.place n) k
   | union : table n = .union members → m ∈ members → KeyOf m k → KeyOf (.place n) k
 
@@ -176,7 +190,7 @@ def getItem (items : List Value) (i : Nat) : Value := items[i]?.getD .undefined
 `{ [key: string]: T }` doesn't allow `__proto__`: with `Object.assign()` it would replace a prototype. -/
 inductive FieldType (types : List (Text × Ref)) (indexes : List (Ref × Ref)) (k : Text) : Ref → Prop where
   | field : types.lookup k = some T → FieldType types indexes k T
-  | index : types.lookup k = none → k ≠ "__proto__".toList → (key, T) ∈ indexes → KeyOf writesNumber table key k →
+  | index : types.lookup k = none → k ≠ "__proto__".toList → (key, T) ∈ indexes → KeyOf facts table key k →
       FieldType types indexes k T
 
 /-- How many items a list has at least, those left out at its end counted -/
@@ -191,16 +205,16 @@ def itemType (first : List Ref) (rest : Option Ref) (last : List Ref) (count i :
 
 /-- `v` has everything that a type asks for. It may have fields that the type doesn't declare: `Of` is about them. -/
 inductive Fits : Ref → Value → Prop where
-  | scalar : isOfScalar writesNumber s v → Fits (.name s) v
+  | scalar : isOfScalar facts s v → Fits (.name s) v
   /-- `'a'` -/
   | const : table n = .const c → Fits (.place n) c.value
   /-- `${string}@${string}` -/
-  | template : table n = .template start parts last tail → OfTemplate writesNumber start parts last tail s →
+  | template : table n = .template start parts last tail → OfTemplate facts start parts last tail s →
       Fits (.place n) (.string s)
   /-- `{ id: number; name?: string; [key: string]: unknown }`, where `name?: string` is `string | undefined` -/
   | object : table n = .object types indexes →
       (∀ k T, types.lookup k = some T → Fits T (getField fields k)) →
-      (∀ k v T, (k, v) ∈ fields → FieldType writesNumber table types indexes k T → Fits T v) →
+      (∀ k v T, (k, v) ∈ fields → FieldType facts table types indexes k T → Fits T v) →
       Fits (.place n) (.object fields)
   /-- `[string, number?, ...boolean[], 'end']` -/
   | list : table n = .list first rest last →
@@ -215,7 +229,7 @@ inductive Fits : Ref → Value → Prop where
   /-- `A | B` -/
   | union : table n = .union members → m ∈ members → Fits m v → Fits (.place n) v
   /-- `(name: string) => void`, `Channel<string>` -/
-  | live : table n = .live value later → Fits value v → Fits (.place n) v
+  | live : table n = .live value later → isMade facts v → Fits value v → Fits (.place n) v
 
 /-- One step into a value -/
 inductive Step where
@@ -238,7 +252,7 @@ inductive At : Value → List Step → Value → Prop where
 
 /-- `InsideType T v step U`: the type `T` gives the type `U` to what `step` leads to in `v`. -/
 inductive InsideType : Ref → Value → Step → Ref → Prop where
-  | field : table n = .object types indexes → FieldType writesNumber table types indexes k T →
+  | field : table n = .object types indexes → FieldType facts table types indexes k T →
       InsideType (.place n) (.object fields) (.field k) T
   | item : table n = .list first rest last →
       InsideType (.place n) (.list items) (.item i) (itemType first rest last (countItems items.length first last) i)
@@ -251,27 +265,27 @@ inductive InsideType : Ref → Value → Step → Ref → Prop where
 fits as a whole count. So a value of `{ a: 1 } | { b: 2 }` can have both fields, as for TypeScript. -/
 inductive TypeAt : Ref → Value → List Step → Ref → Prop where
   | here : TypeAt T v [] T
-  | inside : Inside v step u → InsideType writesNumber table T v step U → TypeAt U u path W →
+  | inside : Inside v step u → InsideType facts table T v step U → TypeAt U u path W →
       TypeAt T v (step :: path) W
-  | member : table n = .union members → m ∈ members → Fits writesNumber table m v → TypeAt m v path U →
+  | member : table n = .union members → m ∈ members → Fits facts table m v → TypeAt m v path U →
       TypeAt (.place n) v path U
 
 /-- **`v` is of the type `T`:** it has everything that `T` asks for, and `T` gives a type to every place in it. So no
 field is there that the type doesn't declare. -/
 def Of (T : Ref) (v : Value) : Prop :=
-  Fits writesNumber table T v ∧ ∀ path u, At v path u → ∃ U, TypeAt writesNumber table T v path U
+  Fits facts table T v ∧ ∀ path u, At v path u → ∃ U, TypeAt facts table T v path U
 
 /-- The same for a value that is of one of several types, as for a union of them -/
 def OfOneOf (Ts : List Ref) (v : Value) : Prop :=
-  (∃ T ∈ Ts, Fits writesNumber table T v) ∧
-    ∀ path u, At v path u → ∃ T ∈ Ts, Fits writesNumber table T v ∧ ∃ U, TypeAt writesNumber table T v path U
+  (∃ T ∈ Ts, Fits facts table T v) ∧
+    ∀ path u, At v path u → ∃ T ∈ Ts, Fits facts table T v ∧ ∃ U, TypeAt facts table T v path U
 
 /-- The type at the place `n` of the table is that of a function or of an object of a package. -/
 def IsLive (n : Nat) : Prop := ∃ value later, table n = .live value later
 
 /-- **What `shield.type` returns for `v`:** the places that `T` gives a type to, and no others. -/
 def Kept (T : Ref) (v w : Value) : Prop :=
-  ∀ path, (∃ u, At w path u) ↔ (∃ u, At v path u) ∧ ∃ U, TypeAt writesNumber table T v path U
+  ∀ path, (∃ u, At w path u) ↔ (∃ u, At v path u) ∧ ∃ U, TypeAt facts table T v path U
 
 end
 
@@ -302,9 +316,9 @@ def Proper (v : Value) : Prop := ∀ path fields, At v path (.object fields) →
 structure WellMade (table : Table) : Prop where
   /-- `JSON.parse()` gives an object each field once. -/
   once : table n = .object types indexes → (types.map Prod.fst).Nodup
-  /-- `FunctionReader.ts` and `TypeReader.ts` write a name there: `function`, `instance`, or a package's. -/
-  live : table n = .live value later →
-    value = .name .function ∨ value = .name .instance ∨ ∃ name, value = .name (.package name)
+  /-- `FunctionReader.ts` and `TypeReader.ts` write one of these names there. -/
+  live : table n = .live value later → ∃ s, value = .name s ∧
+    (s = .function ∨ s = .channel ∨ s = .broadcast ∨ s = .instance ∨ ∃ name, s = .package name)
 
 /-- Each cycle of the table passes a field or an item: a union doesn't contain itself directly. TypeScript guarantees
 it, with the error "Type alias circularly references itself". `rank` is how many unions are inside each other. -/
@@ -381,24 +395,24 @@ def isBigintText : Text → Bool
   | [] => false
 
 section
-variable (writesNumber : Text → Bool) (table : Table)
+variable (facts : Facts) (table : Table)
 
-/-- `writesNumber` stands for `isNumberText()`, which asks JavaScript itself: `String(Number(text)) === text`. -/
+/-- `facts.writesNumber` stands for `isNumberText()`, which asks JavaScript: `String(Number(text)) === text`. -/
 def isOfPlaceholder : Placeholder → Text → Bool
   | .string, _ => true
-  | .number, s => writesNumber s
+  | .number, s => facts.writesNumber s
   | .bigint, s => isBigintText s
 
 /-- The loop over the separators -/
 def isOfParts (last : Placeholder) : List (Placeholder × Text) → Text → Bool
-  | [], rest => isOfPlaceholder writesNumber last rest
+  | [], rest => isOfPlaceholder facts last rest
   | (p, text) :: parts, rest => match endOf text rest with
     | none => false
-    | some i => isOfPlaceholder writesNumber p (rest.take i) && isOfParts last parts (rest.drop (i + text.length))
+    | some i => isOfPlaceholder facts p (rest.take i) && isOfParts last parts (rest.drop (i + text.length))
 
 def isOfTemplate (start : Text) (parts : List (Placeholder × Text)) (last : Placeholder) (tail s : Text) : Bool :=
   if s.length < start.length + tail.length || !start.isPrefixOf s || !tail.isSuffixOf s then false
-  else isOfParts writesNumber last parts ((s.drop start.length).take (s.length - tail.length - start.length))
+  else isOfParts facts last parts ((s.drop start.length).take (s.length - tail.length - start.length))
 
 /-! ## `fits()`: whether a value looks like a type from the outside -/
 
@@ -419,12 +433,20 @@ def isTag : Nat → Ref → Option Bool
     | .union members => allOf (isTag fuel) members
     | _ => some false
 
+/-- `fits()` of a named type. A page's own object passes for an `instance` here, `accepts` refuses it. -/
+def looksLikeScalar : Scalar → Value → Bool
+  | .instance, .list _ => true
+  | .instance, .object _ => true
+  | .instance, .map _ => true
+  | .instance, .set _ => true
+  | s, v => isOfScalar facts s v
+
 def looksLike : Nat → Ref → Value → Option Bool
   | 0, _, _ => none
-  | _ + 1, .name s, v => some (isOfScalar writesNumber s v)
+  | _ + 1, .name s, v => some (looksLikeScalar facts s v)
   | fuel + 1, .place n, v => match table n, v with
     | .const c, v => some (isConst c v)
-    | .template start parts last tail, .string s => some (isOfTemplate writesNumber start parts last tail s)
+    | .template start parts last tail, .string s => some (isOfTemplate facts start parts last tail s)
     | .object types _, .object fields => match filterOf (fun (_, T) => isTag table fuel T) types with
       | none => none
       | some tags => allOf (fun (k, T) => looksLike fuel T (getField fields k)) tags
@@ -441,7 +463,7 @@ def getTypes (fuel : Nat) (types : List (Text × Ref)) (indexes : List (Ref × R
   | some T => some [T]
   | none =>
     if k = "__proto__".toList then some []
-    else (filterOf (fun (key, _) => looksLike writesNumber table fuel key (.string k)) indexes).map (·.map Prod.snd)
+    else (filterOf (fun (key, _) => looksLike facts table fuel key (.string k)) indexes).map (·.map Prod.snd)
 
 /-! ## `Check.ts`, and `check()` of each type -/
 
@@ -450,15 +472,15 @@ def getTypes (fuel : Nat) (types : List (Text × Ref)) (indexes : List (Ref × R
 that one directly, for the message. -/
 def accepts : Nat → Ref → Value → Option Bool
   | 0, _, _ => none
-  | _ + 1, .name s, v => some (isOfScalar writesNumber s v)
+  | _ + 1, .name s, v => some (isOfScalar facts s v)
   | fuel + 1, .place n, v => match table n, v with
     | .const c, v => some (isConst c v)
-    | .template start parts last tail, .string s => some (isOfTemplate writesNumber start parts last tail s)
+    | .template start parts last tail, .string s => some (isOfTemplate facts start parts last tail s)
     | .object types indexes, .object fields =>
       match allOf (fun (k, T) => accepts fuel T (getField fields k)) types with
       | some true => allOf (fun (k, u) =>
           if (types.lookup k).isSome then some true
-          else match getTypes writesNumber table fuel types indexes k with
+          else match getTypes facts table fuel types indexes k with
             | none => none
             | some Us => allOf (accepts fuel · u) Us) fields
       | stop => stop
@@ -467,10 +489,10 @@ def accepts : Nat → Ref → Value → Option Bool
       allOf (fun i => accepts fuel (itemType first rest last count i) (getItem items i)) (List.range count)
     | .map item, .map entries => allOf (fun (k, u) => accepts fuel item (.list [k, u])) entries
     | .set item, .set items => allOf (accepts fuel item) items
-    | .union members, v => match filterOf (looksLike writesNumber table fuel · v) members with
+    | .union members, v => match filterOf (looksLike facts table fuel · v) members with
       | none => none
       | some fitting => anyOf (accepts fuel · v) fitting
-    | .live value _, v => accepts fuel value v
+    | .live value _, v => if isMade facts v then accepts fuel value v else some false
     | _, _ => some false
 
 /-- `xs.find(f)` -/
@@ -491,7 +513,7 @@ def findsUndeclared : Nat → Ref → Value → Option Bool
       match anyOf (fun (k, T) => findsUndeclared fuel T (getField fields k)) types with
       | some false => anyOf (fun (k, u) =>
           if (types.lookup k).isSome then some false
-          else match getTypes writesNumber table fuel types indexes k with
+          else match getTypes facts table fuel types indexes k with
             | none => none
             | some [] => some true
             | some Us => anyOf (findsUndeclared fuel · u) Us) fields
@@ -501,9 +523,9 @@ def findsUndeclared : Nat → Ref → Value → Option Bool
       anyOf (fun i => findsUndeclared fuel (itemType first rest last count i) (getItem items i)) (List.range count)
     | .map item, .map entries => anyOf (fun (k, u) => findsUndeclared fuel item (.list [k, u])) entries
     | .set item, .set items => anyOf (findsUndeclared fuel item) items
-    | .union members, v => match filterOf (looksLike writesNumber table fuel · v) members with
+    | .union members, v => match filterOf (looksLike facts table fuel · v) members with
       | none => none
-      | some fitting => match findOf (accepts writesNumber table fuel · v) fitting with
+      | some fitting => match findOf (accepts facts table fuel · v) fitting with
         | none => none
         | some none => some false
         | some (some m) => findsUndeclared fuel m v
@@ -515,7 +537,7 @@ def getAccepting : Nat → Ref → Value → Option (List Ref)
   | fuel + 1, T, v => match T with
     | .name _ => some [T]
     | .place n => match table n with
-      | .union members => match filterOf (accepts writesNumber table fuel · v) members with
+      | .union members => match filterOf (accepts facts table fuel · v) members with
         | none => none
         | some accepting => flatMapOf (getAccepting fuel · v) accepting
       | _ => some [T]
@@ -526,7 +548,7 @@ def getAccepting : Nat → Ref → Value → Option (List Ref)
 def getFieldTypes (fuel : Nat) (k : Text) : Ref → Option (List Ref)
   | .name _ => some []
   | .place n => match table n with
-    | .object types indexes => getTypes writesNumber table fuel types indexes k
+    | .object types indexes => getTypes facts table fuel types indexes k
     | _ => some []
 
 def getItemTypes (length i : Nat) : Ref → List Ref
@@ -568,7 +590,7 @@ def readFields (f : Text → Value → Read (Option Value)) : List (Text × Valu
 it. `read` is `readAsAllOf()`. -/
 def readField (drops : Bool) (read : List Ref → Value → Read Value) (fuel : Nat) (Ts : List Ref) (k : Text)
     (u : Value) : Read (Option Value) :=
-  match flatMapOf (getFieldTypes writesNumber table fuel k) Ts with
+  match flatMapOf (getFieldTypes facts table fuel k) Ts with
   | none => .running
   | some [] => if drops then .gets none else .refused
   | some Us => match read Us u with
@@ -580,13 +602,13 @@ def readField (drops : Bool) (read : List Ref → Value → Read Value) (fuel : 
 `drops` (`shield.type`), else the value is refused (the automatic checks). -/
 def readAsAllOf (drops : Bool) : Nat → List Ref → Value → Read Value
   | 0, _, _ => .running
-  | fuel + 1, Ts, v => match flatMapOf (getAccepting writesNumber table fuel · v) Ts with
+  | fuel + 1, Ts, v => match flatMapOf (getAccepting facts table fuel · v) Ts with
     | none => .running
     | some Ts =>
       if Ts.any allowsAnything then .gets v
       else match v with
         | .object fields =>
-          match readFields (readField writesNumber table drops (readAsAllOf drops fuel) fuel Ts) fields with
+          match readFields (readField facts table drops (readAsAllOf drops fuel) fuel Ts) fields with
           | .running => .running
           | .refused => .refused
           | .gets fields => .gets (.object fields)
@@ -611,17 +633,17 @@ def readAsAllOf (drops : Bool) : Nat → List Ref → Value → Read Value
 
 /-- `readValue()` for a union of `Ts` -/
 def readAsOneOf (drops : Bool) (fuel : Nat) (Ts : List Ref) (v : Value) : Read Value :=
-  match filterOf (accepts writesNumber table fuel · v) Ts with
+  match filterOf (accepts facts table fuel · v) Ts with
   | none => .running
   | some [] => .refused
-  | some (T :: others) => match findsUndeclared writesNumber table fuel T v with
+  | some (T :: others) => match findsUndeclared facts table fuel T v with
     | none => .running
     | some false => .gets v
-    | some true => readAsAllOf writesNumber table drops fuel (T :: others) v
+    | some true => readAsAllOf facts table drops fuel (T :: others) v
 
 /-- `readValue(type, value, refuseUndeclared)`, and with `dropUndeclared` if `drops` -/
 def read (drops : Bool) (fuel : Nat) (T : Ref) (v : Value) : Read Value :=
-  readAsOneOf writesNumber table drops fuel [T] v
+  readAsOneOf facts table drops fuel [T] v
 
 /-! ## `findLiveTypes.ts` and `LaterCheck.ts` -/
 
@@ -635,11 +657,11 @@ def findLiveTypes : Nat → Ref → Value → Option (List (List Step × Value �
   | _ + 1, .name _, _ => some []
   | fuel + 1, .place n, v => match table n, v with
     | .live _ _, v => some [([], v, n)]
-    | .union members, v => match filterOf (accepts writesNumber table fuel · v) members with
+    | .union members, v => match filterOf (accepts facts table fuel · v) members with
       | none => none
       | some accepting => flatMapOf (findLiveTypes fuel · v) accepting
     | .object types indexes, .object fields => flatMapOf (fun (k, u) =>
-        match getTypes writesNumber table fuel types indexes k with
+        match getTypes facts table fuel types indexes k with
         | none => none
         | some Us => (flatMapOf (findLiveTypes fuel · u) Us).map (under (.field k))) fields
     | .list first rest last, .list items => flatMapOf (fun (u, i) =>
@@ -658,11 +680,11 @@ def getLaterTypes (ns : List Nat) (name : Text) : List Ref :=
     | _ => none
 
 /-- Whether what a page sends under `name` gets through, for a value whose types are `ns`. A name that none of them has
-isn't checked. -/
+isn't checked. Only a call can hold functions, channels, ...: `made` has nothing here. -/
 def checkLater (fuel : Nat) (ns : List Nat) (name : Text) (v : Value) : Read Value :=
   match getLaterTypes table ns name with
   | [] => .gets v
-  | Ts => readAsOneOf writesNumber table false fuel Ts v
+  | Ts => readAsOneOf { facts with made := fun _ _ => false } table false fuel Ts v
 
 end
 
@@ -672,43 +694,44 @@ end
 every value of any size. `read … = .gets w` says that the check accepts `v` and that the telefunction gets `w`. -/
 
 /-- **The automatic checks accept a value exactly when it's of the type.** The telefunction gets the value itself. -/
-def Exact : Prop := ∀ writesNumber table fuel T v, WellMade table → Proper v →
-  (∀ w, read writesNumber table false fuel T v = .gets w → w = v ∧ Of writesNumber table T v) ∧
-  (read writesNumber table false fuel T v = .refused → ¬ Of writesNumber table T v)
+def Exact : Prop := ∀ facts table fuel T v, WellMade table → Proper v →
+  (∀ w, read facts table false fuel T v = .gets w → w = v ∧ Of facts table T v) ∧
+  (read facts table false fuel T v = .refused → ¬ Of facts table T v)
 
 /-- **What `shield.type` returns** is of the type. It's `v` without the fields that the type doesn't declare, and with
 all others. It refuses only a value that lacks something. -/
-def Drops : Prop := ∀ writesNumber table fuel T v, WellMade table → Proper v →
-  (∀ w, read writesNumber table true fuel T v = .gets w →
-    Of writesNumber table T w ∧ Less w v ∧ Kept writesNumber table T v w) ∧
-  (read writesNumber table true fuel T v = .refused → ¬ Fits writesNumber table T v)
+def Drops : Prop := ∀ facts table fuel T v, WellMade table → Proper v →
+  (∀ w, read facts table true fuel T v = .gets w →
+    Of facts table T w ∧ Less w v ∧ Kept facts table T v w) ∧
+  (read facts table true fuel T v = .refused → ¬ Fits facts table T v)
 
 /-- A value of the type is returned as it is: also what `shield.type` returned, read again. -/
-def DropsNothingElse : Prop := ∀ writesNumber table fuel T v w, WellMade table → Proper v → Of writesNumber table T v →
-  read writesNumber table true fuel T v = .gets w → w = v
+def DropsNothingElse : Prop := ∀ facts table fuel T v w, WellMade table → Proper v → Of facts table T v →
+  read facts table true fuel T v = .gets w → w = v
 
 /-- **Each function, channel or object of a package in an accepted value is found, with each type that its place
 has.** No other is: not that of a union member which refuses the value. -/
-def FindsLive : Prop := ∀ writesNumber table fuel T v found, WellMade table → Proper v → Fits writesNumber table T v →
-  findLiveTypes writesNumber table fuel T v = some found →
-  ∀ path u n, (path, u, n) ∈ found ↔ At v path u ∧ TypeAt writesNumber table T v path (.place n) ∧ IsLive table n
+def FindsLive : Prop := ∀ facts table fuel T v found, WellMade table → Proper v → Fits facts table T v →
+  findLiveTypes facts table fuel T v = some found →
+  ∀ path u n, (path, u, n) ∈ found ↔ At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsLive table n
 
 /-- **None goes without a type:** it's found, unless its type is only a name, for example `Function` or `any`. Such a
 type says nothing about what follows. -/
-def ForgetsNone : Prop := ∀ writesNumber table fuel T v found, WellMade table → Proper v → Of writesNumber table T v →
-  findLiveTypes writesNumber table fuel T v = some found → ∀ path kind id, At v path (.opaque kind id) →
-  (∃ n, (path, .opaque kind id, n) ∈ found) ∨ ∃ s, TypeAt writesNumber table T v path (.name s)
+def ForgetsNone : Prop := ∀ facts table fuel T v found, WellMade table → Proper v → Of facts table T v →
+  findLiveTypes facts table fuel T v = some found → ∀ path kind id, At v path (.opaque kind id) →
+  (∃ n, (path, .opaque kind id, n) ∈ found) ∨ ∃ s, TypeAt facts table T v path (.name s)
 
 /-- **What a page sends for it later on is of the type that one of its places gives it.** Nothing is checked only if no
 place gives it a type. -/
-def ChecksWhatFollows : Prop := ∀ writesNumber table fuel ns name v w, WellMade table → Proper v →
-  checkLater writesNumber table fuel ns name v = .gets w → w = v ∧
-    ((∃ T, T ∈ getLaterTypes table ns name) → OfOneOf writesNumber table (getLaterTypes table ns name) v)
+def ChecksWhatFollows : Prop := ∀ facts table fuel ns name v w, WellMade table → Proper v →
+  checkLater facts table fuel ns name v = .gets w → w = v ∧
+    ((∃ T, T ∈ getLaterTypes table ns name) →
+      OfOneOf { facts with made := fun _ _ => false } table (getLaterTypes table ns name) v)
 
 /-- **It ends:** there is an amount of fuel that is enough for a value, and so is any larger one. -/
-def Ends : Prop := ∀ writesNumber table rank most, WellMade table → NoLoops table rank most → ∀ T v, ∃ enough,
-  ∀ fuel, enough ≤ fuel → ∀ drops, read writesNumber table drops fuel T v ≠ .running ∧
-    findLiveTypes writesNumber table fuel T v ≠ none
+def Ends : Prop := ∀ facts table rank most, WellMade table → NoLoops table rank most → ∀ T v, ∃ enough,
+  ∀ fuel, enough ≤ fuel → ∀ drops, read facts table drops fuel T v ≠ .running ∧
+    findLiveTypes facts table fuel T v ≠ none
 
 /-! # 4. The proofs -/
 
@@ -1024,21 +1047,21 @@ theorem indexOf_none {text : Text} : ∀ {rest}, indexOf text rest = none → �
           | some j => simp [hi] at h
         exact indexOf_none hi before after e.2
 
-theorem isOfPlaceholder_iff : isOfPlaceholder writesNumber p s ↔ Fills writesNumber p s := by
+theorem isOfPlaceholder_iff : isOfPlaceholder facts p s ↔ Fills facts p s := by
   cases p <;> simp [isOfPlaceholder, Fills, isBigintText_iff]
 
-theorem ofParts_cons (h : OfParts writesNumber last ((p, text) :: parts) s) :
-    (text ≠ [] ∧ ∃ filled r, s = filled ++ text ++ r ∧ Fills writesNumber p filled ∧
+theorem ofParts_cons (h : OfParts facts last ((p, text) :: parts) s) :
+    (text ≠ [] ∧ ∃ filled r, s = filled ++ text ++ r ∧ Fills facts p filled ∧
       (∀ before after, filled ++ text ++ r = before ++ text ++ after → filled.length ≤ before.length) ∧
-      OfParts writesNumber last parts r) ∨
-    (text = [] ∧ ∃ c r, s = c :: r ∧ Fills writesNumber p [c] ∧ OfParts writesNumber last parts r) := by
+      OfParts facts last parts r) ∨
+    (text = [] ∧ ∃ c r, s = c :: r ∧ Fills facts p [c] ∧ OfParts facts last parts r) := by
   generalize hq : (p, text) :: parts = q at h
   cases h with
   | last => cases hq
   | text a b c d => cases hq; exact .inl ⟨a, _, _, rfl, b, c, d⟩
   | char a b => cases hq; exact .inr ⟨rfl, _, _, rfl, a, b⟩
 
-theorem isOfParts_iff : ∀ {parts s}, isOfParts writesNumber last parts s ↔ OfParts writesNumber last parts s
+theorem isOfParts_iff : ∀ {parts s}, isOfParts facts last parts s ↔ OfParts facts last parts s
   | [], s => by
     simp only [isOfParts, isOfPlaceholder_iff]
     exact ⟨.last, fun h => by cases h; assumption⟩
@@ -1092,8 +1115,8 @@ theorem isOfParts_iff : ∀ {parts s}, isOfParts writesNumber last parts s ↔ O
             exact ⟨hf, hr⟩
           · exact absurd h ht
 
-theorem isOfTemplate_iff : isOfTemplate writesNumber start parts last tail s ↔
-    OfTemplate writesNumber start parts last tail s := by
+theorem isOfTemplate_iff : isOfTemplate facts start parts last tail s ↔
+    OfTemplate facts start parts last tail s := by
   unfold isOfTemplate OfTemplate
   split
   · rename_i h
@@ -1376,22 +1399,30 @@ theorem readFields_stops {f : Text → Value → Read (Option Value)} : ∀ {fie
       | gets others => cases r <;> simp
 
 section
-variable {writesNumber : Text → Bool} {table : Table}
+variable {facts : Facts} {table : Table}
 
 /-! ## `accepts()` is `Fits` -/
 
 theorem isConst_iff : isConst c v = true ↔ v = c.value := by
   cases c <;> cases v <;> simp [isConst, Const.value, eq_comm]
 
-theorem looksLike_false (wm : WellMade table) : ∀ fuel T v, looksLike writesNumber table fuel T v = some false →
-    ¬ Fits writesNumber table T v := by
+theorem looksLikeScalar_of (h : isOfScalar facts s v = true) : looksLikeScalar facts s v = true := by
+  unfold looksLikeScalar; split <;> first | rfl | exact h
+
+theorem looksLikeScalar_string : looksLikeScalar facts s (.string k) = isOfScalar facts s (.string k) := by
+  cases s <;> rfl
+
+theorem looksLike_false (wm : WellMade table) : ∀ fuel T v, looksLike facts table fuel T v = some false →
+    ¬ Fits facts table T v := by
   intro fuel
   induction fuel with
   | zero => intro T v h; simp [looksLike] at h
   | succ fuel ih =>
     intro T v h hf
     cases hf with
-    | scalar e => simp [looksLike, e] at h
+    | scalar e =>
+      simp only [looksLike, Option.some.injEq] at h
+      rw [looksLikeScalar_of e] at h; cases h
     | const e =>
       simp only [looksLike, e, Option.some.injEq] at h
       rw [isConst_iff.mpr rfl] at h; cases h
@@ -1412,17 +1443,15 @@ theorem looksLike_false (wm : WellMade table) : ∀ fuel T v, looksLike writesNu
     | union e m f =>
       simp only [looksLike, e] at h
       exact ih _ _ (anyOf_false h _ m) f
-    | live e f =>
+    | live e _ f =>
       simp only [looksLike, e] at h
       exact ih _ _ h f
 
-theorem liveValue_isOf (wm : WellMade table) (e : table n = .live value later) (f : Fits writesNumber table value v) :
-    ∃ kind id, v = .opaque kind id := by
-  rcases wm.live e with rfl | rfl | ⟨_, rfl⟩ <;> cases f <;> rename_i h <;> cases v <;>
-    first | exact ⟨_, _, rfl⟩ | (simp [isOfScalar] at h)
+theorem isMade_isOpaque (h : isMade facts v) : ∃ kind id, v = .opaque kind id := by
+  cases v <;> first | exact ⟨_, _, rfl⟩ | (simp [isMade] at h)
 
-theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike writesNumber table fuel T (.string k) = some b →
-    (b = true ↔ KeyOf writesNumber table T k) := by
+theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike facts table fuel T (.string k) = some b →
+    (b = true ↔ KeyOf facts table T k) := by
   intro fuel
   induction fuel with
   | zero => intro T k b h; simp [looksLike] at h
@@ -1432,6 +1461,7 @@ theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike writesNu
     | name s =>
       simp only [looksLike, Option.some.injEq] at h
       subst h
+      rw [looksLikeScalar_string]
       exact ⟨.scalar, fun h => (by cases h; assumption)⟩
     | place n =>
       cases e : table n with
@@ -1472,7 +1502,9 @@ theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike writesNu
         have none : b = false := by
           cases fuel with
           | zero => simp [looksLike] at h
-          | succ fuel => rcases wm.live e with rfl | rfl | ⟨_, rfl⟩ <;> simp [looksLike, isOfScalar] at h <;> exact h
+          | succ fuel =>
+            obtain ⟨_, rfl, rfl | rfl | rfl | rfl | ⟨_, rfl⟩⟩ := wm.live e <;>
+              simp [looksLike, looksLikeScalar, isOfScalar] at h <;> exact h
         subst none
         exact ⟨fun h => (by cases h), fun h => (by cases h <;> simp_all)⟩
       | _ =>
@@ -1480,8 +1512,8 @@ theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike writesNu
         subst h
         exact ⟨fun h => (by cases h), fun h => (by cases h <;> simp_all)⟩
 
-theorem getTypes_some (wm : WellMade table) (h : getTypes writesNumber table fuel types indexes k = some Us) (T : Ref) :
-    T ∈ Us ↔ FieldType writesNumber table types indexes k T := by
+theorem getTypes_some (wm : WellMade table) (h : getTypes facts table fuel types indexes k = some Us) (T : Ref) :
+    T ∈ Us ↔ FieldType facts table types indexes k T := by
   unfold getTypes at h
   split at h
   · rename_i U hU
@@ -1514,8 +1546,8 @@ theorem getTypes_some (wm : WellMade table) (h : getTypes writesNumber table fue
           subst this
           exact ⟨_, ⟨m, hb⟩, rfl⟩
 
-theorem getTypes_none (h : getTypes writesNumber table fuel types indexes k = none) :
-    ∃ key T, (key, T) ∈ indexes ∧ looksLike writesNumber table fuel key (.string k) = none := by
+theorem getTypes_none (h : getTypes facts table fuel types indexes k = none) :
+    ∃ key T, (key, T) ∈ indexes ∧ looksLike facts table fuel key (.string k) = none := by
   unfold getTypes at h
   split at h
   · simp at h
@@ -1525,8 +1557,8 @@ theorem getTypes_none (h : getTypes writesNumber table fuel types indexes k = no
       obtain ⟨⟨key, T⟩, m, e⟩ := filterOf_none h
       exact ⟨key, T, m, e⟩
 
-theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts writesNumber table fuel T v = some b →
-    (b = true ↔ Fits writesNumber table T v) := by
+theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts facts table fuel T v = some b →
+    (b = true ↔ Fits facts table T v) := by
   intro fuel
   induction fuel with
   | zero => intro T v b _ h; simp [accepts] at h
@@ -1588,7 +1620,10 @@ theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts
           · rename_i fitting hf
             obtain ⟨m, hm, h⟩ := anyOf_true h
             exact .union e (((filterOf_some hf).1 m).mp hm).1 ((ih _ _ _ p h).mp rfl)
-        · rename_i e; exact .live e ((ih _ _ _ p h).mp rfl)
+        · rename_i e
+          split at h
+          · rename_i made; exact .live e made ((ih _ _ _ p h).mp rfl)
+          · simp at h
         · simp at h
       | false =>
         refine ⟨fun h => (by cases h), fun hf => ?_⟩
@@ -1637,13 +1672,13 @@ theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts
             cases b with
             | true => exact (ih _ _ _ p (anyOf_false h _ (((filterOf_some hf).1 _).mpr ⟨m, hb⟩))).mpr f
             | false => exact absurd f (looksLike_false wm _ _ _ hb)
-        | live e f =>
-          simp only [accepts, e] at h
+        | live e made f =>
+          simp only [accepts, e, made, ite_true] at h
           exact (ih _ _ _ p h).mpr f
 
 theorem mem_accepting (wm : WellMade table) (p : Proper v)
-    (h : filterOf (accepts writesNumber table fuel · v) Ts = some accepting) (T : Ref) :
-    T ∈ accepting ↔ T ∈ Ts ∧ Fits writesNumber table T v := by
+    (h : filterOf (accepts facts table fuel · v) Ts = some accepting) (T : Ref) :
+    T ∈ accepting ↔ T ∈ Ts ∧ Fits facts table T v := by
   obtain ⟨a, b⟩ := filterOf_some h
   rw [a]
   constructor
@@ -1654,22 +1689,22 @@ theorem mem_accepting (wm : WellMade table) (p : Proper v)
     subst this; exact ⟨m, e⟩
 
 section
-variable (writesNumber : Text → Bool) (table : Table)
+variable (facts : Facts) (table : Table)
 
 /-- `T` gives a type to the place `path` of `v`. -/
 inductive Declares : Ref → Value → List Step → Prop where
   | here : Declares T v []
-  | inside : Inside v step u → InsideType writesNumber table T v step U → Declares U u path →
+  | inside : Inside v step u → InsideType facts table T v step U → Declares U u path →
       Declares T v (step :: path)
-  | member : table n = .union members → m ∈ members → Fits writesNumber table m v → Declares m v path →
+  | member : table n = .union members → m ∈ members → Fits facts table m v → Declares m v path →
       Declares (.place n) v path
 
 /-- `u`, at `path` of `v`, has the type at the place `n` of the table, which is that of a live value. -/
 inductive ChecksLater : Ref → Value → List Step → Value → Nat → Prop where
   | here : table n = .live value later → ChecksLater (.place n) v [] v n
-  | inside : Inside v step w → InsideType writesNumber table T v step U → ChecksLater U w path u n →
+  | inside : Inside v step w → InsideType facts table T v step U → ChecksLater U w path u n →
       ChecksLater T v (step :: path) u n
-  | member : table place = .union members → m ∈ members → Fits writesNumber table m v →
+  | member : table place = .union members → m ∈ members → Fits facts table m v →
       ChecksLater m v path u n → ChecksLater (.place place) v path u n
 end
 
@@ -1677,73 +1712,73 @@ end
 def Alone (table : Table) (T : Ref) : Prop := ∀ n members, T = .place n → table n ≠ .union members
 
 /-- `ls` are the types in `Ts` that `v` is of, without unions. -/
-structure Leaves (writesNumber : Text → Bool) (table : Table) (Ts ls : List Ref) (v : Value) : Prop where
+structure Leaves (facts : Facts) (table : Table) (Ts ls : List Ref) (v : Value) : Prop where
   some : Ts ≠ [] → ls ≠ []
-  fits : ∀ l ∈ ls, Fits writesNumber table l v
+  fits : ∀ l ∈ ls, Fits facts table l v
   alone : ∀ l ∈ ls, Alone table l
-  declares : ∀ path, (∃ T ∈ Ts, Declares writesNumber table T v path) ↔ ∃ l ∈ ls, Declares writesNumber table l v path
-  up : ∀ w, (∀ l ∈ ls, Fits writesNumber table l w) → ∀ T ∈ Ts, Fits writesNumber table T w
+  declares : ∀ path, (∃ T ∈ Ts, Declares facts table T v path) ↔ ∃ l ∈ ls, Declares facts table l v path
+  up : ∀ w, (∀ l ∈ ls, Fits facts table l w) → ∀ T ∈ Ts, Fits facts table T w
   /-- One of them is enough. -/
-  fitsUp : ∀ w, ∀ l ∈ ls, Fits writesNumber table l w → ∃ T ∈ Ts, Fits writesNumber table T w
-  declaresUp : ∀ w path, ∀ l ∈ ls, Fits writesNumber table l w → Declares writesNumber table l w path →
-    ∃ T ∈ Ts, Declares writesNumber table T w path
+  fitsUp : ∀ w, ∀ l ∈ ls, Fits facts table l w → ∃ T ∈ Ts, Fits facts table T w
+  declaresUp : ∀ w path, ∀ l ∈ ls, Fits facts table l w → Declares facts table l w path →
+    ∃ T ∈ Ts, Declares facts table T w path
 
 /-- What `readAsAllOf()` makes of `v`: `w` is right for `Ts`. -/
-structure Good (writesNumber : Text → Bool) (table : Table) (Ts : List Ref) (v w : Value) : Prop where
+structure Good (facts : Facts) (table : Table) (Ts : List Ref) (v w : Value) : Prop where
   less : Less w v
-  fits : ∀ T ∈ Ts, Fits writesNumber table T w
-  kept : ∀ path, (∃ u, At w path u) ↔ (∃ u, At v path u) ∧ ∃ T ∈ Ts, Declares writesNumber table T v path
-  declared : ∀ path u, At w path u → ∃ T ∈ Ts, Declares writesNumber table T w path
+  fits : ∀ T ∈ Ts, Fits facts table T w
+  kept : ∀ path, (∃ u, At w path u) ↔ (∃ u, At v path u) ∧ ∃ T ∈ Ts, Declares facts table T v path
+  declared : ∀ path u, At w path u → ∃ T ∈ Ts, Declares facts table T w path
 
 /-- Nothing has to be left out of `v`. -/
-def Whole (writesNumber : Text → Bool) (table : Table) (drops : Bool) (Ts : List Ref) (v : Value) : Prop :=
-  drops = false ∨ ∀ path u, At v path u → ∃ T ∈ Ts, Declares writesNumber table T v path
+def Whole (facts : Facts) (table : Table) (drops : Bool) (Ts : List Ref) (v : Value) : Prop :=
+  drops = false ∨ ∀ path u, At v path u → ∃ T ∈ Ts, Declares facts table T v path
 
 /-- `Us` are the types that `ls` give to what `s` leads to in `v`. -/
-def TypesOf (writesNumber : Text → Bool) (table : Table) (ls : List Ref) (v : Value) (s : Step)
+def TypesOf (facts : Facts) (table : Table) (ls : List Ref) (v : Value) (s : Step)
     (Us : List Ref) : Prop :=
-  ∀ U, U ∈ Us ↔ ∃ l ∈ ls, InsideType writesNumber table l v s U
+  ∀ U, U ∈ Us ↔ ∃ l ∈ ls, InsideType facts table l v s U
 
 /-- `w` is right for what `s` leads to in `v`, which is `u`. -/
-def Related (writesNumber : Text → Bool) (table : Table) (ls : List Ref) (v : Value) (s : Step) (u w : Value) : Prop :=
-  ∃ Us, Us ≠ [] ∧ TypesOf writesNumber table ls v s Us ∧ Good writesNumber table Us u w
+def Related (facts : Facts) (table : Table) (ls : List Ref) (v : Value) (s : Step) (u w : Value) : Prop :=
+  ∃ Us, Us ≠ [] ∧ TypesOf facts table ls v s Us ∧ Good facts table Us u w
 
 /-- What's proven about `readAsAllOf()` for less fuel -/
-def Works (writesNumber : Text → Bool) (table : Table) (drops : Bool) (rd : List Ref → Value → Read Value) : Prop :=
-  ∀ Ts v, Proper v → Ts ≠ [] → (∀ T ∈ Ts, Fits writesNumber table T v) →
-    (∀ w, rd Ts v = .gets w → Good writesNumber table Ts v w ∧ (Whole writesNumber table drops Ts v → w = v)) ∧
-    (rd Ts v = .refused → ¬ Whole writesNumber table true Ts v ∧ drops = false)
+def Works (facts : Facts) (table : Table) (drops : Bool) (rd : List Ref → Value → Read Value) : Prop :=
+  ∀ Ts v, Proper v → Ts ≠ [] → (∀ T ∈ Ts, Fits facts table T v) →
+    (∀ w, rd Ts v = .gets w → Good facts table Ts v w ∧ (Whole facts table drops Ts v → w = v)) ∧
+    (rd Ts v = .refused → ¬ Whole facts table true Ts v ∧ drops = false)
 
 /-! ## What's inside a value and inside a type -/
 
-theorem fits_object (f : Fits writesNumber table (.place n) v) (e : table n = .object types indexes) :
-    ∃ fields, v = .object fields ∧ (∀ k T, types.lookup k = some T → Fits writesNumber table T (getField fields k)) ∧
-      ∀ k v T, (k, v) ∈ fields → FieldType writesNumber table types indexes k T → Fits writesNumber table T v := by
+theorem fits_object (f : Fits facts table (.place n) v) (e : table n = .object types indexes) :
+    ∃ fields, v = .object fields ∧ (∀ k T, types.lookup k = some T → Fits facts table T (getField fields k)) ∧
+      ∀ k v T, (k, v) ∈ fields → FieldType facts table types indexes k T → Fits facts table T v := by
   cases f with
   | object e' a b => rw [e] at e'; cases e'; exact ⟨_, rfl, a, b⟩
   | _ => simp_all
 
-theorem fits_list (f : Fits writesNumber table (.place n) v) (e : table n = .list first rest last) :
+theorem fits_list (f : Fits facts table (.place n) v) (e : table n = .list first rest last) :
     ∃ items, v = .list items ∧ ∀ i, i < countItems items.length first last →
-      Fits writesNumber table (itemType first rest last (countItems items.length first last) i) (getItem items i) := by
+      Fits facts table (itemType first rest last (countItems items.length first last) i) (getItem items i) := by
   cases f with
   | list e' a => rw [e] at e'; cases e'; exact ⟨_, rfl, a⟩
   | _ => simp_all
 
-theorem fits_map (f : Fits writesNumber table (.place n) v) (e : table n = .map item) :
-    ∃ entries, v = .map entries ∧ ∀ k u, (k, u) ∈ entries → Fits writesNumber table item (.list [k, u]) := by
+theorem fits_map (f : Fits facts table (.place n) v) (e : table n = .map item) :
+    ∃ entries, v = .map entries ∧ ∀ k u, (k, u) ∈ entries → Fits facts table item (.list [k, u]) := by
   cases f with
   | map e' a => rw [e] at e'; cases e'; exact ⟨_, rfl, a⟩
   | _ => simp_all
 
-theorem fits_set (f : Fits writesNumber table (.place n) v) (e : table n = .set item) :
-    ∃ items, v = .set items ∧ ∀ u, u ∈ items → Fits writesNumber table item u := by
+theorem fits_set (f : Fits facts table (.place n) v) (e : table n = .set item) :
+    ∃ items, v = .set items ∧ ∀ u, u ∈ items → Fits facts table item u := by
   cases f with
   | set e' a => rw [e] at e'; cases e'; exact ⟨_, rfl, a⟩
   | _ => simp_all
 
-theorem insideType_fits (f : Fits writesNumber table l v) (i : Inside v s u)
-    (t : InsideType writesNumber table l v s T) : Fits writesNumber table T u := by
+theorem insideType_fits (f : Fits facts table l v) (i : Inside v s u)
+    (t : InsideType facts table l v s T) : Fits facts table T u := by
   cases t with
   | field e ft =>
     obtain ⟨_, h, _, b⟩ := fits_object f e
@@ -1762,15 +1797,15 @@ theorem insideType_fits (f : Fits writesNumber table l v) (i : Inside v s u)
   | anything => exact .scalar rfl
 
 theorem declares_inside (a : Alone table l) (p : Proper v) (i : Inside v s u)
-    (d : Declares writesNumber table l v (s :: path)) :
-    ∃ T, InsideType writesNumber table l v s T ∧ Declares writesNumber table T u path := by
+    (d : Declares facts table l v (s :: path)) :
+    ∃ T, InsideType facts table l v s T ∧ Declares facts table T u path := by
   generalize h : s :: path = whole at d
   cases d with
   | here => cases h
   | inside j t d => cases h; cases inside_unique p i j; exact ⟨_, t, d⟩
   | member e => exact absurd e (a _ _ rfl)
 
-theorem anything_declares (h : allowsAnything l = true) (a : At v path u) : Declares writesNumber table l v path := by
+theorem anything_declares (h : allowsAnything l = true) (a : At v path u) : Declares facts table l v path := by
   induction a generalizing l with
   | here => exact .here
   | inside i _ ih =>
@@ -1781,8 +1816,8 @@ theorem anything_declares (h : allowsAnything l = true) (a : At v path u) : Decl
 /-! ## `getAccepting()` -/
 
 theorem leaves_flatMap {f : Ref → Option (List Ref)} (h : flatMapOf f Ts = some ls)
-    (each : ∀ T ∈ Ts, ∀ ls, f T = some ls → Leaves writesNumber table [T] ls v) :
-    Leaves writesNumber table Ts ls v := by
+    (each : ∀ T ∈ Ts, ∀ ls, f T = some ls → Leaves facts table [T] ls v) :
+    Leaves facts table Ts ls v := by
   obtain ⟨a, b⟩ := flatMapOf_some h
   constructor
   · intro ne
@@ -1821,7 +1856,7 @@ theorem leaves_flatMap {f : Ref → Option (List Ref)} (h : flatMapOf f Ts = som
     cases List.mem_singleton.mp m'
     exact ⟨T, m, d⟩
 
-theorem leaves_alone (a : Alone table T) (f : Fits writesNumber table T v) : Leaves writesNumber table [T] [T] v := by
+theorem leaves_alone (a : Alone table T) (f : Fits facts table T v) : Leaves facts table [T] [T] v := by
   constructor
   · simp
   · simpa using f
@@ -1831,8 +1866,8 @@ theorem leaves_alone (a : Alone table T) (f : Fits writesNumber table T v) : Lea
   · intro w l m f; exact ⟨l, m, f⟩
   · intro w path l m f d; exact ⟨l, m, d⟩
 
-theorem getAccepting_some (wm : WellMade table) (p : Proper v) : ∀ fuel T ls, Fits writesNumber table T v →
-    getAccepting writesNumber table fuel T v = some ls → Leaves writesNumber table [T] ls v := by
+theorem getAccepting_some (wm : WellMade table) (p : Proper v) : ∀ fuel T ls, Fits facts table T v →
+    getAccepting facts table fuel T v = some ls → Leaves facts table [T] ls v := by
   intro fuel
   induction fuel with
   | zero => intro T ls _ h; simp [getAccepting] at h
@@ -1850,7 +1885,7 @@ theorem getAccepting_some (wm : WellMade table) (p : Proper v) : ∀ fuel T ls, 
         · simp at h
         · rename_i accepting ha
           have mem := mem_accepting wm p ha
-          have all : Leaves writesNumber table accepting ls v :=
+          have all : Leaves facts table accepting ls v :=
             leaves_flatMap h fun T m ls h => ih T ls ((mem T).mp m).2 h
           have any : accepting ≠ [] := by
             cases f with
@@ -1879,7 +1914,7 @@ theorem getAccepting_some (wm : WellMade table) (p : Proper v) : ∀ fuel T ls, 
             obtain ⟨T, m, f⟩ := all.fitsUp w l ml f
             exact ⟨_, by simp, .union e ((mem T).mp m).1 f⟩
           · intro w path l ml f' d
-            have : ∃ T ∈ accepting, Fits writesNumber table T w ∧ Declares writesNumber table T w path := by
+            have : ∃ T ∈ accepting, Fits facts table T w ∧ Declares facts table T w path := by
               obtain ⟨T, m, zs, e', ml⟩ := ((flatMapOf_some h).1 l).mp ml
               have one := ih T zs ((mem T).mp m).2 e'
               obtain ⟨T', m', d⟩ := one.declaresUp w path l ml f' d
@@ -1895,12 +1930,12 @@ theorem getAccepting_some (wm : WellMade table) (p : Proper v) : ∀ fuel T ls, 
 /-! ## `readAsAllOf()` -/
 
 theorem good_of_children {ls : List Ref} (alone : ∀ l ∈ ls, Alone table l) (some : ls ≠ []) (p : Proper v)
-    (less : Less w v) (fits : ∀ l ∈ ls, Fits writesNumber table l w)
-    (down : ∀ s x, Inside w s x → ∃ u, Inside v s u ∧ Related writesNumber table ls v s u x)
-    (up : ∀ s u, Inside v s u → (∃ l ∈ ls, ∃ T, InsideType writesNumber table l v s T) →
-      ∃ x, Inside w s x ∧ Related writesNumber table ls v s u x)
-    (same : ∀ l ∈ ls, ∀ s T, InsideType writesNumber table l v s T → InsideType writesNumber table l w s T) :
-    Good writesNumber table ls v w := by
+    (less : Less w v) (fits : ∀ l ∈ ls, Fits facts table l w)
+    (down : ∀ s x, Inside w s x → ∃ u, Inside v s u ∧ Related facts table ls v s u x)
+    (up : ∀ s u, Inside v s u → (∃ l ∈ ls, ∃ T, InsideType facts table l v s T) →
+      ∃ x, Inside w s x ∧ Related facts table ls v s u x)
+    (same : ∀ l ∈ ls, ∀ s T, InsideType facts table l v s T → InsideType facts table l w s T) :
+    Good facts table ls v w := by
   obtain ⟨l0, m0⟩ := List.exists_mem_of_ne_nil _ some
   refine ⟨less, fits, fun path => ⟨?_, ?_⟩, ?_⟩
   · rintro ⟨x, a⟩
@@ -1929,10 +1964,10 @@ theorem good_of_children {ls : List Ref} (alone : ∀ l ∈ ls, Alone table l) (
       exact ⟨l, ml, .inside i (same l ml _ _ t) d⟩
 
 theorem whole_inside {ls : List Ref} (alone : ∀ l ∈ ls, Alone table l) (p : Proper v) (i : Inside v s u)
-    (types : TypesOf writesNumber table ls v s Us) (h : Whole writesNumber table drops ls v) :
-    Whole writesNumber table drops Us u ∧ (drops = true → Us ≠ []) := by
-  have down : (∀ path u, At v path u → ∃ T ∈ ls, Declares writesNumber table T v path) →
-      ∀ path x, At u path x → ∃ T ∈ Us, Declares writesNumber table T u path := fun h path x a => by
+    (types : TypesOf facts table ls v s Us) (h : Whole facts table drops ls v) :
+    Whole facts table drops Us u ∧ (drops = true → Us ≠ []) := by
+  have down : (∀ path u, At v path u → ∃ T ∈ ls, Declares facts table T v path) →
+      ∀ path x, At u path x → ∃ T ∈ Us, Declares facts table T u path := fun h path x a => by
     obtain ⟨l, m, d⟩ := h _ _ (.inside i a)
     obtain ⟨T, t, d⟩ := declares_inside (alone l m) p i d
     exact ⟨T, (types T).mpr ⟨l, m, t⟩, d⟩
@@ -1946,59 +1981,59 @@ theorem inside_none (h : ∀ s u, ¬ Inside v s u) (a : At v path u) : path = []
   | here => rfl
   | inside i _ => exact absurd i (h _ _)
 
-theorem good_leaf {ls : List Ref} (fits : ∀ l ∈ ls, Fits writesNumber table l v)
-    (h : ∀ path u, At v path u → ∃ T ∈ ls, Declares writesNumber table T v path) : Good writesNumber table ls v v :=
+theorem good_leaf {ls : List Ref} (fits : ∀ l ∈ ls, Fits facts table l v)
+    (h : ∀ path u, At v path u → ∃ T ∈ ls, Declares facts table T v path) : Good facts table ls v v :=
   ⟨.same, fits, fun path => ⟨fun ⟨u, a⟩ => ⟨⟨u, a⟩, h path u a⟩, fun ⟨a, _⟩ => a⟩, h⟩
 
-theorem leaf_scalar {s : Scalar} (f : Fits writesNumber table (.name s) v) (i : Inside v st u) :
+theorem leaf_scalar {s : Scalar} (f : Fits facts table (.name s) v) (i : Inside v st u) :
     allowsAnything (.name s) = true := by
   cases f with | scalar h => cases i <;> cases s <;> simp_all [isOfScalar, allowsAnything]
 
-theorem leaf_object (wm : WellMade table) (f : Fits writesNumber table l (.object fields)) (a : Alone table l)
+theorem leaf_object (f : Fits facts table l (.object fields)) (a : Alone table l)
     (n : allowsAnything l = false) : ∃ n types indexes, l = .place n ∧ table n = .object types indexes := by
   generalize h : Value.object fields = v at f
   cases f with
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | object e => exact ⟨_, _, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e f => subst h; obtain ⟨_, _, h⟩ := liveValue_isOf wm e f; cases h
+  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
-theorem leaf_list (wm : WellMade table) (f : Fits writesNumber table l (.list items)) (a : Alone table l)
+theorem leaf_list (f : Fits facts table l (.list items)) (a : Alone table l)
     (n : allowsAnything l = false) : ∃ n first rest last, l = .place n ∧ table n = .list first rest last := by
   generalize h : Value.list items = v at f
   cases f with
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | list e => exact ⟨_, _, _, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e f => subst h; obtain ⟨_, _, h⟩ := liveValue_isOf wm e f; cases h
+  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
-theorem leaf_map (wm : WellMade table) (f : Fits writesNumber table l (.map entries)) (a : Alone table l)
+theorem leaf_map (f : Fits facts table l (.map entries)) (a : Alone table l)
     (n : allowsAnything l = false) : ∃ n item, l = .place n ∧ table n = .map item := by
   generalize h : Value.map entries = v at f
   cases f with
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | map e => exact ⟨_, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e f => subst h; obtain ⟨_, _, h⟩ := liveValue_isOf wm e f; cases h
+  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
-theorem leaf_set (wm : WellMade table) (f : Fits writesNumber table l (.set items)) (a : Alone table l)
+theorem leaf_set (f : Fits facts table l (.set items)) (a : Alone table l)
     (n : allowsAnything l = false) : ∃ n item, l = .place n ∧ table n = .set item := by
   generalize h : Value.set items = v at f
   cases f with
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | set e => exact ⟨_, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e f => subst h; obtain ⟨_, _, h⟩ := liveValue_isOf wm e f; cases h
+  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
-theorem declares_iff : Declares writesNumber table T v path ↔ ∃ U, TypeAt writesNumber table T v path U := by
+theorem declares_iff : Declares facts table T v path ↔ ∃ U, TypeAt facts table T v path U := by
   constructor
   · intro h
     induction h with
@@ -2011,8 +2046,8 @@ theorem declares_iff : Declares writesNumber table T v path ↔ ∃ U, TypeAt wr
     | inside i t _ ih => exact .inside i t ih
     | member e m f _ ih => exact .member e m f ih
 
-theorem checksLater_iff (p : Proper v) : ChecksLater writesNumber table T v path u n ↔
-    At v path u ∧ TypeAt writesNumber table T v path (.place n) ∧ IsLive table n := by
+theorem checksLater_iff (p : Proper v) : ChecksLater facts table T v path u n ↔
+    At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsLive table n := by
   constructor
   · intro h
     induction h with
@@ -2052,9 +2087,9 @@ theorem findOf_none {f : α → Option Bool} : ∀ {xs}, findOf f xs = none → 
     · simp at h
     · obtain ⟨y, m, e⟩ := findOf_none h; exact ⟨y, List.mem_cons_of_mem _ m, e⟩
 
-theorem findsUndeclared_false (wm : WellMade table) : ∀ fuel T v, Proper v → Fits writesNumber table T v →
-    findsUndeclared writesNumber table fuel T v = some false →
-    ∀ path u, At v path u → Declares writesNumber table T v path := by
+theorem findsUndeclared_false (wm : WellMade table) : ∀ fuel T v, Proper v → Fits facts table T v →
+    findsUndeclared facts table fuel T v = some false →
+    ∀ path u, At v path u → Declares facts table T v path := by
   intro fuel
   induction fuel with
   | zero => intro T v _ _ h; simp [findsUndeclared] at h
@@ -2067,7 +2102,7 @@ theorem findsUndeclared_false (wm : WellMade table) : ∀ fuel T v, Proper v →
       | scalar _ => exact anything_declares (leaf_scalar f i) (.inside i a)
       | const _ => rename_i c _; cases c <;> cases i
       | template _ _ => cases i
-      | live e f => obtain ⟨_, _, rfl⟩ := liveValue_isOf wm e f; cases i
+      | live _ made _ => obtain ⟨_, _, rfl⟩ := isMade_isOpaque made; cases i
       | @object n types indexes fields e f1 f2 =>
         cases i with | field m =>
           rename_i k
@@ -2132,49 +2167,49 @@ theorem findsUndeclared_false (wm : WellMade table) : ∀ fuel T v, Proper v →
             exact .member e (((filterOf_some hf).1 _).mp mf).1 fm (ih _ v p fm h _ _ (.inside i a))
 
 /-- What `readAsAllOf()` knows when it looks inside: `ls` are types of `v`, neither unions nor `any` -/
-structure Plain (writesNumber : Text → Bool) (table : Table) (ls : List Ref) (v : Value) : Prop where
+structure Plain (facts : Facts) (table : Table) (ls : List Ref) (v : Value) : Prop where
   some : ls ≠ []
-  fits : ∀ l ∈ ls, Fits writesNumber table l v
+  fits : ∀ l ∈ ls, Fits facts table l v
   alone : ∀ l ∈ ls, Alone table l
   plain : ∀ l ∈ ls, allowsAnything l = false
   proper : Proper v
 
 /-! ## What's inside lists, objects, maps and sets -/
 
-theorem typesOf_item (wm : WellMade table) (h : Plain writesNumber table ls (.list items)) (i : Nat) :
-    TypesOf writesNumber table ls (.list items) (.item i) (ls.flatMap (getItemTypes table items.length i)) := by
+theorem typesOf_item (h : Plain facts table ls (.list items)) (i : Nat) :
+    TypesOf facts table ls (.list items) (.item i) (ls.flatMap (getItemTypes table items.length i)) := by
   intro U
   simp only [List.mem_flatMap]
   refine exists_congr fun l => and_congr_right fun m => ?_
-  obtain ⟨n, first, rest, last, rfl, e⟩ := leaf_list wm (h.fits l m) (h.alone l m) (h.plain l m)
+  obtain ⟨n, first, rest, last, rfl, e⟩ := leaf_list (h.fits l m) (h.alone l m) (h.plain l m)
   simp only [getItemTypes, e, List.mem_singleton]
   exact ⟨fun h => h ▸ .item e, fun h => by cases h with | item e' => rw [e] at e'; cases e'; rfl⟩
 
-theorem typesOf_entry (wm : WellMade table) (h : Plain writesNumber table ls (.map entries)) (i : Nat) :
-    TypesOf writesNumber table ls (.map entries) (.item i) (ls.flatMap (getEntryTypes table)) := by
+theorem typesOf_entry (h : Plain facts table ls (.map entries)) (i : Nat) :
+    TypesOf facts table ls (.map entries) (.item i) (ls.flatMap (getEntryTypes table)) := by
   intro U
   simp only [List.mem_flatMap]
   refine exists_congr fun l => and_congr_right fun m => ?_
-  obtain ⟨n, item, rfl, e⟩ := leaf_map wm (h.fits l m) (h.alone l m) (h.plain l m)
+  obtain ⟨n, item, rfl, e⟩ := leaf_map (h.fits l m) (h.alone l m) (h.plain l m)
   simp only [getEntryTypes, e, List.mem_singleton]
   exact ⟨fun h => h ▸ .entry e, fun h => by cases h with | entry e' => rw [e] at e'; cases e'; rfl⟩
 
-theorem typesOf_member (wm : WellMade table) (h : Plain writesNumber table ls (.set items)) (i : Nat) :
-    TypesOf writesNumber table ls (.set items) (.item i) (ls.flatMap (getEntryTypes table)) := by
+theorem typesOf_member (h : Plain facts table ls (.set items)) (i : Nat) :
+    TypesOf facts table ls (.set items) (.item i) (ls.flatMap (getEntryTypes table)) := by
   intro U
   simp only [List.mem_flatMap]
   refine exists_congr fun l => and_congr_right fun m => ?_
-  obtain ⟨n, item, rfl, e⟩ := leaf_set wm (h.fits l m) (h.alone l m) (h.plain l m)
+  obtain ⟨n, item, rfl, e⟩ := leaf_set (h.fits l m) (h.alone l m) (h.plain l m)
   simp only [getEntryTypes, e, List.mem_singleton]
   exact ⟨fun h => h ▸ .member e, fun h => by cases h with | member e' => rw [e] at e'; cases e'; rfl⟩
 
-theorem typesOf_field (wm : WellMade table) (h : Plain writesNumber table ls (.object fields))
-    (e : flatMapOf (getFieldTypes writesNumber table fuel k) ls = some Us) :
-    TypesOf writesNumber table ls (.object fields) (.field k) Us := by
+theorem typesOf_field (wm : WellMade table) (h : Plain facts table ls (.object fields))
+    (e : flatMapOf (getFieldTypes facts table fuel k) ls = some Us) :
+    TypesOf facts table ls (.object fields) (.field k) Us := by
   intro U
   rw [(flatMapOf_some e).1]
   refine exists_congr fun l => and_congr_right fun m => ?_
-  obtain ⟨n, types, indexes, rfl, e'⟩ := leaf_object wm (h.fits l m) (h.alone l m) (h.plain l m)
+  obtain ⟨n, types, indexes, rfl, e'⟩ := leaf_object (h.fits l m) (h.alone l m) (h.plain l m)
   simp only [getFieldTypes, e']
   constructor
   · rintro ⟨zs, h, m⟩; exact .field e' ((getTypes_some wm h U).mp m)
@@ -2186,39 +2221,39 @@ theorem typesOf_field (wm : WellMade table) (h : Plain writesNumber table ls (.o
       exact ⟨zs, h, (getTypes_some wm h U).mpr ft⟩
 
 /-- The types of an item, an entry, or a field that has one, accept it. -/
-theorem fits_inside (h : Plain writesNumber table ls v) (types : TypesOf writesNumber table ls v s Us)
-    (i : Inside v s u) : ∀ U ∈ Us, Fits writesNumber table U u := fun U m => by
+theorem fits_inside (h : Plain facts table ls v) (types : TypesOf facts table ls v s Us)
+    (i : Inside v s u) : ∀ U ∈ Us, Fits facts table U u := fun U m => by
   obtain ⟨l, ml, t⟩ := (types U).mp m
   exact insideType_fits (h.fits l ml) i t
 
-theorem some_item (h : Plain writesNumber table ls v) (types : TypesOf writesNumber table ls v s Us)
-    (t : ∀ l ∈ ls, ∃ U, InsideType writesNumber table l v s U) : Us ≠ [] := by
+theorem some_item (h : Plain facts table ls v) (types : TypesOf facts table ls v s Us)
+    (t : ∀ l ∈ ls, ∃ U, InsideType facts table l v s U) : Us ≠ [] := by
   obtain ⟨l, m⟩ := List.exists_mem_of_ne_nil _ h.some
   obtain ⟨U, t⟩ := t l m
   exact List.ne_nil_of_mem ((types U).mpr ⟨l, m, t⟩)
 
 /-- One child, read right -/
-theorem child_works (h : Plain writesNumber table ls v) (works : Works writesNumber table drops rd)
-    (types : TypesOf writesNumber table ls v s Us) (some : Us ≠ []) (i : Inside v s u) :
-    (∀ w, rd Us u = .gets w → Related writesNumber table ls v s u w ∧ (Whole writesNumber table drops ls v → w = u)) ∧
-    (rd Us u = .refused → ¬ Whole writesNumber table true ls v ∧ drops = false) := by
+theorem child_works (h : Plain facts table ls v) (works : Works facts table drops rd)
+    (types : TypesOf facts table ls v s Us) (some : Us ≠ []) (i : Inside v s u) :
+    (∀ w, rd Us u = .gets w → Related facts table ls v s u w ∧ (Whole facts table drops ls v → w = u)) ∧
+    (rd Us u = .refused → ¬ Whole facts table true ls v ∧ drops = false) := by
   obtain ⟨a, b⟩ := works Us u (h.proper.inside i) some (fits_inside h types i)
   refine ⟨fun w e => ⟨⟨Us, some, types, (a w e).1⟩, fun hw => (a w e).2 (whole_inside h.alone h.proper i types hw).1⟩,
     fun e => ⟨fun hw => (b e).1 (whole_inside h.alone h.proper i types hw).1, (b e).2⟩⟩
 
-theorem read_list (wm : WellMade table) (works : Works writesNumber table drops rd)
-    (h : Plain writesNumber table ls (.list items)) :
+theorem read_list (works : Works facts table drops rd)
+    (h : Plain facts table ls (.list items)) :
     (∀ out, readEach (fun (u, i) => rd (ls.flatMap (getItemTypes table items.length i)) u) items.zipIdx = .gets out →
-      Good writesNumber table ls (.list items) (.list out) ∧
-        (Whole writesNumber table drops ls (.list items) → Value.list out = .list items)) ∧
+      Good facts table ls (.list items) (.list out) ∧
+        (Whole facts table drops ls (.list items) → Value.list out = .list items)) ∧
     (readEach (fun (u, i) => rd (ls.flatMap (getItemTypes table items.length i)) u) items.zipIdx = .refused →
-      ¬ Whole writesNumber table true ls (.list items) ∧ drops = false) := by
+      ¬ Whole facts table true ls (.list items) ∧ drops = false) := by
   have entry : ∀ l ∈ ls, ∃ n first rest last, l = .place n ∧ table n = .list first rest last := fun l m =>
-    leaf_list wm (h.fits l m) (h.alone l m) (h.plain l m)
-  have some (i : Nat) : ls.flatMap (getItemTypes table items.length i) ≠ [] := some_item h (typesOf_item wm h i)
+    leaf_list (h.fits l m) (h.alone l m) (h.plain l m)
+  have some (i : Nat) : ls.flatMap (getItemTypes table items.length i) ≠ [] := some_item h (typesOf_item h i)
     fun l m => by obtain ⟨n, _, _, _, rfl, e⟩ := entry l m; exact ⟨_, .item e⟩
   have child (i : Nat) (u : Value) (m : items[i]? = Option.some u) :=
-    child_works h works (typesOf_item wm h i) (some i) (.item m)
+    child_works h works (typesOf_item h i) (some i) (.item m)
   constructor
   · intro out e
     obtain ⟨len, each⟩ := readEach_gets e
@@ -2263,7 +2298,7 @@ theorem read_list (wm : WellMade table) (works : Works writesNumber table drops 
       cases t with
       | item e =>
         rename_i i
-        have := InsideType.item (writesNumber := writesNumber) (items := out) (i := i) e
+        have := InsideType.item (facts := facts) (items := out) (i := i) e
         rw [len] at this; exact this
       | anything e => exact .anything e
     · congr 1
@@ -2275,19 +2310,19 @@ theorem read_list (wm : WellMade table) (works : Works writesNumber table drops 
     obtain ⟨⟨u, i⟩, m, e⟩ := readEach_refused e
     exact (child i u (List.mem_zipIdx_iff_getElem?.mp m)).2 e
 
-theorem read_set (wm : WellMade table) (works : Works writesNumber table drops rd)
-    (h : Plain writesNumber table ls (.set items)) :
+theorem read_set (works : Works facts table drops rd)
+    (h : Plain facts table ls (.set items)) :
     (∀ out, readEach (rd (ls.flatMap (getEntryTypes table))) items = .gets out →
-      Good writesNumber table ls (.set items) (.set out) ∧
-        (Whole writesNumber table drops ls (.set items) → Value.set out = .set items)) ∧
+      Good facts table ls (.set items) (.set out) ∧
+        (Whole facts table drops ls (.set items) → Value.set out = .set items)) ∧
     (readEach (rd (ls.flatMap (getEntryTypes table))) items = .refused →
-      ¬ Whole writesNumber table true ls (.set items) ∧ drops = false) := by
+      ¬ Whole facts table true ls (.set items) ∧ drops = false) := by
   have entry : ∀ l ∈ ls, ∃ n item, l = .place n ∧ table n = .set item := fun l m =>
-    leaf_set wm (h.fits l m) (h.alone l m) (h.plain l m)
-  have some : ls.flatMap (getEntryTypes table) ≠ [] := some_item h (typesOf_member wm h 0)
+    leaf_set (h.fits l m) (h.alone l m) (h.plain l m)
+  have some : ls.flatMap (getEntryTypes table) ≠ [] := some_item h (typesOf_member h 0)
     fun l m => by obtain ⟨n, _, rfl, e⟩ := entry l m; exact ⟨_, .member e⟩
   have child (i : Nat) (u : Value) (m : items[i]? = Option.some u) :=
-    child_works h works (typesOf_member wm h i) some (.member m)
+    child_works h works (typesOf_member h i) some (.member m)
   constructor
   · intro out e
     obtain ⟨len, each⟩ := readEach_gets e
@@ -2332,26 +2367,26 @@ theorem read_set (wm : WellMade table) (works : Works writesNumber table drops r
     obtain ⟨i, m⟩ := List.mem_iff_getElem?.mp m
     exact (child i u m).2 e
 
-theorem read_map (wm : WellMade table) (works : Works writesNumber table drops rd)
-    (h : Plain writesNumber table ls (.map entries)) :
+theorem read_map (works : Works facts table drops rd)
+    (h : Plain facts table ls (.map entries)) :
     (∀ out, readEach (fun (k, u) => rd (ls.flatMap (getEntryTypes table)) (.list [k, u])) entries = .gets out →
-      Good writesNumber table ls (.map entries) (.map (out.map toEntry)) ∧
-        (Whole writesNumber table drops ls (.map entries) → Value.map (out.map toEntry) = .map entries)) ∧
+      Good facts table ls (.map entries) (.map (out.map toEntry)) ∧
+        (Whole facts table drops ls (.map entries) → Value.map (out.map toEntry) = .map entries)) ∧
     (readEach (fun (k, u) => rd (ls.flatMap (getEntryTypes table)) (.list [k, u])) entries = .refused →
-      ¬ Whole writesNumber table true ls (.map entries) ∧ drops = false) := by
+      ¬ Whole facts table true ls (.map entries) ∧ drops = false) := by
   have entry : ∀ l ∈ ls, ∃ n item, l = .place n ∧ table n = .map item := fun l m =>
-    leaf_map wm (h.fits l m) (h.alone l m) (h.plain l m)
-  have some : ls.flatMap (getEntryTypes table) ≠ [] := some_item h (typesOf_entry wm h 0)
+    leaf_map (h.fits l m) (h.alone l m) (h.plain l m)
+  have some : ls.flatMap (getEntryTypes table) ≠ [] := some_item h (typesOf_entry h 0)
     fun l m => by obtain ⟨n, _, rfl, e⟩ := entry l m; exact ⟨_, .entry e⟩
   have child (i : Nat) (k u : Value) (m : entries[i]? = Option.some (k, u)) :=
-    child_works h works (typesOf_entry wm h i) some (.entry m)
+    child_works h works (typesOf_entry h i) some (.entry m)
   constructor
   · intro xs e
     obtain ⟨len, each⟩ := readEach_gets e
     have each (i : Nat) (k u l x : Value) (a : entries[i]? = Option.some (k, u))
         (b : (xs.map toEntry)[i]? = Option.some (l, x)) :
-        Related writesNumber table ls (.map entries) (.item i) (.list [k, u]) (.list [l, x]) ∧ Less l k ∧ Less x u ∧
-          (Whole writesNumber table drops ls (.map entries) → Value.list [l, x] = .list [k, u]) := by
+        Related facts table ls (.map entries) (.item i) (.list [k, u]) (.list [l, x]) ∧ Less l k ∧ Less x u ∧
+          (Whole facts table drops ls (.map entries) → Value.list [l, x] = .list [k, u]) := by
       simp only [List.getElem?_map, Option.map_eq_some_iff] at b
       obtain ⟨y, b, e⟩ := b
       obtain ⟨r, w⟩ := (child i k u a).1 y (each i (k, u) y a b)
@@ -2403,13 +2438,13 @@ theorem read_map (wm : WellMade table) (works : Works writesNumber table drops r
     obtain ⟨i, m⟩ := List.mem_iff_getElem?.mp m
     exact (child i k u m).2 e
 
-theorem readField_stops (e : readField writesNumber table drops rd fuel ls k u ≠ .running) :
-    ∃ Us, flatMapOf (getFieldTypes writesNumber table fuel k) ls = some Us ∧
-      ((Us = [] ∧ readField writesNumber table drops rd fuel ls k u = if drops then .gets none else .refused) ∨
-      (Us ≠ [] ∧ ((rd Us u = .refused ∧ readField writesNumber table drops rd fuel ls k u = .refused) ∨
-        ∃ w, rd Us u = .gets w ∧ readField writesNumber table drops rd fuel ls k u = .gets (some w)))) := by
+theorem readField_stops (e : readField facts table drops rd fuel ls k u ≠ .running) :
+    ∃ Us, flatMapOf (getFieldTypes facts table fuel k) ls = some Us ∧
+      ((Us = [] ∧ readField facts table drops rd fuel ls k u = if drops then .gets none else .refused) ∨
+      (Us ≠ [] ∧ ((rd Us u = .refused ∧ readField facts table drops rd fuel ls k u = .refused) ∨
+        ∃ w, rd Us u = .gets w ∧ readField facts table drops rd fuel ls k u = .gets (some w)))) := by
   unfold readField at e ⊢
-  cases h : flatMapOf (getFieldTypes writesNumber table fuel k) ls with
+  cases h : flatMapOf (getFieldTypes facts table fuel k) ls with
   | none => simp [h] at e
   | some Us =>
     cases Us with
@@ -2422,28 +2457,28 @@ theorem readField_stops (e : readField writesNumber table drops rd fuel ls k u �
       | refused => exact .inl ⟨rfl, rfl⟩
       | gets w => exact .inr ⟨w, rfl, rfl⟩
 
-theorem read_object (wm : WellMade table) (works : Works writesNumber table drops rd)
-    (h : Plain writesNumber table ls (.object fields)) :
-    (∀ out, readFields (readField writesNumber table drops rd fuel ls) fields = .gets out →
-      Good writesNumber table ls (.object fields) (.object out) ∧
-        (Whole writesNumber table drops ls (.object fields) → Value.object out = .object fields)) ∧
-    (readFields (readField writesNumber table drops rd fuel ls) fields = .refused →
-      ¬ Whole writesNumber table true ls (.object fields) ∧ drops = false) := by
+theorem read_object (wm : WellMade table) (works : Works facts table drops rd)
+    (h : Plain facts table ls (.object fields)) :
+    (∀ out, readFields (readField facts table drops rd fuel ls) fields = .gets out →
+      Good facts table ls (.object fields) (.object out) ∧
+        (Whole facts table drops ls (.object fields) → Value.object out = .object fields)) ∧
+    (readFields (readField facts table drops rd fuel ls) fields = .refused →
+      ¬ Whole facts table true ls (.object fields) ∧ drops = false) := by
   constructor
   · intro out e
     obtain ⟨mem, all, less, same⟩ := readFields_gets e
     have each (k : Text) (u w : Value) (m : (k, u) ∈ fields)
-        (e : readField writesNumber table drops rd fuel ls k u = .gets (some w)) :
-        Related writesNumber table ls (.object fields) (.field k) u w ∧
-          (Whole writesNumber table drops ls (.object fields) → w = u) := by
+        (e : readField facts table drops rd fuel ls k u = .gets (some w)) :
+        Related facts table ls (.object fields) (.field k) u w ∧
+          (Whole facts table drops ls (.object fields) → w = u) := by
       obtain ⟨Us, t, ⟨_, r⟩ | ⟨ne, ⟨_, r⟩ | ⟨w', r, r'⟩⟩⟩ := readField_stops (by rw [e]; simp)
       · rw [e] at r; split at r <;> cases r
       · rw [e] at r; cases r
       · rw [e] at r'; cases r'
         exact (child_works h works (typesOf_field wm h t) ne (.field m)).1 w r
     have up (k : Text) (u : Value) (m : (k, u) ∈ fields)
-        (t : ∃ l ∈ ls, ∃ T, InsideType writesNumber table l (.object fields) (.field k) T) :
-        ∃ w, readField writesNumber table drops rd fuel ls k u = .gets (some w) := by
+        (t : ∃ l ∈ ls, ∃ T, InsideType facts table l (.object fields) (.field k) T) :
+        ∃ w, readField facts table drops rd fuel ls k u = .gets (some w) := by
       obtain ⟨r, e⟩ := all k u m
       obtain ⟨Us, t', ⟨empty, _⟩ | ⟨_, ⟨_, r⟩ | ⟨w, _, r⟩⟩⟩ := readField_stops (by rw [e]; simp)
       · obtain ⟨l, m, T, t⟩ := t
@@ -2456,9 +2491,9 @@ theorem read_object (wm : WellMade table) (works : Works writesNumber table drop
       obtain ⟨_, _, _, good⟩ := (each k u w m e).1
       exact good.less
     · intro l m
-      obtain ⟨n, types, indexes, rfl, e⟩ := leaf_object wm (h.fits l m) (h.alone l m) (h.plain l m)
+      obtain ⟨n, types, indexes, rfl, e⟩ := leaf_object (h.fits l m) (h.alone l m) (h.plain l m)
       have fits (k : Text) (w : Value) (mw : (k, w) ∈ out) (T : Ref)
-          (ft : FieldType writesNumber table types indexes k T) : Fits writesNumber table T w := by
+          (ft : FieldType facts table types indexes k T) : Fits facts table T w := by
         obtain ⟨u, mu, r⟩ := (mem k w).mp mw
         obtain ⟨_, _, types, good⟩ := (each k u w mu r).1
         exact good.fits T ((types T).mpr ⟨_, m, .field e ft⟩)
@@ -2485,7 +2520,7 @@ theorem read_object (wm : WellMade table) (works : Works writesNumber table drop
       | field e ft => exact .field e ft
       | anything e => exact .anything e
     · rw [same fun k u mu => ?_]
-      have t : ∃ l ∈ ls, ∃ T, InsideType writesNumber table l (.object fields) (.field k) T := by
+      have t : ∃ l ∈ ls, ∃ T, InsideType facts table l (.object fields) (.field k) T := by
         obtain ⟨r, e⟩ := all k u mu
         obtain ⟨Us, t', c⟩ := readField_stops (by rw [e]; simp)
         have hw := whole_inside h.alone h.proper (.field mu) (typesOf_field wm h t') hw
@@ -2512,42 +2547,42 @@ theorem read_object (wm : WellMade table) (works : Works writesNumber table drop
     · rw [e] at r; cases r
 
 theorem works_all (wm : WellMade table) (drops : Bool) :
-    ∀ fuel, Works writesNumber table drops (readAsAllOf writesNumber table drops fuel) := by
+    ∀ fuel, Works facts table drops (readAsAllOf facts table drops fuel) := by
   intro fuel
   induction fuel with
   | zero => intro Ts v _ _ _; simp [readAsAllOf]
   | succ fuel ih =>
     intro Ts v p some fits
     unfold readAsAllOf
-    cases h : flatMapOf (getAccepting writesNumber table fuel · v) Ts with
+    cases h : flatMapOf (getAccepting facts table fuel · v) Ts with
     | none => simp
     | some ls =>
-      have lv : Leaves writesNumber table Ts ls v :=
+      have lv : Leaves facts table Ts ls v :=
         leaves_flatMap h fun T m ls h => getAccepting_some wm p fuel T ls (fits T m) h
-      have whole (d : Bool) : Whole writesNumber table d Ts v ↔ Whole writesNumber table d ls v := by
+      have whole (d : Bool) : Whole facts table d Ts v ↔ Whole facts table d ls v := by
         unfold Whole; simp only [lv.declares]
-      have good (w : Value) (g : Good writesNumber table ls v w) : Good writesNumber table Ts v w := by
+      have good (w : Value) (g : Good facts table ls v w) : Good facts table Ts v w := by
         refine ⟨g.less, lv.up w g.fits, fun path => ?_, fun path u a => ?_⟩
         · rw [lv.declares]; exact g.kept path
         · obtain ⟨l, m, d⟩ := g.declared path u a
           exact lv.declaresUp w path l m (g.fits l m) d
       suffices goal : ∀ r : Read Value,
-          ((∀ w, r = .gets w → Good writesNumber table ls v w ∧ (Whole writesNumber table drops ls v → w = v)) ∧
-            (r = .refused → ¬ Whole writesNumber table true ls v ∧ drops = false)) →
-          (∀ w, r = .gets w → Good writesNumber table Ts v w ∧ (Whole writesNumber table drops Ts v → w = v)) ∧
-            (r = .refused → ¬ Whole writesNumber table true Ts v ∧ drops = false) by
+          ((∀ w, r = .gets w → Good facts table ls v w ∧ (Whole facts table drops ls v → w = v)) ∧
+            (r = .refused → ¬ Whole facts table true ls v ∧ drops = false)) →
+          (∀ w, r = .gets w → Good facts table Ts v w ∧ (Whole facts table drops Ts v → w = v)) ∧
+            (r = .refused → ¬ Whole facts table true Ts v ∧ drops = false) by
         apply goal
-        have itself (d : ∀ path u, At v path u → ∃ T ∈ ls, Declares writesNumber table T v path) :
+        have itself (d : ∀ path u, At v path u → ∃ T ∈ ls, Declares facts table T v path) :
             (∀ w, Read.gets v = .gets w →
-                Good writesNumber table ls v w ∧ (Whole writesNumber table drops ls v → w = v)) ∧
-              (Read.gets v = .refused → ¬ Whole writesNumber table true ls v ∧ drops = false) :=
+                Good facts table ls v w ∧ (Whole facts table drops ls v → w = v)) ∧
+              (Read.gets v = .refused → ¬ Whole facts table true ls v ∧ drops = false) :=
           ⟨fun w e => by cases e; exact ⟨good_leaf lv.fits d, fun _ => rfl⟩, fun e => by cases e⟩
         by_cases any : ls.any allowsAnything = true
         · simp only [any, ite_true]
           obtain ⟨l, m, any⟩ := List.any_eq_true.mp any
           exact itself fun path u a => ⟨l, m, anything_declares any a⟩
         · simp only [any]
-          have plain : Plain writesNumber table ls v :=
+          have plain : Plain facts table ls v :=
             ⟨lv.some some, lv.fits, lv.alone, by simpa using any, p⟩
           have leaf (none : ∀ s u, ¬ Inside v s u) := itself fun path u a => by
             obtain ⟨l, m⟩ := List.exists_mem_of_ne_nil _ plain.some
@@ -2556,13 +2591,13 @@ theorem works_all (wm : WellMade table) (drops : Bool) :
           | object fields =>
             obtain ⟨a, b⟩ := read_object (fuel := fuel) wm ih plain
             simp only [Bool.false_eq_true, ite_false]
-            cases e : readFields (readField writesNumber table drops
-                (readAsAllOf writesNumber table drops fuel) fuel ls) fields with
+            cases e : readFields (readField facts table drops
+                (readAsAllOf facts table drops fuel) fuel ls) fields with
             | running => simp
             | refused => exact ⟨fun w e => (by cases e), fun _ => b e⟩
             | gets out => exact ⟨fun w e' => (by cases e'; exact a out e), fun e => by cases e⟩
           | list items =>
-            obtain ⟨a, b⟩ := read_list wm ih plain
+            obtain ⟨a, b⟩ := read_list ih plain
             simp only [Bool.false_eq_true, ite_false]
             generalize readEach _ _ = r at a b ⊢
             cases r with
@@ -2570,7 +2605,7 @@ theorem works_all (wm : WellMade table) (drops : Bool) :
             | refused => exact ⟨fun w e => (by cases e), fun _ => b rfl⟩
             | gets out => exact ⟨fun w e' => (by cases e'; exact a out rfl), fun e => by cases e⟩
           | map entries =>
-            obtain ⟨a, b⟩ := read_map wm ih plain
+            obtain ⟨a, b⟩ := read_map ih plain
             simp only [Bool.false_eq_true, ite_false]
             generalize readEach _ _ = r at a b ⊢
             cases r with
@@ -2578,7 +2613,7 @@ theorem works_all (wm : WellMade table) (drops : Bool) :
             | refused => exact ⟨fun w e => (by cases e), fun _ => b rfl⟩
             | gets out => exact ⟨fun w e' => (by cases e'; exact a out rfl), fun e => by cases e⟩
           | set items =>
-            obtain ⟨a, b⟩ := read_set wm ih plain
+            obtain ⟨a, b⟩ := read_set ih plain
             simp only [Bool.false_eq_true, ite_false]
             generalize readEach _ _ = r at a b ⊢
             cases r with
@@ -2591,23 +2626,23 @@ theorem works_all (wm : WellMade table) (drops : Bool) :
       exact (b e).1 ((whole _).mp hw)
 
 theorem readAsOneOf_spec (wm : WellMade table) (p : Proper v) :
-    (∀ w, readAsOneOf writesNumber table drops fuel Ts v = .gets w → ∃ A, A ≠ [] ∧
-      (∀ T, T ∈ A ↔ T ∈ Ts ∧ Fits writesNumber table T v) ∧ Good writesNumber table A v w ∧
-      (Whole writesNumber table drops A v → w = v)) ∧
-    (readAsOneOf writesNumber table drops fuel Ts v = .refused → (∀ T ∈ Ts, ¬ Fits writesNumber table T v) ∨
-      ∃ A, (∀ T, T ∈ A ↔ T ∈ Ts ∧ Fits writesNumber table T v) ∧ ¬ Whole writesNumber table true A v ∧
+    (∀ w, readAsOneOf facts table drops fuel Ts v = .gets w → ∃ A, A ≠ [] ∧
+      (∀ T, T ∈ A ↔ T ∈ Ts ∧ Fits facts table T v) ∧ Good facts table A v w ∧
+      (Whole facts table drops A v → w = v)) ∧
+    (readAsOneOf facts table drops fuel Ts v = .refused → (∀ T ∈ Ts, ¬ Fits facts table T v) ∨
+      ∃ A, (∀ T, T ∈ A ↔ T ∈ Ts ∧ Fits facts table T v) ∧ ¬ Whole facts table true A v ∧
         drops = false) := by
   unfold readAsOneOf
-  cases h : filterOf (accepts writesNumber table fuel · v) Ts with
+  cases h : filterOf (accepts facts table fuel · v) Ts with
   | none => simp
   | some A =>
     have mem := mem_accepting wm p h
     cases A with
     | nil => exact ⟨fun w e => (by cases e), fun _ => .inl fun T m f => by have := (mem T).mpr ⟨m, f⟩; cases this⟩
     | cons T A =>
-      have fits : ∀ U ∈ T :: A, Fits writesNumber table U v := fun U m => ((mem U).mp m).2
+      have fits : ∀ U ∈ T :: A, Fits facts table U v := fun U m => ((mem U).mp m).2
       simp only
-      cases h : findsUndeclared writesNumber table fuel T v with
+      cases h : findsUndeclared facts table fuel T v with
       | none => simp
       | some found =>
         cases found with
@@ -2617,12 +2652,12 @@ theorem readAsOneOf_spec (wm : WellMade table) (p : Proper v) :
           cases e
           exact ⟨T :: A, by simp, mem, good_leaf fits (fun path u a => ⟨T, by simp, all path u a⟩), fun _ => rfl⟩
         | true =>
-          obtain ⟨a, b⟩ := works_all (writesNumber := writesNumber) wm drops fuel (T :: A) v p (by simp) fits
+          obtain ⟨a, b⟩ := works_all (facts := facts) wm drops fuel (T :: A) v p (by simp) fits
           exact ⟨fun w e => ⟨T :: A, by simp, mem, a w e⟩, fun e => .inr ⟨T :: A, mem, b e⟩⟩
 
 theorem exact : Exact := by
-  intro writesNumber table fuel T v wm p
-  obtain ⟨a, b⟩ := readAsOneOf_spec (writesNumber := writesNumber) (drops := false) (fuel := fuel) (Ts := [T]) wm p
+  intro facts table fuel T v wm p
+  obtain ⟨a, b⟩ := readAsOneOf_spec (facts := facts) (drops := false) (fuel := fuel) (Ts := [T]) wm p
   constructor
   · intro w e
     obtain ⟨A, _, mem, good, same⟩ := a w e
@@ -2640,8 +2675,8 @@ theorem exact : Exact := by
     · exact h (.inr fun path u at_ => ⟨T, (mem T).mpr ⟨by simp, f⟩, declares_iff.mpr (d path u at_)⟩)
 
 theorem drops : Drops := by
-  intro writesNumber table fuel T v wm p
-  obtain ⟨a, b⟩ := readAsOneOf_spec (writesNumber := writesNumber) (drops := true) (fuel := fuel) (Ts := [T]) wm p
+  intro facts table fuel T v wm p
+  obtain ⟨a, b⟩ := readAsOneOf_spec (facts := facts) (drops := true) (fuel := fuel) (Ts := [T]) wm p
   constructor
   · intro w e
     obtain ⟨A, some, mem, good, _⟩ := a w e
@@ -2660,18 +2695,18 @@ theorem drops : Drops := by
     · cases h
 
 theorem dropsNothingElse : DropsNothingElse := by
-  intro writesNumber table fuel T v w wm p ⟨f, d⟩ e
-  obtain ⟨A, _, mem, _, same⟩ := (readAsOneOf_spec (writesNumber := writesNumber) wm p).1 w e
+  intro facts table fuel T v w wm p ⟨f, d⟩ e
+  obtain ⟨A, _, mem, _, same⟩ := (readAsOneOf_spec (facts := facts) wm p).1 w e
   exact same (.inr fun path u at_ => ⟨T, (mem T).mpr ⟨by simp, f⟩, declares_iff.mpr (d path u at_)⟩)
 
 theorem checksWhatFollows : ChecksWhatFollows := by
-  intro writesNumber table fuel ns name v w wm p e
+  intro facts table fuel ns name v w wm p e
   unfold checkLater at e
   split at e
   · rename_i none
     cases e
     exact ⟨rfl, fun ⟨T, m⟩ => by rw [none] at m; cases m⟩
-  · obtain ⟨A, some, mem, good, same⟩ := (readAsOneOf_spec (writesNumber := writesNumber) wm p).1 w e
+  · obtain ⟨A, some, mem, good, same⟩ := (readAsOneOf_spec wm p).1 w e
     cases same (.inl rfl)
     obtain ⟨T, m⟩ := List.exists_mem_of_ne_nil _ some
     refine ⟨rfl, fun _ => ⟨⟨T, (mem T).mp m⟩, fun path u at_ => ?_⟩⟩
@@ -2686,24 +2721,24 @@ theorem mem_under : (path, x) ∈ under s found ↔ ∃ rest, path = s :: rest �
   · rintro ⟨rest, y, z, m, rfl, rfl⟩; exact ⟨rest, rfl, m⟩
   · rintro ⟨rest, rfl, m⟩; exact ⟨rest, x.1, x.2, m, rfl, rfl⟩
 
-theorem name_checksNothing (h : ChecksLater writesNumber table T v path u n) (e : T = .name s) : False := by
+theorem name_checksNothing (h : ChecksLater facts table T v path u n) (e : T = .name s) : False := by
   induction h generalizing s with
   | here => cases e
   | inside _ t _ ih => subst e; cases t with | anything => exact ih rfl
   | member => cases e
 
-theorem checksLater_place (h : ChecksLater writesNumber table (.place n) v path u m) :
+theorem checksLater_place (h : ChecksLater facts table (.place n) v path u m) :
     (∃ value later, table n = .live value later ∧ path = [] ∧ u = v ∧ m = n) ∨
-    (∃ s rest w U, path = s :: rest ∧ Inside v s w ∧ InsideType writesNumber table (.place n) v s U ∧
-      ChecksLater writesNumber table U w rest u m) ∨
-    (∃ members T, table n = .union members ∧ T ∈ members ∧ Fits writesNumber table T v ∧
-      ChecksLater writesNumber table T v path u m) := by
+    (∃ s rest w U, path = s :: rest ∧ Inside v s w ∧ InsideType facts table (.place n) v s U ∧
+      ChecksLater facts table U w rest u m) ∨
+    (∃ members T, table n = .union members ∧ T ∈ members ∧ Fits facts table T v ∧
+      ChecksLater facts table T v path u m) := by
   cases h with
   | here e => exact .inl ⟨_, _, e, rfl, rfl, rfl⟩
   | inside i t h => exact .inr (.inl ⟨_, _, _, _, rfl, i, t, h⟩)
   | member e m f h => exact .inr (.inr ⟨_, _, e, m, f, h⟩)
 
-theorem insideType_entry (t : InsideType writesNumber table (.place n) v s U) :
+theorem insideType_entry (t : InsideType facts table (.place n) v s U) :
     (∃ a b, table n = .object a b) ∨ (∃ a b c, table n = .list a b c) ∨ (∃ a, table n = .map a) ∨
       ∃ a, table n = .set a := by
   cases t with
@@ -2717,9 +2752,9 @@ theorem live_inside {γ : Type} {g : γ → Option (List (List Step × Value × 
     (right : γ → Step → Value → Prop)
     (reads : ∀ c s u, right c s u → Inside v s u → ∀ zs, g c = some zs → ∃ ys, zs = under s ys ∧ ∀ rest,
       (rest, x, k) ∈ ys ↔
-        ∃ U, InsideType writesNumber table (.place n) v s U ∧ ChecksLater writesNumber table U u rest x k)
+        ∃ U, InsideType facts table (.place n) v s U ∧ ChecksLater facts table U u rest x k)
     (down : ∀ c ∈ xs, ∃ s u, right c s u ∧ Inside v s u) (up : ∀ s u, Inside v s u → ∃ c ∈ xs, right c s u) :
-    (path, x, k) ∈ found ↔ ChecksLater writesNumber table (.place n) v path x k := by
+    (path, x, k) ∈ found ↔ ChecksLater facts table (.place n) v path x k := by
   obtain ⟨mem, all⟩ := flatMapOf_some h
   rw [mem]
   constructor
@@ -2738,17 +2773,17 @@ theorem live_inside {γ : Type} {g : γ → Option (List (List Step × Value × 
       exact ⟨c, m, _, e, mem_under.mpr ⟨rest, rfl, (hy rest).mpr ⟨U, t, h⟩⟩⟩
     · exact absurd e (notUnion _)
 
-theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v → Fits writesNumber table T v →
-    findLiveTypes writesNumber table fuel T v = some found →
-    ∀ path u n, (path, u, n) ∈ found ↔ ChecksLater writesNumber table T v path u n := by
+theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v → Fits facts table T v →
+    findLiveTypes facts table fuel T v = some found →
+    ∀ path u n, (path, u, n) ∈ found ↔ ChecksLater facts table T v path u n := by
   intro fuel
   induction fuel with
   | zero => intro T v found _ _ h; simp [findLiveTypes] at h
   | succ fuel ih =>
     intro T v found p f h path x k
     have nothing {n : Nat} (notLive : ∀ a b, table n ≠ .live a b) (notUnion : ∀ a, table n ≠ .union a)
-        (none : ∀ s U, ¬ InsideType writesNumber table (.place n) v s U) (h : some [] = some found) :
-        (path, x, k) ∈ found ↔ ChecksLater writesNumber table (.place n) v path x k := by
+        (none : ∀ s U, ¬ InsideType facts table (.place n) v s U) (h : some [] = some found) :
+        (path, x, k) ∈ found ↔ ChecksLater facts table (.place n) v path x k := by
       cases h
       simp only [List.not_mem_nil, false_iff]
       intro h
@@ -2782,7 +2817,7 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
           rw [(flatMapOf_some hy).1]
           constructor
           · rintro ⟨U, m, ws, e', mw⟩
-            have t : InsideType writesNumber table (.place n) (.object fields) (.field k') U :=
+            have t : InsideType facts table (.place n) (.object fields) (.field k') U :=
               .field e ((getTypes_some wm hUs U).mp m)
             exact ⟨U, t, (ih U u ws (p.inside i) (insideType_fits f i t) e' _ _ _).mp mw⟩
           · rintro ⟨U, t, h⟩
@@ -2844,7 +2879,7 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
           · rw [e] at e'; cases e'
             obtain ⟨zs, e'⟩ := (flatMapOf_some h).2 T ((mem T).mpr ⟨m, f⟩)
             exact ⟨T, (mem T).mpr ⟨m, f⟩, zs, e', (ih T v zs p f e' _ _ _).mpr h'⟩
-    | live e _ =>
+    | live e _ _ =>
       simp only [findLiveTypes, e, Option.some.injEq] at h; subst h
       simp only [List.mem_singleton, Prod.mk.injEq]
       constructor
@@ -2856,33 +2891,33 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
         · rw [e] at e'; cases e'
 
 theorem findsLive : FindsLive := by
-  intro writesNumber table fuel T v found wm p f h path u n
+  intro facts table fuel T v found wm p f h path u n
   rw [findLiveTypes_some wm fuel T v found p f h, checksLater_iff p]
 
-theorem typeAt_fits (h : TypeAt writesNumber table T v path U) (p : Proper v) (f : Fits writesNumber table T v)
-    (a : At v path u) : Fits writesNumber table U u := by
+theorem typeAt_fits (h : TypeAt facts table T v path U) (p : Proper v) (f : Fits facts table T v)
+    (a : At v path u) : Fits facts table U u := by
   induction h with
   | here => cases a; exact f
   | inside i t _ ih =>
     cases a with | inside j a => cases inside_unique p i j; exact ih (p.inside i) (insideType_fits f i t) a
   | member _ _ g _ ih => exact ih p g a
 
-theorem typeAt_trans (h : TypeAt writesNumber table T v path U) (p : Proper v) (a : At v path u)
-    (g : TypeAt writesNumber table U u [] W) : TypeAt writesNumber table T v path W := by
+theorem typeAt_trans (h : TypeAt facts table T v path U) (p : Proper v) (a : At v path u)
+    (g : TypeAt facts table U u [] W) : TypeAt facts table T v path W := by
   induction h with
   | here => cases a; exact g
   | inside i t _ ih =>
     cases a with | inside j a => cases inside_unique p i j; exact .inside i t (ih (p.inside i) a g)
   | member e m f _ ih => exact .member e m f (ih p a g)
 
-theorem opaque_type {kind : Kind} {id : Nat} (f : Fits writesNumber table U (.opaque kind id)) :
-    (∃ n, TypeAt writesNumber table U (.opaque kind id) [] (.place n) ∧ IsLive table n) ∨
-      ∃ s, TypeAt writesNumber table U (.opaque kind id) [] (.name s) := by
+theorem opaque_type {kind : Kind} {id : Nat} (f : Fits facts table U (.opaque kind id)) :
+    (∃ n, TypeAt facts table U (.opaque kind id) [] (.place n) ∧ IsLive table n) ∨
+      ∃ s, TypeAt facts table U (.opaque kind id) [] (.name s) := by
   generalize h : Value.opaque kind id = v at f ⊢
   induction f with
   | scalar _ => exact .inr ⟨_, .here⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e _ => exact .inl ⟨_, .here, _, _, e⟩
+  | live e _ _ => exact .inl ⟨_, .here, _, _, e⟩
   | union e m f ih =>
     rcases ih h with ⟨n, t, l⟩ | ⟨s, t⟩
     · exact .inl ⟨n, .member e m f t, l⟩
@@ -2890,7 +2925,7 @@ theorem opaque_type {kind : Kind} {id : Nat} (f : Fits writesNumber table U (.op
   | _ => cases h
 
 theorem forgetsNone : ForgetsNone := by
-  intro writesNumber table fuel T v found wm p ⟨f, d⟩ h path kind id a
+  intro facts table fuel T v found wm p ⟨f, d⟩ h path kind id a
   obtain ⟨U, t⟩ := d path _ a
   rcases opaque_type (typeAt_fits t p f a) with ⟨n, g, l⟩ | ⟨s, g⟩
   · exact .inl ⟨n, (findsLive _ _ _ _ _ _ wm p f h _ _ _).mpr ⟨a, typeAt_trans t p a g, l⟩⟩
@@ -2971,7 +3006,7 @@ theorem unions_member (nl : NoLoops table rank most) (e : table n = .union membe
   | place k => have := nl.union e m; simp [unions]; exact this
 
 theorem unions_live (wm : WellMade table) (e : table n = .live value later) : unions rank value = 0 := by
-  rcases wm.live e with rfl | rfl | ⟨_, rfl⟩ <;> rfl
+  obtain ⟨_, rfl, _⟩ := wm.live e; rfl
 
 /-- One level less leaves enough for the unions of the next type. -/
 theorem lower (most : Nat) (b : Nat) (h : a < b) : a * (most + 1) + (most + 1) ≤ b * (most + 1) := by
@@ -2998,7 +3033,7 @@ theorem isTag_ends (nl : NoLoops table rank most) : ∀ fuel T, unions rank T < 
       | _ => simp [isTag, e]
 
 theorem looksLike_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → looksLike writesNumber table fuel T v ≠ none := by
+    height v * (most + 1) + unions rank T < fuel → looksLike facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
@@ -3042,14 +3077,14 @@ theorem looksLike_ends (wm : WellMade table) (nl : NoLoops table rank most) : �
       · simp at stuck
 
 theorem getTypes_ends (wm : WellMade table) (nl : NoLoops table rank most) (h : most + 1 < fuel) :
-    getTypes writesNumber table fuel types indexes k ≠ none := by
+    getTypes facts table fuel types indexes k ≠ none := by
   intro stuck
   obtain ⟨key, _, _, stuck⟩ := getTypes_none stuck
   have := unions_le nl key
   exact looksLike_ends wm nl fuel key _ (by simp [height]; omega) stuck
 
 theorem accepts_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → accepts writesNumber table fuel T v ≠ none := by
+    height v * (most + 1) + unions rank T < fuel → accepts facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
@@ -3120,11 +3155,13 @@ theorem accepts_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ 
       · rename_i e
         have := unions_live (rank := rank) wm e
         simp only [unions] at h
-        exact ih _ _ (by omega) stuck
+        split at stuck
+        · exact ih _ _ (by omega) stuck
+        · cases stuck
       · simp at stuck
 
 theorem getAccepting_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → getAccepting writesNumber table fuel T v ≠ none := by
+    height v * (most + 1) + unions rank T < fuel → getAccepting facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
@@ -3150,7 +3187,7 @@ theorem getAccepting_ends (wm : WellMade table) (nl : NoLoops table rank most) :
       · simp at stuck
 
 theorem findsUndeclared_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → findsUndeclared writesNumber table fuel T v ≠ none := by
+    height v * (most + 1) + unions rank T < fuel → findsUndeclared facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
@@ -3219,7 +3256,7 @@ theorem findsUndeclared_ends (wm : WellMade table) (nl : NoLoops table rank most
       · simp at stuck
 
 theorem readAsAllOf_ends {drops : Bool} (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel Ts v,
-    height v * (most + 1) + most + 2 < fuel → readAsAllOf writesNumber table drops fuel Ts v ≠ .running := by
+    height v * (most + 1) + most + 2 < fuel → readAsAllOf facts table drops fuel Ts v ≠ .running := by
   intro fuel
   induction fuel with
   | zero => intro Ts v h; omega
@@ -3295,7 +3332,7 @@ theorem readAsAllOf_ends {drops : Bool} (wm : WellMade table) (nl : NoLoops tabl
         · simp
 
 theorem findLiveTypes_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → findLiveTypes writesNumber table fuel T v ≠ none := by
+    height v * (most + 1) + unions rank T < fuel → findLiveTypes facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
@@ -3365,7 +3402,7 @@ theorem findLiveTypes_ends (wm : WellMade table) (nl : NoLoops table rank most) 
       · simp at stuck
 
 theorem ends : Ends := by
-  intro writesNumber table rank most wm nl T v
+  intro facts table rank most wm nl T v
   refine ⟨height v * (most + 1) + most + 3, fun fuel h drops => ?_⟩
   have := unions_le nl T
   refine ⟨?_, findLiveTypes_ends wm nl fuel T v (by omega)⟩
