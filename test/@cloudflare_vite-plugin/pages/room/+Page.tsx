@@ -30,7 +30,7 @@ import {
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
+  onSendAfterLeaseEnded,
   onSendToClaimed,
 } from './Room.telefunc'
 
@@ -123,7 +123,7 @@ function Page() {
       {card('meta-update-outcome', () => onMetaUpdateOutcome(Number(length.current?.value)))}
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}
       {card('beside-read', () => onBesideRead())}
-      {card('send-after-lapse', () => onSendAfterLapse())}
+      {card('send-after-lease-ended', () => onSendAfterLeaseEnded())}
       {card('send-to-claimed', () => onSendToClaimed())}
     </div>
   )

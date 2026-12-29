@@ -15,6 +15,7 @@ export {
   readCells,
   storedCells,
   keepCell,
+  cellLapsed,
   heldCell,
   readExpiringCells,
   writeExpiringCell,
@@ -70,7 +71,6 @@ import {
   countCell,
   encodeCellCounter,
   hasLapsed,
-  type HeldCell,
   headExpectationHolds,
   isOpenIncarnation,
   materializeHead,
@@ -380,7 +380,7 @@ function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'rea
   for (const row of rows) {
     page.cells.set(row.key, new Uint8Array(row.bytes))
     page.versions.set(row.key, String(row.version))
-    if (rowLapsed(row, now)) page.lapsed.add(row.key)
+    if (hasLapsed(row.lapsesAt ?? undefined, now)) page.lapsed.add(row.key)
   }
   const beside = cellsBeside(sql, read)
   if (beside !== undefined) page.beside = beside
@@ -388,9 +388,9 @@ function cellPage(sql: SqlStore, read: RowsRead): Extract<CellPage, { kind: 'rea
 }
 
 /** By the key of each row under `beside.of` whose reference is there, the
- *  cell it names, `null` where it is absent or lapsed; undefined for a read
- *  with nothing to read beside its rows. */
-function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<string, Uint8Array | null> | undefined {
+ *  cell it names, `null` where it is absent; undefined for a read with
+ *  nothing to read beside its rows. */
+function cellsBeside(sql: SqlStore, { inc, rows, beside }: RowsRead): Map<string, Uint8Array | null> | undefined {
   if (beside === undefined) return undefined
   const besides = new Map<string, Uint8Array | null>()
   for (const { key } of rows) {
@@ -398,7 +398,7 @@ function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<s
     const reference = cellRow(sql, inc, beside.reference + key.slice(beside.of.length))
     if (reference === undefined) continue
     const target = cellRow(sql, inc, beside.target + referenceDecoder.decode(reference.bytes))
-    if (target === undefined || rowLapsed(target, now)) besides.set(key, null)
+    if (target === undefined) besides.set(key, null)
     else besides.set(key, new Uint8Array(target.bytes))
   }
   return besides
@@ -406,26 +406,22 @@ function cellsBeside(sql: SqlStore, { inc, rows, now, beside }: RowsRead): Map<s
 
 const referenceDecoder = new TextDecoder()
 
-function rowLapsed(row: CellRow, now: number): boolean {
-  return hasLapsed(row.lapsesAt ?? undefined, now)
-}
-
 function cellRow(sql: SqlStore, inc: string, key: string): CellRow | undefined {
   const row = sql.exec(`SELECT ${CELL_COLUMNS} FROM cell WHERE inc = ? AND key = ?`, inc, key).toArray()[0]
   if (row === undefined) return undefined
   return cellRecord(row)
 }
 
-/** The cell `key` as a commit's check of its required cells finds it (`unheldRequiredCell()`). */
-function heldCell(
-  sql: SqlStore,
-  inc: string,
-  key: string,
-  now: number,
-): (HeldCell & { lapsesAt: number | null }) | undefined {
+/** What the cell `key` holds; undefined where it isn't there. */
+function heldCell(sql: SqlStore, inc: string, key: string): Uint8Array | undefined {
   const row = cellRow(sql, inc, key)
-  if (row === undefined) return undefined
-  return { bytes: new Uint8Array(row.bytes), lapsed: rowLapsed(row, now), lapsesAt: row.lapsesAt }
+  return row && new Uint8Array(row.bytes)
+}
+
+/** Whether the cell `key` is there and lapsed by `now`. */
+function cellLapsed(sql: SqlStore, inc: string, key: string, now: number): boolean {
+  const row = cellRow(sql, inc, key)
+  return row !== undefined && hasLapsed(row.lapsesAt ?? undefined, now)
 }
 
 function selectCellRows(sql: SqlStore, inc: string, sel: CellSelection): CellRow[] {
@@ -552,15 +548,11 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
   )
 }
 
-/** Writes the cell a server keeps again; `'gone'` where it isn't there, `'revived'` where
- *  it had lapsed. */
-function keepCell(sql: SqlStore, inc: string, cell: KeptCell, now: number): 'gone' | 'extended' | 'revived' {
-  const { key, bytes, lapsesInMs } = cell
-  const row = cellRow(sql, inc, key)
-  if (row === undefined) return 'gone'
+/** Writes the cell a server keeps again; false where it isn't there. */
+function keepCell(sql: SqlStore, inc: string, { key, bytes, lapsesInMs }: KeptCell, now: number): boolean {
+  if (cellRow(sql, inc, key) === undefined) return false
   sql.exec('UPDATE cell SET bytes = ?, lapses_at = ? WHERE inc = ? AND key = ?', bytes, now + lapsesInMs, inc, key)
-  if (rowLapsed(row, now)) return 'revived'
-  return 'extended'
+  return true
 }
 
 /** Deletes the incarnation's cells under `prefix`. */

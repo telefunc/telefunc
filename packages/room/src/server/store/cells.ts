@@ -81,7 +81,8 @@ const HOLDS_CELL_KEY = 'holds'
 const JOINS_CELL_KEY = 'joins'
 const HOLD_CELL_KEYS = [HOLDS_CELL_KEY, JOINS_CELL_KEY]
 /** One per server hosting a member or a page's view in the room: its lease (see
- *  `lease.ts`), a cell that lapses unless the server renews it. */
+ *  `lease.ts`), a cell that lapses unless the server renews it, and hosts while it is
+ *  there. */
 const LEASE_CELL_PREFIX = 'session:'
 function leaseCellKey(lease: string): string {
   return LEASE_CELL_PREFIX + lease
@@ -91,15 +92,14 @@ function leaseCellKey(lease: string): string {
 function endedLeaseCellKey(lease: string): string {
   return `${LEASE_CELL_PREFIX}ended:${lease}`
 }
-/** Beside each member's record, the cell of the lease it joined under, which
- *  a read gives only while it is live. */
+/** Beside each member's record, the cell of the lease it joined under. */
 const MEMBER_LEASE_BESIDE: CellsBeside = {
   of: MEMBER_CELL_PREFIX,
   reference: MEMBER_LEASE_CELL_PREFIX,
   target: LEASE_CELL_PREFIX,
 }
-/** What a commit to or from `ids` requires: each member there, on a lease that can
- *  host it. */
+/** What a commit to or from `ids` requires: each member there, and the lease that hosts
+ *  it. */
 function hostedMembers(...ids: string[]): RequiredCells {
   return { keys: ids.map(memberCellKey), beside: MEMBER_LEASE_BESIDE }
 }

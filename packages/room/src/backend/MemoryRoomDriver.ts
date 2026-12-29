@@ -257,9 +257,8 @@ function cellsRead(
     const reference = incarnation.cells.get(beside.reference + key.slice(beside.of.length))
     if (reference === undefined) continue
     const target = incarnation.cells.get(beside.target + referenceDecoder.decode(reference.bytes))
-    const live = target !== undefined && !hasLapsed(target.lapsesAt, now)
-    if (live) besides.set(key, copyBytes(target.bytes))
-    else besides.set(key, null)
+    if (target === undefined) besides.set(key, null)
+    else besides.set(key, copyBytes(target.bytes))
   }
   if (besides === undefined) return { kind: 'read', cells, versions, now, lapsed }
   return { kind: 'read', cells, versions, now, lapsed, beside: besides }
@@ -565,12 +564,7 @@ class MemoryRoomDriver implements RoomDriver {
       return { kind: 'stale-incarnation' }
     }
     const incarnation = this.incarnation(room, inc)
-    const unheld =
-      opts?.required &&
-      unheldRequiredCell(opts.required, (key) => {
-        const cell = incarnation.cells.get(key)
-        return cell && { bytes: cell.bytes, lapsed: hasLapsed(cell.lapsesAt, now) }
-      })
+    const unheld = opts?.required && unheldRequiredCell(opts.required, (key) => incarnation.cells.get(key)?.bytes)
     if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
     return await this.commitOn(incarnation, lane, payload, opts)
   }

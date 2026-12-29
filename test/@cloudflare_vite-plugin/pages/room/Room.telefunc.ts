@@ -27,7 +27,7 @@ export {
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
+  onSendAfterLeaseEnded,
   onSendToClaimed,
 }
 
@@ -447,9 +447,9 @@ async function onBesideRead() {
   })
 }
 
-// A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
-// clock. On Cloudflare a lease lapses 60.5 min after its server last wrote it, and its last call half an hour later
-// (packages/room/src/server/common/liveness.ts).
+// A message reaches a participant only while its lease's cell is there at the commit that delivers it. Whoever reads the
+// room gives a lapsed lease its last call, and ends it once that lapsed too. On Cloudflare a lease lapses 60.5 min after
+// its server last wrote it, and its last call half an hour later (packages/room/src/server/common/liveness.ts).
 const PAST_LEASE_MS = 62 * 60_000
 /** A room whose clock is set ahead doesn't close by its timeouts. */
 const NEVER_ENDS = { emptyTimeout: Infinity, departureTimeout: Infinity }
@@ -467,15 +467,18 @@ function isLeave(method: string, [, request]: unknown[]): boolean {
   return 'name' in request && request.name === 'leave'
 }
 
-/** A `Room.send()` by identity whose tab's lease lapses after its lookup, before its inbox commit: its receipts, or
+/** A `Room.send()` by identity whose tab's lease ends after its lookup, before its inbox commit: its receipts, or
  *  what it was told. */
-async function onSendAfterLapse() {
+async function onSendAfterLeaseEnded() {
   return inNewRoom(async (room, id) => {
     await room.join({ identity: 'person' })
     const commit = holdNextCall(id, isInboxCommit)
     const sending = Room.send(id, { identity: 'person' }, 'private message')
     await commit.reached
     authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
+    await Room.getParticipants(id)
+    authorityClocks.set(authorityOf(id), 2 * PAST_LEASE_MS)
+    await Room.getParticipants(id)
     commit.release()
     return await sending
       .then(

@@ -74,15 +74,14 @@ const END_LEASE: RoomOperation<'endLease', { id: string; gone: boolean }, boolea
   plan(tx, { id, gone }) {
     const key = leaseCellKey(id)
     const raw = tx.cell(key)
-    const endedKey = endedLeaseCellKey(id)
-    if (raw === undefined) return tx.cell(endedKey) !== undefined
+    if (raw === undefined) return true
     if (!gone && !tx.lapsed(key)) return false
     if (!gone && !isLastCall(raw)) {
       tx.write(lastCallMutation(id))
       return false
     }
     tx.write({ key, bytes: null })
-    tx.write({ key: endedKey, bytes: new Uint8Array(), lapsesInMs: -1 })
+    tx.write({ key: endedLeaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: -1 })
     return true
   },
 }
@@ -115,9 +114,10 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
 }
 
 /** Given the lapsed leases of an answer, by their cells' keys: gives each its last call, or
- *  ends it and removes what it hosted. */
-async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<void> {
-  await removeLeases(store, room, { ids: Array.from(lapsed, lastIdOfCellKey), gone: false })
+ *  ends it and removes what it hosted. Whether one is ended: only that changes who is in
+ *  the room. */
+async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
+  return await removeLeases(store, room, { ids: Array.from(lapsed, lastIdOfCellKey), gone: false })
 }
 
 /** As `reapLeases()`, or ends every lease at once where their server is `gone`. */
@@ -125,17 +125,21 @@ async function removeLeases(
   store: RoomStore,
   room: RoomIncarnation,
   { ids, gone }: { ids: readonly string[]; gone: boolean },
-): Promise<void> {
-  await eachInFlight(ids, (id) => reapOnce(store, room, { id, gone }))
+): Promise<boolean> {
+  let ended = false
+  await eachInFlight(ids, async (id) => {
+    if (await reapOnce(store, room, { id, gone })) ended = true
+  })
+  return ended
 }
 
 type ReapedLease = { id: string; gone: boolean }
-type Reap = { store: RoomStore; done: Promise<void> }
+type Reap = { store: RoomStore; done: Promise<boolean> }
 
 const REAPS = Symbol('telefunc.room.reaps')
 
 /** One reap of a lease at a time in this server: whoever finds it under way waits for it. */
-async function reapOnce(store: RoomStore, room: RoomIncarnation, lease: ReapedLease): Promise<void> {
+async function reapOnce(store: RoomStore, room: RoomIncarnation, lease: ReapedLease): Promise<boolean> {
   const { id } = lease
   const reaps = hostLocal(REAPS, () => new Map<string, Reap>())
   const underWay = reaps.get(id)
@@ -143,22 +147,23 @@ async function reapOnce(store: RoomStore, room: RoomIncarnation, lease: ReapedLe
   const done = reapLease(store, room, lease)
   reaps.set(id, { store, done })
   try {
-    await done
+    return await done
   } finally {
     reaps.delete(id)
   }
 }
 
 /** The lease goes last: while it is there, a check-in finds what a reap that failed left. */
-async function reapLease(store: RoomStore, room: RoomIncarnation, { id, gone }: ReapedLease): Promise<void> {
+async function reapLease(store: RoomStore, room: RoomIncarnation, { id, gone }: ReapedLease): Promise<boolean> {
   const { value: ended } = await runOperation(store, room, END_LEASE, { id, gone })
-  if (!ended) return
+  if (!ended) return false
   // A failed eviction is told at once, and the store refuses the removals the
   // views would still hand over; a failed removal is told once the evictions,
   // which wait for each leave's handoff, settled.
   const evicting = evictMembers(store, room, id)
   await Promise.all([evicting, failingAfter(evicting, removeViews(store, room, id))])
   await runOperation(store, room, REMOVE_LEASE, { id })
+  return true
 }
 
 /** Each member the lease hosted leaves `'disconnected'`. */

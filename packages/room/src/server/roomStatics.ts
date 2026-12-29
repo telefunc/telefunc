@@ -260,7 +260,7 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
 
 /** The room's meta written in a call of its own, then the drop it left
  *  (`writeRoomMeta()`) in another: the write answers for its own commit, and a drop that
- *  fails is reported and stays pending for the next meta write or the heartbeat. */
+ *  fails is reported and stays pending for the next meta write. */
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   const { inc, dropLeft } = await getRoomPlane().call(async (store) => {
     const room = await requireRoom(store, id)

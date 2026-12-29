@@ -5,35 +5,26 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { CheckIn, CheckedIn } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
-import { HOLD_CELL_KEYS, LEASE_CELL_PREFIX, META_DROP_PENDING_CELL_KEY, META_SEQ_CELL_KEY } from './cells.js'
+import { HOLD_CELL_KEYS, LEASE_CELL_PREFIX, META_SEQ_CELL_KEY } from './cells.js'
 import { roomMetaSeqOf } from './meta.js'
-import { leaseMutation, type RoomLease } from './RoomLease.js'
+import { leaseMutation, type LeaseState } from './RoomLease.js'
 assertIsNotBrowser()
 
-/** What a server found as it checked in with a room: `cells` holds the room's hold
- *  counters (`hold.ts`), and `lapsed` names the cells of the leases that did. */
-type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
-  /** What this server hosted under its lease is no longer its own. */
-  leaseLost: boolean
-  metaSeq: number
-  /** A replace left a generation of the room's meta to drop. */
-  metaDropPending: boolean
-}
+/** What a server found as it checked in with a room: `kept` says whether its lease was
+ *  there, `cells` holds the room's hold counters (`hold.ts`), and `lapsed` names the cells
+ *  of the leases that did. */
+type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & { metaSeq: number }
 
 /** Tells the room that this server is still there, which renews its lease once a write
  *  created it, and asks what it may have missed, in one call. Null once the room closed. */
-async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLease): Promise<RoomCheck | null> {
-  const { id, created } = lease
-  const request: CheckIn = {
-    keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY, META_DROP_PENDING_CELL_KEY],
-    lapsing: LEASE_CELL_PREFIX,
-  }
+async function checkIn(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  { id, created }: LeaseState,
+): Promise<RoomCheck | null> {
+  const request: CheckIn = { keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY], lapsing: LEASE_CELL_PREFIX }
   if (created) request.keep = leaseMutation(id)
   const checked = await store.checkIn(room.id, room.inc, request)
   if (checked.kind === 'stale-incarnation') return null
-  const leaseLost = created && !checked.kept
-  if (leaseLost) lease.lost(id)
-  const metaSeq = roomMetaSeqOf(checked.cells)
-  const metaDropPending = checked.cells.has(META_DROP_PENDING_CELL_KEY)
-  return { ...checked, leaseLost, metaSeq, metaDropPending }
+  return { ...checked, metaSeq: roomMetaSeqOf(checked.cells) }
 }

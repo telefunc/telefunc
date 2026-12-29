@@ -19,7 +19,6 @@ import type {
   CellsRead,
   CheckIn,
   CheckedIn,
-  KeptCell,
   CommitOptions,
   CommitTarget,
   RetainedFrame,
@@ -76,6 +75,7 @@ import { encodeRelays, incarnationOf, isLossyCommit, laneRoute, routeScope } fro
 import { RoomServers } from './RoomServers.js'
 import {
   compareExchangeCells,
+  cellLapsed,
   heldCell,
   compareExchangeHead,
   dropCellPrefix,
@@ -286,7 +286,7 @@ class RoomAuthority {
     const { sql } = this.ctx.storage
     const head = readLiveHead(sql, now)
     if (!isOpenIncarnation(head, inc)) return { kind: 'stale-incarnation' }
-    const kept = keep !== undefined && this.keepCell(inc, keep, now)
+    const kept = keep !== undefined && keepCell(sql, inc, keep, now)
     return {
       kind: 'checked-in',
       kept,
@@ -296,13 +296,6 @@ class RoomAuthority {
       controlSeq: this.sequences.last(sequenceKey(inc, CONTROL_LANE_KEY))?.seq ?? 0,
       now,
     }
-  }
-
-  private keepCell(inc: string, cell: KeptCell, now: number): boolean {
-    const outcome = keepCell(this.ctx.storage.sql, inc, cell, now)
-    // Commits that read it lapsed read it again.
-    if (outcome === 'revived') this.snapshot = undefined
-    return outcome !== 'gone'
   }
 
   async readExpiringCells(inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
@@ -332,7 +325,7 @@ class RoomAuthority {
     if (snapshot === null || !commitPreconditionHolds(snapshot.head, commit)) {
       return { kind: 'stale-incarnation' }
     }
-    const unheld = opts?.required && this.unheldCell(snapshot, inc, opts.required, now)
+    const unheld = opts?.required && this.unheldCell(snapshot, inc, opts.required)
     if (unheld !== undefined) return { kind: 'stale-cell', key: unheld }
 
     const key = encodeLaneKey(lane)
@@ -371,16 +364,9 @@ class RoomAuthority {
     return this.snapshot
   }
 
-  /** Cache found cells until the first live one can lapse. */
-  private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells, now: number): string | undefined {
+  private unheldCell(snapshot: CommitSnapshot, inc: string, required: RequiredCells): string | undefined {
     return unheldRequiredCell(required, (key) =>
-      getOrCreate(snapshot.cells, key, () => {
-        const cell = heldCell(this.ctx.storage.sql, inc, key, now)
-        if (cell?.lapsesAt != null && !cell.lapsed) {
-          snapshot.until = Math.min(snapshot.until, cell.lapsesAt + 1)
-        }
-        return cell
-      }),
+      getOrCreate(snapshot.cells, key, () => heldCell(this.ctx.storage.sql, inc, key)),
     )
   }
 
@@ -490,8 +476,8 @@ class RoomAuthority {
     if (!isOpenIncarnation(readLiveHead(sql, now), inc)) return { kind: 'stale-incarnation' }
     const { value, writes } = recordRequest(request, {
       now,
-      cell: (key) => heldCell(sql, inc, key, now)?.bytes,
-      lapsed: (key) => heldCell(sql, inc, key, now)?.lapsed === true,
+      cell: (key) => heldCell(sql, inc, key),
+      lapsed: (key) => cellLapsed(sql, inc, key, now),
     })
     const applied = applyOperation(tx, { inc, value, writes, now })
     if (inbox !== undefined && applied.wrote) keepAnswer(sql, { scope: inbox.take.scope, inc, applied, now })
