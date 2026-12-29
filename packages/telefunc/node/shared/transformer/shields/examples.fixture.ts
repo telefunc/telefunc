@@ -405,6 +405,14 @@ export async function onCall(): Promise<Pick<Todos, 'add'>> { return { add: asyn
     refused: ['1'],
   },
   {
+    name: 'a function in what a returned object sends instead of itself',
+    code: `class Todo { constructor(private add = async (text: string) => {}) {} toJSON() { return { add: this.add } } }
+export async function onCall() { return new Todo() }`,
+    called: 'result.toJSON().add',
+    accepted: ["'a'"],
+    refused: ['1'],
+  },
+  {
     name: 'beside a default export and a constant',
     code: `const onCall = async (a: string) => {}
 export { onCall }

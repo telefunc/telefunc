@@ -1,7 +1,6 @@
 export { FunctionReader }
 
 import { TypeFlags, type Signature, type Symbol, type Type } from 'typescript/sync'
-import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Declarations } from './Declarations.js'
@@ -41,29 +40,28 @@ class FunctionReader {
   *readArguments(signatures: readonly Signature[], at: At): Questions<Ref> {
     const args = inside(at, 'args')
     const lists: Ref[] = []
-    if (isGeneric(signatures)) {
-      const type = yield* this.generics.getType(args.way)
-      assert(type)
-      lists.push(...(yield* this.readLists(type, args, [])))
-    } else {
-      for (const signature of signatures) lists.push(...(yield* this.readParameters(signature, args)))
-    }
+    const constrained = yield* this.getConstrained(signatures, args)
+    if (constrained) lists.push(...(yield* this.readLists(constrained, args, [])))
+    else for (const signature of signatures) lists.push(...(yield* this.readParameters(signature, args)))
     return this.queue.addUnion(lists, at.position)
   }
 
   *readAnswers(signatures: readonly Signature[], at: At): Questions<Ref> {
     const answer = inside(at, 'answer')
     const types: Type[] = []
-    if (isGeneric(signatures)) {
-      const type = yield* this.generics.getType(answer.way)
-      assert(type)
-      types.push(type)
-    } else {
-      for (const signature of signatures) types.push(yield* signature.getReturnType.gen())
-    }
+    const constrained = yield* this.getConstrained(signatures, answer)
+    if (constrained) types.push(constrained)
+    else for (const signature of signatures) types.push(yield* signature.getReturnType.gen())
     const refs: Ref[] = []
     for (const type of types) refs.push(yield* this.readAnswer(type, inside(at, 'result')))
     return this.queue.addUnion(refs, at.position)
+  }
+
+  /** What generic functions take or answer if their type parameters are the constraints. It isn't found inside some types
+   *  of libraries: the signatures then still have the type parameters, and `TypeReader` reads the constraint of each. */
+  private *getConstrained(signatures: readonly Signature[], { way }: At): Questions<Type | undefined> {
+    if (!signatures.some(isGeneric)) return undefined
+    return yield* this.generics.getType(way)
   }
 
   private *readParameters(signature: Signature, at: At): Questions<Ref[]> {
@@ -103,6 +101,6 @@ class FunctionReader {
   }
 }
 
-function isGeneric(signatures: readonly Signature[]): boolean {
-  return signatures.some(({ typeParameters = [] }) => typeParameters.length > 0)
+function isGeneric({ typeParameters = [] }: Signature): boolean {
+  return typeParameters.length > 0
 }

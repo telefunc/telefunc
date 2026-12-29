@@ -45,7 +45,7 @@ class Generics {
       const type = yield* this.getMember(member, 'type')
       if (type?.id === wanted.id) return member
     }
-    return members
+    return undefined
   }
 
   private *getMember(type: Type | undefined, name: string): Questions<Type | undefined> {
