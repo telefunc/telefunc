@@ -84,6 +84,8 @@ If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL build
 
 > If TypeScript can't find the type of an argument (e.g. because of a wrong import), then the build fails and tells you which argument it is. An argument of type `any` isn't checked.
 
+> The build also fails for a type that depends on a type parameter, such as `Pick<User, Key>`: use a type that says the same without it, such as `Partial<User>`.
+
 > On [StackBlitz](https://stackblitz.com), and without Telefunc's Vite or Webpack plugin (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to use `shield()`: TypeScript then infers the types of the arguments from it.
 
 ## Common types

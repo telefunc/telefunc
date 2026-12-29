@@ -46,7 +46,9 @@ class Linker {
 
   /** Where the server doesn't check a value, it still needs to find the functions and channels in it. */
   private isUsed(place: number): boolean {
-    return this.types[place]?.position === 'checked' || this.leadToLive.has(place) || this.isTag(place)
+    const position = this.types[place]?.position
+    if (position === 'argument' || position === 'message') return true
+    return this.leadToLive.has(place) || this.isTag(place)
   }
 
   /** Whether it tells the members of a union apart: `{ type: 'text' } | { type: 'number' }` */

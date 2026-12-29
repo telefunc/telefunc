@@ -1,4 +1,4 @@
-export { ScalarType, ConstType, TemplateType, scalars, getScalar, addPackageType }
+export { ScalarType, ConstType, TemplateType, UnreadableType, scalars, getScalar, addPackageType }
 export type { Constant }
 
 import { assert } from '../../../../utils/assert.js'
@@ -43,6 +43,13 @@ class TemplateType extends ScalarType {
       formatTemplate(texts, placeholders),
       (value) => typeof value === 'string' && isOfTemplate(value, texts, placeholders),
     )
+  }
+}
+
+/** What the build couldn't read, in a function that a telefunction returned: no value is of it, and the log says why. */
+class UnreadableType extends ScalarType {
+  constructor(reason: string) {
+    super(`a type that ${reason}`, () => false)
   }
 }
 

@@ -7,8 +7,8 @@ import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { Declarations } from './Declarations.js'
 import { FunctionReader } from './FunctionReader.js'
+import { getConstraint } from './getConstraint.js'
 import { ListReader } from './ListReader.js'
-import { MappedReader } from './MappedReader.js'
 import { NamedTypes } from './NamedTypes.js'
 import type { Program, Questions } from './Program.js'
 import { inside, type At, type Task, type TypeQueue } from './TypeQueue.js'
@@ -18,7 +18,6 @@ class TypeReader {
   readonly declarations: Declarations
   readonly functions: FunctionReader
   private readonly lists: ListReader
-  private readonly mapped: MappedReader
   private readonly namedTypes: NamedTypes
 
   constructor(
@@ -28,7 +27,6 @@ class TypeReader {
     this.namedTypes = new NamedTypes(program)
     this.declarations = new Declarations(program)
     this.lists = new ListReader(program, queue)
-    this.mapped = new MappedReader(program, queue)
     this.functions = new FunctionReader(program, { queue, lists: this.lists, declarations: this.declarations })
   }
 
@@ -37,9 +35,11 @@ class TypeReader {
     if (type.isBigIntLiteralType()) return ['bigint', String(type.value)]
     if (type.isStringLiteralType() || type.isNumberLiteralType()) return ['const', type.value]
     if (type.isBooleanLiteralType()) return ['const', type.value]
-    if (type.isTemplateLiteralType()) return yield* readTemplate(type)
     if (type.isUnionType()) return yield* this.readUnion(type, task)
-    if (type.flags & TypeFlags.Instantiable) return yield* this.readConstraint(type, task)
+    const constraint = yield* getConstraint(type, this.program.checker)
+    if (!constraint) return this.queue.giveUp(type, task, 'depends on a type parameter')
+    if (constraint.id !== type.id) return this.queue.add(constraint, task)
+    if (type.isTemplateLiteralType()) return yield* readTemplate(type)
     if (type.isTupleType()) return yield* this.lists.read(type, task)
     if (type.isIntersectionType()) {
       const primitive = (yield* type.getTypes.gen()).find(isPrimitive)
@@ -64,13 +64,6 @@ class TypeReader {
     return ['union', ...new Set(refs)]
   }
 
-  /** What's left of type parameters is, for example, `NoInfer<User>`. */
-  private *readConstraint(type: Type, at: At): Questions<Ref> {
-    const constraint = yield* this.program.checker.getBaseConstraintOfType.gen(type)
-    if (!constraint) return 'any'
-    return this.queue.add(constraint, at)
-  }
-
   private *readObject(type: Type, at: Task): Questions<Entry | Ref> {
     const { checker } = this.program
     const [properties, signatures] = yield* all(
@@ -80,7 +73,11 @@ class TypeReader {
     if (signatures.length > 0) return yield* this.functions.read(signatures, at)
     const name = yield* this.namedTypes.find(type, properties)
     const marker = properties.find((property) => property.escapedName === this.namedTypes.markerName)
-    if (marker) return ['live', name ?? 'instance', yield* this.readMarker(marker, at)]
+    if (marker) {
+      const value = name ?? 'instance'
+      if (at.position === 'message') return value
+      return ['live', value, yield* this.readMarker(marker, at)]
+    }
     if (name === 'array') return yield* this.lists.read(type, at)
     if (name === 'map' || name === 'set') return yield* this.readCollection(name, properties, at)
     if (name) return name
@@ -108,8 +105,7 @@ class TypeReader {
       this.program.checker.getIndexInfosOfType.gen(type),
       this.declarations.filterPublic(properties),
     )
-    const mapped = yield* this.mapped.read(type, at)
-    if (fields.length === 0 && indexInfos.length === 0 && mapped.length === 0) {
+    if (fields.length === 0 && indexInfos.length === 0) {
       if (properties.length === 0) return 'nonNullish'
       // For example a `Promise`: no page can send what it is.
       return 'never'
@@ -117,19 +113,14 @@ class TypeReader {
     const indexes = indexInfos.map(({ keyType, valueType }): [Ref, Ref] => {
       return [this.queue.addKey(keyType, at), this.queue.add(valueType, inside(at, '[]'))]
     })
-    const known = yield* this.readSymbols(fields, at)
-    if (mapped.length === 0) return ['object', known, ...indexes]
-    const objects = mapped.map((more) => {
-      return this.queue.addRead(['object', { ...more.fields, ...known }, ...indexes, ...more.indexes], at.position)
-    })
-    return this.queue.addUnion(objects, at.position)
+    return ['object', yield* this.readSymbols(fields, at), ...indexes]
   }
 
   /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
   private *readMarker(marker: Symbol, at: At): Questions<Record<string, Ref>> {
     const { checker } = this.program
     const later = yield* checker.getPropertiesOfType.gen(yield* checker.getTypeOfSymbol.gen(marker))
-    return yield* this.readSymbols(later, { ...at, position: 'checked' })
+    return yield* this.readSymbols(later, { ...at, position: 'message' })
   }
 
   private *readSymbols(symbols: readonly Symbol[], at: At): Questions<Record<string, Ref>> {

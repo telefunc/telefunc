@@ -96,11 +96,6 @@ class Program {
     return checker.getDeclaredTypeOfSymbol(exported)
   }
 
-  /** What a type parameter, or a type that depends on one, can be at most: `keyof User` for `K extends keyof User` */
-  *getConstraint(type: Type): Questions<Type> {
-    return (yield* this.checker.getBaseConstraintOfType.gen(type)) ?? type
-  }
-
   /** The app's files that may decide the types of `telefuncFile` */
   getDependencies(telefuncFile: string): string[] {
     return this.getLoaded().files.getDependencies(telefuncFile)

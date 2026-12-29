@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { stringify } from '@brillout/json-serializer/stringify'
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
 import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
@@ -107,19 +107,19 @@ describe('types that the server cannot check', () => {
       'a type that is not found',
       `import type { Missing } from './missing'
 export async function onSave(id: number, todo: { tags: Missing[] }) {}`,
-      ["can't find the type of the argument `1.tags.[]` of onSave()", "Cannot find module './missing'"],
+      ["`1.tags.[]` of `onSave()` isn't known to TypeScript", "Cannot find module './missing'"],
     ],
     [
       'a type without an end',
       `type Grow<T> = { value: T; next?: Grow<T[]> }
 export async function onGrow(a: Grow<string>) {}`,
-      ['contains larger and larger types', 'onGrow()'],
+      ['`onGrow()` contains larger and larger types'],
     ],
     [
       'a telefunction of type any',
       `declare const imported: any
 export const onAny = imported.wrap(async (a: string) => {})`,
-      ['onAny() is of type `any`'],
+      ["`onAny()` isn't known to TypeScript"],
     ],
   ])('%s', (_name, code, messages) => {
     write('problem.telefunc.ts', code)
@@ -131,6 +131,63 @@ export const onAny = imported.wrap(async (a: string) => {})`,
       error = String(err)
     }
     for (const message of [...messages, 'problem.telefunc.ts', 'shield()']) expect(error).toContain(message)
+  })
+
+  it.each([
+    'Pick<User, K>',
+    'Partial<Pick<User, K>>',
+    'Pick<User, K> & { at: number }',
+    "Pick<User, K | 'id'>",
+    'Record<K, number>',
+    'Partial<Tables[N]>',
+    "Omit<Tables[N], 'id'>",
+    'Partial<T>',
+    'keyof T',
+    'T[L]',
+    '`${K}-id`',
+    "K extends 'id' ? number : string",
+    '() => Pick<User, K>',
+    '[id: number, patch: Pick<User, K>]',
+  ])('a type that depends on a type parameter: %s', (type) => {
+    write(
+      'generic.telefunc.ts',
+      `interface User { id: number; name: string }
+interface Tables { users: User; posts: { id: number; title: string } }
+export async function onCall<
+  K extends keyof User, N extends keyof Tables, T extends User, L extends keyof T
+>(a: ${type}) {}`,
+    )
+    onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'generic.telefunc.ts')))
+    expect(() => generate('generic.telefunc.ts')).toThrow('of `onCall()` depends on a type parameter')
+  })
+
+  it('refuse the calls of a function that a telefunction returned, and the log says why', async () => {
+    write(
+      'returned.telefunc.ts',
+      `import type { Missing } from './missing'
+interface User { id: number; name: string }
+export async function onLoad() {
+  return {
+    patch: async <K extends keyof User>(id: number, patch: Pick<User, K>) => {},
+    tag: async (tag: string | { of: Missing }) => {},
+  }
+}`,
+    )
+    const { onLoad } = await load('returned.telefunc.ts')
+    config.log = { shieldErrors: true }
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => {
+      logged.mockRestore()
+      config.log = { shieldErrors: false }
+    })
+    const result = await onLoad()
+    const laters = findLaters(result, onLoad)
+    const call = async (fn: Function, ...args: unknown[]) => checkReturnedCall(fn, args, laters.get(fn)!)
+    expect(await call(result.tag, 'a')).not.toBeInstanceOf(ShieldRefusal)
+    expect(await call(result.tag, { of: 1 })).toBeInstanceOf(ShieldRefusal)
+    expect(logged.mock.lastCall?.[0]).toContain("0.of: Expected `a type that isn't known to TypeScript`")
+    expect(await call(result.patch, 1, { name: 'a' })).toBeInstanceOf(ShieldRefusal)
+    expect(logged.mock.lastCall?.[0]).toContain('1: Expected `a type that depends on a type parameter`')
   })
 
   it('is no problem where no argument needs them', async () => {

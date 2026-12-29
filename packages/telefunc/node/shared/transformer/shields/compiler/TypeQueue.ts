@@ -2,23 +2,34 @@ export { TypeQueue, inside }
 export type { At, FoundType, Position, Problem, Task }
 
 import { TypeFlags, type Type } from 'typescript/sync'
-import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Program, Questions } from './Program.js'
 
-/** What the server does with a value of a type. It checks what a page sends. In what a `shield()` checks (`sent`) and
- *  in what a telefunction returns (`returned`), it only looks for functions and channels: a page sends more for them. */
-type Position = 'checked' | 'sent' | 'returned'
+/** Where a value of a type comes from.
+ *  - `argument`: from a page, with its call. The server checks it.
+ *  - `message`: from a page, later on. The server checks it. It can't hold functions or channels.
+ *  - `shielded`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
+ *  - `returned`: from a telefunction. The server only looks for functions and channels. */
+type Position = 'argument' | 'message' | 'shielded' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
 type FoundType = { read: Entry | Ref; position: Position }
 
-/** A type that the server can't check. `anything`: the telefunction itself is typed as `any`. */
-type Problem = { path: string[]; reason: 'anything' | 'unresolved' | 'endless' }
+/** Why the server can't check a type: `The type of ... depends on a type parameter` */
+type Reason = 'depends on a type parameter' | "isn't known to TypeScript" | 'contains larger and larger types'
+
+/** An argument that the server can't check */
+type Problem = { path: string[]; type: Type; reason: Reason }
 
 /** Where a type was found: `path` starts with the telefunction's name and goes on as refusals have it, `0`, `tags`. */
-type At = { path: string[]; position: Position }
+type At = {
+  path: string[]
+  position: Position
+  /** Whether the build stops if the server can't check the type. It doesn't for a function that a telefunction returns:
+   *  most methods of a library's object are never called by a page. */
+  stopsBuild: boolean
+}
 
 /** A type that's left to read, and its place among the types found */
 type Task = At & { type: Type; place: number }
@@ -38,13 +49,15 @@ class TypeQueue {
 
   /** `type` is read later, unless its name says it all. */
   add(type: Type, at: At): Ref {
-    if (type.isErrorType()) return this.giveUp(at, 'unresolved')
+    if (type.isErrorType()) return this.giveUp(type, at, "isn't known to TypeScript")
     const scalar = getScalar(type)
     if (scalar !== undefined) return scalar
-    const id = `${at.position} ${type.id}`
+    const id = `${at.position} ${at.stopsBuild} ${type.id}`
     const known = this.places.get(id)
     if (known !== undefined) return known
-    if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) return this.giveUp(at, 'endless')
+    if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) {
+      return this.giveUp(type, at, 'contains larger and larger types')
+    }
     const place = this.addPlace({ read: 'any', position: at.position })
     this.places.set(id, place)
     this.tasks.push({ ...at, type, place })
@@ -54,17 +67,24 @@ class TypeQueue {
   /** Object keys are strings. */
   addKey(type: Type, at: At): Ref {
     if (type.flags & TypeFlags.Number) return 'numericString'
-    return this.add(type, { ...at, position: 'checked' })
+    return this.add(type, { ...at, position: 'message' })
   }
 
-  addRead(read: Entry, position: Position): Ref {
-    return this.addPlace({ read, position })
+  addEntry(entry: Entry, { position }: At): Ref {
+    return this.addPlace({ read: entry, position })
   }
 
-  addUnion(refs: Ref[], position: Position): Ref {
+  addUnion(refs: Ref[], at: At): Ref {
     const members = [...new Set(refs)]
     if (members.length === 1) return getAt(members, 0)
-    return this.addRead(['union', ...members], position)
+    return this.addEntry(['union', ...members], at)
+  }
+
+  /** What isn't checked by its type is refused, and the log says why. */
+  giveUp(type: Type, at: At, reason: Reason): Ref {
+    if (at.stopsBuild) this.problems.push({ path: at.path, type, reason })
+    if (at.position === 'message') return this.addEntry(['unreadable', reason], at)
+    return 'any'
   }
 
   /** Reads all types that are left, and those that they lead to. TypeScript is asked about all of a level together. */
@@ -79,12 +99,6 @@ class TypeQueue {
 
   private addPlace(found: FoundType): number {
     return this.types.push(found) - 1
-  }
-
-  private giveUp({ path, position }: At, reason: Problem['reason']): Ref {
-    this.problems.push({ path, reason })
-    if (position === 'checked') return 'never'
-    return 'any'
   }
 }
 

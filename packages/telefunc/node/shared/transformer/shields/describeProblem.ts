@@ -1,25 +1,26 @@
 export { describeProblem }
 
 import path from 'node:path'
+import { TypeFlags } from 'typescript/sync'
 import type { Program } from './compiler/Program.js'
 import type { Problem } from './compiler/TypeQueue.js'
 
 const MAX_ERRORS = 3
 
 /** Tells the user which argument the server can't check, and what to do about it. */
-function describeProblem({ path: [name, ...steps], reason }: Problem, telefuncFile: string, program: Program): string {
-  const lines = [`${telefuncFile}: ${describeReason(`${name}()`, steps.join('.'))[reason]}`]
-  if (reason === 'unresolved') lines.push(...getErrors(telefuncFile, program))
+function describeProblem({ path, type, reason }: Problem, telefuncFile: string, program: Program): string {
+  const lines = [
+    `${telefuncFile}: The type of ${describePath(path)} ${reason}, so what a page sends for it can't be checked.`,
+  ]
+  if (type.flags & TypeFlags.Any) lines.push(...getErrors(telefuncFile, program))
+  else lines.push(`  ${program.checker.typeToString(type)}`)
   lines.push('Fix the type, or define the arguments with shield(), see https://telefunc.com/shield')
   return lines.join('\n')
 }
 
-function describeReason(telefunction: string, argument: string): Record<Problem['reason'], string> {
-  return {
-    anything: `${telefunction} is of type \`any\`, so what a page sends to it can't be checked.`,
-    unresolved: `TypeScript can't find the type of the argument \`${argument}\` of ${telefunction}, so what a page sends for it can't be checked.`,
-    endless: `The type of the argument \`${argument}\` of ${telefunction} contains larger and larger types, so what a page sends for it can't be checked.`,
-  }
+function describePath([telefunction, ...argument]: string[]): string {
+  if (argument.length === 0) return `\`${telefunction}()\``
+  return `the argument \`${argument.join('.')}\` of \`${telefunction}()\``
 }
 
 /** What TypeScript says about the telefunc file, and about what it imports */

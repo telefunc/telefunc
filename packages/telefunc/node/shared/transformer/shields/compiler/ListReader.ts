@@ -13,9 +13,7 @@ class ListReader {
     private readonly queue: TypeQueue,
   ) {}
 
-  *read(list: Type, at: At, first: Ref[] = []): Questions<Entry> {
-    // `[1, ...Names]`
-    const type = yield* this.program.getConstraint(list)
+  *read(type: Type, at: At, first: Ref[] = []): Questions<Entry> {
     if (type.isTupleType()) return yield* this.readTuple(type, at, first)
     const item = yield* this.program.checker.getIndexTypeOfType.gen(type, IndexKind.Number)
     // `(...args: any)`
@@ -30,12 +28,12 @@ class ListReader {
     )
     const refs = elementFlags.map((flags, i) => {
       const ref = this.queue.add(getAt(types, i), inside(at, String(i)))
-      if (flags & ElementFlags.Optional) return this.queue.addUnion([ref, 'undefined'], at.position)
+      if (flags & ElementFlags.Optional) return this.queue.addUnion([ref, 'undefined'], at)
       return ref
     })
     if (refs.length === fixedLength) return ['list', [...first, ...refs]]
     const lastStart = elementFlags.findLastIndex((flags) => flags & ElementFlags.NonRequired) + 1
-    const rest = this.queue.addUnion(refs.slice(fixedLength, lastStart), at.position)
+    const rest = this.queue.addUnion(refs.slice(fixedLength, lastStart), at)
     return ['list', [...first, ...refs.slice(0, fixedLength)], rest, refs.slice(lastStart)]
   }
 }

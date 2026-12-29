@@ -6,7 +6,7 @@ import { CollectionType } from './CollectionType.js'
 import { ListType } from './ListType.js'
 import { LiveType } from './LiveType.js'
 import { ObjectType } from './ObjectType.js'
-import { ConstType, getScalar, TemplateType } from './scalars.js'
+import { ConstType, getScalar, TemplateType, UnreadableType } from './scalars.js'
 import type { Type } from './Type.js'
 import { UnionType } from './UnionType.js'
 
@@ -24,6 +24,7 @@ type Entry =
   | ['set', item: Ref]
   | ['union', ...members: Ref[]]
   | ['live', value: Ref, later: Record<string, Ref>]
+  | ['unreadable', reason: string]
 
 /** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
 class TypeTable {
@@ -79,6 +80,8 @@ class TypeTable {
       }
       case 'live':
         return this.makeLive(entry[1], entry[2])
+      case 'unreadable':
+        return new UnreadableType(entry[1])
     }
   }
 
