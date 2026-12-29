@@ -162,6 +162,7 @@ async function reap(store: RoomStore, room: RoomIncarnation, lapsed: string[]): 
   await eachInFlight(lapsed, async (id) => {
     if ((await runOperation(store, room, END_LEASE, { id, host: room.inc })).value) ended.push(id)
   })
+  if (ended.length === 0) return false
   const removals: (() => Promise<void>)[] = []
   await eachInFlight(ended, async (id) => {
     const members = await readPrefix(store, room, leaseMemberCellPrefix(id))
@@ -174,5 +175,5 @@ async function reap(store: RoomStore, room: RoomIncarnation, lapsed: string[]): 
   removals.push(() => releasePartsOf(store, room, ended))
   await eachInFlight(removals, (remove) => remove())
   await eachInFlight(ended, (id) => runOperation(store, room, REMOVE_LEASE, { id }))
-  return ended.length > 0
+  return true
 }
