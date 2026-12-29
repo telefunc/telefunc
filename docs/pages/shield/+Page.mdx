@@ -24,20 +24,28 @@ To show the message in your form, see <Link href="/validation#show-the-message-i
 
 ## Without a schema {#typescript-automatic}
 
-If you use TypeScript and Telefunc's plugin, you need `shield()` only for rules that a type can't express. Telefunc checks your types by itself:
+With Telefunc's Vite, webpack or <Link href="/next">Next.js</Link> plugin, your TypeScript types become checks in development and production:
 
 ```ts ts-only
-// hello.telefunc.ts
+// Greeting.telefunc.ts
 // Environment: server
 
-export async function hello({ name }: { name: string }) {
+export async function onGreet({ name }: { name: string }) {
   return `Welcome to Telefunc, ${name}.`
 }
 ```
 
-`hello({ name: 42 })` is refused before your function runs. The same goes for what the browser sends later, through a <Link href="/stream">stream</Link>, a callback or a channel.
+A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`. The <Link href="/config#log">server log</Link> tells you which argument failed. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
 
-The checks are added when you build for production. To have them while you develop too, set <Link href="/config#shield">`config.shield`</Link>.
+The generated checks refuse undeclared fields, non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
+
+<Link href="/install#without-transformer">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise the function accepts no arguments.
+
+### When a type depends on another argument
+
+Telefunc checks each argument separately, using the constraint of a type parameter. If `value` must match `key`, pass both in one object and check them together with a schema.
+
+If Telefunc can't resolve an argument type such as `Pick<User, Key>`, the build names the argument. Use a concrete type such as `Pick<User, 'id'>` or give the function a schema. For a returned function, the server refuses calls it can't check.
 
 ## Built-in types
 
@@ -70,7 +78,6 @@ export const onStatusChange = shield(Status, async (status) => {
 })
 ```
 
-
 You can mix them with schemas in one object, and get its type with `shield.infer`:
 
 ```ts ts-only
@@ -95,10 +102,10 @@ For an uploaded file, use `shield.type.file` rather than Zod's `z.file()`.
 `const t = shield.type` | TypeScript | JavaScript
 -|-|-
 `t.string` | `string` | `typeof value === 'string'`
-`t.number` | `number` | `typeof value === 'number'`
+`t.number` | `number` | `Number.isFinite(value)`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
 `t.bigint` | `bigint` | `typeof value === 'bigint'`
-`t.date` | `Date` | `value.constructor === Date`
+`t.date` | `Date` | A `Date` with a finite timestamp
 `t.regExp` | `RegExp` | `value instanceof RegExp`
 `t.uint8Array` | `Uint8Array` | `value instanceof Uint8Array`
 `t.file` | `File` | A native or uploaded `File`
@@ -113,10 +120,12 @@ For an uploaded file, use `shield.type.file` rather than Zod's `z.file()`.
 `t.const(val)` | `val as const` | `value === val`
 `t.optional(T)` | <code>T &#x7c; undefined</code> | <code>isT(value) &#x7c;&#x7c; value === undefined</code>
 `t.nullable(T)` | <code>T &#x7c; null</code> | <code>isT(value) &#x7c;&#x7c; value === null</code>
-`t.any` | `any` | `true`
+`t.readableStream` | `ReadableStream` | A readable stream
+`t.function` | `Function` | A function
+`t.any` | `any` | Any value
+`t.never` | `never` | No value
 
-
-`{ field: T }` leaves out the fields you didn't declare.
+A plain schema such as `{ field: T }` leaves out undeclared fields. With `t.or()`, you get the fields of every matching alternative. A schema library applies its own rules for extra fields.
 
 ## See also
 
