@@ -2,7 +2,7 @@ export { getContext }
 export { provideTelefuncContext }
 export { PROVIDED_CONTEXT }
 export { composeContext }
-export { withoutContext }
+export { withoutContext, withheldContext }
 export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
@@ -15,14 +15,14 @@ import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
 
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
-/** Set where a server-side callback delivers other users' messages (`withoutContext()`). */
+/** Set where code runs that has no context of its own: `getContext()` throws there. */
 const WITHHELD_CONTEXT: unique symbol = Symbol.for('telefunc.withheldContext')
 
 function getContext<Context extends object = Telefunc.Context>(): Context & TelefuncBuiltins {
   const raw = getRawContext()
   assertUsage(
     !raw?.[WITHHELD_CONTEXT],
-    "[getContext()] A server-side callback that delivers other users' messages has no context: read the context before you subscribe",
+    '[getContext()] There is no context in a callback, or in a function that your telefunction returned: call getContext() in the telefunction, and keep what you need in a variable',
   )
   assertUsage(
     raw,
@@ -84,11 +84,14 @@ function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...
   // Outside any context there is none to withhold, and inside a withheld
   // one it is withheld already.
   if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
-  // An adapter's scope stays: on Cloudflare, the session a publish or
-  // subscribe from `fn` goes through.
-  const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
-  adapterScope[WITHHELD_CONTEXT] = true
-  return restoreContext(adapterScope, () => fn(...args))
+  return restoreContext(withheldContext(), () => fn(...args))
+}
+
+/** The current context without the app's and the request's: `getContext()` throws in it. An adapter's
+ *  scope stays: on Cloudflare, the session a publish or subscribe goes through. */
+function withheldContext(): Context {
+  const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = getRawContext() ?? {}
+  return { ...adapterScope, [WITHHELD_CONTEXT]: true }
 }
 
 // Keeps getters, which `getContext()` reads on each call.

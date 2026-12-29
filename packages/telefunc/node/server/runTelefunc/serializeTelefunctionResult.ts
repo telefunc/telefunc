@@ -33,6 +33,7 @@ import { REQUEST_CONTEXT, RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
+import { withheldContext } from '../context/getContext.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
@@ -119,7 +120,7 @@ class ResponseValues {
       createChannel: (opts) => this.createChannel(opts),
       registerChannel: (channel) => this.stage({ channel }),
       get answerCall() {
-        return answerCallOf(values.run, values.maxFrameBytes)
+        return createFunctionCaller(values.run, values.maxFrameBytes)
       },
       createBroadcastChannel: () => this.createBroadcastChannel(),
       responseState: (key, init) => this.responseState(key, init),
@@ -240,26 +241,20 @@ class ResponseValues {
   }
 }
 
-/** Makes the calls of a function that `run`'s response holds. Each has a request context of its own, which ends with what
- *  its answer carries. A page may have the function for long: what its call was passed and returned isn't kept. */
-function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined): ServerReplacerContext['answerCall'] {
-  const { telefunctionName, telefuncFilePath, context: ofTelefunction, requestContext: ofRequest } = run
-  const { streamTransport, useNodeStream, serverConfig } = run
+/** Runs the page's calls of a function that the response of `run` holds, and serializes what the function answers.
+ *  The page can hold the function for hours, so what the telefunction returned isn't kept. */
+function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
+  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
-  return async (call) => {
-    const requestContext = new RequestContext(ofRequest.request, ofRequest.signal)
-    const context = { ...ofTelefunction, [REQUEST_CONTEXT]: requestContext }
+  const { request, signal } = run.requestContext
+
+  return async (call: () => unknown): Promise<string> => {
+    // What the call opens, such as a live query, belongs to the call.
+    const requestContext = new RequestContext(request, signal)
+    const context = { ...withheldContext(), [REQUEST_CONTEXT]: requestContext }
     try {
       const answer = await restoreContext(context, call)
-      const values = new ResponseValues({ ...kept, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
-      const replacer = createReplacer(
-        (value) => values.contextFor(value),
-        (replaced) => values.onReplaced(replaced),
-        getServerExtensionTypes().responseTypes.filter(({ inAnswers }) => inAnswers),
-      )
-      const text = stringifyValue(answer, 'answer', answer, replacer)
-      values.finish(text)
-      return text
+      return serializeAnswer({ ...kept, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
     } catch (err) {
       requestContext.responseAbort.abort()
       throw err
@@ -267,6 +262,21 @@ function answerCallOf(run: ResponseValuesRun, maxFrameBytes: number | undefined)
       requestContext.markComplete()
     }
   }
+}
+
+/** Serializes what a returned function answered, and starts what the answer carries. */
+function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number | undefined): string {
+  const values = new ResponseValues(run, maxFrameBytes)
+  const typesInAnswers = getServerExtensionTypes().responseTypes.filter((type) => type.inAnswers)
+  const replacer = createReplacer(
+    (value) => values.contextFor(value),
+    (replaced) => values.onReplaced(replaced),
+    typesInAnswers,
+  )
+  const answer = run.telefunctionReturn
+  const text = stringifyValue(answer, 'answer', answer, replacer)
+  values.finish(text)
+  return text
 }
 
 function getResponseChannel(value: unknown): ServerChannel | undefined {

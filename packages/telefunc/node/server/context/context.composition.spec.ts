@@ -185,6 +185,29 @@ it('runs `signal` listeners without the context of the request that aborts them'
   expect(heard).toEqual(['none'])
 })
 
+it('runs a function that a telefunction returned without the context of the call that returned it', async () => {
+  const telefunctions = {
+    async onOpen() {
+      const { user } = getContext<AppContext>()
+      return {
+        captured: async () => user,
+        current: async () => userOrNone(),
+      }
+    },
+  }
+  const telefunc = new Telefunc({ telefunctions })
+  const { onOpen } = createClient<typeof telefunctions>({
+    url: 'http://localhost/_telefunc',
+    fetch: async (input, init) => {
+      const response = await telefunc.serve({ request: new Request(input, init), context: { user: 'alice' } })
+      return response ?? Response.error()
+    },
+  })
+  const opened = await onOpen()
+  expect(await opened.captured()).toBe('alice')
+  expect(await opened.current()).toBe('none')
+})
+
 it("runs Broadcast callbacks without the context of the request that opened the broadcast transport's connection", async () => {
   // A broker connection whose messages arrive, as a socket's do, in the context of the code that opened it.
   const createBroker = () => {
