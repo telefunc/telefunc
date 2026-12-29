@@ -49,27 +49,7 @@ type Send<Result> = {
   kept: KeptMessage<Result> | null
 }
 
-/** A send that waits. */
-interface Waiting {
-  /** Its number among the sends made. */
-  readonly number: number
-  readonly madeAt: number
-  readonly place: SendPlace
-  readonly bytes: number
-  readonly outlastsOutage: boolean
-  readonly turn: Send<unknown>['turn']
-  readonly message: OutgoingMessage | null
-  readonly kept: KeptMessage<unknown> | null
-  /** Why its last try got nowhere. */
-  readonly failure: BackendError | null
-  /** Its last try may have run, and nobody looked yet. */
-  mayBeKept: boolean
-  /** Tries it: null once it is settled, else why Redis is away. */
-  go(redis: Pick<RedisConnection, 'run'>): Promise<BackendError | null>
-  ran(ordering: OrderingInfo): void
-  /** Of one that may have run, it says that first. */
-  reject(error: unknown): void
-}
+type Waiting = Omit<WaitingSend<unknown>, 'answer'>
 
 type SendMade = { number: number; madeAt: number; failure: BackendError | null }
 
@@ -377,7 +357,8 @@ class WaitingSends {
   }
 }
 
-class WaitingSend<Result> implements Waiting {
+class WaitingSend<Result> {
+  /** Its number among the sends made. */
   readonly number: number
   readonly madeAt: number
   readonly place: SendPlace
@@ -386,7 +367,9 @@ class WaitingSend<Result> implements Waiting {
   readonly turn: Send<unknown>['turn']
   readonly message: OutgoingMessage | null
   readonly kept: KeptMessage<unknown> | null
+  /** Why its last try got nowhere. */
   failure: BackendError | null = null
+  /** Its last try may have run, and nobody looked yet. */
   mayBeKept = false
   /** Why the first try that may have run got no answer. */
   private unanswered: BackendError | null = null
@@ -408,6 +391,7 @@ class WaitingSend<Result> implements Waiting {
     if (failure !== null) this.failed(failure)
   }
 
+  /** Tries it: null once it is settled, else why Redis is away. */
   async go(redis: Pick<RedisConnection, 'run'>): Promise<BackendError | null> {
     this.failure = null
     try {
@@ -434,6 +418,7 @@ class WaitingSend<Result> implements Waiting {
     this.settled.resolve(kept.answer(ordering))
   }
 
+  /** Of one that may have run, it says that first. */
   reject(error: unknown): void {
     this.settled.reject(this.unanswered ?? error)
   }
