@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { API, CompilerOptions } from 'typescript/async'
 import { getOrCreate } from '../../../../../utils/getOrCreate.js'
+import { toPosixPath } from '../../../../../utils/path.js'
 
 type TsConfig = { path: string; files: ReadonlySet<string> }
 
@@ -30,7 +31,7 @@ class TsConfigs {
 
   /** The nearest `tsconfig.json`, or one that it refers to, whichever includes the file. `undefined` if there is none. */
   async find(telefuncFile: string, canChange: boolean): Promise<string | undefined> {
-    const nearest = findNearest(path.posix.dirname(telefuncFile))
+    const nearest = findNearest(path.dirname(telefuncFile))
     if (!nearest) return undefined
     const includes = ({ files }: TsConfig) => files.has(telefuncFile)
     let tsconfigs = await getOrCreate(this.nearby, nearest, () => this.read(nearest))
@@ -83,7 +84,7 @@ function modernize({ baseUrl, ...options }: Options): CompilerOptions {
   if (baseUrl === undefined) return modern
   const paths: Record<string, string[]> = { '*': [`${baseUrl}/*`] }
   for (const [name, targets] of Object.entries(options.paths ?? {})) {
-    paths[name] = targets.map((target) => path.posix.resolve(baseUrl, target))
+    paths[name] = targets.map((target) => toPosixPath(path.resolve(baseUrl, target)))
   }
   return { ...modern, paths }
 }
@@ -91,7 +92,7 @@ function modernize({ baseUrl, ...options }: Options): CompilerOptions {
 function findNearest(directory: string): string | undefined {
   const tsconfig = path.posix.join(directory, 'tsconfig.json')
   if (fs.existsSync(tsconfig)) return tsconfig
-  const parent = path.posix.dirname(directory)
+  const parent = path.dirname(directory)
   if (parent === directory) return undefined
   return findNearest(parent)
 }
