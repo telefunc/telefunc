@@ -143,6 +143,39 @@ describe.runIf(runs)("a server whose lease lapsed, as a stopped server's did", (
         listed: [mine.id],
       })
     }, 60_000)
+
+    it(`${store.name}: checks in while it is still removing what a stopped server hosted`, async () => {
+      const admin = await reached(store)
+      const id = `hosting-removal-${i}`
+      // Opens the subscriber's connection, whose pings then stay on the real clock.
+      await Room.join((await Room.create(`${id}-other`)).id)
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      const room = await Room.create(id)
+      const mine = await room.join()
+      const theirs = await joinedByAnotherServer(String(admin.options.host), id)
+      const { values, lease } = await hostingLease(admin, id, mine.id)
+      const { lease: stopped } = await hostingLease(admin, id, theirs)
+      const removal = Promise.withResolvers<void>()
+      let removing = false
+      beforeOperation(id, 'leave', async () => {
+        removing = true
+        await removal.promise
+      })
+      await lapseLease(admin, values, stopped)
+      await vi.advanceTimersByTimeAsync(CHECK_IN_EVERY_MS)
+      await vi.waitFor(() => expect(removing).toBe(true), { timeout: 10_000 })
+      await lapseLease(admin, values, lease)
+      await vi.advanceTimersByTimeAsync(CHECK_IN_EVERY_MS)
+      const lapses = async () => Number(await admin.hget(`${incarnationOf(values)}:lapses`, `session:${lease}`))
+      const renewed = await until(async () => (await lapses()) > Date.now(), 10_000)
+      removal.resolve()
+      const removed = await until(async () => (await admin.hexists(values, `sm:${stopped}:${theirs}`)) === 0, 10_000)
+      await Room.close(id)
+      await Room.close(`${id}-other`)
+      admin.disconnect()
+
+      expect({ renewed, removed }).toEqual({ renewed: true, removed: true })
+    }, 60_000)
   }
 })
 

@@ -525,10 +525,10 @@ end
 
 // HEAD EXCHANGE: compares by form, then stores the next head, and counts a
 // create's cells in its incarnation.
-//   KEYS: [1]=head, and with counts [2]=rev [3]=incarnation-keys [4]=cell-index
+//   KEYS: [1]=head, and with counts or expected cells [2]=rev [3]=incarnation-keys [4]=cell-index
 //   [5]=values [6]=versions [7]=lapses of
 //         the next head's incarnation
-//   ARGV: [1]=HeadExpectation JSON {form,rev?,lease?}
+//   ARGV: [1]=HeadExpectation JSON {form,rev?,lease?,cells?}
 //   [2]=nextJson{rev,state,inc?,config,lease?,ttlMs?} [3..]=per counted
 //         cell its key, delta and create ('1' or '')
 const CELL_HOLDS = ['string', 'string', 'set', 'zset', 'hash', 'hash', 'hash'] as const
@@ -551,6 +551,10 @@ elseif cur ~= nil and cur.rev == expected.rev then
     matches = (cur.state == 'closing' and cur.lease ~= nil and cur.lease.id == expected.lease)
   else
     matches = true
+    for _, cell in ipairs(expected.cells or {}) do
+      ${heldCallLua('local version', CELL_HOLDS[5], "'HGET', KEYS[6], cell.key", 'KEYS[6]')}
+      if (version or cjson.null) ~= cell.version then matches = false end
+    end
   end
 end
 if not matches then
@@ -577,7 +581,7 @@ if replaced then
 end
 local encoded = cjson.encode(stored)
 if stored.exp ~= nil then tf_allowed('PEXPIREAT', head_key, '0') end
-if #KEYS > 1 then
+if #ARGV > 2 then
   tf_allowed('INCR', KEYS[2])
   tf_cell_writes_allowed()
   tf_allowed('SADD', KEYS[3], '')
@@ -596,7 +600,7 @@ redis.call('SET', head_key, encoded)
 if stored.exp ~= nil then
   redis.call('PEXPIREAT', head_key, stored.state == 'closed' and stored.exp or stored.exp + ${HEAD_KEPT_PAST_LAPSE_MS})
 end
-if #KEYS > 1 then
+if #ARGV > 2 then
   local version = redis.call('INCR', KEYS[2])
   for at = 3, #ARGV, 3 do tf_count(ARGV[at], tonumber(ARGV[at + 1]), ARGV[at + 2] == '1', version, now) end
   redis.call('SADD', KEYS[3], KEYS[2], KEYS[4], KEYS[5], KEYS[6], KEYS[7])
@@ -1642,7 +1646,8 @@ const REDIS_COMMANDS = {
       const { counts = [] } = next
       const inc = next.head.currentInc
       let keys = [headKey(prefix, roomId)]
-      if (counts.length > 0 && inc !== null) keys = cellWriteKeys(prefix, { roomId, inc })
+      const namesCells = counts.length > 0 || (expected.form === 'rev' && expected.cells !== undefined)
+      if (namesCells && inc !== null) keys = cellWriteKeys(prefix, { roomId, inc })
       return { keys, argv: [JSON.stringify(expected), encodeNext(next), ...countsArgv(counts)] }
     },
     parse: (reply): HeadExchangeResult => {
