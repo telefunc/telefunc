@@ -66,8 +66,13 @@ it('a telefunction runs exactly if TypeScript accepts the call', async () => {
   write(file, code)
   const { default: made, ...telefunctions } = await load(file)
   const errors = await diagnostics(file)
-  // The number of each call that TypeScript refuses: they come after the functions and the default export, a line each.
-  const refused = new Set(errors.map(({ pos }) => code.slice(0, pos).split('\n').length - functions.length - 2))
+  // The calls come after the functions and the default export, a line each.
+  const firstCall = functions.length + 1
+  const refused = new Set<number>()
+  for (const { startPosition, text } of errors) {
+    if (!startPosition || startPosition.line < firstCall) throw new Error(text)
+    refused.add(startPosition.line - firstCall)
+  }
   const differences: string[] = []
   for (const [i, type] of TYPES.entries()) {
     for (const [j, value] of VALUES.entries()) {
