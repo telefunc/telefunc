@@ -42,10 +42,7 @@ type Opened = {
   taken: Set<string>
 }
 
-type WebSocketEnd = {
-  close(code: number, reason: string): void
-  addEventListener(type: 'close' | 'error', listener: () => void): void
-}
+type WebSocketEnd = { close(code: number, reason: string): void }
 
 type Subscription = {
   scope: string
@@ -64,7 +61,8 @@ type ServerConnectionOptions = {
   /** Whose object `target` is, null for Broadcast's. */
   extension: string | null
   newName: () => string
-  connect: (target: LinkTarget, hello: Omit<ServerHello, 'bucket'>) => Promise<WebSocketEnd>
+  /** `onEnd` is told once the socket ends, from when it is accepted. */
+  connect: (hello: Omit<ServerHello, 'bucket'>, onEnd: () => void) => Promise<WebSocketEnd>
   /** Passes the route's messages to the receiver, until the function returned is called. */
   receive: (route: BroadcastRoute, receiver: BackendReceiver) => () => void
   onClosed: () => void
@@ -164,7 +162,8 @@ class ServerConnection {
         const delay = retry.delayAfter(error)
         // A copy of a call the object didn't answer may still reach it, on this connection.
         if (sent && !isAnswer(error)) this.broke(opened, error)
-        if (delay === null) throw reason
+        // Its page left: it isn't sent again, so it needs no connection.
+        if (delay === null || attempt.state() === 'closed') throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
       }
     }
@@ -187,13 +186,14 @@ class ServerConnection {
     const name = newName()
     const hello = { connection: name, extension, scope: scopes[0] ?? null }
     const closeLate = (socket: WebSocketEnd) => socket.close(REPLACED, 'late')
-    const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(target, hello)), closeLate)
-    const opened = {
+    const onEnd = () => this.broke(opened, new ConnectionBroken(target.name))
+    const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(hello, onEnd)), closeLate)
+    const opened: Opened = {
       name,
       ready: markHandled(ready),
       established: false,
       asked: new Set(scopes),
-      taken: new Set<string>(),
+      taken: new Set(),
     }
     this.current = opened
     void this.establish(opened, scopes)
@@ -218,10 +218,7 @@ class ServerConnection {
 
   private async establish(opened: Opened, [first, ...others]: string[]): Promise<void> {
     try {
-      const socket = await opened.ready
-      const onEnd = () => this.broke(opened, new ConnectionBroken(this.options.target.name))
-      socket.addEventListener('close', onEnd)
-      socket.addEventListener('error', onEnd)
+      await opened.ready
     } catch (error) {
       if (error instanceof ScopeRefused && first !== undefined) return this.refused(opened, first)
       return this.broke(opened, error)
@@ -284,8 +281,10 @@ class ServerConnection {
    *  after waits (`TransientRetry`) while it fails, and once per window after those. */
   private broke(opened: Opened, error: unknown): void {
     if (this.current !== opened) return
+    const { links, target } = this.options
     this.current = null
     void closeOnceOpen(opened, REPLACED, 'replaced')
+    links.reopen(target.name)
     for (const attempt of [...this.attempts.values()]) attempt.lost()
     if (opened.established && this.windowOver()) return this.reopen()
     const retry = this.retry ?? new TransientRetry()
@@ -293,7 +292,6 @@ class ServerConnection {
     let delay = retry.delayAfter(error)
     if (delay === null) {
       this.retry = null
-      const { links, target } = this.options
       delay = Math.max(CLOUDFLARE_RETRY_WINDOW_MS, links.pausedFor(target.name))
       const attempts = [...this.attempts.values()]
       if (attempts.some((attempt) => attempt.state() === 'lost')) {

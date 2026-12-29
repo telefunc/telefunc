@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 export { CloudflareBroadcast, SERVER_HELLO_HEADER, SCOPE_REFUSED_STATUS }
-export type { CloudflareNamespace }
+export type { AnsweredSocket, CloudflareNamespace }
 
 import {
   relayCount,
@@ -60,7 +60,17 @@ type CloudflareStub = TelefuncBroadcastStub & {
   fetch(
     url: string,
     init: { headers: Record<string, string> },
-  ): Promise<{ status: number; webSocket: (WebSocketEnd & { accept(): void }) | null }>
+  ): Promise<{ status: number; webSocket: AnsweredSocket | null }>
+}
+
+type AnsweredSocket = WebSocketEnd & {
+  accept(): void
+  addEventListener(type: 'close' | 'error', listener: () => void): void
+}
+
+type ServerOpening = {
+  hello: ServerHello
+  onEnd: () => void
 }
 
 type BroadcastNamespace = {
@@ -154,12 +164,14 @@ class CloudflareBroadcast implements BroadcastDriver {
   }
 
   /** Opens a server's connection to `target`. */
-  async connect({ name, hint }: LinkTarget, hello: ServerHello): Promise<WebSocketEnd> {
+  async connect({ name, hint }: LinkTarget, { hello, onEnd }: ServerOpening): Promise<WebSocketEnd> {
     const headers = { Upgrade: 'websocket', [SERVER_HELLO_HEADER]: encodeURIComponent(JSON.stringify(hello)) }
     const response = await this.stubByName(name, hint ?? null).fetch('https://telefunc.internal/', { headers })
     const socket = response.webSocket
     if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
     if (!socket) throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
+    socket.addEventListener('close', onEnd)
+    socket.addEventListener('error', onEnd)
     socket.accept()
     return socket
   }

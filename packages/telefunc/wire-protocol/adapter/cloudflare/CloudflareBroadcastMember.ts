@@ -73,7 +73,7 @@ class CloudflareBroadcastMember {
           target,
           extension,
           newName: () => `${this.hostKey}.${++this.connectionCount}`,
-          connect: (to, hello) => this.broadcast.connect(to, { ...hello, bucket }),
+          connect: (hello, onEnd) => this.broadcast.connect(target, { hello: { ...hello, bucket }, onEnd }),
           receive: (route, receiver) => this.receive(route, receiver),
           onClosed: () => this.connections.delete(target.name),
         }),
