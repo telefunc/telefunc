@@ -42,6 +42,16 @@ it('knows the global types of `@types` packages without a tsconfig', async () =>
   expect(await generate('point.telefunc.ts')).toContain('latitude')
 })
 
+it('reads the file of a package again that declares an alias', async () => {
+  write('tsconfig.json', JSON.stringify({ compilerOptions }))
+  write('node_modules/client/index.d.ts', "export type Id = 'before'")
+  write('node_modules/client/package.json', '{ "name": "client", "types": "index.d.ts" }')
+  write('id.telefunc.ts', `import type { Id } from 'client'\nexport async function onLoad(id: Id) {}`)
+  expect(await generate('id.telefunc.ts')).toContain('before')
+  write('node_modules/client/index.d.ts', "export type Id = 'after'")
+  expect(await generate('id.telefunc.ts')).toContain('after')
+})
+
 it.each([0, 200])('starts TypeScript anew if its process ended %d ms before a question', async (ms) => {
   write('tsconfig.json', JSON.stringify({ compilerOptions }))
   write('id.telefunc.ts', "export async function onLoad(id: 'an-id') {}")

@@ -22,6 +22,8 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/
 class AppFiles {
   private readonly times: Times
   private readonly imports = new Map<string, Promise<string[]>>()
+  /** All files that TypeScript has read, also those of packages */
+  private readonly read: ReadonlySet<string>
 
   /** `names` are the files that TypeScript has read since `startedAt`. The `times` of some were taken before it did. */
   constructor(
@@ -31,14 +33,13 @@ class AppFiles {
     private readonly startedAt: number,
     private readonly tsconfig: string | undefined,
   ) {
-    const read = new Set(names)
-    if (tsconfig) read.add(tsconfig)
-    this.times = new Map([...times].filter(([file]) => read.has(file)))
-    this.add([...read].filter((file) => !file.includes('/node_modules/')))
+    this.read = new Set(names)
+    this.times = new Map([...times].filter(([file]) => file === tsconfig || this.read.has(file)))
+    this.addTimes(names.filter((file) => !isOfPackage(file)))
   }
 
   /** From now on, a change of these files counts too. */
-  add(files: Iterable<string>): void {
+  private addTimes(files: Iterable<string>): void {
     for (const file of files) {
       if (this.has(file)) continue
       let time = getTime(file)
@@ -65,7 +66,7 @@ class AppFiles {
   }
 
   /** The files that may decide the types of `file`: those that declare them, what it imports, and all that declare
-   *  something globally in a `.d.ts` file */
+   *  something globally in a `.d.ts` file. From now on, a change of them counts. */
   async getDependencies(file: string, declaring: Iterable<string>): Promise<string[]> {
     const found = new Set<string>()
     const add = async (added: string): Promise<void> => {
@@ -74,15 +75,17 @@ class AppFiles {
       const imports = await getOrCreate(this.imports, added, () => this.readImports(added))
       await Promise.all(imports.map(add))
     }
-    const global = [...this.times.keys()].filter((file) => file === this.tsconfig || DECLARATION_FILE.test(file))
+    const global = [...this.times.keys()].filter((file) => DECLARATION_FILE.test(file) && !isOfPackage(file))
+    if (this.tsconfig) global.push(this.tsconfig)
     await Promise.all([file, ...global, ...declaring].map(add))
+    this.addTimes(found)
     found.delete(file)
     return [...found]
   }
 
   private async readImports(file: string): Promise<string[]> {
     // The client of an ORM can be 20 MB. The types that such a file imports are found where they're declared.
-    if (DECLARATION_FILE.test(file)) return []
+    if (DECLARATION_FILE.test(file) || isOfPackage(file)) return []
     const { compiled } = this
     const source = await compiled.getSourceFile(file)
     const specifiers = source?.imports.filter(isStringLiteral) ?? []
@@ -90,7 +93,7 @@ class AppFiles {
       specifiers.map((specifier) => compiled.getResolvedModuleFromModuleSpecifier(specifier, file)),
     )
     const imports: string[] = modules.flatMap((module) => module?.resolvedFileName ?? [])
-    return imports.filter((imported) => this.has(imported))
+    return imports.filter((imported) => this.read.has(imported))
   }
 }
 
@@ -99,6 +102,10 @@ function addTimes(times: Times, files: Iterable<string>): void {
   for (const file of files) {
     if (!times.has(file)) times.set(file, getTime(file))
   }
+}
+
+function isOfPackage(file: string): boolean {
+  return file.includes('/node_modules/')
 }
 
 function getTime(file: string): number | undefined {
