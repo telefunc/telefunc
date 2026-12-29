@@ -369,10 +369,10 @@ class RoomWrites {
     const { id, inc } = this.incarnation
     const { from, to, ackId } = envelope
     const { host } = this.replica
-    const claims = [...this.claims]
+    let claims = this.claims
     const claim = host.claimOf(to)
     if (claim !== null) {
-      claims.push(claim)
+      claims = [...claims, claim]
       envelope.claim = claim
     }
     if (to === inc && ackId !== undefined) this.acks.sentToHost(ackId)
