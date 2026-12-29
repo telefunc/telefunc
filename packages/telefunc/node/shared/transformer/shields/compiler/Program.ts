@@ -96,9 +96,9 @@ class Program {
     return checker.getDeclaredTypeOfSymbol(exported)
   }
 
-  /** The `Inside` of a telefunc file: see helperTypes.ts */
-  getInside(telefuncFile: string): Type {
-    return this.getHelperType(`File${[...this.telefuncFiles].indexOf(telefuncFile)}`)
+  /** What a type parameter, or a type that depends on one, can be at most: `keyof User` for `K extends keyof User` */
+  *getConstraint(type: Type): Questions<Type> {
+    return (yield* this.checker.getBaseConstraintOfType.gen(type)) ?? type
   }
 
   /** The app's files that may decide the types of `telefuncFile` */
@@ -155,11 +155,7 @@ class Program {
     return [
       // The packages declare their types globally
       ...this.options.extensions.map((specifier) => `import ${JSON.stringify(specifier)}`),
-      `import type { Inside } from ${helperTypes}`,
       `export type { NamedTypes, ShieldsMarker, Shield } from ${helperTypes}`,
-      ...[...this.telefuncFiles].map(
-        (file, i) => `export type File${i} = Inside<typeof import(${JSON.stringify(file)})>`,
-      ),
     ].join('\n')
   }
 }

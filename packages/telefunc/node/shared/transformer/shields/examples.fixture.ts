@@ -110,7 +110,7 @@ export function onCall(a: unknown, b?: unknown) {}`,
     name: 'type parameters, as their constraints',
     code: `interface Row { id: number; name: string }
 export function onCall<K extends keyof Row, C extends string, T extends Row>(
-a: Pick<Row, K>, b: Record<C, number>, c: T[], d: keyof T,
+a: Pick<Row, K>, b: Record<C, number>, c: T[], d: K,
 ) {}`,
     typeArguments: '<keyof Row, string, Row>',
     accepted: ["{ id: 1, name: 'a' }, { x: 1 }, [{ id: 1, name: 'a' }], 'name'"],
@@ -121,6 +121,51 @@ a: Pick<Row, K>, b: Record<C, number>, c: T[], d: keyof T,
       "{ id: 1, name: 'a' }, { x: 'a' }, [], 'name'",
       "{ id: 1, name: 'a' }, 'a', [], 'name'",
       "{ id: 1, name: 'a' }, {}, [], 'name; DROP TABLE'",
+    ],
+  },
+  {
+    name: 'the fields that a page chooses',
+    code: `interface User { id: number; name: string }
+export function onCall<K extends keyof User, L extends 'a' | 'b'>(
+a: Pick<User, K>, b?: Partial<Record<L, number>>, c?: { [Key in K]?: User[Key] | null },
+) {}`,
+    accepted: ["{ name: 'a' }", "{ id: 1, name: 'a' }, { a: 1 }, { name: null }"],
+    refused: [
+      '{ name: 1 }',
+      '{ other: 1 }',
+      "'a'",
+      "{ name: 'a' }, { a: 'a' }",
+      "{ name: 'a' }, { c: 1 }",
+      "{ name: 'a' }, {}, { name: 1 }",
+    ],
+  },
+  {
+    name: 'the fields that a page chooses, and others',
+    code: `interface User { id: number; name: string }
+export function onCall<K extends keyof User>(a: Pick<User, K> & { by: number }) {}`,
+    typeArguments: "<'name'>",
+    accepted: ["{ name: 'a', by: 1 }"],
+    refused: ["{ name: 'a' }", '{ name: 1, by: 1 }', "{ name: 'a', by: 1, other: 1 }"],
+  },
+  {
+    name: 'a type parameter that its constraint contains',
+    code: `export function onCall<T extends { [Key in keyof T]: T[Key] }>(a: T) {}`,
+    accepted: ['{ x: 1 }'],
+    refused: [''],
+  },
+  {
+    name: 'the fields of the row that a page chooses',
+    code: `interface Tables { users: { id: number; name: string }; posts: { id: number; title: string } }
+export function onCall<Name extends keyof Tables>(
+table: Name, a: Partial<Tables[Name]>, b?: Omit<Tables[Name], 'id'>, c?: Partial<Tables[Name]> & { by: number },
+) {}`,
+    accepted: ["'posts', { title: 'a' }", "'users', { id: 1 }, { name: 'a' }, { name: 'a', by: 1 }"],
+    refused: [
+      "'other', {}",
+      "'posts', { title: 1 }",
+      "'posts', { other: 1 }",
+      "'posts', {}, { title: 1 }",
+      "'posts', {}, undefined, { title: 'a' }",
     ],
   },
   {
@@ -349,6 +394,13 @@ export function onCall(a: A | B, b?: B | A) {}`,
     code: `export function onCall(a: (() => string) | (() => number), b: (<T>(a: T) => string) | (() => number)) {}`,
     accepted: ["() => 'a', () => 1", "() => 1, () => 'a'"],
     refused: ["() => true, () => 'a'", "() => 'a', () => true"],
+  },
+  {
+    name: 'generic callbacks that answer more and more types',
+    code: `interface Query<T> { id: T; map: <U>() => Query<U> | null }
+export function onCall(a: Query<number>) {}`,
+    accepted: ['{ id: 1, map: () => null }'],
+    refused: ["{ id: 'a', map: () => null }", '{ id: 1, map: () => 1 }'],
   },
   {
     name: 'a generic callback',

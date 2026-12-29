@@ -4,7 +4,6 @@ export type { FoundTypes }
 import { SignatureKind, SymbolFlags, TypeFlags, type Signature, type Symbol } from 'typescript/sync'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Ref } from '../../../../server/shield/types/TypeTable.js'
-import { enter, type Way } from './generics.js'
 import type { Program, Questions } from './Program.js'
 import { TypeQueue, type FoundType, type Position, type Problem } from './TypeQueue.js'
 import { TypeReader } from './TypeReader.js'
@@ -12,7 +11,7 @@ import { TypeReader } from './TypeReader.js'
 /** `telefunctions` are by the names of their exports. The server can't check an argument that has a problem. */
 type FoundTypes = { types: FoundType[]; telefunctions: Map<string, Ref>; problems: Problem[] }
 
-type Telefunction = { signatures: readonly Signature[]; way: Way; isShielded: boolean }
+type Telefunction = { signatures: readonly Signature[]; path: string[]; isShielded: boolean }
 
 /** Reads the types of a telefunc file's functions. */
 class TelefuncFileReader {
@@ -49,17 +48,16 @@ class TelefuncFileReader {
     const telefunctions = new Map<string, Telefunction>()
     const module = checker.getSymbolOfSourceFile(telefuncFile)
     if (!module) return telefunctions
-    const root = { root: this.program.getInside(telefuncFile) }
     for (const exported of checker.getExportsOfModule(module)) {
       const symbol = this.resolveAlias(exported)
       if (!(symbol.flags & SymbolFlags.Value)) continue
       const type = checker.getTypeOfSymbol(symbol)
-      const way = enter(root, { key: exported.name })
-      if (type.flags & TypeFlags.Any) this.queue.problems.push({ way, reason: 'anything' })
+      const path = [exported.name]
+      if (type.flags & TypeFlags.Any) this.queue.problems.push({ path, reason: 'anything' })
       const signatures = checker.getSignaturesOfType(type, SignatureKind.Call)
       if (signatures.length === 0) continue
       const isShielded = this.reader.declarations.isShielded(symbol)
-      telefunctions.set(exported.name, { signatures, way, isShielded })
+      telefunctions.set(exported.name, { signatures, path, isShielded })
     }
     return telefunctions
   }
@@ -69,12 +67,12 @@ class TelefuncFileReader {
     return symbol
   }
 
-  private readArguments({ signatures, way }: Telefunction, position: Position): Ref {
-    return this.ask(this.reader.functions.readArguments(signatures, { way, position, level: 0 }))
+  private readArguments({ signatures, path }: Telefunction, position: Position): Ref {
+    return this.ask(this.reader.functions.readArguments(signatures, { path, position }))
   }
 
-  private readResult({ signatures, way }: Telefunction): Ref {
-    return this.ask(this.reader.functions.readAnswers(signatures, { way, position: 'returned', level: 0 }))
+  private readResult({ signatures, path }: Telefunction): Ref {
+    return this.ask(this.reader.functions.readAnswers(signatures, { path, position: 'returned' }))
   }
 
   private ask<Answer>(questions: Questions<Answer>): Answer {

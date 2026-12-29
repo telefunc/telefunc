@@ -4,7 +4,6 @@ import { TypeFlags, type Signature, type Symbol, type Type } from 'typescript/sy
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Declarations } from './Declarations.js'
-import { Generics } from './generics.js'
 import type { ListReader } from './ListReader.js'
 import type { Program, Questions } from './Program.js'
 import { inside, type At, type TypeQueue } from './TypeQueue.js'
@@ -13,7 +12,6 @@ type Readers = { queue: TypeQueue; lists: ListReader; declarations: Declarations
 
 /** Reads what functions take and answer, by their signatures: an overloaded function has several. */
 class FunctionReader {
-  private readonly generics: Generics
   private readonly queue: TypeQueue
   private readonly lists: ListReader
   private readonly declarations: Declarations
@@ -22,7 +20,6 @@ class FunctionReader {
     private readonly program: Program,
     { queue, lists, declarations }: Readers,
   ) {
-    this.generics = new Generics(program)
     this.queue = queue
     this.lists = lists
     this.declarations = declarations
@@ -38,30 +35,15 @@ class FunctionReader {
   }
 
   *readArguments(signatures: readonly Signature[], at: At): Questions<Ref> {
-    const args = inside(at, 'args')
     const lists: Ref[] = []
-    const constrained = yield* this.getConstrained(signatures, args)
-    if (constrained) lists.push(...(yield* this.readLists(constrained, args, [])))
-    else for (const signature of signatures) lists.push(...(yield* this.readParameters(signature, args)))
+    for (const signature of signatures) lists.push(...(yield* this.readParameters(signature, at)))
     return this.queue.addUnion(lists, at.position)
   }
 
   *readAnswers(signatures: readonly Signature[], at: At): Questions<Ref> {
-    const answer = inside(at, 'answer')
-    const types: Type[] = []
-    const constrained = yield* this.getConstrained(signatures, answer)
-    if (constrained) types.push(constrained)
-    else for (const signature of signatures) types.push(yield* signature.getReturnType.gen())
     const refs: Ref[] = []
-    for (const type of types) refs.push(yield* this.readAnswer(type, inside(at, 'result')))
+    for (const signature of signatures) refs.push(yield* this.readAnswer(signature, inside(at, '(return)')))
     return this.queue.addUnion(refs, at.position)
-  }
-
-  /** What generic functions take or answer if their type parameters are the constraints. It isn't found inside some
-   *  types of libraries. Their signatures then keep the type parameters, whose constraints `TypeReader` reads. */
-  private *getConstrained(signatures: readonly Signature[], { way }: At): Questions<Type | undefined> {
-    if (!signatures.some(isGeneric)) return undefined
-    return yield* this.generics.getType(way)
   }
 
   private *readParameters(signature: Signature, at: At): Questions<Ref[]> {
@@ -78,7 +60,7 @@ class FunctionReader {
     if (parameters.length === 0) return []
     const types = yield* this.program.checker.getTypeOfSymbol.gen(parameters)
     return types.map((type, i) => {
-      const ref = this.queue.add(type, inside(at, { key: String(i) }))
+      const ref = this.queue.add(type, inside(at, String(i)))
       if (this.declarations.isOptional(getAt(parameters, i)))
         return this.queue.addUnion([ref, 'undefined'], at.position)
       return ref
@@ -87,13 +69,16 @@ class FunctionReader {
 
   /** The lists that start with `first` and go on as `type`: several for `...args: [string] | [number, number]`. */
   private *readLists(type: Type, at: At, first: Ref[]): Questions<Ref[]> {
-    if (!type.isUnionType()) return [this.queue.addRead(yield* this.lists.read(type, at, first), at.position)]
+    const list = yield* this.program.getConstraint(type)
+    if (!list.isUnionType()) return [this.queue.addRead(yield* this.lists.read(list, at, first), at.position)]
     const lists: Ref[] = []
-    for (const member of yield* type.getTypes.gen()) lists.push(...(yield* this.readLists(member, at, first)))
+    for (const member of yield* list.getTypes.gen()) lists.push(...(yield* this.readLists(member, at, first)))
     return lists
   }
 
-  private *readAnswer(type: Type, at: At): Questions<Ref> {
+  private *readAnswer(signature: Signature, at: At): Questions<Ref> {
+    const declared = yield* getDeclared(signature)
+    const type = yield* declared.getReturnType.gen()
     // TypeScript lets a function that returns a value be passed as `() => void`.
     if (type.flags & TypeFlags.Void) return 'any'
     const awaited = yield* this.program.checker.getAwaitedType.gen(type)
@@ -101,6 +86,9 @@ class FunctionReader {
   }
 }
 
-function isGeneric({ typeParameters = [] }: Signature): boolean {
-  return typeParameters.length > 0
+/** In each type that has a generic method, the method has type parameters of its own. With them,
+ *  `interface Query<T> { map<U>(): Query<U> }` would contain more and more types. */
+function* getDeclared(signature: Signature): Questions<Signature> {
+  if (!signature.typeParameters?.length) return signature
+  return (yield* signature.getTarget.gen()) ?? signature
 }

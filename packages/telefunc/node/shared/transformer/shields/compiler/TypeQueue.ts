@@ -5,7 +5,6 @@ import { TypeFlags, type Type } from 'typescript/sync'
 import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
-import { enter, type Step, type Way } from './generics.js'
 import type { Program, Questions } from './Program.js'
 
 /** What the server does with a value of a type. It checks what a page sends. In what a `shield()` checks (`sent`) and
@@ -16,17 +15,17 @@ type Position = 'checked' | 'sent' | 'returned'
 type FoundType = { read: Entry | Ref; position: Position }
 
 /** A type that the server can't check. `anything`: the telefunction itself is typed as `any`. */
-type Problem = { way: Way; reason: 'anything' | 'unresolved' | 'endless' }
+type Problem = { path: string[]; reason: 'anything' | 'unresolved' | 'endless' }
 
-/** Where a type was found: `way` leads to it, and it's `level` types deep. */
-type At = { way: Way; position: Position; level: number }
+/** Where a type was found: `path` starts with the telefunction's name and goes on as refusals have it, `0`, `tags`. */
+type At = { path: string[]; position: Position }
 
 /** A type that's left to read, and its place among the types found */
 type Task = At & { type: Type; place: number }
 
 /** A type can contain larger and larger instances of itself, without an end. The input types of a Prisma client of 300
  *  models have 44,000 types, and each is found within a few levels. */
-const ENDLESS = { level: 200, types: 200_000 }
+const ENDLESS = { levels: 200, types: 200_000 }
 
 /** The types that were found, each once, and those of them that are left to read */
 class TypeQueue {
@@ -45,11 +44,17 @@ class TypeQueue {
     const id = `${at.position} ${type.id}`
     const known = this.places.get(id)
     if (known !== undefined) return known
-    if (at.level > ENDLESS.level || this.types.length > ENDLESS.types) return this.giveUp(at, 'endless')
+    if (at.path.length > ENDLESS.levels || this.types.length > ENDLESS.types) return this.giveUp(at, 'endless')
     const place = this.addPlace({ read: 'any', position: at.position })
     this.places.set(id, place)
     this.tasks.push({ ...at, type, place })
     return place
+  }
+
+  /** Object keys are strings. */
+  addKey(type: Type, at: At): Ref {
+    if (type.flags & TypeFlags.Number) return 'numericString'
+    return this.add(type, { ...at, position: 'checked' })
   }
 
   addRead(read: Entry, position: Position): Ref {
@@ -76,15 +81,15 @@ class TypeQueue {
     return this.types.push(found) - 1
   }
 
-  private giveUp({ way, position }: At, reason: Problem['reason']): Ref {
-    this.problems.push({ way, reason })
+  private giveUp({ path, position }: At, reason: Problem['reason']): Ref {
+    this.problems.push({ path, reason })
     if (position === 'checked') return 'never'
     return 'any'
   }
 }
 
-function inside(at: At, step: Step): At {
-  return { ...at, way: enter(at.way, step), level: at.level + 1 }
+function inside(at: At, name: string): At {
+  return { ...at, path: [...at.path, name] }
 }
 
 /** The types that need no question */

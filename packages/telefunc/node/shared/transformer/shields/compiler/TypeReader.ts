@@ -7,8 +7,8 @@ import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import { Declarations } from './Declarations.js'
 import { FunctionReader } from './FunctionReader.js'
-import { enter } from './generics.js'
 import { ListReader } from './ListReader.js'
+import { MappedReader } from './MappedReader.js'
 import { NamedTypes } from './NamedTypes.js'
 import type { Program, Questions } from './Program.js'
 import { inside, type At, type Task, type TypeQueue } from './TypeQueue.js'
@@ -18,6 +18,7 @@ class TypeReader {
   readonly declarations: Declarations
   readonly functions: FunctionReader
   private readonly lists: ListReader
+  private readonly mapped: MappedReader
   private readonly namedTypes: NamedTypes
 
   constructor(
@@ -27,6 +28,7 @@ class TypeReader {
     this.namedTypes = new NamedTypes(program)
     this.declarations = new Declarations(program)
     this.lists = new ListReader(program, queue)
+    this.mapped = new MappedReader(program, queue)
     this.functions = new FunctionReader(program, { queue, lists: this.lists, declarations: this.declarations })
   }
 
@@ -57,7 +59,7 @@ class TypeReader {
     const isBoolean = members.filter((member) => member.isBooleanLiteralType()).length === 2
     const refs = members.map((member) => {
       if (isBoolean && member.isBooleanLiteralType()) return 'boolean'
-      return this.queue.add(member, { ...at, way: enter(at.way, { member }) })
+      return this.queue.add(member, at)
     })
     return ['union', ...new Set(refs)]
   }
@@ -95,7 +97,7 @@ class TypeReader {
     const type = yield* checker.getTypeOfSymbol.gen(toJson)
     const signatures = yield* checker.getSignaturesOfType.gen(type, SignatureKind.Call)
     if (signatures.length === 0) return undefined
-    const answer = yield* this.functions.readAnswers(signatures, inside(at, { key: 'toJSON' }))
+    const answer = yield* this.functions.readAnswers(signatures, inside(at, 'toJSON'))
     // `toJSON(): this`
     if (answer === at.place) return undefined
     return answer
@@ -106,15 +108,21 @@ class TypeReader {
       this.program.checker.getIndexInfosOfType.gen(type),
       this.declarations.filterPublic(properties),
     )
-    if (fields.length === 0 && indexInfos.length === 0) {
+    const mapped = yield* this.mapped.read(type, at)
+    if (fields.length === 0 && indexInfos.length === 0 && mapped.length === 0) {
       if (properties.length === 0) return 'nonNullish'
       // For example a `Promise`: no page can send what it is.
       return 'never'
     }
     const indexes = indexInfos.map(({ keyType, valueType }): [Ref, Ref] => {
-      return [this.addKey(keyType, at), this.queue.add(valueType, inside(at, 'item'))]
+      return [this.queue.addKey(keyType, at), this.queue.add(valueType, inside(at, '[]'))]
     })
-    return ['object', yield* this.readSymbols(fields, at), ...indexes]
+    const known = yield* this.readSymbols(fields, at)
+    if (mapped.length === 0) return ['object', known, ...indexes]
+    const objects = mapped.map((more) => {
+      return this.queue.addRead(['object', { ...more.fields, ...known }, ...indexes, ...more.indexes], at.position)
+    })
+    return this.queue.addUnion(objects, at.position)
   }
 
   /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
@@ -128,15 +136,9 @@ class TypeReader {
     if (symbols.length === 0) return {}
     const types = yield* this.program.checker.getTypeOfSymbol.gen(symbols)
     const refs = symbols.map(({ name }, i): [string, Ref] => {
-      return [name, this.queue.add(getAt(types, i), inside(at, { key: name }))]
+      return [name, this.queue.add(getAt(types, i), inside(at, name))]
     })
     return Object.fromEntries(refs)
-  }
-
-  /** Object keys are strings. */
-  private addKey(keyType: Type, { way }: At): Ref {
-    if (keyType.flags & TypeFlags.Number) return 'numericString'
-    return this.queue.add(keyType, { way, position: 'checked', level: 0 })
   }
 
   /** What `forEach((value, key) => {})` passes for a `Map`, a `Set`, or a type that extends them */
@@ -149,10 +151,10 @@ class TypeReader {
       for (const [value, key] of yield* this.getParameterTypes(callback)) {
         // A type may have further signatures, for example one that only passes the value.
         if (!value || !key) continue
-        const item = inside(at, 'item')
+        const item = inside(at, '[]')
         if (name === 'set') return ['set', this.queue.add(value, item)]
-        const keyRef = this.queue.add(key, inside(item, { key: '0' }))
-        return ['map', keyRef, this.queue.add(value, inside(item, { key: '1' }))]
+        const keyRef = this.queue.add(key, inside(item, '0'))
+        return ['map', keyRef, this.queue.add(value, inside(item, '1'))]
       }
     }
     assert(false)
