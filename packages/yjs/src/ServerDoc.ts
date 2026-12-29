@@ -43,7 +43,7 @@ class ServerDoc {
   private readonly servers: Servers
   private readonly storage: DocStorage | null = null
   private isLeaving = false
-  /** Whether it can't reach the host, and saves the doc itself. */
+  /** Whether it can't reach the other servers, and saves the doc itself. */
   private isAlone = false
   hasEnded = false
 
@@ -211,14 +211,21 @@ class ServerDoc {
     this.isLeaving = false
   }
 
-  /** Saved, or with the host. */
+  /** Saved where this server saves, and with the other servers. */
   private get isInGoodHands(): boolean {
-    if (this.isSaver) return !this.storage?.isBusy
-    return !this.servers.isAhead && !this.storage?.isSaving
+    if (this.isStoring) return false
+    return this.isAlone || !this.servers.isAhead
+  }
+
+  /** Whether a save is under way here, or still to come. */
+  private get isStoring(): boolean {
+    if (!this.storage) return false
+    if (this.isSaver) return this.storage.isBusy
+    return this.storage.isSaving
   }
 
   private async handOver(): Promise<void> {
-    if (this.isSaver || this.storage?.isSaving) return await this.storage?.saveNow()
+    if (this.isStoring) return await this.storage?.saveNow()
     try {
       await this.servers.agree({ within: reconnectWindow() })
     } catch (error) {

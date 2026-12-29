@@ -43,6 +43,8 @@ class Servers implements PartOwner {
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
   private confirmed = 0
+  /** The edits made here that aren't sent yet. */
+  private readonly untold = new Set<Uint8Array>()
   /** Resolves with the host's answer. */
   private answer = createDeferred<Outcome>()
   /** Resolves once another server hosts the doc, or none. */
@@ -69,9 +71,10 @@ class Servers implements PartOwner {
     return this.part?.isHost === true
   }
 
-  /** Whether an edit was made here that the host may lack. */
+  /** Whether an edit was made here that the host may lack, or that the host didn't tell the others. */
   get isAhead(): boolean {
-    return this.made > this.confirmed && !this.isHost
+    if (this.isHost) return this.untold.size > 0
+    return this.made > this.confirmed
   }
 
   /** The largest edit that the servers can tell each other. */
@@ -92,11 +95,20 @@ class Servers implements PartOwner {
   async publish(update: Uint8Array | undefined, carets: Caret[]): Promise<void> {
     if (update) this.made++
     if (this.isHost && this.others.size === 0) return
+    if (update) this.untold.add(update)
     try {
       await this.send({ kind: 'edit', update, carets })
     } catch (error) {
-      if (isChannelOverflowError(error)) handleCallbackBug(error)
-      else void this.agreeAgain()
+      if (!isChannelOverflowError(error)) return void this.agreeAgain()
+      handleCallbackBug(error)
+    }
+    if (update) this.untold.delete(update)
+  }
+
+  private async tellUntold(): Promise<void> {
+    for (const update of this.untold) {
+      await this.send({ kind: 'edit', update })
+      this.untold.delete(update)
     }
   }
 
@@ -104,8 +116,8 @@ class Servers implements PartOwner {
     await this.send({ kind: 'saveAgain' }).catch(() => {})
   }
 
-  /** Afterwards the host has all edits that this server has, and the other way around. The host itself asks the others,
-   *  whose answers are edits like any other. Tries for `within` milliseconds, then throws. */
+  /** Afterwards the host has all edits that this server has, and the other way around. The host itself tells the others
+   *  what they lack and asks them, whose answers are edits like any other. Tries for `within` milliseconds, then throws. */
   async agree({ within }: { within: number }): Promise<void> {
     this.agreeing = this.agreeUntil(Date.now() + within)
     try {
@@ -133,12 +145,15 @@ class Servers implements PartOwner {
       const outcome = await this.askHost()
       if (outcome === 'answered' && made === this.made) {
         this.confirmed = made
+        this.untold.clear()
         return
       }
       if (outcome === 'too large') throw new DocTooLargeError()
       if (outcome === 'unheard') await this.opened.takeOver()
     }
-    if (this.isHost && (this.opened.hadHost || this.others.size > 0)) await this.ask('askAll')
+    if (!this.isHost) return
+    await this.tellUntold()
+    if (this.opened.hadHost || this.others.size > 0) await this.ask('askAll')
   }
 
   private async askHost(): Promise<Outcome> {

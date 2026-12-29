@@ -6,7 +6,7 @@ import { close } from 'telefunc/client'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/client'
-import { standaloneRows } from '../test/endpoints.js'
+import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { atPage } from '../test/page.js'
 import { atAnotherServer } from '../test/servers.js'
 import { runs, STORES } from '../test/stores.js'
@@ -34,7 +34,7 @@ const openedAt = Date.now()
 await app.set('opened:' + id, '')
 while (!(await app.exists('back:' + id))) await sleep(10)`
 
-/** Doc `name` of room `id`, as a page of this server has it open. */
+/** Doc `name` of room `id`, as a page of this server has it open and may edit it. */
 async function openAtPage(admin: Redis, id: string, name: string) {
   const room = await Room.getOrCreate(id)
   const doc = await Doc.open({
@@ -43,7 +43,19 @@ async function openAtPage(admin: Redis, id: string, name: string) {
     load: () => admin.getBuffer(`app:${name}`),
     save: (bytes) => admin.set(`app:${name}`, Buffer.from(bytes)),
   })
+  Doc.allow(doc, { edit: true })
   return await atPage(doc)
+}
+
+/** Does `work` while this server can't reach the store, once the other server has the doc open. */
+async function whileCutOff(at: StandaloneRow, id: string, work: (reports: string[]) => Promise<void>): Promise<void> {
+  await vi.waitFor(async () => expect(await at.admin.exists(`opened:${id}`)).toBe(1), 10_000)
+  const reports: string[] = []
+  vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
+  at.to('')
+  await work(reports)
+  at.to(at.host)
+  await at.admin.set(`back:${id}`, '')
 }
 
 describe.runIf(runs)('a server that is cut off as its last page leaves a doc', () => {
@@ -61,16 +73,34 @@ doc.getText().insert(0, 'milk')
 while (!(await app.exists('app:text'))) await sleep(10)
 console.log(Date.now() - openedAt < ${UNUSED_MS})`,
       )
-      await vi.waitFor(async () => expect(await at.admin.exists(`opened:${id}`)).toBe(1), 10_000)
-      const reports: string[] = []
-      vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
-      at.to('')
-      await close(page)
-      await vi.waitFor(() => expect(reports.join()).toContain("can't reach"), 10_000)
-      at.to(at.host)
-      await at.admin.set(`back:${id}`, '')
+      await whileCutOff(at, id, async (reports) => {
+        await close(page)
+        await vi.waitFor(() => expect(reports.join()).toContain("can't reach"), 10_000)
+      })
       const answers = await elsewhere
       await close(other)
+      at.admin.disconnect()
+
+      expect(answers).toEqual(['true'])
+    }, 60_000)
+
+    it(`${store.name}: tells the others its last edit once it is back, though it saved it`, async () => {
+      const at = await rows.reached(store)
+      const id = `doc-last-edit-${i}`
+      const page = await openAtPage(at.admin, id, 'text')
+      const elsewhere = atAnotherServer(
+        at.host,
+        id,
+        `${OTHER_APP}
+while (doc.getText().toString() !== 'milk') await sleep(10)
+console.log(Date.now() - openedAt < ${UNUSED_MS})`,
+      )
+      await whileCutOff(at, id, async () => {
+        page.getText().insert(0, 'milk')
+        await close(page)
+        await vi.waitFor(async () => expect(await at.admin.exists('app:text')).toBe(1), 10_000)
+      })
+      const answers = await elsewhere
       at.admin.disconnect()
 
       expect(answers).toEqual(['true'])
