@@ -1,13 +1,13 @@
 import { Link, FileAdded } from '@brillout/docpress'
 
-Your `.telefunc.js` files should only export functions:
+Your `.telefunc.ts` files should only export functions:
 
-```ts
+```ts ts-only
 // components/NewsletterForm.telefunc.ts
 
 // ✅ Exporting a function
 export async function onNewSubscription(email: string) {
-  if (isValidEmail.test(email)) return { invalidEmail: true }
+  if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
@@ -17,29 +17,24 @@ export const isValidEmail = /^\S+@\S+\.\S+$/
 
 ## Why
 
-A `.telefunc.js` file holds only the functions that the frontend can call on the backend.
-
-> See <Link href="/best-practices" /> which explains how to efficiently use Telefunc.
-
-Thus, we recommend against defining other kinds of logic inside them, as it conflates the purpose of `.telefunc.js` files, making your code harder to understand and maintain.
-
+Every export in a `.telefunc.ts` file is a function that the browser can call. Put shared values in a separate file so you can import them on both sides.
 
 ## Solution
 
-Move non-function exports outside your `.telefunc.js` file:
+Move non-function exports outside your `.telefunc.ts` file:
 
-```ts
+```ts ts-only
 // components/NewsletterForm.telefunc.ts
 
 // @docpress-replace isValidEmail2 isValidEmail
-import { isValidEmail2 } from './NewsletterForm/validation'// [!code ++]
+import { isValidEmail2 } from './NewsletterForm/validation' // [!code ++]
 
 export async function onNewSubscription(email: string) {
-  if (isValidEmail.test(email)) return { invalidEmail: true }
+  if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
-export const isValidEmail = /^\S+@\S+\.\S+$/// [!code --]
+export const isValidEmail = /^\S+@\S+\.\S+$/ // [!code --]
 ```
 
 <FileAdded>
@@ -49,7 +44,6 @@ export const isValidEmail = /^\S+@\S+\.\S+$/// [!code --]
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 </FileAdded>
-
 
 ## See also
 
