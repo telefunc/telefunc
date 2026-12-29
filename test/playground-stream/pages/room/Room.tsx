@@ -1282,7 +1282,7 @@ function Room() {
         await pollUntil(
           () => ({
             result: { roomId, events, closerConnected: closerConnected() },
-            done: events.includes('leave:disconnected'),
+            done: events.includes('leave:NetworkError'),
           }),
           2 * CLOSED_TAB_POLLS,
         )
@@ -3129,7 +3129,7 @@ function Room() {
         await player.leave()
         await pollUntil(() => ({ done: empty }))
         await onHiddenLeave(roomId)
-        await pollUntil(() => ({ done: memberEvents.includes('leave:left') }))
+        await pollUntil(() => ({ done: memberEvents.includes('leave:null') }))
         // Delivered after the hidden member's events, so they had their chance to reach `view`.
         await view.join({ meta: { name: 'Q' } })
         await pollUntil(() => ({ done: events.includes('join:Q') && handedEvents.includes('join:Q') }))
