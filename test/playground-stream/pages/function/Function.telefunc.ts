@@ -66,7 +66,7 @@ async function onGetRows(): Promise<Row[]> {
 }
 
 /** Shield: client-provided callback must return a number — server-side validator catches a bad return. */
-async function onCallBack(cb: () => Promise<number>) {
+async function onCallBack({ cb }: { cb: () => Promise<number> }) {
   return await cb()
 }
 
