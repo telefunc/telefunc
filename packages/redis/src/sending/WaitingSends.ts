@@ -133,12 +133,11 @@ class WaitingSends {
 
   /** One send may wait alone, whatever its size. */
   private hold(waiting: Waiting): boolean {
-    const bytes = this.heldBytes + waiting.bytes
-    if (this.heldBytes > 0 && bytes > getBroadcastConfig().maxMemory) {
+    if (this.heldBytes > 0 && this.heldBytes + waiting.bytes > getBroadcastConfig().maxMemory) {
       waiting.reject(overflowError())
       return false
     }
-    this.heldBytes = bytes
+    this.heldBytes += waiting.bytes
     return true
   }
 
@@ -161,6 +160,13 @@ class WaitingSends {
   private leave(line: Line, waiting: Waiting): void {
     line.sends.splice(line.sends.indexOf(waiting), 1)
     this.heldBytes -= waiting.bytes
+  }
+
+  /** The first `count` of `sends`, which wait no longer. */
+  private take(sends: Waiting[], count: number): Waiting[] {
+    const taken = sends.splice(0, count)
+    for (const { bytes } of taken) this.heldBytes -= bytes
+    return taken
   }
 
   /** Lets the line's sends go in their turn, until none waits. */
@@ -242,10 +248,7 @@ class WaitingSends {
     const [first] = line.sends
     if (line.outage === null || first === undefined) {
       line.away = null
-      for (const waiting of line.sends.splice(0)) {
-        this.heldBytes -= waiting.bytes
-        this.goInTurn(waiting)
-      }
+      for (const waiting of this.take(line.sends, line.sends.length)) this.goInTurn(waiting)
       return
     }
     const failure = await first.go(this.connection)
@@ -270,26 +273,17 @@ class WaitingSends {
     void this.takeTurns(queue, waiting)
   }
 
-  private async takeTurns(queue: string, immediate: Waiting): Promise<void> {
-    const sends: Waiting[] = []
-    this.turns.set(queue, sends)
-    let going = [immediate]
-    for (;;) {
-      const [first] = going
-      if (first?.turn === 'free') void this.goAgain(first)
-      else {
-        const failed = await this.goTogether(going)
-        if (failed.length > 0) {
-          // Give the earlier sends their place back before those that waited for them.
-          for (const waiting of sends) this.heldBytes -= waiting.bytes
-          for (const waiting of failed) this.join(waiting)
-          for (const waiting of sends) this.join(waiting)
-          break
-        }
+  private async takeTurns(queue: string, first: Waiting): Promise<void> {
+    const behind: Waiting[] = []
+    this.turns.set(queue, behind)
+    let going = [first]
+    while (going.length > 0) {
+      const failed = await this.goTogether(going)
+      if (failed.length > 0) {
+        // They were accepted before those behind them, so they get their place back first.
+        for (const waiting of [...failed, ...this.take(behind, behind.length)]) this.join(waiting)
       }
-      if (sends.length === 0) break
-      going = sends.splice(0, sizeOfNext(sends))
-      for (const waiting of going) this.heldBytes -= waiting.bytes
+      going = this.take(behind, sizeOfNext(behind))
     }
     this.turns.delete(queue)
   }
@@ -297,6 +291,10 @@ class WaitingSends {
   /** Those of `going` that found Redis away. */
   private async goTogether(going: Waiting[]): Promise<Waiting[]> {
     const [first] = going
+    if (first?.turn === 'free') {
+      void this.goAgain(first)
+      return []
+    }
     if (first?.turn === 'alone') {
       await first.go(this.connection)
     } else {
