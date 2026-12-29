@@ -1,12 +1,3 @@
-// What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
-// whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
-// (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
-// with its connection after it ran. One the store no longer keeps, or whose key's new subscription is refused
-// meanwhile, is told it may have run. - One the store answers with BUSY is refused. - While the store is away, a
-// lossy publish and one past `maxMemory` are refused at once, and the others after `reconnectTimeout`, which doesn't
-// limit the wait for a new subscription. - A read fails at the deadline and changed nothing. - A subscription whose
-// start read the store holds reads it again, and is ready once the store answers. - A binary publish made with the
-// key's first binary subscription, while a publish of the key waits for its reply, reaches it.
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
