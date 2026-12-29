@@ -41,7 +41,11 @@ class RedisBackend implements BroadcastDriver {
     if (typeof payload === 'string') owned = payload
     else owned = Buffer.from(payload)
     let keep: Keep | null = null
-    if (!lossy) keep = connection.kept.keep(Buffer.byteLength(owned))
+    let size: number | undefined
+    if (!lossy) {
+      size = Buffer.byteLength(owned)
+      keep = connection.kept.keep(size)
+    }
     let kept: KeptMessage<PublishResult> | null = null
     if (keep !== null && keep.listBytes > 0) {
       kept = {
@@ -57,7 +61,7 @@ class RedisBackend implements BroadcastDriver {
     if (lossy) turn = 'free'
     return connection.sends.send({
       place: () => broadcastSendPlace(prefix, route),
-      bytes: () => Buffer.byteLength(owned),
+      bytes: () => size ?? Buffer.byteLength(owned),
       outlastsOutage: !lossy,
       turn,
       run: (redis) => redis.run(REDIS_COMMANDS.publish, { route, payload: owned, message, keep }),
