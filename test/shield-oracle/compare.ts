@@ -3,7 +3,7 @@
 //   node compare.ts                      without Lean, for CI: some of both, against the proven answers in answers.txt
 //   node compare.ts small <part> <parts>   all types and values up to a size, against the proven program
 //   node compare.ts random <seed> <count>  random ones, most of them almost of their type
-//   node compare.ts numbers              what counts as a number in a template literal type
+//   node compare.ts numbers              what counts as a number in a template, and as a key
 //   node compare.ts write                writes answers.txt again
 //
 // The last four need the proven program, in PROGRAM. `./build.sh <folder>` makes it, with Lean. DIST: the build to check.
@@ -22,7 +22,8 @@ const { TypeTable } = await import(`${shield}/types/TypeTable.js`)
 const { readValue, refuseUndeclared, dropUndeclared } = await import(`${shield}/types/readValue.js`)
 const { Mismatch } = await import(`${shield}/types/Mismatch.js`)
 const { addPackageType } = await import(`${shield}/builtin.js`)
-const { isNumberText } = await import(`${shield}/types/isOfTemplate.js`)
+const { isOfTemplate } = await import(`${shield}/types/isOfTemplate.js`)
+const { scalars } = await import(`${shield}/types/scalars.js`)
 const { findLiveTypes } = await import(`${shield}/types/findLiveTypes.js`)
 const { LaterCheck } = await import(`${shield}/LaterCheck.js`)
 const { config } = await import(`${DIST}/node/server/index.js`)
@@ -233,20 +234,32 @@ async function compareRandom(seed: number, count: number): Promise<void> {
   await comparison.end()
 }
 
-/** All texts of up to six of these characters */
+/** Every text of up to `length` of `characters` */
+const NUMBERS = [
+  { characters: '-0129.e+ x', length: 6 },
+  { characters: '-017aGxXbBoOE\t', length: 4 },
+]
+
 async function compareNumbers(): Promise<void> {
   const comparison = new Comparison()
-  let texts = ['']
-  for (let length = 0; length <= 6; length++) {
-    for (let start = 0; start < texts.length; start += 1000) {
-      const cases = texts.slice(start, start + 1000).map((text) => {
-        return { question: `N"${text}"\n`, answer: String(Number(isNumberText(text))) }
-      })
-      await comparison.add({ table: '', cases })
+  for (const { characters, length } of NUMBERS) {
+    let texts = ['']
+    for (let i = 0; i <= length; i++) {
+      if (i > 0) texts = texts.flatMap((text) => [...characters].map((character) => text + character))
+      for (let start = 0; start < texts.length; start += 1000) {
+        const cases = texts.slice(start, start + 1000).map(getNumberCase)
+        await comparison.add({ table: '', cases })
+      }
     }
-    texts = texts.flatMap((text) => [...'-0129.e+ x'].map((character) => text + character))
   }
   await comparison.end()
+}
+
+/** Whether `text` is one for `${number}` in a template, and whether it's a key of `Record<number, X>` */
+function getNumberCase(text: string): Case {
+  const inTemplate = isOfTemplate(text, ['', ''], ['number'])
+  const isKey = scalars.numericString.fits(text)
+  return { question: `N"${text}"\n`, answer: `${Number(inTemplate)}${Number(isKey)}` }
 }
 
 function* getCiCases(): Generator<Cases> {

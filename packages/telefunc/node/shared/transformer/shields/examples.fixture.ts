@@ -209,6 +209,12 @@ export function onCall(a: Date & Brand, b: string[] & { 0: string }, c: NonEmpty
     refused: ["'id-xx-end', 'a1'", "'id-1-end', 'a1'", "'id-12-end', 'ab'"],
   },
   {
+    name: 'a day as a template literal type',
+    code: 'export function onCall(day: `${number}-${number}-${number}`) {}',
+    accepted: ["'2026-05-09'"],
+    refused: ["'2026-05'", "'2026-05-'", "'2026-May-09'"],
+  },
+  {
     name: 'a bigint in a template literal type',
     code: 'export function onCall(a: `id-${bigint}`) {}',
     accepted: ["'id-0'", "'id--12'", `'id-${'9'.repeat(310)}'`],
@@ -234,7 +240,7 @@ export function onCall(a: Date & Brand, b: string[] & { 0: string }, c: NonEmpty
     name: 'number keys',
     code: `export function onCall(a: Record<number, string>) {}`,
     accepted: ["{ 5: 'a' }", '{}'],
-    refused: ["{ x: 'a' }", '{ 5: 1 }'],
+    refused: ["{ x: 'a' }", "{ '05': 'a' }", '{ 5: 1 }'],
   },
   {
     name: 'template literal keys',

@@ -432,6 +432,28 @@ export async function onLoad(id: Id, name: Name) {}`,
     expect(await isCallAccepted(onLoad, ['id-1', 1])).toBe(false)
   })
 
+  it('leaves out the types of a folder that it no longer includes', async () => {
+    const include = (...directories: string[]) => {
+      write('shop/tsconfig.json', JSON.stringify({ compilerOptions: options, include: directories }))
+    }
+    include('src', 'legacy')
+    write('shop/src/user.ts', 'export interface User { name: string }')
+    write(
+      'shop/legacy/signup.telefunc.ts',
+      `declare module '../src/user' { interface User { age: number } }\nexport async function onSignup() {}`,
+    )
+    write(
+      'shop/src/save.telefunc.ts',
+      `import type { User } from './user'\nexport async function onSave(user: User) {}`,
+    )
+    await load('shop/legacy/signup.telefunc.ts')
+    const { onSave } = await load('shop/src/save.telefunc.ts')
+    expect(await isCallAccepted(onSave, [{ name: 'Jo' }])).toBe(false)
+    include('src')
+    await load('shop/src/save.telefunc.ts')
+    expect(await isCallAccepted(onSave, [{ name: 'Jo' }])).toBe(true)
+  })
+
   it('keeps optional and nullable values when the app disables strictNullChecks', async () => {
     const compilerOptions = { ...options, strictNullChecks: false }
     write('nullable/tsconfig.json', JSON.stringify({ compilerOptions }))

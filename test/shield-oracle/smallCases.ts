@@ -55,9 +55,9 @@ function* getTypes(size: number): Generator<Entry[]> {
   }
   for (const build of types.flat()) {
     const entries: Entry[] = []
+    const ref = build(entries)
     // A name has no place in the table. A union of one is that one.
-    if (typeof build([]) === 'string') entries.push({ kind: 'union', members: [build(entries)] })
-    else build(entries)
+    if (typeof ref === 'string') entries.push({ kind: 'union', members: [ref] })
     if (entries.length > 0 && !isLoop(entries, 0, 0)) yield entries
   }
 }

@@ -6,6 +6,8 @@ import { live, packageNames, setOwn, type Entry, type Ref } from './text.ts'
 
 const KEYS = ['a', 'b', 'c', 'n-1', '1', 'constructor', '__proto__', 'toString']
 const STRINGS = ['', 'a', 'b', '1', '-1', '0', '01', '1.5', '1e3', 'n-1', 'n-a', 'n-', 'a-1-b', '--', '-0', 'a1', '1-1']
+/** What a page writes for `${number}`. The last ones aren't numbers. */
+const NUMBERS = ['0', '1', '-1', '1.5', '-0', '01', '1e21', '1e+21', ' 1', '0x1f', '.5', '1.', '-', '', '1e999', 'x']
 const TEXTS = ['', '-', 'n-', 'a', '--', '1']
 const SCALARS = [
   ...['string', 'number', 'boolean', 'bigint', 'undefined', 'null', 'any', 'never', 'nonNullish', 'nonPrimitive'],
@@ -208,7 +210,7 @@ class Random {
     const [start, ...others] = texts
     const filled = others.map((text, i) => {
       if (placeholders[i] === 'string') return this.pick(STRINGS) + text
-      return this.pick(['0', '1', '12', '-1', '1.5', '-0', '01', '1e21', '1e+21']) + text
+      return this.pick(NUMBERS) + text
     })
     const text = [start, ...filled].join('')
     const place = this.below(text.length)

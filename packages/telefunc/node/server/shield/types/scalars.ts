@@ -9,7 +9,7 @@ import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { SERVER_BROADCAST_BRAND, SERVER_CHANNEL_BRAND } from '../../../../wire-protocol/channel/server/brands.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
-import { isNumberText, isOfTemplate } from './isOfTemplate.js'
+import { isOfTemplate } from './isOfTemplate.js'
 import { Mismatch } from './Mismatch.js'
 import type { Type } from './Type.js'
 
@@ -73,7 +73,7 @@ const scalars = {
   /** An object that a package makes, and that it gave no name */
   instance: new ScalarType('object of a package', (value) => isObject(value) && !isFromTelefunc(value)),
   /** The keys of `Record<number, X>` */
-  numericString: new ScalarType('numeric string', (value) => typeof value === 'string' && isNumberText(value)),
+  numericString: new ScalarType('numeric string', (value) => typeof value === 'string' && isNumberKey(value)),
   date: new ScalarType('date', (value) => value instanceof Date && !Number.isNaN(value.getTime())),
   regExp: new ScalarType('regExp', (value) => value instanceof RegExp),
   uint8Array: new ScalarType('uint8Array', (value) => value instanceof Uint8Array),
@@ -84,6 +84,12 @@ const scalars = {
 }
 
 type Fits = Type['fits']
+
+/** Whether `key` is what `String()` writes for a number: `5`, not `05`, as in TypeScript */
+function isNumberKey(key: string): boolean {
+  const number = Number(key)
+  return Number.isFinite(number) && String(number) === key
+}
 
 function isFromTelefunc(value: unknown): boolean {
   const { file, blob, readableStream, channel, broadcast } = scalars

@@ -6,10 +6,10 @@ reads and writes text.
 import Shield
 open Shield
 
-/-! ## Numbers: what `String()` writes for one
+/-! ## Numbers: what `Number()` reads and what `String()` writes
 
-Right for texts of up to 15 digits, as each of these is a number of its own, and for numbers between 1e-300 and 1e308.
-`compare.ts` makes no others, except for larger ones, which are infinite, and for smaller ones, which are 0. -/
+Right for the texts that `compare.ts` makes: ASCII, up to 15 digits, and no number close to the largest or the smallest
+one that JavaScript has. A larger one is infinite. -/
 
 def dropZeros (digits : List Char) : List Char := (digits.reverse.dropWhile (· = '0')).reverse
 
@@ -26,26 +26,51 @@ def writeNumber (digits : List Char) (point : Int) : List Char :=
     let head := if digits.length = 1 then digits else digits.take 1 ++ ['.'] ++ digits.drop 1
     head ++ ['e', sign] ++ (toString exponent.natAbs).toList
 
-def isNumberText (text : Text) : Bool :=
+def readNat (digits : List Char) : Option Int :=
+  if digits ≠ [] && digits.all Char.isDigit then (String.ofList digits).toNat?.map Int.ofNat else none
+
+def readExponent : List Char → Option Int
+  | [] => some 0
+  | c :: rest =>
+    if c ≠ 'e' && c ≠ 'E' then none
+    else match rest with
+      | '+' :: digits => readNat digits
+      | '-' :: digits => (readNat digits).map (- ·)
+      | digits => readNat digits
+
+/-- The number without a sign that `text` writes: `(digits, point)` as for `writeNumber`, no digits for 0 -/
+def readDecimal (text : List Char) : Option (List Char × Int) :=
+  let whole := text.takeWhile Char.isDigit
+  let rest := text.drop whole.length
+  let part := if rest.head? = some '.' then (rest.drop 1).takeWhile Char.isDigit else []
+  let rest := if rest.head? = some '.' then rest.drop (part.length + 1) else rest
+  let digits := (whole ++ part).dropWhile (· = '0')
+  let zeros := (whole ++ part).length - digits.length
+  if whole ++ part = [] then none
+  else (readExponent rest).map fun exponent => (dropZeros digits, whole.length - zeros + exponent)
+
+def isFinite : List Char × Int → Bool
+  | (digits, point) => digits = [] || point ≤ 308
+
+def isNumberKey (text : Text) : Bool :=
   let text := if text.head? = some '-' && text ≠ ['-', '0'] then text.drop 1 else text
-  if text = ['0'] then true
-  else
-    let whole := text.takeWhile Char.isDigit
-    let rest := text.drop whole.length
-    let part := if rest.head? = some '.' then (rest.drop 1).takeWhile Char.isDigit else []
-    let rest := if rest.head? = some '.' then rest.drop (part.length + 1) else rest
-    let exponent : Option Int := match rest with
-      | [] => some 0
-      | 'e' :: '+' :: n => (String.ofList n).toNat?.map Int.ofNat
-      | 'e' :: '-' :: n => (String.ofList n).toNat?.map fun n => -Int.ofNat n
-      | _ => none
-    let digits := (whole ++ part).dropWhile (· = '0')
-    let zeros := (whole ++ part).length - digits.length
-    match exponent, dropZeros digits with
-    | some exponent, d :: digits =>
-      let point := whole.length - zeros + exponent
-      point ≤ 308 && point > -300 && writeNumber (d :: digits) point = text
-    | _, _ => false
+  match readDecimal text with
+  | none => false
+  | some ([], _) => text = ['0']
+  | some (digits, point) => isFinite (digits, point) && point > -300 && writeNumber digits point = text
+
+def isNumberText (text : Text) : Bool :=
+  let isSpace (c : Char) := c = ' ' || c = '\t'
+  let bare := ((text.dropWhile isSpace).reverse.dropWhile isSpace).reverse
+  let areAll (digits : List Char) (known : String) := digits ≠ [] && digits.all fun c => known.toList.contains c.toLower
+  match bare with
+  -- `Number(' ')` is 0
+  | [] => text ≠ []
+  | '0' :: 'x' :: digits | '0' :: 'X' :: digits => areAll digits "0123456789abcdef"
+  | '0' :: 'o' :: digits | '0' :: 'O' :: digits => areAll digits "01234567"
+  | '0' :: 'b' :: digits | '0' :: 'B' :: digits => areAll digits "01"
+  | '+' :: rest | '-' :: rest => (readDecimal rest).any isFinite
+  | rest => (readDecimal rest).any isFinite
 
 /-! ## Reading -/
 
@@ -219,7 +244,7 @@ partial def writeValue (out : String) : Value → String
   | .set items => items.foldl writeValue (out ++ "(") ++ ")"
 
 /-- `made` of `text.ts`: not the last of the three of a kind -/
-def facts : Facts := { writesNumber := isNumberText, made := fun _ id => id % 10 ≠ 2 }
+def facts : Facts := { isNumberText, isNumberKey, made := fun _ id => id % 10 ≠ 2 }
 
 /-- Enough for each value that `compare.ts` makes: see `ends` -/
 def fuel : Nat := 400
@@ -260,7 +285,9 @@ partial def run (stdin stdout : IO.FS.Stream) (table : Table) : IO Unit := do
   | 'L' =>
     let (ns, input) := (skip *> readAll ']' readInt : Reader (List Int)).run input
     stdout.putStr ((answerLater table (ns.map Int.toNat) (readValue.run input).1).push '\n')
-  | 'N' => stdout.putStr (if isNumberText (readKey.run input).1 then "1\n" else "0\n")
+  | 'N' =>
+    let text := (readKey.run input).1
+    stdout.putStr s!"{(isNumberText text).toNat}{(isNumberKey text).toNat}\n"
   | _ => stdout.flush
   run stdin stdout table
 
