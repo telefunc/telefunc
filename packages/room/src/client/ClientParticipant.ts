@@ -35,6 +35,13 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     return this.link.isConnected
   }
 
+  /** Holds the room it joined through open, as a listener on that room does. */
+  override listen(...args: Parameters<LocalParticipant['listen']>): () => void {
+    const stop = super.listen(...args)
+    if (this._left) return stop
+    return this.link.remotes.holding(stop)
+  }
+
   override _onDisconnected(): void {
     heldConnectionChanged(this.id, true)
     super._onDisconnected()

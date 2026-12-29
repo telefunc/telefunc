@@ -2,10 +2,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
+import { config as serverConfig } from './serverConfig.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
+import { config as clientConfig } from '../../client/clientConfig.js'
+import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
@@ -13,6 +16,7 @@ import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
 import type { StandardSchemaV1 } from './shield/standardSchema.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { assert } from '../../utils/assert.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -98,6 +102,71 @@ describe('createClient()', () => {
     await anonymous.greet('b')
     await withContext(alice.greet, { headers: { AUTHORIZATION: 'admin' } })('c')
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
+  })
+
+  it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
+    for (const status of [502, 503, 504]) {
+      const fetch = async () => new Response('Bad Gateway', { status })
+      const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
+      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+    }
+  })
+
+  it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
+    // A response revived as what calls its telefunction again, as `@telefunc/live` revives a `Live`.
+    const again = {}
+    const prefix = '!TelefuncAgain:'
+    const replace = () => ({ metadata: {}, close() {}, abort() {} })
+    serverConfig.extensions.push({
+      name: 'again',
+      responseTypes: [{ prefix, detect: (v): v is object => v === again, replace }],
+    })
+    clientConfig.extensions.push({
+      name: 'again',
+      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
+    })
+    onTestFinished(() => {
+      serverConfig.extensions.pop()
+      clientConfig.extensions.pop()
+    })
+    const users: number[] = []
+    const load = shield({ user: shield.type.number }, async ({ user }) => {
+      users.push(user)
+      return again
+    })
+    const server = new Telefunc({ telefunctions: { load } })
+    const client = createClient<{ load: (filter: { user: number }) => Promise<() => Promise<unknown>> }>({
+      fetch: async (input, init) => {
+        const response = await server.serve({ request: new Request(new URL(String(input), 'http://a'), init) })
+        assert(response)
+        return response
+      },
+    })
+    const filter = { user: 1 }
+    const callAgain = await client.load(filter)
+    filter.user = 3
+    await callAgain()
+    expect(users).toEqual([1, 1])
+  })
+
+  const { gc } = globalThis as { gc?: () => void }
+  it.skipIf(!gc)('leaves the arguments of a call collectable while its response is pending', async () => {
+    assert(gc)
+    const response = Promise.withResolvers<Response>()
+    const client = createClient<{ save: (batch: object) => Promise<number> }>({ fetch: () => response.promise })
+    // In a function of its own: the test's frame doesn't hold the argument.
+    const send = () => {
+      const batch = { rows: [1, 2, 3] }
+      return { batch: new WeakRef(batch), saved: client.save(batch) }
+    }
+    const { batch, saved } = send()
+    for (let i = 0; i < 8; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      gc()
+    }
+    expect(batch.deref()).toBeUndefined()
+    response.resolve(new Response('{"ret":3}'))
+    expect(await saved).toBe(3)
   })
 
   it("keys a telefunction by its client's URL and header names, in any case, never by their values", () => {
