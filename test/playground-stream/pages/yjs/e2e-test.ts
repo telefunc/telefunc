@@ -134,7 +134,12 @@ function testYjsLostConnection() {
       await page.context().setOffline(true)
       await cutWire()
       await page.click('#test-yjs-write')
-      await autoRetry(async () => expect((await getResult('#yjs-result')).isSynced).toBe(false))
+      await autoRetry(async () => {
+        const { isSynced, peers, keepsAwareness } = await getResult('#yjs-result')
+        expect(isSynced).toBe(false)
+        expect(peers).deep.equal([])
+        expect(keepsAwareness).toBe(true)
+      })
       await autoRetry(async () => expect((await getPageResult(pageB)).peers).deep.equal([]))
       await pageB.click('#test-yjs-write')
 

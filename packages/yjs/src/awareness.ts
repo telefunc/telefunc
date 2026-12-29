@@ -20,7 +20,7 @@ const watching = new WeakMap<PageDoc, Awareness>()
 // A page that drops its doc without closing it no longer has it open
 const dropped = new FinalizationRegistry<() => void>((stop) => stop())
 
-/** The awareness of `me` in `doc`, whose local state the others see. */
+/** The awareness of `me` in `doc`, whose local state the others see until `me` leaves the room. */
 function awarenessOf(doc: PageDoc, me: Me): Awareness {
   const ofMe = awarenesses.get(me) ?? new WeakMap<PageDoc, Awareness>()
   awarenesses.set(me, ofMe)
@@ -38,7 +38,7 @@ function awarenessOf(doc: PageDoc, me: Me): Awareness {
     if (origin === 'local') carets.show([id, awareness.clientID, localStateOf(awareness)])
   })
   carets.show([id, awareness.clientID, localStateOf(awareness)])
-  const stopWaiting = me.onLeave(whileHeld(awareness, end))
+  const stopWaiting = me.onLeave(whileHeld(awareness, showNothing))
   awareness.on('destroy', () => {
     stopWaiting()
     ofMe.delete(doc)
@@ -47,8 +47,8 @@ function awarenessOf(doc: PageDoc, me: Me): Awareness {
   return awareness
 }
 
-function end(awareness: Awareness): void {
-  awareness.destroy()
+function showNothing(awareness: Awareness): void {
+  awareness.setLocalState(null)
 }
 
 /** As JSON, which Yjs sends too: an editor's caret position is a class instance. */

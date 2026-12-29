@@ -55,6 +55,7 @@ function YjsDemo() {
         peers: peerNames(session.awareness),
         text: session.doc.getText('content').toString(),
         isSynced: session.doc.isSynced,
+        keepsAwareness: session.doc.awareness(session.me) === session.awareness,
         ...state,
       }),
     )
