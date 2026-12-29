@@ -12,16 +12,16 @@ const directory = path.dirname(fileURLToPath(import.meta.url))
 const filesLoader = path.join(directory, 'webpackFilesLoader.js')
 const packageDir = path.join(directory, '../../..')
 
-// We don't use the type `NextConfig` to avoid version mismatches
-function telefuncPlugin<T>(nextConfig: T): T {
-  const nextConfig_ = nextConfig as NextConfig
-  const { serverExternalPackages, transpilePackages = [] } = nextConfig_
+function telefuncPlugin<T>(nextConfig: T): T
+function telefuncPlugin(nextConfig: NextConfig): NextConfig {
+  const { serverExternalPackages, transpilePackages = [] } = nextConfig
   assertUsage(
     !serverExternalPackages?.includes('telefunc'),
     "Remove 'telefunc' from serverExternalPackages in your Next.js config: Next.js needs to bundle Telefunc.",
   )
-  return Object.assign({}, nextConfig, {
-    turbopack: addTurbopackRules(nextConfig_.turbopack),
+  return {
+    ...nextConfig,
+    turbopack: addTurbopackRules(nextConfig.turbopack),
     // Without it, the Pages Router doesn't bundle Telefunc
     transpilePackages: [...transpilePackages, 'telefunc'],
     webpack: (config, options) => {
@@ -30,10 +30,10 @@ function telefuncPlugin<T>(nextConfig: T): T {
         resource: path.join(packageDir, filesModule),
         use: [{ loader: filesLoader }],
       })
-      if (typeof nextConfig_.webpack === 'function') {
-        return nextConfig_.webpack(config, options)
+      if (typeof nextConfig.webpack === 'function') {
+        return nextConfig.webpack(config, options)
       }
       return config
     },
-  } as NextConfig)
+  }
 }
