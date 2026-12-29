@@ -148,7 +148,7 @@ type ConfigUser = {
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
   /**
-   * Whether to generate shield. Set it in `vite.config.ts` or `next.config.ts`.
+   * Whether to generate shield.
    *
    * https://telefunc.com/shield-config
    * https://telefunc.com/shield
