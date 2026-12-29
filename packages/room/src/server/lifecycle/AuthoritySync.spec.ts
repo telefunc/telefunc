@@ -23,7 +23,7 @@ function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyContro
     laneDelivered() {},
     laneEvent() {},
     applyControl,
-    heldSenders: () => null,
+    heldSenders: () => undefined,
     needsRosterRead: () => false,
     deliverMissed: () => true,
   }

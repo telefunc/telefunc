@@ -227,16 +227,17 @@ function dmReplyOf(bytes: Uint8Array): RoomDmAckEnvelope {
   return dmAckEnvelopeOf(fields)
 }
 
-/** A departed member's record, kept while its leave settles: why it left, whether the join of
- *  another with its identity removed it, and, where who removed it knew its meta and it wasn't
+/** A departed member's record, kept while its leave settles: why it left, who took its place
+ *  with its identity, if anybody did, and, where who removed it knew its meta and it wasn't
  *  too large, its own join. */
-type Departure = { cause: WireLeaveCause; replaced?: true; join?: Extract<RoomCtrlEnvelope, { __r: 'join' }> }
+type Departure = { cause: WireLeaveCause; replacedBy?: string; join?: Extract<RoomCtrlEnvelope, { __r: 'join' }> }
 
 function departureOf(bytes: Uint8Array): Departure {
   const fields = fieldsOf(decodeRoomRecord(bytes), 'A departure')
   const cause = leaveCauseOf(fieldsOf(fields.cause, "A departure's cause"))
   const departure: Departure = { cause }
-  if (fields.replaced === true) departure.replaced = true
+  const replacedBy = optionalText(fields.replacedBy, "A departure's successor")
+  if (replacedBy !== undefined) departure.replacedBy = replacedBy
   if (fields.join === undefined) return departure
   const join = ctrlEnvelopeOf(fields.join)
   assert(join.__r === 'join', "A departure's join is another event")

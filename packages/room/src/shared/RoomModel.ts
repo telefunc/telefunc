@@ -30,11 +30,11 @@ type MembershipEvent =
 
 /** A join in place of the members named, who had its identity. */
 type Replacement = { member: MemberSnapshot; replaces: readonly string[] }
-/** By the member that joined. */
-type Replacements = ReadonlyMap<string, Replacement>
+/** Those still to be told, by the member that joined: who tells one takes it out. */
+type Replacements = Map<string, Replacement>
 
-/** Why a member left, whether another's join replaced it, and who it was, where that is known. */
-type Departure = { cause: LeaveCause; replaced: boolean; member?: MemberSnapshot }
+/** Why a member left, by id who joined in its place, and who it was, where that is known. */
+type Departure = { cause: LeaveCause; replacedBy?: string; member?: MemberSnapshot }
 
 /** A roster as read: its members; the departure of each member that left recently (a server
  *  reads its departing records); `leaving`, the members a server's read left out as their
@@ -544,7 +544,7 @@ class RoomModel {
    *  read began, which may grow between steps, replayed onto it first, so no step undoes
    *  one. What it corrects is told in one order, so that nobody who is there is missing in
    *  between: who joined, then who replaced whom, then who left. `joined` runs after the
-   *  first, may tell a replacement itself, and answers whether the rest goes on. Returns
+   *  first, may tell some of the replacements, and answers whether the rest goes on. Returns
    *  whether a drift was narrated. */
   private *reconcilingRoster(
     roster: RosterRead,
@@ -578,7 +578,7 @@ class RoomModel {
     const joining: string[] = []
     // A live iteration: a member the replay removes is skipped, one it adds is merged.
     for (const member of read.members.values()) {
-      if (narrate && read.replacedBy(member).length > 0 && !this.members.has(member.id)) {
+      if (narrate && read.mayReplace(member) && !this.members.has(member.id)) {
         joining.push(member.id)
         continue
       }
@@ -586,27 +586,29 @@ class RoomModel {
       yield
       replay()
     }
-    const replacements = new Map<string, Replacement>()
+    const newcomers = new Map<string, MemberSnapshot>()
     for (const id of joining) {
       const member = read.members.get(id)
-      if (member !== undefined) replacements.set(id, { member, replaces: read.replacedBy(member) })
+      if (member !== undefined) newcomers.set(id, member)
     }
     if (narrate) {
       for (const id of senders) {
         const member = read.departing.get(id)?.member
-        if (member !== undefined && !this.members.has(id)) this.applyJoin(member)
+        if (member !== undefined && !this.members.has(id)) newcomers.set(id, member)
       }
     } else {
       this._rosterKnown = true
       this.bumpState()
     }
+    const replacements = this.replacementsAmong(newcomers, read)
+    for (const member of newcomers.values()) {
+      if (!replacements.has(member.id)) this.applyJoin(member)
+      narratedDrift = true
+    }
     if (!joined(replacements)) return narrate && narratedDrift
+    for (const { member, replaces } of replacements.values()) this.applyJoin(member, { replaces })
     // The joins just told are no events to replay: who departed goes below.
     replayed = events.length
-    for (const { member, replaces } of replacements.values()) {
-      narratedDrift = true
-      this.applyJoin(member, { replaces })
-    }
     replay()
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !read.members.has(id)) {
@@ -625,6 +627,26 @@ class RoomModel {
       replay()
     }
     return narrate && narratedDrift
+  }
+
+  /** Whom each of `newcomers` replaced, of those told here: past who joined and left unseen in
+   *  between, and where nothing tells of such a one, who of the identity joined next. */
+  private replacementsAmong(newcomers: ReadonlyMap<string, MemberSnapshot>, read: ReplayedRoster): Replacements {
+    const replacements = new Map<string, { member: MemberSnapshot; replaces: string[] }>()
+    for (const [id, { replacedBy }] of read.departing) {
+      const left = this.members.get(id) ?? newcomers.get(id)
+      if (left === undefined || replacedBy === undefined) continue
+      let next: string | undefined = replacedBy
+      while (next !== undefined && !newcomers.has(next)) next = read.departing.get(next)?.replacedBy
+      let member: MemberSnapshot | undefined
+      if (next !== undefined) member = newcomers.get(next)
+      else member = joinedNext(left, newcomers)
+      if (member === undefined) continue
+      const replacement = replacements.get(member.id) ?? { member, replaces: [] }
+      replacement.replaces.push(id)
+      replacements.set(member.id, replacement)
+    }
+    return replacements
   }
 
   /** Whether the member's drift was narrated as events. */
@@ -677,38 +699,49 @@ function newEntry(
   }
 }
 
+/** Who of `newcomers` with the identity of `left` was the next to join. */
+function joinedNext(
+  left: Pick<MemberSnapshot, 'identity' | 'joinedAt'>,
+  newcomers: ReadonlyMap<string, MemberSnapshot>,
+): MemberSnapshot | undefined {
+  let next: MemberSnapshot | undefined
+  for (const member of newcomers.values()) {
+    if (member.identity !== left.identity || member.joinedAt <= left.joinedAt) continue
+    if (next === undefined || member.joinedAt < next.joinedAt) next = member
+  }
+  return next
+}
+
 /** A roster read with the membership events since replayed onto it. */
 class ReplayedRoster {
   readonly members = new Map<string, MemberSnapshot>()
   readonly departing = new Map<string, Departure>()
-  /** Whom a join replaced, by the identity they had. */
-  private readonly replaced = new Map<string | null, string[]>()
+  /** The identities that were replaced. */
+  private readonly replaced = new Set<string>()
 
   replay(event: MembershipEvent): void {
     if (event.kind === 'join') {
       const { member, replaces } = event
       if (!this.members.has(member.id)) this.members.set(member.id, member)
-      for (const id of replaces) this.depart(id, { cause: replacedCause(), replaced: true }, member.identity)
+      for (const id of replaces) this.depart(id, { cause: replacedCause(), replacedBy: member.id }, member.identity)
     } else if (event.kind === 'leave') {
-      this.depart(event.id, { cause: event.cause, replaced: false })
+      this.depart(event.id, { cause: event.cause })
     } else {
       this.updateMeta(event.id, event.update)
     }
   }
 
-  depart(id: string, { cause, replaced, member }: Departure, identity: string | null = null): void {
+  depart(id: string, departure: Departure, identity: string | null = null): void {
     const known = this.departing.get(id)
-    this.departing.set(id, { cause, replaced, member: member ?? this.members.get(id) ?? known?.member })
+    const { cause, replacedBy = known?.replacedBy, member = this.members.get(id) ?? known?.member } = departure
+    this.departing.set(id, { cause, replacedBy, member })
     this.members.delete(id)
-    if (!replaced || known?.replaced) return
-    const ids = this.replaced.get(identity) ?? []
-    ids.push(id)
-    this.replaced.set(identity, ids)
+    if (replacedBy !== undefined && identity !== null) this.replaced.add(identity)
   }
 
-  /** Who left with the identity of `member`, replaced. */
-  replacedBy({ identity = null }: MemberSnapshot): readonly string[] {
-    return this.replaced.get(identity) ?? []
+  /** Whether `member` may have joined in the place of somebody who left. */
+  mayReplace({ identity = null }: MemberSnapshot): boolean {
+    return identity !== null && this.replaced.has(identity)
   }
 
   private updateMeta(id: string, update: MemberMetaUpdate): void {

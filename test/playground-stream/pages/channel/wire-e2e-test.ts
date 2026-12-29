@@ -253,8 +253,8 @@ function testWire(lane: LaneView) {
               page: connection.events,
               server: JSON.parse(present(server, "the server's connection events")),
             }).deep.equal({
-              page: ['start:false', 'open:true'],
-              server: ['start:false', 'open:true'],
+              page: ['start:false', 'change:false:true', 'open:true'],
+              server: ['start:false', 'change:false:true', 'open:true'],
             })
           } finally {
             page.off('requestfailed', onRequestFailed)
