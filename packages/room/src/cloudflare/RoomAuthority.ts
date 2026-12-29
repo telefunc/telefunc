@@ -941,8 +941,7 @@ function handoffKey({ inc, laneKey, seq }: Pick<Handoff, 'inc' | 'laneKey' | 'se
   return JSON.stringify([inc, laneKey, seq])
 }
 
-/** A data or binary frame a subscribed session DO didn't take is reported
- *  as lost on its room's lane. */
+/** Report a failed handoff of a demand page or lossy frame. */
 async function reportIfLost(delivery: Promise<void>, roomId: string, lane: LaneId): Promise<void> {
   try {
     await delivery

@@ -154,7 +154,7 @@ Channels hold reliable messages for reconnecting clients within <Link href="/cha
 
 For broadcasts, await `subscription.opened` before relying on delivery.
 
-A reliable publish resolves once each connected session Durable Object has the message. While the room's or key's Durable Object restarts or can't be reached, it waits for up to <Link href="/broadcast-config">`broadcast.reconnectTimeout`</Link>, then rejects. A publish that rejects may have been delivered, so retrying it can deliver duplicates. With `lossy: true`, the publish resolves when accepted for sending and rejects if dropped first.
+A reliable publish resolves once each connected session Durable Object has the message. While the room's or key's Durable Object restarts or can't be reached, it waits for about <Link href="/broadcast-config">`broadcast.reconnectTimeout`</Link>, then rejects. A publish that rejects may have been delivered, so retrying it can deliver duplicates. With `lossy: true`, the publish resolves when accepted for sending and rejects if dropped first.
 
 ## Configuration
 

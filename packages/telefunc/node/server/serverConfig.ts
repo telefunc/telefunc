@@ -82,8 +82,9 @@ type BroadcastConfigUser = {
   /**
    * How long, in milliseconds, a server that lost its connection to Redis, or to a key's
    * Durable Object on Cloudflare, can be away and still receive every message it missed, as
-   * far as `maxMemory` and `maxKeyMemory` allow. With Redis, it also sends every message it
-   * published meanwhile. Also for rooms.
+   * far as `maxMemory` and `maxKeyMemory` allow. On Cloudflare, the Durable Object keeps
+   * messages in memory, so a restart can close a room or channel that missed messages.
+   * With Redis, the server also sends every message it published meanwhile. Also for rooms.
    *
    * https://telefunc.com/broadcast-config
    *
@@ -103,8 +104,8 @@ type BroadcastConfigUser = {
   /**
    * About how much memory a broadcast key's text messages can use, and its binary
    * messages, each within `maxMemory`. In a room: its messages, each track of each
-   * participant, and the private messages to each participant. A server that was away
-   * receives what it missed while that fits in half of it.
+   * participant, and the private messages to each participant. With Redis, the messages
+   * a server missed must fit in half this amount.
    *
    * https://telefunc.com/broadcast-config
    *
