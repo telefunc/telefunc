@@ -4,7 +4,7 @@ import { assertUsage } from '../../../../utils/assert.js'
 import type { ExportList } from '../getExportList.js'
 import { useProgram, type App } from './compiler/Compiler.js'
 import type { Program } from './compiler/Program.js'
-import { TypeReader } from './compiler/TypeReader.js'
+import { TelefuncFileReader } from './compiler/TelefuncFileReader.js'
 import { describeProblem } from './describeProblem.js'
 import { linkTable, type ShieldTable } from './linkTable.js'
 
@@ -19,22 +19,20 @@ type TelefuncFile = {
 /** The code that tells the server the types of a telefunc file's functions, see `setShields()`. It throws if the server
  *  couldn't check an argument. */
 function generateShields({ path, exportList, app, addDependencies }: TelefuncFile): string {
-  const { code, problem } = useProgram(path, app, (program) => {
+  const generated = useProgram(path, app, (program) => {
     addDependencies(program.getDependencies(path))
     return generate(path, exportList, program)
   })
-  assertUsage(problem === undefined, problem ?? '')
-  return code
+  if ('problem' in generated) assertUsage(false, generated.problem)
+  return generated.code
 }
 
-type Generated = { code: string; problem?: string }
-
-function generate(path: string, exportList: ExportList, program: Program): Generated {
-  const found = new TypeReader(program).read(path)
+function generate(path: string, exportList: ExportList, program: Program): { code: string } | { problem: string } {
+  const found = new TelefuncFileReader(program).read(path)
   const [problem] = found.problems
   if (!problem) return { code: writeCode(linkTable(found), exportList) }
   program.invalidate()
-  return { code: '', problem: describeProblem(problem, path, program) }
+  return { problem: describeProblem(problem, path, program) }
 }
 
 function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportList): string {
@@ -44,7 +42,8 @@ function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportLi
     if (ref !== undefined) pairs.push(`[${localName ?? exportName}, ${ref}]`)
   }
   if (pairs.length === 0) return ''
-  return `import { __setShields } from "telefunc";\n__setShields(${writeString(JSON.stringify(entries))}, [${pairs.join(', ')}]);`
+  const table = writeString(JSON.stringify(entries))
+  return `import { __setShields } from "telefunc";\n__setShields(${table}, [${pairs.join(', ')}]);`
 }
 
 /** In single quotes, as JSON is full of double ones */

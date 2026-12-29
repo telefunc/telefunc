@@ -4,7 +4,8 @@ export type { ShieldTable }
 import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
-import type { FoundType, FoundTypes } from './compiler/TypeReader.js'
+import type { FoundTypes } from './compiler/TelefuncFileReader.js'
+import type { FoundType } from './compiler/TypeQueue.js'
 import { mergeEqual } from './mergeEqual.js'
 import { getRefs, replaceRefs } from './refs.js'
 

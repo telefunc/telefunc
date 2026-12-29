@@ -70,10 +70,7 @@ class TypeTable {
       case 'list':
         return this.makeList(entry[1], entry[2], entry[3])
       case 'map':
-        return new CollectionType(
-          Map,
-          () => new ListType(() => ({ first: [], rest: this.makeList([entry[1], entry[2]]) })),
-        )
+        return this.makeMap(entry[1], entry[2])
       case 'set':
         return new CollectionType(Set, () => this.makeList([], entry[1]))
       case 'union': {
@@ -98,6 +95,11 @@ class TypeTable {
       if (rest === undefined) return parts
       return { ...parts, rest: this.get(rest) }
     })
+  }
+
+  private makeMap(key: Ref, value: Ref): Type {
+    const item = this.makeList([key, value])
+    return new CollectionType(Map, () => new ListType(() => ({ first: [], rest: item })))
   }
 
   private makeLive(value: Ref, later: Record<string, Ref>): Type {

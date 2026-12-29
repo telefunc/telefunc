@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
 import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
@@ -13,7 +15,9 @@ import { useProgram } from './compiler/Compiler.js'
 import { examples, type Example } from './examples.fixture.js'
 import { generateShields } from './generateShields.js'
 
-const app = { root: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shields-'))), extensions: [] }
+const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'shields-')))
+const app = { root: toPosixPath(directory), extensions: [] }
+const here = toPosixPath(import.meta.dirname)
 const telefuncId = { telefunctionName: 'onCall' }
 
 beforeAll(() => {
@@ -27,7 +31,7 @@ afterAll(() => fs.rmSync(app.root, { recursive: true }))
 describe('what TypeScript accepts, and nothing else', () => {
   it('TypeScript accepts and refuses the calls of the examples', () => {
     const errors = examples.flatMap(({ name }, i) => {
-      const file = path.join(app.root, `example${i}.telefunc.ts`)
+      const file = path.posix.join(app.root, `example${i}.telefunc.ts`)
       const diagnostics = useProgram(file, app, ({ compiled }) => compiled.getSemanticDiagnostics(file))
       return diagnostics.map(({ text }) => `${name}: ${text}`)
     })
@@ -74,7 +78,7 @@ export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
   it('what a page sends later on for a value of a package', async () => {
     write(
       'marker.telefunc.ts',
-      `import type { TELEFUNC_SHIELDS } from '${import.meta.dirname}/compiler/shieldKey.ts'
+      `import type { TELEFUNC_SHIELDS } from '${here}/compiler/shieldKey.ts'
 type Payload<T, U> = { readonly [TELEFUNC_SHIELDS]: { data: T; ack: U; empty: never } }
 export async function onSend(a: Payload<string, void>) {}
 export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: {} as any } }`,
@@ -116,7 +120,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     ],
   ])('%s', (_name, code, messages) => {
     write('problem.telefunc.ts', code)
-    onTestFinished(() => fs.rmSync(path.join(app.root, 'problem.telefunc.ts')))
+    onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'problem.telefunc.ts')))
     let error = ''
     try {
       generate('problem.telefunc.ts')
@@ -130,7 +134,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     write(
       'fine.telefunc.ts',
       `import type { Missing } from './missing'
-import { shield } from '${import.meta.dirname}/../../../server/shield.ts'
+import { shield } from '${here}/../../../server/shield.ts'
 export async function onLoad(): Promise<Missing> { return null as any }
 export async function onLog(a: any, b: unknown) {}
 export const onSave = shield(shield.type.string, async (a: Missing) => {})`,
@@ -148,14 +152,14 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(true)
   const dependencies: string[] = []
   generate('edited.telefunc.ts', dependencies)
-  expect(dependencies).toContain(path.join(app.root, 'todo.ts'))
+  expect(dependencies).toContain(path.posix.join(app.root, 'todo.ts'))
 
   write('todo.ts', `export interface Todo { id: number; text: string }`)
   await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(false)
   expect(await isCallAccepted(onSave, [{ id: 1, text: 'a' }])).toBe(true)
 
-  fs.rmSync(path.join(app.root, 'todo.ts'))
+  fs.rmSync(path.posix.join(app.root, 'todo.ts'))
   expect(() => generate('edited.telefunc.ts')).toThrow("Cannot find module './todo'")
   write('todo.ts', `export interface Todo { text: string }`)
   await load('edited.telefunc.ts')
@@ -180,12 +184,12 @@ function writeCalls({ code, called, typeArguments = '', accepted, refused }: Exa
 }
 
 function write(file: string, content: string): void {
-  fs.writeFileSync(path.join(app.root, file), content)
+  fs.writeFileSync(path.posix.join(app.root, file), content)
 }
 
 function generate(file: string, dependencies: string[] = [], names: string[] = []): string {
   return generateShields({
-    path: path.join(app.root, file),
+    path: path.posix.join(app.root, file),
     exportList: names.map((exportName) => ({ exportName, localName: null })),
     app,
     addDependencies: (files) => dependencies.push(...files),
@@ -194,7 +198,7 @@ function generate(file: string, dependencies: string[] = [], names: string[] = [
 
 /** What the telefunc file exports, once its shields are set as the build does */
 async function load(file: string): Promise<any> {
-  const exported = await import(path.join(app.root, file))
+  const exported = await import(pathToFileURL(path.posix.join(app.root, file)).href)
   const names = Object.keys(exported).filter((name) => name !== 'default')
   const code = generate(file, [], names).replace(/^import .*$/m, '')
   new Function('__setShields', ...names, code)(setShields, ...names.map((name) => exported[name]))

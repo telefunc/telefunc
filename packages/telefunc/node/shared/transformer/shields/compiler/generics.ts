@@ -1,5 +1,5 @@
 export { Generics, enter }
-export type { Way }
+export type { Way, Step }
 
 import type { Type } from 'typescript/sync'
 import type { Program, Questions } from './Program.js'
@@ -8,10 +8,8 @@ import type { Program, Questions } from './Program.js'
 type Way = { root: Type } | { from: Way; step: Step }
 type Step = { key: string } | { member: Type } | 'item' | 'args' | 'answer' | 'result'
 
-function enter(from: Way, ...steps: Step[]): Way {
-  let way = from
-  for (const step of steps) way = { from: way, step }
-  return way
+function enter(from: Way, step: Step): Way {
+  return { from, step }
 }
 
 /** Finds a type again, with its type parameters replaced by their constraints: only TypeScript's own inference does

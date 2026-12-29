@@ -3,7 +3,7 @@ export { describeProblem }
 import path from 'node:path'
 import type { Way } from './compiler/generics.js'
 import type { Program } from './compiler/Program.js'
-import type { Problem } from './compiler/TypeReader.js'
+import type { Problem } from './compiler/TypeQueue.js'
 
 const MAX_ERRORS = 3
 

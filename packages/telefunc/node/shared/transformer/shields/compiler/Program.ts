@@ -4,14 +4,12 @@ export type { Questions }
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isStringLiteral } from 'typescript/ast/is'
 import { createFileSystemLayer } from 'typescript/fs'
 import { SymbolFlags } from 'typescript/sync'
 import type {
   API,
   APIRequestGenerator,
   Checker,
-  CreateSnapshotProgramParams,
   FileNotifications,
   Program as Compiled,
   Snapshot,
@@ -19,13 +17,16 @@ import type {
   Type,
 } from 'typescript/sync'
 import { assert } from '../../../../../utils/assert.js'
-import { getOrCreate } from '../../../../../utils/getOrCreate.js'
 import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
+import { toPosixPath } from '../../../../../utils/path.js'
+import { AppFiles } from './AppFiles.js'
 
 /** Asks TypeScript with `yield*`. As each question is a round trip, `Program.askAll()` sends those of many together. */
 type Questions<Answer> = APIRequestGenerator<Answer>
 
 type ProgramOptions = { root: string; extensions: string[]; tsconfig: string | undefined }
+
+type Loaded = { snapshot: Snapshot; compiled: Compiled<SyntheticProjectId>; files: AppFiles }
 
 const OPTIONS_WITHOUT_TSCONFIG = {
   target: 'esnext',
@@ -39,12 +40,8 @@ const FORCED_OPTIONS = { strict: true, skipLibCheck: true, noEmit: true, exactOp
 /** The user's TypeScript program for one tsconfig, as its files are on disk. */
 class Program {
   private readonly telefuncFiles = new Set<string>()
-  /** When each of the app's own files was last changed */
-  private modified = new Map<string, number>()
-  /** Which of them each file imports */
-  private readonly imports = new Map<string, string[]>()
   private isStale = false
-  private current: { snapshot: Snapshot; compiled: Compiled<SyntheticProjectId> } | undefined
+  private current: Loaded | undefined
   private readonly helperFile: string
 
   constructor(
@@ -58,9 +55,13 @@ class Program {
   refresh(telefuncFile: string): void {
     const isNew = !this.telefuncFiles.has(telefuncFile)
     this.telefuncFiles.add(telefuncFile)
-    const { changed, deleted } = this.findChanges()
+    if (!this.current) {
+      this.current = this.load()
+      return
+    }
+    const { changed, deleted } = this.current.files.findChanges()
     if (!isNew && !this.isStale && changed.length === 0 && deleted.length === 0) return
-    this.load({ changed, deleted, invalidateAll: this.isStale })
+    this.current = this.reload(this.current, { changed, deleted, invalidateAll: this.isStale })
     this.isStale = false
   }
 
@@ -78,8 +79,7 @@ class Program {
   }
 
   get compiled(): Compiled {
-    assert(this.current)
-    return this.current.compiled
+    return this.getLoaded().compiled
   }
 
   askAll<Answer>(questions: Questions<Answer>[]): Answer[] {
@@ -101,74 +101,46 @@ class Program {
     return this.getHelperType(`File${[...this.telefuncFiles].indexOf(telefuncFile)}`)
   }
 
-  /** The app's files that may decide the types of `telefuncFile`: what it imports, and what's declared globally */
+  /** The app's files that may decide the types of `telefuncFile` */
   getDependencies(telefuncFile: string): string[] {
-    const { tsconfig } = this.options
-    const global = [...this.modified.keys()].filter((file) => file === tsconfig || file.endsWith('.d.ts'))
-    const found = new Set([telefuncFile, ...global])
-    // This loop also goes over the files that it adds
-    for (const file of found) {
-      for (const imported of getOrCreate(this.imports, file, () => this.readImports(file))) found.add(imported)
-    }
-    found.delete(telefuncFile)
-    return [...found]
+    return this.getLoaded().files.getDependencies(telefuncFile)
   }
 
-  private readImports(file: string): string[] {
-    const { compiled } = this
-    const specifiers = compiled.getSourceFile(file)?.imports ?? []
-    const imports: string[] = []
-    for (const specifier of specifiers) {
-      if (!isStringLiteral(specifier)) continue
-      const resolved = compiled.getResolvedModuleFromModuleSpecifier(specifier, file)?.resolvedFileName
-      if (resolved !== undefined && this.modified.has(resolved)) imports.push(resolved)
-    }
-    return imports
+  private getLoaded(): Loaded {
+    assert(this.current)
+    return this.current
   }
 
-  private findChanges(): { changed: string[]; deleted: string[] } {
-    const changed: string[] = []
-    const deleted: string[] = []
-    for (const [file, before] of this.modified) {
-      const now = getModified(file)
-      if (now === undefined) deleted.push(file)
-      else if (now !== before) changed.push(file)
-    }
-    return { changed, deleted }
+  private load(): Loaded {
+    const { settings, fileSystem } = this.prepare()
+    const snapshot = this.api.createSnapshot({ createPrograms: [settings], fileSystem })
+    return this.toLoaded(snapshot, snapshot.operation.createdPrograms[0])
   }
 
-  private load(fileNotifications: FileNotifications): void {
-    const settings = this.readSettings()
-    const fileSystem = createFileSystemLayer([[this.helperFile, this.writeHelper()]])
-    const before = this.current
-    if (before) {
-      const reconfigurePrograms = [{ ...settings, id: before.compiled.id }]
-      const snapshot = before.snapshot.update({ reconfigurePrograms, fileNotifications, fileSystem })
-      const compiled = snapshot.getProgram(before.compiled.id)
-      assert(compiled)
-      this.current = { snapshot, compiled }
-      before.snapshot.dispose()
-    } else {
-      const snapshot = this.api.createSnapshot({ createPrograms: [settings], fileSystem })
-      this.current = { snapshot, compiled: snapshot.operation.createdPrograms[0] }
-    }
-    this.readModified()
+  private reload(before: Loaded, fileNotifications: FileNotifications): Loaded {
+    const { settings, fileSystem } = this.prepare()
+    const { id } = before.compiled
+    const reconfigurePrograms = [{ ...settings, id }]
+    const snapshot = before.snapshot.update({ reconfigurePrograms, fileNotifications, fileSystem })
+    const compiled = snapshot.getProgram(id)
+    assert(compiled)
+    before.snapshot.dispose()
+    return this.toLoaded(snapshot, compiled)
   }
 
-  private readModified(): void {
-    const files = this.compiled.getSourceFileNames()
-    const own: string[] = files.filter((file) => !file.includes('/node_modules/') && file !== this.helperFile)
-    const { tsconfig } = this.options
-    if (tsconfig) own.push(tsconfig)
-    this.imports.clear()
-    this.modified = new Map(own.map((file) => [file, getModified(file) ?? 0]))
+  private toLoaded(snapshot: Snapshot, compiled: Loaded['compiled']): Loaded {
+    return { snapshot, compiled, files: new AppFiles(compiled, this.options.tsconfig) }
   }
 
-  private readSettings(): CreateSnapshotProgramParams {
+  /** The program: the user's files, all telefunc files, and a file of ours that only exists for TypeScript */
+  private prepare() {
     const { fileNames, options } = this.readConfig()
     for (const file of fileNames) if (isTypeScriptTelefuncFile(file)) this.telefuncFiles.add(file)
     const rootFiles = new Set([...fileNames, ...this.telefuncFiles, this.helperFile])
-    return { rootFiles: [...rootFiles], compilerOptions: { ...options, ...FORCED_OPTIONS } }
+    return {
+      settings: { rootFiles: [...rootFiles], compilerOptions: { ...options, ...FORCED_OPTIONS } },
+      fileSystem: createFileSystemLayer([[this.helperFile, this.writeHelper()]]),
+    }
   }
 
   private readConfig() {
@@ -179,13 +151,15 @@ class Program {
   }
 
   private writeHelper(): string {
-    const helperTypes = getHelperTypesPath()
+    const helperTypes = JSON.stringify(getHelperTypesPath())
     return [
       // The packages declare their types globally
-      ...this.options.extensions.map((specifier) => `import '${specifier}'`),
-      `import type { Inside } from '${helperTypes}'`,
-      `export type { NamedTypes, ShieldsMarker, Shield } from '${helperTypes}'`,
-      ...[...this.telefuncFiles].map((file, i) => `export type File${i} = Inside<typeof import('${file}')>`),
+      ...this.options.extensions.map((specifier) => `import ${JSON.stringify(specifier)}`),
+      `import type { Inside } from ${helperTypes}`,
+      `export type { NamedTypes, ShieldsMarker, Shield } from ${helperTypes}`,
+      ...[...this.telefuncFiles].map(
+        (file, i) => `export type File${i} = Inside<typeof import(${JSON.stringify(file)})>`,
+      ),
     ].join('\n')
   }
 }
@@ -194,13 +168,9 @@ function isTypeScriptTelefuncFile(file: string): boolean {
   return isTelefuncFilePath(file) && !/\.[cm]?jsx?$/.test(file)
 }
 
-function getModified(file: string): number | undefined {
-  return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs
-}
-
 /** A declaration file once it's built */
 function getHelperTypesPath(): string {
-  const directory = path.dirname(fileURLToPath(import.meta.url))
+  const directory = toPosixPath(path.dirname(fileURLToPath(import.meta.url)))
   const [built, source] = [`${directory}/helperTypes.d.ts`, `${directory}/helperTypes.ts`]
   if (fs.existsSync(built)) return built
   return source
