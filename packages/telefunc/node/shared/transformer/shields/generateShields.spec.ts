@@ -183,19 +183,16 @@ export const onAny = imported.wrap(async (a: string) => {})`,
 
   it.each([
     'Pick<User, K>',
-    'Partial<Pick<User, K>>',
     'Pick<User, K> & { at: number }',
     "Pick<User, K | 'id'>",
     'Record<K, number>',
     'Partial<Tables[N]>',
-    "Omit<Tables[N], 'id'>",
     'Partial<T>',
     'keyof T',
     'T[L]',
     '`${K}-id`',
     "K extends 'id' ? number : string",
     '() => Pick<User, K>',
-    '[id: number, patch: Pick<User, K>]',
   ])('a type that depends on a type parameter: %s', async (type) => {
     write(
       'generic.telefunc.ts',

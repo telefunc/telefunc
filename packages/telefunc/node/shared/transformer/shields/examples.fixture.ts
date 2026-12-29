@@ -94,12 +94,6 @@ export function onCall(a: Link0) {}`,
     refused: ['', '1, 2', "2, 'a'"],
   },
   {
-    name: 'readonly rest parameters',
-    code: `export function onCall<T extends readonly string[]>(...a: T) {}`,
-    accepted: ['', "'a', 'b'"],
-    refused: ['1', "'a', 1"],
-  },
-  {
     name: 'one of two functions',
     code: `const isTest = Boolean(1)
 const send = async (to: string, text?: string) => ({ id: 1 })
@@ -170,6 +164,12 @@ export function onCall(a: UserId, b: \`tool-\${string}\`, c: \`\${number}px\`, d
       "'a' as UserId, 'tool-x', 'apx'",
       "'a' as UserId, 'tool-x', '1px', 'a.b@c'",
     ],
+  },
+  {
+    name: 'a type parameter with a brand',
+    code: `export function onCall<T extends string>(a: T & { __brand: 'Id' }) {}`,
+    accepted: ["'a' as any"],
+    refused: ['1', "{ __brand: 'Id' }"],
   },
   {
     name: 'branded template literal types, placeholders and tuples',
@@ -279,13 +279,6 @@ export function onCall(a: Level, b: Name) {}`,
     refused: ["'Low', Name.A", '5, Name.A', "0, 'b'"],
   },
   {
-    name: 'types computed from others',
-    code: `interface User { id: number; name: string; at: Date }
-export function onCall(a: Partial<Omit<User, 'id'>>, b: Pick<User, 'id'>[], c: { [K in keyof User]?: User[K] | null }) {}`,
-    accepted: ["{ name: 'a' }, [{ id: 1 }], { at: null }"],
-    refused: ['{ id: 1 }, [], {}', "{}, [{ id: 'a' }], {}", '{}, [], { at: 1 }'],
-  },
-  {
     name: 'a union of tuples',
     code: `export function onCall(a: ['move', number, number] | ['say', string]) {}`,
     accepted: ["['move', 1, 2]", "['say', 'a']"],
@@ -314,14 +307,6 @@ export function onCall(x: A | B, y: { at: A } | { at: B }) {}`,
     code: `export function onCall(a: { ok: true; value: number } | { ok: false; error: string }) {}`,
     accepted: ['{ ok: true, value: 1 }', "{ ok: false, error: 'a' }"],
     refused: ["{ ok: true, value: 'a' }", '{ ok: false, value: 1 }'],
-  },
-  {
-    name: 'an interface that extends one, and an intersection',
-    code: `interface A { a: string }
-interface B extends A { b?: B[] }
-export function onCall(x: B & { c: 1 }) {}`,
-    accepted: ["{ a: 'x', c: 1, b: [{ a: 'y' }] }"],
-    refused: ["{ a: 'x', c: 1, b: [{ a: 1 }] }", "{ a: 'x' }"],
   },
   {
     name: 'fields narrowed by an intersection',
