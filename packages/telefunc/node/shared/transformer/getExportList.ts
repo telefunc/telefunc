@@ -17,23 +17,28 @@ type ExportList = { exportName: string; localName: string | null }[]
 /** The values that a `.telefunc.js` file exports. */
 function getExportList(src: string, filePath: string): ExportList {
   return parseModule(src, filePath).program.body.flatMap((statement) => {
-    if (statement.type === 'ExportDefaultDeclaration') {
-      return [{ exportName: 'default', localName: getDefaultName(statement.declaration) }]
-    }
+    if (statement.type === 'ExportDefaultDeclaration') return getDefaultExport(statement.declaration)
     if (statement.type !== 'ExportNamedDeclaration' && statement.type !== 'ExportAllDeclaration') return []
     if (statement.exportKind === 'type') return []
+    if (statement.type === 'ExportNamedDeclaration' && !statement.source) return getNamedExports(statement)
     // A re-export creates no local binding for the generated code to reference.
+    const text = src.slice(statement.start, statement.end)
     assertUsage(
-      statement.type === 'ExportNamedDeclaration' && !statement.source,
-      `The telefunc file ${filePath} contains \`${src.slice(statement.start, statement.end)}\` which isn't supported — define telefunctions in the .telefunc file itself instead of re-exporting them. If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462`,
+      false,
+      `The telefunc file ${filePath} contains \`${text}\` which isn't supported — ` +
+        'define telefunctions in the .telefunc file itself instead of re-exporting them. ' +
+        'If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462',
     )
-    return getNamedExports(statement)
   })
 }
 
-function getDefaultName(declaration: ExportDefaultDeclarationKind): string | null {
-  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') return null
-  return declaration.id?.name ?? null
+/** None for a type, nor for the signatures of an overloaded function. */
+function getDefaultExport(declaration: ExportDefaultDeclarationKind): ExportList {
+  if (declaration.type === 'TSInterfaceDeclaration' || declaration.type === 'TSDeclareFunction') return []
+  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') {
+    return [{ exportName: 'default', localName: null }]
+  }
+  return [{ exportName: 'default', localName: declaration.id?.name ?? null }]
 }
 
 function getNamedExports({ declaration, specifiers }: ExportNamedDeclaration): ExportList {

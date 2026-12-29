@@ -47,9 +47,11 @@ describe('getExportList()', () => {
       'export function onG(id: string): Todo',
       'export function onG(id: number): Todo',
       'export function onG(id: unknown) {}',
+      'export default function onH(id: string): Todo',
+      'export default function onH(id: unknown) {}',
     ].join('\n')
     const names = getExportList(src, '/root/server/foo.telefunc.ts').map(({ exportName }) => exportName)
-    expect(names).toEqual(['onA', 'onB', 'onC', 'onE', 'onG'])
+    expect(names).toEqual(['onA', 'onB', 'onC', 'onE', 'onG', 'default'])
   })
 
   it('a file with JSX', () => {

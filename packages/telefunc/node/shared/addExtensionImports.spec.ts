@@ -14,9 +14,8 @@ function add(code: string, isServerCompile = false, moduleId = id) {
 
 describe('addExtensionImports()', () => {
   it('adds them after the code', () => {
-    expect(add('"use client"\nimport "./setup"\nimport "telefunc/client" // last')).toBe(
-      '"use client"\nimport "./setup"\nimport "telefunc/client" // last\nimport \'@telefunc/a/client\';\nimport \'@telefunc/b/client\';',
-    )
+    const code = '"use client"\nimport "./setup"\nimport "telefunc/client" // last'
+    expect(add(code)).toBe(`${code}\nimport '@telefunc/a/client';\nimport '@telefunc/b/client';`)
   })
 
   it('adds none for an import of types', () => {
