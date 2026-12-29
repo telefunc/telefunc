@@ -285,7 +285,7 @@ Broadcast delivers to subscribers on the same server by default. To publish acro
 
 The receipt's `seq` orders publishes for a key, including text and binary. Use it to spot gaps. A Redis failover can rewind the sequence.
 
-> With Redis, a server that was disconnected receives the messages it missed, within <Link href="/broadcast-config">`reconnectTimeout`</Link> (except `lossy` ones). See <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
+> With Redis or on Cloudflare, a server that was disconnected receives the messages it missed, within <Link href="/broadcast-config">`reconnectTimeout`</Link> (except `lossy` ones). See <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
 
 ## `new BroadcastChannel()`
