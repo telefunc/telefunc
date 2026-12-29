@@ -43,6 +43,8 @@ export {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
+  onJoinUniqueReject,
+  onJoinUniqueReplace,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -280,11 +282,13 @@ async function onGetOrCreateRoomTail(roomId: string) {
 type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
-  return allowAll(
-    await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
-      meta: { topic: 'typed' },
-    }),
-  )
+  const room = await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+    meta: { topic: 'typed' },
+  })
+  allowAll(room)
+  // As TypeScript allows, it has a field that the type doesn't declare
+  const user = { name: 'Guest', id: 'u1' }
+  return { room, guest: await room.join({ meta: user }) }
 }
 
 /** Each rule refuses with an `Abort()` what is forbidden, and `publish` answers `false` for what is off topic. */
@@ -305,7 +309,7 @@ async function onOpenGuardedRoom(roomId: string) {
       if (data !== 'unanswered') return true
     },
     meta: async (from, meta) => {
-      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta.status}`)
+      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta && from.meta.status}`)
       return true
     },
     presence: (_from, presence) => presence.status !== 'forbidden',
@@ -342,6 +346,7 @@ async function onOpenAuditedRoom(roomId: string) {
     join: true,
     publish: true,
     send: true,
+    meta: true,
     onAfterJoin: (member, info) => {
       audit(roomId, { kind: 'join', name: member.meta.name, joinedAt: info.joinedAt })
     },
@@ -614,6 +619,30 @@ async function onReturnDeparted(roomId: string) {
   return { room, members }
 }
 
+/** Two joins at once with one identity that only one can have, then one more, and one after the first left. */
+async function onJoinUniqueReject(roomId: string) {
+  const rooms = await Promise.all([Room.get(roomId), Room.get(roomId)])
+  const options = { identity: 'host', hidden: true, unique: 'reject' } as const
+  const atOnce = await Promise.all(rooms.map((room) => room.join(options)))
+  const [host, ...others] = atOnce.filter((each) => each !== null)
+  const listed = rooms.map((room) => room.getParticipants({ hidden: true }).map(({ id }) => id === host?.id))
+  const beside = await Room.join(roomId, options)
+  await host?.leave()
+  const after = await Room.join(roomId, options)
+  return { others: others.length, listed, beside, isFreeAgain: after !== null }
+}
+
+/** Two joins at once with one identity that the newest has, beside one that has it already. */
+async function onJoinUniqueReplace(roomId: string) {
+  const options = { identity: 'ann', unique: 'replace' } as const
+  const tabs = [await Room.join(roomId, options)]
+  tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
+  const causes: LeaveCause[] = []
+  for (const tab of tabs) tab.onLeave((cause) => causes.push(cause))
+  const listed = await Room.getParticipants(roomId, { identity: 'ann' })
+  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes }
+}
+
 async function onHiddenSetMeta(roomId: string, name: string) {
   await entryOf(hiddenBots, roomId).setMeta({ name })
 }
@@ -856,6 +885,7 @@ async function onOpenReliableGapRoom(roomId: string) {
   const released = createDeferred()
   Room.allow(room, {
     join: true,
+    meta: true,
     publish: async (_from, data) => {
       if (data === 'held') await released.promise
       return true
@@ -1307,6 +1337,7 @@ async function onOpenRecordingGuardRoom(roomId: string) {
   const calls: Array<{ hook: string; name: unknown; frozen: boolean; track?: string | null }> = []
   guardCalls.set(roomId, calls)
   Room.allow(room, {
+    meta: true,
     join: (member) => {
       calls.push({ hook: 'join', name: member.meta.name, frozen: Object.isFrozen(member.meta) })
       return true
@@ -1354,6 +1385,7 @@ async function onOpenSlowJoinRoom(roomId: string) {
   slowJoins.set(roomId, joins)
   slowJoinRooms.set(roomId, room)
   Room.allow(room, {
+    meta: true,
     join: async (member) => {
       if (!member.meta.slow) return true
       joins.entered.push(textOf(member.meta.name))
@@ -1370,6 +1402,7 @@ async function onRoomForDeferredJoin(id: string) {
   const action = `finishJoin_${id}`
   Room.allow(room, {
     publish: true,
+    meta: true,
     async join() {
       const joining = createDeferred<void>()
       onServerAction(action, async () => joining.resolve())
@@ -1744,6 +1777,7 @@ async function onJoinClosed(roomId: string) {
 async function onOpenRoomClosedByJoin(roomId: string) {
   const room = await Room.create(roomId)
   Room.allow(room, {
+    meta: true,
     join: async () => {
       await Room.close(roomId)
       return true

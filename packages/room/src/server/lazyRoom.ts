@@ -2,7 +2,9 @@ export { Room }
 export type { NormalizedRoomOptions }
 
 import type {
+  JoinArguments,
   JoinOptions,
+  UniqueJoinOptions,
   LocalParticipant,
   ParticipantMeta,
   ParticipantRef,
@@ -109,9 +111,17 @@ async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): 
 
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   id: string,
-  options?: JoinOptions<P>,
+  options: UniqueJoinOptions<P, 'replace'>,
 ): Promise<LocalParticipant<P, Pub, Pres>>
-async function join(id: string, options?: JoinOptions): Promise<LocalParticipant> {
+function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
+  id: string,
+  options: UniqueJoinOptions<P>,
+): Promise<LocalParticipant<P, Pub, Pres> | null>
+function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
+  id: string,
+  ...args: JoinArguments<P>
+): Promise<LocalParticipant<P, Pub, Pres>>
+async function join(id: string, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)
   return await withStatics((statics) => statics.join(id, normalized))
 }

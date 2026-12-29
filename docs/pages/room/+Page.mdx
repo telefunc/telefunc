@@ -26,13 +26,13 @@ Return a room from a telefunction:
 import { Room } from '@telefunc/room'
 
 type RoomMeta = { topic?: string }
-type MemberMeta = { name: string }
+type MemberMeta = { name: string; status?: string }
 type Message = { text: string }
 type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
   const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
-  Room.allow(room, { join: true, publish: true })
+  Room.allow(room, { join: true, publish: true, meta: true })
   return room
 }
 ```
@@ -50,7 +50,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Call `join()` to participate, or just subscribe to watch. `Room.allow()` <Link href="#control-who-can-join-and-post">says what the page may do</Link>: here, join and publish. For a working app, see <RepoLink path="/examples/room" />.
+Call `join()` to participate, or just subscribe to watch. `Room.allow()` <Link href="#control-who-can-join-and-post">says what the page may do</Link>: here, join, publish and choose its own metadata. For a working app, see <RepoLink path="/examples/room" />.
 
 > Use <Link href="/install">Telefunc's server setup</Link> on a server that keeps connections open.
 
@@ -90,9 +90,9 @@ await me.updateMeta({ status: 'away' })
 await me.setMeta({ name: 'Alice', status: 'online' })
 ```
 
-Use `updateMeta()` to change selected fields (`undefined` removes a field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
+Use `updateMeta()` to change selected fields (`undefined` removes an optional field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
 
-Let a page change its metadata with `meta: true` in `Room.allow()`.
+Let a page choose its metadata, when it joins and later, with `meta: true` in `Room.allow()`.
 
 ## Send a message to everyone
 
@@ -167,9 +167,9 @@ Your own entry is included (skip `participant.id === me.id` to hide your own cur
 
 > Share up to 4 KiB per participant, serialized. Larger values throw.
 
-## Check the message type
+## Check the types
 
-Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in <Link href="#create-and-join-a-room">the first example</Link>. Client publishes and presence are checked against `Message` and `Presence`, just like telefunction arguments (see <Link href="/shield" />).
+Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in <Link href="#create-and-join-a-room">the first example</Link>. What a page sends is checked against them, just like telefunction arguments (see <Link href="/shield" />): the messages it publishes, its presence and its metadata. A page can't join without the metadata your type requires.
 
 ## Send a private message
 
@@ -249,7 +249,7 @@ Allow an action with `true`, or with a function that returns `true` for what you
 
 > Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
 
-<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `join`, and edit it when you allow `meta`.</Warning>
+<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `meta`.</Warning>
 
 To change what someone may do while they're connected, look it up in the function: `publish: () => speakers.has(user.id)`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
 
@@ -319,6 +319,13 @@ export async function onJoinMatch(matchId: string) {
 ```
 
 Players get `{ room, host }` from `onJoinMatch(matchId)`, join with `const me = await room.join()`, and call `await me.send(host, command)`. They can message only the host, which needs no permission as your server runs it. The host stays hidden from the participant list.
+
+With `unique: 'reject'`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
+
+```ts
+const host = await room.join({ identity: 'host', hidden: true, unique: 'reject' })
+if (host) startMatch(room, host)
+```
 
 ## Stream audio or video
 
@@ -465,7 +472,7 @@ Server-side.
 | `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.join(id, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -485,7 +492,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
-| `join({ meta?, selfDelivery?, identity?, hidden? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, participants }`; `cb` gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |
@@ -541,10 +548,10 @@ Each permission is `true`, or the function below, which returns `true` to allow 
 
 | Permission | Description |
 |---|---|
-| `join(member)` | `room.join()`, `member` having the `meta` the client chose. |
+| `join(member)` | `room.join()`. |
 | `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
 | `send(from, to, message)` | `me.send()`. |
-| `meta(from, meta)` | `me.setMeta()` and `me.updateMeta()`, `meta` being all they would have after it. |
+| `meta(from, meta)` | `room.join({ meta })`, `me.setMeta()` and `me.updateMeta()`. `meta` is the whole new metadata, `from.meta` the current one, or `null` when they join. |
 | `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
 
 Listening, replying to a private message, clearing your presence and leaving need no permission.

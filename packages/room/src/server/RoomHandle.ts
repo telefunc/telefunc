@@ -1,6 +1,7 @@
 export { RoomHandle }
 export type { RoomHandleOptions }
 
+import type { ShieldValidator } from 'telefunc'
 import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -40,7 +41,7 @@ import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
 import { evictMember } from './store/members.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions } from '../types.js'
+import type { JoinOptions, LeaveCause, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
 import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
@@ -62,6 +63,9 @@ type RoomHandleOptions = {
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
   hosting: RoomHosting
 }
+
+/** A member's request, and the shield of a page's meta. */
+type MemberCall = { actor: Actor; id: string; req: MemberRequest; metaShield?: ShieldValidator }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
@@ -134,30 +138,36 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.declaredPermissions = permissions
   }
 
-  async join(options?: JoinOptions): Promise<LocalParticipant> {
+  async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
     const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
+    if (joining === null) {
+      await this.replica.catchUpMembers()
+      return null
+    }
     return await this.finishJoin(joining)
   }
 
   /** A server participant's join, as steps of the call `store` is of; `finishJoin()`
-   *  finishes it once that call answered. */
-  async admitParticipant(
-    store: RoomStore,
-    { meta, selfDelivery, identity, hidden }: NormalizedJoinOptions,
-  ): Promise<ServerJoin> {
+   *  finishes it once that call answered. Null for one with `unique: 'reject'` whose
+   *  identity is taken. */
+  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<ServerJoin | null> {
     this.assertNotKnownClosed()
-    const admission = new Admission({ actor: 'server', meta, identity, hidden })
+    const { meta, selfDelivery, identity, hidden, unique } = options
+    const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
     const participant = new ServerLocalParticipant({
       room: this,
       participant: { id: admission.id, meta, selfDelivery, identity },
       incomingDemand: this.incomingDemand,
     })
-    await this.admissions.admit(store, admission, () => {
+    const joined = await this.admissions.admit(store, admission, () => {
       this.localParticipants.set(admission.id, participant)
       this.replica.own(admission.id, this)
     })
-    return { admission, participant }
+    if (joined) return { admission, participant }
+    if (unique === 'reject') return null
+    // Another join took the identity at the same moment, and is replaced in turn.
+    return await this.admitParticipant(store, options)
   }
 
   /** The participant `admitParticipant()` admitted, after its after-join hook: app
@@ -174,14 +184,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async perform({ actor, id, req }: { actor: Actor; id: string; req: MemberRequest }): Promise<unknown> {
+  async perform({ actor, id, req, metaShield }: MemberCall): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta } })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta }, metaShield })
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs } })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs }, metaShield })
       case 'req-dm':
         return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':
@@ -370,7 +380,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     req: Extract<RoomRequest, { __r: 'req-join' }>,
   ): Promise<{ id: string; joinedAt: number }> {
     this.assertNotKnownClosed()
-    const admission = new Admission({ actor: 'page', meta: ownMetadata(req.meta), identity: null, hidden: false })
+    const admission = new Admission({
+      actor: 'page',
+      meta: ownMetadata(req.meta),
+      identity: null,
+      hidden: false,
+      unique: null,
+    })
     await getRoomPlane().call((store) =>
       this.admissions.admit(store, admission, () => {
         stub.addMember(req.reqId, admission.id, req.selfDelivery)
