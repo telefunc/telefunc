@@ -102,7 +102,7 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
 ) => boolean | Promise<boolean>
 
-/** Decides the meta a page sets with `room.join()`, `me.setMeta()` or `me.updateMeta()`: return `true` to allow it.
+/** Return `true` to allow nonempty meta at join or a change with `me.setMeta()` or `me.updateMeta()`.
  *  `meta` is the whole new meta and `from.meta` the current one, which is `null` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
   from: { readonly id: string; readonly meta: ReadonlyMeta<P> | null; readonly identity: string | null },
@@ -151,7 +151,7 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
   publish?: boolean | PublishRule<P>
   /** `me.send()` */
   send?: boolean | SendRule<P>
-  /** `room.join()` with a `meta`, `me.setMeta()` and `me.updateMeta()` */
+  /** `room.join()` with nonempty `meta`, `me.setMeta()` and `me.updateMeta()` */
   meta?: boolean | MetaRule<P>
   /** `me.setPresence()` and `me.updatePresence()` */
   presence?: boolean | PresenceRule<P, Pres>
