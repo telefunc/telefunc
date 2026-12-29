@@ -12,8 +12,7 @@ type TelefuncFile = {
   telefuncFile: string
   exportList: ExportList
   app: App
-  /** Gets the other files that decide the types: once one of them changes, the code is to be generated again. A build has
-   *  none, as no file changes while it runs. */
+  /** Files whose changes should trigger another transform. */
   addDependencies?: (files: string[]) => void
 }
 
@@ -31,10 +30,7 @@ async function generateShields({ telefuncFile, exportList, app, addDependencies 
   const canChange = addDependencies !== undefined
   const generated = await useProgram({ telefuncFile, canChange }, app, async (program) => {
     const found = await readTelefuncFile(telefuncFile, program)
-    if (addDependencies) {
-      program.files.add(found.files)
-      addDependencies(await program.files.getDependencies(telefuncFile, found.files))
-    }
+    addDependencies?.(await program.files.getDependencies(telefuncFile, found.files))
     const [problem] = found.problems
     if (!problem) return { code: writeCode(makeTable(found), exportList) }
     program.invalidate()

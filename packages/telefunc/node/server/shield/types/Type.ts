@@ -2,7 +2,7 @@ export { CompoundType }
 export type { Type, Part }
 
 import type { Check } from './Check.js'
-import type { Refusal } from './Refusal.js'
+import type { Mismatch } from './Mismatch.js'
 
 /** A type that the server checks values against. */
 interface Type {
@@ -12,7 +12,7 @@ interface Type {
   fits(value: unknown): boolean
   /** Why `value` isn't of this type, if it isn't. A field that no type declares is none of its business: `readValue()`
    *  looks for those. */
-  check(value: unknown, check: Check): Refusal | undefined
+  check(value: unknown, check: Check): Mismatch | undefined
   /** What's directly inside `value`, for example the fields of an object */
   getParts(value: unknown): readonly Part[]
 }
@@ -34,6 +34,6 @@ abstract class CompoundType<Inner> implements Type {
   }
 
   abstract fits(value: unknown): boolean
-  abstract check(value: unknown, check: Check): Refusal | undefined
+  abstract check(value: unknown, check: Check): Mismatch | undefined
   abstract getParts(value: unknown): readonly Part[]
 }

@@ -26,6 +26,7 @@ type FunctionState = {
   uploadResult: { name: string; size: number } | null
   shieldReturnOk: number | null
   shieldReturnError: string | null
+  shieldRowOk: number | null
   shieldRowError: string | null
   shieldCallbackOk: number | null
   shieldCallbackError: string | null
@@ -46,6 +47,7 @@ function FunctionDemo() {
     uploadResult: null,
     shieldReturnOk: null,
     shieldReturnError: null,
+    shieldRowOk: null,
     shieldRowError: null,
     shieldCallbackOk: null,
     shieldCallbackError: null,
@@ -137,16 +139,20 @@ function FunctionDemo() {
     setState((s) => ({ ...s, shieldReturnOk: ok }))
     // Invalid call — pass strings instead of numbers
     try {
-      await (add as any)('not', 'numbers')
+      // @ts-expect-error The server should refuse strings.
+      await add('not', 'numbers')
       setState((s) => ({ ...s, shieldReturnError: 'NO_ERROR' }))
     } catch (err: any) {
       addLog(`add("not", "numbers") → error: ${err.message}`)
       setState((s) => ({ ...s, shieldReturnError: err.message }))
     }
-    const rows = await onGetRows()
+    const [row] = await onGetRows()
+    if (!row) throw new Error('Expected a row')
+    const shieldRowOk = await row.remove(1)
+    setState((s) => ({ ...s, shieldRowOk }))
     try {
-      // @ts-expect-error
-      await rows[0]?.remove('x')
+      // @ts-expect-error The server should refuse a string here too.
+      await row.remove('x')
       setState((s) => ({ ...s, shieldRowError: 'NO_ERROR' }))
     } catch (err: any) {
       addLog(`rows[0].remove("x") → error: ${err.message}`)
@@ -155,16 +161,16 @@ function FunctionDemo() {
   }
 
   async function runCallbackShield() {
-    addLog('shield: calling onCallBack(() => 42)...')
-    const ok = await onCallBack(async () => 42)
-    addLog(`onCallBack(() => 42) → ${ok}`)
+    addLog('shield: calling onCallBack({ cb: () => 42 })...')
+    const ok = await onCallBack({ cb: async () => 42 })
+    addLog(`onCallBack({ cb: () => 42 }) → ${ok}`)
     setState((s) => ({ ...s, shieldCallbackOk: ok }))
     try {
-      // Client returns a string; server-side shield on the callback's return type rejects it.
-      const bad = await onCallBack((async () => 'not-a-number') as any)
+      // @ts-expect-error The callback should return a number.
+      const bad = await onCallBack({ cb: async () => 'not-a-number' })
       setState((s) => ({ ...s, shieldCallbackError: `NO_ERROR:${bad}` }))
     } catch (err: any) {
-      addLog(`onCallBack(() => 'not-a-number') → error: ${err.message}`)
+      addLog(`onCallBack({ cb: () => 'not-a-number' }) → error: ${err.message}`)
       setState((s) => ({ ...s, shieldCallbackError: err.message }))
     }
   }
@@ -290,6 +296,9 @@ function FunctionDemo() {
         </pre>
         <pre id="shield-return-error" className="text-sm bg-zinc-50 p-2 rounded">
           {JSON.stringify(state.shieldReturnError)}
+        </pre>
+        <pre id="shield-row-ok" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.shieldRowOk)}
         </pre>
         <pre id="shield-row-error" className="text-sm bg-zinc-50 p-2 rounded">
           {JSON.stringify(state.shieldRowError)}

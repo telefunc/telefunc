@@ -5,7 +5,7 @@ import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
 import type { LiveType } from './types/LiveType.js'
 import { readValue, refuseUndeclared, type ReadUndeclared } from './types/readValue.js'
-import { Refusal } from './types/Refusal.js'
+import { Mismatch } from './types/Mismatch.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
 
@@ -16,7 +16,6 @@ type Sent = { name: string; type: Type; value: unknown }
 class LaterCheck {
   private readonly types: LiveType[] = []
 
-  /** `isUnchecked`: see `isUnchecked()` in check.ts. */
   constructor(
     readonly telefuncId: TelefuncId,
     readonly isUnchecked = false,
@@ -27,9 +26,9 @@ class LaterCheck {
     if (!this.types.includes(type)) this.types.push(type)
   }
 
-  /** Whether a type declares `name`: anything is accepted otherwise. */
+  /** Whether any occurrence declares this message. */
   has(name: string): boolean {
-    return this.getType(name) !== undefined
+    return this.types.some((type) => type.getLater(name) !== undefined)
   }
 
   /** Throws a `ShieldRefusal` unless `value` is of its type. */
@@ -55,7 +54,7 @@ class LaterCheck {
 
   private read({ name, type, value }: Sent, readUndeclared: ReadUndeclared): ShieldRefusal | undefined {
     const read = readValue(type, value, readUndeclared)
-    if (!(read instanceof Refusal)) return undefined
+    if (!(read instanceof Mismatch)) return undefined
     return refuse(this.telefuncId, { subject: `the \`${name}\` of a value`, value, issues: [read.toIssue()] })
   }
 

@@ -4,7 +4,7 @@ import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../../utils/isPromise.js'
-import { getRawContext, restoreContext } from '../context/context.js'
+import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { formatIssues } from './ShieldRefusal.js'
 import type { Validated } from './schema/validateArguments.js'
 import type { UserShield } from './userShield.js'
@@ -12,17 +12,36 @@ import type { UserShield } from './userShield.js'
 /** Calls a telefunction that has a `shield()` as the server's own code does. */
 function callFromServer({ handler, validate }: UserShield, args: unknown[]): unknown {
   const context = getRawContext()
-  const call = (validated: Validated<unknown[]>) => {
-    return restoreContext(context, () => handler(...getAccepted(validated)))
-  }
   try {
     const validated = validate(args)
-    if (isPromise(validated)) return toPendingCall(validated.then(call))
-    const result = call(validated)
+    if (isPromise(validated)) return toPendingCall(callAfterValidation(handler, validated, context))
+    const result = handler(...getAccepted(validated))
     if (isAsyncGenerator(result)) return result
     return Promise.resolve(result)
   } catch (err) {
     return toPendingCall(Promise.reject(err))
+  }
+}
+
+async function callAfterValidation(handler: Function, pending: Promise<Validated<unknown[]>>, context: Context | null) {
+  const args = getAccepted(await pending)
+  const result = restoreContext(context, () => handler(...args))
+  if (isAsyncGenerator(result)) return readInCallerContext(result, context)
+  return result
+}
+
+// The generator's body runs on each pull, which may come from a different context.
+function readInCallerContext(generator: AsyncGenerator<unknown>, context: Context | null): AsyncGenerator<unknown> {
+  return {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next: (sent?: unknown) => restoreContext(context, () => generator.next(sent)),
+    throw: (err?: unknown) => restoreContext(context, () => generator.throw(err)),
+    return: (value?: unknown) => restoreContext(context, () => generator.return(value)),
+    async [Symbol.asyncDispose]() {
+      await this.return(undefined)
+    },
   }
 }
 

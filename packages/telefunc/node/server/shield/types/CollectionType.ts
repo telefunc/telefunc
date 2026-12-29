@@ -2,7 +2,7 @@ export { CollectionType }
 
 import type { Check } from './Check.js'
 import { ListType } from './ListType.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import type { Part, Type } from './Type.js'
 
 type Collection = typeof Map | typeof Set
@@ -25,8 +25,8 @@ class CollectionType implements Type {
     return value instanceof this.Collection
   }
 
-  check(value: unknown, check: Check): Refusal | undefined {
-    if (!this.fits(value)) return new Refusal(value, this)
+  check(value: unknown, check: Check): Mismatch | undefined {
+    if (!this.fits(value)) return new Mismatch(value, this)
     return this.items.check([...value], check)
   }
 

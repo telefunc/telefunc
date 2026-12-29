@@ -8,21 +8,21 @@ import { expect, expectTypeOf, describe, it, onTestFinished } from 'vitest'
 const schema = <Input, Output = Input>(
   validate: StandardSchemaV1.Props<Input, Output>['validate'],
 ): StandardSchemaV1<Input, Output> => ({ '~standard': { version: 1, vendor: 'test', validate } })
-const string = schema<string>((value) =>
-  typeof value === 'string' ? { value } : { issues: [{ message: 'Expected a string' }] },
-)
+const string = schema<string>((value) => {
+  if (typeof value === 'string') return { value }
+  return { issues: [{ message: 'Expected a string' }] }
+})
 // Like `z.string().trim()`
-const trimmed = schema<string>((value) =>
-  typeof value === 'string' ? { value: value.trim() } : { issues: [{ message: 'Expected a string' }] },
-)
+const trimmed = schema<string>((value) => {
+  if (typeof value === 'string') return { value: value.trim() }
+  return { issues: [{ message: 'Expected a string' }] }
+})
 // Like `z.enum(['low', 'high']).default('low')`
-const priority = schema<'low' | 'high' | undefined, 'low' | 'high'>((value) =>
-  value === undefined
-    ? { value: 'low' }
-    : value === 'low' || value === 'high'
-      ? { value }
-      : { issues: [{ message: 'Expected low or high' }] },
-)
+const priority = schema<'low' | 'high' | undefined, 'low' | 'high'>((value) => {
+  if (value === undefined) return { value: 'low' }
+  if (value === 'low' || value === 'high') return { value }
+  return { issues: [{ message: 'Expected low or high' }] }
+})
 
 describe('shield', () => {
   it('shield - shield.type', async () => {
@@ -30,16 +30,20 @@ describe('shield', () => {
     const onNewTodo = shield(t.string, t.optional(t.number), async (text, priority) => [text, priority])
     expect(await onNewTodo('a')).toStrictEqual(['a', undefined])
     expect(await onNewTodo('a', 1)).toStrictEqual(['a', 1])
-    await expect(onNewTodo(1 as never)).rejects.toThrow('0: Expected `string`, got `number`')
-    await expect(onNewTodo('a', false as never)).rejects.toThrow('1: Expected `number | undefined`, got `boolean`')
+    // @ts-expect-error The title must be a string.
+    await expect(onNewTodo(1)).rejects.toThrow('0: Expected `string`, got `number`')
+    // @ts-expect-error The priority must be a number.
+    await expect(onNewTodo('a', false)).rejects.toThrow('1: Expected `number | undefined`, got `boolean`')
 
     const onPair = shield(t.tuple(t.string, t.number), async (pair) => pair)
     expect(await onPair(['a', 1])).toStrictEqual(['a', 1])
     // @ts-expect-error The tuple is one argument
     await expect(onPair('a', 1)).rejects.toThrow('Got 2 arguments, expected at most 1')
 
-    expect(() => t.array(string as never)).toThrow('[shield.type] The array() argument')
-    expect(() => t.optional({ title: string } as never)).toThrow('[shield.type] The optional() argument.title')
+    // @ts-expect-error Only built-in schemas can be nested in array().
+    expect(() => t.array(string)).toThrow('[shield.type] The array() argument')
+    // @ts-expect-error Only built-in schemas can be nested in optional().
+    expect(() => t.optional({ title: string })).toThrow('[shield.type] The optional() argument.title')
     // @ts-expect-error A `{ field: validator }` object has only string keys
     expect(() => t.array({ [Symbol('key')]: t.string })).toThrow('symbol key')
 
@@ -65,24 +69,29 @@ describe('shield', () => {
     ] as const
     for (const [shieldArg, input, parsed] of cases) {
       const inputCopy = structuredClone(input)
-      expect(await shield(shieldArg, async (x) => x)(input as never)).toStrictEqual(parsed)
+      // @ts-expect-error The inputs include undeclared fields and readonly tuples.
+      expect(await shield(shieldArg, async (x) => x)(input)).toStrictEqual(parsed)
       expect(input).toStrictEqual(inputCopy)
     }
     const record = shield(t.object(S), async (x) => x.constructor)
-    expect(await record({ constructor: { name: 'a', extra: 1 } } as never)).toStrictEqual({ name: 'a' })
+    const input = { constructor: { name: 'a', extra: 1 } }
+    expect(await record(input)).toStrictEqual({ name: 'a' })
     // In a union, a field is declared if a member that accepts the input declares it
     const contact = shield(t.or({ email: t.optional(t.string) }, { phone: t.string }), async (x) => x)
     expect(await contact({ phone: '123' })).toStrictEqual({ phone: '123' })
     const update = shield(t.or({ id: t.number }, { id: t.number, title: t.string }), async (x) => x)
     expect(await update({ id: 1, title: 'x' })).toStrictEqual({ id: 1, title: 'x' })
-    expect(await update({ id: 1, title: 5 } as never)).toStrictEqual({ id: 1 })
+    // @ts-expect-error A numeric title is dropped.
+    expect(await update({ id: 1, title: 5 })).toStrictEqual({ id: 1 })
   })
 
   it('shield - Standard Schema', async () => {
     const addTodo = shield({ title: trimmed, priority }, async (todo) => todo)
     // Parsed values, and only the declared fields
-    expect(await addTodo({ title: '  hi  ', admin: true } as never)).toStrictEqual({ title: 'hi', priority: 'low' })
-    await expect(addTodo({ title: 5 } as never)).rejects.toThrow('0.title: Expected a string')
+    const input = { title: '  hi  ', admin: true }
+    expect(await addTodo(input)).toStrictEqual({ title: 'hi', priority: 'low' })
+    // @ts-expect-error The title must be a string.
+    await expect(addTodo({ title: 5 })).rejects.toThrow('0.title: Expected a string')
 
     const asyncReject = schema<string>(async () => {
       throw new Error('Async')
@@ -98,24 +107,28 @@ describe('shield', () => {
     expect(Object.keys(parsed)).toEqual(['__proto__'])
     expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
     expect(parsed.__proto__).toBe('a')
-    expect(() => shield({ [Symbol('key')]: string } as never, async () => {})).toThrow('symbol key')
+    // @ts-expect-error A schema can only have string keys.
+    expect(() => shield({ [Symbol('key')]: string }, async () => {})).toThrow('symbol key')
   })
 
   it('shield - async generator', async () => {
     // Like `z.string().transform(async (s) => s.length)`
-    const length = schema<string, number>(async (value) =>
-      typeof value === 'string' ? { value: value.length } : { issues: [{ message: 'Expected a string' }] },
-    )
+    const length = schema<string, number>(async (value) => {
+      if (typeof value === 'string') return { value: value.length }
+      return { issues: [{ message: 'Expected a string' }] }
+    })
     let ended = false
     // What TypeScript compiles `async function*` to for ES2017: a function that returns an async generator
-    const count = shield(length, (n) =>
-      (async function* () {
-        try {
-          for (let i = 0; i < n; i++) yield i
-        } finally {
-          ended = true
-        }
-      })(),
+    const count = shield(
+      length,
+      (n): AsyncGenerator<number, string | void> =>
+        (async function* () {
+          try {
+            for (let i = 0; i < n; i++) yield i
+          } finally {
+            ended = true
+          }
+        })(),
     )
     const ticks: number[] = []
     for await (const tick of count('abc')) ticks.push(tick)
@@ -128,14 +141,28 @@ describe('shield', () => {
     // Once an asynchronous schema ended, the telefunction still has the context of its caller
     const getUser = shield(length, async () => getContext<{ user: string }>().user)
     expect(await provideTelefuncContext({ user: 'a' }, () => getUser('b'))).toBe('a')
-    await expect(count(1 as never)).rejects.toThrow(ShieldValidationError)
-    await expect(count(1 as never).next()).rejects.toThrow(ShieldValidationError)
+    // Each pull reads the context of the call, also once the caller is in another one
+    const users = shield(length, async function* () {
+      yield getContext<{ user: string }>().user
+      yield getContext<{ user: string }>().user
+    })
+    const reading = provideTelefuncContext({ user: 'inner' }, () => users('a'))
+    const read: string[] = []
+    await provideTelefuncContext({ user: 'outer' }, async () => {
+      for await (const user of reading) read.push(user)
+    })
+    expect(read).toEqual(['inner', 'inner'])
+    // @ts-expect-error The schema takes a string.
+    const invalidCount = () => count(1)
+    await expect(invalidCount()).rejects.toThrow(ShieldValidationError)
+    await expect(invalidCount().next()).rejects.toThrow(ShieldValidationError)
     const syncCount = shield(shield.type.number, (n) =>
       (async function* () {
         yield n
       })(),
     )
-    await expect(syncCount('a' as never).next()).rejects.toThrow(ShieldValidationError)
+    // @ts-expect-error The counter takes a number.
+    await expect(syncCount('a').next()).rejects.toThrow(ShieldValidationError)
     expect(await shield(length, async (n) => n)('ab')).toBe(2)
 
     // The value it returns, and the value sent to `.next()`
@@ -153,7 +180,8 @@ describe('shield', () => {
       expect(await answering.next()).toEqual({ value: 4, done: false })
       expect(await answering.next(7)).toEqual({ value: 'answer 7', done: true })
     }
-    await expect(answer(1 as never).next()).rejects.toThrow(ShieldValidationError)
+    // @ts-expect-error The schema takes a string.
+    await expect(answer(1).next()).rejects.toThrow(ShieldValidationError)
 
     // A later throw or return cannot overtake the first read
     const throwCatch = shield(length, async function* (n) {
@@ -171,7 +199,7 @@ describe('shield', () => {
     const sr = count('ab')
     await new Promise((resolve) => setImmediate(resolve))
     const srFirst = sr.next()
-    const srReturn = sr.return('stop' as never)
+    const srReturn = sr.return('stop')
     expect(await srFirst).toEqual({ value: 0, done: false })
     expect(await srReturn).toEqual({ value: 'stop', done: true })
 
@@ -186,7 +214,7 @@ describe('shield', () => {
         yield s.length
       })()
     })
-    const [failed, invalid] = [factory('bad'), count(1 as never)]
+    const [failed, invalid] = [factory('bad'), invalidCount()]
     await new Promise((resolve) => setImmediate(resolve))
     await expect(failed.next()).rejects.toThrow('bad')
     await expect(invalid.next()).rejects.toThrow(ShieldValidationError)
@@ -210,7 +238,8 @@ describe('shield', () => {
     await call({ tags: [{ id: 1 }, {}] }).toThrow('0.tags.1.id: Expected `number`, got `undefined`')
     await call({ at: new Map([['a', 'b']]) }).toThrow('0.at.0.1: Expected `date`, got `string`')
     const answer = shield(t.or(t.const('yes'), t.const(42), t.nullable({ no: t.string })), async () => {})
-    await expect(answer('no' as never)).rejects.toThrow('0: Expected `"yes" | 42 | object | null`, got `string`')
+    // @ts-expect-error The choices are yes, 42 or a nullable object.
+    await expect(answer('no')).rejects.toThrow('0: Expected `"yes" | 42 | object | null`, got `string`')
   })
 
   const t = shield.type
@@ -229,7 +258,8 @@ describe('shield', () => {
     expect(await onCall({ a: -1 }, { b: 42, arr: [1, undefined, true] }, [22, 33, 44])).toBe(true)
     expect(await onCall({ a: 0 }, '')).toBe(true)
     const isRefused = async (...args: unknown[]) => {
-      await expect(onCall(...(args as Parameters<typeof onCall>))).rejects.toThrow(ShieldValidationError)
+      // @ts-expect-error Exercise the runtime check with invalid argument lists.
+      await expect(onCall(...args)).rejects.toThrow(ShieldValidationError)
     }
     await isRefused({ a: '' }, '')
     await isRefused({ a: NaN }, '')

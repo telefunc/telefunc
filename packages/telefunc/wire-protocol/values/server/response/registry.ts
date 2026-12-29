@@ -68,7 +68,7 @@ function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract
         const cached = replaced.get(value)
         if (cached !== undefined) return { replacement: cached, resolved: true }
       }
-      const { metadata, close, abort } = type.replace(value as never, serialized.contextFor(value))
+      const { metadata, close, abort } = type.replace(value, serialized.contextFor(value))
       serialized.onReplaced({ value, close, abort })
       const replacement = type.prefix + serializer(metadata)
       if (hasIdentity) {

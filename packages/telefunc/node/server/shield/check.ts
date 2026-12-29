@@ -1,4 +1,4 @@
-export { setShields, setUnchecked, isUnchecked, getResultType, checkCall, checkReturnedCall }
+export { setShields, setUnchecked, getResultShield, checkCall, checkReturnedCall }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { assert } from '../../../utils/assert.js'
@@ -12,7 +12,7 @@ import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { findLiveTypes } from './types/findLiveTypes.js'
 import type { LiveType } from './types/LiveType.js'
 import { readValue, refuseUndeclared } from './types/readValue.js'
-import { Refusal } from './types/Refusal.js'
+import { Mismatch } from './types/Mismatch.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
 import { getUserShield, type UserShield } from './userShield.js'
@@ -55,14 +55,9 @@ function setUnchecked(telefunctions: Function[]): void {
   for (const telefunction of telefunctions) unchecked.add(telefunction)
 }
 
-/** Whether `telefunction`, and the functions that it returns, take any arguments, unless a `shield()` checks them */
-function isUnchecked(telefunction: Function): boolean {
-  return unchecked.has(telefunction)
-}
-
-/** The type of what `telefunction` returns, which only says where the functions and channels in it are */
-function getResultType(telefunction: Function): Type | undefined {
-  return getType(telefunction)?.getLater('return')
+/** Which types apply to functions and channels in the result, and whether the file opted out. */
+function getResultShield(telefunction: Function) {
+  return { resultType: getType(telefunction)?.getLater('return'), isUnchecked: unchecked.has(telefunction) }
 }
 
 /** Checks a page's call of a telefunction. From here on, what it sent with the call is checked too. */
@@ -76,14 +71,14 @@ function checkCall(call: Call): MaybePromise<Checked> {
     return checkByUser(userShield, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
-  if (isUnchecked(telefunction)) return { handler: telefunction, args }
+  if (unchecked.has(telefunction)) return { handler: telefunction, args }
   return checkUntyped(telefunction, args, telefuncId)
 }
 
 /** Checks a page's call of a function that a telefunction returned. */
 function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): MaybePromise<Checked> {
   if (!Array.isArray(args)) {
-    const refusal = new Refusal(args, { name: 'array' })
+    const refusal = new Mismatch(args, { name: 'array' })
     return refuse(later.telefuncId, { subject: 'the arguments', value: args, issues: [refusal.toIssue()] })
   }
   const userShield = getUserShield(fn)
@@ -96,7 +91,7 @@ function checkReturnedCall(fn: Function, args: unknown, later: LaterCheck): Mayb
 function checkByType(call: Call, type: Type): Checked {
   const { telefunction, args, telefuncId, sent } = call
   const read = readValue(type, args, refuseUndeclared, sent)
-  if (read instanceof Refusal) {
+  if (read instanceof Mismatch) {
     return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [read.toIssue()] })
   }
   assert(Array.isArray(read))

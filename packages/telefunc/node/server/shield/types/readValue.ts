@@ -1,26 +1,27 @@
 export { readValue, refuseUndeclared, dropUndeclared }
 export type { ReadUndeclared }
 
+import { assert } from '../../../../utils/assert.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
 import { Check, type LiveValues } from './Check.js'
 import { CollectionType } from './CollectionType.js'
 import { ListType } from './ListType.js'
 import { ObjectType } from './ObjectType.js'
-import { Refusal } from './Refusal.js'
+import { Mismatch } from './Mismatch.js'
 import type { Type } from './Type.js'
 
 /** What's read instead of a field that is left out */
 const DROPPED = Symbol('dropped')
 
-/** Reads a field that none of the types of its object declares: gives the field, `DROPPED`, or a `Refusal`. */
+/** Reads a field that none of the types of its object declares: gives the field, `DROPPED`, or a `Mismatch`. */
 type ReadUndeclared = (key: string, field: unknown, objects: readonly ObjectType[]) => unknown
-const refuseUndeclared: ReadUndeclared = (_key, field) => new Refusal(field)
+const refuseUndeclared: ReadUndeclared = (_key, field) => new Mismatch(field)
 const dropUndeclared: ReadUndeclared = () => DROPPED
 
 type Collection = Map<unknown, unknown> | Set<unknown>
 
-/** The value that the telefunction gets for `value`, or a `Refusal`. `value` itself never changes. `live` has the
+/** The value that the telefunction gets for `value`, or a `Mismatch`. `value` itself never changes. `live` has the
  *  functions, channels, ... that were made for the page: only a call can hold some. */
 function readValue(type: Type, value: unknown, readUndeclared: ReadUndeclared, live: LiveValues = new Set()): unknown {
   const check = new Check(live)
@@ -31,7 +32,7 @@ function readValue(type: Type, value: unknown, readUndeclared: ReadUndeclared, l
     return new FieldReader(check, readUndeclared).read([type], value)
   } catch (err) {
     // The call stack is full: no value of an app is that deep.
-    if (err instanceof RangeError) return new Refusal(value, { name: 'fewer levels' })
+    if (err instanceof RangeError) return new Mismatch(value, { name: 'fewer levels' })
     throw err
   }
 }
@@ -66,17 +67,22 @@ class FieldReader {
       items,
     )
     if (read === items) return value
-    if (read instanceof Refusal) return read
-    if (value instanceof Map) return Reflect.construct(Map, [read])
-    return Reflect.construct(Set, [read])
+    if (read instanceof Mismatch) return read
+    if (value instanceof Set) return new Set(read)
+    const map = new Map()
+    for (const entry of read) {
+      assert(Array.isArray(entry) && entry.length === 2)
+      map.set(entry[0], entry[1])
+    }
+    return map
   }
 
-  private readList(lists: readonly ListType[], value: unknown[]): unknown {
+  private readList(lists: readonly ListType[], value: unknown[]): unknown[] | Mismatch {
     let output = value
     for (const [i, element] of value.entries()) {
       const types = lists.map((list) => list.getType(i, list.getLength(value))).filter((type) => type !== undefined)
       const read = this.read(types, element)
-      if (read instanceof Refusal) return read.at(i)
+      if (read instanceof Mismatch) return read.at(i)
       if (Object.is(read, element)) continue
       if (output === value) output = [...value]
       output[i] = read
@@ -90,7 +96,7 @@ class FieldReader {
     for (const key of Object.keys(value)) {
       const field = value[key]
       const read = this.readField(objects, key, field)
-      if (read instanceof Refusal) {
+      if (read instanceof Mismatch) {
         if (objects.some((object) => object.inner.fields.has(key))) return read.at(key)
         return read.atUnknownKey(key)
       }

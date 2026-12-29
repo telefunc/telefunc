@@ -13,7 +13,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   if (cmd === 'pnpm run preview') {
     test("the Worker's first request, a WebSocket handshake, is refused as `config.channel` says", async () => {
       // The Worker answers it 400, which the preview server of @cloudflare/vite-plugin, handing upgrades to the Worker,
-      // passes on; with 'ws' among the transports, it would open (101).
+      // passes on; without the Worker's setting, it would open (101).
       expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
     })
   }
@@ -25,7 +25,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     })
   })
 
-  test("the Worker checks nothing, as `vite.config.ts`'s `config.shield` says", async () => {
+  test('config.shield in vite.config.ts turns off checks in the Worker', async () => {
     await autoRetry(async () => {
       expect(await page.textContent('#unchecked')).toBe('Hello 42, Hello again 42')
     })

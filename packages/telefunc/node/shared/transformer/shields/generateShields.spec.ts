@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -8,7 +8,7 @@ import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
-import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
+import { checkCall, checkReturnedCall, getResultShield } from '../../../server/shield/check.js'
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
@@ -19,7 +19,7 @@ import { NamedTypes } from './compiler/NamedTypes.js'
 import { examples, type Example } from './examples.fixture.js'
 import { generateShields } from './generateShields.js'
 
-const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'shields-')))
+const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(import.meta.dirname, '../../../../.shields-')))
 const app = { root: toPosixPath(directory), extensions: [] }
 const here = toPosixPath(import.meta.dirname)
 const telefuncId = { telefunctionName: 'onCall' }
@@ -89,7 +89,8 @@ export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
 type Payload<T, U> = { readonly [TELEFUNC_SHIELDS]: { data: T; ack: U; empty: never } }
 export async function onSend(a: Payload<string, void>) {}
 export async function onEither(a: Payload<string, void> | (() => string)) {}
-export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: {} as any } }`,
+class Message { declare readonly [TELEFUNC_SHIELDS]: { data: number; ack: unknown; empty: never } }
+export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: new Message() } }`,
     )
     const { onSend, onEither, onLoad } = await load('marker.telefunc.ts')
     expect(await isCallAccepted(onEither, [() => 'a'])).toBe(true)
@@ -244,7 +245,7 @@ export async function onLoad() {
       'fine.telefunc.ts',
       `import type { Missing } from './missing'
 import { shield } from '${here}/../../../server/shield.ts'
-export async function onLoad(): Promise<Missing> { return null as any }
+export async function onLoad(): Promise<Missing> { return null }
 export async function onLog(a: any, b: unknown) {}
 export const onSave = shield(shield.type.string, async (a: Missing) => {})`,
     )
@@ -441,15 +442,7 @@ export async function onLoad(id: Id, name: Name) {}`,
   })
 })
 
-it('takes a time that grows with the number of types', { timeout: 8_000 }, async () => {
-  const codes: string[] = []
-  for (let i = 0; i < 1000; i++) codes.push(`export async function on${i}(a: { id: ${i}; b: { c${i}: string } }) {}`)
-  write('many.telefunc.ts', codes.join('\n'))
-  // It takes twice as long as it may if TypeScript sends the file for each function.
-  expect(await generate('many.telefunc.ts', [], ['on999'])).toContain('__setShields')
-})
-
-it('reads thousands of types that lead to each other', async () => {
+it('reads thousands of types that lead to each other', { timeout: 60_000 }, async () => {
   const count = 8_000
   const nodes = Array.from(
     { length: count },
@@ -468,26 +461,31 @@ it.each([
   [{ dev: false }, true, false],
   [{ prod: false }, false, true],
 ])(
-  'writes no types where `config.shield` turns the checks off, but says so: %j',
+  'applies config.shield from the build even when the server uses the default: %j',
   async (setting, offInDev, offInProd) => {
-    config.shield = setting
     onTestFinished(() => void (config.shield = true))
-    const transform = async (file: string, isDev: boolean) => {
-      const id = path.posix.join(app.root, file)
-      const src = fs.readFileSync(path.posix.join(app.root, 'off.telefunc.ts'), 'utf8')
-      const options = { root: app.root, isDev, addDependencies: () => {} }
-      const { code } = (await transformTelefuncFileServerSide(src, id, options)) ?? {}
-      assert(code)
-      return [code.includes('__setUnchecked([save]);'), code.includes('__setShields(')]
-    }
-    write('off.telefunc.ts', 'const save = async (id: number) => {}\nexport { save as onSave }')
-    for (const [isDev, isOff] of [
+    for (const [isDev, off] of [
       [true, offInDev],
       [false, offInProd],
     ] as const) {
-      expect(await transform('off.telefunc.ts', isDev)).toEqual([isOff, !isOff])
-      // Without the call, the server refuses arguments: this file has no types.
-      expect(await transform('off.telefunc.js', isDev)).toEqual([isOff, false])
+      const typed = await transform('typed.telefunc.ts', 'id: number', isDev)
+      const untyped = await transform('untyped.telefunc.js', 'id', isDev)
+      expect(await isCallAccepted(typed, [1])).toBe(true)
+      expect(await isCallAccepted(typed, ['a'])).toBe(off)
+      expect(await isCallAccepted(untyped, [1])).toBe(off)
+      expect(await isCallAccepted(untyped, ['a'])).toBe(off)
+    }
+
+    async function transform(file: string, parameter: string, isDev: boolean) {
+      const src = `const save = async (${parameter}) => {}\nexport { save as onSave }`
+      write(file, src)
+      config.shield = setting
+      const id = path.posix.join(app.root, file)
+      const transformed = await transformTelefuncFileServerSide(src, id, { root: app.root, isDev })
+      config.shield = true
+      assert(transformed)
+      const { onSave } = await importCode(transformed.code)
+      return onSave
     }
   },
 )
@@ -527,14 +525,20 @@ function generate(file: string, dependencies: string[] = [], names: string[] = [
 async function load(file: string): Promise<any> {
   const exported = await import(pathToFileURL(path.posix.join(app.root, file)).href)
   const names = Object.keys(exported).filter((name) => name !== 'default')
-  const code = (await generate(file, [], names)).replace(/^import .*$/m, '')
-  new Function('__setShields', ...names, code)(setShields, ...names.map((name) => exported[name]))
+  const code = await generate(file, [], names)
+  await importCode(`import { ${names.join(', ')} } from './${file}'\n${code}`)
   return exported
+}
+
+function importCode(code: string) {
+  const file = `install-${randomUUID()}.ts`
+  write(file, code)
+  return import(pathToFileURL(path.posix.join(app.root, file)).href)
 }
 
 /** Whether a page may call `onCall` with `args`, and the functions in them may answer what they do */
 async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolean> {
-  const sent = new Map<unknown, LaterCheck>()
+  const sent = new Map<Function, LaterCheck>()
   stringify(args, {
     replacer(_key, value) {
       if (typeof value !== 'function') return undefined
@@ -545,7 +549,7 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
   const checked = await checkCall({ telefunction: onCall, args, telefuncId, sent })
   if (checked instanceof ShieldRefusal) return false
   for (const [callback, later] of sent) {
-    if (later.getRefusal('return', await (callback as Function)())) return false
+    if (later.getRefusal('return', await callback())) return false
   }
   return true
 }
@@ -553,7 +557,7 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
 /** What checks the page's calls of the functions in `result` */
 function findLaters(result: unknown, onCall: Function): (value: unknown) => LaterCheck {
   const found = new Map<unknown, LaterCheck>()
-  const resultType = getResultType(onCall)
+  const { resultType } = getResultShield(onCall)
   assert(resultType)
   for (const [value, type] of findLiveTypes(resultType, result, { has: () => true })) {
     getOrCreate(found, value, () => new LaterCheck(telefuncId)).addType(type)

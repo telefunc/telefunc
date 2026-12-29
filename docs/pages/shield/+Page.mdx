@@ -78,17 +78,16 @@ export async function hello({ name }: { name: string }) {
 
 If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
-> Telefunc checks **every** value arriving at the server — not just a telefunction's arguments, but also every value the client sends through a <Link href="/stream">streaming primitive</Link> (callbacks, channels, streams).
+Telefunc also checks what the client sends through typed <Link href="/stream">callbacks, channels and streams</Link>.
+It refuses undeclared fields, `NaN`, infinite numbers and invalid dates. Values of type `any` go unchecked.
 
-> Fields that your types don't declare are refused.
+### Limitations
 
-> `NaN`, `Infinity` and invalid dates are refused, as in Zod.
+The build fails if TypeScript can't find an argument's type or if it depends on a type parameter, as in `Pick<User, Key>`.
+For fixed keys, use e.g. `Pick<User, 'id'>`. Use `Partial<User>` only if every field is optional.
+If the keys vary by call, use `shield()`.
 
-> If TypeScript can't find the type of an argument (e.g. because of a wrong import), then the build fails and tells you which argument it is. An argument of type `any` isn't checked.
-
-> The build also fails for a type that depends on a type parameter, such as `Pick<User, Key>`: use a type that says the same without it, such as `Partial<User>`.
-
-> On [StackBlitz](https://stackblitz.com), and without Telefunc's Vite or Webpack plugin (e.g. telefunctions passed to <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>, React Native, and Parcel), you need to use `shield()`: TypeScript then infers the types of the arguments from it.
+On [StackBlitz](https://stackblitz.com) or without Telefunc's Vite or Webpack plugin (e.g. with <Link href="/Telefunc">`new Telefunc({ telefunctions })`</Link>), use `shield()`. TypeScript infers the argument types from it.
 
 ## Common types
 
@@ -137,10 +136,10 @@ List of the built-in types:
 `const t = shield.type` | TypeScript | JavaScript
 -|-|-
 `t.string` | `string` | `typeof value === 'string'`
-`t.number` | `number` | `typeof value === 'number'`
+`t.number` | `number` | `Number.isFinite(value)`
 `t.boolean` | `boolean` | <code>value === true &#x7c;&#x7c; value === false</code>
 `t.bigint` | `bigint` | `typeof value === 'bigint'`
-`t.date` | `Date` | `value instanceof Date`
+`t.date` | `Date` | A `Date` with a finite timestamp
 `t.regExp` | `RegExp` | `value instanceof RegExp`
 `t.uint8Array` | `Uint8Array` | `value instanceof Uint8Array`
 `t.file` | `File` | A native or uploaded `File`

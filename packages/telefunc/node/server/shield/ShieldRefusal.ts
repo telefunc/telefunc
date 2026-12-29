@@ -8,7 +8,7 @@ import { isProduction } from '../../../utils/isProduction.js'
 import { getServerConfig } from '../serverConfig.js'
 import type { StandardSchemaV1 } from './schema/StandardSchema.js'
 
-/** What a page sent isn't of its type. Its message may reach the page, so only the server's log says more. */
+/** A failed check ends the call. Only the server log includes the details. */
 class ShieldRefusal extends ShieldValidationError {
   constructor() {
     super(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`)
