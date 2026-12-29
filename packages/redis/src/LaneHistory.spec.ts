@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { NO_MESSAGE, type MessageId } from './messageId.js'
-import type { LaneStart } from './orderRecord.js'
+import { NO_START as fresh, type LaneRecord } from './orderRecord.js'
 
 /** A Redis node's history of one lane: each commit names the one before it, as commands.ts's scripts write it. Its
  *  messages come from a connection of its own. */
@@ -22,8 +22,8 @@ class Node {
   commitAgain(frame: LaneFrame): LaneFrame {
     return this.take(name(frame), { ...frame.id, again: true }, frame.via)
   }
-  start(): LaneStart {
-    return { place: this.place, id: this.last }
+  start(): LaneRecord {
+    return { place: this.place, id: this.last, reliable: { place: this.place, timestamp: 0 } }
   }
   private take(name: string, id: MessageId, via: LaneRoute): LaneFrame {
     const place = ++this.place
@@ -40,7 +40,7 @@ function route(log: string[]) {
   let reading: LaneFrame[] | null = null
   const route: LaneRoute & {
     offer(lane: LaneHistory, frame: LaneFrame): void
-    read(lane: LaneHistory, start: LaneStart, history?: string): void
+    read(lane: LaneHistory, start: LaneRecord, history?: string): void
   } = {
     history: null,
     deliver: (frame, rewound) => void log.push(`${name(frame)}${rewound ? ' rewound' : ''}`),
@@ -69,7 +69,6 @@ function lane(...routes: LaneRoute[]): LaneHistory {
   for (const each of routes) history.routes.add(each)
   return history
 }
-const fresh: LaneStart = { place: 0, id: NO_MESSAGE }
 
 describe('LaneHistory', () => {
   it('has the route read, at the first frame after a promotion during its first start read', () => {

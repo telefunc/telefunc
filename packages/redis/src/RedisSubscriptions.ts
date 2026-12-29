@@ -19,8 +19,8 @@ import { keptMsMax } from './KeepBudget.js'
 import { LaneHistory, type LaneFrame, type LaneRoute } from './LaneHistory.js'
 import { decodeLaneFrame } from './orderingFrame.js'
 import type { KeptAfter } from './commands.js'
-import { isSameId, NO_MESSAGE } from './messageId.js'
-import { historyOf, type LaneRecord, type LaneStart, type Starts } from './orderRecord.js'
+import { isSameId } from './messageId.js'
+import { historyOf, NO_START, type LaneRecord, type LaneStart, type Starts } from './orderRecord.js'
 import { isLoginRefusal, isRefusal, redisFailure } from './redisFailure.js'
 import type { RedisConnection } from './RedisConnection.js'
 
@@ -136,8 +136,6 @@ const textDecoder = new TextDecoder()
 const NO_LONGER_KEPT =
   "messages published while this server's Redis subscription was down are gone: it was down for longer than " +
   '`config.broadcast.reconnectTimeout`, or they passed `maxKeyMemory` or `maxMemory`, or Redis lost them'
-
-const NO_START: LaneRecord = { place: 0, id: NO_MESSAGE, reliable: 0 }
 
 const RECONNECT_DELAY_MIN_MS = 50
 const RECONNECT_DELAY_MAX_MS = 2_000
@@ -767,10 +765,11 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     const lane = this.laneOf('')
     const { before, frames } = await readKept('', lane.place)
     if (this.state() !== 'away') return
-    if (before > lane.place) return this.tellGap()
+    if (before !== null && before.place > lane.place) return this.tellGap()
     const missed = this.framesOf('', frames)
-    const start = missed.at(-1)
-    if (start === undefined || lane.follows === null) return
+    const last = missed.at(-1)
+    if (last === undefined || lane.follows === null) return
+    const start = { ...last, reliable: { place: last.place, timestamp: last.info.timestamp } }
     const early = [...this.takeEarly(), ...missed]
     lane.establish(this, { start, early, resuming: true, history: lane.follows })
   }
@@ -781,7 +780,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   /** Holds what a lane missed that stands at `record` in `history` now. Kept messages after `record` reach
-   *  the new subscription. */
+   *  the new subscription. `gone` is the last reliable commit Redis no longer keeps: in the history the lane follows its
+   *  place says whether the lane got it, in another one its time does. */
   private async holdMissed(
     laneKey: string,
     record: LaneRecord,
@@ -793,28 +793,31 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     if (record.id.count === 0) return 'lost'
     const read = async (after: number) => {
       const { before, frames } = await readKept(after)
-      return { before, kept: this.framesOf(laneKey, frames).filter(({ place }) => place <= record.place) }
+      const kept = this.framesOf(laneKey, frames).filter(({ place }) => place <= record.place)
+      return { gone: before ?? record.reliable, kept }
     }
     const { place } = lane
     if (record.place > place) {
       let goesOn = place === 0 || lane.follows === history
-      if (goesOn && record.reliable <= place) return null
-      const { before, kept } = await read(place)
+      if (goesOn && record.reliable.place <= place) return null
+      const { gone, kept } = await read(place)
       const [next] = kept
       if (next?.place === place + 1) goesOn = lane.isAt({ place, id: next.prev })
       if (goesOn) {
         this.holdAll(kept)
-        if (before > place || next === undefined) return 'gapped'
+        if (gone.place > place) return 'gapped'
         return null
       }
     }
     // Redis took back some of what the lane got: a failover, or a restart with older data or none.
-    const { before, kept } = await read(0)
+    const { gone, kept } = await read(0)
     const { shared, missed } = lane.missedOf(kept)
     this.holdAll(missed)
     if (shared) return null
-    if (before > 0 || kept.length === 0) return 'gapped'
-    return 'lost'
+    if (gone.timestamp > lane.heardUntil) return 'gapped'
+    // Messages of a history that shares nothing with what the lane got.
+    if (gone.place === 0 && kept.length > 0) return 'lost'
+    return null
   }
 
   private holdAll(frames: LaneFrame[]): void {

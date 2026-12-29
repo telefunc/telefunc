@@ -224,11 +224,11 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   const values = await valuesKey(admin, id)
   const replyField = async () => (await admin.hkeys(values)).find((field) => field.startsWith(`ack:${bob.id}:`))
   await until(async () => (await replyField()) !== undefined, 30_000)
-  // Bob's inbox's order record, `<dc14ddd>`, which starts with its last commit's place and id.
+  // Bob's inbox's order record, `<dc14c16dd>`, which starts with its last commit's place and id.
   // One place more, under an id no frame carried, is a commit the inbox never got.
   const [order] = await admin.keys(`tf:0:room:{${id}}:g:*:om:${bob.id}`)
   const records = order === undefined ? {} : await admin.hgetallBuffer(order)
-  const [[lane, record] = ['', Buffer.alloc(46)]] = Object.entries(records)
+  const [[lane, record] = ['', Buffer.alloc(54)]] = Object.entries(records)
   if (order !== undefined) {
     const skipped = Buffer.from(record)
     randomBytes(8).copy(skipped, 8)

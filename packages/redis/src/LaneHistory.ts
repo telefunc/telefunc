@@ -6,7 +6,7 @@ import { unrefTimer } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { HeardSenders } from './HeardSenders.js'
 import { isSameId, nameOf, NO_MESSAGE, type MessageId } from './messageId.js'
-import type { LaneStart } from './orderRecord.js'
+import { NO_START, type LaneRecord, type LaneStart } from './orderRecord.js'
 
 /** A frame as its route decoded it: its lane key on the route's channel (`''` on a
  *  channel of one lane), its place, its message and the one before it on its lane, and the
@@ -42,12 +42,11 @@ type LaneRoute = {
 // separate bus links during a reshard or a failover, so the old owner's last frame
 // can arrive after the new owner's first.
 const REORDER_WAIT_MS = 1_000
-const NO_START: LaneStart = { place: 0, id: NO_MESSAGE }
 
 /** A route ready on a lane: at `start` (none: the lane had no commit), read from `history`,
  *  with the frames that reached it before (`early`) and those it read. */
 type LaneReady = {
-  start: LaneStart | undefined
+  start: LaneRecord | undefined
   early: LaneFrame[]
   resuming: boolean
   history: string
@@ -68,7 +67,9 @@ class LaneHistory {
   follows: string | null = null
   private readonly begunAt = Date.now()
   /** Its last commit: the one it delivered or skipped to last, or its start. */
-  private last = NO_START
+  private last: LaneStart = NO_START
+  /** When Redis made the last commit it got: it got every reliable one made before. */
+  heardUntil = 0
   /** The place of the last one it delivered, or of its first start. */
   private delivered = 0
   private readonly senders = new HeardSenders()
@@ -93,6 +94,7 @@ class LaneHistory {
       if (!resuming) {
         this.last = start
         this.delivered = start.place
+        this.heardUntil = start.reliable.timestamp
         this.senders.hear(start.id)
       }
     }
@@ -109,6 +111,7 @@ class LaneHistory {
       if (replaced || start.place > last.place) last = start
       this.catchUp(covered)
       this.last = last
+      this.heardUntil = Math.max(this.heardUntil, start.reliable.timestamp)
     } else {
       for (const frame of covered) {
         if (frame.place <= this.last.place) route.dropped(frame)
@@ -211,10 +214,11 @@ class LaneHistory {
   }
 
   private deliver(frame: LaneFrame): void {
-    const { place, id, via } = frame
+    const { place, id, info, via } = frame
     const rewound = place <= this.delivered
     this.last = { place, id }
     this.delivered = place
+    this.heardUntil = Math.max(this.heardUntil, info.timestamp)
     this.senders.hear(id)
     via.deliver(frame, rewound)
   }
