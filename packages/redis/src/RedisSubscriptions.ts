@@ -535,7 +535,7 @@ class RedisSubscriptions {
       // A resume delivers what the starts count that reached this connection. A frame
       // published just before the read can still be on its way, and the acknowledgment
       // of a repeated SUBSCRIBE comes after it.
-      if (!attempt.establishing) await socket.subscribe(...attempt.channels)
+      if (attempt.state() === 'away') await socket.subscribe(...attempt.channels)
       if (this.isCurrent(id) && starts !== null) losses = await attempt.catchUp(starts)
     } catch (thrown) {
       if (!this.isCurrent(id)) return
@@ -735,7 +735,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   async catchUp(starts: Starts | 'ended'): Promise<Map<string, Loss>> {
     const losses = new Map<string, Loss>()
     const { readKept } = this
-    if (readKept === null || this.establishing) return losses
+    if (readKept === null || this.state() !== 'away') return losses
     if (starts === 'ended') {
       await this.deliverLast(readKept)
       return losses

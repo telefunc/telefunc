@@ -15,6 +15,7 @@
 // - Its connection is late, and the join it still brings is of someone who left, as a read found meanwhile: it tells
 //   nothing.
 // - The view was first followed meanwhile: it shows what changed before its lanes delivered.
+// - The room closes as the view subscribes to a track: no lane is reported closed.
 // - Its server's lease lapsed, as nothing reached the store for long: a server that starts just then sees its
 //   participant, who stays.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
@@ -496,6 +497,29 @@ console.log((await Room.join(id)).id)`,
         await Room.close(id)
         at.admin.disconnect()
       }
+    }, 60_000)
+
+    it(`${store.name}: the room closes while a view subscribes to a track: no lane is reported closed`, async () => {
+      const { admin } = await rows.reached(store)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const id = `closed-subscribing-${i}`
+      const room = await Room.create(id)
+      // It keeps the connection open once the room's subscriptions ended.
+      const other = Broadcast.subscribe(id, () => {})
+      await other.opened
+      const closed = beforeThe(REDIS_COMMANDS.trackLanes, () => Room.close(id))
+      room.subscribeBinary(() => {}, { track: 'cam' })
+      await closed
+      // It is subscribed on that connection after all the ended one still asked for.
+      const last = Broadcast.subscribe(`${id}-last`, () => {})
+      await last.opened
+      const reports = logged.mock.calls.flat().map(String)
+      other()
+      last()
+      logged.mockRestore()
+      admin.disconnect()
+
+      expect(reports).toEqual([])
     }, 60_000)
 
     it(`${store.name}: its server's lease lapsed meanwhile: a server that has just started sees its participant, who stays`, async () => {
