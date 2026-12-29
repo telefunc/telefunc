@@ -4,6 +4,7 @@ import { DocPage } from './DocPage.js'
 import { PageDoc } from './PageDoc.js'
 import { PageEdits } from './PageEdits.js'
 import type { Edits } from './contracts.js'
+import { Servers } from './Servers.js'
 import { updateMessage } from './syncMessages.js'
 
 const SEEDS = Array.from({ length: 10 }, (_, seed) => seed)
@@ -296,6 +297,34 @@ test('a page that keeps old versions still has what it deleted', async () => {
   await exchange(page)
   expect(Y.createDocFromSnapshot(page.doc, snapshot).getText('text').toString()).toBe('version one')
 })
+
+test('an edit of a page that builds on one the server lacks is dropped', async () => {
+  const server = new PageDoc('room', 'doc')
+  const page = openPage(server)
+  const other = new Y.Doc()
+  append(other, 'milk')
+  void page.connection.channel.sendBinary(updateMessage(append(other, ' and eggs')))
+  await exchange(page)
+  expect([...Y.encodeStateAsUpdate(server)]).toEqual([0, 0])
+})
+
+test('an edit of another server waits for the one of a page that it builds on', async () => {
+  const server = new PageDoc('room', 'doc')
+  const page = openPage(server)
+  const other = new Y.Doc()
+  Y.applyUpdate(other, append(page.doc, 'milk'))
+  Y.applyUpdate(server, append(other, ' and eggs'), Servers)
+  await exchange(page)
+  expect(server.getText('text').toString()).toBe('milk and eggs')
+})
+
+/** Returns the edit. */
+function append(doc: Y.Doc, value: string): Uint8Array {
+  const before = Y.encodeStateVector(doc)
+  const text = doc.getText('text')
+  text.insert(text.length, value)
+  return Y.encodeStateAsUpdate(doc, before)
+}
 
 type Page = ReturnType<typeof openPage>
 

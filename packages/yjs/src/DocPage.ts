@@ -4,10 +4,11 @@ import type { ParticipantMeta } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import type { Caret, NamedCaret } from './carets.js'
 import { SERVER_FELL_BEHIND } from './contracts.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
+import { Servers } from './Servers.js'
 import { caretsMessage, isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from './syncMessages.js'
 import { withoutContext } from './withoutContext.js'
 
@@ -88,8 +89,15 @@ class DocPage {
     this.sendEdit(refusalMessage(this.doc))
   }
 
+  /** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
   private apply(message: Uint8Array): void {
-    readMessage(this.doc, message, { origin: this })
+    const ofOtherServers = takeWaiting(this.doc)
+    try {
+      readMessage(this.doc, message, { origin: this })
+    } finally {
+      takeWaiting(this.doc)
+      for (const edit of ofOtherServers) Y.applyUpdateV2(this.doc, edit, Servers)
+    }
   }
 
   /** One message at a time: a caret that moves meanwhile is sent once, where it is then. */
@@ -182,6 +190,14 @@ class DocPage {
       if (!this.channel.isClosed) this.channel.abort(SERVER_FELL_BEHIND)
     }
   }
+}
+
+/** Removes and returns the edits that Yjs holds back because one they build on hasn't arrived. */
+function takeWaiting({ store }: Y.Doc): Uint8Array[] {
+  const { pendingStructs, pendingDs } = store
+  store.pendingStructs = null
+  store.pendingDs = null
+  return [pendingStructs?.update, pendingDs].filter((edit) => edit != null)
 }
 
 /** A rule that throws allows nothing. */
