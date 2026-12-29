@@ -11,13 +11,20 @@ function isOfTemplate(str: string, texts: string[], placeholders: string[]): boo
   if (str.length < head.length + tail.length || !str.startsWith(head) || !str.endsWith(tail)) return false
   let rest = str.slice(head.length, str.length - tail.length)
   for (const [i, separator] of separators.entries()) {
-    let end = rest.indexOf(separator)
-    if (separator === '') end = 1
-    if (end === -1 || end > rest.length) return false
+    const end = findEnd(rest, separator)
+    if (end === -1) return false
     if (!isOfPlaceholder(rest.slice(0, end), placeholders[i])) return false
     rest = rest.slice(end + separator.length)
   }
   return isOfPlaceholder(rest, placeholders.at(-1))
+}
+
+/** Where the first placeholder in `rest` ends, -1 if nothing does */
+function findEnd(rest: string, separator: string): number {
+  if (separator !== '') return rest.indexOf(separator)
+  // An emoji is one character, with a `length` of 2.
+  const [character] = rest
+  return character?.length ?? -1
 }
 
 const BIGINT_TEXT = /^(0|-?[1-9]\d*)$/

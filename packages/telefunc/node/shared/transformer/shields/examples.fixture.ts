@@ -205,8 +205,8 @@ export function onCall(a: Date & Brand, b: string[] & { 0: string }, c: NonEmpty
   {
     name: 'placeholders side by side in a template literal type',
     code: 'export function onCall(a: `id-${number}${number}-end`, b: `${string}${number}`) {}',
-    accepted: ["'id-12-end', 'a1'"],
-    refused: ["'id-xx-end', 'a1'", "'id-1-end', 'a1'", "'id-12-end', 'ab'"],
+    accepted: ["'id-12-end', 'a1'", "'id-12-end', '😀1'"],
+    refused: ["'id-xx-end', 'a1'", "'id-1-end', 'a1'", "'id-12-end', 'ab'", "'id-12-end', '1'"],
   },
   {
     name: 'a day as a template literal type',

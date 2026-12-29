@@ -75,14 +75,14 @@ def isNumberText (text : Text) : Bool :=
 /-! ## Reading -/
 
 structure Input where
-  bytes : ByteArray
+  characters : Array Char
   place : Nat := 0
 
 abbrev Reader := StateM Input
 
 def peek : Reader Char := do
   let input ← get
-  return if h : input.place < input.bytes.size then Char.ofNat input.bytes[input.place].toNat else '\n'
+  return input.characters.getD input.place '\n'
 
 def skip : Reader Unit := modify fun input => { input with place := input.place + 1 }
 
@@ -276,7 +276,7 @@ def answerLater (table : Table) (ns : List Nat) (v : Value) : String :=
 partial def run (stdin stdout : IO.FS.Stream) (table : Table) : IO Unit := do
   let line ← stdin.getLine
   if line.isEmpty then return
-  let input : Input := { bytes := line.toUTF8, place := 1 }
+  let input : Input := { characters := line.toList.toArray, place := 1 }
   match line.front with
   | 'T' =>
     let entries := ((readAll '\n' readEntry).run input).1.toArray
