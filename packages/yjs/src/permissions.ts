@@ -23,7 +23,6 @@ type AllowedDoc = Y.Doc & { [PERMISSIONS]?: DocPermissions | null }
 
 /** What the page that is returned `doc` may do, which a later `Doc.allow()` can't change. */
 function settlePermissions(doc: AllowedDoc): DocPermissions {
-  assertUsage(doc[PERMISSIONS] !== undefined, 'Return a `new Doc(id)` of `@telefunc/yjs` instead of a `new Y.Doc()`')
   doc[PERMISSIONS] ??= {}
   return doc[PERMISSIONS]
 }

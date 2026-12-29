@@ -26,15 +26,15 @@ function testYjs() {
       await autoRetry(async () => {
         const resA = await getResult('#yjs-result')
         const resB = await getPageResult(pageB)
-        expect(resA.peers).deep.equal(['Alice', 'Bob'])
-        expect(resB.peers).deep.equal(['Alice', 'Bob'])
+        expect(resA.peers).deep.equal(['Bob'])
+        expect(resB.peers).deep.equal(['Alice'])
       })
 
       await page.click('#test-yjs-write')
       await autoRetry(async () => {
         const resB = await getPageResult(pageB)
         expect(resB.text).toBe('hello')
-        expect(resB.peers).deep.equal(['Alice (editing)', 'Bob'])
+        expect(resB.peers).deep.equal(['Alice at 5'])
       })
 
       await pageB.click('#test-yjs-write')
@@ -50,13 +50,24 @@ function testYjs() {
         const resA = await getResult('#yjs-result')
         const resB = await getPageResult(pageB)
         expect(resA.closed).toBe(true)
-        expect(resB.peers).deep.equal(['Bob'])
+        expect(resB.peers).deep.equal([])
       })
 
       await pageB.click('#test-yjs-leave')
     } finally {
       await pageB.close()
     }
+  })
+
+  test('yjs: a page that never joined sees the carets, and shows one from when it joins until it leaves', async () => {
+    await navigate(`${getServerUrl()}/yjs`)
+    await page.click('#test-yjs-watch')
+    await autoRetry(async () => {
+      const result = await getResult('#yjs-result')
+      expect(result.done).toBe(true)
+      expect(result.countWatched).toBe(1)
+      expect(result.stillWatching).deep.equal(['Alice'])
+    })
   })
 
   test('yjs: a page gets the changes of a doc without Doc.allow(), and its own are undone', async () => {
@@ -116,7 +127,7 @@ function testYjsLostConnection() {
       await navigate(`${url}&user=Bob&write=${encodeURIComponent('eggs ')}`, undefined, pageB)
       await page.click('#test-yjs-join')
       await pageB.click('#test-yjs-join')
-      await autoRetry(async () => expect((await getResult('#yjs-result')).peers).deep.equal(['Alice', 'Bob']))
+      await autoRetry(async () => expect((await getResult('#yjs-result')).peers).deep.equal(['Bob']))
       await page.click('#test-yjs-write')
       await autoRetry(async () => expect((await getPageResult(pageB)).text).toBe('milk '))
 
@@ -124,7 +135,7 @@ function testYjsLostConnection() {
       await cutWire()
       await page.click('#test-yjs-write')
       await autoRetry(async () => expect((await getResult('#yjs-result')).isSynced).toBe(false))
-      await autoRetry(async () => expect((await getPageResult(pageB)).peers).deep.equal(['Bob']))
+      await autoRetry(async () => expect((await getPageResult(pageB)).peers).deep.equal([]))
       await pageB.click('#test-yjs-write')
 
       await page.context().setOffline(false)
@@ -132,10 +143,9 @@ function testYjsLostConnection() {
       await autoRetry(async () => {
         const [a, b] = [await getResult('#yjs-result'), await getPageResult(pageB)]
         expect(a.isSame).toBe(true)
-        for (const { text, peers } of [a, b]) {
-          expect([...text.matchAll(/milk|eggs/g)].sort().join()).toBe('eggs,milk,milk')
-          expect(peers).deep.equal(['Alice', 'Bob'])
-        }
+        for (const { text } of [a, b]) expect([...text.matchAll(/milk|eggs/g)].sort().join()).toBe('eggs,milk,milk')
+        expect(a.peers).deep.equal(['Bob at 10'])
+        expect(b.peers).deep.equal(['Alice'])
         expect(a.text).toBe(b.text)
       })
       await page.click('#test-yjs-leave')

@@ -21,51 +21,7 @@ That's it.
 
 ## Example: collaborative editor
 
-Return a `Doc`, which is a Yjs `Y.Doc` with an ID. Everyone who opens the same ID edits the same document.
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = new Doc(`doc:${docId}`)
-  Doc.allow(doc, { edit: true })
-  return doc
-}
-```
-
-```ts
-// Editor.ts
-// Environment: client
-
-import { close } from 'telefunc/client'
-import { onOpenDoc } from './Editor.telefunc'
-
-export async function mountEditor(docId: string) {
-  const doc = await onOpenDoc(docId)
-  const text = doc.getText('content')
-
-  render(text.toString())
-  text.observe(() => render(text.toString()))
-  text.insert(0, 'Hello')
-
-  // Return a cleanup callback for component unmount:
-  return () => close(doc)
-}
-```
-
-Create a new `Doc` in each call.
-
-
-## Show carets and pointers
-
-To show who has the document open, join a <Link href="/room">room</Link> and return `me` with the document:
+A document lives in a <Link href="/room">room</Link>. Open it there, say how your app loads and saves it, and return both:
 
 ```ts
 // Editor.telefunc.ts
@@ -79,59 +35,64 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Doc(`doc:${docId}`)
-  Doc.allow(doc, { edit: true })
   const room = await Room.getOrCreate(`doc:${docId}`)
-  Room.allow(room, { presence: true })
-  const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
-  return { doc, me }
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId), // Returns null for a new document
+    save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
+  })
+  Room.allow(room, { join: true, presence: true })
+  Doc.allow(doc, { edit: true })
+  return { room, doc }
 }
 ```
 
-`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. The page shares it as its presence, which needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>. Use it for mouse pointers too, as often as they move:
+On the page, `doc` is a Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
 // Environment: client
 
-import '@telefunc/yjs/awareness' // Adds me.awareness()
+import { close } from 'telefunc/client'
+import { onOpenDoc } from './Editor.telefunc'
 
-const awareness = me.awareness(doc)
-awareness.setLocalStateField('user', me.meta)
+export async function mountEditor(docId: string) {
+  const opened = await onOpenDoc(docId)
+  const text = opened.doc.getText('content')
+
+  render(text.toString())
+  text.observe(() => render(text.toString()))
+  text.insert(0, 'Hello')
+
+  // Return a cleanup callback for component unmount:
+  return () => close(opened)
+}
+```
+
+Everyone who opens the same `name` in the same room edits the same document. Always open a document in the same room. One room can hold many documents, such as the cards of a board.
+
+Your server runs `save` about two seconds after an edit and when the last user leaves, and `load` when it opens the document and before each `save`. The bytes are the whole document, so you need one row or file per document. Leave out `load` and `save` for a document that may be gone once nobody has it open.
+
+
+## Show carets and pointers
+
+Join the room, and `doc.awareness(me)` is the document's Yjs `Awareness`, which editors use to show carets: everyone's, and yours under the name in your `meta`. `doc.awareness()` shows you the others' without joining. Both need `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>.
+
+```ts
+// Editor.ts
+// Environment: client
+
+const { room, doc } = await onOpenDoc(docId)
+const me = await room.join({ meta: { name: 'Alice', color: '#e11d48' } })
+
+const awareness = doc.awareness(me)
 awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
 awareness.on('change', () => renderPeople(awareness.getStates()))
 ```
 
-One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
 
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
-
-
-## Save a document
-
-Open the document with `Doc.open()`, and say how your app loads and saves it:
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = await Doc.open(`doc:${docId}`, {
-    load: () => db.docs.getBytes(docId), // Returns null for a new document
-    save: (bytes) => db.docs.setBytes(docId, bytes),
-  })
-  Doc.allow(doc, { edit: true })
-  return doc
-}
-```
-
-Your server runs `load` when it opens the document, and `save` about two seconds after an edit and when the last user leaves. The bytes are the whole document, so you need one row or file per document.
+## Delete a document
 
 Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
 
@@ -143,7 +104,8 @@ export async function onDeleteDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canDelete(user, docId))) throw Abort()
 
-  await Doc.close(`doc:${docId}`)
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  await Doc.close({ room, name: 'text' })
   await db.docs.delete(docId)
 }
 ```
@@ -151,40 +113,52 @@ export async function onDeleteDoc(docId: string) {
 
 ## Example: TipTap
 
-Pass `doc` and `me.awareness(doc)` directly into [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+Pass `doc` and its awareness to [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`). An editor keeps the awareness it was made with, so make it again when that is another one, as when the user joins:
 
 ```tsx
 // RichEditor.tsx
 // Environment: client
 
+import { useState } from 'react'
 import { useSuspenseQuery } from '@tanstack/react-query'
+import type { LocalParticipant } from '@telefunc/room'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import '@telefunc/yjs/awareness'
 import { onOpenDoc } from './Editor.telefunc'
 
 // Render it inside <Suspense>, with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
   const {
-    data: { doc, me },
+    data: { room, doc },
   } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
     staleTime: 'static', // Never refetch: it would open the document again
     gcTime: 0,
   })
+  const [me, setMe] = useState<LocalParticipant>()
+  const join = async () => setMe(await room.join({ meta: { name: 'Alice', color: '#e11d48' } }))
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({ undoRedo: false }),
-      Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: me.meta }),
-    ],
-  })
+  const awareness = doc.awareness(me)
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit.configure({ undoRedo: false }),
+        Collaboration.configure({ document: doc }),
+        CollaborationCaret.configure({ provider: { awareness }, user: me?.meta }),
+      ],
+    },
+    [awareness],
+  )
 
-  return <EditorContent editor={editor} />
+  return (
+    <>
+      {!me && <button onClick={join}>Join</button>}
+      <EditorContent editor={editor} />
+    </>
+  )
 }
 ```
 
@@ -234,14 +208,14 @@ doc.onError(() => toast('Your last change was undone'))
 
 ## Run on multiple servers
 
-On a single server, documents with the same ID synchronize automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+On a single server, a document synchronizes automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 
 ## Lifecycle
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
-When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. The user can go on writing. Call the telefunction again: it returns the same document, so your editor stays as it is, and sends what the user wrote meanwhile. If you show carets, call `me.awareness(doc)` again with the new `me`.
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. The user can go on writing. Call the telefunction again: it returns the same document, and sends what the user wrote meanwhile. If you show carets, join again and use `doc.awareness(me)` with the new `me`.
 
 It emits `destroy` after `close()`, once `read` returned `false`, and after `Doc.close()`.
 

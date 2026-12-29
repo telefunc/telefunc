@@ -4,16 +4,22 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { close } from 'telefunc/client'
-import '@telefunc/yjs/awareness'
-import { onOpenDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onIsStored, onDeleteStored } from './Yjs.telefunc'
+import {
+  onOpenDoc,
+  onWatchDoc,
+  onOpenReadOnly,
+  onOpenChecked,
+  onOpenStored,
+  onIsStored,
+  onDeleteStored,
+} from './Yjs.telefunc'
 import { sleep } from '../../sleep'
 
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
 async function openDoc(guid: string, userName: string) {
   const session = await onOpenDoc(guid, userName)
-  const awareness = session.me.awareness(session.doc)
-  awareness.setLocalStateField('user', session.me.meta)
+  const awareness = session.doc.awareness(session.me)
   // Adds to what the telefunction returned, which is what `close()` takes
   return Object.assign(session, { awareness })
 }
@@ -21,8 +27,9 @@ async function openDoc(guid: string, userName: string) {
 function peerNames(awareness: Awareness): string[] {
   const names: string[] = []
   for (const state of awareness.getStates().values()) {
-    const user = (state as { user?: { name?: string } } | undefined)?.user
-    if (user?.name) names.push(user.name)
+    const { user, caret } = state as { user?: { name?: string }; caret?: number }
+    if (user?.name && caret !== undefined) names.push(`${user.name} at ${caret}`)
+    else if (user?.name) names.push(user.name)
   }
   return names.sort()
 }
@@ -62,7 +69,7 @@ function YjsDemo() {
     // The page left an earlier one without closing it
     if (!previous) ignoredRef.current = await onOpenDoc(guid, user)
     const session = await openDoc(guid, user)
-    const isSame = session.doc === previous?.doc && session.awareness === previous.awareness
+    const isSame = session.doc === previous?.doc
     sessionRef.current = session
     const sync = () => publishTabState(session, { isSame })
     session.doc.getText('content').observe(sync)
@@ -77,7 +84,7 @@ function YjsDemo() {
     const textToAdd = new URLSearchParams(location.search).get('write') ?? 'hello'
     const text = session.doc.getText('content')
     text.insert(text.length, textToAdd)
-    if (textToAdd === 'hello') session.awareness.setLocalStateField('user', { name: 'Alice (editing)' })
+    session.awareness.setLocalStateField('caret', text.length)
   }
 
   async function runLeave() {
@@ -134,6 +141,30 @@ function YjsDemo() {
     } finally {
       await close(editor)
       await close(reader)
+    }
+  }
+
+  /** Watches Alice without joining, then joins as Bob and leaves again. */
+  async function runWatch() {
+    setResult('')
+    const guid = `yjs-watch-${crypto.randomUUID()}`
+    const alice = await openDoc(guid, 'Alice')
+    const watcher = await onWatchDoc(guid)
+    const { room, doc } = watcher
+    try {
+      const watching = doc.awareness()
+      await waitFor(() => peerNames(watching).includes('Alice'))
+      const countWatched = room.count
+      const bob = await room.join({ meta: { name: 'Bob' } })
+      doc.awareness(bob).setLocalStateField('caret', 7)
+      await waitFor(() => peerNames(alice.awareness).includes('Bob at 7'))
+      const stillWatching = peerNames(watching)
+      await bob.leave()
+      await waitFor(() => peerNames(alice.awareness).length === 0)
+      setResult(JSON.stringify({ countWatched, stillWatching, done: true }))
+    } finally {
+      await close(alice)
+      await close(watcher)
     }
   }
 
@@ -203,6 +234,10 @@ function YjsDemo() {
 
       <button id="test-yjs-revoke" onClick={() => void runRevoke()}>
         Revoke access
+      </button>
+
+      <button id="test-yjs-watch" onClick={() => void runWatch()}>
+        Watch carets
       </button>
 
       <button id="test-yjs-stored" onClick={() => void runStored()}>

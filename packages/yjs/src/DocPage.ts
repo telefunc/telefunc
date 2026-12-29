@@ -3,17 +3,23 @@ export { DocPage }
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
-import { createDecoder } from 'lib0/decoding'
 import type * as Y from 'yjs'
+import type { Caret } from './carets.js'
 import { SERVER_FELL_BEHIND } from './contracts.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
-import { isTakenBack, readMessage, refusalMessage } from './syncMessages.js'
+import { caretsMessage, isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from './syncMessages.js'
 import { withoutContext } from './withoutContext.js'
 
 type Channel = Pick<
   ReturnType<ServerReplacerContext['createChannel']>,
   'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'
 >
+
+type Owner = {
+  onCaret: (caret: Caret) => void
+  /** The page shows the carets of others from now on. */
+  onWatch: () => void
+}
 
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
 class DocPage {
@@ -22,6 +28,10 @@ class DocPage {
   /** The messages that wait for the `read` rule. */
   private unsent: Uint8Array[] = []
   private isAskingToRead = false
+  private isWatching = false
+  /** The carets that wait for the page to take the ones before. */
+  private unsentCarets = new Map<string, Caret>()
+  private isSendingCarets = false
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
 
@@ -29,21 +39,33 @@ class DocPage {
     private readonly doc: Y.Doc,
     readonly channel: Channel,
     private readonly permissions: DocPermissions,
+    private readonly owner: Owner,
   ) {}
 
   /** Applies the edits the page may make, in the order they arrive. */
   listen(): void {
-    const { edit } = this.permissions
-    if (!edit) return
-    if (edit === true) {
-      this.channel.listenBinary((message) => this.apply(message))
-      return
-    }
     this.channel.listenBinary((message) => {
+      if (this.takeCarets(message)) return
+      const { edit } = this.permissions
+      if (!edit) return
+      if (edit === true) return this.apply(message)
       const applied = this.decided.then(() => this.applyAllowed(message, edit))
       this.decided = applied.catch(() => {})
       return applied
     })
+  }
+
+  /** Whether the message is about carets. */
+  private takeCarets(message: Uint8Array): boolean {
+    if (isWatch(message)) {
+      this.isWatching = true
+      this.owner.onWatch()
+      return true
+    }
+    const carets = readCarets(message)
+    if (!carets) return false
+    for (const caret of carets) this.owner.onCaret(caret)
+    return true
   }
 
   private async applyAllowed(message: Uint8Array, edit: Rule): Promise<void> {
@@ -57,14 +79,31 @@ class DocPage {
       return
     }
     this.isTakingBack = true
-    this.send(refusalMessage(this.doc))
+    this.sendEdit(refusalMessage(this.doc))
   }
 
   private apply(message: Uint8Array): void {
-    readMessage(this.doc, createDecoder(message), { origin: this })
+    readMessage(this.doc, message, { origin: this })
   }
 
-  send(message: Uint8Array): void {
+  /** One message at a time: a caret that moves meanwhile is sent once, where it is then. */
+  sendCarets(carets: Caret[]): void {
+    if (!this.isWatching) return
+    for (const caret of carets) this.unsentCarets.set(caret[0], caret)
+    if (!this.isSendingCarets) void this.sendUnsentCarets()
+  }
+
+  private async sendUnsentCarets(): Promise<void> {
+    this.isSendingCarets = true
+    while (this.unsentCarets.size > 0 && !this.channel.isClosed && (await this.mayRead())) {
+      const carets = [...this.unsentCarets.values()]
+      this.unsentCarets.clear()
+      await this.deliver(caretsMessage(carets))
+    }
+    this.isSendingCarets = false
+  }
+
+  sendEdit(message: Uint8Array): void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
     if (!read) {
@@ -72,22 +111,27 @@ class DocPage {
       return
     }
     this.unsent.push(message)
-    if (!this.isAskingToRead) void this.sendAllowed(read)
+    if (!this.isAskingToRead) void this.sendAllowed()
   }
 
-  private async sendAllowed(read: Rule): Promise<void> {
+  private async sendAllowed(): Promise<void> {
     this.isAskingToRead = true
     while (this.unsent.length > 0 && !this.channel.isClosed) {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
       this.unsent = []
-      if (!(await isAllowed(read))) {
-        this.channel.abort()
-        break
-      }
+      if (!(await this.mayRead())) break
       for (const message of messages) void this.deliver(message)
     }
     this.isAskingToRead = false
+  }
+
+  /** The doc closes on a page that may read it no longer. */
+  private async mayRead(): Promise<boolean> {
+    const { read } = this.permissions
+    if (!read || (await isAllowed(read))) return true
+    this.channel.abort()
+    return false
   }
 
   /** A page that can't be sent an edit would miss it for good, so its connection ends. One that closed the doc needs no

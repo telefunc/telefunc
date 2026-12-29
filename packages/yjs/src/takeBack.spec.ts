@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { Doc } from './Doc.js'
 import { DocPage } from './DocPage.js'
+import { PageDoc } from './PageDoc.js'
 import { PageEdits } from './PageEdits.js'
 import type { Edits } from './contracts.js'
 import { updateMessage } from './syncMessages.js'
@@ -15,13 +15,13 @@ const MAX_BYTES = 1000
 
 test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
   const random = randomOf(seed)
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const pages = PAGES.map((edits) => openPage(server, edits))
   // Of edits made at once, the ID decides which comes first
   for (const doc of [server, ...pages.map((page) => page.doc)]) doc.clientID = Math.floor(random() * 2 ** 32)
   server.on('update', (update: Uint8Array, origin: unknown) => {
     for (const { connection } of pages)
-      if (connection.serverEnd !== origin) connection.serverEnd.send(updateMessage(update))
+      if (connection.serverEnd !== origin) connection.serverEnd.sendEdit(updateMessage(update))
   })
 
   let made = 0
@@ -62,7 +62,7 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
 })
 
 test('undo passes over an edit that was taken back', async () => {
-  const page = openPage(new Doc('doc'))
+  const page = openPage(new PageDoc('room', 'doc'))
   const text = page.doc.getText('text')
   text.insert(0, 'milk')
   await exchange(page)
@@ -77,7 +77,7 @@ test('undo passes over an edit that was taken back', async () => {
 })
 
 test('a card that comes back is the one that the app got in its observer', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const page = openPage(server)
   const board = page.doc.getArray<Y.Map<unknown>>('board')
   let shown: Y.Map<unknown>[] = []
@@ -107,21 +107,21 @@ test('a card that comes back is the one that the app got in its observer', async
 })
 
 test('what a page that may only read loads and edits leaves no trace in a copy', async () => {
-  const page = openPage(new Doc('doc'), 'refused')
+  const page = openPage(new PageDoc('room', 'doc'), 'refused')
   page.doc.getText('text').insert(0, 'milk')
   await exchange(page)
   Y.applyUpdate(page.doc, savedCopy(1, 1))
   page.doc.getArray<Y.Text>('cards').get(0).insert(0, 'eggs')
   await exchange(page)
 
-  const copy = new Doc('copy')
+  const copy = new PageDoc('room', 'copy')
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(page.doc))
   expect(contentOf(copy)).toEqual({ text: [], map: {}, cards: [] })
   expect(copy.store.pendingStructs).toBe(null)
 })
 
 test('an app that saves each update has the later edits in full', async () => {
-  const page = openPage(new Doc('doc'))
+  const page = openPage(new PageDoc('room', 'doc'))
   const saved = new Y.Doc()
   page.doc.on('update', (update: Uint8Array) => Y.applyUpdate(saved, update))
   const text = page.doc.getText('text')
@@ -136,7 +136,7 @@ test('an app that saves each update has the later edits in full', async () => {
 })
 
 test('a value that is too large leaves the one before it', async () => {
-  const page = openPage(new Doc('doc'), 'applied')
+  const page = openPage(new PageDoc('room', 'doc'), 'applied')
   // It keeps what was deleted, which not every app does
   page.undoManager.destroy()
   const map = page.doc.getMap('map')
@@ -147,9 +147,9 @@ test('a value that is too large leaves the one before it', async () => {
 })
 
 test('a refused value leaves the one that another page set meanwhile', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.connection.serverEnd.send(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(updateMessage(update)))
   // Of two values set at once, the one of the higher ID wins
   server.clientID = 1
   page.doc.clientID = 2
@@ -163,9 +163,9 @@ test('a refused value leaves the one that another page set meanwhile', async () 
 })
 
 test('what an app deletes in answer to a take-back comes back', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.connection.serverEnd.send(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(updateMessage(update)))
   const cards = page.doc.getArray<Y.Text>('cards')
   for (const card of ['a', 'b', 'c']) cards.push([new Y.Text(card)])
   await exchange(page)
@@ -179,7 +179,7 @@ test('what an app deletes in answer to a take-back comes back', async () => {
 })
 
 test('what was written without a connection arrives, or is undone where it is refused', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const page = openPage(server, 'applied')
   // It keeps what was deleted, which not every app does
   page.undoManager.destroy()
@@ -205,7 +205,7 @@ test('what was written without a connection arrives, or is undone where it is re
 })
 
 test('a page that is not allowed to edit is told once, and not again when it opens the doc again', async () => {
-  const page = openPage(new Doc('doc'))
+  const page = openPage(new PageDoc('room', 'doc'))
   page.may.edit = false
   let errors = 0
   page.doc.onError(() => errors++)
@@ -218,7 +218,7 @@ test('a page that is not allowed to edit is told once, and not again when it ope
 })
 
 test('typing into a text whose file was refused holds back no later edit', async () => {
-  const server = new Doc('doc')
+  const server = new PageDoc('room', 'doc')
   const page = openPage(server)
   page.may.edit = false
   Y.applyUpdate(page.doc, savedCopy(1, 1))
@@ -239,7 +239,7 @@ test('typing into a text whose file was refused holds back no later edit', async
 })
 
 test('a page that keeps old versions still has what it deleted', async () => {
-  const page = openPage(new Doc('doc'), 'applied')
+  const page = openPage(new PageDoc('room', 'doc'), 'applied')
   page.undoManager.destroy()
   page.doc.gc = false
   const text = page.doc.getText('text')
@@ -253,9 +253,9 @@ test('a page that keeps old versions still has what it deleted', async () => {
 type Page = ReturnType<typeof openPage>
 
 /** A page that has the doc open. */
-function openPage(server: Doc, edits: Edits = 'asked') {
+function openPage(server: PageDoc, edits: Edits = 'asked') {
   const may = { edit: true }
-  const doc = new Doc('doc')
+  const doc = new PageDoc('room', 'doc')
   doc.onError(() => {})
   const connection = openConnection(server, edits, may)
   const pageEdits = new PageEdits(doc, connection.channel, edits)
@@ -285,7 +285,7 @@ function openPage(server: Doc, edits: Edits = 'asked') {
 }
 
 /** The two ends of a channel, and what is on its way in each direction. */
-function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
+function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
   const toServer = new Direction()
   const toPage = new Direction()
   const serverChannel = {
@@ -298,7 +298,7 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
     async close() {},
   }
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
-  const serverEnd = new DocPage(server, serverChannel, permissions[edits])
+  const serverEnd = new DocPage(server, serverChannel, permissions[edits], { onCaret() {}, onWatch() {} })
   serverEnd.listen()
   const channel = {
     isClosed: false,
@@ -315,7 +315,7 @@ function openConnection(server: Doc, edits: Edits, may: { edit: boolean }) {
 
 /** What an app does with a doc: an editor that follows its text, cards that it shows, a rule of its own, and an undo
  *  button. */
-function useDoc(doc: Doc) {
+function useDoc(doc: PageDoc) {
   const text = doc.getText('text')
   const cards = doc.getArray<Y.Text>('cards')
   const editor = new Y.Doc().getText()
@@ -396,7 +396,7 @@ function tagsOf(card: Y.Map<unknown>): Y.Array<string> {
   return card.get('tags') as Y.Array<string>
 }
 
-function contentOf(doc: Doc): unknown {
+function contentOf(doc: PageDoc): unknown {
   const cards = doc.getArray<Y.Text>('cards').map((card) => card.toDelta())
   return { text: doc.getText('text').toDelta(), map: doc.getMap('map').toJSON(), cards }
 }

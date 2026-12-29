@@ -19,8 +19,7 @@
   "type": "module",
   "sideEffects": [
     "./dist/server.js",
-    "./dist/client.js",
-    "./dist/awareness.js"
+    "./dist/client.js"
   ],
   "exports": {
     "./package.json": "./package.json",
@@ -39,10 +38,6 @@
       "types": "./dist/client.d.ts",
       "browser": "./dist/client.js",
       "default": "./dist/client.js"
-    },
-    "./awareness": {
-      "types": "./dist/awareness.d.ts",
-      "default": "./dist/awareness.js"
     }
   },
   "files": [

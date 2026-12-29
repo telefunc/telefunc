@@ -12,12 +12,13 @@ The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) dete
 
 ## Usage
 
-Return a `Doc`, which is a Yjs `Y.Doc` with an ID, from a telefunction and use it directly on the client:
+A document lives in a [room](https://telefunc.com/room). Open it there, say how your app loads and saves it, and return both:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
+import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
@@ -25,11 +26,20 @@ export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Doc(`doc:${docId}`)
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId), // Returns null for a new document
+    save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
+  })
+  Room.allow(room, { join: true, presence: true })
   Doc.allow(doc, { edit: true })
-  return doc
+  return { room, doc }
 }
 ```
+
+On the page, `doc` is a Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
@@ -39,27 +49,26 @@ import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
-  const doc = await onOpenDoc(docId)
-  const text = doc.getText('content')
+  const opened = await onOpenDoc(docId)
+  const text = opened.doc.getText('content')
 
   render(text.toString())
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
   // Call the returned cleanup on unmount to flush pending edits:
-  return () => close(doc)
+  return () => close(opened)
 }
 ```
 
-To show carets, join a [room](https://telefunc.com/room) that allows the page's presence (`Room.allow(room, { presence: true })`), return `me` with the document, and give your editor `me.awareness(doc)`:
+To show carets, join the room and give your editor `doc.awareness(me)`. `doc.awareness()` shows the others' carets without joining:
 
 ```ts
-import '@telefunc/yjs/awareness'
-
-const awareness = me.awareness(doc)
+const me = await room.join({ meta: { name: 'Alice' } })
+const awareness = doc.awareness(me)
 ```
 
-On a single server, documents with the same ID synchronize automatically across connected clients. On multiple Node servers, install `@telefunc/redis` and configure sticky sessions. On Cloudflare, follow the Workers setup.
+On a single server, a document synchronizes automatically across connected clients. On multiple Node servers, install `@telefunc/redis` and configure sticky sessions. On Cloudflare, follow the Workers setup.
 
 A page can read the document you return, and edit it only if you allow it. Pass functions to check while the document is open:
 
@@ -72,6 +81,6 @@ Doc.allow(doc, {
 
 A change that the `edit` function refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
 
-To save documents, open them with `Doc.open(id, { load, save })`, and call `Doc.close(id)` before you delete one.
+Call `Doc.close({ room, name })` before you delete a document.
 
 See [telefunc.com/yjs](https://telefunc.com/yjs) for the full documentation.

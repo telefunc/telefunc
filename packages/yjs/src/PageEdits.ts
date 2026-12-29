@@ -1,7 +1,6 @@
 export { PageEdits }
 
 import type { ClientReviverContext } from 'telefunc/client'
-import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
 import type { Edits } from './contracts.js'
 import type { PageDoc } from './PageDoc.js'
@@ -67,7 +66,7 @@ class PageEdits {
     this.takeBackUnsent()
     const accepted = readRefusal(message)
     if (!accepted) {
-      readMessage(this.doc, createDecoder(message), { origin: this.channel })
+      readMessage(this.doc, message, { origin: this.channel })
       return
     }
     this.returnTo(accepted)

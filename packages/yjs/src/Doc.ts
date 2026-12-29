@@ -1,32 +1,63 @@
-export { Doc }
+export { Doc, HOME }
 
+import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
+import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
-import { AppStore, STORE, type DocStore } from './AppStore.js'
-import { DocLife } from './DocLife.js'
-import { OtherServers } from './OtherServers.js'
+import type * as Y from 'yjs'
+import { AppStore, type DocStore } from './AppStore.js'
 import { PageDoc } from './PageDoc.js'
-import { ServerDoc } from './ServerDoc.js'
+import { assertUsage } from './permissions.js'
+import { ServerDoc, type DocHome } from './ServerDoc.js'
 
-/** A Yjs doc that a telefunction can return: every page and server that has a doc of the same `id` open shares it. */
+type DocName = {
+  /** The room of the people who have the doc open: always the same one for a doc. */
+  room: Room<any, any, any, any>
+  /** Tells the doc from others in the room. */
+  name: string
+}
+/** Without `load` and `save`, the doc is gone once nobody has it open. */
+type OpenDoc = DocName & (DocStore | { load?: undefined; save?: undefined })
+
+// On the doc itself, as an app and a library of its may each load a copy of this package
+const HOME: unique symbol = Symbol.for('telefunc.yjs.home')
+
+/** A Yjs doc that a telefunction can return: every page and server that opens the same `name` in the same room shares
+ *  it. */
 class Doc extends PageDoc {
   /** @internal */
-  [STORE]?: AppStore
+  readonly [HOME]: DocHome
 
-  /** Opens a doc that your app stores: `load` runs as a server opens it, `save` about two seconds after an edit and as
-   *  the last page leaves. */
-  static async open(id: string, store: DocStore): Promise<Doc> {
-    const doc = new Doc(id)
-    doc[STORE] = new AppStore(store)
-    const serverDoc = ServerDoc.of(doc)
+  /** @internal */
+  constructor(roomId: string, home: DocHome) {
+    super(roomId, home.name)
+    this[HOME] = home
+    this.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== ServerDoc) ServerDoc.of(home, this).apply(update, this)
+    })
+  }
+
+  /** Opens a doc of `room`. `load` runs as a server opens it and before each save, `save` about two seconds after an
+   *  edit and as the last page leaves. */
+  static async open(options: OpenDoc): Promise<Doc> {
+    const { room, name } = options
+    assertName(name)
+    const { id, inc } = await roomIncarnationOf(room)
+    let store: AppStore | null = null
+    if (options.load || options.save) store = new AppStore(options)
+    const doc = new Doc(id, { room, inc, name, store })
+    const serverDoc = ServerDoc.of(doc[HOME], doc)
     await serverDoc.opening
-    if (serverDoc.isClosed) throw Abort()
+    if (serverDoc.hasEnded) throw Abort()
     return doc
   }
 
   /** Closes a doc for everyone who has it open. Await it before you delete the doc: `save` doesn't run after it. */
-  static async close(id: string): Promise<void> {
-    const life = await DocLife.close(id)
-    await OtherServers.tellClosed(id)
-    await DocLife.endOnceSaved(life)
+  static async close({ room, name }: DocName): Promise<void> {
+    assertName(name)
+    await closePart(room, name)
   }
+}
+
+function assertName(name: unknown): void {
+  assertUsage(typeof name === 'string' && name !== '', '`name` should be a non-empty string')
 }

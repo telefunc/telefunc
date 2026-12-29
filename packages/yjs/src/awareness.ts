@@ -1,133 +1,141 @@
-export type { AwarenessPresence }
+export { awarenessOf, watchingAwareness }
 
-import type { LocalParticipant, ParticipantMeta, PresenceState } from '@telefunc/room'
-import { defineOwnMethod, onPresence } from '@telefunc/room/__internal'
+import type { LocalParticipant, RoomSnapshotView } from '@telefunc/room'
+import { followRoom, roomOfHeld } from '@telefunc/room/__internal'
 import { createEncoder, toUint8Array, writeVarString, writeVarUint } from 'lib0/encoding'
 import { Awareness, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
-import type * as Y from 'yjs'
+import type { PageDoc } from './PageDoc.js'
+import { assertUsage } from './permissions.js'
 import { whileHeld } from './whileHeld.js'
 
-type AwarenessState = Record<string, unknown>
+type Me = Pick<LocalParticipant, 'id' | 'onLeave'>
+/** What a participant shows: the state their editor set, as JSON, and the participant's `meta`. */
+type Shown = { state: string; meta: unknown }
 
-/** What a participant shows in each document they have open, by its `guid` and `clientID`: the `awareness` field of
- *  their presence. */
-type AwarenessPresence = Record<string, Record<string, AwarenessState>>
+const awarenesses = new WeakMap<Me, WeakMap<PageDoc, Awareness>>()
+const watching = new WeakMap<PageDoc, Awareness>()
 
-/** A room whose own presence type has no `awareness: AwarenessPresence` would refuse it. */
-type SharesAwareness = { updatePresence: (presence: { awareness: AwarenessPresence }) => void }
-
-declare module '@telefunc/room' {
-  interface LocalParticipant<P extends ParticipantMeta, Pub, Pres extends PresenceState> {
-    /** The Yjs awareness of `doc`: who of the room has it open, and what they show there, such as their caret.
-     *  The same one each time you ask, until you leave the room or `doc` closes. */
-    awareness(this: SharesAwareness, doc: Y.Doc): Awareness
-  }
-}
-
-type Me = LocalParticipant<ParticipantMeta, unknown, { awareness?: AwarenessPresence }>
-
-const awarenesses = new WeakMap<Me, WeakMap<Y.Doc, Awareness>>()
-
-defineOwnMethod('awareness', function (this: Me, doc: Y.Doc) {
-  const ofMe = awarenesses.get(this) ?? new WeakMap<Y.Doc, Awareness>()
-  awarenesses.set(this, ofMe)
-  const awareness = ofMe.get(doc) ?? createAwareness(this, doc)
-  ofMe.set(doc, awareness)
-  return awareness
-})
-
-/** By its doc, the awareness that is in use. An editor keeps the one it was given, so the next `me` takes it over. */
-const inUse = new WeakMap<Y.Doc, { awareness: Awareness; letGo: (awareness: Awareness) => void }>()
-const forget = ({ doc }: Awareness) => inUse.delete(doc)
-
-// A page that drops its document without closing it no longer has it open
+// A page that drops its doc without closing it no longer has it open
 const dropped = new FinalizationRegistry<() => void>((stop) => stop())
 
-function createAwareness(me: Me, doc: Y.Doc): Awareness {
-  const earlier = inUse.get(doc)
-  earlier?.letGo(earlier.awareness)
-  const awareness = earlier?.awareness ?? new Awareness(doc)
+/** The awareness of `me` in `doc`, whose local state the others see. */
+function awarenessOf(doc: PageDoc, me: Me): Awareness {
+  const ofMe = awarenesses.get(me) ?? new WeakMap<PageDoc, Awareness>()
+  awarenesses.set(me, ofMe)
+  const existing = ofMe.get(doc)
+  if (existing) return existing
+
+  const { _carets: carets } = doc
+  const { id } = me
+  const roomId = roomOfHeld(id)
+  // Of one that left, no room is known
+  assertUsage(!roomId || roomId === carets.roomId, 'doc.awareness(me): `me` should be in the room of the doc')
+  const awareness = new Awareness(doc)
+  const end = follow(doc, awareness)
+  awareness.on('change', (_changes: unknown, origin: unknown) => {
+    if (origin !== 'local') return
+    const state = awareness.getLocalState()
+    // As JSON, which Yjs sends too: an editor's caret position is a class instance
+    carets.show([id, awareness.clientID, state && JSON.stringify(state)])
+  })
+  carets.show([id, awareness.clientID, JSON.stringify(awareness.getLocalState())])
+  const stopWaiting = me.onLeave(end)
+  awareness.on('destroy', () => {
+    stopWaiting()
+    ofMe.delete(doc)
+  })
+  ofMe.set(doc, awareness)
+  return awareness
+}
+
+/** The awareness of `doc` for a page that watches: what an editor sets there is shown to nobody. */
+function watchingAwareness(doc: PageDoc): Awareness {
+  const existing = watching.get(doc)
+  if (existing) return existing
+  const awareness = new Awareness(doc)
+  awareness.setLocalState(null)
+  follow(doc, awareness)
+  awareness.on('destroy', () => watching.delete(doc))
+  watching.set(doc, awareness)
+  return awareness
+}
+
+/** Shows the others' carets in `awareness` until it is destroyed, which the returned function does. */
+function follow(doc: PageDoc, awareness: Awareness): () => void {
+  const { _carets: carets } = doc
+  assertUsage(carets.isOnPage, 'Call doc.awareness() on the page')
   // The room knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
   clearInterval(awareness._checkInterval)
-
-  const { guid } = doc
-  const { clientID } = awareness
-  const shareLocalState = whileHeld(awareness, (awareness, _changes: unknown, origin: unknown) => {
-    if (origin === 'local') share(me, guid, clientID, awareness.getLocalState())
-  })
-  awareness.on('change', shareLocalState)
-  share(me, guid, clientID, awareness.getLocalState())
-  const shown = new Map<number, AwarenessState>()
-  const stopFollowing = onPresence(
-    me,
-    whileHeld(awareness, (awareness, presence) => {
-      const inDoc = new Map<number, AwarenessState>()
-      for (const { participant, state } of presence) {
-        if (participant.id === me.id) continue
-        for (const [key, shownState] of Object.entries(state.awareness?.[guid] ?? {})) {
-          const id = Number(key)
-          // A page can send any key, and lib0 never finishes writing `Infinity`
-          if (Number.isSafeInteger(id)) inDoc.set(id, shownState)
-        }
-      }
-      // Left there by an earlier `me` of this page, for as long as the room keeps it
-      inDoc.delete(clientID)
-      show(awareness, shown, inDoc)
-    }),
-  )
-  const letGo = (awareness: Awareness) => {
-    awareness.off('change', shareLocalState)
-    awareness.off('destroy', stop)
-    stop()
+  const shown = new Map<number, Shown>()
+  const end = whileHeld(awareness, (awareness) => {
     show(awareness, shown, new Map())
-  }
-  const stopOnLeave = me.onLeave(
-    whileHeld(awareness, (awareness, { type }) => {
-      if (type === 'disconnected') letGo(awareness)
-      else awareness.destroy()
-    }),
-  )
+    awareness.destroy()
+  })
+  let room: RoomSnapshotView | undefined
+  const update = whileHeld(awareness, (awareness) => {
+    if (room) show(awareness, shown, shownIn(room, doc))
+  })
+  const stopRoom = followRoom(carets.roomId, (snapshot) => {
+    room = snapshot
+    if (room.isClosed) end()
+    else update()
+  })
+  assertUsage(stopRoom !== null, 'doc.awareness() needs the room of the doc on the page: return { room, doc }')
+  const stopWatching = carets.watch(update)
   // Holds no awareness, which would otherwise never be collected
   const stop = () => {
     dropped.unregister(stop)
-    stopFollowing()
-    stopOnLeave()
-    share(me, guid, clientID, null)
+    stopRoom()
+    stopWatching()
   }
   awareness.on('destroy', stop)
-  awareness.on('destroy', forget)
   dropped.register(awareness, stop, stop)
-  inUse.set(doc, { awareness, letGo })
-  return awareness
+  return end
 }
 
-function share(me: Me, guid: string, clientID: number, state: AwarenessState | null): void {
-  const awareness: AwarenessPresence = { ...me.presence?.awareness }
-  const states = { ...awareness[guid] }
-  // Gone already where the app replaced its whole presence
-  if (!state && !states[clientID]) return
-  // As JSON, which Yjs sends too: an editor's caret position is a class instance
-  if (state) states[clientID] = JSON.parse(JSON.stringify(state))
-  else delete states[clientID]
-  if (Object.keys(states).length > 0) awareness[guid] = states
-  else delete awareness[guid]
-  me.updatePresence({ awareness })
+/** The carets of others by Yjs client, of which the first participant to use an ID has it. */
+function shownIn(room: RoomSnapshotView, doc: PageDoc): Map<number, Shown> {
+  const metas = new Map(room.participants.map(({ id, meta }) => [id, meta]))
+  const shown = new Map<number, Shown>()
+  for (const [me, clientID, state] of doc._carets.others.values()) {
+    if (state === null || !metas.has(me) || shown.has(clientID) || clientID === doc.clientID) continue
+    shown.set(clientID, { state, meta: metas.get(me) })
+  }
+  return shown
 }
 
-/** Makes `awareness` show `states` and nobody else, `shown` being what it showed. */
-function show(awareness: Awareness, shown: Map<number, AwarenessState>, states: Map<number, AwarenessState>): void {
-  const changed = [...states].filter(([id, state]) => shown.get(id) !== state)
-  const gone = [...shown.keys()].filter((id) => !states.has(id))
+/** Makes `awareness` show `next` and nobody else, `shown` being what it showed. */
+function show(awareness: Awareness, shown: Map<number, Shown>, next: Map<number, Shown>): void {
+  const changed = [...next].filter(([id, { state, meta }]) => {
+    const before = shown.get(id)
+    return before?.state !== state || before.meta !== meta
+  })
+  const gone = [...shown.keys()].filter((id) => !next.has(id))
   removeAwarenessStates(awareness, gone, 'room')
   for (const id of gone) shown.delete(id)
 
   const encoder = createEncoder()
   writeVarUint(encoder, changed.length)
-  for (const [id, state] of changed) {
+  for (const [id, caret] of changed) {
     writeVarUint(encoder, id)
     writeVarUint(encoder, (awareness.meta.get(id)?.clock ?? 0) + 1)
-    writeVarString(encoder, JSON.stringify(state))
-    shown.set(id, state)
+    writeVarString(encoder, JSON.stringify(named(caret)))
+    shown.set(id, caret)
   }
   applyAwarenessUpdate(awareness, toUint8Array(encoder), 'room')
+}
+
+/** The state with the participant's `meta` as its `user`, so that nobody shows a caret under someone else's name. */
+function named({ state, meta }: Shown): Record<string, unknown> {
+  const { user, ...rest } = fieldsOf(state)
+  return { ...rest, user: Object.assign({}, user, meta) }
+}
+
+/** A page can send anything as its state. */
+function fieldsOf(json: string): Record<string, unknown> {
+  try {
+    return { ...JSON.parse(json) }
+  } catch {
+    return {}
+  }
 }

@@ -1,21 +1,31 @@
-export { onOpenDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onIsStored, onDeleteStored }
+export { onOpenDoc, onWatchDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onIsStored, onDeleteStored }
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 
 async function onOpenDoc(id: string, userName: string) {
-  const doc = new Doc(id)
-  Doc.allow(doc, { edit: true })
   const room = await Room.getOrCreate(id)
+  const doc = await Doc.open({ room, name: 'text' })
+  Doc.allow(doc, { edit: true })
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name: userName } })
-  return { doc, me }
+  return { room, doc, me }
+}
+
+/** For a page that joins later, or never. */
+async function onWatchDoc(id: string) {
+  const room = await Room.getOrCreate(id)
+  const doc = await Doc.open({ room, name: 'text' })
+  Room.allow(room, { join: true, presence: true })
+  return { room, doc }
 }
 
 const stored = new Map<string, Uint8Array>()
 
 async function onOpenStored(id: string) {
-  const doc = await Doc.open(id, {
+  const doc = await Doc.open({
+    room: await Room.getOrCreate(id),
+    name: 'text',
     load: () => stored.get(id) ?? null,
     save: (bytes) => stored.set(id, bytes),
   })
@@ -28,12 +38,12 @@ async function onIsStored(id: string) {
 }
 
 async function onDeleteStored(id: string) {
-  await Doc.close(id)
+  await Doc.close({ room: await Room.getOrCreate(id), name: 'text' })
   stored.delete(id)
 }
 
 async function onOpenReadOnly(id: string) {
-  const doc = new Doc(id)
+  const doc = await Doc.open({ room: await Room.getOrCreate(id), name: 'text' })
   doc.getText('content').insert(0, 'initial')
   return {
     doc,
@@ -50,7 +60,7 @@ async function onOpenReadOnly(id: string) {
 /** A doc whose page may read and edit it until `setRights()` says otherwise. */
 async function onOpenChecked(id: string) {
   const may = { read: true, edit: true }
-  const doc = new Doc(id)
+  const doc = await Doc.open({ room: await Room.getOrCreate(id), name: 'text' })
   Doc.allow(doc, { read: () => may.read, edit: async () => may.edit })
   return {
     doc,

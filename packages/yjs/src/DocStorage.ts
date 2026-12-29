@@ -1,111 +1,129 @@
 export { DocStorage }
 
-import { handleCallbackBug, markHandled } from 'telefunc/__internal'
+import { handleCallbackBug, raceTimeout } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { AppStore } from './AppStore.js'
 import { holdsMore, snapshotOf } from './compare.js'
-import { DocLife, NOTHING } from './DocLife.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
+/** `Doc.close()` waits a little longer for a server that says nothing. */
+const TIME_LIMIT_MS = 30_000
 
 type Owner = {
-  /** The doc was closed for everyone. */
-  onClosed: () => void
-  /** Every edit is saved. */
-  onSaved: () => void
+  /** Whether it is this server that saves the doc. */
+  isSaver: () => boolean
+  /** Asked right before a save: whether it still is, and nobody is closing the doc. */
+  mayStillSave: () => Promise<boolean>
+  /** A save ended that may have replaced a newer one of another server. */
+  onOutdatedSave: () => void
+  /** The app deleted what it had stored. */
+  onDeleted: () => void
 }
-/** `unkept`: the edits in the doc that neither the life nor the app's store has. */
-type Joined = { life: DocLife; unkept: Uint8Array[] }
 
-/** Keeps what is edited in a server's doc: each edit at once in the doc's life, and the whole doc now and then in the
- *  app's store. The class is the origin of what is applied to the doc from there. */
+/** Keeps a doc in the app's store, on the server that saves it. The class is the origin of what `load` brings to the
+ *  doc. */
 class DocStorage {
-  private life: DocLife
-  private unkept: Uint8Array[]
-  /** Resolves once the life was given the edits made before. */
-  private kept: Promise<void> = Promise.resolve()
-  /** Whether there may be an edit that the last save lacks. */
-  private hasUnsaved = false
-  /** From an edit until everything is saved. */
-  private isBusy = false
-  /** How many saves took too long and may still end. */
-  private lateSaves = 0
-  private isOver = false
+  /** What the store held last, all of which the doc holds too. */
+  private stored: Uint8Array | null = null
+  /** When the first edit was made that the store may lack. */
+  private unsavedSince: number | null = null
+  private isRunning = false
+  /** Whether the next save shouldn't wait. */
+  private isUrgent = false
+  /** The saves that took too long and may still end. */
+  private readonly late = new Set<Promise<void>>()
+  private isStopped = false
   private endPause = () => {}
+  private idle = Promise.resolve()
 
-  private constructor(
+  constructor(
     private readonly doc: Y.Doc,
     private readonly store: AppStore,
     private readonly owner: Owner,
-    { life, unkept }: Joined,
-  ) {
-    this.life = life
-    this.unkept = unkept
-    if (unkept.length > 0 || life.unsaved.length > 0) this.saveSoon()
+  ) {}
+
+  /** Gives the doc what is stored of it. False where the app deleted it. */
+  async load({ isOpening }: { isOpening: boolean }): Promise<boolean> {
+    const bytes = await raceTimeout(this.store.load({ isOpening }), TIME_LIMIT_MS, () => {
+      throw new Error('[@telefunc/yjs] Doc.open() load took over 30 seconds')
+    })
+    if (bytes === 'deleted') return false
+    if (!bytes || isSame(bytes, this.stored)) return true
+    Y.applyUpdate(this.doc, bytes, DocStorage)
+    this.stored = bytes
+    return true
   }
 
-  /** Gives `doc` what is stored of it. `null` where it is being closed, or the app deleted it. */
-  static async open(doc: Y.Doc, store: AppStore, owner: Owner): Promise<DocStorage | null> {
-    const joined = await joinLife(doc, store)
-    if (!joined) return null
-    return new DocStorage(doc, store, owner, joined)
-  }
-
-  /** Whether the app's store may lack an edit. */
   get isSaving(): boolean {
-    return this.isBusy || this.lateSaves > 0
+    return this.isRunning || this.late.size > 0
   }
 
-  /** An edit of a page here, or of the app's code. */
-  keep(edit: Uint8Array): void {
-    this.unkept.push(edit)
-    // Where it fails, the next save tries again
-    this.kept = markHandled(this.keepEdits(this.kept))
+  /** Whether the store may lack an edit. */
+  get isBusy(): boolean {
+    return this.unsavedSince !== null || this.isSaving
+  }
+
+  /** The store may lack an edit, whoever made it. */
+  changed(): void {
+    this.unsavedSince ??= Date.now()
     this.saveSoon()
   }
 
-  /** One write at a time: the edits made meanwhile go together in the next. */
-  private async keepEdits(before: Promise<void>): Promise<void> {
-    await before.catch(() => {})
-    const { length } = this.unkept
-    if (length === 0) return
-    if (await this.life.keep(Y.mergeUpdates(this.unkept))) this.unkept.splice(0, length)
-  }
-
-  /** There is an edit, made here or on another server: one of the servers saves it. */
+  /** Saves what isn't saved, where this server is the one that saves. */
   saveSoon(): void {
-    this.hasUnsaved = true
-    if (!this.isBusy) void this.saveEdits()
+    if (!this.isRunning && this.mustSave) this.idle = this.saveEdits()
   }
 
-  /** The last page left, and the server may be stopped soon. */
-  saveNow(): void {
+  /** Resolves once everything is saved, and no save is under way. */
+  async saved(): Promise<void> {
+    await this.idle
+    await Promise.all(this.late)
+  }
+
+  /** The last page left, and the server may be stopped soon: saves at once. */
+  async saveNow(): Promise<void> {
+    this.isUrgent = this.isBusy
     this.endPause()
+    this.saveSoon()
+    await this.saved()
+  }
+
+  /** Begins no save any more, and resolves once the one under way ended or took too long. */
+  async stop(): Promise<void> {
+    this.isStopped = true
+    this.endPause()
+    await this.idle
+  }
+
+  private get mustSave(): boolean {
+    return this.unsavedSince !== null && !this.isStopped && this.owner.isSaver()
   }
 
   private async saveEdits(): Promise<void> {
-    this.isBusy = true
-    let wait = SAVE_AFTER_MS
-    while (this.hasUnsaved || this.unkept.length > 0) {
-      await this.pause(wait)
-      if (this.isOver) return
-      this.hasUnsaved = false
+    this.isRunning = true
+    let tryAgainAfter = SAVE_AFTER_MS
+    await this.pause(SAVE_AFTER_MS)
+    while (this.mustSave) {
+      this.isUrgent = false
       try {
         await this.save()
-        wait = SAVE_AFTER_MS
+        tryAgainAfter = SAVE_AFTER_MS
+        if (this.unsavedSince !== null) await this.pause(this.unsavedSince + SAVE_AFTER_MS - Date.now())
       } catch (error) {
         handleCallbackBug(error)
-        this.hasUnsaved = true
-        wait = Math.min(2 * wait, TRY_AGAIN_AT_MOST_MS)
+        this.unsavedSince ??= Date.now()
+        await this.pause(tryAgainAfter)
+        tryAgainAfter = Math.min(2 * tryAgainAfter, TRY_AGAIN_AT_MOST_MS)
       }
     }
-    this.isBusy = false
-    this.owner.onSaved()
+    this.isRunning = false
+    this.isUrgent = false
   }
 
-  private pause(ms: number): Promise<void> {
-    return new Promise((resolve) => {
+  private async pause(ms: number): Promise<void> {
+    if (this.isUrgent || this.isStopped) return
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, ms)
       this.endPause = () => {
         clearTimeout(timer)
@@ -115,74 +133,43 @@ class DocStorage {
   }
 
   private async save(): Promise<void> {
-    this.kept = this.keepEdits(this.kept)
-    await this.kept
-    if (this.life.mayBeDeleted) {
-      if ((await this.store.load()) === 'deleted') return this.owner.onClosed()
-      this.life.mayBeDeleted = false
+    const { stored } = this
+    if (!(await this.load({ isOpening: false }))) {
+      this.unsavedSince = null
+      this.owner.onDeleted()
+      return
     }
-    const outcome = await this.life.save(
-      (unsaved) => this.write(unsaved),
-      (writing) => void this.saveAfter(writing),
-    )
-    if (outcome === 'busy') this.hasUnsaved = true
-    if (outcome === 'over') await this.goOn()
-  }
-
-  private async write(unsaved: Uint8Array[]): Promise<void> {
-    // A server that is gone may have kept an edit without telling the others
-    for (const edit of unsaved) Y.applyUpdate(this.doc, edit, DocStorage)
-    await this.store.save(Y.encodeStateAsUpdate(this.doc))
+    const isNew = this.stored !== stored
+    if (isNew && this.stored && !holdsMore(this.doc, snapshotOf(this.stored))) {
+      this.unsavedSince = null
+      return
+    }
+    if (!(await this.owner.mayStillSave()) || this.isStopped) {
+      this.unsavedSince = Date.now()
+      return
+    }
+    this.unsavedSince = null
+    const bytes = Y.encodeStateAsUpdate(this.doc)
+    const saving = this.store.save(bytes)
+    await raceTimeout(saving, TIME_LIMIT_MS, () => {
+      const late = this.saveAfter(saving)
+      this.late.add(late)
+      void late.then(() => this.late.delete(late))
+      throw new Error('[@telefunc/yjs] Doc.open() save took over 30 seconds, so it runs again')
+    })
+    this.stored = bytes
+    if (!this.owner.isSaver()) this.owner.onOutdatedSave()
   }
 
   /** A save that took too long may still end, and replace what was saved meanwhile: the doc is saved again after it. */
-  private async saveAfter(late: Promise<void>): Promise<void> {
-    this.lateSaves++
-    await late.catch(() => {})
-    this.lateSaves--
-    this.keep(NOTHING)
-  }
-
-  /** The life is over. Where the store only lost it, a new one begins with what this server's doc holds. */
-  private async goOn(): Promise<void> {
-    if (await this.life.wasClosed()) return this.owner.onClosed()
-    const joined = await joinLife(this.doc, this.store)
-    if (!joined) return this.owner.onClosed()
-    this.life = joined.life
-    this.unkept.push(...joined.unkept)
-    this.hasUnsaved = true
-  }
-
-  async leave(): Promise<void> {
-    this.isOver = true
-    this.endPause()
-    await this.life.leave()
+  private async saveAfter(saving: Promise<void>): Promise<void> {
+    await saving.catch(() => {})
+    if (this.owner.isSaver()) this.changed()
+    else this.owner.onOutdatedSave()
   }
 }
 
-async function joinLife(doc: Y.Doc, store: AppStore): Promise<Joined | null> {
-  const life = await DocLife.open(doc.guid)
-  if (!life) return null
-  try {
-    const loaded = await store.load()
-    if (loaded === 'deleted') {
-      await life.leave()
-      return null
-    }
-    const stored = Y.mergeUpdates([loaded ?? NOTHING, ...life.unsaved])
-    const unkept = missingIn(stored, doc)
-    Y.applyUpdate(doc, stored, DocStorage)
-    return { life, unkept }
-  } catch (error) {
-    await life.leave()
-    throw error
-  }
-}
-
-/** What `doc` holds and `stored` lacks: edits that this server got before it opened the doc. */
-function missingIn(stored: Uint8Array, doc: Y.Doc): Uint8Array[] {
-  if (doc.store.clients.size === 0) return []
-  const snapshot = snapshotOf(stored)
-  if (!holdsMore(doc, snapshot)) return []
-  return [Y.encodeStateAsUpdate(doc, Y.encodeStateVector(snapshot.sv))]
+function isSame(bytes: Uint8Array, other: Uint8Array | null): boolean {
+  if (bytes.byteLength !== other?.byteLength) return false
+  return bytes.every((byte, i) => byte === other[i])
 }

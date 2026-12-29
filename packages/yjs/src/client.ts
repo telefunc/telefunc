@@ -10,16 +10,22 @@ import { whileHeld } from './whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
-  revive({ channelId, guid, update, edits, maxFrameBytes }, context) {
+  revive({ channelId, roomId, name, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
-    let pageEdits = takeLost(guid, edits)
+    const opened = new PageDoc(roomId, name)
+    let pageEdits = takeLost(opened.guid, edits)
     if (pageEdits) pageEdits.reconnect(channel, edits, update)
-    else pageEdits = new PageEdits(new PageDoc(guid), channel, edits)
+    else pageEdits = new PageEdits(opened, channel, edits)
     const { doc } = pageEdits
+    doc._carets.connect(channel)
     Y.applyUpdate(doc, update, channel)
     doc.emit('sync', [true, doc])
 
-    channel.listenBinary(whileHeld(pageEdits, (pageEdits, message) => pageEdits.receive(message)))
+    channel.listenBinary(
+      whileHeld(pageEdits, (pageEdits, message) => {
+        if (!pageEdits.doc._carets.receive(message)) pageEdits.receive(message)
+      }),
+    )
     channel.onClose(
       whileHeld(pageEdits, (pageEdits, err) => {
         const { doc } = pageEdits
@@ -29,6 +35,7 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
           return
         }
         keepLost(pageEdits)
+        doc._carets.disconnected()
         doc.emit('sync', [false, doc])
       }),
     )

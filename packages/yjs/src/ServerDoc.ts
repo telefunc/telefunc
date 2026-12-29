@@ -1,194 +1,302 @@
 export { ServerDoc }
+export type { DocHome }
 
-import { Broadcast } from 'telefunc'
+import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
 import type { ServerReplacerContext } from 'telefunc'
-import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
+import { handleCallbackBug, hostLocal, markHandled, reconnectWindow, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
-import { STORE, type AppStore, type StoredDoc } from './AppStore.js'
+import type { AppStore } from './AppStore.js'
+import type { Caret } from './carets.js'
 import { SERVER_FELL_BEHIND } from './contracts.js'
-import type { DocPermissions } from './permissions.js'
+import { DocCarets } from './DocCarets.js'
 import { DocPage } from './DocPage.js'
 import { DocStorage } from './DocStorage.js'
-import { OtherServers } from './OtherServers.js'
+import { assertUsage, type DocPermissions } from './permissions.js'
+import { Servers } from './Servers.js'
 import { updateMessage } from './syncMessages.js'
 
-type Channel = ReturnType<ServerReplacerContext['createChannel']>
-/** An edit, and where it came from: the page, `Broadcast` or `OtherServers`, `DocStorage`, or the app's own code. */
-type Edit = { update: Uint8Array; origin: unknown }
+/** `page` names the page, as it does for the rooms it was returned. */
+type PageEnd = { page: string; channel: ReturnType<ServerReplacerContext['createChannel']> }
+/** Which doc it is, in the life `inc` of its room, and where the app stores it. */
+type DocHome = { room: { readonly id: string }; inc: string; name: string; store: AppStore | null }
+/** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
+ *  one that `isNews`. */
+type Edit = { update: Uint8Array; origin: unknown; isNews: boolean }
 
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
-/** How long a doc of `Doc.open()` waits for a telefunction to return it. */
+/** How long a doc waits for a telefunction to return it. */
 const UNUSED_MS = 10_000
 
-/** A server's one doc of a `guid`, while a page here has it open or an edit isn't saved: the first one a telefunction
- *  returned or opened. It sends its edits to the pages and to the other servers, once per tick. */
+/** A server's one copy of a doc: from the first `Doc.open()` until no page here has it open and its edits are in good
+ *  hands. It sends them to the pages and to the other servers, once per tick. */
 class ServerDoc {
+  readonly doc = new Y.Doc()
+  /** Settles once the doc holds what is stored of it and what the other servers have. */
+  readonly opening: Promise<void>
+  private isOpening = true
   private readonly pages = new Set<DocPage>()
+  /** The docs that `Doc.open()` returned, for as long as the app holds them. */
+  private readonly held = new Set<WeakRef<Y.Doc>>()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
-  private readonly otherServers: OtherServers
-  /** The other docs of the `guid` that telefunctions returned or opened. */
-  private readonly followers = new WeakSet<Y.Doc>()
-  /** Of a doc of `Doc.open()`: settles once the doc holds what is stored of it. */
-  opening: Promise<void> | null = null
-  private storage: DocStorage | null = null
-  /** Whether `Doc.close()` ended it. */
-  isClosed = false
+  private readonly carets = new DocCarets((me) => this.servers.isInRoom(me))
+  private readonly servers: Servers
+  private readonly storage: DocStorage | null = null
+  private isLeaving = false
+  /** Whether it can't reach the host, and saves the doc itself. */
+  private isAlone = false
+  hasEnded = false
 
-  /** The server's doc of the `guid` of `returned`, with what `returned` holds. */
-  static of(returned: StoredDoc): ServerDoc {
+  /** The server's copy of the doc that `held` is, a doc of the app. */
+  static of(home: DocHome, held: Y.Doc): ServerDoc {
     // Per channel host: a Cloudflare session Durable Object has docs of its own
     const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
-    let serverDoc = serverDocs.get(returned.guid)
+    const key = JSON.stringify([home.inc, home.name])
+    let serverDoc = serverDocs.get(key)
     if (!serverDoc) {
-      serverDoc = new ServerDoc(returned, serverDocs)
-      serverDocs.set(returned.guid, serverDoc)
+      serverDoc = new ServerDoc(home, () => serverDocs.delete(key))
+      serverDocs.set(key, serverDoc)
     }
-    serverDoc.include(returned)
+    assertUsage(
+      (serverDoc.storage === null) === (home.store === null),
+      'Doc.open() should be given `load` and `save` in every call for a doc, or in none',
+    )
+    serverDoc.include(held)
     return serverDoc
   }
 
   private constructor(
-    readonly doc: Y.Doc,
-    private readonly serverDocs: Map<string, ServerDoc>,
+    private readonly home: DocHome,
+    private readonly forget: () => void,
   ) {
-    doc.on('update', this.onUpdate)
-    this.otherServers = new OtherServers(doc, {
-      onUnreachable: () => this.abortPages(),
-      onClosed: () => this.close(),
+    this.servers = new Servers(this.doc, this.carets, {
+      onHost: () => this.storage?.saveSoon(),
+      onSaveAgain: () => this.storage?.changed(),
+      onCarets: () => this.tick.due(),
+      onEnd: (cause) => void this.endAs(cause),
     })
+    if (home.store) {
+      this.storage = new DocStorage(this.doc, home.store, {
+        isSaver: () => this.isSaver,
+        mayStillSave: async () => this.isAlone || (await this.servers.mayStillSave()),
+        onOutdatedSave: () => void this.servers.tellSaveAgain(),
+        onDeleted: () => void this.closeForAll(),
+      })
+    }
+    this.doc.on('update', (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin))
+    this.opening = markHandled(this.open())
+  }
+
+  private async open(): Promise<void> {
+    const { servers, storage } = this
+    try {
+      if (!(await servers.open(this.home.room, this.home.name))) return await this.endAs('closed')
+      let hasLoadedAsHost: boolean
+      do {
+        // The host before this one may have saved until it was
+        hasLoadedAsHost = servers.isHost
+        if (storage && !(await storage.load({ isOpening: true }))) return await this.closeForAll()
+        await servers.agree({ within: 0 })
+      } while (servers.isHost && !hasLoadedAsHost)
+    } catch (error) {
+      this.abortPages()
+      this.end()
+      void this.leave()
+      throw error
+    }
+    this.isOpening = false
+    this.flush()
+    storage?.saveSoon()
+    unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
+  }
+
+  /** Keeps `held` and this doc the same. */
+  private include(held: Y.Doc): void {
+    if ([...this.held].some((ref) => ref.deref() === held)) return
+    this.held.add(new WeakRef(held))
+    Y.applyUpdate(held, Y.encodeStateAsUpdate(this.doc), ServerDoc)
+    if (held.store.clients.size > 0) this.apply(Y.encodeStateAsUpdate(held), held)
+  }
+
+  /** An edit that the app's code made in `held`. */
+  apply(update: Uint8Array, held: Y.Doc): void {
+    Y.applyUpdate(this.doc, update, held)
+  }
+
+  private onUpdate(update: Uint8Array, origin: unknown): void {
+    if (this.hasEnded) return
+    for (const ref of this.held) {
+      const held = ref.deref()
+      if (!held) this.held.delete(ref)
+      else if (held !== origin) Y.applyUpdate(held, update, ServerDoc)
+    }
+    // Of what was stored when it was opened, the others are told only what they lack
+    const isNews = origin !== Servers && !(origin === DocStorage && this.isOpening)
+    this.edits.push({ update, origin, isNews })
+    this.tick.due()
+  }
+
+  private flush(): void {
+    if (this.isOpening || this.hasEnded) return
+    const { edits } = this
+    this.edits = []
+    const { changed, untold } = this.carets.takeChanges()
+    this.tellPages(edits, changed)
+    this.tellServers(edits, untold)
+    if (edits.some(({ origin }) => origin !== DocStorage)) this.storage?.changed()
+  }
+
+  private tellPages(edits: Edit[], carets: Caret[]): void {
+    const senders = new Set(edits.map(({ origin }) => origin))
+    let everyEdit: Uint8Array | undefined
+    for (const page of this.pages) {
+      if (senders.has(page)) {
+        if (senders.size > 1) page.sendEdit(messageOf(edits.filter(({ origin }) => origin !== page)))
+      } else if (edits.length > 0) {
+        everyEdit ??= messageOf(edits)
+        page.sendEdit(everyEdit)
+      }
+      page.sendCarets(this.carets.forPage(page, carets))
+    }
+  }
+
+  private tellServers(edits: Edit[], carets: Caret[]): void {
+    const news = edits.filter(({ isNews }) => isNews)
+    if (news.length === 0 && carets.length === 0) return
+    const [first, ...rest] = updatesWithin(this.servers.maxEditBytes, news)
+    void this.servers.publish(first, carets)
+    for (const update of rest) void this.servers.publish(update, [])
+  }
+
+  /** The largest edit that a page can send to the other servers too. */
+  get maxEditBytes(): number {
+    return this.servers.maxEditBytes
+  }
+
+  /** Keeps the page `page` in step over `channel`, as far as `permissions` let it. */
+  connect({ channel, page: key }: PageEnd, permissions: DocPermissions): void {
+    const page = new DocPage(this.doc, channel, permissions, {
+      onCaret: (caret) => {
+        const [me, , state] = caret
+        if (state === null || this.servers.allowsCaret(key, me)) this.carets.setAt(page, caret)
+        this.tick.due()
+      },
+      onWatch: () => page.sendCarets(this.carets.forPage(page, this.carets.all)),
+    })
+    this.isAlone = false
+    this.pages.add(page)
+    page.listen()
+    channel.onClose(async () => {
+      this.carets.pageLeft(page)
+      this.tick.due()
+      // The last edits of a page that closed may still wait for their rule
+      await page.decided
+      this.pages.delete(page)
+      void this.endIfUnused()
+    })
+  }
+
+  private get isSaver(): boolean {
+    return !this.isOpening && (this.servers.isHost || this.isAlone)
+  }
+
+  /** Ends once no page has the doc open and its edits are in good hands. */
+  private async endIfUnused(): Promise<void> {
+    if (this.isOpening) return
+    if (this.isLeaving) return void this.storage?.saveNow()
+    this.isLeaving = true
+    while (this.pages.size === 0 && !this.hasEnded) {
+      this.flush()
+      if (this.isInGoodHands) {
+        this.end()
+        await this.leave()
+      } else {
+        await this.handOver()
+      }
+    }
+    this.isLeaving = false
+  }
+
+  /** Saved, or with the host. */
+  private get isInGoodHands(): boolean {
+    if (this.isSaver) return !this.storage?.isBusy
+    return !this.servers.isAhead && !this.storage?.isSaving
+  }
+
+  private async handOver(): Promise<void> {
+    if (this.isSaver || this.storage?.isSaving) return await this.storage?.saveNow()
+    try {
+      await this.servers.agree({ within: reconnectWindow() })
+    } catch (error) {
+      handleCallbackBug(error)
+      this.isAlone = true
+    }
+  }
+
+  /** `closed`: nothing is saved any more. Otherwise what isn't saved still is, which needs no room. */
+  private async endAs(cause: PartEnd): Promise<void> {
+    if (this.hasEnded) return
+    this.flush()
+    this.end()
+    if (cause === 'failed') this.abortPages()
+    else this.closePages()
+    if (cause === 'closed') await this.storage?.stop()
+    else if (!this.isInGoodHands) await this.saveAlone()
+    await this.leave()
+  }
+
+  /** The app deleted what it had stored. */
+  private async closeForAll(): Promise<void> {
+    void closePart(this.home.room, this.home.name).catch(handleCallbackBug)
+    await this.endAs('closed')
+  }
+
+  /** The one that hosted the doc begins, so the others find what it saved. */
+  private async saveAlone(): Promise<void> {
+    const wasHost = this.servers.isHost
+    this.isAlone = true
+    this.isOpening = false
+    this.storage?.changed()
+    if (wasHost) await this.storage?.saveNow()
+    else await this.storage?.saved()
+  }
+
+  private end(): void {
+    this.hasEnded = true
+    this.forget()
+    this.tick.stop()
+  }
+
+  private async leave(): Promise<void> {
+    await this.servers.leave().catch(handleCallbackBug)
+  }
+
+  private closePages(): void {
+    for (const page of this.pages) void page.channel.close()
+    // An edit that the app's code makes later would open the doc again
+    for (const ref of this.held) ref.deref()?.destroy()
   }
 
   private abortPages(): void {
     for (const page of this.pages) page.channel.abort(SERVER_FELL_BEHIND)
   }
+}
 
-  private include(returned: StoredDoc): void {
-    if (returned !== this.doc && !this.followers.has(returned)) this.follow(returned)
-    const store = returned[STORE]
-    if (store) this.opening ??= markHandled(this.open(store))
-  }
+function messageOf(edits: Edit[]): Uint8Array {
+  return updateMessage(Y.mergeUpdates(edits.map(({ update }) => update)))
+}
 
-  private async open(store: AppStore): Promise<void> {
-    try {
-      this.storage = await DocStorage.open(this.doc, store, {
-        onClosed: () => this.close(),
-        onSaved: () => this.endIfUnused(),
-      })
-    } catch (error) {
-      this.abortPages()
-      this.end()
-      throw error
+/** `edits` in as few updates as fit in messages of `maxBytes`. */
+function updatesWithin(maxBytes: number, edits: Edit[]): Uint8Array[] {
+  const groups: Uint8Array[][] = []
+  let bytes = maxBytes
+  for (const { update } of edits) {
+    bytes += update.byteLength
+    if (bytes > maxBytes) {
+      groups.push([])
+      bytes = update.byteLength
     }
-    if (!this.storage) this.close()
-    else if (this.isClosed) await this.storage.leave()
-    else unrefTimer(setTimeout(() => this.endIfUnused(), UNUSED_MS))
+    groups.at(-1)?.push(update)
   }
-
-  private readonly onUpdate = (update: Uint8Array, origin: unknown) => {
-    this.edits.push({ update, origin })
-    this.tick.due()
-  }
-
-  private flush(): void {
-    const { edits } = this
-    if (edits.length === 0) return
-    this.edits = []
-    const senders = new Set(edits.map(({ origin }) => origin))
-    const everyEdit = mergedMessage(edits)
-    for (const page of this.pages) {
-      if (!senders.has(page)) page.send(everyEdit)
-      else if (senders.size > 1) page.send(mergedMessage(edits.filter(({ origin }) => origin !== page)))
-    }
-    const local = edits.filter(({ origin }) => origin !== Broadcast && origin !== OtherServers)
-    if (local.length > 0) this.otherServers.publish(mergedMessage(local), { isKept: this.storage !== null })
-    if (this.storage) this.keep(edits, this.storage)
-  }
-
-  /** An edit of `Broadcast` was kept by its own server. One of `OtherServers` may not have been, or the last save may
-   *  lack it. */
-  private keep(edits: Edit[], storage: DocStorage): void {
-    const unkept = edits.filter(({ origin }) => origin !== Broadcast && origin !== DocStorage)
-    if (unkept.length > 0) storage.keep(merged(unkept))
-    if (edits.some(({ origin }) => origin === Broadcast)) storage.saveSoon()
-  }
-
-  /** Keeps another returned doc of the `guid` live, for as long as the app holds it. */
-  private follow(returned: Y.Doc): void {
-    this.followers.add(returned)
-    forward(returned, this.doc)
-    forwardWeakly(this.doc, new WeakRef(returned))
-  }
-
-  /** Keeps the page at `channel` in step, as far as `permissions` let it. */
-  connect(channel: Channel, permissions: DocPermissions): void {
-    const page = new DocPage(this.doc, channel, permissions)
-    this.pages.add(page)
-    page.listen()
-    channel.onClose(async () => {
-      // The last edits of a page that closed may still wait for their rule
-      await page.decided
-      this.pages.delete(page)
-      this.endIfUnused()
-    })
-  }
-
-  /** Ends once no page has the doc open and it is saved. */
-  private endIfUnused(): void {
-    if (this.pages.size > 0 || (this.opening && !this.storage)) return
-    this.flush()
-    if (this.storage?.isSaving) this.storage.saveNow()
-    else this.end()
-  }
-
-  /** `Doc.close()` was called: the doc closes on every page, and nothing is saved any longer. */
-  private close(): void {
-    this.isClosed = true
-    for (const page of this.pages) void page.channel.close()
-    this.end()
-  }
-
-  private end(): void {
-    if (this.serverDocs.get(this.doc.guid) !== this) return
-    this.serverDocs.delete(this.doc.guid)
-    this.flush()
-    this.tick.stop()
-    this.doc.off('update', this.onUpdate)
-    this.otherServers.leave()
-    if (!this.opening) return
-    // Where it fails, the store drops the doc's life later
-    if (this.storage) void markHandled(this.storage.leave())
-    if (!this.isClosed) this.doc.once('update', () => this.openAgain())
-  }
-
-  /** The app's code still held the doc, and edited it. */
-  private openAgain(): void {
-    ServerDoc.of(this.doc).opening?.catch(handleCallbackBug)
-  }
-}
-
-function forward(from: Y.Doc, to: Y.Doc): void {
-  Y.applyUpdate(to, Y.encodeStateAsUpdate(from), from)
-  from.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== to) Y.applyUpdate(to, update, from)
-  })
-}
-
-/** As `forward()`, until `to` is collected. Nothing here may close over the doc `to` refers to. */
-function forwardWeakly(from: Y.Doc, to: WeakRef<Y.Doc>): void {
-  const apply = (update: Uint8Array, origin?: unknown) => {
-    const doc = to.deref()
-    if (!doc) from.off('update', apply)
-    else if (origin !== doc) Y.applyUpdate(doc, update, from)
-  }
-  apply(Y.encodeStateAsUpdate(from))
-  from.on('update', apply)
-}
-
-function mergedMessage(edits: Edit[]): Uint8Array {
-  return updateMessage(merged(edits))
-}
-
-function merged(edits: Edit[]): Uint8Array {
-  return Y.mergeUpdates(edits.map(({ update }) => update))
+  return groups.map((updates) => Y.mergeUpdates(updates))
 }
