@@ -97,8 +97,7 @@ it('a telefunction runs exactly if TypeScript accepts the call', async () => {
 it('what a page sends after its call is of its type too', async () => {
   const telefunctions = await load(
     'later.telefunc.ts',
-    `import { BroadcastChannel, Channel } from '${server}'
-import { shield } from '${server}'
+    `import { BroadcastChannel, Channel, shield } from '${server}'
 const channel = new Channel<{ n: number }, number>({ ack: true })
 channel.listen(({ n }) => n)
 // Of the one that a page gets, the arguments are checked, and of the one that it sends, the answer.

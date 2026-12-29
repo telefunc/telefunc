@@ -50,10 +50,12 @@ it.each([
   ['closes it', 'telefunc()'],
   ["doesn't close it, as webpack", 'telefunc().map(({ closeBundle, ...plugin }) => plugin)'],
 ])("a build ends once it's done, where the build tool %s", { timeout: 60_000 }, async (_name, plugins) => {
+  // Else the next server of this repository imports this build, which is gone by then
+  const vitePluginServerEntry = { disableAutoImport: true }
   write(
     'vite.config.ts',
     `import { telefunc } from ${JSON.stringify(plugin)}
-export default { plugins: ${plugins}, ...${JSON.stringify(settings)} }`,
+export default { plugins: ${plugins}, ...${JSON.stringify({ ...settings, vitePluginServerEntry })} }`,
   )
   await promisify(execFile)(process.execPath, [viteCli, 'build'], { cwd: root, timeout: 50_000 })
   await checkArguments(await readBuild(), 'id', 'key')
