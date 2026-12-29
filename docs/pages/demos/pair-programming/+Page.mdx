@@ -21,10 +21,12 @@ One function on the server returns everything the page needs:
 // src/worker.ts
 // Environment: server
 
-openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
-  const room = await Room.getOrCreate(roomId)
+openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
+  const room: PeopleRoom = await Room.getOrCreate(roomId ?? nanoid())
   Room.allow(room, { presence: true })
-  const me = await room.join({ meta: { name } })
+  const identity = await identityOf(visitorKey)
+  const meta = newMember(room.getParticipants().map((p) => p.meta), name)
+  const me = await room.join({ identity, unique: 'replace', meta })
   const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
   Doc.allow(doc, { edit: true }) // [!code highlight]
 
@@ -33,14 +35,17 @@ openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
     me,
     doc,
     progress,
-    startRun: shield(ProblemId, async (problemId) => {
-      progress.getMap('runs').set(problemId, { status: 'running', by: me.meta.name })
+    startRun: shield(ProblemId, Code, async (problemId, code) => {
+      const startedAt = Date.now()
+      const run = { status: 'running', by: me.meta.name, code, startedAt }
+      progress.getMap('runs').set(problemId, run)
+      return startedAt
     }),
   }
 }),
 ```
 
-A run is written into a second document, which only the server edits. Everyone sees who started it and how it went.
+Only the server edits the progress document. Everyone sees who started a run, and the browser uses `startedAt` to report the result for that run.
 
 Both documents live in the room, and each is saved on its own:
 
@@ -48,7 +53,7 @@ Both documents live in the room, and each is saved on its own:
 // src/worker.ts
 // Environment: server
 
-function openDoc(room, name) {
+function openDoc(room: PeopleRoom, name: DocName) {
   const saved = env.SavedDoc.getByName(room.id)
   return Doc.open({
     room,
@@ -67,7 +72,8 @@ The editor is [CodeMirror](https://codemirror.net). Its Yjs plugin takes the doc
 // src/Editor.tsx
 // Environment: client
 
-const { me, doc } = await api.openRoom({ roomId, name })
+const visitorKey = nanoid()
+const { me, doc } = await api.openRoom({ roomId, visitorKey, name })
 const extension = yCollab(doc.getText(problemId), doc.awareness(me))
 ```
 

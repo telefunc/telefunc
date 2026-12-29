@@ -30,7 +30,7 @@ export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => 
     room,
     me,
     doc: board.doc,
-    draw: (elements) => board.draw(elements), // [!code highlight]
+    draw: (elements: unknown[]) => board.draw(elements), // [!code highlight]
   }
 })
 ```
@@ -64,7 +64,10 @@ Send what you draw, and show what arrives:
 const { room, me, doc, draw } = await onOpenBoard({ boardId })
 const elements = doc.getMap('elements')
 
-editor.onChange((scene) => draw(changedElements(scene)))
+editor.onChange(async (scene) => {
+  const problem = await draw(changedElements(scene))
+  if (problem) editor.setToast({ message: problem })
+})
 elements.observe(({ keysChanged }) => showElements(keysChanged))
 ```
 
