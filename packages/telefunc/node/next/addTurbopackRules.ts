@@ -29,14 +29,14 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
   ]
   // Turbopack keeps a loader's output on disk until its options change
   const version = projectInfo.projectVersion
-  const options = { version, shield: config.shield ?? true }
+  const shield = config.shield ?? true
   const browserRule = {
     condition: { all: ['browser' as const, ...appModules] },
-    loaders: [{ loader, options: { isServerSide: false, ...options } }],
+    loaders: [{ loader, options: { isServerSide: false, version } }],
   }
   const serverRule = {
     condition: { all: [{ not: 'browser' as const }, ...appModules] },
-    loaders: [{ loader, options: { isServerSide: true, ...options } }],
+    loaders: [{ loader, options: { isServerSide: true, version, shield } }],
   }
   const filesRule = {
     // Turbopack matches a file's path from the app's folder, never its absolute path

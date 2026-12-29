@@ -1,7 +1,7 @@
 export { addExtensionImports }
 
-import path from 'node:path'
 import { ts } from 'ts-morph'
+import { isTypeScriptFile } from '../../utils/isTypeScriptFile.js'
 import { getExtensionImports, type Extensions } from './extensionImports.js'
 import { getMagicString } from './getMagicString.js'
 import { parseModule } from './parseModule.js'
@@ -24,7 +24,7 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
 
 /** What the module imports, also with `export … from` and `import()`. In TypeScript, without what only types need. */
 function getImports(code: string, id: string): string[] {
-  if (!['.ts', '.tsx', '.mts', '.cts'].includes(path.extname(id))) return getSpecifiers(parseModule(code, id))
+  if (!isTypeScriptFile(id)) return getSpecifiers(parseModule(code, id))
   let imports: string[] = []
   const readImports = (file: ts.SourceFile) => {
     imports = getSpecifiers(file)

@@ -335,8 +335,7 @@ function getServerConfig(): ConfigResolved {
 
 /** `config.shield`: whether the types of telefunctions check what a page sends. Not in `getServerConfig()`, as each call
  *  asks for it. */
-function isShieldEnabled(isDev: boolean): boolean {
-  const { shield = true } = configState
+function isShieldEnabled(isDev: boolean, shield = configState.shield ?? true): boolean {
   if (typeof shield === 'boolean') return shield
   if (isDev) return shield.dev ?? true
   return shield.prod ?? true

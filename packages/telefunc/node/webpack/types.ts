@@ -22,5 +22,5 @@ type Webpack = {
 
 type Turbopack = {
   rootContext: string
-  getOptions: () => { isServerSide: boolean; shield: NonNullable<typeof config.shield> }
+  getOptions: () => { isServerSide: boolean; shield?: typeof config.shield }
 }

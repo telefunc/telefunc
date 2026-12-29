@@ -1,33 +1,36 @@
 export { transformTelefuncFileServerSide }
+export type { ServerOptions }
 
 import { ExportList, getExportList } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
 import { assertPosixPath } from '../../../utils/path.js'
 import { generateShields } from './shields/generateShields.js'
-import { isShieldEnabled } from '../../server/serverConfig.js'
+import { isShieldEnabled, type config } from '../../server/serverConfig.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
-import { getExtensions } from '../extensionImports.js'
+import { getExtensions, type Extensions } from '../extensionImports.js'
 
-/** `addDependencies()` gets the other files that decide the result. Without it, no file changes from now on: that's how a
- *  build runs. */
-async function transformTelefuncFileServerSide(
-  src: string,
-  id: string,
-  appRootDir: string,
-  isDev: boolean,
-  addDependencies?: (files: string[]) => void,
-) {
+type ServerOptions = {
+  root: string
+  isDev: boolean
+  shield?: typeof config.shield
+  extensions?: Extensions
+  /** Tell the bundler which other files to watch or include in its cache key. */
+  addDependencies?: (files: string[]) => void
+}
+
+async function transformTelefuncFileServerSide(src: string, id: string, options: ServerOptions) {
+  const { root, isDev, shield, extensions, addDependencies } = options
   assertPosixPath(id)
-  assertPosixPath(appRootDir)
+  assertPosixPath(root)
 
   const exportList = getExportList(src, id)
-  const code = ['', decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)]
-  if (!isShieldEnabled(isDev)) {
+  const code = ['', decorateTelefunctions(exportList, toFileKey(id, root), root)]
+  if (!isShieldEnabled(isDev, shield)) {
     code.push(turnChecksOff(exportList))
   } else if (isTypeScriptFile(id)) {
     // In another file, a telefunction takes arguments only with a `shield()`.
-    const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
+    const app = { root, extensions: (extensions ?? getExtensions(root)).server }
     code.push(await generateShields({ telefuncFile: id, exportList, app, addDependencies }))
   }
 

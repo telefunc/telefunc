@@ -475,7 +475,8 @@ it.each([
     const transform = async (file: string, isDev: boolean) => {
       const id = path.posix.join(app.root, file)
       const src = fs.readFileSync(path.posix.join(app.root, 'off.telefunc.ts'), 'utf8')
-      const { code } = (await transformTelefuncFileServerSide(src, id, app.root, isDev, () => {})) ?? {}
+      const options = { root: app.root, isDev, addDependencies: () => {} }
+      const { code } = (await transformTelefuncFileServerSide(src, id, options)) ?? {}
       assert(code)
       return [code.includes('__setUnchecked([save]);'), code.includes('__setShields(')]
     }
