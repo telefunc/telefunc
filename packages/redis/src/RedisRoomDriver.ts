@@ -63,15 +63,9 @@ import {
   type CommitRoute,
 } from './keys.js'
 import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands.js'
-import {
-  decodeLaneOrder,
-  drawCommitId,
-  laneWhere,
-  type LaneRecord,
-  type StartRead,
-  type Starts,
-} from './orderRecord.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './orderRecord.js'
 import { assert } from './assert.js'
+import { OutgoingMessage } from './messageId.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
 import { RAW_COMMANDS } from './rawCommands.js'
@@ -315,10 +309,10 @@ class RedisRoomDriver implements RoomDriver {
     const lane = this.kit.OPERATION_COMMIT_LANE
     const { laneKey, channels } = commitRoute(this.connection.prefix, { roomId, inc, lane }, this.kit)
     const payload = Buffer.from(writes.commit)
-    const id = drawCommitId()
+    const message = new OutgoingMessage()
     const operate = async () => {
       const fence = this.connection.subscriptions.prepareFence(channels.lane)
-      const commit = { laneKey, channels, payload, id, fenceToken: fence.token }
+      const commit = { laneKey, channels, payload, message, fenceToken: fence.token }
       const run = () => this.connection.run(REDIS_COMMANDS.operation, { ...input, commit })
       try {
         return { fence, outcome: await this.inLaneTurn(channels.lane, run) }
@@ -331,6 +325,7 @@ class RedisRoomDriver implements RoomDriver {
       place: () => commitSendPlace(channels),
       bytes: () => payload.byteLength,
       outlastsOutage: false,
+      message,
       kept: null,
       run: operate,
     })
@@ -347,22 +342,23 @@ class RedisRoomDriver implements RoomDriver {
     const route = commitRoute(connection.prefix, target, this.kit)
     const { laneKey, channels } = route
     const owned = Buffer.from(payload)
-    const id = drawCommitId()
-    const message = isMessageLane(target.lane) && opts?.lossy !== true
+    const message = new OutgoingMessage()
+    const outlastsOutage = isMessageLane(target.lane) && opts?.lossy !== true
     let keep: Keep | null = null
-    if (message) keep = connection.kept.keep(owned.byteLength)
+    if (outlastsOutage) keep = connection.kept.keep(owned.byteLength)
     const run = () => {
-      return this.inLaneTurn(channels.lane, () => this.sendCommit(target, route, { payload: owned, id, keep }, opts))
+      return this.inLaneTurn(channels.lane, () =>
+        this.sendCommit(target, route, { payload: owned, message, keep }, opts),
+      )
     }
     // A close commits under its lease, which would lapse before the wait ends.
     if (opts?.closingLease !== undefined) return run()
     let kept: KeptMessage<CommitResult> | null = null
     if (keep !== null && keep.listBytes > 0) {
       kept = {
-        id,
         lane: () => ({
           kind: 'room',
-          order: laneOrder(connection.prefix, target, laneKey),
+          order: laneOrder(connection.prefix, target, laneKey).key,
           kept: keptKeys(connection.prefix, target.roomId, target.inc, laneKey),
         }),
         answer: ({ seq, timestamp }) => ({ kind: 'accepted', seq, timestamp }),
@@ -371,8 +367,9 @@ class RedisRoomDriver implements RoomDriver {
     return connection.sends.send({
       place: () => commitSendPlace(channels),
       bytes: () => owned.byteLength,
-      outlastsOutage: message,
+      outlastsOutage,
       run,
+      message,
       kept,
     })
   }
@@ -385,6 +382,7 @@ class RedisRoomDriver implements RoomDriver {
       outlastsOutage: true,
       // Each starts as its step is answered, so they keep the steps' order.
       run: async () => ({ sending: markHandled(message.send(await message.step())) }),
+      message: null,
       kept: null,
     })
     return await sending
@@ -486,7 +484,7 @@ class RedisRoomDriver implements RoomDriver {
   private async sendCommit(
     target: CommitTarget,
     route: CommitRoute,
-    message: Pick<CommitInput, 'payload' | 'id' | 'keep'>,
+    message: Pick<CommitInput, 'payload' | 'message' | 'keep'>,
     opts: CommitOptions | undefined,
   ): Promise<CommitResult> {
     const { roomId, inc, lane } = target

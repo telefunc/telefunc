@@ -1,12 +1,13 @@
-export { NO_ID, drawCommitId, decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf }
+export { decodeLaneOrder, decodeBroadcastOrder, laneWhere, historyOf }
 export type { LaneRecord, LaneStart, StartRead, Starts }
 
 import type { BroadcastKind } from 'telefunc/__internal'
 import { assert } from './assert.js'
+import { decodeMessageId, type MessageId } from './messageId.js'
 import { orderRecordRefusal } from './redisFailure.js'
 
-/** Where a lane stands: its last commit's place and id, `NO_ID` before its first. */
-type LaneStart = { place: number; id: bigint }
+/** Where a lane stands: its last commit's place and id, `NO_MESSAGE` before its first. */
+type LaneStart = { place: number; id: MessageId }
 
 /** A lane's order record: where it stands, and `reliable`, the place of its last commit that a
  *  server which missed it reads later, 0 before its first. */
@@ -27,28 +28,6 @@ function historyOf(authority: string): string {
 /** Where each lane of a route starts, by its lane key, and the history that says so. */
 type Starts = { authority: string; starts: Map<string, LaneRecord> }
 
-/** The id of no commit, which a lane's first commit names as before it. */
-const NO_ID = BigInt(0)
-
-const ID_BYTES = 8
-const POOL_BYTES = 4096
-let pool = Buffer.alloc(0)
-let drawn = 0
-
-/** The id of one publish or commit, which its frame carries and its lane's next commit names
- *  as before it: a message sent again keeps its id. A pool is never refilled: a command
- *  ioredis holds still points into it. All zero means none, so it is never drawn. */
-function drawCommitId(): Buffer {
-  for (;;) {
-    if (drawn === pool.byteLength) {
-      pool = crypto.getRandomValues(Buffer.alloc(POOL_BYTES))
-      drawn = 0
-    }
-    const id = pool.subarray(drawn, (drawn += ID_BYTES))
-    if (id.readBigUInt64BE() !== NO_ID) return id
-  }
-}
-
 /** A count commands.ts's scripts write: a whole number, a safe integer. Only
  *  its next past 2^53 - 1 is refused. */
 function isCount(n: number): boolean {
@@ -57,7 +36,7 @@ function isCount(n: number): boolean {
 
 /** `record` is one the scripts write: an id exactly where a commit was counted. */
 function isRecord({ place, id, reliable }: LaneRecord): boolean {
-  return isCount(place) && (place === 0) === (id === NO_ID) && isCount(reliable) && reliable <= place
+  return isCount(place) && (place === 0) === (id.count === 0) && isCount(reliable) && reliable <= place
 }
 
 /** A Room lane's record, as a refusal names it. */
@@ -65,27 +44,33 @@ function laneWhere(roomId: string, laneKey: string): string {
   return `lane ${laneKey} of the room '${roomId}'`
 }
 
-/** A Room lane's record, `<dc8ddd>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
-function decodeLaneOrder(record: Uint8Array, where: string): LaneRecord {
-  if (record.byteLength === 40) {
-    const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
-    const lane = { place: view.getFloat64(0, true), id: view.getBigUint64(8), reliable: view.getFloat64(16, true) }
+/** A Room lane's record, `<dc14ddd>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
+function decodeLaneOrder(record: Buffer, where: string): LaneRecord {
+  if (record.byteLength === 46) {
+    const lane = {
+      place: record.readDoubleLE(0),
+      id: decodeMessageId(record, 8),
+      reliable: record.readDoubleLE(22),
+    }
     if (isRecord(lane)) return lane
   }
   throw orderRecordRefusal(where)
 }
 
-/** Where a Broadcast key's `kind` stands, from its `<dddc8c8dddddd>` record: the kinds share
+/** Where a Broadcast key's `kind` stands, from its `<dddc14c14dddddd>` record: the kinds share
  *  the seq, and each counts its own places. */
-function decodeBroadcastOrder(record: Uint8Array, kind: BroadcastKind, where: string): LaneRecord {
-  if (record.byteLength === 88) {
-    const view = new DataView(record.buffer, record.byteOffset, record.byteLength)
-    const seq = view.getFloat64(0, true)
-    const text = { place: view.getFloat64(8, true), id: view.getBigUint64(24), reliable: view.getFloat64(40, true) }
+function decodeBroadcastOrder(record: Buffer, kind: BroadcastKind, where: string): LaneRecord {
+  if (record.byteLength === 100) {
+    const seq = record.readDoubleLE(0)
+    const text = {
+      place: record.readDoubleLE(8),
+      id: decodeMessageId(record, 24),
+      reliable: record.readDoubleLE(52),
+    }
     const binary = {
-      place: view.getFloat64(16, true),
-      id: view.getBigUint64(32),
-      reliable: view.getFloat64(48, true),
+      place: record.readDoubleLE(16),
+      id: decodeMessageId(record, 38),
+      reliable: record.readDoubleLE(60),
     }
     if (isCount(seq) && seq >= text.place + binary.place && isRecord(text) && isRecord(binary)) {
       if (kind === 'text') return text

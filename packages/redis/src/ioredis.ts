@@ -29,7 +29,7 @@ export {
   formerMaster,
   REDIRECTION,
 }
-export type { ClientState, RedisClient, SubscriberSocket, FormerMaster, StoreScript }
+export type { ClientState, RedisClient, SocketState, SubscriberSocket, FormerMaster, StoreScript }
 
 import { createHash } from 'node:crypto'
 import { Writable } from 'node:stream'
@@ -38,8 +38,9 @@ import { Cluster, Command, Redis } from 'ioredis'
 import { isObject } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { globalObject } from './globalObject.js'
+import { MessageSender, type OutgoingMessage } from './messageId.js'
 
-const { clients, socketScripts } = globalObject
+const { clients, sockets } = globalObject
 
 type RedisClient = Redis | Cluster
 
@@ -55,6 +56,11 @@ type ClientState = {
   /** The node a Cluster's subscriber was last duplicated from. */
   subscriberNode: Redis | null
 }
+
+/** What the backend keeps of a socket: the scripts it ran, by SHA1, and it as a sender of
+ *  messages. Its first request of a script sends the source (EVAL), later ones the SHA1
+ *  (EVALSHA), as Redis keeps a script it ran until it restarts or SCRIPT FLUSH. */
+type SocketState = { readonly ran: Set<string>; readonly sender: MessageSender }
 
 function stateOf(client: RedisClient): ClientState {
   const state = clients.get(client)
@@ -80,13 +86,22 @@ const SLICE_BYTES = 1024 * 1024
  *  its key count, its keys, then its arguments), as an ioredis command of its own, sent
  *  with `sendRequest()`. ioredis serializes it onto the socket it writes it to
  *  (`toWritable()`): a script as EVAL or EVALSHA by what that socket ran, a request over
- *  a slice slice by slice. `bytes` keeps the reply's bulk strings as bytes. */
+ *  a slice slice by slice. `bytes` keeps the reply's bulk strings as bytes; `messages`
+ *  are the ones it brings, whose ids are among its arguments. */
 class StoreRequest extends Command {
   private readonly script: StoreScript | undefined
   /** The socket it was last written to. */
   private socket: object | undefined
+  /** It was written, and Redis didn't answer that yet. */
+  private unanswered: boolean
+  private readonly messages: readonly OutgoingMessage[]
 
-  constructor(sent: StoreCommand, args: (string | Buffer)[], bytes: boolean) {
+  constructor(
+    sent: StoreCommand,
+    args: (string | Buffer)[],
+    bytes: boolean,
+    messages: readonly OutgoingMessage[] = [],
+  ) {
     let replyEncoding: BufferEncoding | null = 'utf8'
     if (bytes) replyEncoding = null
     if (sent.kind === 'raw') {
@@ -96,6 +111,8 @@ class StoreRequest extends Command {
       super('evalsha', [sent.sha, ...args], { replyEncoding })
       this.script = sent
     }
+    this.messages = messages
+    this.unanswered = false
   }
 
   /** Whether `error` is Redis's answer that the socket the request was written to no
@@ -105,8 +122,23 @@ class StoreRequest extends Command {
     if (this.script === undefined || !isReplyError(error) || !error.message.startsWith('NOSCRIPT ')) {
       return false
     }
-    if (this.socket !== undefined) socketScripts.get(this.socket)?.delete(this.script.sha)
+    if (this.socket !== undefined) sockets.get(this.socket)?.ran.delete(this.script.sha)
     return true
+  }
+
+  /** What `error` leaves open: ioredis also fails with a lost connection a request it never wrote to
+   *  it, or that another node refused. */
+  mayHaveRun(error: unknown): boolean {
+    return this.unanswered || isReplyError(error) || lastClusterReply(error) !== undefined
+  }
+
+  /** From its `sendCommand()` on, as a Cluster then hears each refusal through `reject`. */
+  watchRefusals(): void {
+    const { reject } = this
+    this.reject = (error) => {
+      if (isReplyError(error)) this.unanswered = false
+      reject(error)
+    }
   }
 
   /** Ends the socket it was written to, whose reply didn't come in time: every later
@@ -118,9 +150,12 @@ class StoreRequest extends Command {
 
   override toWritable(socket: object): string | Buffer {
     this.socket = socket
+    this.unanswered = true
     if (this.script !== undefined) {
-      let ran = socketScripts.get(socket)
-      if (ran === undefined) socketScripts.set(socket, (ran = new Set()))
+      let state = sockets.get(socket)
+      if (state === undefined) sockets.set(socket, (state = { ran: new Set(), sender: new MessageSender() }))
+      const { ran, sender } = state
+      for (const message of this.messages) message.sentBy(sender)
       const again = ran.has(this.script.sha)
       ran.add(this.script.sha)
       if (again) {
@@ -207,6 +242,7 @@ function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[]
 /** Sends `request` on `client`: its reply, as its `bytes` says. */
 async function sendRequest(client: RedisClient, request: StoreRequest): Promise<unknown> {
   void client.sendCommand(request)
+  if (isCluster(client)) request.watchRefusals()
   try {
     return await request.promise
   } catch (error) {

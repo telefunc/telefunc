@@ -88,8 +88,8 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true;
   },
   MISCONF: { code: 'failed', notRun: true },
   MASTERDOWN: { code: 'unavailable', notRun: false },
-  TRYAGAIN: { code: 'unavailable', notRun: false, away: true },
-  CLUSTERDOWN: { code: 'unavailable', notRun: false, away: true },
+  TRYAGAIN: { code: 'unavailable', notRun: true, away: true },
+  CLUSTERDOWN: { code: 'unavailable', notRun: true, away: true },
   WRONGTYPE: {
     code: 'failed',
     notRun: false,

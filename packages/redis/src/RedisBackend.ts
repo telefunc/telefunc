@@ -16,7 +16,7 @@ import { broadcastChannel, broadcastKeptKeys, broadcastSequenceKey } from './key
 import type { RedisConnection } from './RedisConnection.js'
 import { NO_LONGER_KEPT } from './RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
-import { drawCommitId } from './orderRecord.js'
+import { OutgoingMessage } from './messageId.js'
 import type { KeptMessage, SendPlace } from './WaitingSends.js'
 
 /** The installed backend: Broadcast on `connection`, and Room's driver,
@@ -35,8 +35,8 @@ class RedisBackend implements BroadcastDriver {
   publish(route: BroadcastRoute, payload: BroadcastPayload): Promise<PublishResult> {
     const { connection } = this
     const { prefix } = connection
-    const id = drawCommitId()
     const lossy = isLossy(payload)
+    const message = new OutgoingMessage()
     let owned: string | Buffer
     if (typeof payload === 'string') owned = payload
     else owned = Buffer.from(payload)
@@ -45,10 +45,9 @@ class RedisBackend implements BroadcastDriver {
     let kept: KeptMessage<PublishResult> | null = null
     if (keep !== null && keep.listBytes > 0) {
       kept = {
-        id,
         lane: () => ({
           kind: route.kind,
-          order: { key: broadcastSequenceKey(prefix, route.key), field: null },
+          order: broadcastSequenceKey(prefix, route.key),
           kept: broadcastKeptKeys(prefix, route),
         }),
         answer: (ordering) => ordering,
@@ -58,7 +57,8 @@ class RedisBackend implements BroadcastDriver {
       place: () => broadcastSendPlace(prefix, route),
       bytes: () => Buffer.byteLength(owned),
       outlastsOutage: !lossy,
-      run: () => connection.run(REDIS_COMMANDS.publish, { route, payload: owned, id, keep }),
+      run: () => connection.run(REDIS_COMMANDS.publish, { route, payload: owned, message, keep }),
+      message,
       kept,
     })
   }
