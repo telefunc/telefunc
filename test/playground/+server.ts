@@ -1,9 +1,6 @@
 import { Hono } from 'hono'
 import vike from '@vikejs/hono'
-import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
-
-config.shield = true
 
 const tf = new Telefunc()
 const app = new Hono()

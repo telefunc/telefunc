@@ -7,14 +7,14 @@ import type { NextConfig } from 'next'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isVersionMatch } from '../../utils/assertVersion.js'
 import { projectInfo } from '../../utils/projectInfo.js'
-import { getServerConfig } from '../server/serverConfig.js'
+import { config } from '../server/serverConfig.js'
 import { SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../shared/fileSelectors.js'
 import { filesModule } from './writeFilesModule.js'
 
 type Turbopack = NextConfig['turbopack']
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
-const loader = path.join(directory, 'turbopackLoader.js')
+const loader = path.join(directory, '../webpack/loader.js')
 const filesLoader = path.join(directory, 'turbopackFilesLoader.js')
 const TELEFUNC_RE = /telefunc/
 
@@ -29,7 +29,7 @@ function addTurbopackRules(turbopack: Turbopack): Turbopack {
   ]
   // Turbopack keeps a loader's output on disk until its options change
   const version = projectInfo.projectVersion
-  const options = { version, shield: getServerConfig().shield }
+  const options = { version, shield: config.shield ?? true }
   const browserRule = {
     condition: { all: ['browser' as const, ...appModules] },
     loaders: [{ loader, options: { isServerSide: false, ...options } }],

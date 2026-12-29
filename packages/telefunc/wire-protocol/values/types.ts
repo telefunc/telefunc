@@ -46,7 +46,7 @@ import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js
 import type { ClientChannel } from '../channel/client/ClientChannel.js'
 import type { ClientBroadcast } from '../channel/client/ClientBroadcast.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { ShieldValidatorCtx, ShieldValidators } from '../../node/server/shield.js'
+import type { LaterCheck } from '../../node/server/shield/LaterCheck.js'
 import type { FileDownload, BlobDownload } from './client/response/DownloadClasses.js'
 import type { PendingValue } from './client/response/PendingValue.js'
 
@@ -87,7 +87,7 @@ type StreamingReplacerType<C extends TypeContract = TypeContract, Context = unkn
 
 /** Reviver: reconstruct a live value from prefix+metadata during deserialization.
  *  `revive` is the primary verb of the Reviver API — it runs once per deserialized value and may
- *  perform side effects (create channels, start readers, attach validators). Mirrors `replace`
+ *  perform side effects (create channels, start readers). Mirrors `replace`
  *  on the Replacer side.
  *
  *  Duplicated references (equal wire strings) run `revive` once and resolve to the object the
@@ -181,10 +181,9 @@ type ServerReviverContext = {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   receiveStream(metadata: { channelId: string }): StreamSource
-  /** Shield validators for the value being revived, keyed by the name declared in `[TELEFUNC_SHIELDS]`.
-   *  Populated per-value based on the telefunction's argument shield metadata. Revivers pick the names
-   *  relevant to their data flow and call them inline at the point where client data enters. */
-  validators: ShieldValidators
+  /** Checks what the page sends for the value later on: call it where that enters. It has its types once the call is
+   *  accepted, before the telefunction gets the value. */
+  later: LaterCheck
 }
 
 /** Context for all server-side response replacers (streaming + placeholder). */
@@ -192,8 +191,8 @@ type ServerReplacerContext = {
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
-  /** Registers a channel with the response lifecycle: the response carries it, with its shield validators, once
-   *  serialized. */
+  /** Registers a channel with the response lifecycle: the response carries it once serialized, and `later`
+   *  checks its messages. */
   registerChannel(channel: ServerChannel<any, any>): void
   /** Makes a page's call of a function the response holds, and serializes its answer, with the values of `inAnswers`
    *  types in it. */
@@ -208,12 +207,8 @@ type ServerReplacerContext = {
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }
-  /** Shield validators for the value being serialized, keyed by the name declared in `[TELEFUNC_SHIELDS]`.
-   *  Replacers pick the names relevant to their data flow. Each returns `true` on success or an error
-   *  string — call sites decide the action (throw, drop, ...). */
-  validators: ShieldValidators
-  /** What the log says of data that `validators` or a user's `shield()` refuses. */
-  shieldCtx: ShieldValidatorCtx
+  /** Checks what the page sends for the value later on: call it where that enters. */
+  later: LaterCheck
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */
   responseState<T>(key: symbol, init: () => T): T

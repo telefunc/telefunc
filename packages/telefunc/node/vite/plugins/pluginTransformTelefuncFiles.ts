@@ -9,7 +9,7 @@ import { setRootFromVite } from '../../server/serverConfig.js'
 
 function pluginTransformTelefuncFiles(): Plugin[] {
   let root: string
-  let isDev: boolean = false
+  let isDev: boolean
   return [
     {
       name: 'telefunc:pluginTransformTelefuncFiles',
@@ -20,12 +20,7 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           root = toPosixPath(config.root)
           assert(root)
           setRootFromVite(root)
-        },
-      },
-      configureServer: {
-        order: 'pre',
-        handler() {
-          isDev = true
+          isDev = config.command === 'serve'
         },
       },
       transform: {
@@ -36,11 +31,11 @@ function pluginTransformTelefuncFiles(): Plugin[] {
         handler(code, id, options) {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
-          if (isClientSide) {
-            return transformTelefuncFileClientSide(code, id, root)
-          } else {
-            return transformTelefuncFileServerSide(code, id, root, isDev)
-          }
+          if (isClientSide) return transformTelefuncFileClientSide(code, id, root)
+          if (!this.meta.watchMode) return transformTelefuncFileServerSide(code, id, root, isDev)
+          return transformTelefuncFileServerSide(code, id, root, isDev, (files) => {
+            for (const file of files) this.addWatchFile(file)
+          })
         },
       },
     },

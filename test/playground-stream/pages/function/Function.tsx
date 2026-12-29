@@ -10,6 +10,7 @@ import {
   onReduce,
   onUpload,
   onGetTypedAdder,
+  onGetRows,
   onCallBack,
   onSearch,
   onCallBackUnawaited,
@@ -25,6 +26,7 @@ type FunctionState = {
   uploadResult: { name: string; size: number } | null
   shieldReturnOk: number | null
   shieldReturnError: string | null
+  shieldRowError: string | null
   shieldCallbackOk: number | null
   shieldCallbackError: string | null
   /** ms: how long the second keystroke's call took. */
@@ -44,6 +46,7 @@ function FunctionDemo() {
     uploadResult: null,
     shieldReturnOk: null,
     shieldReturnError: null,
+    shieldRowError: null,
     shieldCallbackOk: null,
     shieldCallbackError: null,
     searchResult: null,
@@ -139,6 +142,15 @@ function FunctionDemo() {
     } catch (err: any) {
       addLog(`add("not", "numbers") → error: ${err.message}`)
       setState((s) => ({ ...s, shieldReturnError: err.message }))
+    }
+    const rows = await onGetRows()
+    try {
+      // @ts-expect-error
+      await rows[0]?.remove('x')
+      setState((s) => ({ ...s, shieldRowError: 'NO_ERROR' }))
+    } catch (err: any) {
+      addLog(`rows[0].remove("x") → error: ${err.message}`)
+      setState((s) => ({ ...s, shieldRowError: err.message }))
     }
   }
 
@@ -278,6 +290,9 @@ function FunctionDemo() {
         </pre>
         <pre id="shield-return-error" className="text-sm bg-zinc-50 p-2 rounded">
           {JSON.stringify(state.shieldReturnError)}
+        </pre>
+        <pre id="shield-row-error" className="text-sm bg-zinc-50 p-2 rounded">
+          {JSON.stringify(state.shieldRowError)}
         </pre>
       </section>
 

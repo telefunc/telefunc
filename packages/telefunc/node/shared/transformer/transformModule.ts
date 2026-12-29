@@ -40,7 +40,7 @@ type SourceMap = {
 type Transformed = { code: string; map?: SourceMap }
 
 /** What webpack and Turbopack do to a module of the app. */
-function transformModule(code: string, map: SourceMap | undefined, module: ModuleInfo): Transformed {
+async function transformModule(code: string, map: SourceMap | undefined, module: ModuleInfo): Promise<Transformed> {
   const id = toPosixPath(module.id)
   const root = toPosixPath(module.root)
   const { isServerSide, isDev, extensions, addDependency } = module
@@ -50,7 +50,7 @@ function transformModule(code: string, map: SourceMap | undefined, module: Modul
   let res: Transformed | undefined = { code, map }
   if (id.includes('.telefunc.')) {
     const addDependencies = (files: string[]) => files.forEach((file) => addDependency(path.normalize(file)))
-    if (isServerSide) res = transformTelefuncFileServerSide(code, id, root, isDev, addDependencies)
+    if (isServerSide) res = await transformTelefuncFileServerSide(code, id, root, isDev, addDependencies)
     // Rollup's empty map breaks webpack's source maps, and Turbopack's of the module that imports this one
     else res = { code: transformTelefuncFileClientSide(code, id, root).code }
     assert(res)

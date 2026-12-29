@@ -36,7 +36,7 @@ const CALLS: Record<PageAction, string> = {
   join: 'room.join()',
   publish: 'me.publish() or me.publishBinary()',
   send: 'me.send()',
-  meta: 'me.setMeta() or me.updateMeta()',
+  meta: 'room.join() with a meta, me.setMeta() or me.updateMeta()',
   presence: 'me.setPresence() or me.updatePresence()',
 }
 

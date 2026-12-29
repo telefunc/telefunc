@@ -1,6 +1,17 @@
 export { testRun }
 
-import { page, test, expect, expectLog, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
+import {
+  page,
+  test,
+  expect,
+  expectLog,
+  run,
+  getServerUrl,
+  autoRetry,
+  fetchHtml,
+  editFile,
+  editFileRevert,
+} from '@brillout/test-e2e'
 import { testCounter } from '../utils'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
@@ -85,44 +96,49 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     }
   })
 
-  if (!isDev) {
-    test('shield() generation', async () => {
-      {
-        const resp = await makeTelefuncHttpRequest([{ name: 'Jon' }])
-        expect(resp.status).toBe(200)
-        const { ret } = await resp.json()
-        expect(ret.message).toBe('Welcome Jon')
-      }
-      {
-        const resp = await makeTelefuncHttpRequest([{ name: 1337 }])
-        expect(resp.status).toBe(422)
-        expect(await resp.text()).toBe('Shield Validation Error')
-        // [14:10:31.724][/.test-preview.test.ts][pnpm run preview][stderr] Shield Validation Error: the arguments passed on telefunction onLoad() (/pages/index/Hello.telefunc.ts) has the wrong type. Wrong type: [root] > [tuple: element 0] > [object: value of key `name`] is `number` but should be `string`.
-        expectLog('Shield Validation Error', {
-          filter: (log) =>
-            log.logSource === 'stderr' &&
-            log.logText.includes('onLoad()') &&
-            log.logText.includes('Hello.telefunc.ts') &&
-            !log.logText.includes('1337'),
-        })
-      }
-      {
-        const resp = await makeTelefuncHttpRequest([{ name: 'Jon' }, 'some-secret'])
-        expect(resp.status).toBe(422)
-        expect(await resp.text()).toBe('Shield Validation Error')
-        expectLog('Shield Validation Error', {
-          filter: (log) =>
-            log.logSource === 'stderr' &&
-            log.logText.includes('[root] > [tuple: element 1] is `string` but should be `undefined`.') &&
-            !log.logText.includes('some-secret'),
-        })
-      }
+  test('a call with arguments of another type is refused', async () => {
+    const isRefusal = (issue: string) => (log: { logSource: string; logText: string }) => {
+      if (log.logSource !== 'stderr' || !log.logText.includes(issue)) return false
+      // Only in development, as it can hold secrets
+      return log.logText.includes('some-secret') === isDev
+    }
+
+    expect(await callOnLoad([{ name: 'Jon' }])).deep.equal({ status: 200, message: 'Welcome Jon' })
+    expect(await callOnLoad([{ name: ['some-secret'] }])).deep.equal(REFUSED)
+    expectLog('Shield Validation Error: onLoad() (/pages/index/Hello.telefunc.ts)', {
+      filter: isRefusal('0.name: Expected `string`, got `array`'),
+    })
+    expect(await callOnLoad([{ name: 'Jon' }, 'some-secret'])).deep.equal(REFUSED)
+    expectLog('Shield Validation Error', { filter: isRefusal('1: Unexpected `string`') })
+  })
+
+  if (isDev) {
+    test('an edited type counts for the next call', async () => {
+      const jon = [{ name: 'Jon' }]
+      const aged = [{ name: 'Jon', age: 30 }]
+      expect(await callOnLoad(aged)).deep.equal(REFUSED)
+
+      editFile('./pages/index/User.ts', (code) => code.replace('name: string', 'name: string; age: number'))
+      await autoRetry(async () => expect(await callOnLoad(aged)).deep.equal({ status: 200, message: 'Welcome Jon' }))
+      expect(await callOnLoad(jon)).deep.equal(REFUSED)
+
+      editFile('./pages/index/User.ts', (code) => code.replace('age: number', 'age: Missing'))
+      await autoRetry(async () => expect((await callOnLoad(jon)).status).toBe(500))
+      expectLog("The type of the argument `0.age` of `onLoad()` isn't known to TypeScript", {
+        filter: (log) => log.logSource === 'stderr',
+      })
+
+      editFileRevert()
+      await autoRetry(async () => expect(await callOnLoad(jon)).deep.equal({ status: 200, message: 'Welcome Jon' }))
+      expectLog('Shield Validation Error', { filter: (log) => log.logSource === 'stderr' })
     })
   }
 }
 
-async function makeTelefuncHttpRequest(args: unknown[]) {
-  const resp = await fetch(`${getServerUrl()}/_telefunc`, {
+const REFUSED = { status: 422, message: 'Shield Validation Error' }
+
+async function callOnLoad(args: unknown[]) {
+  const response = await fetch(`${getServerUrl()}/_telefunc`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({
@@ -131,5 +147,7 @@ async function makeTelefuncHttpRequest(args: unknown[]) {
       args,
     }),
   })
-  return resp
+  const text = await response.text()
+  if (response.status !== 200) return { status: response.status, message: text }
+  return { status: 200, message: JSON.parse(text).ret.message }
 }

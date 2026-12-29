@@ -1,6 +1,7 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish }
 
+import type { LaterCheck } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -27,9 +28,6 @@ import {
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
 import { senderSnapshot } from '../shared/arguments.js'
-import { freezeMeta } from '../shared/freezeMeta.js'
-import { hasKey } from '../shared/hasKey.js'
-import { mergeAttributes } from '../shared/MemberMeta.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -56,7 +54,7 @@ import {
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
 import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store/dmReplies.js'
-import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
+import { metaAfter, setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
@@ -88,7 +86,7 @@ type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; mes
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite }
+type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite; later?: LaterCheck }
 
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
@@ -194,16 +192,17 @@ class RoomWrites {
     }
   }
 
-  /** The rule sees the meta `write` would leave the member. */
-  private async admitMeta({ actor, id, write }: MetaInput): Promise<void> {
-    const rule = pageRule(this.owner, 'meta', actor)
-    if (rule === null) return
+  /** What a page's `me.setMeta()` or `me.updateMeta()` passes before it is saved: the member's new
+   *  meta has to fit the room's type, and the `meta` rule of `Room.allow()` has to allow it. */
+  private async admitMeta({ actor, id, write, later }: MetaInput): Promise<void> {
+    if (actor === 'server') return
+    const checkMeta = pageRule(this.owner, 'meta', actor)
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(id)
-    let meta: ParticipantMeta
-    if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
-    else meta = mergeAttributes(sender.meta, write.merge)
-    await rule(sender, meta)
+    const newMeta = metaAfter(sender.meta, write)
+    // Server code may have given the member more than its type declares
+    later?.checkChange('meta', newMeta, sender.meta)
+    if (checkMeta !== null) await checkMeta(sender, newMeta)
   }
 
   /** Whether the room allows a presence a page sent for `from`. */
@@ -234,10 +233,10 @@ class RoomWrites {
     track: string | null,
   ): Promise<{ sender: Sender; stamp: SenderStamp }> {
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const rule = pageRule(this.owner, 'publish', actor)
+    const checkPublish = pageRule(this.owner, 'publish', actor)
     const sender = this.memberSender(from)
     const stamp = this.stampedSender(from, sender)
-    if (rule !== null) await rule(sender, payload, { track })
+    if (checkPublish !== null) await checkPublish(sender, payload, { track })
     return { sender, stamp }
   }
 
@@ -323,7 +322,7 @@ class RoomWrites {
   private async publishDmIn(store: RoomStore, input: DmInput): Promise<RoomSendReceipt> {
     const { actor, from, to, data, ackId, field } = input
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const rule = pageRule(this.owner, 'send', actor)
+    const checkSend = pageRule(this.owner, 'send', actor)
     const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
     const dm = new ParticipantDm(inbox.lane, () => {
       const envelope: RoomDmEnvelope = {
@@ -342,8 +341,8 @@ class RoomWrites {
     // Its size is checked before the rule, whether the view or the store listed the recipient.
     let payload = dm.checked(store)
     const sender = this.memberSender(from)
-    if (rule !== null) {
-      await rule(sender, target, data)
+    if (checkSend !== null) {
+      await checkSend(sender, target, data)
       payload = dm.encode()
     }
     const committed = await commitLane(store, inbox, payload, { required: hostedMembers(from, to) })

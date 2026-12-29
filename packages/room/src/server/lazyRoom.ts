@@ -2,6 +2,7 @@ export { Room }
 export type { NormalizedRoomOptions }
 
 import type {
+  JoinArguments,
   JoinOptions,
   UniqueJoinOptions,
   LocalParticipant,
@@ -118,7 +119,7 @@ function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres e
 ): Promise<LocalParticipant<P, Pub, Pres> | null>
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   id: string,
-  options?: JoinOptions<P>,
+  ...args: JoinArguments<P>
 ): Promise<LocalParticipant<P, Pub, Pres>>
 async function join(id: string, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)

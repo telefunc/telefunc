@@ -72,6 +72,9 @@ function testFunction(lane: LaneView) {
       const error = await getResult<string>('#shield-return-error')
       expect(error).not.toBe('NO_ERROR')
       expect(error).toMatch(/shield validation error/i)
+
+      // A function of a row in a returned list
+      expect(await getResult<string>('#shield-row-error')).toMatch(/shield validation error/i)
     })
   })
 

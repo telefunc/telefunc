@@ -1,6 +1,7 @@
 export { configUser as config }
 export { getServerConfig }
 export { getServerSettings }
+export { isShieldEnabled }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { getAdapterMaxFrameBytes }
@@ -16,7 +17,7 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import type { TelefuncServerExtension } from './extensions.js'
-import { registerShieldType } from './shield.js'
+import { addPackageType } from './shield/types/scalars.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
@@ -148,19 +149,13 @@ type ConfigUser = {
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
   /**
-   * Whether to generate shield.
+   * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
    *
    * https://telefunc.com/shield-config
-   * https://telefunc.com/shield
    *
-   * @default { dev: false, prod: true }
+   * @default true
    */
-  shield?:
-    | {
-        dev?: boolean
-        prod?: boolean
-      }
-    | boolean
+  shield?: boolean | { dev?: boolean; prod?: boolean }
   log?: {
     /** Whether to log shield errors */
     shieldErrors?:
@@ -187,7 +182,6 @@ type ConfigResolved = {
   disableEtag: boolean
   telefuncFiles: string[] | null
   disableNamingConvention: boolean
-  shield: { dev: boolean; prod: boolean }
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
@@ -243,7 +237,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
                 }
                 if (ext.shieldTypes) {
                   for (const [name, verify] of Object.entries(ext.shieldTypes)) {
-                    registerShieldType(name, verify)
+                    addPackageType(name, verify)
                   }
                 }
               }
@@ -302,10 +296,6 @@ function getServerConfig(): ConfigResolved {
   return {
     disableEtag: configState.disableEtag ?? false,
     disableNamingConvention: configState.disableNamingConvention ?? false,
-    shield:
-      typeof configState.shield === 'boolean'
-        ? { dev: configState.shield, prod: configState.shield }
-        : { dev: configState.shield?.dev ?? false, prod: configState.shield?.prod ?? true },
     log: {
       shieldErrors: (() => {
         const shieldErrors = configState.log?.shieldErrors ?? {}
@@ -341,6 +331,15 @@ function getServerConfig(): ConfigResolved {
     channel: resolveChannelConfig(configState.channel),
     extensions: configState.extensions,
   }
+}
+
+/** `config.shield`: whether the types of telefunctions check what a page sends. Not in `getServerConfig()`, as each call
+ *  asks for it. */
+function isShieldEnabled(isDev: boolean): boolean {
+  const { shield = true } = configState
+  if (typeof shield === 'boolean') return shield
+  if (isDev) return shield.dev ?? true
+  return shield.prod ?? true
 }
 
 function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved {

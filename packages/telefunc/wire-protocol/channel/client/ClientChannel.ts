@@ -21,7 +21,7 @@ import {
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {

@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "dev": "vite dev",
+    "dev": "vite dev --port 3000 --strictPort",
     "build": "vite build",
     "preview": "vite build && vite preview --port 3000"
   },

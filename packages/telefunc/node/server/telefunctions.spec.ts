@@ -14,7 +14,7 @@ import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
-import type { StandardSchemaV1 } from './shield/standardSchema.js'
+import type { StandardSchemaV1 } from './shield/schema/StandardSchema.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { assert } from '../../utils/assert.js'
 

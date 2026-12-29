@@ -7,7 +7,6 @@ import { assertUsage } from '../../utils/assert.js'
 import { install } from '../webpack/install.js'
 import { addTurbopackRules } from './addTurbopackRules.js'
 import { filesModule } from './writeFilesModule.js'
-import pc from '@brillout/picocolors'
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const filesLoader = path.join(directory, 'webpackFilesLoader.js')
@@ -26,7 +25,7 @@ function telefuncPlugin<T>(nextConfig: T): T {
     // Without it, the Pages Router doesn't bundle Telefunc
     transpilePackages: [...transpilePackages, 'telefunc'],
     webpack: (config, options) => {
-      install(config, `${pc.green(pc.bold(' ✓'))}`)
+      install(config)
       config.module.rules.push({
         resource: path.join(packageDir, filesModule),
         use: [{ loader: filesLoader }],

@@ -1,8 +1,8 @@
 import { NODE_MODULES_RE, TELEFUNC_SCRIPT_RE } from '../shared/fileSelectors.js'
-import type { Loader } from '../webpack/types.js'
+import type { FilesLoader } from '../webpack/types.js'
 import { writeFilesModule } from './writeFilesModule.js'
 
-export default function (this: Loader): string {
+export default function (this: FilesLoader): string {
   // webpack reads the options without running the code, so each must be a literal
   return writeFilesModule(`
 const loadFile = import.meta.webpackContext(${JSON.stringify(this.rootContext)}, {

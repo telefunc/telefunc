@@ -2,15 +2,12 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { createClient } from '../../../../client/createClient.js'
 import { Telefunc } from '../../../../serve/node.js'
+import { onBug } from '../../../../node/server/runTelefunc/onBug.js'
 import { serve } from '../../../../node/server/telefunc.js'
 import { shield } from '../../../../node/server/shield.js'
 import type { Telefunctions } from '../../../../node/server/runTelefunc/telefunctions.js'
-import { get } from '../../../../utils/get.js'
-import { set } from '../../../../utils/set.js'
-import { ProtocolViolationError } from '../../../wire/protocolViolation.js'
 import { createRequestReplacer } from '../../client/request/registry.js'
-import { resolveDeferredRevivals, type DeferredRevival } from './registry.js'
-import type { ClientReplacerContext, ReplacerType, ServerReviverContext, TypeContract } from '../../types.js'
+import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
@@ -116,6 +113,29 @@ describe('request decoder prototype-pollution protection', () => {
     }
   })
 
+  it('refuses metadata that cannot be written into a message, without reporting a bug', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const bugs: unknown[] = []
+    onBug((err) => bugs.push(err))
+    const unprintable = { toString: 1, valueOf: 1 }
+    const file = { index: 0, size: 1, type: '', name: 'a', lastModified: 0 }
+    for (const [prefix, metadata] of [
+      ['!TelefuncFile:', { ...file, index: unprintable }],
+      ['!TelefuncFile:', { ...file, size: unprintable }],
+      ['!TelefuncFile:', { index: unprintable }],
+      ['!TelefuncBlob:', { ...file, index: unprintable }],
+      ['!TelefuncBlob:', { index: unprintable }],
+      ['!TelefuncFunction:', { channelId: unprintable }],
+      ['!TelefuncStream:', { channelId: unprintable }],
+    ] as const) {
+      const arg = prefix + JSON.stringify(metadata)
+      const { statusCode } = await sendRawRequest(JSON.stringify({ name: 'on', args: [arg] }), { on: async () => {} })
+      expect(statusCode, arg).toBe(400)
+    }
+    expect(bugs).toEqual([])
+  })
+
   it('preserves real uploads under fields named prototype/constructor and bang-prefixed filenames', async () => {
     const t = shield.type
     const telefunctions = {
@@ -150,33 +170,7 @@ describe('request decoder prototype-pollution protection', () => {
   })
 })
 
-describe('resolveDeferredRevivals placeholder validation', () => {
-  it('refuses to revive or overwrite when the deferred path does not resolve to the exact placeholder entry', () => {
-    const revive = vi.fn(() => ({ value: () => {}, close() {}, abort() {} }))
-    const forgedEntry: DeferredRevival = {
-      type: { prefix: '!TelefuncFunction:', revive },
-      metadata: { channelId: 'c' },
-      path: ['args', '0', 'target'],
-    }
-    const args: unknown[] = [{ target: 'not-the-placeholder' }]
-    const getContext = (): ServerReviverContext => ({
-      registerFile: () => () => new ReadableStream(),
-      createChannel: () => {
-        throw new Error('unexpected')
-      },
-      receiveStream: () => {
-        throw new Error('unexpected')
-      },
-      validators: new Map(),
-    })
-
-    expect(() => resolveDeferredRevivals(args, [forgedEntry], getContext, ({ value }) => value)).toThrow(
-      ProtocolViolationError,
-    )
-    expect(revive).not.toHaveBeenCalled()
-    expect(args[0]).toEqual({ target: 'not-the-placeholder' })
-  })
-
+describe('request encoder', () => {
   it('rejects nesting a request wire type inside another request type metadata on the sender', () => {
     const outerType: ReplacerType<
       TypeContract<{ __outer: true; inner: unknown }, unknown, { inner: unknown }>,
@@ -202,45 +196,5 @@ describe('resolveDeferredRevivals placeholder validation', () => {
     expect(() => stringify({ name: 'f', args: [{ __outer: true, inner: new Blob(['x']) }] }, { replacer })).toThrow(
       /cannot be nested inside another request type's metadata/,
     )
-  })
-})
-
-describe('set() and get() own-property traversal hardening', () => {
-  it('rejects inherited hops, non-object/null hops, and empty paths in set() without blocking own keys', () => {
-    const root: Record<string, unknown> = { nested: { ok: 1 }, nil: null, str: 'abc' }
-    expect(() => set(root, [], 'x')).toThrow()
-    expect(() => set(root, ['__proto__', 'polluted'], 'x')).toThrow()
-    expect(() => set(root, ['nested', '__proto__', 'polluted'], 'x')).toThrow()
-    expect(() => set(root, ['constructor', 'prototype', 'polluted'], 'x')).toThrow()
-    expect(() => set(root, ['nil', 'x'], 'x')).toThrow()
-    expect(() => set(root, ['str', 'x'], 'x')).toThrow()
-    expect(() => set(root, ['toString', 'x'], 'x')).toThrow()
-    expect(() => set(null, ['a'], 'x')).toThrow()
-    expect(() => set('primitive', ['0'], 'x')).toThrow()
-
-    // Direct `__proto__` leaf defines an own property without changing prototype
-    const target: Record<string, unknown> = {}
-    set(target, ['__proto__'], 'own-value')
-    expect(Object.getPrototypeOf(target)).toBe(Object.prototype)
-    expect(Object.hasOwn(target, '__proto__')).toBe(true)
-    expect(target.__proto__).toBe('own-value')
-
-    // Valid own-property mutation including fields named `prototype` / `constructor`
-    set(root, ['nested', 'ok'], 2)
-    set(root, ['nested', 'prototype'], 'design')
-    expect(root.nested).toEqual({ ok: 2, prototype: 'design' })
-  })
-
-  it('blocks inherited and non-object hops in get() while reading own properties', () => {
-    const root = { nested: { ok: 42, prototype: 'v1' }, nil: null, str: 'abc' }
-    expect(get(root, ['nested', 'ok'])).toBe(42)
-    expect(get(root, ['nested', 'prototype'])).toBe('v1')
-    expect(get(root, ['__proto__'])).toBeUndefined()
-    expect(get(root, ['constructor'])).toBeUndefined()
-    expect(get(root, ['nested', 'constructor'])).toBeUndefined()
-    expect(get(root, ['toString'])).toBeUndefined()
-    expect(get(root, ['str', '0'])).toBeUndefined()
-    expect(get(root, ['str', 'trim'])).toBeUndefined()
-    expect(get(root, ['nil', 'x'], 'fallback')).toBe('fallback')
   })
 })

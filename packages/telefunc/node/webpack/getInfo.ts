@@ -1,30 +1,29 @@
 export { getInfo }
-export { getRoot }
 
-import type { WebpackLoader, Compiler } from './types.js'
 import { assert } from '../../utils/assert.js'
+import { getOrCreate } from '../../utils/getOrCreate.js'
+import { toPosixPath } from '../../utils/path.js'
+import { config } from '../server/serverConfig.js'
+import { getExtensions, type Extensions } from '../shared/extensionImports.js'
+import type { Loader } from './types.js'
 
-function getInfo(loader: WebpackLoader): {
-  id: string
-  root: string
-  isClientSide: boolean
-  isServerSide: boolean
-  isDev: boolean
-} {
-  // Child compilers (e.g. Workbox InjectManifest) use their own names
-  const { name } = loader._compiler
-  const isClientSide = name === 'client'
-  const isServerSide = name === 'server'
-  const root = getRoot(loader._compiler)
-  assert(typeof loader.resource === 'string')
-  const id = loader.resource
-  assert(loader.mode === 'production' || loader.mode === 'development')
-  const isDev = loader.mode === 'development'
-  return { id, root, isClientSide, isServerSide, isDev }
-}
+const extensionsByRoot = new Map<string, Extensions>()
 
-function getRoot(compiler: Compiler): string {
-  assert(typeof compiler.context === 'string')
-  const root = compiler.context
-  return root
+function getInfo(loader: Loader) {
+  if ('_compiler' in loader) {
+    const { name, context: root } = loader._compiler
+    assert(typeof root === 'string')
+    assert(typeof loader.resource === 'string')
+    // Child compilers have their own names. Never send server code to an unknown target.
+    if (loader.resource.includes('.telefunc.')) assert(name === 'client' || name === 'server')
+    const extensions = getOrCreate(extensionsByRoot, root, () => getExtensions(toPosixPath(root)))
+    return { root, isServerSide: name === 'server', extensions }
+  }
+
+  // Turbopack runs its loaders in other processes than `next.config.ts`
+  const { isServerSide, shield } = loader.getOptions()
+  assert(typeof isServerSide === 'boolean')
+  config.shield = shield
+  const root = loader.rootContext
+  return { root, isServerSide, extensions: getExtensions(toPosixPath(root)) }
 }

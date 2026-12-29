@@ -17,7 +17,8 @@
     "@brillout/vite-plugin-server-entry": "^0.7.25",
     "crossws": "^0.4.17",
     "magic-string": "^0.30.17",
-    "ts-morph": "^26.0.0"
+    "ts-morph": "^26.0.0",
+    "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
   "types": "./dist/node/server/index.d.ts",
@@ -132,7 +133,6 @@
     "next": "^16.5.3",
     "react": "^19.2.4",
     "react-streaming": "^0.4.17",
-    "typescript": "^7.0.2",
     "vite": "^8.0.16"
   },
   "peerDependencies": {

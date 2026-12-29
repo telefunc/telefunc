@@ -31,7 +31,7 @@ export type {
   Unsubscribe,
 }
 
-import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { stringify, type Replacer } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
 import { toError } from '../../utils/toError.js'

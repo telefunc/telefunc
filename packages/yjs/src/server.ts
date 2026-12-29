@@ -1,10 +1,18 @@
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
+import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import { DOC_PREFIX } from './contracts.js'
 import type { DocContract } from './contracts.js'
 import { isReadOnly } from './readOnly.js'
 import { ServerDoc } from './ServerDoc.js'
+
+/** A `Y.Doc` is sent as a whole: the build looks for no function inside it. */
+declare module 'yjs' {
+  interface Doc {
+    readonly [TELEFUNC_SHIELDS]: {}
+  }
+}
 
 /** Returns a doc as what this server's doc of its `guid` holds, which its page then stays in step with. */
 const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {

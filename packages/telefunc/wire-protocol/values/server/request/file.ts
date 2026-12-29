@@ -10,7 +10,7 @@ const fileReviver: ReviverType<FileRequestContract, ServerReviverContext> = {
   revive: ({ index, size, type, name, lastModified }, context) => {
     assertProtocol(
       typeof type === 'string' && typeof name === 'string' && Number.isFinite(lastModified),
-      `file ${index} metadata`,
+      'file metadata',
     )
     const stream = context.registerFile(index, size)
     const lazyFile = new LazyFile(size, type, name, lastModified, stream)

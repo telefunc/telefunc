@@ -3,13 +3,14 @@ export { functionReplacer }
 import type { FunctionContract, ReplacerType, ServerReplacerContext } from '../../types.js'
 import { SERIALIZER_PREFIX_FUNCTION, FN_SHIELD_ERROR_KEY } from '../../../constants.js'
 import { ServerChannel } from '../../../channel/server/ServerChannel.js'
-import { logInvalidData, shieldWrappers } from '../../../../node/server/shield.js'
-import { mapMaybePromise } from '../../../../node/server/shield/standardSchema.js'
+import { checkReturnedCall } from '../../../../node/server/shield/check.js'
+import { ShieldRefusal } from '../../../../node/server/shield/ShieldRefusal.js'
 import { assert } from '../../../../utils/assert.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
+import { mapMaybePromise } from '../../../../utils/mapMaybePromise.js'
 assertIsNotBrowser()
 
-/** Tells the page that a shield refused its arguments. The server log says why. */
+/** Tells the page that its arguments are refused. The server log says why. */
 const REFUSED = { [FN_SHIELD_ERROR_KEY]: true }
 
 const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = {
@@ -17,21 +18,16 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
   detect(value): value is FunctionContract['value'] {
     return typeof value === 'function'
   },
-  replace(fn, { registerChannel, answerCall, validators, shieldCtx, maxFrameBytes }) {
+  replace(fn, { registerChannel, answerCall, later, maxFrameBytes }) {
     const channel = new FunctionChannel({ ack: true })
     registerChannel(channel)
-    const wrapper = shieldWrappers.get(fn)
-    const validateArgs = validators.get('args')
     channel.listen((args) =>
-      answerCall(() => {
-        if (validateArgs && validateArgs(...args) !== true) return REFUSED
-        if (!wrapper) return fn(...args)
-        return mapMaybePromise(wrapper.parse([...args]), (parsed) => {
-          if (typeof parsed !== 'string') return wrapper.handler(...parsed)
-          logInvalidData('args', parsed, shieldCtx)
-          return REFUSED
-        })
-      }),
+      answerCall(() =>
+        mapMaybePromise(checkReturnedCall(fn, args, later), (checked) => {
+          if (checked instanceof ShieldRefusal) return REFUSED
+          return checked.handler(...checked.args)
+        }),
+      ),
     )
     const metadata: FunctionContract['metadata'] = { channelId: channel.id }
     if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes

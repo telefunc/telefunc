@@ -1,23 +1,26 @@
-export type { Loader }
-export type { WebpackLoader }
-export type { Compiler }
+export type { Loader, FilesLoader }
 
+import type { config } from '../server/serverConfig.js'
 import type { SourceMap } from '../shared/transformer/transformModule.js'
 
-// Subset of `import type { LoaderDefinitionFunction } from 'webpack'`, which Turbopack provides too
-type Loader = {
+// Subset of webpack's LoaderContext, also provided by Turbopack
+type FilesLoader = {
   resource: string
   rootContext: string
-  getOptions: () => unknown
-  addDependency: (file: string) => void
-  mode: 'production' | 'development'
-  // https://webpack.js.org/api/loaders/#thiscallback
-  callback: (err: Error | null, content?: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
 }
-type WebpackLoader = Loader & { _compiler: Compiler }
 
-type Compiler = {
-  name: string
-  context: string
-  hooks: any
+type Loader = (Webpack | Turbopack) & {
+  resource: string
+  mode: 'production' | 'development'
+  async: () => (err: Error | null, content?: string, sourceMap?: SourceMap) => void
+  addDependency: (file: string) => void
+}
+
+type Webpack = {
+  _compiler: { name: string; context: string }
+}
+
+type Turbopack = {
+  rootContext: string
+  getOptions: () => { isServerSide: boolean; shield: NonNullable<typeof config.shield> }
 }

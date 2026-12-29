@@ -1,5 +1,6 @@
 // Every add-on: Room (`@telefunc/room`), `@telefunc/rxjs`, `@telefunc/redis` and `@telefunc/live`.
-export type { TELEFUNC_SHIELDS } from '../shared/transformer/generateShield/shieldKey.js'
+export type { TELEFUNC_SHIELDS } from '../shared/transformer/shields/compiler/shieldKey.js'
+export { LaterCheck } from './shield/LaterCheck.js'
 export type { OrderingInfo } from '../../wire-protocol/backend/driverOrdering.js'
 export { tetherTo, untether } from '../../utils/wrapProxy.js'
 export { invokeChannelListener, soleAnswer } from './context/invokeWithoutContext.js'
