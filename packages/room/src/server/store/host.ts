@@ -6,7 +6,7 @@ import type { HostHolder, HostRecord } from '../../shared/protocol.js'
 import { fieldsOf, hostRecordOf } from '../../shared/readers.js'
 import type { RoomIncarnationId, RoomMemberRecord } from '../common/protocol.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
-import { HOST_CELL_KEY, hostClaimCellKey, leaseCellKey, memberCellKey, memberLeaseCellKey } from './cells.js'
+import { HOST_CELL_KEY, hostClaimCellKey, memberCellKey, memberLeaseCellKey } from './cells.js'
 import { runOperation } from './operations.js'
 import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 
@@ -28,12 +28,13 @@ type TakeHostArgs = {
   /** The run's own, never used before. */
   claim: string
   server: string | null
-  /** The claim whose server was found gone: taken from it though its lease is live. */
+  /** The claim whose server was found gone: taken from it though its lease is there. */
   gone: string | null
   now: number
 }
 
-/** The host's record once it ran: held by `claim`, unless another run's server is there. */
+/** The host's record once it ran: held by `claim`, unless another server hosts it. The end
+ *  of a lease ends its holder too, so whether that lease lapsed isn't asked. */
 const TAKE_HOST: RoomOperation<'takeHost', TakeHostArgs, HostRecord | 'lease-lost'> = {
   name: 'takeHost',
   plan(tx, { id, lease, claim, server, gone, now }) {
@@ -41,9 +42,7 @@ const TAKE_HOST: RoomOperation<'takeHost', TakeHostArgs, HostRecord | 'lease-los
     if (leaseWrites === null) return 'lease-lost'
     const record = hostRecordIn(tx.cell(HOST_CELL_KEY)) ?? { turn: 0, joinedAt: now, holder: null }
     const { turn, joinedAt, holder } = record
-    if (holder !== null && holder.claim !== gone && holder.lease !== lease.id && isLive(tx, holder.lease)) {
-      return record
-    }
+    if (holder !== null && holder.claim !== gone && holder.lease !== lease.id) return record
     for (const mutation of leaseWrites) tx.write(mutation)
     if (holder !== null) tx.write({ key: hostClaimCellKey(holder.claim), bytes: null })
     if (turn === 0) {
@@ -56,11 +55,6 @@ const TAKE_HOST: RoomOperation<'takeHost', TakeHostArgs, HostRecord | 'lease-los
     if (server !== null) taker.server = server
     return hostChanged(tx, { turn: turn + 1, joinedAt, holder: taker })
   },
-}
-
-function isLive(tx: OperationTx, lease: string): boolean {
-  const key = leaseCellKey(lease)
-  return tx.cell(key) !== undefined && !tx.lapsed(key)
 }
 
 function hostChanged(tx: OperationTx, record: HostRecord): HostRecord {
