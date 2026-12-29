@@ -4,19 +4,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFileSystemLayer } from 'typescript/fs'
-import type {
-  API,
-  Checker,
-  FileNotifications,
-  Program as Compiled,
-  Snapshot,
-  SyntheticProjectId,
-} from 'typescript/async'
+import type { API, Checker, Program as Compiled, Snapshot, SyntheticProjectId } from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
 import { isTelefuncFilePath } from '../../../../../utils/isTelefuncFilePath.js'
 import { isTypeScriptFile } from '../../../../../utils/isTypeScriptFile.js'
 import { toPosixPath } from '../../../../../utils/path.js'
-import { AppFiles, type Changes } from './AppFiles.js'
+import { addTimes, AppFiles, type Changes, type Times } from './AppFiles.js'
 import { Declarations } from './Declarations.js'
 import { NamedTypes } from './NamedTypes.js'
 
@@ -62,7 +55,7 @@ class Program {
       return
     }
     // Not in a build: it takes a look at each file of the app.
-    let changes: Changes = { changed: [], deleted: [] }
+    let changes: Changes = { changed: [], deleted: [], times: new Map() }
     if (canChange) changes = this.current.files.findChanges()
     if (!isNew && !this.isStale && changes.changed.length === 0 && changes.deleted.length === 0) return
     this.current = await this.reload(this.current, changes)
@@ -105,36 +98,45 @@ class Program {
   }
 
   private async load(): Promise<Loaded> {
-    const { settings, fileSystem } = await this.prepare()
+    const times: Times = new Map()
+    const { settings, fileSystem } = await this.prepare(times)
     const snapshot = await this.api.createSnapshot({ createPrograms: [settings], fileSystem })
-    return this.toLoaded(snapshot, snapshot.operation.createdPrograms[0])
+    return this.toLoaded(snapshot, snapshot.operation.createdPrograms[0], times)
   }
 
-  private async reload(before: Loaded, fileNotifications: FileNotifications): Promise<Loaded> {
-    const { settings, fileSystem } = await this.prepare()
+  private async reload(before: Loaded, { changed, deleted, times }: Changes): Promise<Loaded> {
+    const { settings, fileSystem } = await this.prepare(times)
     const { id } = before.compiled
     const reconfigurePrograms = [{ ...settings, id }]
-    const snapshot = await before.snapshot.update({ reconfigurePrograms, fileNotifications, fileSystem })
+    const snapshot = await before.snapshot.update({
+      reconfigurePrograms,
+      fileNotifications: { changed, deleted },
+      fileSystem,
+    })
     const compiled = snapshot.getProgram(id)
     assert(compiled)
     await before.snapshot.dispose()
-    return this.toLoaded(snapshot, compiled)
+    return this.toLoaded(snapshot, compiled, times)
   }
 
-  private async toLoaded(snapshot: Snapshot, compiled: Loaded['compiled']): Promise<Loaded> {
+  private async toLoaded(snapshot: Snapshot, compiled: Loaded['compiled'], times: Times): Promise<Loaded> {
     const [names, namedTypes] = await Promise.all([
       compiled.getSourceFileNames(),
       NamedTypes.load(compiled.getProject().checker, getHelperTypesPath()),
     ])
-    const files = new AppFiles(compiled, names, this.options.tsconfig)
+    const files = new AppFiles(compiled, names, times, this.options.tsconfig)
     return { snapshot, compiled, files, declarations: new Declarations(compiled), namedTypes }
   }
 
-  /** The program: the user's files, all telefunc files, our own types, and those of the installed packages */
-  private async prepare() {
+  /** The program: the user's files, all telefunc files, our own types, and those of the installed packages. `times` gets
+   *  the files' times before TypeScript reads them. */
+  private async prepare(times: Times) {
+    const { tsconfig } = this.options
+    if (tsconfig) addTimes(times, [tsconfig])
     const { fileNames, options } = await this.readConfig()
     for (const file of fileNames) if (isTelefuncFilePath(file) && isTypeScriptFile(file)) this.telefuncFiles.add(file)
     const rootFiles = new Set([...fileNames, ...this.telefuncFiles, getHelperTypesPath(), this.extensionsFile])
+    addTimes(times, rootFiles)
     return {
       settings: { rootFiles: [...rootFiles], compilerOptions: { ...options, ...FORCED_OPTIONS } },
       fileSystem: createFileSystemLayer([[this.extensionsFile, this.importExtensions()]]),

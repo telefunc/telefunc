@@ -15,6 +15,7 @@ import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
 import { addPackageType } from '../../../server/shield/types/scalars.js'
 import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
 import { useProgram } from './compiler/Compiler.js'
+import { NamedTypes } from './compiler/NamedTypes.js'
 import { examples, type Example } from './examples.fixture.js'
 import { generateShields } from './generateShields.js'
 
@@ -274,6 +275,31 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   write('todo.ts', `export interface Todo { text: string }`)
   await load('edited.telefunc.ts')
   expect(await isCallAccepted(onSave, [{ text: 'a' }])).toBe(true)
+})
+
+it('reads a file again that was saved while TypeScript was reading it', async () => {
+  write('imported/id.ts', 'export type Id = number')
+  write('raced.telefunc.ts', `import type { Id } from './imported/id'\nexport async function onSave(id: Id) {}`)
+  const { onSave } = await load('raced.telefunc.ts')
+  // TypeScript has read the files once our own types are looked up in the program.
+  const saveMeanwhile = (type: string) => {
+    const { load } = NamedTypes
+    vi.spyOn(NamedTypes, 'load').mockImplementationOnce((...args) => {
+      write('imported/id.ts', `export type Id = ${type}`)
+      return load(...args)
+    })
+  }
+  for (const [type, value] of [
+    ['string', 'a'],
+    ['boolean', true],
+  ] as const) {
+    write('imported/id.ts', `export type Id = 'something else'`)
+    saveMeanwhile(type)
+    await load('raced.telefunc.ts')
+    expect(await isCallAccepted(onSave, [value]), type).toBe(false)
+    await load('raced.telefunc.ts')
+    expect(await isCallAccepted(onSave, [value]), type).toBe(true)
+  }
 })
 
 it('reads a telefunc file again that was deleted and comes back', async () => {
