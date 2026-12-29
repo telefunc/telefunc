@@ -119,7 +119,8 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       const key = `limits-${i}`
       const received: unknown[] = []
-      await Broadcast.subscribe(key, (message) => void received.push(message)).opened
+      const subscription = Broadcast.subscribe(key, (message) => void received.push(message))
+      await subscription.opened
       command.to('')
       await vi.waitFor(() => expect(Room.get(key)).rejects.toThrow())
       config.broadcast = { reconnectTimeout: 1_000, maxMemory: 30_000 }
@@ -142,9 +143,11 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       await vi.waitFor(() => Broadcast.publish(key, 'after'), { timeout: 10_000 })
       await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 })
       // Its own new subscription is waited for all the same.
-      Broadcast.subscribe(`${key}-new`, (message) => void received.push(message))
+      const newSubscription = Broadcast.subscribe(`${key}-new`, (message) => void received.push(message))
       await Broadcast.publish(`${key}-new`, 'new')
       await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 10_000 })
+      subscription()
+      newSubscription()
       logged.mockRestore()
       admin.disconnect()
 
