@@ -33,20 +33,14 @@ class ConnectedPage {
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
-  readonly carets: CaretFeed
+  carets?: CaretFeed
 
   constructor(
     private readonly doc: Y.Doc,
     readonly channel: Pick<ServerChannel, 'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'>,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
-  ) {
-    this.carets = new CaretFeed({
-      mayRead: () => this.mayRead(),
-      send: (message) => this.deliver(message),
-      metaOf: owner.metaOf,
-    })
-  }
+  ) {}
 
   /** Takes what the page sends, in the order it arrives, once `hasJoined` tells that the page has this doc. */
   listen(hasJoined: Promise<boolean>): void {
@@ -68,7 +62,11 @@ class ConnectedPage {
   /** Whether the message is about carets. */
   private takeCarets(message: Uint8Array): boolean {
     if (isWatch(message)) {
-      this.carets.start()
+      this.carets ??= new CaretFeed({
+        mayRead: () => this.mayRead(),
+        send: (message) => this.deliver(message),
+        metaOf: this.owner.metaOf,
+      })
       this.owner.onWatch()
       return true
     }

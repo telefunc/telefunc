@@ -170,7 +170,7 @@ class ServerDoc {
         everyEdit ??= messageOf(edits)
         page.sendEdit(everyEdit)
       }
-      page.carets.send(this.carets.forPage(page, carets))
+      if (carets.length > 0) page.carets?.send(this.carets.forPage(page, carets))
     }
   }
 
@@ -190,7 +190,7 @@ class ServerDoc {
         if (state === null || this.servers.allowsCaret(id, me)) this.carets.setAt(page, caret)
         this.tick.due()
       },
-      onWatch: () => page.carets.send(this.carets.forPage(page, this.carets.all)),
+      onWatch: () => page.carets?.send(this.carets.forPage(page, this.carets.all)),
       metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
     const hasJoined = this.join(held, page).catch((error) => {

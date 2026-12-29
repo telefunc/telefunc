@@ -15,7 +15,6 @@ type Page = {
 /** What a page is told of the carets of others, from when it shows them. One message at a time: a caret that moves
  *  meanwhile is sent once, where it is then. */
 class CaretFeed {
-  private hasStarted = false
   private isSending = false
   private readonly unsent = new Map<string, Caret>()
   /** What the page was told last of each participant. */
@@ -23,12 +22,7 @@ class CaretFeed {
 
   constructor(private readonly page: Page) {}
 
-  start(): void {
-    this.hasStarted = true
-  }
-
   send(carets: Caret[]): void {
-    if (!this.hasStarted) return
     for (const caret of carets) if (this.isNews(caret)) this.unsent.set(caret[0], caret)
     if (this.unsent.size > 0 && !this.isSending) void this.sendUnsent()
   }

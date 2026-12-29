@@ -18,9 +18,6 @@ type Shown = { state: string; meta: ParticipantMeta }
 const awarenesses = new WeakMap<Me, WeakMap<PageDoc, Awareness>>()
 const watching = new WeakMap<PageDoc, Awareness>()
 
-// A page that drops its doc without closing it no longer has it open
-const dropped = new FinalizationRegistry<() => void>((stop) => stop())
-
 /** The awareness of `me` in `doc`, whose local state the others see until `me` leaves the room. */
 function awarenessOf(doc: PageDoc, me: Me): Awareness {
   const ofMe = awarenesses.get(me) ?? new WeakMap<PageDoc, Awareness>()
@@ -83,18 +80,9 @@ function follow(carets: PageCarets, awareness: Awareness): void {
   // The server knows who is online, so nobody needs to repeat an unchanged state, nor times out for not doing so
   clearInterval(awareness._checkInterval)
   const shown = new Map<number, Shown>()
-  const update = whileHeld(awareness, (awareness) => {
-    show(awareness, shown, shownIn(carets, awareness.doc.clientID))
-  })
+  const update = () => show(awareness, shown, shownIn(carets, awareness.doc.clientID))
   update()
-  const stopWatching = carets.watch(update)
-  // Holds neither the awareness nor its doc, which would otherwise never be collected
-  const stop = () => {
-    dropped.unregister(stop)
-    stopWatching()
-  }
-  awareness.on('destroy', stop)
-  dropped.register(awareness, stop, stop)
+  awareness.on('destroy', carets.watch(update))
 }
 
 /** The carets of others by Yjs client. Of two participants with one ID, as when a page lost its server and joined

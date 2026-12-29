@@ -9,8 +9,8 @@ class ServerCarets {
   /** The pages here, by the participant whose caret they show. */
   private readonly pages = new Map<string, ConnectedPage>()
   /** What changed since `takeChanges()`, and the part of it that other servers don't know. */
-  private changed = new Map<string, Caret>()
-  private untold = new Map<string, Caret>()
+  private readonly changed = new Map<string, Caret>()
+  private readonly untold = new Map<string, Caret>()
 
   /** `page` shows the caret of a participant it holds, or takes it away. */
   setAt(page: ConnectedPage, caret: Caret): void {
@@ -34,7 +34,7 @@ class ServerCarets {
 
   /** The page has the doc open no more. */
   pageLeft(page: ConnectedPage): void {
-    for (const [me, at] of [...this.pages]) if (at === page) this.setAt(page, [me, 0, null])
+    for (const [me, at] of this.pages) if (at === page) this.setAt(page, [me, 0, null])
   }
 
   /** Someone joined, or has another `meta`. */
@@ -43,10 +43,11 @@ class ServerCarets {
   }
 
   takeChanges(): { changed: Caret[]; untold: Caret[] } {
-    const { changed, untold } = this
-    this.changed = new Map()
-    this.untold = new Map()
-    return { changed: [...changed.values()], untold: [...untold.values()] }
+    const changed = [...this.changed.values()]
+    const untold = [...this.untold.values()]
+    this.changed.clear()
+    this.untold.clear()
+    return { changed, untold }
   }
 
   get all(): Caret[] {
