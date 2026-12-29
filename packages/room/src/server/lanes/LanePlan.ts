@@ -758,7 +758,11 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       // A lane that goes pending may miss a relay; forgotten now, not once ready,
       // as one may come while it is lost.
       if (pending) this.presenceExchange.forgetRelayed()
-      else if (lane.wanted) this.presenceExchange.ask()
+      else if (lane.wanted) {
+        this.presenceExchange.ask()
+        // Others may have asked while this server was away.
+        if (this.cutLanes.has(lane)) this.presenceExchange.relayOwned()
+      }
       return
     }
     if (address.kind === 'control') {
