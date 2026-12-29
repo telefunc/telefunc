@@ -1235,6 +1235,8 @@ function testRoom(lane: LaneView) {
             members: ['Alice', 'Bob (you) (reconnecting…)'],
           })
           expect(await bob.activity('Bob')).deep.equal(['Bob lost connection'])
+          expect(await bob.tab.textContent('#chat-room-status')).toBe('Reconnecting…')
+          expect(await bob.activity('The room')).deep.equal(['The room dropped: false, false'])
           expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: reconnecting…')
         })
         await alice.tab.click('#chat-members button:has-text("Bob")')
@@ -1252,6 +1254,11 @@ function testRoom(lane: LaneView) {
         const bobBack = async () => {
           expect(await bob.sees()).deep.equal({ status: 'Connected', members: ['Alice', 'Bob (you)'] })
           expect(await bob.activity('Bob')).deep.equal(['Bob lost connection', 'Bob is connected again'])
+          expect(await bob.tab.textContent('#chat-room-status')).toBe('Connected')
+          expect(await bob.activity('The room')).deep.equal([
+            'The room dropped: false, false',
+            'The room is back: true, true',
+          ])
           expect(await bob.tab.textContent('#chat-profile')).toBe('Bob: online')
         }
         await autoRetry(bobBack)

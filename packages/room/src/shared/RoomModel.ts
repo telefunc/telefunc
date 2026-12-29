@@ -139,6 +139,8 @@ class RoomModel {
   private _rosterKnown: boolean
   /** How the room closed for this model; `null` while it is open. */
   private _closedCause: LeaveCause | null = null
+  /** Whether this side reaches the room: a page while its connection is up, a server always. */
+  private reachesRoom = true
   private seedCount = 0
 
   constructor(opts: RoomModelOptions) {
@@ -163,6 +165,17 @@ class RoomModel {
 
   get closedCause(): LeaveCause | null {
     return this._closedCause
+  }
+
+  /** Whether the room is open and this side reaches it. */
+  get connected(): boolean {
+    return this.reachesRoom && !this.closed
+  }
+
+  setConnected(connected: boolean): void {
+    if (this.closed || connected === this.reachesRoom) return
+    this.reachesRoom = connected
+    this.bumpState()
   }
 
   /** Whether this model holds the authoritative member list (vs just a count). */

@@ -639,6 +639,8 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
+    // Its `onChange()` listeners see it left before they go.
+    this.tellChanged()
     fireAll(this.leaveListeners, [ownedCause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }

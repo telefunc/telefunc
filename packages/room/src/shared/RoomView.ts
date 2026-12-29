@@ -150,6 +150,7 @@ class RoomRemotes {
       meta: model.meta,
       count: model.count,
       isClosed: model.closed,
+      isConnected: model.connected,
       participants,
     })
     untether(value) // holding a snapshot must not keep the room's wrapper alive
@@ -335,6 +336,10 @@ class RoomView {
     return this._read.state.model.closed
   }
 
+  get isConnected(): boolean {
+    return this._read.state.model.connected
+  }
+
   getParticipant(id: string): RemoteParticipant | null {
     return this._read.get(id)
   }
@@ -381,6 +386,14 @@ class RoomView {
   onClose(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
     return remotes.state.onClose((cause) => callback(ownDeliveredCause(cause)), options, remotes.adder)
+  }
+
+  onDisconnect(callback: () => void, options?: ListenerOptions): () => void {
+    return this._remotes.state.onDisconnect(callback, options, this._remotes.adder)
+  }
+
+  onReconnect(callback: () => void, options?: ListenerOptions): () => void {
+    return this._remotes.state.onReconnect(callback, options, this._remotes.adder)
   }
 
   onChange(callback: (snapshot: RoomSnapshotView) => void, options?: ListenerOptions): () => void {

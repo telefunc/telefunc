@@ -146,9 +146,9 @@ class ServerLocalParticipant extends ParticipantBase<RoomHandle> {
     this.metaMirror?.rewound()
   }
 
-  /** As the room accepted it: always true for one no page holds. */
+  /** As the room accepted it: true until it leaves for one no page holds. */
   get isConnected(): boolean {
-    return this.memberMeta.connected
+    return !this._left && this.memberMeta.connected
   }
 
   override _acceptMeta(update: MemberMetaUpdate): boolean {

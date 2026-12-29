@@ -231,6 +231,7 @@ type RoomSnapshotView<
   readonly meta: ReadonlyMeta<M>
   readonly count: number
   readonly isClosed: boolean
+  readonly isConnected: boolean
   /** Each participant as of the snapshot: its methods, and its fields as
    *  they were. A participant that changed since the last snapshot is a
    *  new object, every other one the same. */
@@ -332,6 +333,10 @@ type Room<
   readonly isEmpty: boolean
   readonly isClosed: boolean
 
+  /** Whether the page reaches the room: false until its connection opens, while it is lost,
+   *  and once the room closed. On a server, true until the room closes. */
+  readonly isConnected: boolean
+
   /** Join the room, optionally with your participant `meta`. Returns your
    *  own participant handle. */
   join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
@@ -382,9 +387,14 @@ type Room<
    *  that it can't miss than the server holds for it). */
   onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
 
+  /** The page can't reach the room; it reconnects by itself. Never on a server. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The page reaches the room again. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+
   /** Anything `snapshot()` shows changed: someone joined or left, a
    *  participant's `meta`, connection or a field a package adds, the room's
-   *  `meta`, or the room closed. Gets the new `snapshot()`. */
+   *  `meta` or connection, or the room closed. Gets the new `snapshot()`. */
   onChange(
     callback: (snapshot: RoomSnapshotView<M, P, Pub, Pres>) => void,
     options?: { signal?: AbortSignal },
@@ -415,7 +425,7 @@ interface LocalParticipant<
   /** Whether the messages you publish are delivered back to the room
    *  object on your side. Set at `join()`. */
   readonly selfDelivery: boolean
-  /** False while the page holding you can't reach the room. */
+  /** False while the page holding you can't reach the room, and once you left. */
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */

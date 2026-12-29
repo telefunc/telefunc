@@ -152,6 +152,8 @@ class RoomState {
 
   private readonly emptyListeners: Listeners<() => void> = new Listeners()
   private readonly closeListeners: Listeners<(cause: LeaveCause) => void> = new Listeners()
+  private readonly disconnectListeners: Listeners<() => void> = new Listeners()
+  private readonly reconnectListeners: Listeners<() => void> = new Listeners()
   /** The package fields' `onPrivate()` callbacks, by field. */
   private readonly privateListeners = new Map<string, Listeners<(from: string, data: unknown) => void>>()
   private _listenerCount = 0
@@ -271,6 +273,14 @@ class RoomState {
     return replayToLateListener(cb, [cause], opts, this.reportError)
   }
 
+  onDisconnect(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    return this.register(this.disconnectListeners, cb, { adder, options: opts })
+  }
+
+  onReconnect(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    return this.register(this.reconnectListeners, cb, { adder, options: opts })
+  }
+
   onChange(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
@@ -354,6 +364,16 @@ class RoomState {
     this.releaseMemberListeners(entry)
     if (entry.hidden) return
     if (this.model.count === 0) fireAll(this.emptyListeners, [], this.reportError)
+  }
+
+  /** The page's connection to the room dropped, which its model shows already. */
+  disconnected(): void {
+    fireAll(this.disconnectListeners, [], this.reportError)
+  }
+
+  /** The page's connection to the room is back. */
+  reconnected(): void {
+    fireAll(this.reconnectListeners, [], this.reportError)
   }
 
   connectionChanged(entry: MemberEntry): void {

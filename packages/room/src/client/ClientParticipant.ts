@@ -32,7 +32,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
   private handle: WeakRef<LocalParticipant> | null = null
 
   get isConnected(): boolean {
-    return this.link.isConnected
+    return !this._left && this.link.isConnected
   }
 
   /** Holds the room it joined through open, as a listener on that room does. */
