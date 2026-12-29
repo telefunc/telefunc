@@ -278,7 +278,7 @@ Use `Room.host()` to run a game on one server at a time. If that server stops, a
 // Environment: server
 
 import { Room, type LocalParticipant } from '@telefunc/room'
-import { createGame, type GameState } from './game'
+import { createGame, type GameState } from './engine'
 
 export async function onJoinGame(gameId: string) {
   const room = await Room.getOrCreate(`game:${gameId}`)
@@ -344,7 +344,7 @@ Someone who falls behind skips to the latest frame, and someone who joins later 
 
 ## Put it online
 
-On one server, there's nothing to set up. With several, add <Link href="/redis">Redis</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
+On one server, there's nothing to set up. With several, <Link href="/stream/scale">set up Redis and sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
 
 ## See also
 

@@ -35,7 +35,7 @@ For <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbac
 | Value | How it travels |
 |---|---|
 | `['sse', 'ws']` | Starts with Server-Sent Events, and moves to WebSocket in the background if your server supports it |
-| `['sse']` | Server-Sent Events only, which any proxy lets through |
+| `['sse']` | Server-Sent Events only. <Link href="/stream/scale#nginx">Turn off proxy buffering</Link>. |
 | `['ws']` | WebSocket only |
 
 WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. <Link href="/serve">`serve()`</Link> doesn't support it.

@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-When a server reconnects to <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order. Telefunc sends the reliable messages it queued during the outage.
+When a server reconnects to <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order. With Redis, Telefunc also sends the reliable messages it queued during the outage.
 
 To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
 

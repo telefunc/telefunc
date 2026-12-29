@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Your functions run on [Cloudflare Workers](https://www.cloudflare.com/products/workers/) as they are, close to the people who use them. Rooms and other live connections need one thing more: a [Durable Object](https://developers.cloudflare.com/durable-objects/) that keeps the connections. Telefunc brings it, and you add it to your Worker's configuration.
+For plain calls and async generators, use <Link href="/serve">`serve()`</Link>. For rooms and other live connections, add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-objects/) to your Worker.
 
 ## Setup
 
@@ -84,8 +84,6 @@ Add your page as `index.html`, next to `vite.config.ts`:
 Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to put it online.
 
 The first run writes the types of your Worker, such as `Env`, to `.cloudflare/types`. Add that folder to `include` in your `tsconfig.json`.
-
-If your functions only take and return data, or streams such as an `async function*`, you don't need the Durable Object. See <Link href="/serve" />.
 
 ## Context
 
