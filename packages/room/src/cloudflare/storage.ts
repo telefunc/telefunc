@@ -560,7 +560,8 @@ function writeCell(sql: SqlStore, { inc, mutation, version, now }: CellWrite): v
 }
 
 /** Writes the cell a server keeps again; false where it isn't there. */
-function keepCell(sql: SqlStore, inc: string, { key, bytes, lapsesInMs }: KeptCell, now: number): boolean {
+function keepCell(sql: SqlStore, inc: string, cell: KeptCell, now: number): boolean {
+  const { key, bytes, lapsesInMs } = cell
   if (cellRow(sql, inc, key) === undefined) return false
   sql.exec('UPDATE cell SET bytes = ?, lapses_at = ? WHERE inc = ? AND key = ?', bytes, now + lapsesInMs, inc, key)
   return true
