@@ -81,23 +81,7 @@ class TypeReader {
     if (name === 'array') return yield* this.lists.read(type, at)
     if (name === 'map' || name === 'set') return yield* this.readCollection(name, properties, at)
     if (name) return name
-    const sent = yield* this.readToJson(properties, at)
-    if (sent !== undefined) return sent
     return yield* this.readFields(type, properties, at)
-  }
-
-  /** What a returned object sends instead of itself: the fields of a Mongoose document lead to all its types. */
-  private *readToJson(properties: readonly Symbol[], at: Task): Questions<Ref | undefined> {
-    const { checker } = this.program
-    const toJson = properties.find((property) => property.name === 'toJSON')
-    if (!toJson || at.position !== 'returned') return undefined
-    const type = yield* checker.getTypeOfSymbol.gen(toJson)
-    const signatures = yield* checker.getSignaturesOfType.gen(type, SignatureKind.Call)
-    if (signatures.length === 0) return undefined
-    const answer = yield* this.functions.readAnswers(signatures, inside(at, 'toJSON'))
-    // `toJSON(): this`
-    if (answer === at.place) return undefined
-    return answer
   }
 
   private *readFields(type: Type, properties: readonly Symbol[], at: At): Questions<Entry | Ref> {
