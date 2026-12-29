@@ -56,7 +56,7 @@ liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), d
 
 ## 3. Return a live query
 
-```ts
+```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
@@ -78,7 +78,7 @@ export async function onAddTodo(text: string) {
 
 `onAddTodo()` writes as usual. Your permission check runs each time the list loads again, so people only see their own to-dos.
 
-A live telefunction runs again whenever its data changes, so keep it read-only.
+Return the live query directly. Telefunc calls the function again when the data changes, so keep it read-only. To return several results, <Link href="#return-several-queries-as-one">combine them with `derived()`</Link>.
 
 `.live()` always goes at the end, with every library:
 
@@ -133,6 +133,10 @@ Add a to-do in one tab, and it appears in the other. If your function takes argu
 In an infinite query, your function gets the page's parameter last, and only the pages that changed load again:
 
 ```tsx
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onGetPosts } from './Posts.telefunc'
+
 const { data, fetchNextPage } = useInfiniteQuery({
   queryKey: ['posts', topic],
   queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
@@ -154,7 +158,7 @@ render(todos.data)
 todos.onChange(() => render(todos.data))
 ```
 
-In React, that's `useSyncExternalStore(todos.onChange, () => todos.data)`. For Angular's signals, see <Link href="/angular#live-data" />. To load the data yourself, use `todos.onStale()` in place of `onChange()`. Use `todos.onClose()` to hear when the connection is lost for good, and `todos.close()` to stop early.
+In React, that's `useSyncExternalStore(todos.onChange, () => todos.data)`. For Angular's signals, see <Link href="/angular#live-data" />. To load the data yourself, use `todos.onStale()` in place of `onChange()`. You can <Link href="/channel#reconnection">show the connection status</Link> with `todos.isConnected`. Use `todos.onClose()` to hear when the query ends, and `todos.close()` to stop early.
 
 ## Return several queries as one
 
