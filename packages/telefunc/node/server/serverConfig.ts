@@ -396,10 +396,10 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The names of the settings this process has set that a server reads. The build reads `shield`, and an extension adds
- *  itself to `extensions`. */
+/** The names of the settings this process has set that a production server reads. The build reads `shield`, only
+ *  development reads `disableNamingConvention`, and an extension adds itself to `extensions`. */
 function getServerSettings(): string[] {
-  const { shield, extensions, ...settings } = configState
+  const { shield, disableNamingConvention, extensions, ...settings } = configState
   const names: string[] = []
   for (const [name, value] of Object.entries(settings)) {
     // `stream`, `channel` and `broadcast` are empty until the user sets them.

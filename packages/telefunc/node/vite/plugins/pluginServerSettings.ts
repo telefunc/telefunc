@@ -13,8 +13,7 @@ function pluginServerSettings(): Plugin[] {
       // After `configResolved()`, where another plugin may set them
       buildStart: {
         handler() {
-          // A production server doesn't read it
-          assertNotSet(getServerSettings().filter((name) => name !== 'disableNamingConvention'))
+          assertNotSet()
         },
       },
     },
@@ -25,7 +24,7 @@ function pluginServerSettings(): Plugin[] {
         handler({ environments }) {
           // A server that runs inside Vite's process sees them
           if (Object.values(environments).every(runsInVite)) return
-          assertNotSet(getServerSettings())
+          assertNotSet()
         },
       },
     },
@@ -36,7 +35,8 @@ function runsInVite(environment: DevEnvironment): boolean {
   return environment.config.consumer === 'client' || isRunnableDevEnvironment(environment)
 }
 
-function assertNotSet(settings: string[]): void {
+function assertNotSet(): void {
+  const settings = getServerSettings()
   const names = settings.map((name) => `config.${name}`).join(', ')
   assertUsage(settings.length === 0, `Set ${names} in your server file, instead of your Vite config`)
 }
