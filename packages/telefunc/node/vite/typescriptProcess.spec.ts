@@ -53,6 +53,21 @@ export default { plugins: ${plugins}, ...${JSON.stringify(settings)} }`,
   expect(getArguments(readBuild())).toEqual(['string', 'string'])
 })
 
+it('goes on after it closed TypeScript', { timeout: 60_000 }, async () => {
+  // Nothing else keeps Node from ending while Vite reads its settings.
+  const compiler = fileURLToPath(new URL('../shared/transformer/shields/compiler/Compiler.ts', import.meta.url))
+  write(
+    'vite.config.ts',
+    `import { closeCompiler, useProgram } from ${JSON.stringify(compiler)}
+const [root, telefuncFile] = ${JSON.stringify([root, `${root}/app.telefunc.ts`])}
+await useProgram({ telefuncFile, canChange: false }, { root, extensions: [] }, async () => {})
+await closeCompiler(root)
+export default ${JSON.stringify(settings)}`,
+  )
+  await promisify(execFile)(process.execPath, [viteCli, 'build'], { cwd: root, timeout: 50_000 })
+  expect(readBuild()).toContain('onSave')
+})
+
 describe('reads all files again', { timeout: 60_000 }, () => {
   it('for the next build in the same process', async () => {
     const run = async () => {

@@ -35,8 +35,11 @@ class TypeScriptProcess {
     }
   }
 
-  close(): Promise<void> {
-    return this.api.close()
+  async close(): Promise<void> {
+    const child = await this.child
+    // It asks TypeScript too.
+    if (child) setNodeWaits(child, true)
+    await this.api.close()
   }
 
   private async start(): Promise<ChildProcess | undefined> {
