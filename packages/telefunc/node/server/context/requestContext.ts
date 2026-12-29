@@ -38,6 +38,8 @@ type RequestContext = {
   /** Register a callback that fires when the request lifecycle ends for any reason
    *  (response sent, stream complete, or client disconnect). Fires exactly once. */
   onClose: (cb: () => void) => void
+  /** Settles once the rest of the call's upload is read off: set as the request closes, where the call has an upload. */
+  uploadOver: Promise<void> | undefined
   /** Releases the call's own hold once it has answered. */
   markComplete: () => void
   /** Take a hold (a channel, a stream pump, an inline body) and return its one-shot release.
@@ -127,6 +129,7 @@ function createRequestContext(request: Request): RequestContext {
       }
       closeCallbacks.push(cb)
     },
+    uploadOver: undefined,
     markComplete: releaseCall,
     trackPending() {
       watchClient()

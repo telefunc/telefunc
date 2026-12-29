@@ -1,6 +1,6 @@
 export { testYjs, testYjsLostConnection }
 
-import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
+import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page } from 'playwright-chromium'
 import { cutWire } from '../../control'
 import { defined, navigate, getResult } from '../../e2e-utils'
@@ -12,7 +12,7 @@ async function getPageResult<T = any>(target: Page): Promise<T> {
 }
 
 function testYjs() {
-  test('yjs: two tabs sync a Y.Doc and who has it open, and close() takes the user offline', async () => {
+  test('yjs: two tabs sync a Y.Doc and who has it open, an edit too large is undone, and close() takes the user offline', async () => {
     const guid = `yjs-collab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const urlA = `${getServerUrl()}/yjs?guid=${encodeURIComponent(guid)}&user=Alice&write=hello`
     const urlB = `${getServerUrl()}/yjs?guid=${encodeURIComponent(guid)}&user=Bob&write=${encodeURIComponent(' world')}`
@@ -36,6 +36,7 @@ function testYjs() {
         expect(resB.text).toBe('hello')
         expect(resB.peers).deep.equal(['Alice at 5'])
       })
+      expectLog('Channel message too large', { filter: (log) => log.logSource === 'Browser Error' })
 
       await pageB.click('#test-yjs-write')
       await autoRetry(async () => {

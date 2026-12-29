@@ -73,7 +73,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     },
     responseState: (_key, init) => init(),
     page: 'page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
   }
   const replacer = createStreamingReplacer(
     () => context,

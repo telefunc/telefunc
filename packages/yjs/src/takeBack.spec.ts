@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { DocPage } from './DocPage.js'
 import { PageDoc } from './PageDoc.js'
@@ -216,6 +216,41 @@ test('what was written without a connection arrives, or is undone where it is re
   expect(errors).toBe(1)
 })
 
+test('an edit made without a connection is undone at once where it is too large', async () => {
+  const server = new PageDoc('room', 'doc')
+  const page = openPage(server)
+  let errors = 0
+  page.doc.onError(() => errors++)
+  await page.loseConnection()
+  page.connection.channel.isClosed = true
+  const text = page.doc.getText('text')
+  text.insert(0, 'milk')
+  text.insert(4, 'x'.repeat(2 * MAX_BYTES))
+  await Promise.resolve()
+  expect([text.toString(), errors]).toEqual(['milk', 1])
+  text.insert(4, ' and eggs')
+  page.reconnect('asked')
+  await exchange(page)
+  for (const doc of [page.doc, server]) expect(doc.getText('text').toString()).toBe('milk and eggs')
+  expect(errors).toBe(1)
+})
+
+test('a page keeps its doc where a server that lost it accepts no message as large', async () => {
+  const server = new PageDoc('room', 'doc')
+  const page = openPage(server)
+  const photos = page.doc.getArray<string>('photos')
+  for (const photo of ['a', 'b']) photos.push([photo.repeat(0.6 * MAX_BYTES)])
+  await exchange(page)
+  await page.loseConnection()
+  vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+  expect(page.reconnect('asked', new PageDoc('room', 'doc'))).toBe(false)
+  expect(photos.length).toBe(2)
+  photos.push(['c'])
+  page.reconnect('asked', server)
+  await exchange(page)
+  expect(server.getArray('photos').toArray()).toEqual(photos.toArray())
+})
+
 test('a page that is not allowed to edit is told once, and not again when it opens the doc again', async () => {
   const page = openPage(new PageDoc('room', 'doc'))
   page.may.edit = false
@@ -284,14 +319,16 @@ function openPage(server: PageDoc, edits: Edits = 'asked') {
       channel.isConnected = false
       for (const { queue } of [toServer, toPage]) queue.length = 0
     },
-    reconnect(newEdits: Edits) {
+    reconnect(newEdits: Edits, newServer = server) {
       edits = newEdits
+      server = newServer
       this.connection.serverChannel.isClosed = true
       const update = Y.encodeStateAsUpdate(server)
       this.connection = openConnection(server, edits, may)
       this.connection.toPage.listen((message) => pageEdits.receive(message))
-      pageEdits.reconnect(this.connection.channel, edits, update)
-      Y.applyUpdate(doc, update, this.connection.channel)
+      const isSynced = pageEdits.reconnect(this.connection.channel, edits, update)
+      if (isSynced) Y.applyUpdate(doc, update, this.connection.channel)
+      return isSynced
     },
   }
 }
@@ -315,9 +352,12 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
   const channel = {
     isClosed: false,
     isConnected: true,
+    _assertFits(message: Uint8Array) {
+      if (message.byteLength > MAX_BYTES) throw new Error('Too large')
+    },
     sendBinary(message: Uint8Array) {
       if (this.isClosed) throw new Error('Closed')
-      if (message.byteLength > MAX_BYTES) throw new Error('Too large')
+      this._assertFits(message)
       if (this.isConnected) void toServer.send(message)
       return Promise.resolve()
     },

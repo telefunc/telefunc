@@ -22,6 +22,7 @@ export type { SseRequestMetadata }
 
 import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
+import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { assertProtocol } from './protocolViolation.js'
 
 const textEncoderInstance = new TextEncoder()
@@ -30,14 +31,21 @@ const textEncoder = {
 }
 const textDecoder = new TextDecoder()
 
-async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
+/** Null past `maxBytes`. */
+async function decodeTextChunks(chunks: AsyncIterable<unknown>, maxBytes: number): Promise<string | null> {
   const decoder = new TextDecoder()
   let text = ''
+  let bytes = 0
   for await (const chunk of chunks) {
-    // A string ends the preceding run of UTF-8 bytes.
-    if (typeof chunk === 'string') text += decoder.decode() + chunk
-    else if (chunk instanceof Uint8Array) text += decoder.decode(chunk, { stream: true })
-    else throw new TypeError('Received non-Uint8Array chunk')
+    if (typeof chunk === 'string') {
+      bytes += utf8ByteLength(chunk)
+      // A string ends the preceding run of UTF-8 bytes.
+      text += decoder.decode() + chunk
+    } else if (chunk instanceof Uint8Array) {
+      bytes += chunk.byteLength
+      text += decoder.decode(chunk, { stream: true })
+    } else throw new TypeError('Received non-Uint8Array chunk')
+    if (bytes > maxBytes) return null
   }
   return text + decoder.decode()
 }

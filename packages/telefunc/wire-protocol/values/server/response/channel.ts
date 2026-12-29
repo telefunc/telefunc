@@ -14,9 +14,9 @@ const channelReplacer: ReplacerType<ChannelContract, ServerReplacerContext> = {
   },
   replace(channel, context) {
     context.registerChannel(channel)
-    const metadata: ChannelContract['metadata'] = { channelId: channel.id }
+    const { maxFrameBytes } = context
+    const metadata: ChannelContract['metadata'] = { channelId: channel.id, maxFrameBytes }
     if (channel.ack) metadata.ack = channel.ack
-    if (context.maxFrameBytes) metadata.maxFrameBytes = context.maxFrameBytes
     return {
       metadata,
       async close() {

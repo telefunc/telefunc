@@ -24,8 +24,8 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
       name: home.name,
       update: Y.encodeStateAsUpdate(doc),
       edits: editsOf(permissions),
+      maxFrameBytes: context.maxFrameBytes,
     }
-    let { maxFrameBytes = Infinity } = context
     if (doc.isDestroyed) {
       // It was closed since it was opened
       void channel.close()
@@ -33,9 +33,8 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
       const serverDoc = ServerDoc.of(home, doc)
       serverDoc.connect({ channel, page: context.page }, permissions)
       metadata.update = Y.encodeStateAsUpdate(serverDoc.doc)
-      maxFrameBytes = Math.min(maxFrameBytes, serverDoc.maxEditBytes)
+      metadata.maxFrameBytes = Math.min(context.maxFrameBytes, serverDoc.maxEditBytes)
     }
-    if (maxFrameBytes < Infinity) metadata.maxFrameBytes = maxFrameBytes
     return {
       metadata,
       async close() {

@@ -4,7 +4,7 @@ export { getManifestConfig }
 export { applyManifestConfig }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
-export { getAdapterMaxFrameBytes }
+export { fixMaxFrameBytes, getMaxFrameBytes, getMaxMessageFrameBytes }
 export { setRootFromVite }
 export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
@@ -41,13 +41,19 @@ import {
   type StreamTransport,
   TIMER_DELAY_MAX_MS,
   CHANNEL_TRANSPORT,
+  WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../wire-protocol/constants.js'
 import {
   NOT_AN_ORIGIN,
   parseAllowedOrigin,
   type AllowedOrigin,
 } from '../../wire-protocol/channel/server/allowedOrigin.js'
+import { WIRE_MAX_CTRL_FRAME_BYTES } from '../../wire-protocol/wire/payloads.js'
 import { PING_INTERVAL_MAX_MS, reconnectWindowOf } from '../../wire-protocol/wire/pingDeadline.js'
+
+const MAX_PAYLOAD_DEFAULT_BYTES = 1024 ** 2
+/** Less wouldn't hold a call's own metadata. */
+const MAX_PAYLOAD_MIN_BYTES = 1024
 
 /** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
 const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
@@ -174,6 +180,15 @@ type ConfigUser = {
           dev?: boolean
         }
   }
+  /**
+   * The most a page may send at once: the arguments of a call, or one message on a channel. Files and streams don't
+   * count.
+   *
+   * https://telefunc.com/maxPayloadSize
+   *
+   * @default '1m'
+   */
+  maxPayloadSize?: number | string
   /** Default transport for streamed telefunction results when the client doesn't specify one. */
   stream: StreamConfigUser
   /** Enabled transports and runtime settings for Telefunc channels. */
@@ -193,6 +208,7 @@ type ConfigResolved = {
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
+  maxPayloadSize: number
   stream: {
     transport: StreamTransport
   }
@@ -203,7 +219,8 @@ type ConfigResolved = {
 type ServerConfigState = {
   config: ConfigUser
   manifestConfig: Record<string, unknown>
-  adapterMaxFrameBytes: number | undefined
+  adapterMaxFrameBytes: number
+  fixedMaxFrameBytes: number | undefined
   adapterMaxMemory: number | undefined
   defaultMaxMemory: number | undefined
   channelConfigInUse: boolean
@@ -217,8 +234,10 @@ const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfi
   config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
   /** Production manifest settings supply defaults for the app's server config. */
   manifestConfig: {} as Record<string, unknown>,
-  /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
-  adapterMaxFrameBytes: undefined as number | undefined,
+  /** The largest frame the adapter's runtime takes. */
+  adapterMaxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
+  /** The limit of a server that is already running and can't change it (`fixMaxFrameBytes`). */
+  fixedMaxFrameBytes: undefined,
   /** The default of `maxMemory` where the adapter's runtime can't tell what the process may use. */
   adapterMaxMemory: undefined,
   /** The default of `maxMemory` elsewhere: a request reads the config, and this process's memory doesn't change. */
@@ -341,6 +360,7 @@ function getServerConfig(): ConfigResolved {
       if (typeof process == 'undefined' || !hasProp(process, 'cwd')) return null
       return toPosixPath(process.cwd())
     })(),
+    maxPayloadSize: getMaxPayloadSize(),
     stream: {
       transport: configState.stream.transport || DEFAULT_STREAM_TRANSPORT,
     },
@@ -451,8 +471,26 @@ function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number;
   globalObject.adapterMaxMemory = maxMemory
 }
 
-function getAdapterMaxFrameBytes(): number | undefined {
-  return globalObject.adapterMaxFrameBytes
+function getMaxPayloadSize(): number {
+  return parseMemorySize(configState.maxPayloadSize) ?? MAX_PAYLOAD_DEFAULT_BYTES
+}
+
+/** The largest frame that carries a page's message: `config.maxPayloadSize`, or the runtime's limit where it is less. */
+function getMaxMessageFrameBytes(): number {
+  return Math.min(getMaxPayloadSize(), globalObject.adapterMaxFrameBytes)
+}
+
+/** The largest frame of any kind a page sends, and so its largest WebSocket message, as small frames share one of 16 KiB:
+ *  a control frame names every channel the page holds, however small `config.maxPayloadSize`. */
+function getMaxFrameBytes(): number {
+  return Math.max(getMaxMessageFrameBytes(), WIRE_MAX_CTRL_FRAME_BYTES)
+}
+
+/** `getMaxFrameBytes()` for a server that reads it once, as it starts: `config.maxPayloadSize` can't pass it from then
+ *  on. */
+function fixMaxFrameBytes(): number {
+  globalObject.fixedMaxFrameBytes = getMaxFrameBytes()
+  return globalObject.fixedMaxFrameBytes
 }
 
 function applyUserConfig(prop: string | symbol, val: unknown) {
@@ -512,6 +550,17 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       }
     }
     configState.log = val as ConfigUser['log']
+  } else if (prop === 'maxPayloadSize') {
+    const bytes = parseMemorySize(val)
+    assertUsage(
+      bytes !== null && bytes >= MAX_PAYLOAD_MIN_BYTES,
+      `Set config.maxPayloadSize to a number of bytes or a size such as '4m', of at least ${MAX_PAYLOAD_MIN_BYTES} bytes ('1k'), see https://telefunc.com/maxPayloadSize`,
+    )
+    assertUsage(
+      bytes <= (globalObject.fixedMaxFrameBytes ?? Number.POSITIVE_INFINITY),
+      'Set config.maxPayloadSize before you use `telefunc.websocket`: Bun keeps the limit it gets there, see https://telefunc.com/maxPayloadSize',
+    )
+    configState.maxPayloadSize = bytes
   } else if (prop === 'stream') {
     configState.stream = parseStreamConfig(val)
   } else if (prop === 'channel') {

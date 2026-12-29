@@ -15,6 +15,9 @@ import {
 } from './Yjs.telefunc'
 import { sleep } from '../../sleep'
 
+/** Over the `config.maxPayloadSize` of every lane */
+const tooLarge = 'x'.repeat(5 * 2 ** 20)
+
 type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
 async function openDoc(guid: string, userName: string) {
@@ -87,11 +90,16 @@ function YjsDemo() {
     sync()
   }
 
-  function runWrite() {
+  async function runWrite() {
     const session = sessionRef.current
     if (!session) return
     const textToAdd = new URLSearchParams(location.search).get('write') ?? 'hello'
     const text = session.doc.getText('content')
+    if (textToAdd === 'hello') {
+      const { length } = text
+      text.insert(0, tooLarge)
+      await waitFor(() => text.length === length)
+    }
     text.insert(text.length, textToAdd)
     session.awareness.setLocalStateField('caret', text.length)
   }

@@ -6,6 +6,7 @@ import type { createHttpResponse, HttpResponse, runTelefunc } from '../node/serv
 import { assert } from '../utils/assert.js'
 import { createDeferred } from '../utils/createDeferred.js'
 import { hasProp } from '../utils/hasProp.js'
+import { STATUS_CODE_TOO_LARGE } from '../shared/constants.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 
 type RequestInput = Parameters<typeof runTelefunc>[0]
@@ -25,7 +26,20 @@ async function holdUploadResponse(
     const source = request.body
     if (source && !source.locked) return runWithUploadHold(input, source, run, buildResponse)
   }
-  return buildResponse(await run(input))
+  const response = await run(input)
+  // Cloudflare's local tools can lose the answer to a call refused before its upload is over.
+  // TODO: remove once https://github.com/cloudflare/workerd/issues/7634 is fixed
+  if (response.statusCode === STATUS_CODE_TOO_LARGE) return endAfterUpload(buildResponse(response), response.uploadOver)
+  return buildResponse(response)
+}
+
+/** Ends the response's web stream once the rest of the upload is read off. */
+function endAfterUpload(response: HttpResponse, uploadOver: Promise<void> | undefined): HttpResponse {
+  if (!uploadOver) return response
+  const { getReadableWebStream } = response
+  response.getReadableWebStream = () =>
+    getReadableWebStream().pipeThrough(new TransformStream({ flush: () => uploadOver }))
+  return response
 }
 
 async function runWithUploadHold(
@@ -68,7 +82,8 @@ async function runWithUploadHold(
       const body = response.body.pipeThrough(new TransformStream({ flush: () => over.promise }))
       return buildResponse({ ...response, body })
     }
-    const httpResponse = buildResponse(response)
+    // Deno can also stop reading the upload once a text answer ends, and the browser then waits forever.
+    const httpResponse = endAfterUpload(buildResponse(response), response.uploadOver)
     if (typeof response.body === 'string' && watching) return watchUntilTextBodyAccess(httpResponse, unwatch)
     unwatch()
     return httpResponse

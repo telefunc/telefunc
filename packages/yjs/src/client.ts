@@ -13,13 +13,17 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   revive({ channelId, roomId, name, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
     const opened = new PageDoc(roomId, name)
-    let pageEdits = takeLost(opened.guid, edits)
-    if (pageEdits) pageEdits.reconnect(channel, edits, update)
-    else pageEdits = new PageEdits(opened, channel, edits)
+    const lost = takeLost(opened.guid, edits)
+    const pageEdits = lost ?? new PageEdits(opened, channel, edits)
     const { doc } = pageEdits
-    Y.applyUpdate(doc, update, channel)
-    doc._open(channel)
-    doc.emit('sync', [true, doc])
+    const isSynced = !lost || lost.reconnect(channel, edits, update)
+    if (isSynced) {
+      Y.applyUpdate(doc, update, channel)
+      doc._open(channel)
+      doc.emit('sync', [true, doc])
+    } else {
+      channel.abort(SERVER_FELL_BEHIND)
+    }
 
     channel.listenBinary(
       whileHeld(pageEdits, (pageEdits, message) => {
@@ -37,6 +41,8 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
           return
         }
         keepLost(pageEdits)
+        // It didn't open: its edits are too large to send
+        if (doc.isClosed) return
         doc.emit('sync', [false, doc])
         doc._close(err)
       }),

@@ -8,7 +8,10 @@ import { readMessage, readRefusal, takenBackMessage, updateMessage } from './syn
 import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from './compare.js'
 import { blankBefore, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
-type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'isConnected' | 'sendBinary'>
+type Channel = Pick<
+  ReturnType<ClientReviverContext['createChannel']>,
+  'isClosed' | 'isConnected' | 'sendBinary' | '_assertFits'
+>
 
 /** Sends the page's edits of `doc`, and takes back those that fail: too large to send, or refused by the server. */
 class PageEdits {
@@ -37,24 +40,29 @@ class PageEdits {
     })
   }
 
-  /** Goes on over another channel, to a server whose doc holds `update`. What the page wrote without a connection is one
-   *  edit. */
-  reconnect(channel: Channel, edits: Edits, update: Uint8Array): void {
+  /** Goes on over another channel, to a server whose doc holds `update`. What that doc lacks is one edit. False where it
+   *  is too large to send: the page's doc stays as it is, and can reconnect later. */
+  reconnect(channel: Channel, edits: Edits, update: Uint8Array): boolean {
     this.takeBackUnsent()
     const { doc } = this
     const couldEdit = this.edits !== 'refused'
     this.channel = channel
     this.edits = edits
     const server = snapshotOf(update)
-    if (!holdsMore(doc, server)) return
-    try {
-      if (edits === 'refused') throw refusedError()
-      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
-    } catch (error) {
+    if (!holdsMore(doc, server)) return true
+    if (edits === 'refused') {
       this.returnTo(server)
       // Else a server that restarted with an older copy lacks what others wrote
-      if (couldEdit) doc._fail(error)
+      if (couldEdit) doc._fail(refusedError())
+      return true
     }
+    try {
+      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
+    } catch (error) {
+      console.error(error)
+      return false
+    }
+    return true
   }
 
   receive(message: Uint8Array): void {
@@ -87,7 +95,10 @@ class PageEdits {
   private send(update: Uint8Array, edit: Y.Transaction): void {
     if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
     // Without a connection, `reconnect()` sends it
-    if (this.channel.isClosed) return
+    if (this.channel.isClosed) {
+      this.channel._assertFits(updateMessage(update))
+      return
+    }
     const blank = blankBefore(edit)
     if (blank) update = Y.mergeUpdates([blank, update])
     void this.channel.sendBinary(updateMessage(update))
