@@ -191,9 +191,9 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   return { value: subject, unwrapped: true, ...channelEnds(channel) } as const
 }
 
+/** RxJS's own getter counts `sender` too. */
 function observed(this: Subject<unknown>) {
-  if (this.isStopped) return this.observers?.length > 0 // RxJS has already removed `sender`
-  return this.observers.length > 1
+  return this.observers?.length > 1
 }
 
 // === Observable wiring ===
