@@ -12,8 +12,9 @@ function getNextCatalog(files: GlobFiles): Catalog {
   return {
     source: app.source,
     async load(fileKey) {
-      const imported = loadTelefuncFilesUsingRegistration()
-      return (await app.load(fileKey)) ?? (await imported?.load(fileKey)) ?? null
+      const found = await app.load(fileKey)
+      if (found) return found
+      return loadTelefuncFilesUsingRegistration()?.load(fileKey) ?? null
     },
     keys() {
       const imported = loadTelefuncFilesUsingRegistration()
