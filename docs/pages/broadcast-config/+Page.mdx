@@ -1,35 +1,58 @@
 import { Link } from '@brillout/docpress'
-import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-With <Link href="/redis">Redis</Link> or on <Link href="/stream/cloudflare">Cloudflare</Link>, <Link href="/channel#broadcast">broadcasts</Link> reach your other servers without any setting here.
+When a server reconnects to <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order. Telefunc sends the reliable messages it queued during the outage.
 
-## Know when messages were missed
-
-If a server loses its connection for a moment, its subscribers can miss messages. Telefunc logs it. To load the data again, handle it yourself:
+To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
 
 ```ts
-// /server/index.ts
+// server.ts
 // Environment: server
 
 import { config } from 'telefunc'
 
-config.broadcast.onDeliveryLost = ({ key, reason }) => refresh(key)
+config.broadcast.reconnectTimeout = 120_000
 ```
 
-<ConfigWhereServer />
+| Setting | Default | What it limits |
+|---|---|---|
+| `reconnectTimeout` | `60_000` | How long to keep messages and wait to send (ms) |
+| `maxMemory` | `'64m'` | Memory per server with Redis, or per key on Cloudflare (capped at `'32m'` there) |
+| `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
+
+In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. With Redis, missed messages must fit in half that budget. On Cloudflare, restarting a Durable Object clears the messages it kept in memory.
+
+## Know when messages were missed
+
+If a server can't recover all the messages, the affected room or broadcast channel closes with a `NetworkError`. Get it again from your telefunction.
+
+For `Broadcast.subscribe()` on the server, Telefunc logs the loss by default. To refresh your own data, set this callback:
+
+```ts
+// server.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+config.broadcast.onDeliveryLost = ({ key, reason }) => {
+  console.warn(key, reason)
+  refresh(key)
+}
+```
 
 ## Use your own broker {#custom-transports}
 
 Set `config.broadcast.transport` to carry broadcasts over something other than Redis. <Link href="/room">Rooms</Link> still need Redis or Cloudflare.
 
 ```ts ts-only
+type Receipt = { seq: number; timestamp: number }
+type Listener<T> = (payload: T, info: Receipt) => void
 type BroadcastTransport = {
-  send(key: string, payload: string): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
-  listen(key: string, onMessage: (payload: string, info: { seq: number; timestamp: number }) => void): BroadcastUnsubscribe
-  sendBinary(key: string, payload: Uint8Array): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
-  listenBinary(key: string, onMessage: (payload: Uint8Array, info: { seq: number; timestamp: number }) => void): BroadcastUnsubscribe
+  send(key: string, payload: string): Receipt | Promise<Receipt>
+  listen(key: string, onMessage: Listener<string>): BroadcastUnsubscribe
+  sendBinary(key: string, payload: Uint8Array): Receipt | Promise<Receipt>
+  listenBinary(key: string, onMessage: Listener<Uint8Array>): BroadcastUnsubscribe
 }
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 ```

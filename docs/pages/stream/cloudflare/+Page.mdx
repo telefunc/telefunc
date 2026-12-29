@@ -106,6 +106,10 @@ const telefunc = new Telefunc({
 
 They work across regions without Redis. You can call `Room.publish()` and `Broadcast.publish()` anywhere in your Worker, also in a cron trigger or a queue consumer. Listen to them in a telefunction, because a Worker itself doesn't stay in memory.
 
+### Delivery {#delivery-guarantees}
+
+For a server subscription, wait for `subscription.opened` before you publish. A reliable publish waits for the connected recipients. If a Durable Object is unreachable, it waits up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link>. A rejected publish can still have reached some recipients, so retrying can send the message twice.
+
 ## Scaling
 
 By default, one Durable Object for each region holds the connections. If one gets too busy, use more:
