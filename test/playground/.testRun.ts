@@ -124,7 +124,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 
       editFile('./pages/index/User.ts', (code) => code.replace('age: number', 'age: Missing'))
       await autoRetry(async () => expect((await callOnLoad(jon)).status).toBe(500))
-      expectLog("can't find the type of the argument `0.age` of onLoad()", {
+      expectLog("The type of the argument `0.age` of `onLoad()` isn't known to TypeScript", {
         filter: (log) => log.logSource === 'stderr',
       })
 
