@@ -1,6 +1,4 @@
-export { ProtocolViolationError, assertProtocol, parsePeerText }
-
-import { parse } from '@brillout/json-serializer/parse'
+export { ProtocolViolationError, assertProtocol }
 
 import { markErrorClass } from '../../shared/markErrorClass.js'
 
@@ -13,13 +11,4 @@ markErrorClass(ProtocolViolationError, 'ProtocolViolationError')
 /** `assert` for peer input, `debugInfo` and all. */
 function assertProtocol(condition: unknown, debugInfo: string): asserts condition {
   if (!condition) throw new ProtocolViolationError(debugInfo)
-}
-
-/** Peer-authored JSON: a parse failure is the peer's, so it surfaces as a protocol violation. */
-function parsePeerText(text: string): unknown {
-  try {
-    return parse(text)
-  } catch {
-    throw new ProtocolViolationError('peer payload is not parsable')
-  }
 }

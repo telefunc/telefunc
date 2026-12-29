@@ -22,6 +22,7 @@ import {
   type StreamTransport,
 } from '../../../wire-protocol/constants.js'
 import { isCallWant, isChannelId, type CallWant } from '../../../wire-protocol/wire/payloads.js'
+import { assertNoPrototypeKey, mayHoldPrototypeKey } from '../../../wire-protocol/wire/peerText.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { handleSseChannelRequest } from '../../../wire-protocol/channel/server/sse.js'
 import { handleChannelLeaveRequest } from '../../../wire-protocol/channel/server/leave.js'
@@ -132,6 +133,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       try {
         const requestExtensions = parseTransform(envelope.requestExtensions) as typeof envelope.requestExtensions
         const parsed = parseArguments({ args, telefuncId, requestContext, gcRegistry, reviverContext })
+        if (mayHoldPrototypeKey(text)) assertNoPrototypeKey([parsed.telefunctionArgs, requestExtensions])
         return { isMalformedRequest: false, ...parsed, requestExtensions }
       } catch (err) {
         logParseException(err, runContext)

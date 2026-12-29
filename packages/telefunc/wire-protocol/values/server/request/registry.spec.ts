@@ -78,7 +78,7 @@ describe('request decoder prototype-pollution protection', () => {
         `{"name":"protectedFn","args":[{"__proto__":{${JSON.stringify(propA)}:${JSON.stringify(fnWire)}}}]}`,
         telefunctions,
       )
-      expect(resE.statusCode).toBe(422)
+      expect(resE.statusCode).toBe(400)
       expect(Object.hasOwn(Object.prototype, propA)).toBe(false)
     } finally {
       delete (Object.prototype as Record<string, unknown>)[propA]

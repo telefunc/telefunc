@@ -13,14 +13,14 @@ export {
 export type { RoomRequest }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
-import { ProtocolViolationError, utf8ByteLength } from 'telefunc/__internal'
+import { ProtocolViolationError, assertNoPrototypeKey, parsePeerText, utf8ByteLength } from 'telefunc/__internal'
 import {
   EVERY_MEMBER,
   EVERY_TRACK,
   decodeBinaryFrame,
-  decodeFrameMessage,
   isMemberId,
   isRoomTrack,
+  frameText,
   type BinaryFrame,
 } from '../shared/binary.js'
 import type { BinaryWant } from './lanes/binaryWants.js'
@@ -226,14 +226,16 @@ function decodeRoomPublish(value: unknown): RoomDataPublish {
 }
 
 function decodeStubBinaryFrame(framed: Uint8Array): BinaryFrame {
-  return decodeBinaryFrame(framed) ?? malformed('binary frame')
+  const frame = decodeBinaryFrame(framed) ?? malformed('binary frame')
+  assertNoPrototypeKey(frame.meta)
+  return frame
 }
 
 /** What a frame from a page shows its rule: its bytes, or a text frame's message. */
 function pageFrameMessage(frame: BinaryFrame): unknown {
   if (!frame.text) return frame.payload
   try {
-    return decodeFrameMessage(frame)
+    return parsePeerText(frameText(frame))
   } catch {
     return malformed('text frame')
   }
