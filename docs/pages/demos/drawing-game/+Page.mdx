@@ -7,13 +7,13 @@ One of you draws a word, and the others guess it. While you're alone, you play w
 
 ## How it's made
 
-A game is one <Link href="/room">room</Link>. Your server joins it as a player nobody sees, and runs the rules:
+A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a player nobody sees, and runs the rules:
 
 | What you see | What it is in the room |
 |---|---|
 | Lines that appear while they're drawn | Messages from the artist |
 | The word, which only the artist sees | A private message |
-| Players, scores and the clock | The room's data, `room.meta` |
+| Players, scores and the clock | The host's data, `host.meta` |
 | The pen that moves over the drawing | The artist's presence |
 
 ### Join a game
@@ -23,15 +23,16 @@ A game is one <Link href="/room">room</Link>. Your server joins it as a player n
 // Environment: server
 
 export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
-  const { room, hostId } = await openGame(gameId)
-  const isArtist = (id) => room.meta.phase === 'drawing' && room.meta.artist === id
+  const room = await Room.getOrCreate(gameId)
+  const host = await Room.host(room, runGame) // [!code highlight]
+  const isArtist = (id) => host.meta.phase === 'drawing' && host.meta.artist === id
   Room.allow(room, {
-    publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success, // [!code highlight]
+    publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success,
     presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
-    send: (from, to) => to.id === hostId,
+    send: (from, to) => to.id === host.id,
   })
   const me = await room.join({ identity: await playerId(visitorKey) })
-  return { room, me, hostId }
+  return { room, me, host }
 })
 ```
 
@@ -43,16 +44,22 @@ Only the artist can draw. A guess goes to the host in private, so nobody can rea
 // src/server/game.ts
 // Environment: server
 
-const host = await room.join({ identity: 'host', hidden: true })
+function runGame(room, host) {
+  const game = new Game(host.meta)
 
-host.listen((guess, { from }) => {
-  if (guess === word) return addPoints(from)
-  host.publish({ line: guess })
-})
-
-await Room.updateMeta(room.id, { phase: 'drawing', artist: artist.id, endsAt })
-await Room.send(room.id, { identity: artist.id }, { word })
+  host.listen((guess, { from }) => {
+    if (guess === game.word) return game.addPoints(from)
+    host.publish({ line: guess })
+  })
+  game.onTurn(({ artist, endsAt }) => {
+    host.updateMeta({ phase: 'drawing', artist, endsAt })
+    Room.send(room.id, { identity: artist }, { word: game.word })
+  })
+  return () => game.stop()
+}
 ```
+
+<Link href="/room#run-a-game-or-a-bot-on-the-server">`Room.host()`</Link> runs this on one server at a time. If that server stops, another one goes on from `host.meta`, so the scores are kept.
 
 The snippets are shortened. The full code is in <RepoLink path="/examples/drawing-game" />.
 

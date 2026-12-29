@@ -25,7 +25,7 @@ openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name } })
-  const [doc, progress] = await Promise.all([openDoc(roomId, 'code'), openDoc(roomId, 'progress')])
+  const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
   Doc.allow(doc, { edit: true }) // [!code highlight]
 
   return {
@@ -42,6 +42,23 @@ openRoom: shield(RoomToOpen, async ({ roomId, name }) => {
 
 A run is written into a second document, which only the server edits. Everyone sees who started it and how it went.
 
+Both documents live in the room, and each is saved on its own:
+
+```ts ts-only
+// src/worker.ts
+// Environment: server
+
+function openDoc(room, name) {
+  const saved = env.SavedDoc.getByName(room.id)
+  return Doc.open({
+    room,
+    name,
+    load: () => saved.load(name),
+    save: (bytes) => saved.save(name, bytes),
+  })
+}
+```
+
 ### Connect the editor
 
 The editor is [CodeMirror](https://codemirror.net). Its Yjs plugin takes the document and the cursors as they are:
@@ -51,7 +68,7 @@ The editor is [CodeMirror](https://codemirror.net). Its Yjs plugin takes the doc
 // Environment: client
 
 const { me, doc } = await api.openRoom({ roomId, name })
-const extension = yCollab(doc.getText(problemId), me.awareness(doc))
+const extension = yCollab(doc.getText(problemId), doc.awareness(me))
 ```
 
 The snippets are shortened. The full code is in <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.

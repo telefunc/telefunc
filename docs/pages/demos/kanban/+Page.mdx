@@ -86,7 +86,7 @@ room.onPresence((people) => drawCursors(people))
 
 ### The text
 
-Return a Yjs document. Everyone who opens the same card gets the same one:
+Return a Yjs document. All cards are documents of the board's room, and everyone who opens the same card gets the same one:
 
 ```ts ts-only
 // src/worker.ts
@@ -95,9 +95,14 @@ Return a Yjs document. Everyone who opens the same card gets the same one:
 openTask: shield(z.string(), async (id) => {
   const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
   if (!row) throw Abort('This task was deleted or reset.')
-  const doc = new Doc(`kanban:${row.boardId}:${row.id}`)
+  const room = await Room.getOrCreate(`kanban:${row.boardId}`)
+  const doc = await Doc.open({
+    room,
+    name: row.id,
+    load: () => loadTaskDoc(row.id),
+    save: (bytes) => saveTaskDoc(row.id, bytes),
+  })
   Doc.allow(doc, { edit: true })
-  seedTaskDoc(doc, row)
   return doc // [!code highlight]
 }),
 ```
