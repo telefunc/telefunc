@@ -74,57 +74,34 @@ Everyone who opens the same `name` in the same room edits the same document. Alw
 Your server runs `save` about two seconds after an edit and when the last user leaves, and `load` when it opens the document and before each `save`. The bytes are the whole document, so you need one row or file per document. Leave out `load` and `save` for a document that may be gone once nobody has it open.
 
 
-## Show carets and pointers
+## Example: TipTap with carets
 
-Editors show carets from a Yjs `Awareness`. The document's is `doc.awareness()`: the carets of everyone who joined the room, under the name in their `meta`.
-
-To show yours too, return the room as well, and <Link href="/room#control-who-can-join-and-post">allow the page</Link> to join it:
+To show who is where, return the room as well, and <Link href="/room#control-who-can-join-and-post">allow the page</Link> to join it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-Room.allow(room, { join: true, presence: true })
-return { room, doc }
-```
-
-Then join, and pass `me`:
-
-```ts
-// Editor.ts
-// Environment: client
-
-const { room, doc } = await onOpenDoc(docId)
-const me = await room.join({ meta: { name: 'Alice', color: '#e11d48' } })
-
-const awareness = doc.awareness(me)
-awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
-awareness.on('change', () => renderPeople(awareness.getStates()))
-```
-
-
-## Delete a document
-
-Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-export async function onDeleteDoc(docId: string) {
+export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user || !(await canDelete(user, docId))) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
 
   const room = await Room.getOrCreate(`doc:${docId}`)
-  await Doc.close({ room, name: 'text' })
-  await db.docs.delete(docId)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId),
+    save: (bytes) => db.docs.updateBytes(docId, bytes),
+  })
+  Doc.allow(doc, { edit: true })
+  Room.allow(room, { join: true, presence: true })
+  return { room, doc }
 }
 ```
 
+Editors show carets from a Yjs `Awareness`. The document's is `doc.awareness()`: the carets of everyone who joined the room, under the name in their `meta`. Join, and pass `me` to show yours too.
 
-## Example: TipTap
-
-Pass `doc` and its awareness to [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`). An editor keeps the awareness it was made with, so make it again when that is another one, as when the user joins:
+Give `doc` and its awareness to [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`). An editor keeps the awareness it was made with, so make it again when the user joins:
 
 ```tsx
 // RichEditor.tsx
@@ -191,6 +168,25 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 ```
 
 
+## Delete a document
+
+Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
+
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  await Doc.close({ room, name: 'text' })
+  await db.docs.delete(docId)
+}
+```
+
+
 ## Control who can edit
 
 A page can read the document you return. It can edit it only if you allow it:
@@ -224,7 +220,7 @@ On a single server, a document synchronizes automatically across connected clien
 
 ## Lifecycle
 
-Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
+Call <Link href="/close">`close(doc)`</Link> when the user leaves the document. It sends their last edits first.
 
 Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call the telefunction again to go on with the same document:
 
