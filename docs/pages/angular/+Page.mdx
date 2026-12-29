@@ -1,7 +1,5 @@
 import { Link } from '@brillout/docpress'
 
-Using Telefunc with [Angular](https://angular.dev).
-
 These steps use Angular's own server. If your app doesn't have it yet, run `ng add @angular/ssr`.
 
 ## 1. Install Telefunc
@@ -56,6 +54,8 @@ Then let your pages load their data in the browser:
 
 ```ts ts-only
 // src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
 
 export const serverRoutes: ServerRoute[] = [
   { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
@@ -115,7 +115,31 @@ export class App {
 
 ## Live data
 
-A <Link href="/live">live query</Link> becomes a signal with this small helper:
+<Link href="/live#1-install-it">Install `@telefunc/live` and wrap your database</Link>. With the user in `context` from step 3 and the <Link href="/permissions#write-the-check-once">`getSignedInUser()` helper</Link>, replace `src/telefunctions.ts`.
+
+```ts ts-only
+// src/telefunctions.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
+
+export const telefunctions = {
+  onLoad: async () => {
+    const user = getSignedInUser()
+    return await db.orm.public.Todo.where({ userId: user.id }).all().live()
+  },
+  onNewTodo: shield(z.string(), async (text) => {
+    const user = getSignedInUser()
+    return await db.orm.public.Todo.create({ text, userId: user.id })
+  }),
+}
+export type Telefunctions = typeof telefunctions
+```
+
+Turn the live query into a signal.
 
 ```ts ts-only
 // src/app/watch.ts
@@ -127,6 +151,10 @@ import '@telefunc/live/wire'
 
 export async function watch<T>(loading: Promise<Live<T>>, abortSignal: AbortSignal) {
   const live = await loading
+  if (abortSignal.aborted) {
+    await live.close()
+    throw abortSignal.reason
+  }
   const current = signal<ResourceStreamItem<T>>({ value: live.data })
   live.onChange(() => current.set({ value: live.data }), { signal: abortSignal })
   abortSignal.addEventListener('abort', () => live.close())
@@ -134,10 +162,18 @@ export async function watch<T>(loading: Promise<Live<T>>, abortSignal: AbortSign
 }
 ```
 
+In `src/app/app.ts`, add `import { watch } from './watch'` and show `{{ todo.text }}` in the list. Replace the contents of the `App` class with these lines.
+
 ```ts ts-only
 todos = resource({
   stream: ({ abortSignal }) => watch(api.onLoad(), abortSignal),
 })
+
+async add(input: HTMLInputElement) {
+  const todo = await api.onNewTodo(input.value)
+  input.value = ''
+  input.placeholder = `Added ${todo.text}`
+}
 ```
 
 `todos.value()` changes whenever the database does, and the connection closes with the component.
