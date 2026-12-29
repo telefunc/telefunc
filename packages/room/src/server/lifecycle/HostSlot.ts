@@ -27,6 +27,8 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   /** The run here, once it holds the slot. */
   protected run: Run | null = null
   protected taking: Promise<void> | null = null
+  /** Shown while this server hosts. */
+  private hideSign: (() => void) | undefined
   private watched: { server: string; stop: () => void } | null = null
 
   constructor({ replica, lease }: HostSlotOptions) {
@@ -110,6 +112,7 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
       this.hear(await this.takeFor(run, gone))
       if (!this.replica.model.closed && this.record?.holder?.claim === run.claim) {
         this.run = run
+        this.hideSign = getRoomPlane().signs?.show()
         this.begin(run)
       }
     } finally {
@@ -125,8 +128,10 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
 
   protected endRun(): void {
     const { run } = this
+    if (run === null) return
     this.run = null
-    if (run !== null) this.end(run)
+    this.hideSign?.()
+    this.end(run)
   }
 
   private hear(record: Turn | null): void {

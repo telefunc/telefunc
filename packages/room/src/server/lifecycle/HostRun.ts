@@ -2,7 +2,6 @@ export { HostRun }
 export type { RunHost, StopHost }
 
 import { handleCallbackBug, withoutContext } from 'telefunc/__internal'
-import { getRoomPlane } from '../../backend/plane.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
 import type { LocalParticipant, Room } from '../../types.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -29,7 +28,6 @@ class HostRun {
   private readonly handle: RoomHandle
   private readonly host: ServerLocalParticipant
   private cleanup: StopHost = undefined
-  private hideSign: (() => void) | undefined
   private ended = false
 
   constructor(replica: RoomReplica, app: RunHost) {
@@ -42,7 +40,6 @@ class HostRun {
   /** Runs the app's function. */
   async start(): Promise<void> {
     const { saved } = this
-    this.hideSign = getRoomPlane().signs?.show()
     if (saved !== undefined) this.host._acceptMeta({ seq: saved.metaSeq, meta: saved.meta })
     this.cleanup = await withoutContext(this.app, this.room, this.host)
     // It ended while the app was still starting it.
@@ -52,7 +49,6 @@ class HostRun {
   end(): void {
     if (this.ended) return
     this.ended = true
-    this.hideSign?.()
     this.stop()
   }
 

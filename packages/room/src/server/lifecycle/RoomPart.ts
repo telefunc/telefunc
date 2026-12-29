@@ -29,7 +29,7 @@ interface PartOwner {
   onEnd(cause: PartEnd): void
 }
 
-type PartRun = { readonly claim: string; hideSign?: () => void }
+type PartRun = { readonly claim: string }
 
 /** What a package keeps in a room by a name, beside its people, as this server has it open:
  *  a lane between the servers that do, which no page can name, and one of them that hosts
@@ -158,14 +158,11 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     else this.owner.onHostChange()
   }
 
-  protected begin(run: PartRun): void {
-    run.hideSign = getRoomPlane().signs?.show()
+  protected begin(): void {
     this.owner.onHostChange()
   }
 
-  protected end(run: PartRun): void {
-    run.hideSign?.()
-  }
+  protected end(): void {}
 
   // What its lane asks of it
 
