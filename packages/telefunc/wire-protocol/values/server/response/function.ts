@@ -21,14 +21,16 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
   replace(fn, { registerChannel, answerCall, later, maxFrameBytes }) {
     const channel = new FunctionChannel({ ack: true })
     registerChannel(channel)
-    channel.listen((args) =>
-      answerCall(() =>
-        mapMaybePromise(checkReturnedCall(fn, args, later), (checked) => {
-          if (checked instanceof ShieldRefusal) return REFUSED
-          return checked.handler(...checked.args)
-        }),
-      ),
-    )
+    channel.listen((args) => answerCall(() => call(args)))
+
+    function call(input: unknown) {
+      return mapMaybePromise(checkReturnedCall(fn, input, later), (checked) => {
+        if (checked instanceof ShieldRefusal) return REFUSED
+        const { handler, args } = checked
+        return handler(...args)
+      })
+    }
+
     const metadata: FunctionContract['metadata'] = { channelId: channel.id }
     if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
     return {
