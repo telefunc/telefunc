@@ -101,10 +101,10 @@ await holds('milk')`,
       await elsewhere
       const savesBefore = saved.times
       await admin.del(await admin.keys('tf:0:{servers}:*'))
-      vi.advanceTimersByTime(ROUND_MS)
-      vi.advanceTimersByTime(ROUND_MS)
-      vi.useRealTimers()
-      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
+      await vi.waitFor(async () => {
+        vi.advanceTimersByTime(ROUND_MS)
+        expect(await storedText(admin, id)).toBe('milk')
+      }, 10_000)
       admin.disconnect()
 
       expect({ savesBefore, saves: saved.times }).toEqual({ savesBefore: 0, saves: 1 })
