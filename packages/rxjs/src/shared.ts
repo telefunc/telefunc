@@ -19,7 +19,7 @@ export type {
   ObservableMessage,
 }
 
-import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
+import type { TypeContract, ChannelBase, LaterCheck } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import { tetherTo, untether } from 'telefunc/__internal'
 import type { Subject, Subscriber } from 'rxjs'
@@ -108,11 +108,9 @@ type ObservableMessage =
 function wireSubject(
   subject: Subject<unknown>,
   channel: ChannelBase<SubjectMessage, SubjectMessage>,
-  validators?: ShieldValidators,
+  /** Only on the server: the page trusts what the server sends. */
+  later?: LaterCheck,
 ) {
-  // Only populated on the server side — see subjectReplacer/subjectReviver in server.ts.
-  // Client side passes `undefined` since the server's emissions are trusted.
-  const validateNext = validators?.get('next')
   let isProcessingRemote = false
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
   const wire: WireState = { closing: false, remoteSub: null }
@@ -186,10 +184,8 @@ function wireSubject(
           remoteUnsubscribe()
           break
         case MSG.NEXT:
-          // Shield fail = silent drop (validator auto-logs). We deliberately don't throw a
-          // `ShieldValidationError` into the Subject here: the Subject may be shared across
-          // subscribers and terminating it on one bad client value would be disproportionate.
-          if (validateNext && validateNext(msg.v) !== true) break
+          // A value of the wrong type is dropped and logged: an error would end the Subject for its other subscribers.
+          if (later?.getRefusal('next', msg.v)) break
           subject.next(msg.v)
           break
         case MSG.ERROR: {
@@ -288,11 +284,9 @@ function wireSourceObservable(
  */
 function wireProxyObservable(
   channel: ChannelBase<ObservableMessage, ObservableMessage>,
-  validators?: ShieldValidators,
+  /** Only on the server: the page trusts what the server sends. */
+  later?: LaterCheck,
 ) {
-  // Only populated on the server side when an Observable arrives as a telefunc arg.
-  // Client side leaves `undefined` — server-emitted values are trusted.
-  const validateNext = validators?.get('next')
   const subscribers = new Map<number, Subscriber<unknown>>()
   let nextId = 0
   /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach each
@@ -305,9 +299,8 @@ function wireProxyObservable(
     if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
       case OBS_MSG.NEXT:
-        // Shield fail = silent drop (validator auto-logs). Same rationale as wireSubject:
-        // an Observable subscription shouldn't terminate on a single bad value.
-        if (validateNext && validateNext(msg.v) !== true) break
+        // As for a Subject: one value of the wrong type doesn't end the subscription.
+        if (later?.getRefusal('next', msg.v)) break
         sub.next(msg.v)
         break
       case OBS_MSG.ERROR: {

@@ -8,7 +8,6 @@ import { pluginRetrieveDevServer } from './plugins/pluginRetrieveDevServer.js'
 import { pluginDistPackageJsonFile } from './plugins/pluginDistPackageJsonFile.js'
 import { pluginBuildEntry } from './plugins/pluginBuildEntry.js'
 import { pluginPreview } from './plugins/pluginPreview.js'
-import { pluginPrintShieldResult } from './plugins/pluginPrintShieldResult.js'
 import { pluginVirtualFileEntry } from './plugins/pluginVirtualFileEntry.js'
 import { pluginBundledEntry } from './plugins/pluginBundledEntry.js'
 import { config } from '../server/serverConfig.js'
@@ -37,7 +36,6 @@ function plugin(
     ...pluginDistPackageJsonFile(),
     ...pluginBuildEntry(),
     ...pluginPreview(),
-    ...pluginPrintShieldResult(),
     ...pluginReplaceConstantsNonRunnableDev(),
   ]
   return plugins

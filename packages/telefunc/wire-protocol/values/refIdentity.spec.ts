@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
+import { LaterCheck } from '../../node/server/shield/LaterCheck.js'
 import { createStreamingReplacer } from './server/response/registry.js'
 import { createStreamingReviver } from './client/response/registry.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
@@ -66,22 +67,18 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
       producers.push({ createProducer, index })
       return { metadata: { __index: index }, close() {}, abort() {} }
     },
-    validators: new Map(),
-    shieldCtx: {
-      telefunctionName: 'onLoad',
-      telefuncFilePath: '/load.telefunc.ts',
-      shieldErrors: { dev: false, prod: false },
-    },
+    later: new LaterCheck({ telefunctionName: 'onLoad', telefuncFilePath: '/load.telefunc.ts' }),
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,
     isRoot: false,
   }
-  const replacer = createStreamingReplacer(
-    () => context,
-    (replaced) => lifecycles.push(replaced),
-    extensionTypes,
-  )
+  const serialized = {
+    visit() {},
+    contextFor: () => context,
+    onReplaced: (replaced: Lifecycle) => void lifecycles.push(replaced),
+  }
+  const replacer = createStreamingReplacer(serialized, extensionTypes)
   function serialize(value: unknown): string {
     return stringify(value, { forbidReactElements: true, replacer })
   }
@@ -457,9 +454,6 @@ async function roundTrip(
       requestContext,
       streamTransport: STREAM_TRANSPORT.BINARY_INLINE,
       useNodeStream: false,
-      serverConfig: {
-        log: { shieldErrors: { dev: false, prod: false } },
-      },
     })
     const response =
       result.type === 'text'
@@ -682,9 +676,9 @@ describe('extension wire types registered while a telefunc module loads', () => 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()
     try {
-      const resolved = parsed.resolveRequest((() => undefined) as never)
+      const resolved = parsed.parseCall()
       expect(resolved.isMalformedRequest).toBe(false)
-      if (resolved.isMalformedRequest) throw new Error('expected a resolved request')
+      if (resolved.isMalformedRequest) throw new Error('expected a parsed call')
 
       expect(resolved.telefunctionArgs[0]).toEqual({ revived: 'request-mark' })
       expect(resolved.telefunctionArgs[1]).toBe(ordinaryPrefixedString)
@@ -694,8 +688,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
     }
   })
 
-  test('serializes response values with responseTypes registered after the request config snapshot', () => {
-    const requestStartConfig = getServerConfig()
+  test('serializes response values with responseTypes registered after the request started', () => {
     registerExtension()
     try {
       const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
@@ -709,7 +702,6 @@ describe('extension wire types registered while a telefunc module loads', () => 
         requestContext,
         streamTransport: STREAM_TRANSPORT.BINARY_INLINE,
         useNodeStream: false,
-        serverConfig: requestStartConfig,
       })
 
       expect(result.type).toBe('text')

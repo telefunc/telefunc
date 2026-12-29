@@ -1,0 +1,105 @@
+export { ScalarType, ConstType, TemplateType, scalars, getScalar, addPackageType }
+export type { Constant }
+
+import { assert } from '../../../../utils/assert.js'
+import { getGlobalObject } from '../../../../utils/getGlobalObject.js'
+import { isCallable } from '../../../../utils/isCallable.js'
+import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
+import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
+import { isOfTemplate } from './isOfTemplate.js'
+import type { Type } from './Type.js'
+import type { Walk } from './Walk.js'
+
+/** A type that needs no look inside: `fits()` says it all. */
+class ScalarType implements Type {
+  constructor(
+    readonly name: string,
+    readonly fits: Fits,
+  ) {}
+
+  read(value: unknown, walk: Walk): unknown {
+    if (this.fits(value)) return value
+    return walk.refuse(value, this)
+  }
+
+  inside(): readonly Type[] {
+    return []
+  }
+}
+
+type Constant = string | number | boolean | bigint | null | undefined
+
+class ConstType extends ScalarType {
+  constructor(constant: Constant) {
+    super(formatConstant(constant), (value) => value === constant)
+  }
+}
+
+/** `` `user_${number}` `` */
+class TemplateType extends ScalarType {
+  constructor(texts: string[], placeholders: string[]) {
+    super(
+      formatTemplate(texts, placeholders),
+      (value) => typeof value === 'string' && isOfTemplate(value, texts, placeholders),
+    )
+  }
+}
+
+const scalars = {
+  string: new ScalarType('string', (value) => typeof value === 'string'),
+  number: new ScalarType('number', (value) => typeof value === 'number'),
+  boolean: new ScalarType('boolean', (value) => typeof value === 'boolean'),
+  bigint: new ScalarType('bigint', (value) => typeof value === 'bigint'),
+  undefined: new ConstType(undefined),
+  null: new ConstType(null),
+  any: new ScalarType('any', () => true),
+  never: new ScalarType('never', () => false),
+  /** `{}` */
+  nonNullish: new ScalarType('nonNullish', (value) => value !== undefined && value !== null),
+  /** `object` */
+  nonPrimitive: new ScalarType('object', isObjectOrFunction),
+  /** The keys of `Record<number, X>` */
+  numericString: new ScalarType('numeric string', (value) => String(Number(value)) === value),
+  date: new ScalarType('date', (value) => value instanceof Date),
+  regExp: new ScalarType('regExp', (value) => value instanceof RegExp),
+  uint8Array: new ScalarType('uint8Array', (value) => value instanceof Uint8Array),
+  file: new ScalarType('file', (value) => value instanceof File || isLazyFile(value)),
+  blob: new ScalarType('blob', (value) => value instanceof Blob || isLazyBlob(value)),
+  readableStream: new ScalarType('readableStream', (value) => value instanceof ReadableStream),
+  function: new ScalarType('function', isCallable),
+}
+
+/** Whether a value may be of a type, as far as it shows without looking inside */
+type Fits = (value: unknown) => boolean
+
+// Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own types,
+// so it makes them itself.
+const { packageTypes } = getGlobalObject('shield/types/scalars.ts', { packageTypes: new Map<string, Fits>() })
+
+/** Adds a package's type, by the name it has in `Telefunc.ShieldTypeMap`. */
+function addPackageType(name: string, fits: Fits): void {
+  packageTypes.set(name, fits)
+}
+
+function getScalar(name: string): ScalarType {
+  if (isBuiltin(name)) return scalars[name]
+  const fits = packageTypes.get(name)
+  assert(fits, name)
+  return new ScalarType(name, fits)
+}
+
+function isBuiltin(name: string): name is keyof typeof scalars {
+  return Object.hasOwn(scalars, name)
+}
+
+function formatConstant(constant: Constant): string {
+  if (typeof constant === 'string') return JSON.stringify(constant)
+  if (typeof constant === 'bigint') return `${constant}n`
+  return String(constant)
+}
+
+function formatTemplate(texts: string[], placeholders: string[]): string {
+  const [head = '', ...others] = texts
+  const rest = others.map((text, i) => `\${${placeholders[i]}}${text}`)
+  return [head, ...rest].join('')
+}

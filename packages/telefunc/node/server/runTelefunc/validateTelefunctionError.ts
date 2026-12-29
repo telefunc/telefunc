@@ -7,6 +7,7 @@ import { Abort } from '../Abort.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isObject } from '../../../utils/isObject.js'
 import { toError } from '../../../utils/toError.js'
+import { ShieldRefusal } from '../shield/refusal.js'
 import { callBugListeners } from './onBug.js'
 import { handleError } from './handleError.js'
 import { isPeerDisconnect } from './isPeerGone.js'
@@ -25,7 +26,8 @@ function validateTelefunctionError(err: unknown, telefuncId: TelefuncId): void {
 }
 
 function handleTelefunctionBug(err: unknown): void {
-  if (isPeerDisconnect(err)) return
+  // Neither a page that left nor one that sent something wrong is a bug: the latter is logged as it's refused.
+  if (isPeerDisconnect(err) || err instanceof ShieldRefusal) return
   callBugListeners(err)
   handleError(err)
 }

@@ -1,0 +1,97 @@
+export { setShields, getResultType, checkCall, checkReturnedCall }
+
+import type { TelefuncId } from '../../../shared/TelefuncId.js'
+import { assert } from '../../../utils/assert.js'
+import { getGlobalObject } from '../../../utils/getGlobalObject.js'
+import { getOrCreate } from '../../../utils/getOrCreate.js'
+import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
+import { getByHand, type ByHand } from './byHand.js'
+import type { LaterCheck } from './LaterCheck.js'
+import { refuse, type ShieldRefusal } from './refusal.js'
+import { findSentTypes } from './types/findSentTypes.js'
+import type { LiveType } from './types/LiveType.js'
+import { readValue } from './types/readValue.js'
+import type { Type } from './types/Type.js'
+import { TypeTable, type Ref } from './types/TypeTable.js'
+import { refuseUndeclared } from './types/Walk.js'
+
+/** The types that the build found in a telefunc file, and which of them is the telefunction's */
+type Shield = { file: { json: string }; ref: Ref }
+
+/** What a page called, and with what */
+type Call = {
+  telefunction: Function
+  args: unknown[]
+  telefuncId: TelefuncId
+  /** What checks the values that the page sends later on, for each function, channel, ... in `args` */
+  sent: ReadonlyMap<unknown, LaterCheck>
+}
+
+/** `handler(...args)` is what's left to do. */
+type Checked = { handler: Function; args: unknown[] } | ShieldRefusal
+type MaybePromise<T> = T | Promise<T>
+
+// Global, as a development server can load this file several times. Each copy recognizes only the types it made itself.
+const { shields } = getGlobalObject('shield/check.ts', { shields: new WeakMap<Function, Shield>() })
+const tables = new WeakMap<Shield['file'], TypeTable>()
+
+/** The build adds a call of it to each telefunc file: see generateShields.ts. */
+function setShields(json: string, telefunctions: [telefunction: Function, ref: Ref][]): void {
+  const file = { json }
+  for (const [telefunction, ref] of telefunctions) shields.set(telefunction, { file, ref })
+}
+
+/** What leads to the functions and channels in what `telefunction` returns, if there may be any */
+function getResultType(telefunction: Function): Type | undefined {
+  return getType(telefunction)?.getLater('return')
+}
+
+/** Checks a page's call of a telefunction. From here on, what it sent with the call is checked too. */
+function checkCall(call: Call): MaybePromise<Checked> {
+  const { telefunction, args, telefuncId } = call
+  const type = getType(telefunction)
+  const argsType = type?.getLater('args')
+  const byHand = getByHand(telefunction)
+  if (byHand) {
+    if (argsType) addSentTypes(call, findSentTypes(args, argsType))
+    return checkByHand(byHand, args, telefuncId)
+  }
+  if (argsType) return checkByType(call, argsType)
+  if (args.length === 0) return { handler: telefunction, args }
+  const message = 'Expected no arguments, as it has no shield(), see https://telefunc.com/shield'
+  return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [{ message }] })
+}
+
+/** Checks a page's call of a function that a telefunction returned. */
+function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): MaybePromise<Checked> {
+  const byHand = getByHand(fn)
+  if (byHand) return checkByHand(byHand, args, later.telefuncId)
+  return later.getRefusal('args', args) ?? { handler: fn, args }
+}
+
+function checkByType(call: Call, type: Type): Checked {
+  const { telefunction, args, telefuncId } = call
+  const read = readValue(type, args, refuseUndeclared)
+  if (read.issues) return refuse(telefuncId, { subject: 'the arguments', value: args, issues: read.issues })
+  assert(Array.isArray(read.value))
+  addSentTypes(call, read.live)
+  return { handler: telefunction, args: read.value }
+}
+
+function checkByHand({ handler, validate }: ByHand, args: unknown[], telefuncId: TelefuncId): MaybePromise<Checked> {
+  return mapMaybePromise(validate(args), ({ value, issues }) => {
+    if (issues) return refuse(telefuncId, { subject: 'the arguments', value: args, issues })
+    return { handler, args: value }
+  })
+}
+
+function addSentTypes({ sent }: Call, types: [value: unknown, type: LiveType][]): void {
+  for (const [value, type] of types) sent.get(value)?.addType(type)
+}
+
+function getType(telefunction: Function): LiveType | undefined {
+  const shield = shields.get(telefunction)
+  if (!shield) return undefined
+  const { file, ref } = shield
+  return getOrCreate(tables, file, () => new TypeTable(file.json)).getLive(ref)
+}

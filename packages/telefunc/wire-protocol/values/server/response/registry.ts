@@ -32,9 +32,19 @@ const serverTypes = [
   functionReplacer,
 ]
 
+/** What the replacer tells whoever serializes, and asks it */
+type Serialized = {
+  /** Called for each value that `parent` holds at `key`, parents first, before anything is made of it. */
+  visit(parent: object, key: string, value: unknown): void
+  contextFor(value: unknown): ServerReplacerContext
+  onReplaced(replaced: {
+    value: unknown
+    close: () => Promise<void> | void
+    abort: (abortError: AbortError) => void
+  }): void
+}
+
 /** Creates a JSON-serializer replacer that delegates to type-specific plugins.
- *  The caller provides `getContext(value)` which returns a per-value ServerReplacerContext —
- *  the registry has no shield logic, it just iterates types and forwards the context.
  *
  *  Duplicated references are deduplicated: `JSON.stringify` visits every occurrence of a shared
  *  reference, so without the cache each occurrence would run `replace()` again — minting another
@@ -42,28 +52,17 @@ const serverTypes = [
  *  re-emit the first occurrence's replacement verbatim (wire format unchanged), and the client's
  *  mirror cache (createStreamingReviver) revives equal wire strings to one object. */
 function createStreamingReplacer(
-  getContext: GetContext,
-  onReplaced: OnReplaced,
+  serialized: Serialized,
   extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
 ) {
-  return createReplacer(getContext, onReplaced, [...serverTypes, ...extensionTypes])
+  return createReplacer(serialized, [...serverTypes, ...extensionTypes])
 }
 
-type GetContext = (value: unknown) => ServerReplacerContext
-type OnReplaced = (replaced: {
-  value: unknown
-  close: () => Promise<void> | void
-  abort: (abortError: AbortError) => void
-}) => void
-
-function createReplacer(
-  getContext: GetContext,
-  onReplaced: OnReplaced,
-  types: ReplacerType<TypeContract, ServerReplacerContext>[],
-) {
+function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract, ServerReplacerContext>[]) {
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
-  const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
+  return function replacer(this: object, key: string, value: unknown, serializer: (v: unknown) => string) {
+    serialized.visit(this, key, value)
     for (const type of types) {
       if (!type.detect(value)) continue
       // Primitives have no reference identity — only objects and functions are deduplicated.
@@ -72,8 +71,8 @@ function createReplacer(
         const cached = replaced.get(value)
         if (cached !== undefined) return { replacement: cached, resolved: true }
       }
-      const { metadata, close, abort } = type.replace(value as never, getContext(value))
-      onReplaced({ value, close, abort })
+      const { metadata, close, abort } = type.replace(value as never, serialized.contextFor(value))
+      serialized.onReplaced({ value, close, abort })
       const replacement = type.prefix + serializer(metadata)
       if (hasIdentity) {
         // The client treats equal wire strings as the same identity, so two distinct values
@@ -89,5 +88,4 @@ function createReplacer(
     }
     return undefined
   }
-  return replacer
 }

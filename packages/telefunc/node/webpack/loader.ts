@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { toPosixPath } from '../../utils/path.js'
 import { assert } from '../../utils/assert.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
@@ -11,22 +12,23 @@ const extensionsByRoot = new Map<string, Extensions>()
 
 export default async function (this: Loader, input: string, inputMap?: SourceMap): Promise<void> {
   this.async()
-  const { id, root, isClientSide, isServerSide, isDev } = getInfo(this)
+  const { id, root, isClientSide, isServerSide } = getInfo(this)
   const posixId = toPosixPath(id)
   const isTelefuncFile = posixId.includes('.telefunc.')
   const posixRoot = toPosixPath(root)
   const extensions = extensionsByRoot.get(posixRoot) ?? getExtensions(posixRoot)
   extensionsByRoot.set(posixRoot, extensions)
 
-  let res: { code: string; map?: SourceMap } = { code: input, map: inputMap }
+  let res: { code: string; map?: SourceMap } | undefined = { code: input, map: inputMap }
   if (isTelefuncFile) {
     // Refuse an unknown compiler name rather than risk emitting server code into a browser bundle
     assert(isClientSide || isServerSide)
-    const transformed = isClientSide
-      ? await transformTelefuncFileClientSide(input, posixId, posixRoot)
-      : await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev)
-    assert(transformed)
-    res = transformed
+    const addDependencies = (files: string[]) => {
+      for (const file of files) this.addDependency(path.normalize(file))
+    }
+    if (isClientSide) res = await transformTelefuncFileClientSide(input, posixId, posixRoot)
+    else res = await transformTelefuncFileServerSide(input, posixId, posixRoot, addDependencies)
+    assert(res)
   }
   // The extension imports go on the first line of code, so the source map's lines stay valid
   const withExtensions = await addExtensionImports(res.code, posixId, extensions, isServerSide)

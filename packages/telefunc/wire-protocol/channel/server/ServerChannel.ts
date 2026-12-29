@@ -24,7 +24,7 @@ import {
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 
 import type { IndexedPeer } from './IndexedPeer.js'
 import { getChannelMux, type ChannelMux } from './ChannelMux.js'
@@ -34,7 +34,7 @@ import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import type { ShieldValidator, ShieldValidators } from '../../../node/server/shield.js'
+import type { LaterCheck } from '../../../node/server/shield/LaterCheck.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
@@ -248,11 +248,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return new ChannelStreamSource(this, { memory: new MemoryAccount() })
   }
 
-  /** Shield validators keyed by name (see `ChannelShield` in ../channel.ts).
-   *  - `data`: validates incoming client data (onPeerMessage / answerAckReq)
-   *  - `ack`: validates client ack responses (onPeerAckRes)
-   *  Each returns `true` on success or an error string — callers decide the action (drop, throw). */
-  _validators: ShieldValidators = new Map()
+  /** @internal Checks what the page sends: its messages (`data`) and its answers (`ack`), see `ChannelShield`. */
+  _later: LaterCheck | undefined
 
   constructor({ ack = false, id }: ChannelOptions = {}) {
     // The control-frame cap counts each channel's id at this length (`WIRE_MAX_CTRL_FRAME_BYTES`).
@@ -879,12 +876,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     try {
       this.holdWhile(bytes, () => {
         const data = parsePeerText(text) as ChannelData<ClientToServer>
-        const validateData = this._validators.get('data')
-        // Shield fail on a no-ack message: silent drop (validator auto-logs). The client doesn't
-        // await a response, so there's no `ShieldValidationError` to surface — listeners simply
-        // never see the bad value. Ack-bearing sends go through `answerAckReq` and *do*
-        // reject the sender's promise via the `shield-error` wire status.
-        if (validateData && validateData(data) !== true) return undefined
+        // The page waits for no answer that could tell it: the log does.
+        if (this._later?.getRefusal('data', data)) return undefined
         return this.callListeners(this.listeners, data)
       })
     } finally {
@@ -896,8 +889,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // Parsed here rather than inside the async dispatch so a malformed payload throws in the recv
     // turn, where the violation still names the wire that sent it.
     const data = parsePeerText(text) as ChannelData<ClientToServer>
-    const validate = this._validators.get('data')
-    return this.answerHeld(seq, bytes, () => this.answerAckReq(this.listeners, data, seq, validate))
+    return this.answerHeld(seq, bytes, async () => {
+      const refusal = this._later?.getRefusal('data', data)
+      // The page's `send()` rejects with a `ShieldValidationError`.
+      if (refusal) return this.sendAckRes(seq, refusal.message, ACK_STATUS.SHIELD_ERROR)
+      return this.answerAckReq(this.listeners, data, seq)
+    })
   }
 
   protected onPeerBinaryAckReqMessage(data: Uint8Array, seq: number, bytes: number): Promise<void> {
@@ -990,12 +987,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     }
   }
 
-  /** Resolves `pending` with the peer's ack, unless the server-declared ack shield rejects it. */
+  /** Resolves `pending` with the page's answer, unless it's of the wrong type. */
   private settleAck(pending: PendingAck<ServerToClient>, parsed: ChannelAck<ServerToClient>): void {
-    const validateAck = this._validators.get('ack')
-    const result = validateAck ? validateAck(parsed) : true
-    // Same class as every other shield-fail surface, so user code can catch with `isShieldValidationError`.
-    if (result !== true) pending.reject(new ShieldValidationError(result))
+    const refusal = this._later?.getRefusal('ack', parsed)
+    if (refusal) pending.reject(refusal)
     else pending.resolve(parsed)
   }
 
@@ -1271,17 +1266,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     this.sendAckRes(seq, `${STATUS_BODY_INTERNAL_SERVER_ERROR} — see server logs`, ACK_STATUS.ERROR)
   }
 
-  private async answerAckReq<T>(
-    listeners: Listeners<(data: T) => unknown>,
-    data: T,
-    seq: number,
-    validate?: ShieldValidator,
-  ): Promise<void> {
+  private async answerAckReq<T>(listeners: Listeners<(data: T) => unknown>, data: T, seq: number): Promise<void> {
     if (listeners.size === 0) return this.sendAckRes(seq, 'No listener registered for ack request', ACK_STATUS.ERROR)
-    const verdict = validate ? validate(data) : true
-    // `shield-error` status lets the client reject its `send()` promise with a branded
-    // ShieldValidationError — same identity every other shield-fail surface produces.
-    if (verdict !== true) return this.sendAckRes(seq, verdict, ACK_STATUS.SHIELD_ERROR)
     return this.answerRequest(seq, listeners.list(), data)
   }
 

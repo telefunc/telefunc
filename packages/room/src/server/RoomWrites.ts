@@ -1,7 +1,7 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish }
 
-import type { ShieldValidator } from 'telefunc'
+import type { LaterCheck } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -57,7 +57,6 @@ import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store
 import { metaAfter, setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
-import { assertChange } from './pageRequests.js'
 import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
 import { assert, assertUsage } from '../utils/assert.js'
 assertIsNotBrowser()
@@ -87,7 +86,7 @@ type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; mes
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite; metaShield?: ShieldValidator }
+type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite; later?: LaterCheck }
 
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
@@ -195,14 +194,14 @@ class RoomWrites {
 
   /** What a page's `me.setMeta()` or `me.updateMeta()` passes before it is saved: the member's new
    *  meta has to fit the room's type, and the `meta` rule of `Room.allow()` has to allow it. */
-  private async admitMeta({ actor, id, write, metaShield }: MetaInput): Promise<void> {
+  private async admitMeta({ actor, id, write, later }: MetaInput): Promise<void> {
     if (actor === 'server') return
     const checkMeta = pageRule(this.owner, 'meta', actor)
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(id)
     const newMeta = metaAfter(sender.meta, write)
     // Server code may have given the member more than its type declares
-    assertChange(metaShield, newMeta, sender.meta)
+    later?.checkChange('meta', newMeta, sender.meta)
     if (checkMeta !== null) await checkMeta(sender, newMeta)
   }
 

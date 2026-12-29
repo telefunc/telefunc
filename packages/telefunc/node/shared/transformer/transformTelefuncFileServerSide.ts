@@ -1,10 +1,10 @@
 export { transformTelefuncFileServerSide }
 
 import { ExportList, getExportList } from './getExportList.js'
-import { isNotNullish } from '../../../utils/isNullish.js'
+import { assertWarning } from '../../../utils/assert.js'
+import { isWebContainer } from '../../../utils/isWebContainer.js'
 import { assertPosixPath } from '../../../utils/path.js'
-import { generateShield } from './generateShield/generateShield.js'
-import { getServerConfig } from '../../server/serverConfig.js'
+import { generateShields } from './shields/generateShields.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
@@ -12,29 +12,41 @@ import path from 'node:path'
 
 const TYPESCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts']
 
-async function transformTelefuncFileServerSide(src: string, id: string, appRootDir: string, isDev: boolean) {
+/** `addDependencies()` gets the other files that decide the result. */
+async function transformTelefuncFileServerSide(
+  src: string,
+  id: string,
+  appRootDir: string,
+  addDependencies: (files: string[]) => void,
+) {
   assertPosixPath(id)
   assertPosixPath(appRootDir)
 
   const exportList = await getExportList(src, id)
-  const codeDecoration = decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)
-
-  let codeShield: string | undefined
-  const config = getServerConfig()
-  const isShieldEnabled = isDev ? config.shield.dev : config.shield.prod
-  if (TYPESCRIPT_EXTENSIONS.includes(path.extname(id)) && isShieldEnabled) {
-    // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
-    const extensionImports = getExtensions(appRootDir).server.map((specifier) => `import '${specifier}';`)
-    const srcWithImports = [...extensionImports, src].join('\n')
-    codeShield = generateShield(srcWithImports, id, appRootDir, exportList)
+  const code = ['', decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)]
+  if (hasTypes(id)) {
+    const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
+    code.push(generateShields({ path: id, exportList, app, addDependencies }))
   }
 
   const { magicString, getMagicStringResult } = getMagicString(src, id)
 
   // We append everything in order to avoid breaking source map lines for environments that don't support source maps
-  magicString.append(['', codeDecoration, codeShield].filter(isNotNullish).join('\n\n'))
+  magicString.append(code.join('\n\n'))
 
   return getMagicStringResult()
+}
+
+/** Without types, a telefunction takes arguments only with a `shield()`. */
+function hasTypes(id: string): boolean {
+  if (!TYPESCRIPT_EXTENSIONS.includes(path.extname(id))) return false
+  if (!isWebContainer()) return true
+  assertWarning(
+    false,
+    "TypeScript 7 doesn't run on StackBlitz yet, so Telefunc can't read the types of telefunctions: there, a telefunction with arguments needs shield(), see https://telefunc.com/shield",
+    { onlyOnce: true },
+  )
+  return false
 }
 
 function decorateTelefunctions(exportList: ExportList, filePath: string, appRootDir: string) {

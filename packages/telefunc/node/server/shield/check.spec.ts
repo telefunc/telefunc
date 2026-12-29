@@ -1,0 +1,224 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serve } from '../telefunc.js'
+import { shield } from '../shield.js'
+import { setShields } from './check.js'
+import { LaterCheck } from './LaterCheck.js'
+import { LiveType } from './types/LiveType.js'
+import { scalars } from './types/scalars.js'
+import { TypeTable, type Entry } from './types/TypeTable.js'
+
+vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
+
+const environment = vi.hoisted(() => ({ isProduction: true }))
+vi.mock('../../../utils/isProduction.js', () => ({ isProduction: () => environment.isProduction }))
+
+let log: string[]
+beforeEach(() => {
+  log = []
+  environment.isProduction = true
+  vi.spyOn(console, 'error').mockImplementation((message) => void log.push(String(message)))
+})
+afterEach(() => void vi.restoreAllMocks())
+
+/** The telefunction of the first entry of `table`: what the build writes for `(...args) => Promise<unknown>` */
+function withArgs(table: Entry[], telefunction = async (..._args: unknown[]): Promise<unknown> => 'done') {
+  setShields(JSON.stringify([...table, ['live', 'function', { args: 0 }]]), [[telefunction, table.length]])
+  return telefunction
+}
+
+/** What the server answers a page that sends `args`, as JSON */
+async function call(telefunction: (...args: any[]) => Promise<unknown>, args: string) {
+  const { statusCode, body } = await serve({
+    url: '/_telefunc',
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
+    body: `{"name":"onCall","args":${args}}`,
+    telefunctions: { onCall: telefunction },
+  })
+  return { statusCode, body }
+}
+
+describe('a call of a page', () => {
+  it('is refused without telling the page why, which the log does', async () => {
+    const onCall = withArgs([
+      ['list', [1]],
+      ['object', { ids: 2, name: 'string' }],
+      ['list', [], 'number'],
+    ])
+    expect((await call(onCall, '[{"ids":[1,2],"name":"a"}]')).statusCode).toBe(200)
+    expect(log).toEqual([])
+    expect(await call(onCall, '[{"ids":[1,"secret"],"name":"a"}]')).toEqual({
+      statusCode: 422,
+      body: 'Shield Validation Error',
+    })
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain('Shield Validation Error: onCall()')
+    expect(log[0]).toContain('0.ids.1: Expected `number`, got `string`')
+  })
+
+  it('logs neither values nor keys that a page chose in production', async () => {
+    const onCall = withArgs([
+      ['list', [1]],
+      ['object', { name: 'string' }],
+    ])
+    const args = '[{"name":"a","secret-key":"secret-value"}]'
+    await call(onCall, args)
+    expect(log[0]).toContain('(a key)')
+    expect(log[0]).not.toContain('secret')
+    environment.isProduction = false
+    await call(onCall, args)
+    expect(log[1]).toContain('0.secret-key')
+    expect(log[1]).toContain('secret-value')
+  })
+
+  it('takes no arguments if nothing says their types', async () => {
+    const onCall = async (...args: unknown[]) => args.length
+    expect((await call(onCall, '[]')).statusCode).toBe(200)
+    expect((await call(onCall, '[1]')).statusCode).toBe(422)
+    expect(log[0]).toContain('it has no shield(), see https://telefunc.com/shield')
+  })
+})
+
+describe('a hostile call', () => {
+  it('cannot use keys that objects inherit', async () => {
+    const received: any[] = []
+    const onCall = withArgs(
+      [
+        ['list', [1]],
+        ['object', { constructor: 2, name: 'string' }],
+        ['union', 'string', 'undefined'],
+      ],
+      async (arg) => received.push(arg),
+    )
+    expect((await call(onCall, '[{"name":"a"}]')).statusCode).toBe(200)
+    expect(received[0].constructor).toBe(undefined)
+    expect((await call(onCall, '[{"name":"a","__proto__":{"isAdmin":true}}]')).statusCode).toBe(422)
+    expect((await call(onCall, '[{"name":"a","toString":"a"}]')).statusCode).toBe(422)
+    expect((await call(onCall, '[{"constructor":{"prototype":{}},"name":"a"}]')).statusCode).toBe(422)
+    expect(Object.hasOwn(Object.prototype, 'isAdmin')).toBe(false)
+  })
+
+  it('with a million surplus arguments ends at the first one', async () => {
+    const onCall = withArgs([['list', ['string']]])
+    const surplus = JSON.stringify(['a', ...Array(1_000_000).fill(1)])
+    const start = performance.now()
+    expect((await call(onCall, surplus)).statusCode).toBe(422)
+    expect(performance.now() - start).toBeLessThan(4000)
+  })
+
+  it('takes no longer with each level of a union whose members look alike', async () => {
+    const twins: Entry[] = [
+      ['list', [1]],
+      ['union', 2, 3],
+      ['object', { child: 4, a: 5 }],
+      ['object', { child: 4, b: 5 }],
+      ['union', 1, 'undefined'],
+      ['union', 'string', 'undefined'],
+    ]
+    const nest = (innermost: string) => `[${'{"child":'.repeat(200)}${innermost}${'}'.repeat(200)}]`
+    const onCall = withArgs(twins)
+    expect((await call(onCall, nest('{"a":"x"}'))).statusCode).toBe(200)
+    expect((await call(onCall, nest('{"c":"x"}'))).statusCode).toBe(422)
+  })
+
+  it('nested deeper than the call stack is refused', async () => {
+    const list: Entry[] = [
+      ['list', [1]],
+      ['list', [], 1],
+    ]
+    const nested = `${'['.repeat(100_000)}${']'.repeat(100_000)}`
+    for (const onCall of [
+      withArgs(list),
+      withArgs([['list', ['any']]]),
+      shield(shield.type.array(shield.type.any), async () => {}),
+    ]) {
+      expect([400, 422]).toContain((await call(onCall, `[${nested}]`)).statusCode)
+    }
+  })
+})
+
+describe('what a page sends later on', () => {
+  const callback = JSON.stringify('!TelefuncFunction:{"channelId":"a"}')
+  const otherCallback = JSON.stringify('!TelefuncFunction:{"channelId":"b"}')
+
+  it('for a callback inside any value has the types of its place', async () => {
+    // (a: { cb: () => number }[], b: Map<string, () => string>)
+    const table: Entry[] = [
+      ['list', [1, 4]],
+      ['list', [], 2],
+      ['object', { cb: 3 }],
+      ['live', 'function', { return: 'number' }],
+      ['map', 'string', 5],
+      ['live', 'function', { return: 'string' }],
+    ]
+    const received: any[] = []
+    const onCall = withArgs(table, async (...args) => void received.push(...args))
+    const map = JSON.stringify(`!Map:[["x",${otherCallback}]]`)
+    expect((await call(onCall, `[[{"cb":${callback}}],${map}]`)).statusCode).toBe(200)
+    expect(received[0][0].cb).toBeTypeOf('function')
+    expect(received[1].get('x')).toBeTypeOf('function')
+  })
+
+  it('is of one of the types of the places that a value is at', () => {
+    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    const accepts = (value: unknown) => later.getRefusal('data', value) === undefined
+    const addType = (type: typeof scalars.string | undefined) => {
+      later.addType(new LiveType(scalars.function, () => type))
+    }
+    expect([later.has('data'), accepts(1)]).toEqual([false, true])
+    addType(scalars.string)
+    expect([later.has('data'), accepts('a'), accepts(1)]).toEqual([true, true, false])
+    addType(scalars.number)
+    expect([accepts('a'), accepts(1), accepts(true)]).toEqual([true, true, false])
+    addType(undefined)
+    expect([later.has('data'), accepts(true)]).toEqual([false, true])
+  })
+
+  it('may keep what the type does not declare, in an object of the same type', () => {
+    // { user: { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }; roles?: { name: string }[] }
+    const table: Entry[] = [
+      ['object', { user: 1, roles: 8 }],
+      ['union', 2, 5],
+      ['object', { kind: 3, at: 4 }],
+      ['const', 'guest'],
+      ['object', { x: 'number' }],
+      ['object', { kind: 6, at: 7 }],
+      ['const', 'host'],
+      ['object', { y: 'number' }],
+      ['union', 9, 'undefined'],
+      ['list', [], 10],
+      ['object', { name: 'string' }],
+      ['live', 'nonNullish', { data: 0 }],
+    ]
+    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    later.addType(new TypeTable(JSON.stringify(table)).getLive(11))
+    const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
+    const previous = {
+      user: guest,
+      roles: [
+        { name: 'a', id: 1 },
+        { name: 'b', id: 2 },
+      ],
+      id: 1,
+    }
+    const isAccepted = (change: object) => {
+      try {
+        later.checkChange('data', { ...previous, ...change }, previous)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    expect(isAccepted({})).toBe(true)
+    expect(isAccepted({ user: { ...guest, at: { x: 2 } } })).toBe(true)
+    expect(isAccepted({ user: { ...guest, kind: 'host', at: { y: 1 } } })).toBe(true)
+    expect(isAccepted({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })).toBe(true)
+    expect(isAccepted({ id: 2 })).toBe(false)
+    expect(isAccepted({ isAdmin: true })).toBe(false)
+    expect(isAccepted({ user: { ...guest, isAdmin: true } })).toBe(false)
+    expect(isAccepted({ roles: [{ name: 'c', id: 3 }] })).toBe(false)
+    expect(isAccepted({ user: { ...guest, kind: 'host' } })).toBe(false)
+    expect(() => later.check('data', previous)).toThrow('Shield Validation Error — see server logs')
+  })
+})

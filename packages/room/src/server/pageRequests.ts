@@ -1,18 +1,10 @@
-export {
-  PendingDmReplies,
-  roomResult,
-  receiveFromPage,
-  assertShield,
-  assertChange,
-  admitsPresence,
-  closeAfterReconnectWindow,
-}
+export { PendingDmReplies, roomResult, receiveFromPage, admitsPresence, closeAfterReconnectWindow }
 export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { ShieldValidationError, type ShieldValidator, type ShieldValidators } from 'telefunc'
+import type { LaterCheck } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
@@ -20,11 +12,11 @@ import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protoco
 import type { RoomWrites } from './RoomWrites.js'
 assertIsNotBrowser()
 
-/** A stub's channel to its page, and the shields of what the page sends on it. */
+/** A stub's channel to its page, and what checks what the page sends on it. */
 type StubEndpoint = {
   end: ServerBroadcastEnd
-  /** By the names `RoomShield` gives them. */
-  validators: ShieldValidators
+  /** By the names of `RoomShield` */
+  later: LaterCheck
 }
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
@@ -100,29 +92,15 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }
 
-/** Refuses a value of a page that doesn't fit the room's type. */
-function assertShield(validate: ShieldValidator | undefined, value: unknown): void {
-  assertValid(validate?.(value))
-}
-
-/** The same for a value that replaces `previous`. */
-function assertChange(validate: ShieldValidator | undefined, value: unknown, previous: unknown): void {
-  assertValid(validate?.change(value, previous))
-}
-
-function assertValid(result: true | string | undefined): void {
-  if (typeof result === 'string') throw new ShieldValidationError(result)
-}
-
 /** The presence a page sent for its member `id`, `null` for none. */
-type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ShieldValidator | undefined }
+type PagePresence = { writes: RoomWrites; id: string; presence: string | null; later: LaterCheck }
 
-/** Whether the presence shield and then the app's rule admit a page's presence; one no
+/** Whether the presence's type and then the app's rule admit a page's presence; one no
  *  client library sends ends the page's wire. */
-function admitsPresence({ writes, id, presence, shield }: PagePresence): boolean {
+function admitsPresence({ writes, id, presence, later }: PagePresence): boolean {
   if (presence === null) return true
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  if (shield !== undefined && shield(state) !== true) return false
+  if (later.getRefusal('presence', state)) return false
   return writes.allowsPresence(id, state)
 }

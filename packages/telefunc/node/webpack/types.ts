@@ -6,9 +6,10 @@ export type { SourceMap }
 type Loader = {
   _compiler: Compiler
   resource: string
-  mode: 'production' | 'development'
   // https://webpack.js.org/api/loaders/#thisasync
   async: () => void
+  // https://webpack.js.org/api/loaders/#thisadddependency
+  addDependency: (file: string) => void
   // https://webpack.js.org/api/loaders/#thiscallback
   callback: (err: Error | null, content: string | Buffer, sourceMap?: SourceMap, meta?: any) => void
 }
@@ -34,5 +35,4 @@ type SourceMap = {
 type Compiler = {
   name: string
   context: string
-  hooks: any
 }

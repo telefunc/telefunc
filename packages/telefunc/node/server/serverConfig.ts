@@ -18,7 +18,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { isPlainObject } from '../../utils/isPlainObject.js'
 import type { TelefuncServerExtension } from './extensions.js'
-import { registerShieldType } from './shield.js'
+import { addPackageType } from './shield/types/scalars.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
@@ -149,20 +149,6 @@ type ConfigUser = {
   root?: string
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
-  /**
-   * Whether to generate shield.
-   *
-   * https://telefunc.com/shield-config
-   * https://telefunc.com/shield
-   *
-   * @default { dev: false, prod: true }
-   */
-  shield?:
-    | {
-        dev?: boolean
-        prod?: boolean
-      }
-    | boolean
   log?: {
     /** Whether to log shield errors */
     shieldErrors?:
@@ -189,7 +175,6 @@ type ConfigResolved = {
   disableEtag: boolean
   telefuncFiles: string[] | null
   disableNamingConvention: boolean
-  shield: { dev: boolean; prod: boolean }
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
@@ -248,7 +233,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
                 }
                 if (ext.shieldTypes) {
                   for (const [name, verify] of Object.entries(ext.shieldTypes)) {
-                    registerShieldType(name, verify)
+                    addPackageType(name, verify)
                   }
                 }
               }
@@ -308,10 +293,6 @@ function getServerConfig(): ConfigResolved {
   return {
     disableEtag: configState.disableEtag ?? false,
     disableNamingConvention: configState.disableNamingConvention ?? false,
-    shield:
-      typeof configState.shield === 'boolean'
-        ? { dev: configState.shield, prod: configState.shield }
-        : { dev: configState.shield?.dev ?? false, prod: configState.shield?.prod ?? true },
     log: {
       shieldErrors: (() => {
         const shieldErrors = configState.log?.shieldErrors ?? {}
@@ -491,11 +472,6 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
   } else if (prop === 'disableNamingConvention') {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
-  } else if (prop === 'shield') {
-    assertUsage(typeof val === 'boolean' || isObject(val), 'config.shield should be a boolean or object')
-    if (hasProp(val, 'dev')) assertUsage(hasProp(val, 'dev', 'boolean'), 'config.shield.dev should be a boolean')
-    if (hasProp(val, 'prod')) assertUsage(hasProp(val, 'prod', 'boolean'), 'config.shield.prod should be a boolean')
-    configState.shield = val as ConfigUser['shield']
   } else if (prop === 'log') {
     assertUsage(isObject(val), 'config.log should be an object')
     if (hasProp(val, 'shieldErrors')) {

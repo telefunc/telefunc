@@ -7,7 +7,7 @@ import type { DocContract } from './contracts.js'
 import { isReadOnly } from './readOnly.js'
 import { ServerDoc } from './ServerDoc.js'
 
-/** Tells the shield generator that a `Y.Doc` is sent as a whole: no function inside it reaches the page. */
+/** A `Y.Doc` is sent as a whole: the build looks for no function inside it. */
 declare module 'yjs' {
   interface Doc {
     readonly [TELEFUNC_SHIELDS]: {}

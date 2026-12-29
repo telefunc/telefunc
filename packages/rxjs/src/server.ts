@@ -24,11 +24,8 @@ import {
   type ObservableMetadata,
 } from './shared.js'
 
-/** Module augmentation: declares inbound-data shields for rxjs values.
- *  The generateShield walker descends into `[TELEFUNC_SHIELDS]` to emit a `next` validator
- *  that fires on the server side where client-sent `msg.v` arrives (wireSubject / wireProxyObservable).
- *  Type-only — the property is never read at runtime — and server-only, because the shield generator
- *  runs server-side and no client code depends on the marker. */
+/** The type of what a page sends for a Subject or an Observable: `later.check('next', value)` checks it. No value has the
+ *  field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {
     readonly [TELEFUNC_SHIELDS]: { next: T }
@@ -58,7 +55,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 
     // Server-returned Subject: client calls `.next()` on its proxy → the server's `wireSubject`
     // receives those values via `msg.v`. Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
+    const wire = wireSubject(subject, channel, context.later)
 
     return {
       metadata,
@@ -96,7 +93,7 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
     const subject = new Subject<unknown>()
     // Client-passed Subject arg: the client owns the Subject; server receives `msg.v` from it.
     // Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.validators)
+    const wire = wireSubject(subject, channel, context.later)
 
     // Proxy side: Subject is per-request (created here). Propagate abort errors
     // to local subscribers so the server function sees the error.
@@ -118,7 +115,7 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: metadata.channelId })
     // Client-passed Observable arg: client emits → server's proxy receives via `msg.v`.
     // Those arrivals are untrusted client data — validate.
-    const wire = wireProxyObservable(channel, context.validators)
+    const wire = wireProxyObservable(channel, context.later)
 
     return {
       value: wire.observable,

@@ -1,5 +1,5 @@
-import { __applyShield, buildShieldValidators, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
-import type { StandardSchemaV1 } from './standardSchema.js'
+import { shield } from '../shield.js'
+import type { StandardSchemaV1 } from './schema/StandardSchema.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
 import { expect, expectTypeOf, describe, it, onTestFinished } from 'vitest'
@@ -25,29 +25,21 @@ const priority = schema<'low' | 'high' | undefined, 'low' | 'high'>((value) =>
 )
 
 describe('shield', () => {
-  it('shield - basic', () => {
-    __applyShield(onNewTodoItem, [shield.type.string])
-    function onNewTodoItem(_text: string) {}
-    expect(shieldApply(onNewTodoItem, ['a'])).toBe(true)
-    expect(shieldApply(onNewTodoItem, [1])).toBe('[root] > [tuple: element 0] is `number` but should be `string`.')
-    expect(shieldApply(onNewTodoItem, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `string`.')
-  })
-
   it('shield - shield.type', async () => {
     const t = shield.type
     const onNewTodo = shield(t.string, t.optional(t.number), async (text, priority) => [text, priority])
     expect(await onNewTodo('a')).toStrictEqual(['a', undefined])
     expect(await onNewTodo('a', 1)).toStrictEqual(['a', 1])
-    await expect(onNewTodo(1 as never)).rejects.toThrow('0: [root] is `number` but should be `string`.')
-    await expect(onNewTodo('a', false as never)).rejects.toThrow('1: [root] is of wrong type')
+    await expect(onNewTodo(1 as never)).rejects.toThrow('0: Expected `string`, got `number`')
+    await expect(onNewTodo('a', false as never)).rejects.toThrow('1: Expected `number | undefined`, got `boolean`')
 
     const onPair = shield(t.tuple(t.string, t.number), async (pair) => pair)
     expect(await onPair(['a', 1])).toStrictEqual(['a', 1])
     // @ts-expect-error The tuple is one argument
-    await expect(onPair('a', 1)).rejects.toThrow('Expected at most 1 argument, got 2')
+    await expect(onPair('a', 1)).rejects.toThrow('Got 2 arguments, expected at most 1')
 
-    expect(() => t.array(string as never)).toThrow('[shield.type.array()]')
-    expect(() => t.optional({ title: string } as never)).toThrow('[shield.type.optional()]')
+    expect(() => t.array(string as never)).toThrow('[shield.type] The array() argument')
+    expect(() => t.optional({ title: string } as never)).toThrow('[shield.type] The optional() argument.title')
     // @ts-expect-error A `{ field: validator }` object has only string keys
     expect(() => t.array({ [Symbol('key')]: t.string })).toThrow('symbol key')
 
@@ -219,96 +211,23 @@ describe('shield', () => {
     expect(unhandled).toEqual([])
   })
 
-  it('shield - human readable', () => {
+  it('says where a value is of the wrong type', async () => {
     const t = shield.type
-    expect(shieldToHumandReadable([t.string, t.number])).toBe('[string,number]')
-    expect(shieldToHumandReadable([t.string, t.optional(t.number)])).toBe('[string,number|undefined]')
-    expect(shieldToHumandReadable([{ a: t.string, b: t.nullable(t.number) }])).toBe('[{a:string,b:number|null}]')
-    expect(shieldToHumandReadable([...myTelefunctionShield])).toBe(
-      '[{a:number},string|number|null|{b:number,arr:[number,undefined,1|true]},number[]|undefined]',
+    const todo = shield(
+      { title: t.string, tags: t.array({ id: t.number }), at: t.map(t.string, t.date) },
+      async () => {},
     )
-  })
-
-  it('shield - unit', () => {
-    const t = shield.type
-
-    {
-      const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.string, t.optional(t.number)])
-      expect(shieldApply(telefunction, ['a', 1])).toBe(true)
-      expect(shieldApply(telefunction, ['a', undefined])).toBe(true)
-      expect(shieldApply(telefunction, ['a', undefined, undefined])).toBe(true)
-      expect(shieldApply(telefunction, ['a'])).toBe(true)
-      expect(shieldApply(telefunction, ['a', false])).toBe('[root] > [tuple: element 1] is of wrong type')
-    }
-
-    {
-      const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.string, t.nullable(t.number)])
-      expect(shieldApply(telefunction, ['a', 1])).toBe(true)
-      expect(shieldApply(telefunction, ['a', null])).toBe(true)
-      expect(shieldApply(telefunction, ['a', null, undefined])).toBe(true)
-      expect(shieldApply(telefunction, ['a', undefined])).toBe('[root] > [tuple: element 1] is of wrong type')
-      expect(shieldApply(telefunction, ['a'])).toBe('[root] > [tuple: element 1] is of wrong type')
-    }
-
-    {
-      const telefunction = (...[]: any) => {}
-      __applyShield(telefunction, [t.or(t.string, t.number)])
-      expect(shieldApply(telefunction, ['a'])).toBe(true)
-      expect(shieldApply(telefunction, [1])).toBe(true)
-      expect(shieldApply(telefunction, [1, 1])).toBe(
-        '[root] > [tuple: element 1] is `number` but should be `undefined`.',
-      )
-    }
-
-    {
-      const telefunction = (...[]: [{ a: [string, number] }]) => {}
-      __applyShield(telefunction, [{ a: t.tuple(t.string, t.number) }])
-      expect(shieldApply(telefunction, [{ a: ['', 0] }])).toBe(true)
-      expect(shieldApply(telefunction, [{}])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] is `undefined` but should be `tuple`.',
-      )
-    }
-
-    {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [t.object(t.number)])
-      expect(shieldApply(telefunction, [{ k: 'some string' }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of a key] is `string` but should be `number`.',
-      )
-    }
-    {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
-      expect(shieldApply(telefunction, [{ a: { b: { c: 'some string' } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `string` but should be `42`.',
-      )
-    }
-    {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
-      expect(shieldApply(telefunction, [{ a: { b: { d: 42 } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of key `c`] is `undefined` but should be `42`.',
-      )
-    }
-    {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [{ a: { b: { c: t.const(42) } } }])
-      expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: 42 } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `number` but should be `undefined`.',
-      )
-      expect(shieldApply(telefunction, [{ a: { b: { c: 42, d: undefined } } }])).toBe(
-        '[root] > [tuple: element 0] > [object: value of key `a`] > [object: value of key `b`] > [object: value of a key] is `undefined` but should be missing.',
-      )
-    }
-    {
-      const telefunction = (_a: unknown) => {}
-      __applyShield(telefunction, [t.optional(t.array({ name: t.string }))])
-      expect(shieldApply(telefunction, [[{ name: 'a', extra: 1 }]])).toBe(
-        '[root] > [tuple: element 0] is of wrong type',
-      )
-    }
+    const valid = { title: 'a', tags: [{ id: 1 }], at: new Map() }
+    await todo(valid)
+    const call = (change: object) => expect(todo({ ...valid, ...change })).rejects
+    await call({ title: 1 }).toThrow('0.title: Expected `string`, got `number`')
+    await call({ title: null, tags: {} }).toThrow(
+      '0.title: Expected `string`, got `null`; 0.tags: Expected `array`, got `object`',
+    )
+    await call({ tags: [{ id: 1 }, {}] }).toThrow('0.tags.1.id: Expected `number`, got `undefined`')
+    await call({ at: new Map([['a', 'b']]) }).toThrow('0.at.0.1: Expected `date`, got `string`')
+    const answer = shield(t.or(t.const('yes'), t.const(42), t.nullable({ no: t.string })), async () => {})
+    await expect(answer('no' as never)).rejects.toThrow('0: Expected `"yes" | 42 | object | null`, got `string`')
   })
 
   const t = shield.type
@@ -320,49 +239,20 @@ describe('shield', () => {
     }),
     t.optional(t.array(t.number)),
   ] as const
-  it('shield - full', () => {
-    __applyShield(myTelefunction, [...myTelefunctionShield])
-    function myTelefunction(...[]: any) {}
-    expect(shieldApply(myTelefunction, [{ a: 1 }, 'b', [22, 33]])).toBe(true)
-    expect(shieldApply(myTelefunction, [{ a: 0 }, null, []])).toBe(true)
-    expect(shieldApply(myTelefunction, [{ a: -Infinity }, { b: 42, arr: [1, undefined, true] }, [22, 33, 44]])).toBe(
-      true,
-    )
-    expect(shieldApply(myTelefunction, [{ a: 0 }, ''])).toBe(true)
-    expect(shieldApply(myTelefunction, [{ a: '' }])).toBe(
-      '[root] > [tuple: element 0] > [object: value of key `a`] is `string` but should be `number`.',
-    )
-    expect(shieldApply(myTelefunction, [{ a: 0 }])).toBe('[root] > [tuple: element 1] is of wrong type')
-    expect(shieldApply(myTelefunction, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `object`.')
-  })
-
-  it('a change may keep what the type does not declare, in an object of the same type', () => {
-    const t = shield.type
-    const user = t.or({ kind: t.const('guest'), at: { x: t.number } }, { kind: t.const('host'), at: { y: t.number } })
-    const roles = t.optional(t.array({ name: t.string }))
-    const ctx = { telefunctionName: 'onTest', shieldErrors: { dev: false, prod: false } }
-    const validate = buildShieldValidators([{ shields: { data: [{ user, roles }] } }], ctx).get('data')
-    const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
-    const previous = {
-      user: guest,
-      roles: [
-        { name: 'a', id: 1 },
-        { name: 'b', id: 2 },
-      ],
-      id: 1,
+  it('shield - full', async () => {
+    const onCall = shield(...myTelefunctionShield, async () => true)
+    expect(await onCall({ a: 1 }, 'b', [22, 33])).toBe(true)
+    expect(await onCall({ a: 0 }, null, [])).toBe(true)
+    expect(await onCall({ a: -Infinity }, { b: 42, arr: [1, undefined, true] }, [22, 33, 44])).toBe(true)
+    expect(await onCall({ a: 0 }, '')).toBe(true)
+    const isRefused = async (...args: unknown[]) => {
+      await expect(onCall(...(args as Parameters<typeof onCall>))).rejects.toThrow(ShieldValidationError)
     }
-    const isAccepted = (change: object) => validate?.change({ ...previous, ...change }, previous) === true
-
-    expect(isAccepted({})).toBe(true)
-    expect(isAccepted({ user: { ...guest, at: { x: 2 } } })).toBe(true)
-    expect(isAccepted({ user: { ...guest, kind: 'host', at: { y: 1 } } })).toBe(true)
-    expect(isAccepted({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })).toBe(true)
-    expect(isAccepted({ id: 2 })).toBe(false)
-    expect(isAccepted({ isAdmin: true })).toBe(false)
-    expect(isAccepted({ user: { ...guest, isAdmin: true } })).toBe(false)
-    expect(isAccepted({ roles: [{ name: 'c', id: 3 }] })).toBe(false)
-    expect(isAccepted({ user: { ...guest, kind: 'host' } })).toBe(false)
-    expect(validate?.(previous)).not.toBe(true)
+    await isRefused({ a: '' }, '')
+    await isRefused({ a: 0 })
+    await isRefused({ a: 0 }, { b: 42, arr: [1, undefined, 2] })
+    await isRefused({ a: 0 }, '', ['a'])
+    await isRefused()
   })
 
   function testTypescriptBuiltin() {

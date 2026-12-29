@@ -12,13 +12,10 @@ import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBro
 import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import {
-  buildShieldValidators,
-  type ShieldLogConfig,
-  type ShieldValidatorCtx,
-  type ShieldValidators,
-  type ValueShields,
-} from '../shield.js'
+import { LaterCheck } from '../shield/LaterCheck.js'
+import { LiveTypeFinder } from '../shield/types/LiveTypeFinder.js'
+import { ObjectType } from '../shield/types/ObjectType.js'
+import type { Type } from '../shield/types/Type.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
 import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
@@ -44,11 +41,7 @@ function serializeTelefunctionResult(
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
   const values = new ResponseValues(runContext, getAdapterMaxFrameBytes())
-  const replacer = createStreamingReplacer(
-    (value) => values.contextFor(value),
-    (replaced) => values.onReplaced(replaced),
-    getServerExtensionTypes().responseTypes,
-  )
+  const replacer = createStreamingReplacer(values, getServerExtensionTypes().responseTypes)
   let text: string
   try {
     text = stringify(bodyValue, { forbidReactElements: true, replacer })
@@ -81,8 +74,8 @@ type ResponseValuesRun = TelefuncId & {
   requestContext: RequestContext
   streamTransport: StreamTransport
   useNodeStream: boolean
-  serverConfig: { log: { shieldErrors: ShieldLogConfig } }
-  valueShields?: ValueShields
+  /** What leads to the functions and channels in `telefunctionReturn` */
+  resultType?: Type
 }
 
 /** A channel the response carries, or one a returned stream is pumped through. */
@@ -102,15 +95,20 @@ class ResponseValues {
   private carriesAnEarlierChannel = false
   private readonly states = new Map<symbol, unknown>()
   private page: string | undefined
-  private readonly shieldCtx: ShieldValidatorCtx
+  private readonly laters = new WeakMap<object, LaterCheck>()
+  private readonly typeFinder: LiveTypeFinder | undefined
 
   constructor(
     run: ResponseValuesRun,
     private readonly maxFrameBytes: number | undefined,
   ) {
     this.run = run
-    const { telefunctionName, telefuncFilePath, serverConfig } = run
-    this.shieldCtx = { telefunctionName, telefuncFilePath, shieldErrors: serverConfig.log.shieldErrors }
+    if (run.resultType) this.typeFinder = new LiveTypeFinder([typeOfBody(run.resultType)])
+  }
+
+  /** A function or channel gets the type of each place that it's at. */
+  visit(parent: object, key: string, value: unknown): void {
+    for (const type of this.typeFinder?.find(parent, key, value) ?? []) this.laterOf(value).addType(type)
   }
 
   /** The context the replacer of `value` stages what it carries through. */
@@ -128,8 +126,7 @@ class ResponseValues {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
       sendStream: (createProducer, options) => this.sendStream(createProducer, options),
-      validators: this.validatorsOf(value),
-      shieldCtx: this.shieldCtx,
+      later: this.laterOf(value),
       maxFrameBytes: this.maxFrameBytes,
       isRoot: value === this.run.telefunctionReturn,
     }
@@ -187,7 +184,7 @@ class ResponseValues {
       void pumpProducerToChannel(channel, producer, this.run, requestContext.trackPending())
       return
     }
-    channel._validators = this.validatorsOf(channel)
+    channel._later = this.laterOf(channel)
     carryChannel(channel, requestContext)
   }
 
@@ -232,20 +229,24 @@ class ResponseValues {
     return { metadata: { __index: index }, ...stream }
   }
 
-  /** The shields of `value`, as validators that log what they refuse; none where it has none. */
-  private validatorsOf(value: unknown): ShieldValidators {
-    const { valueShields } = this.run
-    const shields = valueShields && isObjectOrFunction(value) ? valueShields.get(value) : undefined
-    if (!shields) return new Map()
-    return buildShieldValidators(shields, this.shieldCtx)
+  private laterOf(value: unknown): LaterCheck {
+    const { telefunctionName, telefuncFilePath } = this.run
+    const create = () => new LaterCheck({ telefunctionName, telefuncFilePath })
+    if (!isObjectOrFunction(value)) return create()
+    return getOrCreate(this.laters, value, create)
   }
+}
+
+/** Of the object that's serialized: `{ ret: telefunctionReturn }` */
+function typeOfBody(resultType: Type): Type {
+  return new ObjectType(() => ({ fields: new Map([['ret', resultType]]) }))
 }
 
 /** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
  *  what the function answers. The page can hold the function for hours, so what the telefunction returned isn't kept. */
 function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
-  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig } = run
-  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
+  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream } = run
+  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream }
   const { request, signal } = run.requestContext
 
   return async (call: () => unknown): Promise<string> => {
@@ -268,11 +269,7 @@ function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | un
 function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number | undefined): string {
   const values = new ResponseValues(run, maxFrameBytes)
   const typesInAnswers = getServerExtensionTypes().responseTypes.filter((type) => type.inAnswers)
-  const replacer = createReplacer(
-    (value) => values.contextFor(value),
-    (replaced) => values.onReplaced(replaced),
-    typesInAnswers,
-  )
+  const replacer = createReplacer(values, typesInAnswers)
   const answer = run.telefunctionReturn
   const text = stringifyValue(answer, 'answer', answer, replacer)
   values.finish(text)

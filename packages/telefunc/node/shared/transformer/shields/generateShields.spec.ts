@@ -1,0 +1,238 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { stringify } from '@brillout/json-serializer/stringify'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { config } from '../../../server/serverConfig.js'
+import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
+import { LaterCheck } from '../../../server/shield/LaterCheck.js'
+import { ShieldRefusal } from '../../../server/shield/refusal.js'
+import { LiveTypeFinder } from '../../../server/shield/types/LiveTypeFinder.js'
+import { addPackageType } from '../../../server/shield/types/scalars.js'
+import { useProgram } from './compiler/Compiler.js'
+import { examples, type Example } from './examples.fixture.js'
+import { generateShields } from './generateShields.js'
+
+const app = { root: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shields-'))), extensions: [] }
+const telefuncId = { telefunctionName: 'onCall' }
+
+beforeAll(() => {
+  config.log = { shieldErrors: false }
+  const compilerOptions = { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', types: [] }
+  write('tsconfig.json', JSON.stringify({ compilerOptions, include: ['**/*'] }))
+  for (const [i, example] of examples.entries()) write(`example${i}.telefunc.ts`, writeCalls(example))
+})
+afterAll(() => fs.rmSync(app.root, { recursive: true }))
+
+describe('what TypeScript accepts, and nothing else', () => {
+  it('TypeScript accepts and refuses the calls of the examples', () => {
+    const errors = examples.flatMap(({ name }, i) => {
+      const file = path.join(app.root, `example${i}.telefunc.ts`)
+      const diagnostics = useProgram(file, app, ({ compiled }) => compiled.getSemanticDiagnostics(file))
+      return diagnostics.map(({ text }) => `${name}: ${text}`)
+    })
+    expect(errors).toEqual([])
+  }, 60_000)
+
+  it.each(examples.map((example, i) => ({ ...example, i })))('$name', async ({ i, called, accepted, refused }) => {
+    const { onCall, calls } = await load(`example${i}.telefunc.ts`)
+    let isAccepted = (args: unknown[]) => isCallAccepted(onCall, args)
+    if (called) {
+      const result = await onCall()
+      const fn = calls.find(result)
+      const later = findLaters(result, onCall).get(fn)!
+      isAccepted = async (args) => !((await checkReturnedCall(fn, args, later)) instanceof ShieldRefusal)
+    }
+    const getArguments = (...args: unknown[]) => args
+    for (const [n, args] of calls.accepted(getArguments).entries())
+      expect(await isAccepted(args), accepted[n]).toBe(true)
+    for (const [n, args] of calls.refused(getArguments).entries())
+      expect(await isAccepted(args), refused[n]).toBe(false)
+  })
+})
+
+describe('types of packages', () => {
+  it('the most specific type, by its name', async () => {
+    write(
+      'named.telefunc.ts',
+      `declare global {
+  namespace Telefunc {
+    interface ShieldTypeMap { animal: { isAnimal: true }; dog: { isAnimal: true; isDog: true } }
+  }
+}
+export async function onAnimal(a: { isAnimal: true }) {}
+export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
+    )
+    addPackageType('animal', (value) => value === 'animal' || value === 'dog')
+    addPackageType('dog', (value) => value === 'dog')
+    const { onAnimal, onDog } = await load('named.telefunc.ts')
+    expect(await isCallAccepted(onAnimal, ['animal'])).toBe(true)
+    expect(await isCallAccepted(onDog, ['dog'])).toBe(true)
+    expect(await isCallAccepted(onDog, ['animal'])).toBe(false)
+  })
+
+  it('what a page sends later on for a value of a package', async () => {
+    write(
+      'marker.telefunc.ts',
+      `import type { TELEFUNC_SHIELDS } from '${import.meta.dirname}/compiler/shieldKey.ts'
+type Payload<T, U> = { readonly [TELEFUNC_SHIELDS]: { data: T; ack: U; empty: never } }
+export async function onSend(a: Payload<string, void>) {}
+export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> { return { payload: {} as any } }`,
+    )
+    const { onSend, onLoad } = await load('marker.telefunc.ts')
+    const payload = {}
+    const sent = new LaterCheck(telefuncId)
+    await checkCall({ telefunction: onSend, args: [payload], telefuncId, sent: new Map([[payload, sent]]) })
+    const result = await onLoad()
+    const returned = findLaters(result, onLoad).get(result.payload)!
+    const isAccepted = (later: LaterCheck, name: string, value: unknown) => !later.getRefusal(name, value)
+    expect([isAccepted(sent, 'data', 'a'), isAccepted(sent, 'data', 1)]).toEqual([true, false])
+    expect([isAccepted(sent, 'ack', undefined), isAccepted(sent, 'ack', 1)]).toEqual([true, false])
+    expect(isAccepted(sent, 'empty', undefined)).toBe(false)
+    expect([isAccepted(returned, 'data', 1), isAccepted(returned, 'data', 'a')]).toEqual([true, false])
+    expect(isAccepted(returned, 'ack', { any: 'thing' })).toBe(true)
+  })
+})
+
+describe('types that the server cannot check', () => {
+  it.each([
+    [
+      'a type that is not found',
+      `import type { Missing } from './missing'
+export async function onSave(id: number, todo: { tags: Missing[] }) {}`,
+      ["can't find the type of the argument `1.tags.[]` of onSave()", "Cannot find module './missing'"],
+    ],
+    [
+      'a type without an end',
+      `type Grow<T> = { value: T; next?: Grow<T[]> }
+export async function onGrow(a: Grow<string>) {}`,
+      ['contains larger and larger types', 'onGrow()'],
+    ],
+    [
+      'a telefunction of type any',
+      `declare const imported: any
+export const onAny = imported.wrap(async (a: string) => {})`,
+      ['onAny() is of type `any`'],
+    ],
+  ])('%s', (_name, code, messages) => {
+    write('problem.telefunc.ts', code)
+    onTestFinished(() => fs.rmSync(path.join(app.root, 'problem.telefunc.ts')))
+    let error = ''
+    try {
+      generate('problem.telefunc.ts')
+    } catch (err) {
+      error = String(err)
+    }
+    for (const message of [...messages, 'problem.telefunc.ts', 'shield()']) expect(error).toContain(message)
+  })
+
+  it('is no problem where no argument needs them', async () => {
+    write(
+      'fine.telefunc.ts',
+      `import type { Missing } from './missing'
+import { shield } from '${import.meta.dirname}/../../../server/shield.ts'
+export async function onLoad(): Promise<Missing> { return null as any }
+export async function onLog(a: any, b: unknown) {}
+export const onSave = shield(shield.type.string, async (a: Missing) => {})`,
+    )
+    const { onLog, onSave } = await load('fine.telefunc.ts')
+    expect(await isCallAccepted(onLog, [1, { any: 'thing' }])).toBe(true)
+    expect([await isCallAccepted(onSave, ['a']), await isCallAccepted(onSave, [1])]).toEqual([true, false])
+  })
+})
+
+it('reads a file again after a type that it imports was edited, broken or fixed', async () => {
+  write('todo.ts', `export interface Todo { id: number }`)
+  write('edited.telefunc.ts', `import type { Todo } from './todo'\nexport async function onSave(todo: Todo) {}`)
+  const { onSave } = await load('edited.telefunc.ts')
+  expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(true)
+  const dependencies: string[] = []
+  generate('edited.telefunc.ts', dependencies)
+  expect(dependencies).toContain(path.join(app.root, 'todo.ts'))
+
+  write('todo.ts', `export interface Todo { id: number; text: string }`)
+  await load('edited.telefunc.ts')
+  expect(await isCallAccepted(onSave, [{ id: 1 }])).toBe(false)
+  expect(await isCallAccepted(onSave, [{ id: 1, text: 'a' }])).toBe(true)
+
+  fs.rmSync(path.join(app.root, 'todo.ts'))
+  expect(() => generate('edited.telefunc.ts')).toThrow("Cannot find module './todo'")
+  write('todo.ts', `export interface Todo { text: string }`)
+  await load('edited.telefunc.ts')
+  expect(await isCallAccepted(onSave, [{ text: 'a' }])).toBe(true)
+})
+
+/** The example, with a function for each of its calls that TypeScript checks */
+function writeCalls({ code, called, typeArguments = '', accepted, refused }: Example): string {
+  const writeCall = (args: string) => `    call${typeArguments}(${args}),`
+  let type = 'typeof onCall'
+  if (called) type = 'ReturnType<typeof find>'
+  return [
+    code,
+    `const find = (result: Awaited<ReturnType<typeof onCall>>) => ${called ?? 'undefined'}`,
+    'export const calls = {\n  find,',
+    `  accepted: (call: ${type}) => [`,
+    ...accepted.map(writeCall),
+    `  ],\n  refused: (call: ${type}) => [`,
+    ...refused.map((args) => `    // @ts-expect-error\n${writeCall(args)}`),
+    '  ],\n}',
+  ].join('\n')
+}
+
+function write(file: string, content: string): void {
+  fs.writeFileSync(path.join(app.root, file), content)
+}
+
+function generate(file: string, dependencies: string[] = [], names: string[] = []): string {
+  return generateShields({
+    path: path.join(app.root, file),
+    exportList: names.map((exportName) => ({ exportName, localName: null })),
+    app,
+    addDependencies: (files) => dependencies.push(...files),
+  })
+}
+
+/** What the telefunc file exports, once its shields are set as the build does */
+async function load(file: string): Promise<any> {
+  const exported = await import(path.join(app.root, file))
+  const names = Object.keys(exported).filter((name) => name !== 'default')
+  const code = generate(file, [], names).replace(/^import .*$/m, '')
+  new Function('__setShields', ...names, code)(setShields, ...names.map((name) => exported[name]))
+  return exported
+}
+
+/** Whether a page may call `onCall` with `args`, and the functions in them may answer what they do */
+async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolean> {
+  const sent = new Map<unknown, LaterCheck>()
+  stringify(args, {
+    replacer(_key, value) {
+      if (typeof value !== 'function') return undefined
+      sent.set(value, new LaterCheck(telefuncId))
+      return { replacement: '' }
+    },
+  })
+  const checked = await checkCall({ telefunction: onCall, args, telefuncId, sent })
+  if (checked instanceof ShieldRefusal) return false
+  for (const [callback, later] of sent) {
+    if (later.getRefusal('return', await (callback as Function)())) return false
+  }
+  return true
+}
+
+/** What checks the page's calls of the functions in `result`, found while it's serialized */
+function findLaters(result: unknown, onCall: Function): Map<unknown, LaterCheck> {
+  const found = new Map<unknown, LaterCheck>()
+  const finder = new LiveTypeFinder([getResultType(onCall)!])
+  stringify(result, {
+    replacer(key, value) {
+      for (const type of finder.find(this, key, value)) {
+        const later = new LaterCheck(telefuncId)
+        later.addType(type)
+        found.set(value, later)
+      }
+      if (typeof value === 'function') return { replacement: '' }
+      return undefined
+    },
+  })
+  return found
+}
