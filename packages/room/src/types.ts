@@ -362,8 +362,9 @@ type Room<
   /** A participant joined. */
   onJoin(callback: (member: RemoteParticipant<P, Pub, Pres>) => void, options?: { signal?: AbortSignal }): () => void
   /** A participant left: with `null` where they left or the room closed, `Abort` where your
-   *  server removed them (`err.abortValue` is the `reason`), `NetworkError` where their page's
-   *  connection is gone, or `RoomError` where why they left is no longer known. */
+   *  server removed them (`err.abortValue` is the `reason`) or your page aborted the call,
+   *  `NetworkError` where their page's connection is gone, or `RoomError` where why they left is
+   *  no longer known. */
   onLeave(
     callback: (member: RemoteParticipant<P, Pub, Pres>, err: Error | null) => void,
     options?: { signal?: AbortSignal },
@@ -372,9 +373,9 @@ type Room<
   onEmpty(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The room closed: with `null` where `Room.close()` closed it or it ended by itself. On a
    *  page, also with `Abort` where the page's last participant of the room was removed
-   *  (`err.abortValue` is the `reason`; the others leave with `null`), or with the error the
-   *  page's connection ended with: `NetworkError`, or `ChannelOverflowError` where the page
-   *  fell behind what the server holds for it. */
+   *  (`err.abortValue` is the `reason`; the others leave with `null`) or the page aborted the
+   *  call, or with the error the page's connection ended with: `NetworkError`, or
+   *  `ChannelOverflowError` where the page fell behind what the server holds for it. */
   onClose(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
 
   /** The page can't reach the room; it reconnects by itself. Never on a server. */
@@ -459,8 +460,9 @@ interface LocalParticipant<
   leave(): Promise<void>
   /** You left: with `null` where you left or the room closed, `Abort` where your server removed
    *  you (`err.abortValue` is the `reason`, or `'replaced'` for a join with
-   *  `unique: 'replace'`), or the error the page's connection ended with: `NetworkError`, or
-   *  `ChannelOverflowError` where the page fell behind what the server holds for it. */
+   *  `unique: 'replace'`) or your page aborted the call, or the error the page's connection
+   *  ended with: `NetworkError`, or `ChannelOverflowError` where the page fell behind what the
+   *  server holds for it. */
   onLeave(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you can't reach the room; the room keeps you meanwhile. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
