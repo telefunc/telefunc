@@ -384,9 +384,8 @@ type RoomSubscriptionSource = {
 type ServerSigns = {
   /** This server, as `watch()` names it. */
   readonly server: string
-  /** Shows that this server is there, from when it resolves until the returned function
-   *  is called. */
-  show(): Promise<() => void>
+  /** Shows that this server is there, until the returned function is called. */
+  show(): () => void
   /** Calls `gone` each time `server` is found without a sign of life, until the returned
    *  function is called. A guess: it may be back. */
   watch(server: string, gone: () => void): () => void

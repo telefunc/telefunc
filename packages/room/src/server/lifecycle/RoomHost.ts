@@ -29,7 +29,7 @@ class RoomHost {
   private readonly standingBy = new Map<RoomHandle, RunHost>()
   /** The newest record heard of, by an event, a check-in or this server's own operation. */
   private record: HostRecord | null = null
-  /** The run here, from before it takes the host. */
+  /** The run here, once it holds the host. */
   private run: HostRun | null = null
   private taking: Promise<void> | null = null
   private watched: { server: string; stop: () => void } | null = null
@@ -101,7 +101,7 @@ class RoomHost {
   /** The server of the run that holds `claim` seems gone: it missed its signs of life, or no
    *  subscription heard a message to it. */
   holderGone(claim: string): void {
-    if (this.standingBy.size === 0 || this.run !== null) return
+    if (this.standingBy.size === 0 || this.run !== null || this.taking !== null) return
     if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
   }
 
@@ -135,17 +135,14 @@ class RoomHost {
     this.record = record
     this.replica.hostJoined(record.joinedAt)
     if (ended !== undefined && ended !== claim) this.replica.hostRunEnded(ended)
-    if (this.run?.started && this.run.claim !== claim) this.endRun()
+    if (this.run !== null && this.run.claim !== claim) this.endRun()
   }
 
   /** Does what the record asks of this server: take the host, let go of it, or watch the
    *  server that runs it. */
   private follow(): void {
-    if (this.replica.model.closed) return
-    if (this.run !== null) {
-      if (this.run.started) this.watch(undefined)
-      return
-    }
+    if (this.replica.model.closed || this.taking !== null) return
+    if (this.run !== null) return this.watch(undefined)
     const holder = this.record?.holder
     if (this.standingBy.size === 0) {
       // Its run failed, and so did its release.
@@ -178,10 +175,10 @@ class RoomHost {
     const [app] = this.standingBy.values()
     assert(app !== undefined)
     const run = new HostRun(this.replica, app)
-    this.run = run
     try {
-      await run.prepare()
-      const { incarnation } = this.replica
+      const { incarnation, model } = this.replica
+      // Before it takes the host: a message to the host waits here until the app listens.
+      await this.replica.openInbox(incarnation.inc)
       const server = getRoomPlane().signs?.server ?? null
       const taker = { claim: run.claim, server, gone }
       const record = await getRoomPlane().call((store) => takeHost(store, incarnation, this.lease, taker))
@@ -192,10 +189,13 @@ class RoomHost {
         const { direct } = getRoomPlane()
         ;[saved] = await readMembersById(direct, incarnation, [incarnation.inc])
       }
-      if (this.record?.holder?.claim === run.claim) void this.play(run, saved)
+      if (!model.closed && this.record?.holder?.claim === run.claim) {
+        this.run = run
+        void this.play(run, saved)
+      }
     } finally {
       this.taking = null
-      if (!run.started) this.endRun()
+      if (this.run !== run) run.end()
     }
     this.follow()
   }

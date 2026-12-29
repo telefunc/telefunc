@@ -51,7 +51,7 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
       let ran = 0
       await Room.host(room, () => void ran++)
-      for (const server of await admin.zrange('tf:0:servers', 0, -1)) await admin.zadd('tf:0:servers', 1, server)
+      await admin.del(await admin.keys('tf:0:{servers}:*'))
       vi.advanceTimersByTime(ROUND_MS)
       vi.advanceTimersByTime(ROUND_MS)
       await vi.waitFor(() => expect(ran).toBe(1))

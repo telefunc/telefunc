@@ -27,8 +27,7 @@ class HostRun {
   private readonly handle: RoomHandle
   private readonly host: ServerLocalParticipant
   private cleanup: StopHost = undefined
-  private hideSign = () => {}
-  private _started = false
+  private hideSign: (() => void) | undefined
   private ended = false
 
   constructor(replica: RoomReplica, app: RunHost) {
@@ -38,26 +37,9 @@ class HostRun {
     this.host = this.handle.holdHost()
   }
 
-  get started(): boolean {
-    return this._started
-  }
-
-  /** Before it takes the host: the messages to the host arrive here, held until the app
-   *  listens, and the other servers see that this one is there. */
-  async prepare(): Promise<void> {
-    await Promise.all([this.handle.replica.openInbox(this.host.id), this.showSign()])
-  }
-
-  private async showSign(): Promise<void> {
-    const hide = await getRoomPlane().signs?.show()
-    if (hide === undefined) return
-    if (this.ended) hide()
-    else this.hideSign = hide
-  }
-
   /** Runs the app's function; `saved` is the host as the runs before it left it. */
   async start(saved: MemberSnapshot | undefined): Promise<void> {
-    this._started = true
+    this.hideSign = getRoomPlane().signs?.show()
     if (saved !== undefined) this.host._acceptMeta({ seq: saved.metaSeq, meta: saved.meta })
     this.cleanup = await withoutContext(this.app, this.room, this.host)
     // It ended while the app was still starting it.
@@ -67,7 +49,7 @@ class HostRun {
   end(): void {
     if (this.ended) return
     this.ended = true
-    this.hideSign()
+    this.hideSign?.()
     this.handle.endJoins()
     this.stop()
   }
