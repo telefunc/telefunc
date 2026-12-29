@@ -1,6 +1,6 @@
-import { Link, RepoLink, Warning } from '@brillout/docpress'
+import { Link, RepoLink } from '@brillout/docpress'
 
-A room is for things people do together: a chat, a game, a page with everyone's cursors. Join it, and everyone sees you. Close the tab, and you're gone.
+Use a room to show who's on a page, let people chat or share their cursors. Everyone who opens the same room sees the same participants.
 
 You can see one running in the <Link href="/demos/kanban">Kanban demo</Link>.
 
@@ -28,14 +28,16 @@ type Message = { text: string }
 type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
-  const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
+  const room = await Room.getOrCreate<
+    RoomMeta, MemberMeta, Message, Presence
+  >('lobby')
   Room.allow(room, { join: true, publish: true, presence: true, meta: true })
   return room
 }
 ```
 
-```js
-// Lobby.js
+```ts
+// Lobby.ts
 // Environment: client
 
 import { onGetLobby } from './Lobby.telefunc'
@@ -53,29 +55,35 @@ The four types describe your room, and Telefunc checks what the browser sends ag
 
 ## Show who's here
 
-```jsx
-// Lobby.jsx
+```tsx
+// Lobby.tsx
 // Environment: client
 
 import { useSyncExternalStore } from 'react'
+import type { onGetLobby } from './Lobby.telefunc'
 
-function Members({ room }) {
+type Lobby = Awaited<ReturnType<typeof onGetLobby>>
+
+export function Members({ room }: { room: Lobby }) {
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
   return (
     <ul>
       {participants.map((p) => (
-        <li key={p.id}>{p.meta.name}{p.isConnected ? '' : ' (reconnecting)'}</li>
+        <li key={p.id}>
+          {p.meta.name}
+          {!p.isConnected && ' (reconnecting)'}
+        </li>
       ))}
     </ul>
   )
 }
 ```
 
-`room.snapshot()` is who's in the room now, and `room.onChange()` tells you when that changes. Someone who loses their network stays in the list for a moment, so names don't flicker.
+Read the list with `room.snapshot()` and follow it with `room.onChange()`. Someone who loses their connection stays in the list while Telefunc <Link href="/channel#reconnection">reconnects</Link>.
 
 ## Show everyone's cursor
 
-A cursor moves many times a second, and only its latest position matters. Share things like that with `updatePresence()`:
+Use the `me` you got from `room.join()` to share the latest cursor position with `updatePresence()`:
 
 ```js
 // Board.js
@@ -98,7 +106,7 @@ Call it on every move: the room sends the latest value about 30 times a second. 
 
 A page can do only what you allow. In an app with accounts, join on the server, so that nobody can pretend to be someone else:
 
-```ts
+```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
@@ -119,22 +127,22 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-The browser gets `room` and `me`, and can use them right away. Each permission is `true`, or a function that returns `true` for what's allowed. There are five: `join`, `publish`, `send`, `meta` and `presence`. See <Link href="/room-methods#room-allow-permissions" />.
+Check permissions with `identity`, which your server sets. Give the page `meta: true` only if it can choose its own details, both when it joins and when it changes them.
 
-<Warning>Check permissions with `identity`, which your server sets. A page that's allowed `meta` chooses its own.</Warning>
+Each <Link href="/room-methods#room-allow-permissions">permission</Link> can be `true` or a function that returns `true` to allow the action.
 
 ## Send a private message
 
 Add `send: true` to `Room.allow()`, then pick someone from the people in the room:
 
-```js
-// Lobby.js
+```ts
+// Lobby.ts
 // Environment: client
 
 me.listen((message, { from }) => showPrivateMessage(from?.meta.name, message))
 
-const [participant] = room.getParticipants().filter((p) => p.id !== me.id)
-await me.send(participant, 'Shall we start?')
+const other = room.getParticipants().find((p) => p.id !== me.id)
+if (other) await me.send(other, 'Shall we start?')
 ```
 
 To get an answer back, pass `{ ack: true }`. It's whatever the other side's `listen()` callback returns:
@@ -144,7 +152,10 @@ To get an answer back, pass `{ ack: true }`. It's whatever the other side's `lis
 // Environment: client
 
 // The other player
-me.listen((move) => (isLegal(move) ? 'ok' : 'illegal'))
+me.listen((move) => {
+  if (isLegal(move)) return 'ok'
+  return 'illegal'
+})
 
 // You
 const answer = await me.send(opponent, { move: 'e4' }, { ack: true })
@@ -152,7 +163,7 @@ const answer = await me.send(opponent, { move: 'e4' }, { ack: true })
 
 ## Send from the server
 
-```ts
+```ts ts-only
 // Announcements.telefunc.ts
 // Environment: server
 
@@ -172,7 +183,7 @@ export async function onAnnounceWinner(roomId: string, userId: string) {
 
 Save each message in `publish`, and return the latest ones with the room:
 
-```ts
+```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
@@ -224,7 +235,7 @@ await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 
 ## Remove someone
 
-```ts
+```ts ts-only
 // Moderation.telefunc.ts
 // Environment: server
 
@@ -242,12 +253,14 @@ export async function onRemove(roomId: string, userId: string) {
 // Chat.js
 // Environment: client
 
-me.onLeave((cause) => {
-  if (cause.type === 'removed') showBanner(cause.reason)
+import { Abort } from 'telefunc/client'
+
+me.onLeave((err) => {
+  if (err instanceof Abort) showBanner(err.abortValue)
 })
 ```
 
-Removing someone doesn't stop them from coming back: that's what `canRead()` is for, in the telefunction that returns the room.
+To keep someone out, check the ban in `canRead()` before returning the room.
 
 ## Leave or close a room
 
@@ -258,54 +271,59 @@ A room also closes by itself when nobody uses it. You can <Link href="/room-meth
 
 ## Run a game or a bot on the server
 
-Your server can join too. With `hidden: true`, it doesn't show up in the list of people:
+Use `Room.host()` to run a game on one server at a time. If that server stops, another one that called `Room.host()` for the room takes over.
 
-```ts
-// Match.telefunc.ts
+```ts ts-only
+// Game.telefunc.ts
 // Environment: server
 
-import { Abort } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
+import { createGame, type GameState } from './game'
 
-export async function onStartMatch() {
-  const room = await Room.create(crypto.randomUUID(), { emptyTimeout: Infinity, departureTimeout: Infinity })
-  const host = await room.join({ identity: 'host', hidden: true })
-  const game = createGame()
-  host.listen((command) => game.apply(command))
-  const loop = setInterval(() => host.publish(game.state(), { track: 'state', lossy: true }), 50)
-  room.onClose(() => clearInterval(loop))
-  game.onEnd(() => Room.close(room.id))
-  return room.id
+export async function onJoinGame(gameId: string) {
+  const room = await Room.getOrCreate(`game:${gameId}`)
+  const host = await Room.host(room, runGame)
+  Room.allow(room, {
+    join: true,
+    send: (_from, to) => to.id === host.id,
+  })
+  return { room, host }
 }
 
-export async function onJoinMatch(matchId: string) {
-  const room = await Room.get(matchId)
-  const [host] = room.getParticipants({ hidden: true })
-  if (!host) throw Abort()
-  Room.allow(room, { join: true, send: (from, to) => to.id === host.id })
-  return { room, host }
+function runGame(_room: Room, host: LocalParticipant<Partial<GameState>>) {
+  const game = createGame(host.meta)
+  host.listen((move, { from }) => {
+    if (from) game.move(from.id, move)
+  })
+  const tick = setInterval(() => {
+    host.publish(game.state(), { track: 'state', lossy: true })
+  }, 50)
+  const save = setInterval(() => host.setMeta(game.state()), 1000)
+  return () => {
+    clearInterval(tick)
+    clearInterval(save)
+  }
 }
 ```
 
-```js
-// Match.js
+Save what the next server needs with `host.setMeta()`. Each run starts with `host.meta`, an empty object for a new game. Return a function to stop the timers when the run ends.
+
+```ts
+// Game.ts
 // Environment: client
 
-const { room, host } = await onJoinMatch(matchId)
+import { onJoinGame } from './Game.telefunc'
+
+const { room, host } = await onJoinGame(gameId)
 room.subscribe(drawGame, { track: 'state' })
 
 const me = await room.join()
-onKeyPress((key) => me.send(host, { key }))
+onKeyPress((key) => me.send(host.id, { key }))
 ```
 
-A *track* keeps one kind of message apart from the others. `lossy: true` lets a slow player skip to the newest state.
+Players send moves to the same `host.id` whichever server runs the game. The `state` track carries the board, and `lossy: true` lets a slow player skip to the newest one.
 
-With `unique: 'reject'`, `join()` returns `null` if a participant already has the `identity`. When several servers try to host the same match, only one of them does:
-
-```ts
-const host = await room.join({ identity: 'host', hidden: true, unique: 'reject' })
-if (host) startMatch(room, host)
-```
+The host stays out of the participant list.
 
 ## Stream audio or video
 
