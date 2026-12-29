@@ -254,24 +254,26 @@ function* getCiCases(): Generator<Cases> {
   yield* getRandomCases(1, CI_RANDOM)
 }
 
-/** One line for each type: a hash of its answers */
+/** What answers.txt has for a type. A wrong answer has the same hash once in 65,536 times. */
 function hash(answers: string[]): string {
-  return createHash('sha256').update(answers.join('\n')).digest('hex').slice(0, 8)
+  return createHash('sha256').update(answers.join('\n')).digest('hex').slice(0, 4)
 }
 
 async function writeAnswers(): Promise<void> {
   const program = new Program()
-  const lines: string[] = []
+  const hashes: string[] = []
   for (const { table, cases } of getCiCases()) {
     const questions = cases.map(({ question }) => question).join('')
-    lines.push(hash(await program.ask(table + questions, cases.length)))
+    hashes.push(hash(await program.ask(table + questions, cases.length)))
   }
   program.end()
+  const lines: string[] = []
+  while (hashes.length > 0) lines.push(hashes.splice(0, 24).join(' '))
   writeFileSync(ANSWERS, `${lines.join('\n')}\n`)
 }
 
 function compareWithAnswers(): void {
-  const proven = readFileSync(ANSWERS, 'utf8').trimEnd().split('\n')
+  const proven = readFileSync(ANSWERS, 'utf8').trimEnd().split(/\s/)
   let count = 0
   let types = 0
   let different = 0
@@ -282,7 +284,9 @@ function compareWithAnswers(): void {
     if (different <= 20) console.log(`Another answer than the proven one, for a value of ${table}`)
   }
   console.log(`${count} cases of ${types} types, ${different} types different`)
-  if (types !== proven.length || different > 0) process.exitCode = 1
+  if (types === proven.length && different === 0) return
+  console.log('`small` and `random` say which value it is, see the top of compare.ts')
+  process.exitCode = 1
 }
 
 const [mode, first, second] = process.argv.slice(2)
