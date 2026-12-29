@@ -186,7 +186,7 @@ function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators
     },
   })
   // `sender` doesn't count
-  Object.defineProperty(subject, 'observed', { get: () => subscriberCount > 0 })
+  Object.defineProperty(subject, 'observed', { get: () => !subject.closed && subscriberCount > 0 })
 
   return { value: subject, unwrapped: true, ...channelEnds(channel) } as const
 }
