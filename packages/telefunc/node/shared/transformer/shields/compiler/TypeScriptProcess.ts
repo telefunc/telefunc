@@ -2,6 +2,7 @@ export { TypeScriptProcess }
 
 import { ChildProcess } from 'node:child_process'
 import { API } from 'typescript/async'
+import { createDeferred } from '../../../../../utils/createDeferred.js'
 import { hasProp } from '../../../../../utils/hasProp.js'
 
 /** TypeScript runs in a process of its own. On its own, `typescript/async` keeps Node from ending for as long as that
@@ -20,15 +21,13 @@ class TypeScriptProcess {
     this.child ??= this.start()
     const child = await this.child
     if (!child) return ask()
+    if (hasEnded(child)) throw processEnded()
+    const crashed = createDeferred<never>()
+    const onExit = () => crashed.reject(processEnded())
     setNodeWaits(child, true)
-    let onExit = () => {}
-    const crashed = new Promise<never>((_resolve, reject) => {
-      onExit = () => reject(new Error("TypeScript's process ended, see its output"))
-      child.once('exit', onExit)
-    })
+    child.once('exit', onExit)
     try {
-      if (hasEnded(child)) onExit()
-      return await Promise.race([crashed, ask()])
+      return await Promise.race([crashed.promise, ask()])
     } finally {
       child.off('exit', onExit)
       setNodeWaits(child, false)
@@ -62,6 +61,10 @@ function getChild(api: object): ChildProcess | undefined {
 
 function hasEnded({ exitCode, signalCode }: ChildProcess): boolean {
   return exitCode !== null || signalCode !== null
+}
+
+function processEnded(): Error {
+  return new Error("TypeScript's process ended, see its output")
 }
 
 function setNodeWaits(child: ChildProcess, waits: boolean): void {
