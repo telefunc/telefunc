@@ -38,7 +38,7 @@ const examples: Example[] = [
     name: 'Live data',
     href: '/live',
     browser: { file: 'Todos.tsx', Code: LiveBrowser },
-    server: { file: 'todos.telefunc.ts', Code: LiveServer },
+    server: { file: 'Todos.telefunc.ts', Code: LiveServer },
     live: {
       rows: ['Reply to Maria', 'Order new chairs', 'Send the invoice'],
       script: ['Book the train', 'Water the plants', 'Call the printer'],
@@ -48,14 +48,14 @@ const examples: Example[] = [
     name: 'Document',
     href: '/yjs',
     browser: { file: 'Notes.ts', Code: DocumentBrowser },
-    server: { file: 'notes.telefunc.ts', Code: DocumentServer },
+    server: { file: 'Notes.telefunc.ts', Code: DocumentServer },
     text: 'Team lunch on Friday, at noon.\nWe meet at the entrance.',
   },
   {
     name: 'Chat',
     href: '/room',
-    browser: { file: 'Chat.tsx', Code: ChatBrowser },
-    server: { file: 'chat.telefunc.ts', Code: ChatServer },
+    browser: { file: 'Chat.ts', Code: ChatBrowser },
+    server: { file: 'Chat.telefunc.ts', Code: ChatServer },
     chat: {
       opening: 'The pricing page is ready. Can you check it?',
       turns: [
