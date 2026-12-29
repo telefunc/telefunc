@@ -1,8 +1,9 @@
 export { CollectionType }
 
+import type { Check } from './Check.js'
 import { ListType } from './ListType.js'
-import type { Type } from './Type.js'
-import { REFUSED, type Walk } from './Walk.js'
+import { Refusal } from './Refusal.js'
+import type { Part, Type } from './Type.js'
 
 type Collection = typeof Map | typeof Set
 
@@ -23,17 +24,17 @@ class CollectionType implements Type {
     return value instanceof this.Collection
   }
 
-  read(value: unknown, walk: Walk): unknown {
-    if (!this.fits(value)) return walk.refuse(value, this)
+  read(value: unknown, check: Check): unknown {
+    if (!this.fits(value)) return new Refusal(value, this)
     const items = [...value]
-    const read = this.items.read(items, walk)
+    const read = this.items.read(items, check)
+    if (read instanceof Refusal) return read
     if (read === items) return value
-    if (read === REFUSED) return REFUSED
     return Reflect.construct(this.Collection, [read])
   }
 
-  /** The serializer sends the items as one list. */
-  inside(): readonly Type[] {
-    return [this.items]
+  getParts(value: unknown): Part[] {
+    if (!this.fits(value)) return []
+    return this.items.getParts([...value])
   }
 }

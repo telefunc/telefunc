@@ -1,7 +1,7 @@
 export { LiveType }
 
+import type { Check } from './Check.js'
 import type { Type } from './Type.js'
-import { REFUSED, type Walk } from './Walk.js'
 
 /** A function, or an object such as a channel: the page sends more for it once the call is over. */
 class LiveType implements Type {
@@ -19,13 +19,11 @@ class LiveType implements Type {
     return this.value.fits(value)
   }
 
-  read(value: unknown, walk: Walk): unknown {
-    const read = this.value.read(value, walk)
-    if (read !== REFUSED) walk.noteLive(read, this)
-    return read
+  read(value: unknown, check: Check): unknown {
+    return this.value.read(value, check)
   }
 
-  inside(): readonly Type[] {
+  getParts(): [] {
     return []
   }
 }

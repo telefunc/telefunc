@@ -9,7 +9,8 @@ import { config } from '../../../server/serverConfig.js'
 import { checkCall, checkReturnedCall, getResultType, setShields } from '../../../server/shield/check.js'
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/refusal.js'
-import { LiveTypeFinder } from '../../../server/shield/types/LiveTypeFinder.js'
+import { Check, keepUndeclared } from '../../../server/shield/types/Check.js'
+import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
 import { addPackageType } from '../../../server/shield/types/scalars.js'
 import { useProgram } from './compiler/Compiler.js'
 import { examples, type Example } from './examples.fixture.js'
@@ -283,20 +284,13 @@ async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolea
   return true
 }
 
-/** What checks the page's calls of the functions in `result`, found while it's serialized */
+/** What checks the page's calls of the functions in `result` */
 function findLaters(result: unknown, onCall: Function): Map<unknown, LaterCheck> {
   const found = new Map<unknown, LaterCheck>()
-  const finder = new LiveTypeFinder([getResultType(onCall)!])
-  stringify(result, {
-    replacer(key, value) {
-      for (const type of finder.find(this, key, value)) {
-        const later = new LaterCheck(telefuncId)
-        later.addType(type)
-        found.set(value, later)
-      }
-      if (typeof value === 'function') return { replacement: '' }
-      return undefined
-    },
-  })
+  for (const [value, type] of findLiveTypes(getResultType(onCall)!, result, new Check(keepUndeclared))) {
+    const later = new LaterCheck(telefuncId)
+    later.addType(type)
+    found.set(value, later)
+  }
   return found
 }

@@ -8,8 +8,8 @@ import { isObject } from '../../../../utils/isObject.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { isLazyBlob, isLazyFile } from '../../../../wire-protocol/values/LazyFile.js'
 import { isOfTemplate } from './isOfTemplate.js'
+import { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
-import type { Walk } from './Walk.js'
 
 /** A type that needs no look inside: `fits()` says it all. */
 class ScalarType implements Type {
@@ -18,12 +18,12 @@ class ScalarType implements Type {
     readonly fits: Fits,
   ) {}
 
-  read(value: unknown, walk: Walk): unknown {
+  read(value: unknown): unknown {
     if (this.fits(value)) return value
-    return walk.refuse(value, this)
+    return new Refusal(value, this)
   }
 
-  inside(): readonly Type[] {
+  getParts(): [] {
     return []
   }
 }

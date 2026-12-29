@@ -74,7 +74,6 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     isRoot: false,
   }
   const serialized = {
-    visit() {},
     contextFor: () => context,
     onReplaced: (replaced: Lifecycle) => void lifecycles.push(replaced),
   }

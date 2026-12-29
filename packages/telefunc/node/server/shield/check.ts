@@ -8,12 +8,12 @@ import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
 import { getByHand, type ByHand } from './byHand.js'
 import type { LaterCheck } from './LaterCheck.js'
 import { refuse, type ShieldRefusal } from './refusal.js'
-import { findSentTypes } from './types/findSentTypes.js'
+import { Check, keepUndeclared, refuseUndeclared } from './types/Check.js'
+import { findLiveTypes } from './types/findLiveTypes.js'
 import type { LiveType } from './types/LiveType.js'
-import { readValue } from './types/readValue.js'
+import { Refusal } from './types/Refusal.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
-import { refuseUndeclared, type Live } from './types/Walk.js'
 
 /** The types that the build found in a telefunc file, and which of them is the telefunction's */
 type Shield = { file: { json: string }; ref: Ref }
@@ -56,7 +56,7 @@ function checkCall(call: Call): MaybePromise<Checked> {
   const argsType = type?.getLater('args')
   const byHand = getByHand(telefunction)
   if (byHand) {
-    if (argsType) addSentTypes(call, findSentTypes(args, argsType))
+    if (argsType) addSentTypes(call, argsType, new Check(keepUndeclared))
     return checkByHand(byHand, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
@@ -73,11 +73,14 @@ function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): Ma
 
 function checkByType(call: Call, type: Type): Checked {
   const { telefunction, args, telefuncId } = call
-  const read = readValue(type, args, refuseUndeclared)
-  if (read.issues) return refuse(telefuncId, { subject: 'the arguments', value: args, issues: read.issues })
-  assert(Array.isArray(read.value))
-  addSentTypes(call, read.live)
-  return { handler: telefunction, args: read.value }
+  const check = new Check(refuseUndeclared)
+  const read = check.read(type, args)
+  if (read instanceof Refusal) {
+    return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [read.toIssue()] })
+  }
+  assert(Array.isArray(read))
+  addSentTypes(call, type, check)
+  return { handler: telefunction, args: read }
 }
 
 function checkByHand({ handler, validate }: ByHand, args: unknown[], telefuncId: TelefuncId): MaybePromise<Checked> {
@@ -93,10 +96,10 @@ function checkUntyped(fn: Function, args: unknown[], telefuncId: TelefuncId): Ch
   return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [{ message: UNTYPED }] })
 }
 
-function addSentTypes({ sent }: Call, live: Live): void {
-  for (const [value, types] of live) {
-    for (const type of types) sent.get(value)?.addType(type)
-  }
+/** From here on, what the page sends for the functions and channels in the arguments is checked. */
+function addSentTypes({ args, sent }: Call, argsType: Type, check: Check): void {
+  if (sent.size === 0) return
+  for (const [value, type] of findLiveTypes(argsType, args, check)) sent.get(value)?.addType(type)
 }
 
 function getType(telefunction: Function): LiveType | undefined {

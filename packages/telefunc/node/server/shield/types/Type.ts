@@ -1,33 +1,37 @@
 export { CompoundType }
-export type { Type }
+export type { Type, Part }
 
-import type { REFUSED, Walk } from './Walk.js'
+import type { Check } from './Check.js'
 
-/** A type that values are checked against. */
+/** A type that the server checks values against. */
 interface Type {
-  /** What a refusal calls it */
+  /** What the log calls it */
   readonly name: string
-  /** The value to go on with, or `REFUSED` after telling `walk` why. It never changes `value`. */
-  read(value: unknown, walk: Walk): unknown | typeof REFUSED
-  /** Whether `value` may be of this type, without a look inside: it tells the members of a union apart. */
+  /** Whether `value` looks like this type from the outside: it tells the members of a union apart. */
   fits(value: unknown): boolean
-  /** The types of what `value` holds at `key`: they lead to the functions and channels inside a value. */
-  inside(value: object, key: string): readonly Type[]
+  /** The value that the telefunction gets, or a `Refusal`. `value` itself never changes. */
+  read(value: unknown, check: Check): unknown
+  /** What's directly inside `value`, for example the fields of an object */
+  getParts(value: unknown): readonly Part[]
 }
 
-/** A type made of other types. As a type can contain itself, `define()` gives them at the first check. */
-abstract class CompoundType<Parts> implements Type {
+/** A value and the type that it should be of */
+type Part = [type: Type, value: unknown]
+
+/** A type made of other types. As a type can contain itself, `define()` gives them when they're first needed. */
+abstract class CompoundType<Inner> implements Type {
   abstract readonly name: string
-  private defined: Parts | undefined
+  private defined: Inner | undefined
 
-  constructor(private readonly define: () => Parts) {}
+  constructor(private readonly define: () => Inner) {}
 
-  get parts(): Parts {
+  /** The types that it's made of */
+  get inner(): Inner {
     this.defined ??= this.define()
     return this.defined
   }
 
-  abstract read(value: unknown, walk: Walk): unknown
   abstract fits(value: unknown): boolean
-  abstract inside(value: object, key: string): readonly Type[]
+  abstract read(value: unknown, check: Check): unknown
+  abstract getParts(value: unknown): readonly Part[]
 }

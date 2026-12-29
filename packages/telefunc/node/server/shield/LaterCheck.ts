@@ -2,12 +2,14 @@ export { LaterCheck }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { refuse, type ShieldRefusal } from './refusal.js'
+import { Check, refuseUndeclared, type ReadUndeclared } from './types/Check.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
 import type { LiveType } from './types/LiveType.js'
-import { readValue } from './types/readValue.js'
+import { Refusal } from './types/Refusal.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
-import { refuseUndeclared, type Undeclared } from './types/Walk.js'
+
+type Sent = { name: string; type: Type; value: unknown }
 
 /** Checks what a page sends later on to a function, a channel, or an object of a package. The names are `args` and
  *  `return` for a function, else those that its type declares at `[TELEFUNC_SHIELDS]`. */
@@ -34,21 +36,23 @@ class LaterCheck {
 
   /** The same for a value that replaces `previous`, whose undeclared fields may stay as they are. */
   checkChange(name: string, value: unknown, previous: unknown): void {
-    const refusal = this.read(name, value, (type) => keepFieldsOf(previous, type))
+    const type = this.getType(name)
+    if (!type) return
+    const refusal = this.read({ name, type, value }, keepFieldsOf(previous, type))
     if (refusal) throw refusal
   }
 
-  /** For who doesn't throw it: `undefined` if `value` is of its type */
+  /** The `ShieldRefusal` that `check()` throws, `undefined` if `value` is of its type */
   getRefusal(name: string, value: unknown): ShieldRefusal | undefined {
-    return this.read(name, value, () => refuseUndeclared)
-  }
-
-  private read(name: string, value: unknown, getUndeclared: (type: Type) => Undeclared): ShieldRefusal | undefined {
     const type = this.getType(name)
     if (!type) return undefined
-    const { issues } = readValue(type, value, getUndeclared(type))
-    if (!issues) return undefined
-    return refuse(this.telefuncId, { subject: `the \`${name}\` of a value`, value, issues })
+    return this.read({ name, type, value }, refuseUndeclared)
+  }
+
+  private read({ name, type, value }: Sent, readUndeclared: ReadUndeclared): ShieldRefusal | undefined {
+    const read = new Check(readUndeclared).read(type, value)
+    if (!(read instanceof Refusal)) return undefined
+    return refuse(this.telefuncId, { subject: `the \`${name}\` of a value`, value, issues: [read.toIssue()] })
   }
 
   private getType(name: string): Type | undefined {

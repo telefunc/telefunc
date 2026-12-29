@@ -34,8 +34,6 @@ const serverTypes = [
 
 /** What the replacer tells whoever serializes, and asks it */
 type Serialized = {
-  /** Called for each value that `parent` holds at `key`, parents first, before anything is made of it. */
-  visit(parent: object, key: string, value: unknown): void
   contextFor(value: unknown): ServerReplacerContext
   onReplaced(replaced: {
     value: unknown
@@ -61,8 +59,7 @@ function createStreamingReplacer(
 function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract, ServerReplacerContext>[]) {
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
-  return function replacer(this: object, key: string, value: unknown, serializer: (v: unknown) => string) {
-    serialized.visit(this, key, value)
+  return function replacer(_key: string, value: unknown, serializer: (v: unknown) => string) {
     for (const type of types) {
       if (!type.detect(value)) continue
       // Primitives have no reference identity — only objects and functions are deduplicated.

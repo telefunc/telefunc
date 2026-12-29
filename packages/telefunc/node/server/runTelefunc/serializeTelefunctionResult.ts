@@ -13,8 +13,8 @@ import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/Server
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { LaterCheck } from '../shield/LaterCheck.js'
-import { LiveTypeFinder } from '../shield/types/LiveTypeFinder.js'
-import { ObjectType } from '../shield/types/ObjectType.js'
+import { Check, keepUndeclared } from '../shield/types/Check.js'
+import { findLiveTypes } from '../shield/types/findLiveTypes.js'
 import type { Type } from '../shield/types/Type.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
@@ -44,6 +44,7 @@ function serializeTelefunctionResult(
   const replacer = createStreamingReplacer(values, getServerExtensionTypes().responseTypes)
   let text: string
   try {
+    values.addTypes()
     text = stringify(bodyValue, { forbidReactElements: true, replacer })
   } catch (err: unknown) {
     runContext.requestContext.responseAbort.abort()
@@ -96,19 +97,20 @@ class ResponseValues {
   private readonly states = new Map<symbol, unknown>()
   private page: string | undefined
   private readonly laters = new WeakMap<object, LaterCheck>()
-  private readonly typeFinder: LiveTypeFinder | undefined
 
   constructor(
     run: ResponseValuesRun,
     private readonly maxFrameBytes: number | undefined,
   ) {
     this.run = run
-    if (run.resultType) this.typeFinder = new LiveTypeFinder([typeOfBody(run.resultType)])
   }
 
-  /** A function or channel gets the type of each place that it's at. */
-  visit(parent: object, key: string, value: unknown): void {
-    for (const type of this.typeFinder?.find(parent, key, value) ?? []) this.laterOf(value).addType(type)
+  /** Each function and channel gets the types of the places that it's at. */
+  addTypes(): void {
+    const { resultType, telefunctionReturn } = this.run
+    if (!resultType) return
+    const found = findLiveTypes(resultType, telefunctionReturn, new Check(keepUndeclared))
+    for (const [value, type] of found) this.laterOf(value).addType(type)
   }
 
   /** The context the replacer of `value` stages what it carries through. */
@@ -235,11 +237,6 @@ class ResponseValues {
     if (!isObjectOrFunction(value)) return create()
     return getOrCreate(this.laters, value, create)
   }
-}
-
-/** Of the object that's serialized: `{ ret: telefunctionReturn }` */
-function typeOfBody(resultType: Type): Type {
-  return new ObjectType(() => ({ fields: new Map([['ret', resultType]]) }))
 }
 
 /** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
