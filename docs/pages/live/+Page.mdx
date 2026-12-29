@@ -202,11 +202,17 @@ Add Hyperdrive to `cloudflare.config.ts`:
 ```ts ts-only
 // cloudflare.config.ts
 
+import { bindings, defineConfig, exports } from 'cf/config'
+// ...
+
 worker: {
   // ...
-  compatibilityFlags: ['nodejs_compat'],
   env: {
-    HYPERDRIVE: bindings.hyperdrive({ id: '<your hyperdrive config id>' }),
+    HYPERDRIVE: bindings.hyperdrive({
+      id: '<your hyperdrive config id>',
+      // Your local database, for `vite dev`
+      dev: { connectionString: 'postgres://user:password@localhost:5432/app' },
+    }),
   },
 }
 ```
@@ -244,6 +250,9 @@ For [D1](https://developers.cloudflare.com/d1/), use Drizzle or Kysely, because 
 
 ```ts ts-only
 // cloudflare.config.ts
+
+import { bindings, defineConfig, exports } from 'cf/config'
+// ...
 
 worker: {
   // ...
