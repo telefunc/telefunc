@@ -8,7 +8,7 @@ import * as Y from 'yjs'
 import { CaretFeed } from '../carets/CaretFeed.js'
 import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
-import { isTakenBack, isWatch, readCarets, applyEdit, refusalMessage } from '../shared/pageMessages.js'
+import { applyEdit, isTakenBack, isWatch, readCarets, refusalMessage } from '../shared/pageMessages.js'
 import { askRule, type DocPermissions, type Rule } from './permissions.js'
 import { Servers } from './Servers.js'
 

@@ -176,16 +176,17 @@ class ServerDoc {
   }
 
   /** Keeps the page `page` in step over `channel`, as far as `permissions` let it. */
-  connect({ channel, page: key }: PageConnection, permissions: DocPermissions): void {
+  connect({ channel, page: id }: PageConnection, permissions: DocPermissions): void {
     const page = new ConnectedPage(this.doc, channel, permissions, {
       onCaret: (caret) => {
         const [me, , state] = caret
-        if (state === null || this.servers.allowsCaret(key, me)) this.carets.setAt(page, caret)
+        if (state === null || this.servers.allowsCaret(id, me)) this.carets.setAt(page, caret)
         this.tick.due()
       },
       onWatch: () => page.carets.send(this.carets.forPage(page, this.carets.all)),
       metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
+    // The other servers may be back once this page leaves
     this.isAlone = false
     this.pages.add(page)
     page.listen()

@@ -47,6 +47,7 @@ function awarenessOf(doc: PageDoc, me: Me): Awareness {
   return awareness
 }
 
+/** Outside of `awarenessOf()`, where it would hold the doc: `me` keeps it after the app dropped both. */
 function showNothing(awareness: Awareness): void {
   awareness.setLocalState(null)
 }
