@@ -27,12 +27,11 @@ export {
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
-  onSendToClaimed,
+  onSendAfterEnd,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, RoomError, type LeaveCause } from '@telefunc/room'
+import { Room, type LeaveCause } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -449,9 +448,11 @@ async function onBesideRead() {
   })
 }
 
-// A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
-// clock. A lease lapses 120 s after its server last wrote it (packages/room/src/server/common/constants.ts).
-const PAST_LEASE_MS = 121_000
+// A message reaches a participant only while its lease hosts it at the commit that delivers it, and a lease hosts until
+// a reap ends it. A reap that finds a lease lapsed, 90 s after its server last wrote it by the authority's clock, gives
+// it a last call of 29 s; one that finds that lapsed too ends it (packages/room/src/server/common/constants.ts).
+const PAST_LEASE_MS = 91_000
+const PAST_LAST_CALL_MS = PAST_LEASE_MS + 30_000
 
 /** A commit to a member's inbox. */
 function isInboxCommit(method: string, [target]: unknown[]): boolean {
@@ -466,49 +467,29 @@ function isLeave(method: string, [, request]: unknown[]): boolean {
   return 'name' in request && request.name === 'leave'
 }
 
-/** A `Room.send()` by identity whose tab's lease lapses after its lookup, before its inbox commit: its receipts, or
- *  what it was told. The inbox's route lapses too, 90 s after its last renewal, so a commit the authority takes hands
- *  the message to no one and the send is told it may not be delivered. */
-async function onSendAfterLapse() {
+/** A `Room.send()` by identity, then another whose tab's lease a reap ends after its lookup, before its inbox commit,
+ *  while the reap's leave of the tab waits: how many tabs each reached. */
+async function onSendAfterEnd() {
   return inNewRoom(async (room, id) => {
     await room.join({ identity: 'person' })
+    const send = async () => (await Room.send(id, { identity: 'person' }, 'private message')).length
+    const before = await send()
     const commit = holdNextCall(id, isInboxCommit)
-    const sending = Room.send(id, { identity: 'person' }, 'private message')
+    const sending = send()
     await commit.reached
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    commit.release()
-    return await sending
-      .then(
-        (receipts) => ({ receipts: receipts.length }),
-        (error: unknown) => ({ told: failureOf(error).message }),
-      )
-      .finally(() => authorityClocks.delete(authorityOf(id)))
-  })
-}
-
-/** A participant's send to a tab this session's view lists, whose lease lapsed and a reap claimed, while the reap's
- *  leave of the tab waits: what the send is told. */
-async function onSendToClaimed() {
-  return inNewRoom(async (room, id) => {
-    const old = await room.join({ identity: 'old' })
     const leave = holdNextCall(id, isLeave)
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    const reading = Room.getParticipants(id).then(
-      () => 'read',
-      (error: unknown) => failureOf(error).message,
-    )
+    const authority = authorityOf(id)
+    authorityClocks.set(authority, PAST_LEASE_MS)
+    await Room.getParticipants(id)
+    authorityClocks.set(authority, PAST_LAST_CALL_MS)
+    const ending = Room.getParticipants(id)
     await leave.reached
-    authorityClocks.delete(authorityOf(id))
-    const sender = await room.join({ identity: 'live' })
-    const sent = await sender.send(old.id, 'hello').then(
-      () => 'delivered',
-      (error: unknown) =>
-        error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
-          ? 'participant not found'
-          : failureOf(error).message,
-    )
+    // At the real time the tab's inbox is still subscribed, so a commit the authority took would reach it.
+    authorityClocks.delete(authority)
+    commit.release()
+    const after = await sending
     leave.release()
-    await reading
-    return { sent }
+    await ending
+    return { before, after }
   })
 }
