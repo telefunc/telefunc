@@ -1,16 +1,14 @@
 export default telefuncPlugin
 
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
 import { assertUsage } from '../../utils/assert.js'
 import { install } from '../webpack/install.js'
 import { addTurbopackRules } from './addTurbopackRules.js'
 import { filesModule } from './writeFilesModule.js'
 
-const directory = path.dirname(fileURLToPath(import.meta.url))
-const filesLoader = path.join(directory, 'webpackFilesLoader.js')
-const packageDir = path.join(directory, '../../..')
+const filesLoader = path.join(import.meta.dirname, 'webpackFilesLoader.js')
+const packageDir = path.join(import.meta.dirname, '../../..')
 
 function telefuncPlugin<T>(nextConfig: T): T
 function telefuncPlugin(nextConfig: NextConfig): NextConfig {

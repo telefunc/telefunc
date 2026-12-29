@@ -1,6 +1,6 @@
 export { install }
 
-import path, { resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { assert } from '../../utils/assert.js'
 import { config } from '../server/serverConfig.js'
 import { getExtensions } from '../shared/extensionImports.js'
@@ -8,9 +8,8 @@ import { NODE_MODULES_RE, SCRIPT_FILE_RE, TELEFUNC_FILE_RE } from '../shared/fil
 import { closeCompiler } from '../shared/transformer/shields/compiler/compilers.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
-import { fileURLToPath } from 'node:url'
-const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
-const loader = resolve(__dirname_, './loader.js')
+
+const loader = resolve(import.meta.dirname, './loader.js')
 
 function install<T extends any[]>(webpackConfig: { context?: string; module?: { rules?: T }; plugins?: any[] }) {
   const rules = webpackConfig.module?.rules

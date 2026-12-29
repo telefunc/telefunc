@@ -1,7 +1,6 @@
-export type { Loader, FilesLoader, Compiler }
+export type { Loader, FilesLoader, Compiler, SourceMap }
 
 import type { config } from '../server/serverConfig.js'
-import type { SourceMap } from '../shared/transformer/transformModule.js'
 
 // Subset of webpack's LoaderContext, also provided by Turbopack
 type FilesLoader = {
@@ -17,6 +16,8 @@ type Loader = (Webpack | Turbopack) & {
   async: () => (err: Error | null, content?: string, sourceMap?: SourceMap) => void
   addDependency: (file: string) => void
 }
+
+type SourceMap = { mappings: string }
 
 type Webpack = {
   _compiler: { name: string; context: string }

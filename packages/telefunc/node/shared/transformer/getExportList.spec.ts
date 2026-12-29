@@ -19,21 +19,18 @@ describe('getExportList()', () => {
     ])
   })
 
-  it("re-exports are forbidden — there's no local binding the generated code could reference", () => {
-    expect(() => getExportList("export { onFoo } from './x.js'", filePath)).toThrowError(
-      "The telefunc file /root/server/foo.telefunc.js contains `export { onFoo } from './x.js'` which isn't supported",
-    )
-  })
-
-  it('all re-export forms are caught', () => {
+  it('rejects re-exports', () => {
     const srcs = [
+      "export { onFoo } from './x.js'",
       "export { origName as onFoo } from './x.js'",
       "export * from './x.js'",
       "export * as ns from './x.js'",
       "export{onFoo}from'./x.js'",
     ]
     for (const src of srcs) {
-      expect(() => getExportList(src, filePath), src).toThrowError("which isn't supported")
+      expect(() => getExportList(src, filePath), src).toThrowError(
+        `The telefunc file ${filePath} contains \`${src}\` which isn't supported`,
+      )
     }
   })
 

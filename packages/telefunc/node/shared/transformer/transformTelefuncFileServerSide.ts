@@ -1,5 +1,4 @@
 export { transformTelefuncFileServerSide }
-export type { ServerOptions }
 
 import { ExportList, getExportList } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'

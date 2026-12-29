@@ -2,7 +2,6 @@ export { addTurbopackRules }
 
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
 import { assert, assertUsage } from '../../utils/assert.js'
 import { isVersionMatch } from '../../utils/assertVersion.js'
@@ -13,9 +12,8 @@ import { filesModule } from './writeFilesModule.js'
 
 type Turbopack = NextConfig['turbopack']
 
-const directory = path.dirname(fileURLToPath(import.meta.url))
-const loader = path.join(directory, '../webpack/loader.js')
-const filesLoader = path.join(directory, 'turbopackFilesLoader.js')
+const loader = path.join(import.meta.dirname, '../webpack/loader.js')
+const filesLoader = path.join(import.meta.dirname, 'turbopackFilesLoader.js')
 const TELEFUNC_RE = /telefunc/
 
 function addTurbopackRules(turbopack: Turbopack): Turbopack {
