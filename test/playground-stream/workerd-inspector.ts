@@ -25,6 +25,7 @@ async function inspect(method: string, params?: object): Promise<unknown> {
   }[]
   // The inspector refuses a connection whose Origin isn't local.
   const socket = new WebSocket(worker!.webSocketDebuggerUrl, { headers: { origin: 'http://localhost' } } as never)
+  const closed = new Promise((resolve) => socket.addEventListener('close', resolve))
   try {
     await new Promise((resolve, reject) => {
       socket.onopen = resolve
@@ -42,8 +43,9 @@ async function inspect(method: string, params?: object): Promise<unknown> {
       socket.send(JSON.stringify({ id: 1, method, params }))
     })
   } finally {
-    socket.onclose = null
     socket.close()
+    // The next connection is refused while this one is still open.
+    await closed
   }
 }
 
