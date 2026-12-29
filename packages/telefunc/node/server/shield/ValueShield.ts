@@ -14,6 +14,9 @@ import { UnionType } from './types/UnionType.js'
 const UNTYPED =
   'Expected none, as the function has neither TypeScript types nor a shield(), see https://telefunc.com/shield'
 
+/** `subject` names them in the server's log. */
+type Arguments = { subject: string; args: unknown[]; shielded?: ShieldedValues }
+
 /** Checks what a page sends to one function, one channel, or one object of a package. The names are `args` and `return`
  *  for a function, else those that its type declares at `[TELEFUNC_SHIELDS]`, such as a channel's `data`. */
 class ValueShield {
@@ -57,16 +60,16 @@ class ValueShield {
 
   /** Throws a `ShieldRefusal` if a page can't call the function with `args`. `shielded` has the functions and channels
    *  that are in them. */
-  checkArguments(args: unknown[], shielded?: ShieldedValues): void {
+  checkArguments({ subject, args, shielded }: Arguments): void {
     const type = this.getType('args')
     if (type) {
       const result = readValue(type, args, refuseUndeclared, shielded)
-      if (this.logIfMismatch('the arguments', args, result)) throw new ShieldRefusal()
+      if (this.logIfMismatch(subject, args, result)) throw new ShieldRefusal()
       return
     }
     // Nothing says what the arguments should be, so the function takes none.
     if (args.length === 0 || this.isUnchecked || !isShieldEnabled()) return
-    logRefusal(this.telefuncId, { subject: 'the arguments', value: args, issues: [{ message: UNTYPED }] })
+    logRefusal(this.telefuncId, { subject, value: args, issues: [{ message: UNTYPED }] })
     throw new ShieldRefusal()
   }
 

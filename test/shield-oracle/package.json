@@ -1,8 +1,0 @@
-{
-  "name": "shield-oracle",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "oracle": "node compare.ts"
-  }
-}

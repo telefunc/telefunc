@@ -34,10 +34,10 @@ async function generateShields({ telefuncFile, exportList, app, addDependencies 
     const [problem] = found.problems
     if (!problem) return { code: writeCode(makeTable(found), exportList) }
     program.invalidate()
-    return { problem: await describeProblem(problem, telefuncFile, program) }
+    return { problem: await describeProblem(problem, { telefuncFile, root: app.root, program }) }
   })
   // Not thrown inside `useProgram()`: that would take it for a failure of TypeScript.
-  if (generated.problem !== undefined) assertUsage(false, generated.problem)
+  if (generated.problem !== undefined) assertUsage(false, generated.problem, { hideStackTrace: true })
   return generated.code
 }
 

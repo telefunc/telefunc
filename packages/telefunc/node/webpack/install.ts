@@ -2,12 +2,14 @@ export { install }
 
 import path, { resolve } from 'node:path'
 import { getExtensions } from '../shared/extensionImports.js'
+import { closeCompiler } from '../shared/transformer/shields/compiler/Compiler.js'
 import { toPosixPath } from '../../utils/path.js'
+import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 const loader = resolve(__dirname_, './loader.js')
 
-function install<T extends any[]>(config: { context?: string; module?: { rules?: T } }) {
+function install<T extends any[]>(config: { context?: string; module?: { rules?: T }; plugins?: any[] }) {
   config.module!.rules!.push({
     test: /\.telefunc\./,
     use: [{ loader }],
@@ -23,4 +25,11 @@ function install<T extends any[]>(config: { context?: string; module?: { rules?:
       use: [{ loader }],
     })
   }
+  config.plugins ??= []
+  config.plugins.push({ apply: closeWithWebpack })
+}
+
+/** TypeScript would keep the build from ending. */
+function closeWithWebpack(compiler: Compiler) {
+  compiler.hooks.shutdown.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
 }

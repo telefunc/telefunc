@@ -12,10 +12,11 @@ class Mismatch {
   /** From the inside out */
   private readonly path: PropertyKey[] = []
 
-  /** Without `expected`, there should be no value. */
+  /** Without `expected`, there should be no value. A `message` says it better than the two. */
   constructor(
     private readonly value: unknown,
     private readonly expected?: { name: string },
+    private readonly message?: string,
   ) {}
 
   /** What was refused is at `key` of an object or a list. */
@@ -35,6 +36,7 @@ class Mismatch {
   }
 
   private getMessage(): string {
+    if (this.message !== undefined) return this.message
     const got = getTypeName(this.value)
     if (!this.expected) return `Unexpected \`${got}\``
     const { name } = this.expected

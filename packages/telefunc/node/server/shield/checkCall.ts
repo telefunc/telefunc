@@ -22,17 +22,18 @@ type AcceptedCall = { handler: Function; args: unknown[] }
 
 /** Checks a page's call of a telefunction. Throws a `ShieldRefusal` if its arguments are refused. */
 async function checkCall({ telefunction, args, telefuncId, shields }: Call): Promise<AcceptedCall> {
+  const subject = 'the arguments'
   const type = getTelefunctionType(telefunction)
   if (type && shields.size > 0) addArgumentTypes(shields, type, args)
   const userShield = userShields.get(telefunction)
   if (userShield) {
     const { handler, schemas } = userShield
     const validated = await validateArguments(schemas, args)
-    return { handler, args: acceptValidated(validated, args, telefuncId) }
+    return { handler, args: acceptValidated(validated, { telefuncId, subject, args }) }
   }
   const shield = new ValueShield(telefuncId, isUnchecked(telefunction))
   if (type) shield.addType(type)
-  shield.checkArguments(args, shields)
+  shield.checkArguments({ subject, args, shielded: shields })
   return { handler: telefunction, args }
 }
 

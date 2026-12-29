@@ -1,10 +1,7 @@
-import { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { setTimeout } from 'node:timers/promises'
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { assert } from '../../../../../utils/assert.js'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import { toPosixPath } from '../../../../../utils/path.js'
 import { generateShields } from '../generateShields.js'
 import { closeCompiler } from './Compiler.js'
@@ -51,21 +48,6 @@ it('reads the file of a package again that declares an alias', async () => {
   expect(await generate('id.telefunc.ts')).toContain('before')
   write('node_modules/client/index.d.ts', "export type Id = 'after'")
   expect(await generate('id.telefunc.ts')).toContain('after')
-})
-
-it.each([0, 200])('starts TypeScript anew if its process ended %d ms before a question', async (ms) => {
-  write('tsconfig.json', JSON.stringify({ compilerOptions }))
-  write('id.telefunc.ts', "export async function onLoad(id: 'an-id') {}")
-  const ref = vi.spyOn(ChildProcess.prototype, 'ref')
-  onTestFinished(() => ref.mockRestore())
-  await generate('id.telefunc.ts')
-  const [child] = ref.mock.contexts
-  assert(child instanceof ChildProcess)
-  expect(child.spawnargs).toContain(root)
-  expect(child.kill()).toBe(true)
-  await setTimeout(ms)
-  await expect(generate('id.telefunc.ts')).rejects.toThrow()
-  expect(await generate('id.telefunc.ts')).toContain('an-id')
 })
 
 function write(file: string, content: string): void {

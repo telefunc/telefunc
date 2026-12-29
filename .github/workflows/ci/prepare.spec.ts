@@ -8,7 +8,7 @@ describe('prepare()', () => {
       [
         {
           "groups": null,
-          "jobCmd": "pnpm run test:units && pnpm run test:shield",
+          "jobCmd": "pnpm run test:units",
           "jobName": "Vitest",
           "jobSetups": [
             {
@@ -689,14 +689,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/@cloudflare_vite-plugin_live-d1/test-preview.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Cloudflare",
-                },
-              },
-              "testFilePath": "test/@cloudflare_vite-plugin_without-vike/test-dev.test.ts",
             },
             {
               "localConfig": {

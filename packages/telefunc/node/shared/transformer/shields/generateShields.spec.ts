@@ -238,9 +238,9 @@ export async function onLoad() {
     const call = async (fn: Function, ...args: unknown[]) => callReturnedFunction(fn, args, getShield(fn))
     await call(result.tag, 'a')
     await expect(call(result.tag, { of: 1 })).rejects.toThrow(ShieldRefusal)
-    expect(logged.mock.lastCall?.[0]).toContain("0.of: Expected `a type that isn't known to TypeScript`")
+    expect(logged.mock.lastCall?.[0]).toContain("`tag()`: 0.of: Its type isn't known to TypeScript")
     await expect(call(result.patch, 1, { name: 'a' })).rejects.toThrow(ShieldRefusal)
-    expect(logged.mock.lastCall?.[0]).toContain('1: Expected `a type that depends on a type parameter`')
+    expect(logged.mock.lastCall?.[0]).toContain('`patch()`: 1: Its type depends on a type parameter')
   })
 
   it('is no problem where no argument needs them', async () => {

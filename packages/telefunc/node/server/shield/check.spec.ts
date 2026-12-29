@@ -96,8 +96,8 @@ describe('a call of a page', () => {
     expect((await call(onCall, '[1]')).statusCode).toBe(422)
     expect(await callReturned(onCall, [])).toBe(0)
     await expect(callReturned(onCall, [1])).rejects.toThrow(ShieldRefusal)
-    expect(log[0]).toContain('nor a shield(), see https://telefunc.com/shield')
-    expect(log[1]).toBe(log[0])
+    expect(log[0]).toContain('refused the arguments: Expected none, as the function has neither')
+    expect(log[1]).toContain('refused the arguments of the returned function `onCall()`: Expected none')
   })
 })
 
