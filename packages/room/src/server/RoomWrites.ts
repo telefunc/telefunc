@@ -380,13 +380,14 @@ class RoomWrites {
     dm: ParticipantDm,
     payload: Uint8Array,
   ): Promise<LaneCommit> {
-    const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
+    const { id, inc } = this.incarnation
+    const inbox = inboxOf(id, inc, to)
+    if (to === inc && ackId !== undefined) this.acks.sentToHost(ackId)
     const { host } = this.replica
     const claim = host.claimOf(to)
     if (claim === null) {
       return await this.commit(store, inbox, payload, { required: hostedMembers([from, to], this.claims) })
     }
-    if (ackId !== undefined) this.acks.sentToRun(ackId, claim)
     const required = hostedMembers([from, to], [...this.claims, claim])
     const commit = await this.commit(store, inbox, dm.encodeFor(claim), { required })
     if (commit.kind === 'accepted' && commit.unheard) host.holderGone(claim)

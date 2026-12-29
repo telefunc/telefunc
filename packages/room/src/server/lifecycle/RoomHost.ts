@@ -81,9 +81,9 @@ class RoomHost {
 
   /** The host is as `record` says, unless a newer record was heard of; null before its first run. */
   told(record: HostRecord | null): void {
-    // What was sent before any run was known here waits under the host's id. An event tells
-    // of a change, so it went to a run that ended.
-    if (!this.isKnown) this.replica.hostRunEnded(this.replica.incarnation.inc)
+    // An event tells of a change, so what was sent before any run was known here went to a
+    // run that ended.
+    if (!this.isKnown) this.replica.hostRunEnded()
     this.hear(record)
     this.follow()
   }
@@ -135,7 +135,7 @@ class RoomHost {
     const claim = record.holder?.claim
     this.record = record
     this.replica.hostJoined(record.joinedAt)
-    if (ended !== undefined && ended !== claim) this.replica.hostRunEnded(ended)
+    if (ended !== undefined && ended !== claim) this.replica.hostRunEnded()
     if (this.run !== null && this.run.claim !== claim) this.endRun()
   }
 
