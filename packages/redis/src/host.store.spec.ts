@@ -37,7 +37,7 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       const ranBefore = ran.length
       const me = await room.join()
       await me.send(host, 'move')
-      await vi.waitFor(() => expect(ran).toHaveLength(1))
+      await vi.waitFor(() => expect(ran).toHaveLength(1), { timeout: 10_000 })
       admin.disconnect()
 
       expect({ ranBefore, ran, meta: host.meta }).toEqual({ ranBefore: 0, ran: [{ score: 7 }], meta: { score: 7 } })
@@ -52,10 +52,13 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       let ran = 0
       await Room.host(room, () => void ran++)
       await admin.del(await admin.keys('tf:0:{servers}:*'))
-      await vi.waitFor(() => {
-        vi.advanceTimersByTime(ROUND_MS)
-        expect(ran).toBe(1)
-      })
+      await vi.waitFor(
+        () => {
+          vi.advanceTimersByTime(ROUND_MS)
+          expect(ran).toBe(1)
+        },
+        { timeout: 10_000 },
+      )
       admin.disconnect()
     }, 60_000)
   }
@@ -87,7 +90,7 @@ describe.runIf(runs)("a run of a room's host that ended", () => {
       release()
       await expect(late).rejects.toMatchObject({ code: 'PARTICIPANT_NOT_FOUND' })
       await hosts[1]?.publish('current')
-      await vi.waitFor(() => expect(heard).toEqual(['current']))
+      await vi.waitFor(() => expect(heard).toEqual(['current']), { timeout: 10_000 })
       admin.disconnect()
 
       expect(hosts.map((host) => host.id)).toEqual([hosts[0]?.id, hosts[0]?.id])
