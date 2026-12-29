@@ -4,7 +4,7 @@ import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js
 import { Abort } from '../Abort.js'
 import { restoreContext } from '../context/context.js'
 import type { Context } from '../context/context.js'
-import { createRequestContext } from '../context/requestContext.js'
+import type { RequestContext } from '../context/requestContext.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
@@ -17,7 +17,7 @@ async function executeTelefunction(runContext: {
   telefuncFilePath?: string
   telefunctionArgs: unknown[]
   context: Context
-  requestContext: ReturnType<typeof createRequestContext>
+  requestContext: RequestContext
   request: Request
   requestExtensions: Record<string, Record<string, unknown>>
   serverConfig: ConfigResolved
