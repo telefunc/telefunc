@@ -27,7 +27,7 @@ type MembershipEvent =
 
 /** A roster as read: its members; why each member that left recently left (a server reads
  *  its departing records); and `leaving`, the members a server's read left out as their
- *  lease can't host: an event tells once they are removed. */
+ *  lease ended: an event tells once they are removed. */
 type RosterRead = {
   members: MemberSnapshot[]
   departing?: ReadonlyMap<string, LeaveCause>
@@ -506,7 +506,7 @@ class RoomModel {
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
-        // Without one, a member whose lease can't host is kept for its event. Any
+        // Without one, a member whose lease ended is kept for its event. Any
         // other left while this model didn't follow the room, and the record expired
         // since: its cause is `unknown`.
         let cause = departing.get(id)

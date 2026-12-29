@@ -508,13 +508,8 @@ return '{"head":' .. cjson.encode(head) .. '}'
 // whether it lapsed by `now` ('1' or '0'), to reply. With beside, each such cell also
 // gets what its reference names: 'none' where the cell has none (as does every cell
 // outside of), else 'cell' and the named cell's value, or 'gone' where that cell is
-// absent or lapsed, so a reply's tag ends ':beside'.
+// absent, so a reply's tag ends ':beside'.
 const CELLS_REPLY_LUA = `
-local function tf_lapsed(key, now)
-  local raw_lapse = redis.call('HGET', KEYS[5], key)
-  ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. key")}
-  return lapsed
-end
 local function tf_cells_reply(reply, keys, first, now, beside, of, reference, target)
   beside = beside == '1'
   if beside then reply[1] = reply[1] .. ':beside' end
@@ -524,7 +519,9 @@ local function tf_cells_reply(reply, keys, first, now, beside, of, reference, ta
       reply[#reply + 1] = keys[i]
       reply[#reply + 1] = value
       reply[#reply + 1] = redis.call('HGET', KEYS[4], keys[i])
-      reply[#reply + 1] = tf_lapsed(keys[i], now) and '1' or '0'
+      local raw_lapse = redis.call('HGET', KEYS[5], keys[i])
+      ${lapsedLua('lapsed', 'raw_lapse', 'now', "KEYS[5] .. ' of ' .. keys[i]")}
+      reply[#reply + 1] = lapsed and '1' or '0'
       if beside then
         local named = false
         if string.sub(keys[i], 1, #of) == of then
@@ -535,7 +532,6 @@ local function tf_cells_reply(reply, keys, first, now, beside, of, reference, ta
           reply[#reply + 1] = ''
         else
           local cell = redis.call('HGET', KEYS[3], target .. named)
-          if cell and tf_lapsed(target .. named, now) then cell = false end
           reply[#reply + 1] = cell and 'cell' or 'gone'
           reply[#reply + 1] = cell or ''
         end
@@ -853,7 +849,6 @@ const COMMIT_KEYS = {
   retainedLanes: 11,
   /** The member each retained frame of a lane other than a binary one is from. */
   retainedOwners: 12,
-  cellLapses: 13,
 } as const
 
 /** COMMIT's ARGV, by index; the required cells' keys follow the last (`RequiredCells`). */
@@ -911,7 +906,6 @@ const COMMIT_HOLD = {
   trackLanes: 'set',
   retainedLanes: 'set',
   retainedOwners: 'hash',
-  cellLapses: 'hash',
 } satisfies Partial<Record<keyof typeof COMMIT_KEYS, Hold>>
 
 /** Lua that takes `raw_order`, what a lane's order record at `orderKey` answered, into the
@@ -924,7 +918,7 @@ if not base then ${orderRefusal(orderKey)} end`
 
 const COMMIT_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}${COMMIT_PRELUDE}
 local head_key, order_key, incarnation_keys_key = ${COMMIT_KEY.head}, ${COMMIT_KEY.order}, ${COMMIT_KEY.incarnationKeys}
-local cell_values_key, cell_lapses_key = ${COMMIT_KEY.cellValues}, ${COMMIT_KEY.cellLapses}
+local cell_values_key = ${COMMIT_KEY.cellValues}
 local retained_key, retained_lanes_key = ${COMMIT_KEY.retained}, ${COMMIT_KEY.retainedLanes}
 local owners_key, track_lanes_key = ${COMMIT_KEY.retainedOwners}, ${COMMIT_KEY.trackLanes}
 local member_retained_key, track_retained_key = ${COMMIT_KEY.memberRetained}, ${COMMIT_KEY.trackRetained}
@@ -942,8 +936,7 @@ if head and head.inc == ${COMMIT_ARG.inc} then
   end
 end
 if not ok then return '{"kind":"stale-incarnation"}' end
--- Each required cell is there, and one under the beside's of has a reference whose target is there, not lapsed: a
--- cell's lapse field is there exactly while the cell is.
+-- Each required cell is there, and one under the beside's of has a reference whose target is there.
 local required_beside, required_of = ${COMMIT_ARG.requiredBeside} == '1', ${COMMIT_ARG.requiredOf}
 for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   local key = ARGV[i]
@@ -952,13 +945,7 @@ for i = ${COMMIT_ARGS.requiredCells + 1}, #ARGV do
   if held and required_beside and string.sub(key, 1, #required_of) == required_of then
     local reference = ${COMMIT_ARG.requiredReference} .. string.sub(key, #required_of + 1)
     local named = redis.call('HGET', cell_values_key, reference)
-    held = false
-    if named then
-      local target = ${COMMIT_ARG.requiredTarget} .. named
-      ${heldCallLua('local raw_lapse', COMMIT_HOLD.cellLapses, "'HGET', cell_lapses_key, target", 'cell_lapses_key')}
-      ${lapsedLua('lapsed', 'raw_lapse', 'now', "cell_lapses_key .. ' of ' .. target")}
-      held = raw_lapse ~= false and not lapsed
-    end
+    held = named and redis.call('HEXISTS', cell_values_key, ${COMMIT_ARG.requiredTarget} .. named) == 1
   end
   if not held then
     return '{"kind":"stale-cell","index":' .. (i - ${COMMIT_ARGS.requiredCells + 1}) .. '}'
@@ -2174,7 +2161,6 @@ function commitInvocation(
   keys[COMMIT_KEYS.trackLanes] = trackLanes
   keys[COMMIT_KEYS.retainedLanes] = retainedLanesKey(prefix, roomId, inc)
   keys[COMMIT_KEYS.retainedOwners] = retainedOwnersKey(prefix, roomId, inc)
-  keys[COMMIT_KEYS.cellLapses] = cellLapsesKey(prefix, roomId, inc)
   const argv: (string | Buffer)[] = []
   argv[COMMIT_ARGS.inc] = inc
   argv[COMMIT_ARGS.laneKind] = lane.kind

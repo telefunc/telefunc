@@ -34,8 +34,8 @@ type LaneDelivery =
     }
   | { kind: 'binary'; framed: Uint8Array }
 
-/** What the lanes ask of the view: its roster read again, a catch-up with the
- *  authority once a lane dropped deliveries (a closed room's lanes too), a
+/** What the lanes ask of the view: its roster read again, a check-in with the
+ *  room once the control lane dropped deliveries or a lane ended, a
  *  look at the heartbeat, as the lanes changed, or the mark a control
  *  subscription, new or recovered, starts at. */
 type LaneEvent = 'roster-needed' | 'deliveries-lost' | 'lanes-changed' | 'control-subscribed'
@@ -709,8 +709,8 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     this.queued.tracks.add(track)
   }
 
-  /** The view's catch-up reads what the lane dropped. An ended lane isn't subscribed
-   *  again: the catch-up finds a dropped incarnation's close. */
+  /** A check-in finds what the control lane dropped. An ended lane isn't subscribed again:
+   *  the check-in finds a dropped incarnation's close. */
   onDeliveriesLost(): void {
     this.owner.laneEvent('deliveries-lost')
   }

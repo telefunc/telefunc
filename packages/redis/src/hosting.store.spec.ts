@@ -1,6 +1,6 @@
-// A member counts as a participant only while its own lease can host, as the store observes it beside the member's
-// cell, on Redis and Valkey: a lease a reap ended, lapsed or removed
-// hosts no one, whatever the order of the reads and the reaps around it.
+// A member counts as a participant only while its own lease hosts it, as the store observes it beside the member's
+// cell, on Redis and Valkey: a lease a reap ended or removed hosts no one, whatever the order of the reads and the
+// reaps around it.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { BackendError } from 'telefunc'
@@ -248,14 +248,14 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
 
 describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s leave and not a hidden tab’s', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: goes through where the hidden tab is on a lapsed lease: it hosts no one, so it is not checked`, async () => {
+    it(`${store.name}: goes through where the hidden tab is on an ended lease: it hosts no one, so it is not checked`, async () => {
       const admin = await reached(store)
       const id = `hosting-hidden-tab-${i}`
       await Room.create(id)
       const visible = await Room.join(id, { identity: 'u1' })
       const hidden = await joinedByAnotherServer(String(admin.options.host), id, { identity: 'u1', hidden: true })
       const { values, lease } = await hostingLease(admin, id, hidden)
-      await lapseLease(admin, values, lease)
+      await endLease(admin, values, lease)
       // The visible tab's leave is exactly the ceiling; the hidden tab's is 14 bytes over it.
       const reason = 'r'.repeat(CEILING - leaveRecordBytes(visible.id, '', false))
       const removed = await Room.removeParticipant(id, { identity: 'u1', reason }).then(
@@ -274,15 +274,15 @@ describe.runIf(runs)('a removal by identity whose reason fits a visible tab’s 
   }
 })
 
-describe.runIf(runs)('a call over the size whose participant is on a lapsed lease', () => {
+describe.runIf(runs)('a call over the size whose participant is on an ended lease', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: Room.send() by id to it is told the participant is gone, and the lease is reaped`, async () => {
       const admin = await reached(store)
-      const id = `hosting-lapsed-target-${i}`
+      const id = `hosting-ended-target-${i}`
       await Room.create(id)
       const member = await joinedByAnotherServer(String(admin.options.host), id)
       const { values, lease } = await hostingLease(admin, id, member)
-      await lapseLease(admin, values, lease)
+      await endLease(admin, values, lease)
       const told = await Room.send(id, { id: member }, 'x'.repeat(CEILING + 1)).then(
         () => 'resolved',
         (error: unknown) => (error instanceof RoomError ? error.code : String(error)),
@@ -293,9 +293,9 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
       expect({ told, stored }).toEqual({ told: 'PARTICIPANT_NOT_FOUND', stored: 0 })
     }, 60_000)
 
-    it(`${store.name}: Room.removeParticipant() by an identity whose tabs are all on lapsed leases goes through, and the reap removes them`, async () => {
+    it(`${store.name}: Room.removeParticipant() by an identity whose tabs are all on ended leases goes through, and the reap removes them`, async () => {
       const admin = await reached(store)
-      const id = `hosting-lapsed-identity-${i}`
+      const id = `hosting-ended-identity-${i}`
       await Room.create(id)
       const host = String(admin.options.host)
       const tabs = [
@@ -304,7 +304,7 @@ describe.runIf(runs)('a call over the size whose participant is on a lapsed leas
       ]
       for (const tab of tabs) {
         const { values, lease } = await hostingLease(admin, id, tab)
-        await lapseLease(admin, values, lease)
+        await endLease(admin, values, lease)
       }
       const removed = await Room.removeParticipant(id, { identity: 'u1', reason: 'r'.repeat(CEILING + 1) }).then(
         () => 'removed',

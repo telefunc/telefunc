@@ -12,7 +12,6 @@ import { allSettledOrThrow } from '../store/inFlight.js'
 import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
-import { dropReplacedMetaGenerations } from '../store/meta.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
 import type { RoomHosting } from './RoomHosting.js'
@@ -82,16 +81,16 @@ class RoomHeartbeat {
     }
   }
 
-  /** At each beat, and once a lane that was lost delivers again: this server's lease may
-   *  have lapsed meanwhile, and what the lane dropped is found as any lost event is. */
+  /** At each beat, and once the control lane delivers again after a loss: this server's
+   *  lease may have lapsed meanwhile, and what the lane dropped is found as any lost event
+   *  is. */
   async checkIn(): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
     const check = await this.hosting.checkIn(asksHost)
     if (check === null) {
-      // Reads that the room closed.
-      await this.authority.reconcileMeta(getRoomPlane().direct)
+      this.authority.roomClosed()
       return
     }
     if (asksHost) this.host.told(check.host)
@@ -101,13 +100,6 @@ class RoomHeartbeat {
       this.authority.checkCoverage(check.controlSeq, before),
       maintainHold(this.incarnation, check),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
-      this.dropReplacedMeta(check.metaDropPending),
     ])
-  }
-
-  /** What a server that stopped after a replace left. */
-  private async dropReplacedMeta(pending: boolean): Promise<void> {
-    if (!pending) return
-    await getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation))
   }
 }
