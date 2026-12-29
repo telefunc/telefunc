@@ -188,10 +188,13 @@ class WaitingSends {
       }
     }
     if (line.sends.length === 0) return
-    await raceTimeout(this.subscriptionsReady(line), NEW_SUBSCRIPTION_WAIT_MS, () => {
+    // A refusal that comes after the wait finds none of these sends: they may be on their way.
+    const refusals = new Map<string, unknown>()
+    await raceTimeout(this.subscriptionsReady(line, refusals), NEW_SUBSCRIPTION_WAIT_MS, () => {
       const passed = line.sends.flatMap(({ place }) => place.failsOn)
       this.connection.subscriptions.passedBySends(new Set(passed))
     })
+    for (const [channel, refusal] of refusals) this.refuse(line, channel, refusal)
   }
 
   /** Once `back` settles, or each of the line's sends waited for Redis as long as it may. */
@@ -208,13 +211,13 @@ class WaitingSends {
   }
 
   /** Once each of our new subscriptions on the line's channels, including ones made meanwhile,
-   *  was ready once, ended or was refused. */
-  private async subscriptionsReady(line: Line): Promise<void> {
+   *  was ready once, ended or was refused, which `refusals` then says. */
+  private async subscriptionsReady(line: Line, refusals: Map<string, unknown>): Promise<void> {
     for (;;) {
       const pending: Promise<void>[] = []
       for (const channel of line.channels) {
-        const refuse = (refusal: unknown) => this.refuse(line, channel, refusal)
-        for (const ready of this.connection.subscriptions.establishingOn(channel)) pending.push(ready.catch(refuse))
+        const refused = (refusal: unknown) => void refusals.set(channel, refusal)
+        for (const ready of this.connection.subscriptions.establishingOn(channel)) pending.push(ready.catch(refused))
       }
       if (pending.length === 0) return
       await Promise.all(pending)
