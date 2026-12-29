@@ -27,8 +27,7 @@ type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
 async function checkIn(
   store: RoomStore,
   room: RoomIncarnationId,
-  { id, created }: LeaseState,
-  asksHost: boolean,
+  { id, created, asksHost }: LeaseState & { asksHost: boolean },
 ): Promise<RoomCheck | null> {
   const request: CheckIn = { keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY], lapsing: LEASE_CELL_PREFIX }
   if (created) request.keep = leaseMutation(id)

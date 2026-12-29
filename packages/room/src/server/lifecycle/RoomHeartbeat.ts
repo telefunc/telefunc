@@ -14,13 +14,13 @@ import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
-import type { RoomHosting } from './RoomHosting.js'
+import type { ReplicaLease } from './ReplicaLease.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 
 type RoomHeartbeatOptions = {
   /** What this server checks in with, and redoes where it failed. */
-  hosting: RoomHosting
+  replicaLease: ReplicaLease
   /** Told who runs the room's host, where this server has a part in it. */
   host: RoomHost
   incarnation: RoomIncarnation
@@ -44,7 +44,7 @@ class RoomHeartbeat {
   /** Whether something of the last check-in failed that no beat waits for. */
   private unfinished = false
 
-  private readonly hosting: RoomHosting
+  private readonly replicaLease: ReplicaLease
   private readonly host: RoomHost
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
@@ -52,8 +52,8 @@ class RoomHeartbeat {
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
 
-  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
-    this.hosting = hosting
+  constructor({ replicaLease, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
+    this.replicaLease = replicaLease
     this.host = host
     this.incarnation = incarnation
     this.model = model
@@ -95,7 +95,7 @@ class RoomHeartbeat {
       reportRoomError(error)
       return this.sooner()
     }
-    if (this.hosting.owes || this.demandExchange.owes || this.unfinished) return
+    if (this.replicaLease.owes || this.demandExchange.owes || this.unfinished) return
     if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
   }
 
@@ -128,7 +128,7 @@ class RoomHeartbeat {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const asksHost = this.host.isKnown
-    const check = await this.hosting.checkIn(asksHost)
+    const check = await this.replicaLease.checkIn(asksHost)
     if (check === null) {
       this.authority.roomClosed()
       return
@@ -139,7 +139,7 @@ class RoomHeartbeat {
     const beside = [
       this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
-      this.hosting.maintain(),
+      this.replicaLease.maintain(),
     ]
     void this.finish(beside)
     const work = [this.authority.checkMeta(check.metaSeq)]

@@ -9,7 +9,7 @@ import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { MemberSnapshot, RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
-import type { RoomHosting } from './lifecycle/RoomHosting.js'
+import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { runAfterHook } from './RoomWrites.js'
 import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -80,7 +80,7 @@ type AdmissionsOptions = {
   owner: AdmissionsOwner
   replica: RoomReplica
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
-  hosting: RoomHosting
+  replicaLease: ReplicaLease
 }
 
 /** One handle's joins, from the page's rule to a committed member, and each one's rollback. A
@@ -89,15 +89,15 @@ type AdmissionsOptions = {
 class Admissions {
   private readonly owner: AdmissionsOwner
   private readonly replica: RoomReplica
-  private readonly hosting: RoomHosting
+  private readonly replicaLease: ReplicaLease
   /** The admissions under way, whose members the heartbeat leaves alone, and their
    *  holder's detach doesn't evict. */
   private readonly underWay = new Map<string, Admission>()
 
-  constructor({ owner, replica, hosting }: AdmissionsOptions) {
+  constructor({ owner, replica, replicaLease }: AdmissionsOptions) {
     this.owner = owner
     this.replica = replica
-    this.hosting = hosting
+    this.replicaLease = replicaLease
   }
 
   private get model(): RoomModel {
@@ -178,7 +178,7 @@ class Admissions {
       const joining = joinMember(
         store,
         this.replica.incarnation,
-        this.hosting.lease,
+        this.replicaLease.lease,
         { join, unique: unique !== null, replaced },
         options,
       )
@@ -223,7 +223,7 @@ class Admissions {
       await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     } catch (error) {
       reportRoomError(error)
-      this.hosting.evictLater(id)
+      this.replicaLease.evictLater(id)
     }
   }
 }
