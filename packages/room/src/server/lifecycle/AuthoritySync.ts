@@ -122,7 +122,7 @@ class AuthoritySync {
 
   /** The control lane was found at `mark`, once this view covered `before`: the roster is
    *  read again only where that is past what the view covers, or the lane doesn't deliver
-   *  to it. One that nothing here needs isn't read: once it is, it is read anew. */
+   *  to it. One that nothing here needs or is reading stays unread: once needed, it is read anew. */
   async checkCoverage(mark: number, before: number): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
@@ -131,7 +131,8 @@ class AuthoritySync {
       if (!(await this.reconcileMeta(getRoomPlane().direct))) return
     }
     this.baseline ??= mark
-    if (!this.model.rosterKnown && !this.lanePlan.needsRoster) return this.cover(mark)
+    const unread = !this.model.rosterKnown && this.pendingRefresh === null
+    if (unread && !this.lanePlan.needsRoster) return this.cover(mark)
     const covered = () => this.current() && mark <= this.covered
     if (covered()) return
     // A read already running may predate the mark.
