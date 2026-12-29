@@ -370,7 +370,6 @@ function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
   return { cause: cause.type }
 }
 
-/** The member a `join` event announces, before any meta write or track. */
 /** The event of `member`'s join, as it is now. */
 function joinOf({ id, meta, joinedAt, identity, hidden }: MemberSnapshot): Extract<RoomCtrlEnvelope, { __r: 'join' }> {
   const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
@@ -379,6 +378,7 @@ function joinOf({ id, meta, joinedAt, identity, hidden }: MemberSnapshot): Extra
   return join
 }
 
+/** The member a `join` event announces, before any meta write or track. */
 function joinedMember(event: Extract<RoomCtrlEnvelope, { __r: 'join' }>): MemberSnapshot {
   const member: MemberSnapshot = {
     id: event.id,
