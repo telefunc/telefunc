@@ -19,16 +19,6 @@ function reached(store: Store, login: Partial<typeof LOGIN> = LOGIN) {
   return backend.reached(store, { redisOptions: { ...login, commandTimeout: 400 } })
 }
 
-function told(error: unknown) {
-  if (!(error instanceof Error)) return { value: typeof error }
-  return {
-    name: error.name,
-    code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
-    held: error.message.includes(HELD),
-  }
-}
-
 describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primary holds", () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: a publish the primary holds past the nodes' commandTimeout goes out once`, async () => {
@@ -150,8 +140,9 @@ describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primar
       }
 
       // The start read sets the key's mark where none is, so it may have run.
-      expect(reports.map(told)).toEqual([
-        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
+      expect(reports[0]).toBeInstanceOf(Error)
+      expect(reports).toMatchObject([
+        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', message: expect.stringContaining(HELD) },
       ])
     }, 120_000)
   }
