@@ -1,4 +1,4 @@
-export { createStreamingReplacer }
+export { createStreamingReplacer, createReplacer }
 
 import { asyncGeneratorReplacer } from './asyncGenerator.js'
 import { readableStreamReplacer } from './readableStream.js'
@@ -42,19 +42,29 @@ const serverTypes = [
  *  re-emit the first occurrence's replacement verbatim (wire format unchanged), and the client's
  *  mirror cache (createStreamingReviver) revives equal wire strings to one object. */
 function createStreamingReplacer(
-  getContext: (value: unknown) => ServerReplacerContext,
-  onReplaced: (replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }) => void,
+  getContext: GetContext,
+  onReplaced: OnReplaced,
   extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
 ) {
-  const allTypes = [...serverTypes, ...extensionTypes]
+  return createReplacer(getContext, onReplaced, [...serverTypes, ...extensionTypes])
+}
+
+type GetContext = (value: unknown) => ServerReplacerContext
+type OnReplaced = (replaced: {
+  value: unknown
+  close: () => Promise<void> | void
+  abort: (abortError: AbortError) => void
+}) => void
+
+function createReplacer(
+  getContext: GetContext,
+  onReplaced: OnReplaced,
+  types: ReplacerType<TypeContract, ServerReplacerContext>[],
+) {
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
   const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
-    for (const type of allTypes) {
+    for (const type of types) {
       if (!type.detect(value)) continue
       // Primitives have no reference identity — only objects and functions are deduplicated.
       const hasIdentity = isObjectOrFunction(value)

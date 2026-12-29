@@ -122,6 +122,10 @@ function getCiJobs() {
       },
     },
     {
+      name: 'Live ORM',
+      setups: setupModern,
+    },
+    {
       name: 'React Native',
       setups,
     },
@@ -148,13 +152,8 @@ function tolerateError({ logSource, logText }) {
   return (
     // TO-DO/eventually: move everything to this array
     [
-      // [18:13:12.528][/.test-docker.binary-inline.sse.test.ts][pnpm test:docker][stderr] [PLUGIN_TIMINGS] Your build spent significant time in plugins. Here is a breakdown:
-      //   - telefunc:pluginTransformTelefuncFiles (77%)
-      //   - vike:pluginVirtualFiles (8%)
-      //   - vite:css (7%)
-      //   - ud:catch-all (7%)
-      // See https://rolldown.rs/options/checks#plugintimings for more details.
-      '[PLUGIN_TIMINGS] Your build spent significant time in plugin',
+      // [02:55:27.924][/test/standaloner_without-vike/test-preview.test.ts][pnpm run preview][stderr] [PLUGIN_TIMINGS] JavaScript callbacks ran for 3.9s of the 4.0s build (98%).
+      '[PLUGIN_TIMINGS]',
       // [22:41:29.864][\examples\next][npm run dev][stderr] Watchpack Error (initial scan): Error: EINVAL: invalid argument, lstat 'D:\DumpStack.log.tmp'
       'Watchpack Error (initial scan)',
       // Error: [DocPress][Warning] prop `text` is deprecated
