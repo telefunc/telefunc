@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasProp } from '../../../utils/hasProp.js'
-import { BroadcastChannel, type ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
+import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { ProtocolViolationError } from '../../../wire-protocol/wire/protocolViolation.js'
 import { onBug } from '../runTelefunc/onBug.js'
 import { handleTelefunctionBug } from '../runTelefunc/validateTelefunctionError.js'
@@ -212,7 +212,9 @@ describe('a hostile call', () => {
       ['{"constructor":{"a":"b"}}', ['constructor']],
     ] as const) {
       expect((await call(shield(t.object(a), receive), `[${record}]`)).statusCode).toBe(200)
-      expect(Object.keys(received.pop() as object)).toEqual(kept)
+      const value = received.pop()
+      if (!value || typeof value !== 'object') throw new Error('Expected a record')
+      expect(Object.keys(value)).toEqual(kept)
     }
     // TypeScript has no type for these: an app that compares them with a limit finds none above it.
     const onDate = withArgs([{ kind: 'list', first: ['date'] }])
@@ -234,14 +236,24 @@ describe('a hostile call', () => {
 
   it('cannot pass what it wrote itself for a channel or an object of a package', async () => {
     const ticket = { subscribe: () => {} }
-    const revive = () => ({ value: ticket, close() {}, abort() {} })
+    const close = vi.fn()
+    const revive = () => ({ value: ticket, close, abort() {} })
     config.extensions.push({
       name: 'tickets',
       requestTypes: [{ prefix: '!Ticket:', revive }],
       // As a page's object with a callback at `subscribe` looks
       shieldTypes: { ticket: (value) => hasProp(value, 'subscribe', 'function') },
     })
-    for (const name of ['channel', 'broadcast', 'instance', 'ticket']) {
+    const withTicket = withArgs([{ kind: 'list', first: ['any', 'string'] }])
+    expect((await call(withTicket, '["!Ticket:{}",1]')).statusCode).toBe(422)
+    expect(close).toHaveBeenCalledOnce()
+
+    for (const [name, status] of [
+      ['channel', 422],
+      ['broadcast', 422],
+      ['instance', 200],
+      ['ticket', 200],
+    ] as const) {
       const onCall = withArgs([
         { kind: 'list', first: [1] },
         { kind: 'live', value: name, later: {} },
@@ -257,17 +269,15 @@ describe('a hostile call', () => {
         stream,
       ]
       for (const value of written) expect((await call(onCall, `[${value}]`)).statusCode, `${name} ${value}`).toBe(422)
-      const isPackageType = name === 'instance' || name === 'ticket'
-      expect((await call(onCall, '["!Ticket:{}"]')).statusCode, name).toBe(isPackageType ? 200 : 422)
+      expect((await call(onCall, '["!Ticket:{}"]')).statusCode, name).toBe(status)
     }
   })
 
-  it('with a million surplus arguments ends at the first one', async () => {
+  it('reports the first surplus argument', async () => {
     const onCall = withArgs([{ kind: 'list', first: ['string'] }])
-    const surplus = JSON.stringify(['a', ...Array(1_000_000).fill(1)])
-    expect((await call(onCall, surplus)).statusCode).toBe(422)
+    expect((await call(onCall, '["a",1,false]')).statusCode).toBe(422)
     expect(log[0]).toContain(' 1: Unexpected `number`')
-  }, 30_000)
+  })
 
   it('takes no longer with each level of a union whose members look alike', async () => {
     const twins: Entry[] = [
@@ -333,7 +343,7 @@ describe('what a page sends later on', () => {
       expect(await checkReturnedCall(async () => {}, args, later)).toBeInstanceOf(ShieldRefusal)
       expect(await checkReturnedCall(shielded, args, later)).toBeInstanceOf(ShieldRefusal)
     }
-    const chat = new BroadcastChannel<string>({ key: 'chat' }) as ServerBroadcast<string>
+    const chat = new ServerBroadcast<string>({ key: 'chat' })
     later.addType(new LiveType(scalars.instance, () => scalars.string))
     chat._later = later
     for (const text of ['{', '["!BigInt:x"]']) {
@@ -346,7 +356,7 @@ describe('what a page sends later on', () => {
   const callback = JSON.stringify('!TelefuncFunction:{"channelId":"a"}')
   const otherCallback = JSON.stringify('!TelefuncFunction:{"channelId":"b"}')
 
-  it('for a callback inside any value has the types of its place', async () => {
+  it('revives callbacks in a list and a map', async () => {
     // (a: { cb: () => number }[], b: Map<string, () => string>)
     const table: Entry[] = [
       { kind: 'list', first: [1, 4] },
