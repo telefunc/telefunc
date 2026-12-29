@@ -64,19 +64,19 @@ export async function mountEditor(docId: string) {
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
-  // Return a cleanup callback for component unmount:
+  // Call it when the user leaves the document: the last edits are still sent
   return () => close(doc)
 }
 ```
 
-Everyone who opens the same `name` in the same room edits the same document. Always open a document in the same room. One room can hold many documents, such as the cards of a board.
+Everyone who opens the same `name` in the same room edits the same document. One room can hold many documents, such as the cards of a board, but always open a document in the same room.
 
-Your server runs `save` about two seconds after an edit and when the last user leaves, and `load` when it opens the document and before each `save`. The bytes are the whole document, so you need one row or file per document. Leave out `load` and `save` for a document that may be gone once nobody has it open.
+Your server runs `save` about two seconds after an edit and when the last user leaves. It gets the whole document, so one row per document is enough. Leave out `load` and `save` for a document that may be gone once nobody has it open.
 
 
 ## Example: TipTap with carets
 
-To show who is where, return the room as well, and <Link href="/room#control-who-can-join-and-post">allow the page</Link> to join it:
+To show who is writing where, join the <Link href="/room">room</Link> and return `me` too:
 
 ```ts
 // Editor.telefunc.ts
@@ -94,46 +94,43 @@ export async function onOpenDoc(docId: string) {
     save: (bytes) => db.docs.updateBytes(docId, bytes),
   })
   Doc.allow(doc, { edit: true })
-  Room.allow(room, { join: true, presence: true })
-  return { room, doc }
+  Room.allow(room, { presence: true })
+  const me = await room.join({ meta: { name: user.name, color: user.color } })
+  return { doc, me }
 }
 ```
 
-Editors show carets from a Yjs `Awareness`. The document's is `doc.awareness()`: the carets of everyone who joined the room, under the name in their `meta`. Join, and pass `me` to show yours too.
+Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know how to show. The name and color beside a caret come from the participant's `meta`. You can share mouse pointers with it too, for example `awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })`.
 
-Give `doc` and its awareness to [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`). An editor keeps the awareness it was made with, so make it again when the user joins:
+[TipTap](https://tiptap.dev) takes both in its collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
 
 ```tsx
 // RichEditor.tsx
 // Environment: client
 
-import { useState } from 'react'
 import { useSuspenseQuery } from '@tanstack/react-query'
-import type { LocalParticipant } from '@telefunc/room'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import { onOpenDoc } from './Editor.telefunc'
+import { Connection } from './Connection'
 
 // Render it inside <Suspense>, with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
-  const {
-    data: { room, doc },
-  } = useSuspenseQuery({
+  const { data, refetch } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
-    staleTime: 'static', // No automatic refetch: it would open a second document
+    staleTime: 'static', // The document stays current by itself
     gcTime: 0,
   })
-  const [me, setMe] = useState<LocalParticipant>()
-  const join = async () => setMe(await room.join({ meta: { name: 'Alice', color: '#e11d48' } }))
+  const { doc, me } = data
 
   const awareness = doc.awareness(me)
   const editor = useEditor(
     {
       extensions: [
-        StarterKit.configure({ undoRedo: false }),
+        StarterKit.configure({ undoRedo: false }), // Yjs brings its own
         Collaboration.configure({ document: doc }),
         CollaborationCaret.configure({ provider: { awareness } }),
       ],
@@ -143,14 +140,14 @@ export function RichEditor({ docId }: { docId: string }) {
 
   return (
     <>
-      {!me && <button onClick={join}>Join</button>}
+      <Connection doc={doc} reopen={refetch} />
       <EditorContent editor={editor} />
     </>
   )
 }
 ```
 
-[TanStack Query](https://tanstack.com/query) drops the document about a second after the editor unmounts. Close it then, so that the user goes offline:
+[TanStack Query](https://tanstack.com/query) drops the data about a second after the editor unmounts. Close it then, so that the user goes offline:
 
 ```ts
 // queryClient.ts
@@ -168,23 +165,31 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 ```
 
 
-## Delete a document
+## Reconnect
 
-Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
+Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document:
 
-```ts
-// Editor.telefunc.ts
-// Environment: server
+```tsx
+// Connection.tsx
+// Environment: client
 
-export async function onDeleteDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canDelete(user, docId))) throw Abort()
+import { useSyncExternalStore } from 'react'
+import type { Doc } from '@telefunc/yjs'
 
-  const room = await Room.getOrCreate(`doc:${docId}`)
-  await Doc.close({ room, name: 'text' })
-  await db.docs.delete(docId)
+// `reopen` calls onOpenDoc() again, such as the `refetch` above
+export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
+  const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
+  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
+
+  if (isClosed) return <button onClick={() => reopen()}>Reconnect</button>
+  if (!isConnected) return <p>You're offline</p>
+  return null
 }
 ```
+
+The user can go on writing meanwhile, and what they wrote is sent once they're back.
+
+To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link>, and `null` if it was closed.
 
 
 ## Control who can edit
@@ -213,53 +218,34 @@ doc.onError(() => toast('Your last change was undone'))
 ```
 
 
-## Run on multiple servers
+## Delete a document
 
-On a single server, a document synchronizes automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
 
+```ts
+// Editor.telefunc.ts
+// Environment: server
 
-## Lifecycle
+export async function onDeleteDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
 
-Call <Link href="/close">`close(doc)`</Link> when the user leaves the document. It sends their last edits first.
-
-Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call the telefunction again to go on with the same document:
-
-```tsx
-// Editor.tsx
-// Environment: client
-
-import { useSyncExternalStore } from 'react'
-import { useSuspenseQuery } from '@tanstack/react-query'
-import { onOpenDoc } from './Editor.telefunc'
-
-export function Editor({ docId }: { docId: string }) {
-  const { data, refetch } = useSuspenseQuery({
-    queryKey: ['doc', docId],
-    queryFn: () => onOpenDoc(docId),
-    staleTime: 'static',
-    gcTime: 0,
-  })
-  const { doc } = data
-  const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
-  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
-
-  return (
-    <>
-      {!isConnected && <p>You're offline</p>}
-      {isClosed && <button onClick={() => refetch()}>Reconnect</button>}
-      <TextEditor doc={doc} />
-    </>
-  )
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  await Doc.close({ room, name: 'text' })
+  await db.docs.delete(docId)
 }
 ```
 
-The user can go on writing while it's closed, and what they wrote is sent once your telefunction runs again. If you show carets, join again and use `doc.awareness(me)` with the new `me`.
+On the pages, `doc.isClosed` is `true` and `doc.onClose()` gets `null`: tell the user that the document was closed.
 
-Use `doc.onChange()` to run code when the text, `isConnected` or `isClosed` changes. Use `doc.onClose()` to learn why the document closed: its callback gets a `NetworkError` if the connection is gone, an `Abort` if `read` ended the access, and `null` after `close()` or `Doc.close()`.
+
+## Run on multiple servers
+
+On a single server, there's nothing to set up. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 
 ## See also
 
-- <Link href="/stream" />
 - <Link href="/room" />
+- <Link href="/close" />
 - <Link href="/stream/scale" />

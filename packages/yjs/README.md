@@ -60,12 +60,15 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-To show the others' carets, give your editor `doc.awareness()`. To show yours too, `return { room, doc }`, allow the page to join with `Room.allow(room, { join: true, presence: true })`, and pass `me`:
+To show who is writing where, join the room in your telefunction, and return `me` too:
 
 ```ts
-const me = await room.join({ meta: { name: 'Alice' } })
-const awareness = doc.awareness(me)
+Room.allow(room, { presence: true })
+const me = await room.join({ meta: { name: user.name } })
+return { doc, me }
 ```
+
+On the page, give your editor `doc.awareness(me)`, a Yjs `Awareness`.
 
 On a single server, a document synchronizes automatically across connected clients. On multiple Node servers, install `@telefunc/redis` and configure sticky sessions. On Cloudflare, follow the Workers setup.
 
@@ -80,7 +83,7 @@ Doc.allow(doc, {
 
 A change that the `edit` function refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
 
-Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than `reconnectTimeout`, the document closes: `doc.isClosed` is `true`, and `doc.onChange(callback)` tells you. Call the telefunction again to go on with the same document, with what the user wrote meanwhile.
+Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than `reconnectTimeout`, the document closes: `doc.isClosed` is `true`, and `doc.onChange(callback)` tells you. Call your telefunction again to go on with the same document, with what the user wrote meanwhile.
 
 Call `Doc.close({ room, name })` before you delete a document.
 
