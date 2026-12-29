@@ -59,9 +59,9 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   }
 
   override told(record: HostRecord | null): void {
-    // What was sent before any run was known here waits under the host's id. An event tells
-    // of a change, so it went to a run that ended.
-    if (!this.isKnown) this.replica.hostRunEnded(this.replica.incarnation.inc)
+    // An event tells of a change, so what was sent before any run was known here went to a
+    // run that ended.
+    if (!this.isKnown) this.replica.hostRunEnded()
     super.told(record)
   }
 
@@ -113,9 +113,10 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     return getRoomPlane().call((store) => releaseHost(store, this.replica.incarnation, claim))
   }
 
-  protected heard({ joinedAt }: HostRecord, ended: string | undefined): void {
+  protected heard({ joinedAt, holder }: HostRecord, before: HostRecord | null): void {
     this.replica.hostJoined(joinedAt)
-    if (ended !== undefined) this.replica.hostRunEnded(ended)
+    const ended = before?.holder?.claim
+    if (ended !== undefined && ended !== holder?.claim) this.replica.hostRunEnded()
   }
 
   protected override follow(): void {

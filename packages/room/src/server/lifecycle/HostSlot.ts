@@ -41,8 +41,8 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
    *  hosts: one whose claim is `gone` doesn't count. */
   protected abstract takeFor(run: Run, gone: string | null): Promise<Turn>
   protected abstract releaseClaim(claim: string): Promise<Turn | null>
-  /** `record` is newer than what this server knew, where `ended` was the claim of a run. */
-  protected abstract heard(record: Turn, ended: string | undefined): void
+  /** `record` is newer than `before`, which this server knew. */
+  protected abstract heard(record: Turn, before: Turn | null): void
   /** `run` holds the slot. */
   protected abstract begin(run: Run): void
   /** `run` holds the slot no more, or never did. */
@@ -130,12 +130,10 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
 
   private hear(record: Turn | null): void {
     if (record === null || this.replica.model.closed || !isNewer(record, this.record)) return
-    const ended = this.record?.holder?.claim
-    const claim = record.holder?.claim
+    const before = this.record
     this.record = record
-    if (ended === claim) this.heard(record, undefined)
-    else this.heard(record, ended)
-    if (this.run !== null && this.run.claim !== claim) this.endRun()
+    this.heard(record, before)
+    if (this.run !== null && this.run.claim !== record.holder?.claim) this.endRun()
   }
 }
 

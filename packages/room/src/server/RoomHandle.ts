@@ -200,14 +200,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.ended = true
     this.admissions.abandonAll()
     this.state.dropListeners()
-    for (const [id, local] of [...this.localParticipants]) {
-      if (id !== this.replica.incarnation.inc) {
-        void this.removeDepartedMember(id)
-        continue
+    const { inc } = this.replica.incarnation
+    for (const id of [...this.localParticipants.keys()]) {
+      if (id !== inc) void this.removeDepartedMember(id)
+      else {
+        this.memberLeft(id, { type: 'left' })
+        this.replica.release(id, this)
       }
-      this.localParticipants.delete(id)
-      local._onLeft({ type: 'left' })
-      this.replica.release(id, this)
     }
   }
 
