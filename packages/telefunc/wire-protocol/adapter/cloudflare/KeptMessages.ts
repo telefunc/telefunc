@@ -7,6 +7,7 @@ import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import type { BroadcastPayload } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import type { MessageId } from '../../backend/HeardSenders.js'
 
 /** Where a message came among those of one run of its object. */
 type Place = { run: string; at: number }
@@ -19,7 +20,7 @@ function isUpTo(place: Place, last: Place | null): boolean {
   return last?.run === place.run && place.at <= last.at
 }
 
-type Message = { payload: BroadcastPayload; info: OrderingInfo }
+type Message = { payload: BroadcastPayload; info: OrderingInfo; id?: MessageId }
 type KeptMessage = Message & { at: number; bytes: number }
 type Lane = {
   /** The scopes its messages reach. */
@@ -66,7 +67,7 @@ class KeptMessages {
 
   /** Keeps a message of `lane`, which reaches `scopes`, as far as `config.broadcast` allows.
    *  Its payload isn't copied. */
-  keep(lane: string, { scopes, payload, info }: Omit<MissedMessage, 'place'>): Place {
+  keep(lane: string, { scopes, payload, info, id }: Omit<MissedMessage, 'place'>): Place {
     const { reconnectTimeout, maxMemory, maxKeyMemory } = getBroadcastConfig()
     this.sweep(reconnectTimeout)
     this.at++
@@ -78,7 +79,7 @@ class KeptMessages {
       kept.droppedAt = this.at
       return this.place
     }
-    kept.messages.push({ payload, info, at: this.at, bytes })
+    kept.messages.push({ payload, info, id, at: this.at, bytes })
     this.count(kept, bytes)
     while (kept.bytes > maxKeyMemory) this.dropOldest(kept)
     return this.place
@@ -95,9 +96,10 @@ class KeptMessages {
     })
   }
 
-  /** What each scope of `after` had after its place there. */
-  missed(after: ReadonlyMap<string, Place>): MissedMessages {
+  /** What each scope of `after` had after its place there. `goneBefore`: some of an earlier run is gone. */
+  missed(after: ReadonlyMap<string, Place>, goneBefore: boolean): MissedMessages {
     const gapped = new Set<string>()
+    for (const [scope, place] of after) if (goneBefore && place.run !== this.run) gapped.add(scope)
     const messages: (MissedMessage & { bytes: number })[] = []
     for (const lane of this.lanes.values()) {
       const wanted = lane.scopes.filter((scope) => after.has(scope))
@@ -108,8 +110,8 @@ class KeptMessages {
         if (lane.droppedAt > at) gapped.add(scope)
         from = Math.min(from, at)
       }
-      for (const { payload, info, bytes, at } of lane.messages) {
-        if (at > from) messages.push({ payload, info, bytes, scopes: lane.scopes, place: this.placeOf(at) })
+      for (const { at, ...message } of lane.messages) {
+        if (at > from) messages.push({ ...message, scopes: lane.scopes, place: this.placeOf(at) })
       }
     }
     messages.sort((a, b) => a.place.at - b.place.at)

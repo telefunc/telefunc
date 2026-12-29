@@ -15,7 +15,7 @@ describe("a Durable Object's kept messages", () => {
 
   /** What a server whose last message on each of `scopes` is at `last` missed. */
   function missed(kept: KeptMessages, last: Place, scopes: string[]) {
-    const { gapped, messages, more } = kept.missed(new Map(scopes.map((scope) => [scope, last])))
+    const { gapped, messages, more } = kept.missed(new Map(scopes.map((scope) => [scope, last])), false)
     return { gapped, payloads: messages.map(({ payload }) => payload), more }
   }
 
@@ -91,7 +91,7 @@ describe("a Durable Object's kept messages", () => {
     for (const n of ['1', '2', '3']) keep(kept, 'a', n.repeat(3 * 1024 * 1024))
     const parts: string[][] = []
     for (;;) {
-      const { messages, place, more } = kept.missed(new Map([['a', last]]))
+      const { messages, place, more } = kept.missed(new Map([['a', last]]), false)
       parts.push(messages.map(({ payload }) => String(payload).slice(0, 1)))
       last = place
       if (!more) break

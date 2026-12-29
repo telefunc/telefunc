@@ -9,7 +9,7 @@ import {
 } from './routing.js'
 import {
   CloudflareBroadcast,
-  PLACE_HEADER,
+  OPENED_HEADER,
   SERVER_HELLO_HEADER,
   type AnsweredSocket,
   type CloudflareNamespace,
@@ -17,7 +17,7 @@ import {
 import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import { ConnectedServers, SERVER_LEFT, type ServerHello, type ServerSocket } from './ConnectedServers.js'
 import { KeptMessages, type Place } from './KeptMessages.js'
-import { SERVERS_EXTENSION } from './ServerConnection.js'
+import { SERVERS_EXTENSION, type MissedAfter } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import { sessionOf } from './serverNames.js'
 import type {
@@ -55,7 +55,7 @@ function createAuthority() {
   const host = { storage, acceptWebSocket() {}, getWebSockets: () => [] }
   const servers = new ConnectedServers(host, { hasScope: () => true, serverEnded() {} })
   const kept = new KeptMessages()
-  const giveUp = (members: string[]) => servers.reconnect(members)
+  const giveUp = (members: string[], place: Place | undefined) => servers.reconnect(members, place !== undefined)
   return { sequences: new SequenceBlocks(storage.sql), servers, kept, giveUp }
 }
 type Authority = ReturnType<typeof createAuthority>
@@ -123,7 +123,7 @@ function createBasicNamespace(
         return overrides.onServer(call, apply)
       }
       const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
-        const [connection, scopes, after] = args as [string, string[], Map<string, Place>]
+        const [connection, scopes, after] = args as [string, string[], MissedAfter]
         if (extension !== SERVERS_EXTENSION) throw new Error("The spec's namespace serves no extension call")
         if (method === 'release') {
           return serve({ op: method, connection, scopes }, ({ servers }) => servers.release(connection, scopes))
@@ -131,7 +131,7 @@ function createBasicNamespace(
         return serve({ op: 'take', connection, scopes }, ({ servers, kept }) => {
           const refused = servers.take(connection, scopes)
           if (refused === null) return null
-          return { ...kept.missed(after), refused }
+          return { ...kept.missed(after.places, servers.isMissing(connection, after.since)), refused }
         })
       }
       const run = overrides?.run ?? (() => 1)
@@ -162,7 +162,9 @@ function createBasicNamespace(
           return serve({ op: 'connect', hello }, ({ servers, kept }) => {
             const { ours, theirs } = socketPair((socket) => servers.closed(socket, SERVER_LEFT))
             servers.open(ours, hello, kept.place.at)
-            const headers = new Headers({ [PLACE_HEADER]: JSON.stringify(kept.place) })
+            const headers = new Headers({
+              [OPENED_HEADER]: JSON.stringify({ place: kept.place, openedAt: Date.now() }),
+            })
             return { status: 101, headers, webSocket: theirs }
           })
         },
@@ -569,6 +571,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       fail?: Error
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
+      /** Why no publish reaches the authority. */
+      away?: Error
       run: number
       loses: boolean
     } = { refuse: false, run: 1, loses: false }
@@ -591,7 +595,10 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         await held
         return answer
       },
-      onPublish: (id, request) => broadcast.publishToSubscribers(authority, linksOf(id), request),
+      async onPublish(id, request) {
+        if (state.away !== undefined) throw state.away
+        return await broadcast.publishToSubscribers(authority, linksOf(id), request)
+      },
       async onForward(id, request) {
         if (state.loses) return null
         return await broadcast.forwardToBucket(linksOf(id), request)
@@ -623,7 +630,10 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       return session
     }
     const dropConnections = () =>
-      authority.servers.reconnect(authority.servers.takersOf(['text']).map(({ member }) => member))
+      authority.servers.reconnect(
+        authority.servers.takersOf(['text']).map(({ member }) => member),
+        false,
+      )
     const sessions = { first: session('telefunc-shard-weur-0'), second: session('telefunc-shard-weur-1') }
     return {
       state,
@@ -1141,6 +1151,54 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       })
     })
 
+    it('a server that takes nothing any more holds up a publish for 2 s, and gets what it missed as it connects again', async () => {
+      vi.useFakeTimers()
+      const heard: string[] = []
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject, sessions } = worker(1)
+      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
+      await vi.advanceTimersByTimeAsync(0)
+      state.waitForDelivery = () => new Promise(() => {})
+      const answered: string[] = []
+      const publish = async (text: string) => {
+        await inObject(() => Broadcast.publish('room:test', text), sessions.second)
+        answered.push(text)
+      }
+      void publish('one')
+      void publish('two')
+      await vi.advanceTimersByTimeAsync(1_900)
+      const before = [...answered]
+      state.waitForDelivery = undefined
+      await vi.advanceTimersByTimeAsync(1_000)
+      subscriber()
+      expect({ before, answered, heard }).toEqual({ before: [], answered: ['one', 'two'], heard: ['one', 'two'] })
+    })
+
+    it("publishes wait in order while the key's Durable Object can't be reached, up to `reconnectTimeout`", async () => {
+      vi.useFakeTimers()
+      const heard: string[] = []
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { state, inObject, sessions } = worker(1)
+      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
+      await vi.advanceTimersByTimeAsync(0)
+      const away = Object.assign(new Error('Network connection lost.'), { retryable: true })
+      const publish = (text: string) =>
+        outcome(inObject(async () => await Broadcast.publish('room:test', text), sessions.second))
+      state.away = away
+      const first = Promise.all([publish('one'), publish('two')])
+      await vi.advanceTimersByTimeAsync(50_000)
+      state.away = undefined
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect({ first: await first, heard }).toEqual({ first: ['resolved', 'resolved'], heard: ['one', 'two'] })
+      state.away = away
+      const late = publish('three')
+      await vi.advanceTimersByTimeAsync(63_000)
+      state.away = undefined
+      subscriber()
+      const why = "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'"
+      expect({ late: await late, heard }).toEqual({ late: why, heard: ['one', 'two'] })
+    })
+
     it('a message that comes only after the Durable Object that sent it restarted is heard, and none is heard twice', async () => {
       vi.useFakeTimers()
       const heard: string[] = []
@@ -1151,7 +1209,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(0)
       const publish = async (text: string, from = sessions.first) => {
         void inObject(() => Broadcast.publish('room:test', text), from)
-        await vi.advanceTimersByTimeAsync(1_000)
+        await vi.advanceTimersByTimeAsync(500)
       }
       await publish('one')
       const arrives = Promise.withResolvers<void>()
@@ -1159,7 +1217,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await publish('late', sessions.second)
       state.waitForDelivery = undefined
       restart()
-      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(500)
       await publish('two')
       arrives.resolve()
       await vi.advanceTimersByTimeAsync(0)

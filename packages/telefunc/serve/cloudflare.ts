@@ -17,13 +17,14 @@ import { preloadBundledEntry } from '../node/server/runTelefunc/loadTelefuncFile
 import { installBackend } from '../wire-protocol/backend/install.js'
 import {
   CloudflareBroadcast,
-  PLACE_HEADER,
+  OPENED_HEADER,
   SCOPE_REFUSED_STATUS,
   SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
 import { ConnectedServers, SERVER_TAG, type ServerHello } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
 import {
   SERVERS_EXTENSION,
+  type MissedAfter,
   type ServerMethods,
   type TakenScopes,
 } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
@@ -246,14 +247,14 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const { 0: theirs, 1: ours } = new WebSocketPair()
       const opened = this.servers().open(ours, hello, this.kept.place.at)
       if (!opened) return new Response(null, { status: SCOPE_REFUSED_STATUS })
-      const headers = { [PLACE_HEADER]: JSON.stringify(this.kept.place) }
+      const headers = { [OPENED_HEADER]: JSON.stringify({ place: this.kept.place, openedAt: Date.now() }) }
       return new Response(null, { status: 101, headers, webSocket: theirs })
     }
 
     /** In one turn, so all that comes after what it answers reaches the server on the scopes. */
-    private takeScopes = (connection: string, scopes: string[], after: Map<string, Place>): TakenScopes | null => {
+    private takeScopes = (connection: string, scopes: string[], after: MissedAfter): TakenScopes | null => {
       if (!this.servers().hasConnection(connection)) return null
-      const missed = this.kept.missed(after)
+      const missed = this.kept.missed(after.places, this.servers().isMissing(connection, after.since))
       if (missed.more) return { ...missed, refused: [] }
       const refused = this.servers().take(connection, scopes)
       if (refused === null) return null
@@ -263,7 +264,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
       let lacking = sessions
       if (place !== undefined) lacking = this.servers().openedBefore(sessions, place.at)
-      this.servers().reconnect(lacking)
+      this.servers().reconnect(lacking, place !== undefined)
     }
 
     /** A broken connection doesn't tell that its server is gone, so the server's object is
@@ -273,16 +274,18 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const until = Date.now() + getBroadcastConfig().reconnectTimeout
       try {
         if (!(await broadcast.isHere(this.links, server))) return this.tellEnd(server, 'gone')
-        while (!this.servers().hasServer(server) && Date.now() < until) {
-          await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
-        }
       } catch (error) {
         console.error(error)
       }
-      if (!this.servers().hasServer(server)) await this.tellEnd(server, 'broke')
+      while (!this.servers().hasServer(server) && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
+      }
+      if (this.servers().hasServer(server)) this.servers().settled(server)
+      else await this.tellEnd(server, 'broke')
     }
 
     private tellEnd = async (server: string, end: ServerEnd): Promise<void> => {
+      this.servers().settled(server)
       await this.ownExtension()?.serverEnded?.(server, end)
     }
 

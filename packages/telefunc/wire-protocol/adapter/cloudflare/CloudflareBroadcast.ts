@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
-export { CloudflareBroadcast, SERVER_HELLO_HEADER, PLACE_HEADER, SCOPE_REFUSED_STATUS }
+export { CloudflareBroadcast, SERVER_HELLO_HEADER, OPENED_HEADER, SCOPE_REFUSED_STATUS }
 export type { AnsweredSocket, CloudflareNamespace }
 
 import {
@@ -10,6 +10,7 @@ import {
   type LocationBucket,
 } from './routing.js'
 import { Links, type LinkTarget } from './Links.js'
+import type { MessageId } from '../../backend/HeardSenders.js'
 import {
   broadcastRouteKey,
   type BackendReceiver,
@@ -58,10 +59,14 @@ import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 /** Holds the `ServerHello` of a request that opens a server's connection. A page's request
  *  never carries it: `serve()` takes it off. */
 const SERVER_HELLO_HEADER = 'x-telefunc-server-hello'
-/** Holds the `Place` of the object's last message as the connection opened. */
-const PLACE_HEADER = 'x-telefunc-place'
+/** Holds when the connection opened, and the `Place` of the object's last message then. */
+const OPENED_HEADER = 'x-telefunc-opened'
 /** The answer to a connection whose first scope the object refuses. */
 const SCOPE_REFUSED_STATUS = 409
+
+/** How long a server that answers no delivery holds up the answer to a publish: then its connection is given up,
+ *  and it gets what it missed as it connects again. */
+const SERVER_ANSWERS_MS = 2_000
 
 /** A stub of the Telefunc Durable Object, which servers also open their connections through. */
 type CloudflareStub = TelefuncBroadcastStub & {
@@ -165,12 +170,15 @@ class CloudflareBroadcast implements BroadcastDriver {
     const links = member?.links ?? this.links()
     let owned: BroadcastPayload = payload
     if (typeof payload !== 'string') owned = ownBinaryPayload(payload)
-    const request = { key: route.key, kind: route.kind, payload: owned }
+    const lossy = isLossy(payload)
+    let id: MessageId | undefined
+    if (!lossy) id = links.nextMessageId()
+    const request = { key: route.key, kind: route.kind, payload: owned, id }
     const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
     const frame = { kind: 'publish', request } as const
     const barrier = route.key
     try {
-      if (isLossy(payload)) {
+      if (lossy) {
         const slot = broadcastRouteKey(route)
         const outcome = await links.send(authority, frame, { slot, barrier })
         if (outcome.kind === 'dropped') {
@@ -178,7 +186,7 @@ class CloudflareBroadcast implements BroadcastDriver {
         }
         return outcome.answer
       }
-      return await links.send(authority, frame, { barrier })
+      return await links.send(authority, frame, { barrier, outlastsOutage: true })
     } finally {
       if (member === undefined) links.close()
     }
@@ -191,14 +199,14 @@ class CloudflareBroadcast implements BroadcastDriver {
     const response = await this.stubByName(name, hint ?? null).fetch(url, { headers })
     const socket = response.webSocket
     if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
-    const place = response.headers.get(PLACE_HEADER)
-    if (!socket || place === null) {
+    const opened = response.headers.get(OPENED_HEADER)
+    if (!socket || opened === null) {
       throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
     }
     socket.addEventListener('close', onEnd)
     socket.addEventListener('error', onEnd)
     socket.accept()
-    return { socket, place: JSON.parse(place) }
+    return { socket, ...JSON.parse(opened) }
   }
 
   /** Whether `server`'s session DO still is that run. */
@@ -226,18 +234,18 @@ class CloudflareBroadcast implements BroadcastDriver {
     links: Links,
     request: BroadcastPublishRequest,
   ): Promise<PublishResult> {
-    const { key, kind, payload } = request
+    const { key, kind, payload, id } = request
     const route = { key, kind }
     const info = sequences.next(key, Date.now())
     const lossy = isLossy(payload)
-    const delivery: BroadcastDelivery = { routes: [route], payload, info }
+    const delivery: BroadcastDelivery = { routes: [route], payload, info, id }
     let mode: Forwarding['mode'] = 'settled'
     if (lossy) {
       delivery.lossy = true
       mode = 'lossy-publish'
     } else {
       const scopes = [kind]
-      delivery.place = kept.keep(kind, { scopes, payload, info })
+      delivery.place = kept.keep(kind, { scopes, payload, info, id })
       delivery.before = servers.follow(scopes, delivery.place.at)
     }
     const forwarding = this.forward(links, { key, delivery, members: servers.takersOf([kind]), mode })
@@ -289,7 +297,7 @@ class CloudflareBroadcast implements BroadcastDriver {
         if (mode === 'lossy-publish') return null
         return loss
       }
-      const relay = { name: this.relayName(key, bucket, count), hint: bucket }
+      const relay = { name: this.relayName(key, bucket, count), hint: bucket, answersWithin: 2 * SERVER_ANSWERS_MS }
       let settled: true | undefined
       if (mode === 'settled') settled = true
       const frame = { kind: 'forward', delivery, members, settled } as const
@@ -304,11 +312,11 @@ class CloudflareBroadcast implements BroadcastDriver {
   regions(links: Links, giveUp: GiveUp): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
+        const kept = delivery.place !== undefined
         let mode: Forwarding['mode'] = 'intake'
-        if (delivery.owed === true) mode = 'settled'
+        if (delivery.owed === true || kept) mode = 'settled'
         const loss = await this.forward(links, { key, delivery, members, mode })
         if (loss === null) return
-        const kept = delivery.place !== undefined
         if (delivery.owed === true || kept) giveUp(loss.failed, delivery.place)
         if (delivery.owed === true || !kept) throw lostDeliveryError(key, loss)
       },
@@ -368,7 +376,10 @@ async function deliverToMembers(
   const order = deliveryOrder(delivery)
   const frame = { kind: 'deliver', delivery } as const
   const outcomes = await Promise.allSettled(
-    members.map((name) => sendDelivery(links, { target: { name, byId: true }, frame, order })),
+    members.map((name) => {
+      const target = { name, byId: true, answersWithin: SERVER_ANSWERS_MS } as const
+      return sendDelivery(links, { target, frame, order })
+    }),
   )
   return reportLostDeliveries(delivery.routes, members, outcomes)
 }

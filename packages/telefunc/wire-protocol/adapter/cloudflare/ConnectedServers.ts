@@ -5,6 +5,7 @@ import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assert } from '../../../utils/assert.js'
 import type { MemberPlacement, ServerEnd } from './extensions.js'
+import { MissedMarks } from './MissedMarks.js'
 import { sessionOf, serverOf } from './serverNames.js'
 import { textColumn, type DurableStorage } from './sqlStorage.js'
 
@@ -64,6 +65,10 @@ class ConnectedServers {
   /** By scope, the servers that take it, by that id, and the last kept message that went out
    *  on it since (`Place.at`). */
   private readonly takers = new Map<string, { placements: Map<string, MemberPlacement>; lastAt: number }>()
+  /** By that id, the scopes of the servers whose connection broke, until they are back or given up, and whether
+   *  it is marked that they missed a message. */
+  private readonly cutOff = new Map<string, { scopes: ReadonlySet<string>; marked: boolean }>()
+  private readonly marks: MissedMarks
 
   constructor(host: ServerSocketHost, owner: ServersOwner) {
     this.host = host
@@ -85,6 +90,7 @@ class ConnectedServers {
       if (connected === undefined) this.deleteStored(connection)
       else this.addScope(connected, textColumn(row, 'scope'), 'stored')
     }
+    this.marks = new MissedMarks(sql, { knowsServers: this.servers.size > 0 })
   }
 
   /** False, and nothing changed, where the server's first scope ended. It replaces the
@@ -114,6 +120,7 @@ class ConnectedServers {
     socket.serializeAttachment(null)
     let end: ServerEnd = 'broke'
     if (code === SERVER_LEFT) end = 'left'
+    else this.cut(connected)
     this.owner.serverEnded(serverOf(connection), end)
   }
 
@@ -180,8 +187,13 @@ class ConnectedServers {
   }
 
   /** The kept message at `at` goes out on `scopes`: the one before it on each, 0 where none
-   *  went out since a server took it. */
+   *  went out since a server took it. It is marked who doesn't get it. */
   follow(scopes: readonly string[], at: number): number[] {
+    this.marks.messageSent()
+    for (const [session, { scopes: taken, marked }] of this.cutOff) {
+      const missing = scopes.some((scope) => taken.has(scope) && !this.takers.get(scope)?.placements.has(session))
+      if (missing && !marked) this.markMissed(session)
+    }
     return scopes.map((scope) => {
       const taken = this.takers.get(scope)
       if (taken === undefined) return 0
@@ -198,14 +210,38 @@ class ConnectedServers {
   }
 
   /** Gives up the connections of the session Durable Objects `sessions`, which missed
-   *  what they had to get: each opens another and looks at what it missed. */
-  reconnect(sessions: readonly string[]): void {
+   *  what they had to get, a `kept` message if it is: each opens another and looks at what
+   *  it missed. */
+  reconnect(sessions: readonly string[], kept: boolean): void {
     for (const session of sessions) {
       const connected = this.servers.get(session)
       if (connected === undefined) continue
       this.drop(connected)
+      this.cut(connected)
+      if (kept) this.markMissed(session)
       this.owner.serverEnded(serverOf(connected.connection), 'broke')
     }
+  }
+
+  /** The server whose connection broke has another, or isn't waited for any longer. */
+  settled(server: string): void {
+    this.cutOff.delete(sessionOf(server))
+  }
+
+  /** Whether the connection's server, which had all until its connection of `since`, missed a message of an
+   *  earlier run. */
+  isMissing(connection: string, since: number): boolean {
+    return this.marks.isMissing(sessionOf(connection), since)
+  }
+
+  private cut({ connection, scopes }: Connected): void {
+    this.cutOff.set(sessionOf(connection), { scopes: new Set(scopes.keys()), marked: false })
+  }
+
+  private markMissed(session: string): void {
+    const cutOff = this.cutOff.get(session)
+    if (cutOff !== undefined) cutOff.marked = true
+    this.marks.missedBy(session)
   }
 
   private connected(connection: string): Connected | undefined {

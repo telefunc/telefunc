@@ -60,6 +60,7 @@ export { DriverAttempt, planeKey, servePlane } from '../../wire-protocol/backend
 export { installBackend, backendPlane, type PlaneDefinition } from '../../wire-protocol/backend/install.js'
 export { BackendError } from '../../wire-protocol/backend/BackendError.js'
 export { Outage } from '../../wire-protocol/backend/Outage.js'
+export { HeardSenders, type MessageId } from '../../wire-protocol/backend/HeardSenders.js'
 export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'

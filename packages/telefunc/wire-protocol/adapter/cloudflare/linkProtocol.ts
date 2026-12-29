@@ -14,6 +14,7 @@ export type {
 
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import type { MessageId } from '../../backend/HeardSenders.js'
 import type { Place } from './KeptMessages.js'
 import type { CarriedError } from './transientRetry.js'
 
@@ -51,7 +52,8 @@ type Answers = {
 /** How the peer answered one frame of a take: with what it returned, or with what it threw. */
 type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: CarriedError }
 
-type BroadcastPublishRequest = BroadcastRoute & { payload: BroadcastPayload }
+/** `id`: of a reliable one, which is sent again where no answer came. */
+type BroadcastPublishRequest = BroadcastRoute & { payload: BroadcastPayload; id?: MessageId }
 
 /** A sequenced payload for the subscribers of `routes` on each member DO it reaches.
  *  `owed`: its sender awaits every receiver, so a member DO that has none for a route it
@@ -61,6 +63,7 @@ type BroadcastDelivery = {
   routes: BroadcastRoute[]
   payload: BroadcastPayload
   info: OrderingInfo
+  id?: MessageId
   place?: Place
   /** With `place`, by route, the number of the kept message before it there (`Place.at`),
    *  0 where none went out since a server took it: who doesn't have that one missed it. */

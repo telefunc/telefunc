@@ -111,7 +111,7 @@ class CloudflareBroadcastMember {
   }
 
   /** Returns the number of owed routes that have no receiver. */
-  deliver({ routes, payload, info, place, before, owed }: BroadcastDelivery): number {
+  deliver({ routes, payload, info, id, place, before, owed }: BroadcastDelivery): number {
     this.sweepRetiredRoutes()
     let missing = 0
     for (const [i, route] of routes.entries()) {
@@ -120,7 +120,7 @@ class CloudflareBroadcastMember {
         if (owed && known === undefined) missing++
         continue
       }
-      known.receiver.deliver({ payload, info, place, before: before?.[i] })
+      known.receiver.deliver({ payload, info, id, place, before: before?.[i] })
     }
     return missing
   }
