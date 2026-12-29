@@ -35,7 +35,7 @@ class Doc extends PageDoc {
 
   /** @internal */
   constructor(roomId: string, home: DocHome) {
-    super(roomId, JSON.stringify([roomId, home.name, home.closes]))
+    super(roomId, JSON.stringify([roomId, home.name]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin !== HeldDocs) ServerDoc.resume(home, this, update)

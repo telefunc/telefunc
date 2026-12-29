@@ -189,8 +189,6 @@ export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
 }
 ```
 
-If the app called `Doc.close()` while the user was offline, the telefunction returns a new document. The old one stays closed and keeps what the user wrote.
-
 To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link>, and `null` if it was closed.
 
 
@@ -238,7 +236,9 @@ export async function onDeleteDoc(docId: string) {
 }
 ```
 
-On the pages, `doc.isClosed` is `true` and `doc.onClose()` gets `null`: tell the user that the document was closed.
+On connected pages, `doc.isClosed` becomes `true` and `doc.onClose()` gets `null`.
+
+To restore an older version, delete the contents of the open document and insert the old version. A page that was offline brings its edits back when it opens the same name again.
 
 
 ## Run on multiple servers
