@@ -27,7 +27,7 @@ const UNUSED_MS = 10_000
 const RECONNECT_TIMEOUT_MS = 1_000
 
 /** The other server has the doc open, says so, and waits until this one is back. */
-const OTHER_APP = `
+const OPEN_DOC = `
 const { Doc } = await import('@telefunc/yjs')
 const { setTimeout: sleep } = await import('node:timers/promises')
 const app = new Redis({ host: process.argv[1] })
@@ -39,7 +39,9 @@ const doc = await Doc.open({
   save: (bytes) => app.set('app:text', Buffer.from(bytes)),
 })
 const openedAt = Date.now()
-await app.set('opened:' + id, '')
+await app.set('opened:' + id, '')`
+
+const OTHER_APP = `${OPEN_DOC}
 while (!(await app.exists('back:' + id))) await sleep(10)`
 
 /** Doc `name` of room `id`, on this server. */
@@ -136,13 +138,11 @@ describe.runIf(runs)('a server that is away for longer than edits are kept', () 
         at.host,
         id,
         `const { config } = await import('telefunc')
-config.broadcast = { reconnectTimeout: ${RECONNECT_TIMEOUT_MS} }${OTHER_APP.replace(
-          "while (!(await app.exists('back:' + id))) await sleep(10)",
-          `while (!(await app.exists('back:' + id))) {
+config.broadcast = { reconnectTimeout: ${RECONNECT_TIMEOUT_MS} }${OPEN_DOC}
+while (!(await app.exists('back:' + id))) {
   doc.getText().insert(0, 'milk ')
   await sleep(100)
-}`,
-        )}
+}
 while (!(await app.exists('done:' + id))) await sleep(10)`,
       )
       await whileCutOff(at, id, () => new Promise((resolve) => setTimeout(resolve, 5 * RECONNECT_TIMEOUT_MS)))
