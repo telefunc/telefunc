@@ -327,6 +327,8 @@ class AuthoritySync {
     const events = this.model.recordMembership()
     try {
       const roster = await reapAndReadRoster(store, this.incarnation)
+      // Who sent one of these may have left too.
+      await this.framesUnderWay()
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
@@ -334,7 +336,7 @@ class AuthoritySync {
       for (const id of senders ?? []) {
         if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
       }
-      const [departing] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
+      const departing = await readDepartures(store, this.incarnation, unlisted)
       if (this.model.closed) return
       const read = { ...roster, departing, senders, covers: mark }
       if (!(await this.roster.reconcile(read, events, deliverMissed))) return

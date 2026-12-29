@@ -441,9 +441,12 @@ await visitor.leave()`,
       const client: unknown[] = []
       room.subscribe((text) => void server.push(text))
       page.subscribe((text) => void client.push(text))
+      const joined = vi.fn()
+      page.onJoin(joined)
       const ana = await Room.join(id, { identity: 'ana' })
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
+        await vi.waitFor(() => expect(joined).toHaveBeenCalled(), { timeout: 10_000 })
         await ana.publish('before')
         await vi.waitFor(() => expect(client).toEqual(['before']), { timeout: 10_000 })
         at.subscriber.to('')
@@ -529,6 +532,42 @@ await ana.publish('missed')`,
         at.subscriber.to(at.host)
         // The next heartbeat is up to 30 s away.
         await vi.waitFor(() => expect(told).toEqual(['join Bob', 'join Ana', 'missed from Ana']), { timeout: 5_000 })
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
+    it(`${store.name}: a person who came, sent a text and left as the view reads who is there, which its connection brings after the read: it tells who joined, the text, and who left`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-after-read`
+      const room = await Room.create(id)
+      const told = heard(room)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await Room.join(id, { meta: { name: 'Bob' } })
+        at.subscriber.to('')
+        await atAnotherServer(at.host, id, `await Room.join(id, { meta: { name: 'Cid' } })`)
+        const { readLaneOrder } = RedisRoomDriver.prototype
+        vi.spyOn(RedisRoomDriver.prototype, 'readLaneOrder').mockImplementationOnce(async function (
+          this: RedisRoomDriver,
+          ...args
+        ) {
+          at.subscriber.hold('toClient')
+          await atAnotherServer(
+            at.host,
+            id,
+            `const ana = await Room.join(id, { meta: { name: 'Ana' } })
+await ana.publish('hi')
+await ana.leave()`,
+          )
+          setTimeout(() => at.subscriber.flow('toClient'), 300)
+          return await readLaneOrder.apply(this, args)
+        })
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(told).toHaveLength(5), { timeout: 10_000 })
+        expect(told).toEqual(['join Bob', 'join Cid', 'join Ana', 'hi from Ana', 'leave Ana'])
       } finally {
         await Room.close(id)
         errors.mockRestore()
