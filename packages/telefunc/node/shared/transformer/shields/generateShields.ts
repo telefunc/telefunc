@@ -44,6 +44,10 @@ function writeCode({ entries, telefunctions }: ShieldTable, exportList: ExportLi
     if (ref !== undefined) pairs.push(`[${localName ?? exportName}, ${ref}]`)
   }
   if (pairs.length === 0) return ''
-  const json = JSON.stringify(JSON.stringify(entries))
-  return `import { __setShields } from "telefunc";\n__setShields(${json}, [${pairs.join(', ')}]);`
+  return `import { __setShields } from "telefunc";\n__setShields(${writeString(JSON.stringify(entries))}, [${pairs.join(', ')}]);`
+}
+
+/** In single quotes, as JSON is full of double ones */
+function writeString(json: string): string {
+  return `'${json.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
 }
