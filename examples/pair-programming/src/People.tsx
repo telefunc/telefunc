@@ -3,7 +3,7 @@ export { People, Invite, Avatar }
 import { useRef, useState, type FormEvent } from 'react'
 import { Check, Link2 } from 'lucide-react'
 import { AnimatePresence, m } from 'motion/react'
-import { useCaretLine, useMembers } from './hooks'
+import { useLines, useMembers } from './hooks'
 import { LIMITS } from './limits'
 import type { Member } from './member'
 import type { Session } from './session'
@@ -24,6 +24,7 @@ type Props = {
 /** Everyone in the room, with what they are doing. Press someone to keep their caret in view. */
 function People({ session, problemId, runnerId, followedId, onFollow }: Props) {
   const members = useMembers(session)
+  const lines = useLines(session, problemId)
   const others = members.filter(({ id }) => id !== session.me.id)
   return (
     <ul className="flex items-center gap-1.5 max-sm:gap-0 max-sm:-space-x-2" aria-label="Others in this room">
@@ -36,9 +37,8 @@ function People({ session, problemId, runnerId, followedId, onFollow }: Props) {
             exit={{ opacity: 0, scale: 0.6 }}
           >
             <Person
-              session={session}
               member={meta}
-              problemId={problemId}
+              line={lines.get(id)}
               isAway={!isConnected}
               isRunning={id === runnerId}
               isFollowed={id === followedId}
@@ -53,9 +53,8 @@ function People({ session, problemId, runnerId, followedId, onFollow }: Props) {
 }
 
 type PersonProps = {
-  session: Session
   member: Member
-  problemId: string
+  line: number | undefined
   isAway: boolean
   isRunning: boolean
   isFollowed: boolean
@@ -63,8 +62,7 @@ type PersonProps = {
   onUnfollow: () => void
 }
 
-function Person({ session, member, problemId, isAway, isRunning, isFollowed, ...props }: PersonProps) {
-  const line = useCaretLine(session, member, problemId)
+function Person({ member, line, isAway, isRunning, isFollowed, ...props }: PersonProps) {
   function doing(): string {
     if (isAway) return 'lost the connection'
     if (isRunning) return 'runs the tests'
@@ -135,7 +133,7 @@ function Invite({ session: { me, room, doc }, isOpen, onOpenChange }: InviteProp
     setNotice('Everyone sees your new name.')
     rememberName(me.meta.name)
     // y-codemirror.next draws a new name only on a new caret, so this one goes until you write again.
-    me.awareness(doc).setLocalState({ user: me.meta, cursor: null })
+    doc.awareness(me).setLocalStateField('cursor', null)
   }
   function change(open: boolean) {
     setNotice('')

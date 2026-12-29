@@ -19,9 +19,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { yCollab, ySyncAnnotation, yUndoManagerKeymap } from 'y-codemirror.next'
 import { UndoManager } from 'yjs'
-import { caretIndex } from './hooks'
 import { LIMITS } from './limits'
-import type { Member } from './member'
 import type { Problem } from './problems'
 import type { Session } from './session'
 import { codeOf } from './shared'
@@ -29,8 +27,8 @@ import { codeOf } from './shared'
 type Props = {
   session: Session
   problem: Problem
-  /** Whose caret stays in view. */
-  leader: Member | undefined
+  /** The line to keep in view: that of the person this page follows. */
+  leaderLine: number | undefined
   /** Where the caret goes, when it changes. */
   target: { index: number } | undefined
   onRun: () => void
@@ -69,14 +67,18 @@ function isAllowed(change: Transaction): boolean {
   return change.newDoc.length <= longest || change.annotation(ySyncAnnotation) !== undefined
 }
 
-function show(editor: EditorView | null, text: string): void {
-  if (!editor || editor.state.doc.toString() === text) return
-  const everything = { from: 0, to: editor.state.doc.length }
-  editor.dispatch({ changes: { ...everything, insert: text }, filter: false })
+/** Tells the others which line this page writes on. */
+function shareLine(me: Session['me'], problemId: string) {
+  return EditorView.updateListener.of(({ view, state }) => {
+    const isPlaced = me.presence?.place?.problemId === problemId
+    if (!view.hasFocus && !isPlaced) return
+    const { number: line } = state.doc.lineAt(state.selection.main.head)
+    me.setPresence({ place: { problemId, line } })
+  })
 }
 
 /** The code of a problem, which everyone in the room edits, with their carets in it. */
-function Editor({ session, problem, leader, target, onRun, onMove, onDiagnostics }: Props) {
+function Editor({ session, problem, leaderLine, target, onRun, onMove, onDiagnostics }: Props) {
   const { doc, me } = session
   const parent = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView>(null)
@@ -129,35 +131,26 @@ function Editor({ session, problem, leader, target, onRun, onMove, onDiagnostics
     }
   }, [problem])
 
-  // Each new connection brings another `me`, and each break another `doc`, in which others may have written
+  // The document stays the same after a lost connection, but `me` is another one
   useEffect(() => {
     const code = codeOf(doc, problem.id)
-    show(editor.current, code.toString())
-    const awareness = me.awareness(doc)
-    awareness.setLocalStateField('user', me.meta)
     const undoManager = new UndoManager(code)
-    const extension = yCollab(code, awareness, { undoManager })
+    // Others see the name and color of `me.meta` at this caret
+    const extension = [yCollab(code, doc.awareness(me), { undoManager }), shareLine(me, problem.id)]
     editor.current?.dispatch({ effects: carets.current.reconfigure(extension) })
     return () => {
-      // CodeMirror keeps a plugin that's in both extensions, with the `doc` it started with
+      // CodeMirror keeps a plugin that's in both extensions, with the awareness it started with
       editor.current?.dispatch({ effects: carets.current.reconfigure([]) })
       undoManager.destroy()
     }
   }, [doc, me, problem])
 
   useEffect(() => {
-    if (!leader) return
-    const awareness = me.awareness(doc)
-    function follow() {
-      if (!leader) return
-      const index = caretIndex(session, leader, problem.id)
-      if (index === undefined) return
-      editor.current?.dispatch({ effects: EditorView.scrollIntoView(index, { y: 'center' }) })
-    }
-    follow()
-    awareness.on('change', follow)
-    return () => awareness.off('change', follow)
-  }, [session, leader, problem])
+    const view = editor.current
+    if (!view || !leaderLine) return
+    const { from } = view.state.doc.line(Math.min(leaderLine, view.state.doc.lines))
+    view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+  }, [leaderLine, problem])
 
   useEffect(() => {
     if (!target) return

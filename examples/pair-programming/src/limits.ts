@@ -16,9 +16,6 @@ const LIMITS = {
   presencePerSecond: 60,
   reportsPerSecond: 20,
   actionsPerSecond: 10,
-  /** How long a page stays in the room when nothing happens in it, or when nobody can see it. */
-  idleMinutes: 5,
-  hiddenMinutes: 1,
   runSeconds: 5,
   outputLines: 60,
   lineLength: 300,

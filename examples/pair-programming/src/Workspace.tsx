@@ -5,16 +5,16 @@ import { toast } from 'sonner'
 import type { Actions } from './CommandMenu'
 import type { Diagnostic } from './Editor'
 import { Header, SOURCE } from './Header'
-import { useCaretLine, useCode, useIsConnected, useMembers, useShared } from './hooks'
+import { useCode, useIsClosed, useIsConnected, useLines, useMembers, useShared } from './hooks'
 import { Diagnostics, Output } from './Output'
 import { PROBLEMS, problemOf, type Problem } from './problems'
 import { runStarter, runTests } from './run'
-import type { Session } from './session'
+import { openAnotherRoom, type Session } from './session'
 import { codeOf, openedOf, runsOf } from './shared'
 import { RunBar, Tests } from './Tests'
+import { Button } from './ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
-import { openAnotherRoom } from './visit'
 import { switchTheme, useIsNarrow } from './window'
 
 const CARD = 'relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface'
@@ -24,11 +24,19 @@ const editorModule = import('./Editor')
 const Editor = lazy(async () => ({ default: (await editorModule).Editor }))
 const CommandMenu = lazy(async () => ({ default: (await import('./CommandMenu')).CommandMenu }))
 
-/** The page while it's in a room. `isAway`: it left for as long as nobody uses it. */
-function Workspace({ session, isAway }: { session: Session; isAway: boolean }) {
+type Props = {
+  session: Session
+  /** Why the page couldn't join the room again. */
+  refusal: string | undefined
+  isOpening: boolean
+  onReconnect: () => void
+}
+
+/** The page once it's in a room. */
+function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
   const { doc, progress, me } = session
   const members = useMembers(session)
-  const isConnected = useIsConnected(session) && !isAway
+  const isConnected = useIsConnected(session)
   const isNarrow = useIsNarrow()
   const opened = useShared(openedOf(progress), 'last')
   const problem = problemOf(opened?.problemId)
@@ -37,7 +45,8 @@ function Workspace({ session, isAway }: { session: Session; isAway: boolean }) {
   const isRunning = run?.status === 'running' && members.some(({ id }) => id === run.by.id)
 
   const [followedId, setFollowedId] = useState<string>()
-  const leader = members.find(({ id }) => id === followedId)?.meta
+  const leader = members.find(({ id }) => id === followedId)
+  const lines = useLines(session, problem.id)
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
   const [target, setTarget] = useState<{ index: number }>()
   const [isInviting, setIsInviting] = useState(false)
@@ -78,14 +87,14 @@ function Workspace({ session, isAway }: { session: Session; isAway: boolean }) {
         <Editor
           session={session}
           problem={problem}
-          leader={leader}
+          leaderLine={leader && lines.get(leader.id)}
           target={target}
           onRun={actions.run}
           onMove={() => setFollowedId(undefined)}
           onDiagnostics={setDiagnostics}
         />
       </Suspense>
-      {leader && <Following name={leader.name} color={leader.color} />}
+      {leader && <Following name={leader.meta.name} color={leader.meta.color} />}
     </section>
   )
   const tests = <Tests problem={problem} run={run} isRunning={isRunning} />
@@ -179,7 +188,13 @@ function Workspace({ session, isAway }: { session: Session; isAway: boolean }) {
           </ResizablePanelGroup>
         )}
       </main>
-      <StatusLine session={session} problem={problem} isConnected={isConnected} isAway={isAway} />
+      <StatusLine
+        session={session}
+        problem={problem}
+        refusal={refusal}
+        isOpening={isOpening}
+        onReconnect={onReconnect}
+      />
       {isMenuOpen && (
         <Suspense>
           <CommandMenu
@@ -210,32 +225,42 @@ function Following({ name, color }: { name: string; color: string }) {
   )
 }
 
-type StatusLineProps = { session: Session; problem: Problem; isConnected: boolean; isAway: boolean }
-
-function StatusLine({ session, problem, isConnected, isAway }: StatusLineProps) {
-  const line = useCaretLine(session, session.me.meta, problem.id)
+function StatusLine({ session, problem, refusal, isOpening, onReconnect }: Props & { problem: Problem }) {
+  const isConnected = useIsConnected(session)
+  const isClosed = useIsClosed(session)
+  const line = useLines(session, problem.id).get(session.me.id)
   const count = useMembers(session).length
   return (
-    <footer className="flex h-7 shrink-0 items-center justify-between px-4 text-xs text-soft">
+    <footer className="flex min-h-7 shrink-0 items-center gap-3 px-4 text-xs text-soft">
       <p role="status">
-        {isAway && 'You left the room, as nothing happened for a while. Move the pointer to come back.'}
-        {!isAway && !isConnected && 'Reconnecting. You can keep writing.'}
+        {isClosed && (refusal ?? 'The connection was lost. What you write is sent once you reconnect.')}
+        {!isClosed && !isConnected && 'Reconnecting. You can keep writing.'}
         {isConnected && count === 1 && 'Only you are here. Everything you write is saved.'}
         {isConnected && count > 1 && `${count} people are here. Everything you write is saved.`}
       </p>
-      {line && <p className="tabular-nums">Line {line}</p>}
+      {isClosed && (
+        <Button variant="solid" size="small" className="my-1" onClick={onReconnect} disabled={isOpening}>
+          Reconnect
+        </Button>
+      )}
+      {line && <p className="ml-auto tabular-nums">Line {line}</p>}
     </footer>
   )
 }
 
 /** Tells for a moment what someone else did that changes this page. */
-function useNews({ progress, me, room }: Session): void {
+function useNews({ doc, progress, me, room }: Session): void {
   const opened = useShared(openedOf(progress), 'last')
   const atStart = useRef(opened)
   useEffect(() => {
     if (!opened || opened === atStart.current || opened.by.id === me.id) return
     toast(`${opened.by.name} opened “${problemOf(opened.problemId).title}”`)
   }, [opened, me])
+  useEffect(() => {
+    // The server refuses edits only once the room is full of them
+    const notice = 'Your last change was undone: this room has no space for more. You can open a new one.'
+    return doc.onError(() => toast(notice, { id: 'no-space' }))
+  }, [doc])
   useEffect(() => {
     const stops = [
       room.onJoin(({ id, meta }) => id !== me.id && toast(`${meta.name} joined`)),

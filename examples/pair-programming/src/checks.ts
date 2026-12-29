@@ -1,7 +1,6 @@
 // What the server accepts from a page. The page itself imports only the types.
-export { RoomToOpen, ProblemId, Code, Report, isOwnCaret, mayBecome, keepUsable }
+export { RoomToOpen, ProblemId, Code, Report, Presence, mayBecome, keepUsable }
 
-import type { AwarenessPresence } from '@telefunc/yjs/awareness'
 import type * as Y from 'yjs'
 import { z } from 'zod'
 import { LIMITS } from './limits'
@@ -21,7 +20,7 @@ const RoomToOpen = z.strictObject({
   /** A new room without it. */
   roomId: z.nanoid().optional(),
   /** Chosen by the page, and the same when it comes back after a lost connection. */
-  authorKey: z.nanoid(),
+  visitorKey: z.nanoid(),
   name: Name.optional().catch(undefined),
 })
 
@@ -44,37 +43,17 @@ const Report = z.strictObject({
   logs: z.array(z.strictObject({ test: z.int().min(0), text: Line })).max(LIMITS.outputLines),
 })
 
-const Id = z.strictObject({ client: z.int().min(0), clock: z.int().min(0) })
-// As Yjs writes a place in a text
-const Place = z.strictObject({
-  type: z.null(),
-  tname: ProblemId.nullable(),
-  item: Id.nullable(),
-  assoc: z.int(),
+/** What a page shows of the person at it, besides their caret: the line they are on. */
+type Presence = z.infer<typeof Presence>
+const Presence = z.strictObject({
+  place: z.strictObject({ problemId: ProblemId, line: z.int().min(1).max(CODE_MAX) }).optional(),
 })
-const Caret = z.strictObject({
-  user: z.strictObject({ name: z.string(), color: z.string(), author: z.number() }).optional(),
-  cursor: z.strictObject({ anchor: Place, head: Place }).nullish(),
-})
-
-/** Whether `member` shows nothing but a caret of their own, under the name and color that the room knows. */
-function isOwnCaret(shown: AwarenessPresence, member: Member, codeId: string): boolean {
-  return Object.entries(shown).every(([docId, editors]) =>
-    Object.entries(editors).every(([author, state]) => {
-      const caret = Caret.safeParse(state)
-      if (docId !== codeId || author !== String(member.author) || !caret.success) return false
-      const { name, color } = caret.data.user ?? member
-      return name === member.name && color === member.color
-    }),
-  )
-}
 
 /** People may change their name, but not to someone else's, and nothing besides it. */
 function mayBecome(meta: Member, member: Member, others: readonly Member[]): boolean {
   const onlyNameChanges = z.strictObject({
     name: Name,
     color: z.literal(member.color),
-    author: z.literal(member.author),
   })
   return onlyNameChanges.safeParse(meta).success && isFree(meta.name, others)
 }

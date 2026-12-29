@@ -1,13 +1,17 @@
-export { useIsConnected, useMembers, useShared, useCode, useCaretLine, caretIndex }
+export { useIsConnected, useIsClosed, useMembers, useShared, useCode, useLines }
 
-import { useCallback, useSyncExternalStore } from 'react'
-import * as Y from 'yjs'
-import type { Member } from './member'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type * as Y from 'yjs'
 import type { Session } from './session'
 import { codeOf } from './shared'
 
-function useIsConnected({ me }: Session): boolean {
-  return useSyncExternalStore(me.onChange, () => me.isConnected)
+function useIsConnected({ doc }: Session): boolean {
+  return useSyncExternalStore(doc.onChange, () => doc.isConnected)
+}
+
+/** Whether the connection was lost for so long that the page has to join again. */
+function useIsClosed({ doc }: Session): boolean {
+  return useSyncExternalStore(doc.onChange, () => doc.isClosed)
 }
 
 /** Everyone in the room, yourself included, kept current. */
@@ -26,31 +30,19 @@ function useCode({ doc }: Session, problemId: string): string {
   return useObserved(code, () => code.toString())
 }
 
-/** The line of `problem` that someone's caret is on, kept current. */
-function useCaretLine(session: Session, member: Member, problemId: string): number | undefined {
-  const { doc, me } = session
-  const awareness = me.awareness(doc)
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      awareness.on('change', onChange)
-      return () => awareness.off('change', onChange)
-    },
-    [awareness],
-  )
-  return useSyncExternalStore(subscribe, () => {
-    const index = caretIndex(session, member, problemId)
-    if (index === undefined) return
-    return codeOf(doc, problemId).toString().slice(0, index).split('\n').length
-  })
-}
-
-/** Where in the code of a problem someone's caret is. */
-function caretIndex({ doc, me }: Session, member: Member, problemId: string): number | undefined {
-  const cursor = me.awareness(doc).getStates().get(member.author)?.cursor
-  if (!cursor) return
-  const head = Y.createRelativePositionFromJSON(cursor.head)
-  const position = Y.createAbsolutePositionFromRelativePosition(head, doc)
-  if (position?.type === codeOf(doc, problemId)) return position.index
+/** The line of a problem that each person is on, by their id. */
+function useLines({ room }: Session, problemId: string): ReadonlyMap<string, number> {
+  const [lines, setLines] = useState<ReadonlyMap<string, number>>(new Map())
+  useEffect(() => {
+    return room.onPresence((people) => {
+      const next = new Map<string, number>()
+      for (const { participant, state } of people) {
+        if (state.place?.problemId === problemId) next.set(participant.id, state.place.line)
+      }
+      setLines(next)
+    })
+  }, [room, problemId])
+  return lines
 }
 
 function useObserved<T>(shared: Y.AbstractType<any>, read: () => T): T {

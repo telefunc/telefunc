@@ -37,8 +37,8 @@ class SavedDoc extends DurableObject {
   }
 
   /** Who someone is in the room. Those who come at the same moment don't see each other in it yet. */
-  seat(author: number, others: readonly Member[], name?: string): Member {
-    const member = newMember(author, [...others, ...this.arriving], name)
+  seat(others: readonly Member[], name?: string): Member {
+    const member = newMember([...others, ...this.arriving], name)
     this.arriving.push(member)
     setTimeout(() => this.arriving.shift(), 1000)
     return member

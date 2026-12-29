@@ -7,24 +7,22 @@ import { Abort, config, getContext, shield } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
-import type { AwarenessPresence } from '@telefunc/yjs/awareness'
 import '@telefunc/yjs/server'
 import { z } from 'zod'
-import { Code, isOwnCaret, keepUsable, mayBecome, ProblemId, Report, RoomToOpen } from './checks'
+import { Code, keepUsable, mayBecome, Presence, ProblemId, Report, RoomToOpen } from './checks'
 import { LIMITS, perSecond, sleep, spaceIn } from './limits'
-import { authorOf, type Member } from './member'
+import { identityOf, type Member } from './member'
 import { SavedDoc, type DocName } from './savedDoc'
 import { openedOf, runsOf } from './shared'
 
 type Telefunctions = typeof telefunctions
-type Presence = { awareness?: AwarenessPresence }
+type PeopleRoom = Room<{}, Member, never, Presence>
 
 const ROOM_IS_GONE = `This room is gone: rooms are deleted ${LIMITS.savedHours} hours after their last edit.`
-const ROOM_HAS_NO_SPACE = 'This room has no space for what this page sent. You can open a new one.'
 
 const telefunctions = {
   /** All a page needs: who is in the room, the code they write, how far they are, and what this page may do. */
-  openRoom: shield(RoomToOpen, async ({ roomId, authorKey, name }) => {
+  openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
     const { visitor } = getContext<{ visitor: string }>()
     const { success } = await env.Openings.limit({ key: visitor })
     if (!success) throw Abort('You opened many rooms in a short time. Please wait a minute.')
@@ -34,15 +32,16 @@ const telefunctions = {
     const saved = env.SavedDoc.getByName(id)
     if (!roomId) await saved.create()
     else if (!(await saved.exists())) throw Abort(ROOM_IS_GONE)
-    const [doc, progress] = await Promise.all([openDoc(id, 'code'), openDoc(id, 'progress')])
 
-    const author = await authorOf(authorKey)
-    const room = await Room.getOrCreate<{}, Member, never, Presence>(id)
+    const room: PeopleRoom = await Room.getOrCreate(id)
+    const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
+    const identity = await identityOf(visitorKey)
+    const others = () => {
+      const people = room.getParticipants().filter((person) => person.identity !== identity)
+      return people.map(({ meta }) => meta)
+    }
     // A page that comes back takes its own place, which the room may still keep for it
-    const identity = String(author)
-    await Room.removeParticipant(id, { identity })
-    const others = () => membersOf(room).filter((member) => member.author !== author)
-    const me = await room.join({ identity, meta: await saved.seat(author, others(), name) })
+    const me = await room.join({ identity, unique: 'replace', meta: await saved.seat(others(), name) })
     if (room.count > LIMITS.people) {
       await me.leave()
       throw Abort('This room is full. You can open a new one.')
@@ -50,22 +49,18 @@ const telefunctions = {
 
     const mayMove = perSecond(LIMITS.presencePerSecond)
     Room.allow(room, {
+      presence: (_from, presence) => mayMove() && Presence.safeParse(presence).success,
       meta: (from, meta) => mayBecome(meta, from.meta, others()),
-      presence: (from, { awareness = {} }) => mayMove() && isOwnCaret(awareness, from.meta, doc.guid),
     })
 
     keepUsable(doc)
     const mayEdit = perSecond(LIMITS.editsPerSecond)
     const hasSpace = spaceIn(doc)
-    let isFull = false
     Doc.allow(doc, {
       edit: async () => {
         // Edits that come too fast wait, as a page that was offline sends many at once
         while (!mayEdit()) await sleep(100)
-        if (isFull) return false
-        isFull = !hasSpace()
-        if (isFull) await Room.removeParticipant(id, { id: me.id, reason: ROOM_HAS_NO_SPACE })
-        return !isFull
+        return hasSpace()
       },
     })
 
@@ -107,14 +102,12 @@ const telefunctions = {
   }),
 }
 
-function membersOf(room: Room<{}, Member, never, Presence>): readonly Member[] {
-  return room.getParticipants().map(({ meta }) => meta)
-}
-
 /** A document of the room, which its `SavedDoc` keeps. */
-function openDoc(roomId: string, name: DocName): Promise<Doc> {
-  const saved = env.SavedDoc.getByName(roomId)
-  return Doc.open(`${name}:${roomId}`, {
+function openDoc(room: PeopleRoom, name: DocName): Promise<Doc> {
+  const saved = env.SavedDoc.getByName(room.id)
+  return Doc.open({
+    room,
+    name,
     load: () => saved.load(name),
     save: (bytes) => saved.save(name, bytes),
   })
