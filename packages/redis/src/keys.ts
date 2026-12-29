@@ -13,7 +13,9 @@ export {
   cellLapsesKey,
   orderKey,
   memberOrderKey,
+  laneOrder,
   trackLanesKey,
+  leftLanesKey,
   retainedKey,
   retainedLanesKey,
   retainedOwnersKey,
@@ -21,6 +23,8 @@ export {
   retainedOfTrackKey,
   channelKey,
   commitRoute,
+  keptKeys,
+  broadcastKeptKeys,
   incarnationInvalidationChannel,
   directoryIndexKey,
   directoryTagsKey,
@@ -28,18 +32,25 @@ export {
   directoryChecksKey,
   serverSignKey,
 }
-export type { CommitChannels, CommitRoute }
+export type { CommitChannels, CommitRoute, KeptKeys, LaneOrder }
 
 // Redis keys. Every per-room key shares `{rid}`, so a room is one Cluster slot.
 
 import type { BroadcastRoute } from 'telefunc/__internal'
-import type { CommitTarget, RoomPlaneKit } from '@telefunc/room/backend'
+import type { CommitTarget, RoomPlaneKit, RoomSubscriptionSource } from '@telefunc/room/backend'
 
 /** The channels a commit is published on: its lane's, and for a binary commit also the
  *  every-track channel of its member and the every-member channel of its track. */
 type CommitChannels = { lane: string; everyTrack: string | null; everyMember: string | null }
 /** A commit's lane key and the channels it is published on. */
 type CommitRoute = { laneKey: string; channels: CommitChannels }
+
+/** The two lists of a lane's kept messages (`KEEP_LUA`). They aren't in an incarnation's
+ *  manifest: they expire by themselves. */
+type KeptKeys = [recent: string, older: string]
+
+/** Where a lane's order record is: `key`, or its `field` where that is a member's hash. */
+type LaneOrder = { key: string; field: string | null }
 
 const DEFAULT_PREFIX = 'tf:'
 
@@ -73,11 +84,11 @@ function broadcastSequenceKey(prefix: string, key: string): string {
 function broadcastChannel(prefix: string, route: BroadcastRoute): string {
   return channelOf(prefix, route.kind, broadcastTag(route.key))
 }
-/** A publish's keys, its key's order record and its kind's channel, from
- *  one encoding of its key. */
-function broadcastPublishKeys(prefix: string, route: BroadcastRoute): [order: string, channel: string] {
-  const tag = broadcastTag(route.key)
-  return [sequenceKeyOf(prefix, tag), channelOf(prefix, route.kind, tag)]
+/** A publish's keys, from one encoding of its key: the key's order record, its kind's
+ *  channel, and the lists that keep it. */
+function broadcastPublishKeys(prefix: string, { key, kind }: BroadcastRoute): string[] {
+  const tag = broadcastTag(key)
+  return [sequenceKeyOf(prefix, tag), channelOf(prefix, kind, tag), ...keptKeysOf(prefix, kind, tag)]
 }
 function sequenceKeyOf(prefix: string, tag: string): string {
   return `${prefix}seq:${tag}`
@@ -86,6 +97,12 @@ function channelOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): s
   let kindTag = 'b'
   if (kind === 'text') kindTag = 't'
   return `${prefix}${kindTag}:${tag}`
+}
+function broadcastKeptKeys(prefix: string, { key, kind }: BroadcastRoute): KeptKeys {
+  return keptKeysOf(prefix, kind, broadcastTag(key))
+}
+function keptKeysOf(prefix: string, kind: BroadcastRoute['kind'], tag: string): KeptKeys {
+  return [`${prefix}kept:${kind}:${tag}`, `${prefix}kept-older:${kind}:${tag}`]
 }
 
 function roomTag(prefix: string, roomId: string): string {
@@ -134,9 +151,19 @@ function orderKey(prefix: string, roomId: string, inc: string, laneKey: string):
 function memberOrderKey(prefix: string, roomId: string, inc: string, member: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:om:${encodeURIComponent(member)}`
 }
+function laneOrder(prefix: string, { roomId, inc, lane }: RoomSubscriptionSource, laneKey: string): LaneOrder {
+  if (lane.kind !== 'inbox' && lane.kind !== 'binary') {
+    return { key: orderKey(prefix, roomId, inc, laneKey), field: null }
+  }
+  return { key: memberOrderKey(prefix, roomId, inc, lane.member), field: laneKey }
+}
 /** The keys of one track's binary lanes that have a commit. */
 function trackLanesKey(prefix: string, roomId: string, inc: string, track: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:lt:${encodeURIComponent(track)}`
+}
+/** The binary lanes of who left, by when Redis has dropped their messages. */
+function leftLanesKey(prefix: string, roomId: string, inc: string): string {
+  return `${incarnationPrefix(prefix, roomId, inc)}:left`
 }
 function retainedKey(prefix: string, roomId: string, inc: string, laneKey: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:rt:${laneKey}`
@@ -156,6 +183,10 @@ function retainedOfKey(prefix: string, roomId: string, inc: string, member: stri
 /** The lane keys of one track's retained binary frames. */
 function retainedOfTrackKey(prefix: string, roomId: string, inc: string, track: string): string {
   return `${incarnationPrefix(prefix, roomId, inc)}:rtt:${encodeURIComponent(track)}`
+}
+function keptKeys(prefix: string, roomId: string, inc: string, laneKey: string): KeptKeys {
+  const incarnation = incarnationPrefix(prefix, roomId, inc)
+  return [`${incarnation}:kept:${laneKey}`, `${incarnation}:kept-older:${laneKey}`]
 }
 function channelKey(prefix: string, roomId: string, inc: string, laneKey: string): string {
   return channelsPrefix(prefix, roomId, inc) + laneKey

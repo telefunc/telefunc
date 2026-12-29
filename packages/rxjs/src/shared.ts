@@ -21,6 +21,7 @@ export type {
 
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
+import { tetherTo, untether } from 'telefunc/__internal'
 import type { Subject, Subscriber } from 'rxjs'
 import { Observable, isObservable, type Subscription } from 'rxjs'
 import { isObject } from './isObject.js'
@@ -140,6 +141,7 @@ function wireSubject(
         void channel.close()
       },
     })
+    untether(wire.remoteSub) // only the app's subscriptions hold the Subject
   }
 
   const remoteUnsubscribe = () => {
@@ -152,10 +154,12 @@ function wireSubject(
     const subscription = origInternalSubscribe(subscriber)
     if (subscription.closed) return subscription
 
+    tetherTo(subscriber, subject) // also one made through `pipe()`
     localSubscriberCount++
     if (localSubscriberCount === 1 && !channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
 
     subscription.add(() => {
+      untether(subscriber) // the app may keep it
       localSubscriberCount--
       if (localSubscriberCount === 0 && !channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
     })
@@ -337,10 +341,13 @@ function wireProxyObservable(
     const id = nextId++
     subscribers.set(id, subscriber)
     if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
-    return () => {
+    const stop = () => {
+      untether(subscriber) // the app may keep it
       subscribers.delete(id)
       if (!channel.isClosed) channel.send({ t: OBS_MSG.UNSUBSCRIBE, id })
     }
+    tetherTo(stop, observable) // also one made through `pipe()`
+    return stop
   })
 
   return { observable, ...wireLifetime(channel, wire) }

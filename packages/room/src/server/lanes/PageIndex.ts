@@ -3,7 +3,8 @@ export type { PageEnd, PageMembers }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
-import type { LeaveCause, PresenceState } from '../../types.js'
+import type { LeaveCause } from '../../shared/leaveCause.js'
+import type { PresenceState } from '../../types.js'
 import type { BinaryWants } from './binaryWants.js'
 import type { DemandReport } from './DemandReport.js'
 import { getOrCreate } from 'telefunc/__internal'

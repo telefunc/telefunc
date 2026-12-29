@@ -207,9 +207,9 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   const { reads } = direct
   const pages = reads.readCellPages.bind(reads)
   let repliesRead = false
-  vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix) => {
+  vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix, beside) => {
     if (prefix.startsWith(`ack:${bob.id}:`)) repliesRead = true
-    return pages(roomId, inc, prefix)
+    return pages(roomId, inc, prefix, beside)
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let sender: unknown = 'pending'
@@ -224,13 +224,14 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   const values = await valuesKey(admin, id)
   const replyField = async () => (await admin.hkeys(values)).find((field) => field.startsWith(`ack:${bob.id}:`))
   await until(async () => (await replyField()) !== undefined, 30_000)
-  // Bob's inbox's order record, `<dc8>`: its last commit's place and id. One place more, under an id no frame carried,
-  // is a commit the inbox never got.
+  // Bob's inbox's order record, `<dc14c16dd>`, which starts with its last commit's place and id.
+  // One place more, under an id no frame carried, is a commit the inbox never got.
   const [order] = await admin.keys(`tf:0:room:{${id}}:g:*:om:${bob.id}`)
   const records = order === undefined ? {} : await admin.hgetallBuffer(order)
-  const [[lane, record] = ['', Buffer.alloc(16)]] = Object.entries(records)
+  const [[lane, record] = ['', Buffer.alloc(54)]] = Object.entries(records)
   if (order !== undefined) {
-    const skipped = randomBytes(16)
+    const skipped = Buffer.from(record)
+    randomBytes(8).copy(skipped, 8)
     skipped.writeDoubleLE(record.readDoubleLE(0) + 1, 0)
     await admin.hset(order, lane, skipped)
   }
@@ -243,7 +244,8 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   vi.useRealTimers()
   await settled
   await after
-  const stillStored = (await replyField()) !== undefined
+  // The sender is told first, then the store drops the reply.
+  const stillStored = !(await until(async () => (await replyField()) === undefined, 30_000))
   return { skipped: Object.keys(records).length === 1, sender, waited, repliesRead, stillStored }
 }
 

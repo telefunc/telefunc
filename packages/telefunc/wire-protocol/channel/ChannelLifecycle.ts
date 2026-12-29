@@ -8,6 +8,7 @@ import { assertProtocol } from '../wire/protocolViolation.js'
 import { assert } from '../../utils/assert.js'
 import { Abort, type AbortError } from '../../shared/Abort.js'
 import { Listeners } from '../../utils/Listeners.js'
+import { untether } from '../../utils/wrapProxy.js'
 import { isPromise } from '../../utils/isPromise.js'
 import { createDeferred, type Deferred } from '../../utils/createDeferred.js'
 import { DeadlineTimer } from './DeadlineTimer.js'
@@ -85,6 +86,10 @@ class ChannelLifecycle {
   private didFireOpen = false
   private disconnectListeners = new Listeners<() => void>()
   private reconnectListeners = new Listeners<() => void>()
+  private changeListeners = new Listeners<() => void>()
+  /** `connected` and `stopped` as the change callbacks last heard of them. */
+  private toldConnected = false
+  private toldStopped = false
   private isConnected = false
   private closeListeners = new Listeners<ChannelCloseCallback>()
   /** Counts pending cleanup callbacks and the active dispatch loop. */
@@ -164,12 +169,26 @@ class ChannelLifecycle {
     return () => {}
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    if (!this.closeFired) this.disconnectListeners.add(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.addUntilClose(this.disconnectListeners, callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    if (!this.closeFired) this.reconnectListeners.add(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.addUntilClose(this.reconnectListeners, callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.addUntilClose(this.changeListeners, callback, options)
+  }
+
+  /** Adds a callback the close removes; none is added once the close callbacks were called. */
+  private addUntilClose<T>(listeners: Listeners<T>, callback: T, options?: { signal?: AbortSignal }): () => void {
+    if (this.closeFired) return () => {}
+    const remove = listeners.add(callback, options)
+    // A function of its own: unlike a message listener, it doesn't hold the channel open.
+    const unlisten = () => remove()
+    untether(unlisten)
+    return unlisten
   }
 
   /** Its peer attached: the onOpen callbacks run the first time, the
@@ -182,6 +201,7 @@ class ChannelLifecycle {
     this.didFireOpen = true
     this.isConnected = true
     this.openedDeferred?.resolve()
+    this.tellChange()
     this.invokeAll(this.openListeners)
     this.openListeners.clear()
   }
@@ -191,6 +211,7 @@ class ChannelLifecycle {
   fireReconnect(): void {
     if (!this.didFireOpen || this.isConnected || this.closeFired) return
     this.isConnected = true
+    this.tellChange()
     this.invokeAll(this.reconnectListeners)
   }
 
@@ -198,7 +219,17 @@ class ChannelLifecycle {
   fireDisconnect(): void {
     if (!this.isConnected) return
     this.isConnected = false
+    this.tellChange()
     this.invokeAll(this.disconnectListeners)
+  }
+
+  /** Runs the onChange callbacks where `connected` or `stopped` has a new value. */
+  private tellChange(): void {
+    const { connected, stopped } = this
+    if (connected === this.toldConnected && stopped === this.toldStopped) return
+    this.toldConnected = connected
+    this.toldStopped = stopped
+    this.invokeAll(this.changeListeners)
   }
 
   /** Calls each of `listeners`, until one throws `Abort`. */
@@ -238,7 +269,7 @@ class ChannelLifecycle {
   }
 
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void {
-    if (this.cleanup === 'idle') return this.closeListeners.add(callback, options)
+    if (!this.closeFired) return this.addUntilClose(this.closeListeners, callback, options)
     if (!options?.signal?.aborted) void this.invokeCloseCallback(callback, this.outcome)
     return () => {}
   }
@@ -266,6 +297,7 @@ class ChannelLifecycle {
       this.setTimer(begun, at)
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'close', timeoutMs })
+      this.tellChange()
     } else if (closing.role === 'follower') {
       // Only the decider enforces the shared deadline, so a follower requests a shorter one.
       if (at + this.reconnectWindowMs() >= closing.timerAt) return
@@ -286,6 +318,7 @@ class ChannelLifecycle {
       this.setTimer(follower, at + this.reconnectWindowMs())
       this.owner._stopSending()
       this.owner._sendEnding({ kind: 'closeAck' })
+      this.tellChange()
       return this.progress()
     }
     switch (closing.role) {
@@ -376,6 +409,7 @@ class ChannelLifecycle {
   private fireClose(err: Error | undefined): void {
     this.runningCleanup = 1
     this.isConnected = false
+    this.tellChange()
     for (const { listener } of this.closeListeners.list()) {
       if (!listener) continue
       const pending = this.invokeCloseCallback(listener, err ?? null)
@@ -384,6 +418,7 @@ class ChannelLifecycle {
     this.closeListeners.clear()
     this.disconnectListeners.clear()
     this.reconnectListeners.clear()
+    this.changeListeners.clear()
     this.cleanupStepDone()
   }
 

@@ -172,11 +172,9 @@ type CarriedInbox<Value> = { lease: InboxLease; valueOf(stored: unknown): Value 
 
 /** A join's value as `encodeRoomRecord()` stored it. */
 function joinValueOf(value: unknown): OperationValue['join'] {
-  assert(
-    value === 'joined' || value === 'lease-lost' || value === 'identity-taken',
-    "A stored join's value is none that a join answers",
-  )
-  return value
+  if (value === 'lease-lost' || value === 'identity-taken') return value
+  const { holds } = fieldsOf(value, "A stored join's value")
+  return { holds: numberOf(holds, "A stored join's holds") }
 }
 
 /** A `StoredAnswer` as `encodeRoomRecord()` wrote it, its counters rebuilt key

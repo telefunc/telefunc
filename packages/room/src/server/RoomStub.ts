@@ -63,7 +63,8 @@ import {
   type RoomRosterEvent,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope } from './common/protocol.js'
-import type { LeaveCause, PresenceState } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { PresenceState } from '../types.js'
 import { toggle } from '../utils/sets.js'
 import {
   MemberMessageBodies,

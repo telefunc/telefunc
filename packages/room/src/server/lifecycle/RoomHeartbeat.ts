@@ -106,15 +106,18 @@ class RoomHeartbeat {
       this.authority.roomClosed()
       return
     }
-    const work: Promise<unknown>[] = [
-      this.hosting.maintain(),
-      this.authority.checkMeta(check.metaSeq),
+    // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
+    // server hosted, can outlast several.
+    const beside = [
       this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
+      this.hosting.maintain(),
     ]
+    for (const work of beside) void work.catch(reportRoomError)
     // After the coverage, which finds a failover: a record of before it counts as newer then
     if (asksHost) this.host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
     for (const part of parts) part.told(partRecordIn(check.cells.get(part.cellKey)))
+    const work = [this.authority.checkMeta(check.metaSeq)]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
     await allSettledOrThrow(work)
   }

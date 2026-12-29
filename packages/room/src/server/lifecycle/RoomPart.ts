@@ -15,7 +15,7 @@ import { readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
 
-/** Why a part ended here: `closePart()`, the room closed, or its lane failed. */
+/** Why a part ended here: `closePart()`, the room closed, or messages of its lane are gone. */
 type PartEnd = 'closed' | 'room-closed' | 'failed'
 
 /** The package that has a part open here, told what happens to it. */
@@ -132,6 +132,11 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     this.endAs('room-closed')
   }
 
+  /** This server lacks messages of the part for good. */
+  failed(): void {
+    this.endAs('failed')
+  }
+
   // What a slot asks of it
 
   protected get standsBy(): boolean {
@@ -165,7 +170,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   protected end(): void {}
 
   /** Until the store knows that this server hosts the part no more, its check-ins ask. */
-  protected override async letGo(): Promise<void> {
+  override async letGo(): Promise<void> {
     try {
       await super.letGo()
     } catch (error) {
@@ -196,18 +201,26 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     this.wasReady = true
   }
 
-  onLaneEnded(): void {
-    void this.laneEnded()
+  onLaneCut(): void {}
+
+  onLaneBack(): void {
+    void this.endWithLane()
   }
 
-  /** The room closed, which its control lane may tell later, or the lane failed, which core
-   *  reports. */
-  private async laneEnded(): Promise<void> {
+  onLaneStopped(): void {}
+
+  onGap(): void {
+    this.failed()
+  }
+
+  /** Where the lane ended: the room closed, which its control lane may tell later, or the
+   *  lane failed, which core reports. */
+  private async endWithLane(): Promise<void> {
     try {
       await this.lane.ready
     } catch (error) {
       if (isRoomError(error)) this.endAs('room-closed')
-      else this.endAs('failed')
+      else this.failed()
     }
   }
 

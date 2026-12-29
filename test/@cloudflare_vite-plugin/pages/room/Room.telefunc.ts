@@ -23,6 +23,7 @@ export {
   onJoinRefused,
   onReplyOutcome,
   onRemovalOutcome,
+  onLargeMetaLeaves,
   onJoinOutcome,
   onMetaUpdateOutcome,
   onSendOutcome,
@@ -31,7 +32,7 @@ export {
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, type LeaveCause } from '@telefunc/room'
+import { Room } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -183,7 +184,7 @@ async function onCloseHeld(id: string) {
 async function onSubscribeHeld(id: string) {
   bugs = []
   const room = entryOf(heldViews, id)
-  const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   room.subscribe(() => {})
   room.subscribeBinary(() => {}, { track: 'cam' })
@@ -358,6 +359,21 @@ async function onRemovalOutcome(length: number) {
     await room.join({ identity: 'u1', hidden: true })
     const told = await outcomeOf(Room.removeParticipant(id, { identity: 'u1', reason: 'r'.repeat(length) }))
     return { told, visible: (await Room.getParticipants(id)).length }
+  })
+}
+
+/** A leave with 34 MB of meta, more than one call to a Durable Object carries, and a removal by identity of two tabs, one
+ *  with 8.5 MB, more than a row takes: what each told, and the participants the store holds after them. */
+async function onLargeMetaLeaves() {
+  return inNewRoom(async (room, id) => {
+    const leaver = await room.join()
+    await room.join({ identity: 'u1' })
+    const tab = await room.join({ identity: 'u1' })
+    for (let key = 0; key < 36; key++) await leaver.updateMeta({ [key]: 'v'.repeat(950_000) })
+    const left = await outcomeOf(leaver.leave())
+    for (let key = 0; key < 9; key++) await tab.updateMeta({ [key]: 'v'.repeat(950_000) })
+    const removed = await outcomeOf(Room.removeParticipant(id, { identity: 'u1' }))
+    return { left, removed, participants: (await Room.getParticipants(id)).length }
   })
 }
 

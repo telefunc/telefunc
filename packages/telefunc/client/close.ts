@@ -1,4 +1,4 @@
-export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable }
+export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable, hasNothingToClose }
 export type { CloseHandler }
 
 import { assert, assertUsage } from '../utils/assert.js'
@@ -46,21 +46,34 @@ function isClosable(value: object): value is Closable {
  *  https://telefunc.com/close
  */
 async function close(value: object): Promise<void> {
-  const reached = new Set<object>()
-  collectObjects(value, reached)
-  const closables = [...reached].filter(isClosable)
+  const closables = closablesIn(value)
   assertUsage(
-    closables.length > 0,
+    closables.length > 0 || isContainer(value),
     '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
   )
   const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
   await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
 
-/** `value` and all in it, looking only into plain objects and arrays: what a telefunction returned, or a copy of it. */
+/** Whether `value` is data alone, such as a result with no stream in it. */
+function hasNothingToClose(value: unknown): boolean {
+  return isContainer(value) && closablesIn(value).length === 0
+}
+
+/** What `close(value)` ends: `value`, and what is in it, looking only into plain objects and arrays. */
+function closablesIn(value: unknown): Closable[] {
+  const reached = new Set<object>()
+  collectObjects(value, reached)
+  return [...reached].filter(isClosable)
+}
+
 function collectObjects(value: unknown, reached: Set<object>): void {
   if (!isObjectOrFunction(value) || reached.has(value)) return
   reached.add(value)
-  if (!Array.isArray(value) && !isPlainObject(value)) return
+  if (!isContainer(value)) return
   for (const item of Object.values(value)) collectObjects(item, reached)
+}
+
+function isContainer(value: unknown): value is object {
+  return Array.isArray(value) || isPlainObject(value)
 }

@@ -1,5 +1,5 @@
 // Room wire envelopes, requests and notices, shared by client and server.
-export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
+export { joinOf, joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
@@ -45,10 +45,11 @@ export type {
   WireLeaveCause,
 }
 
-import { ownLeaveCause, removedCause } from './arguments.js'
+import { removedCause } from './leaveCause.js'
 import type { TrackKey } from './binary.js'
 import type { SetChange } from '../utils/sets.js'
-import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta } from '../types.js'
 import type { RoomErrorCode } from './RoomError.js'
 
 type MemberSnapshot = {
@@ -108,6 +109,8 @@ type RoomChangeEvent =
       joinedAt: number
       identity?: string
       hidden?: boolean
+      /** Who had its identity and left as it joined with `unique: 'replace'`. */
+      replaces?: string[]
     }
   | ({ __r: 'leave'; id: string; hidden?: boolean } & WireLeaveCause)
   | ({ __r: 'p-meta'; id: string; hidden?: boolean } & MemberMetaUpdate)
@@ -382,7 +385,7 @@ function dmNotice(msg: InboxMessage): Extract<ReliableStubNotice, { __r: 'dm' }>
 
 function leaveCauseFromWire(event: WireLeaveCause): LeaveCause {
   if (event.cause === 'removed') return removedCause(event.reason)
-  return ownLeaveCause({ type: event.cause ?? 'left' })
+  return { type: event.cause ?? 'left' }
 }
 
 function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
@@ -392,6 +395,14 @@ function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
   }
   if (cause.type === 'left') return {}
   return { cause: cause.type }
+}
+
+/** The event of `member`'s join, as it is now. */
+function joinOf({ id, meta, joinedAt, identity, hidden }: MemberSnapshot): Extract<RoomCtrlEnvelope, { __r: 'join' }> {
+  const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
+  if (identity) join.identity = identity
+  if (hidden) join.hidden = true
+  return join
 }
 
 /** The member a `join` event announces, before any meta write or track. */

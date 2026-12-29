@@ -137,9 +137,9 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     this.follow()
   }
 
-  /** Releases the slot where the store still names a run of this one. Another slot of this
-   *  server may hold it by now, under the same lease. */
-  protected async letGo(): Promise<void> {
+  /** Releases the slot where the store still names a run of this one, which runs nothing.
+   *  Another slot of this server may hold it by now, under the same lease. */
+  async letGo(): Promise<void> {
     const claim = this.record?.holder?.claim
     if (claim !== undefined && claim === this.claim) this.told(await this.releaseClaim(claim))
   }

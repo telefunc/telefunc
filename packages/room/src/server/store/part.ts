@@ -119,12 +119,12 @@ async function releasePart(
   return value
 }
 
-/** Nobody hosts what a server hosted under `lease`, which ended. */
-async function releasePartsOf(store: RoomStore, room: RoomIncarnationId, lease: string): Promise<void> {
+/** Nobody hosts what servers hosted under `leases`, which ended. */
+async function releasePartsOf(store: RoomStore, room: RoomIncarnationId, leases: readonly string[]): Promise<void> {
   const parts = await readPrefix(store, room, PART_CELL_PREFIX)
   await eachInFlight(parts, async ([key, raw]) => {
     const holder = partRecordIn(raw)?.holder
-    if (holder?.lease !== lease) return
+    if (!holder || !leases.includes(holder.lease)) return
     const name = decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
     await releasePart(store, room, { name, claim: holder.claim, isGone: true })
   })

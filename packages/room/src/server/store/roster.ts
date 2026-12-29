@@ -1,6 +1,6 @@
 export {
   reapAndReadRoster,
-  readLeaveCauses,
+  readDepartures,
   reapAndReadMembersById,
   readMembersById,
   reapAndCountRoster,
@@ -9,16 +9,17 @@ export {
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
+import type { Departure } from '../../shared/RoomModel.js'
 import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause, ParticipantMeta } from '../../types.js'
+import type { ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
 import { readOpenCells, readPrefix, readPrefixAt, type Kept } from './cellStore.js'
 import { eachInFlight } from './inFlight.js'
 import type { CellsRead } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { roomClosedError } from '../../shared/errors.js'
-import { leaveCauseFromWire } from '../../shared/protocol.js'
-import { departureCauseOf, memberRecordOf, type CommitFitsBeforeWriting } from '../lanes/lanes.js'
+import { joinedMember, leaveCauseFromWire } from '../../shared/protocol.js'
+import { departureOf, memberRecordOf, type CommitFitsBeforeWriting } from '../lanes/lanes.js'
 import {
   LEASE_CELL_PREFIX,
   MEMBER_CELL_PREFIX,
@@ -77,22 +78,26 @@ async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Rost
   }
 }
 
-/** Why each of `ids` left, for those whose departing record the backend hasn't expired
- *  yet. Read after the members, a leave committing in between has its record. */
-async function readLeaveCauses(
+/** The departure of each of `ids` whose departing record the backend hasn't expired yet. Read
+ *  after the members, a leave committing in between has its record. */
+async function readDepartures(
   store: RoomStore,
   room: RoomIncarnation,
   ids: readonly string[],
-): Promise<Map<string, LeaveCause>> {
-  const causes = new Map<string, LeaveCause>()
-  if (ids.length === 0) return causes
+): Promise<Map<string, Departure>> {
+  const departing = new Map<string, Departure>()
+  if (ids.length === 0) return departing
   const read = await store.reads.readExpiringCells(room.id, room.inc, ids.map(departingCellKey))
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
-    if (raw !== undefined) causes.set(id, leaveCauseFromWire(departureCauseOf(raw)))
+    if (raw === undefined) continue
+    const { cause, replaced, join } = departureOf(raw)
+    const departure: Departure = { cause: leaveCauseFromWire(cause), replaced: replaced === true }
+    if (join !== undefined) departure.member = joinedMember(join)
+    departing.set(id, departure)
   }
-  return causes
+  return departing
 }
 
 function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<readonly [string, Uint8Array]> {

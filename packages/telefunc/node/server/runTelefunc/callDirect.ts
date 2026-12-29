@@ -6,7 +6,7 @@ import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setAbortController } from '../../../client/abort.js'
-import { setCloseHandlers, addCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
+import { setCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -64,11 +64,8 @@ async function runDirect(
   const value = isAsyncGenerator(result) ? result : await result
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context }
   const ret = ownLiveValues(value, call, new WeakMap())
-  // As over HTTP, `close()` and `abort()` take what the call returned.
-  if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
-    setAbortController(ret, abort.controller)
-    addCloseHandlers(ret, [])
-  }
+  // As over HTTP, `abort()` takes a result with something live in it, which was replaced.
+  if (ret !== value && isObjectOrFunction(ret)) setAbortController(ret, abort.controller)
   return ret
 }
 

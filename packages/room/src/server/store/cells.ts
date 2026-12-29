@@ -64,8 +64,8 @@ const MEMBER_LEASE_CELL_PREFIX = 'ml:'
 function memberLeaseCellKey(memberId: string): string {
   return MEMBER_LEASE_CELL_PREFIX + memberId
 }
-/** A member that left, with its cause: an expiring cell its leave writes, which the backend deletes
- *  `ROOM_DEPARTING_RECORD_MS` later. A view that missed the leave event ends the member with it. */
+/** A member that left, with its cause: an expiring cell its leave writes (`departingRecordMs()`).
+ *  A view that missed the leave event ends the member with it. */
 const DEPARTING_CELL_PREFIX = 'departing:'
 function departingCellKey(memberId: string): string {
   return DEPARTING_CELL_PREFIX + memberId

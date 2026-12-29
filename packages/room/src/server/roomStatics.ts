@@ -11,8 +11,8 @@ import { RoomError, isRoomError } from '../shared/RoomError.js'
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
 import type {
-  LeaveCause,
   LocalParticipant,
   ParticipantMeta,
   RemoteParticipant,
@@ -327,7 +327,7 @@ async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: Le
     const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
     const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
     // Each eviction goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, (member) => evictMember(store, incarnation, member.id, cause))
+    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
   })
 }
 
@@ -352,10 +352,13 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 async function publishToRoom(id: string, data: unknown): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   return await getRoomPlane().call(async (store) => {
-    const config = await requireRoom(store, id)
-    const target = { roomId: id, inc: config.inc, lane: SEMANTIC_LANE }
-    const commit = acceptedOrThrow(id, await commitLane(store, target, record))
-    return { seq: commit.seq, timestamp: commit.timestamp }
+    const step = () => requireRoom(store, id)
+    const send = async ({ inc }: RoomIncarnation) => {
+      const target = { roomId: id, inc, lane: SEMANTIC_LANE }
+      const commit = acceptedOrThrow(id, await commitLane(store, target, record))
+      return { seq: commit.seq, timestamp: commit.timestamp }
+    }
+    return await store.sendAfterStep(id, { bytes: () => record.byteLength, step, send })
   })
 }
 
@@ -366,21 +369,27 @@ async function sendToParticipant(
 ): Promise<RoomSendReceipt | RoomSendReceipt[]> {
   // One account of the call's writes: the reap that finding the participant may do, and the sends.
   return await getRoomPlane().call(async (store) => {
-    const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
-    const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
-    if (ref.kind === 'id') {
-      return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+    const step = async () => {
+      const incarnation = await requireRoom(store, id)
+      const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
+      return { incarnation, members }
     }
-    const receipts: RoomSendReceipt[] = []
-    // Each send goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, async (member) => {
-      const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
-      // A tab that left since the user's tabs were read is skipped: the
-      // others still get the message.
-      if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
-    })
-    return receipts
+    const send = async ({ incarnation, members }: Awaited<ReturnType<typeof step>>) => {
+      if (ref.kind === 'id') {
+        return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+      }
+      const receipts: RoomSendReceipt[] = []
+      // Each send goes on after another failed, so the failure is told once every one settled.
+      await eachInFlight(members, async (member) => {
+        const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
+        // A tab that left since the user's tabs were read is skipped: the
+        // others still get the message.
+        if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
+      })
+      return receipts
+    }
+    return await store.sendAfterStep(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })
   })
 }
 

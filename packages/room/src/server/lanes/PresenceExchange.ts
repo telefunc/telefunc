@@ -1,6 +1,6 @@
 export { PresenceExchange }
 
-import { Tick } from 'telefunc/__internal'
+import { Tick, unrefTimer } from 'telefunc/__internal'
 import type { PublishBody } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -11,6 +11,9 @@ import { presenceBody } from '../common/publishBodies.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { commitLane, controlLane, decodePresenceRelay, encodePresenceRelay, encodeRoomRecord } from './lanes.js'
 assertIsNotBrowser()
+
+/** How long after a relay failed its members are relayed again. */
+const RELAY_RETRY_MS = 1_000
 
 type PresenceAsk = Extract<RoomCtrlEnvelope, { __r: 'presence-ask' }>
 
@@ -51,10 +54,9 @@ class PresenceExchange {
   private readonly pages = new Map<PresencePage, MemberWants>()
   /** The pages owed all of it: new, or behind. */
   private readonly catchingUp = new Set<PresencePage>()
-  /** Whether the last relay failed: only the first failure in a row arms the
-   *  tick again, so a backend that stays down gets what failed with the next
-   *  change or ask, never once per tick. */
-  private relayFailed = false
+  /** The members in the relays that failed since `retry` began. */
+  private readonly failed = new Set<string>()
+  private retry: ReturnType<typeof setTimeout> | null = null
   /** Whether a tick dropped a presence for a member the model didn't know yet, as an
    *  answer to an ask may reach a view before its roster read lists the member. */
   private missedUnknown = false
@@ -113,6 +115,7 @@ class PresenceExchange {
   forget(member: string): void {
     this.owned.delete(member)
     this.outgoing.delete(member)
+    this.failed.delete(member)
     this.incoming.delete(member)
   }
 
@@ -162,6 +165,7 @@ class PresenceExchange {
 
   close(): void {
     this.tick.stop()
+    if (this.retry !== null) clearTimeout(this.retry)
     this.pages.clear()
     this.catchingUp.clear()
     this.owned.clear()
@@ -181,26 +185,26 @@ class PresenceExchange {
     this.send(this.apply())
   }
 
-  /** A relay the backend couldn't take goes again, but for the entries a newer
-   *  value replaced, so a dropped clear doesn't leave the member's last presence
-   *  showing on the other processes. */
+  /** The members of a relay the backend didn't answer are relayed again with what they have after
+   *  `RELAY_RETRY_MS`, also where a newer one went out since: the backend can still run the failed
+   *  one after it. */
   private async relay(entries: PresenceEntry[]): Promise<void> {
     const { incarnation, model, instance } = this.options
     const relay: PresenceRelay = { instance, entries }
     try {
       await getRoomPlane().relay(incarnation.id, incarnation.inc, encodePresenceRelay(relay))
-      this.relayFailed = false
     } catch {
       if (model.closed) return
-      for (const [member, presence] of entries) {
-        if (this.outgoing.has(member)) continue
-        const current = this.owned.get(member) ?? null
-        if (current === presence) this.outgoing.set(member, presence)
-      }
-      if (this.relayFailed) return
-      this.relayFailed = true
-      this.tick.due()
+      for (const [member] of entries) this.failed.add(member)
+      this.retry ??= unrefTimer(setTimeout(() => this.relayFailed(), RELAY_RETRY_MS))
     }
+  }
+
+  private relayFailed(): void {
+    this.retry = null
+    for (const member of this.failed) this.outgoing.set(member, this.owned.get(member) ?? null)
+    this.failed.clear()
+    this.tick.due()
   }
 
   /** Applies what came since the last tick; returns what it changed. */

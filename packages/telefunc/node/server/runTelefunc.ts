@@ -7,7 +7,7 @@ import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import type { Context } from './context/context.js'
-import { REQUEST_CONTEXT } from './context/requestContext.js'
+import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { applyViteBuildConfig } from './runTelefunc/loadTelefuncFilesUsingVite.js'
 import { getViteDevServer } from './globalContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
@@ -37,7 +37,6 @@ import {
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
-import { createRequestContext, type RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
@@ -273,7 +272,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
   // sync access guarded by `useNodeStream`).
   await loadStreamNodeModuleOnce()
-  const requestContext = createRequestContext(httpRequestResolved.request)
+  const requestContext = new RequestContext(httpRequestResolved.request)
   let response: HttpResponseParts | undefined
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)

@@ -74,7 +74,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     await this.letGo()
   }
 
-  /** The room closed. */
+  /** The room closed, or this server's view of it ended. */
   close(): void {
     this.withdraw()
     this.endRun()

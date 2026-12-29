@@ -26,6 +26,7 @@ import {
   onJoinRefused,
   onReplyOutcome,
   onRemovalOutcome,
+  onLargeMetaLeaves,
   onJoinOutcome,
   onMetaUpdateOutcome,
   onSendOutcome,
@@ -118,6 +119,7 @@ function Page() {
       <input id="room-length" ref={length} type="number" />
       {card('reply-outcome', () => onReplyOutcome(Number(length.current?.value)))}
       {card('removal-outcome', () => onRemovalOutcome(Number(length.current?.value)))}
+      {card('large-meta-leaves', () => onLargeMetaLeaves())}
       {card('join-outcome', () => onJoinOutcome(Number(length.current?.value)))}
       {card('meta-update-outcome', () => onMetaUpdateOutcome(Number(length.current?.value)))}
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}

@@ -2,10 +2,11 @@
 // resolves as a close of a room already closed does, and writes nothing to the room that took the id: - a close paused
 // after its first read while the room is closed and created again, then let go; - a close that lost its lease to
 // another closer, and then finds a new room under the id. And, apart: a room closed by two closers, one taking over the
-// other's lapsed lease, commits two close events, and a room handle observes one close.
+// other's lapsed lease, commits two close events, and a room handle observes one close; and a room that nothing held for
+// its timeout stays open for whoever joins just before it closes.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { Room } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import {
   getRoomPlane,
   type CommitOptions,
@@ -15,7 +16,7 @@ import {
   type HeadExpectation,
   type HeadNext,
 } from '@telefunc/room/backend'
-import { endReached, reached, runs, STORES } from '../test/stores.js'
+import { endReached, reached, runs, STORES, until } from '../test/stores.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 afterAll(() => endReached())
@@ -142,8 +143,8 @@ describe.runIf(runs)('a room closed by two closers, one taking over the lapsed l
       const admin = await reached(store)
       const id = `close-observed-${i}`
       const room = await Room.create(id)
-      const observed: string[] = []
-      room.onClose((cause) => void observed.push(cause.type))
+      const observed: Array<Error | null> = []
+      room.onClose((err) => void observed.push(err))
       const commit = RedisRoomDriver.prototype.commitLane
       let closeEvents = 0
       vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
@@ -183,7 +184,42 @@ describe.runIf(runs)('a room closed by two closers, one taking over the lapsed l
       await vi.waitFor(() => expect(room.isClosed).toBe(true), { timeout: 10_000 })
       admin.disconnect()
 
-      expect({ closeEvents, observed }).toEqual({ closeEvents: 2, observed: ['closed'] })
+      expect({ closeEvents, observed }).toEqual({ closeEvents: 2, observed: [null] })
     }, 120_000)
+  }
+})
+
+describe.runIf(runs)('a room that closes as nothing held it for its timeout', () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: stays open for someone who joins just before it closes, and closes once they left`, async () => {
+      const admin = await reached(store)
+      const id = `close-joined-${i}`
+      const { compareExchangeHead } = RedisRoomDriver.prototype
+      const joined = Promise.withResolvers<LocalParticipant>()
+      let joining = false
+      vi.spyOn(RedisRoomDriver.prototype, 'compareExchangeHead').mockImplementation(async function (
+        this: RedisRoomDriver,
+        roomId: string,
+        expected: HeadExpectation,
+        next: HeadNext,
+      ): Promise<HeadExchangeResult> {
+        if (roomId === id && next.head.state === 'closing' && !joining) {
+          joining = true
+          joined.resolve(await Room.join(id))
+        }
+        return compareExchangeHead.call(this, roomId, expected, next)
+      })
+      const room = await Room.create(id, { emptyTimeout: 300, departureTimeout: 300 })
+      const closes: Array<Error | null> = []
+      room.onClose((err) => void closes.push(err))
+      const me = await joined.promise
+      await sleep(1_000)
+      const before = [...closes]
+      await me.leave()
+      await until(async () => closes.length > 0, 10_000)
+      admin.disconnect()
+
+      expect({ before, closes }).toEqual({ before: [], closes: [null] })
+    }, 60_000)
   }
 })

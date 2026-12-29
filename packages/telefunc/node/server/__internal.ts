@@ -1,4 +1,4 @@
-// Every add-on: Room (`@telefunc/room`), `@telefunc/rxjs` and `@telefunc/redis`.
+// Every add-on: Room (`@telefunc/room`), `@telefunc/rxjs`, `@telefunc/redis` and `@telefunc/live`.
 export type { TELEFUNC_SHIELDS } from '../shared/transformer/generateShield/shieldKey.js'
 export type { OrderingInfo } from '../../wire-protocol/backend/driverOrdering.js'
 export { tetherTo, untether } from '../../utils/wrapProxy.js'
@@ -36,7 +36,7 @@ export type { BroadcastEndOwner, ServerBroadcastEnd } from '../../wire-protocol/
 export type { BroadcastKind } from '../../wire-protocol/wire/payloads.js'
 export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/channel/channel.js'
 
-export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
+export { isLossy, publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 export {
   ProtocolViolationError,
@@ -64,6 +64,7 @@ export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { assertDriverOrdering, isOrdering, nextOrdering } from '../../wire-protocol/backend/driverOrdering.js'
+export { getBroadcastConfig } from './serverConfig.js'
 export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
 export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {
@@ -74,6 +75,11 @@ export {
 } from '../../wire-protocol/backend/memorySubscribers.js'
 export { isCloudflareWorkers } from '../../utils/isCloudflareWorkers.js'
 export { ChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
+
+// An add-on that sends messages of its own over the installed Broadcast, or over a transport the app gives it:
+// `@telefunc/live`'s changes.
+export { getBroadcastPlane, transportBroadcastPlane } from '../../wire-protocol/backend/install.js'
+export type { BroadcastPlane } from '../../wire-protocol/backend/BroadcastPlane.js'
 
 // A Cloudflare extension: Room's session and authority Durable Objects.
 export {

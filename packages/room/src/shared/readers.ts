@@ -142,6 +142,7 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
       const identity = optionalText(fields.identity, "A join's identity")
       if (identity !== undefined) join.identity = identity
       if (fields.hidden === true) join.hidden = true
+      if (fields.replaces !== undefined) join.replaces = textListOf(fields.replaces, 'Who a join replaces')
       return join
     }
     case 'leave': {

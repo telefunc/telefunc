@@ -53,6 +53,11 @@ class RoomParts {
     for (const part of this.open.values()) part.rewound()
   }
 
+  /** This server's view of the room ended. */
+  disconnected(): void {
+    for (const part of [...this.open.values()]) part.failed()
+  }
+
   roomClosed(): void {
     for (const part of [...this.open.values()]) part.roomClosed()
   }
