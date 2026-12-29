@@ -7,7 +7,7 @@ import type { AppStore } from './AppStore.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
-/** `Doc.close()` waits long enough for two of them. */
+/** `Doc.close()` waits long enough for a save, and for the load and the save after it. */
 const TIME_LIMIT_MS = 30_000
 
 type Owner = {
@@ -36,7 +36,6 @@ class DocStorage {
   private isUrgent = false
   /** The saves that took too long and may still end. */
   private readonly late = new Set<Promise<void>>()
-  private isClosing = false
   private isStopped = false
   private endPause = () => {}
 
@@ -99,14 +98,20 @@ class DocStorage {
     await this.saved()
   }
 
-  /** The doc closes: saves at once what isn't saved, as long as `Doc.close()` waits for it, and nothing after that. */
+  /** The doc closes: saves at once what isn't saved. `Doc.close()` waits for a save that begins within the time limit. */
   async stop(): Promise<void> {
-    this.isClosing = true
     this.isUrgent = true
     this.endPause()
     this.saveSoon()
+    const timer = setTimeout(() => this.beginNoMore(), TIME_LIMIT_MS)
     await this.running
+    clearTimeout(timer)
+    this.beginNoMore()
+  }
+
+  private beginNoMore(): void {
     this.isStopped = true
+    this.endPause()
   }
 
   private get mustSave(): boolean {
@@ -158,7 +163,6 @@ class DocStorage {
     }
     if (!(await this.owner.mayStillSave())) {
       this.unsavedSince = Date.now()
-      this.isStopped = this.isClosing
       return
     }
     this.unsavedSince = null
