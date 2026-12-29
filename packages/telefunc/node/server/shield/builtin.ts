@@ -2,6 +2,7 @@ export { builtin, BuiltinShield, addPackageType }
 
 import pc from '@brillout/picocolors'
 import { assertUsage } from '../../../utils/assert.js'
+import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
 import { setOwnProperty } from '../../../utils/setOwnProperty.js'
 import { assertSchema, isStandardSchema } from './schema/assertSchema.js'
@@ -101,12 +102,18 @@ declare global {
 }
 
 type PackageShields = { [K in keyof Telefunc.ShieldTypeMap]: BuiltinShield<Telefunc.ShieldTypeMap[K]> }
-const builtin: typeof core & PackageShields = core
+type Builtin = { builtin: typeof core & PackageShields; addPackageType: typeof addType }
 
-function addPackageType(name: string, fits: Type['fits']): void {
+function addType(name: string, fits: Type['fits']): void {
   packageTypes.set(name, fits)
-  setOwnProperty(builtin, name, new BuiltinShield(new ScalarType(name, fits)))
+  setOwnProperty(core, name, new BuiltinShield(new ScalarType(name, fits)))
 }
+
+// Global, as a package that shares its schemas can load another copy of this file than the app that combines them
+const { builtin, addPackageType } = getGlobalObject<Builtin>('shield/builtin.ts', {
+  builtin: core,
+  addPackageType: addType,
+})
 
 function orElse(combinator: string, arg: BuiltinArg, other: Type): UnionType {
   const type = toType(arg, `${combinator}() argument`)

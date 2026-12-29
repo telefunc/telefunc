@@ -22,8 +22,9 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/
 class AppFiles {
   private readonly times: Times
   private readonly imports = new Map<string, Promise<string[]>>()
-  /** All files that TypeScript has read, also those of packages */
-  private readonly read: ReadonlySet<string>
+  /** The names of all files that TypeScript has read, also those of packages, by the path it has for each: that is in
+   *  lower case where the disk ignores case, as on Windows and macOS. */
+  private readonly names: ReadonlyMap<string, string>
 
   /** `names` are the files that TypeScript has read since `startedAt`. The `times` of some were taken before it did. */
   constructor(
@@ -33,8 +34,8 @@ class AppFiles {
     private readonly startedAt: number,
     private readonly tsconfig: string | undefined,
   ) {
-    this.read = new Set(names)
-    this.times = new Map([...times].filter(([file]) => file === tsconfig || this.read.has(file)))
+    this.names = new Map(names.map((name) => [compiled.getCanonicalFileName(name), name]))
+    this.times = new Map([...times].filter(([file]) => file === tsconfig || this.getName(file) !== undefined))
     this.addTimes(names.filter((file) => !isOfPackage(file)))
   }
 
@@ -50,6 +51,10 @@ class AppFiles {
 
   has(file: string): boolean {
     return this.times.has(file)
+  }
+
+  private getName(file: string): string | undefined {
+    return this.names.get(this.compiled.getCanonicalFileName(file))
   }
 
   /** What changed on disk since the program was loaded */
@@ -69,7 +74,8 @@ class AppFiles {
    *  something globally in a `.d.ts` file. From now on, a change of them counts. */
   async getDependencies(file: string, declaring: Iterable<string>): Promise<string[]> {
     const found = new Set<string>()
-    const add = async (added: string): Promise<void> => {
+    const add = async (path: string): Promise<void> => {
+      const added = this.getName(path) ?? path
       if (found.has(added)) return
       found.add(added)
       const imports = await getOrCreate(this.imports, added, () => this.readImports(added))
@@ -93,7 +99,7 @@ class AppFiles {
       specifiers.map((specifier) => compiled.getResolvedModuleFromModuleSpecifier(specifier, file)),
     )
     const imports: string[] = modules.flatMap((module) => module?.resolvedFileName ?? [])
-    return imports.filter((imported) => this.read.has(imported))
+    return imports.filter((imported) => this.getName(imported) !== undefined)
   }
 }
 

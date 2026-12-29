@@ -4,6 +4,7 @@ export {
   encodeMessageFrame,
   decodeBinaryFrame,
   decodeFrameMessage,
+  frameText,
   DEFAULT_TRACK,
   EVERY_MEMBER,
   EVERY_TRACK,
@@ -148,7 +149,11 @@ function encodeFrame(
 /** The message a text frame carries, of the listener's own; throws on one
  *  no client library framed. */
 function decodeFrameMessage(frame: BinaryFrame): unknown {
-  return parse(frameTextDecoder.decode(frame.payload))
+  return parse(frameText(frame))
+}
+
+function frameText(frame: BinaryFrame): string {
+  return frameTextDecoder.decode(frame.payload)
 }
 
 type FrameCursor = { offset: number }

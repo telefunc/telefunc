@@ -38,11 +38,8 @@ export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/
 
 export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
-export {
-  ProtocolViolationError,
-  assertProtocol,
-  parsePeerText,
-} from '../../wire-protocol/wire/protocolViolation.js'
+export { assertNoPrototypeKey, parsePeerText } from '../../wire-protocol/wire/peerText.js'
+export { ProtocolViolationError, assertProtocol } from '../../wire-protocol/wire/protocolViolation.js'
 
 // A backend: one `installBackend` installs (`@telefunc/redis`, a test's),
 // and the drivers of a plane (Room's).

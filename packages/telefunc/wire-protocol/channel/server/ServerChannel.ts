@@ -78,7 +78,8 @@ import { TAG, WIRE_ERROR_CODE, countsCredit, isChannelCtrlTag, type WireErrorCod
 import { HEADER } from '../../wire/header.js'
 import { isChannelId } from '../../wire/payloads.js'
 import { seqNear, seqThrough } from '../../wire/seq.js'
-import { ProtocolViolationError, assertProtocol, parsePeerText } from '../../wire/protocolViolation.js'
+import { parsePeerText } from '../../wire/peerText.js'
+import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import type {
   AckResultStatus,
   ChannelCtrlFrame,

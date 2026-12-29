@@ -156,10 +156,31 @@ describe('a hostile call', () => {
     )
     expect((await call(onCall, '[{"name":"a"}]')).statusCode).toBe(200)
     expect(Object.keys(received[0])).toEqual(['name'])
-    expect((await call(onCall, '[{"name":"a","__proto__":{"isAdmin":true}}]')).statusCode).toBe(422)
     expect((await call(onCall, '[{"name":"a","toString":"a"}]')).statusCode).toBe(422)
-    expect((await call(onCall, '[{"constructor":{"prototype":{}},"name":"a"}]')).statusCode).toBe(422)
-    expect(Object.hasOwn(Object.prototype, 'isAdmin')).toBe(false)
+    expect((await call(onCall, '[{"name":"a","constructor":{}}]')).statusCode).toBe(422)
+  })
+
+  it('cannot send what changes all objects once an app merges it, not even as `any`', async () => {
+    const received: unknown[] = []
+    const onCall = shield(shield.type.any, async (value) => void received.push(value))
+    const chat = new ServerBroadcast({ key: 'chat' })
+    const attacks = [
+      '{"__proto__":{"isAdmin":true}}',
+      '{"constructor":{"prototype":{"isAdmin":true}}}',
+      String.raw`{"\u005f_proto__":{"isAdmin":true}}`,
+    ]
+    for (const attack of attacks) {
+      const inMap = JSON.stringify(`!Map:[["a",${attack}]]`)
+      for (const value of [attack, `{"a":[${attack}]}`, inMap, `{"a":${inMap}}`]) {
+        expect((await call(onCall, `[${value}]`)).statusCode, value).toBe(400)
+        expect(() => chat._onPagePublish(value), value).toThrow(ProtocolViolationError)
+      }
+    }
+    expect(received).toEqual([])
+    // Words like others
+    const words = { constructor: 2, prototype: 1, text: '{"__proto__":{}}' }
+    expect((await call(onCall, JSON.stringify([words]))).statusCode).toBe(200)
+    expect(received).toEqual([words])
   })
 
   it('leaves nothing in what the telefunction gets, wherever it is', async () => {
@@ -192,30 +213,16 @@ describe('a hostile call', () => {
       ['{"union":{ATTACK}}', { union: {} }],
       ['{"record":{"key":{ATTACK}}}', { record: { key: {} } }],
     ]
-    const attacks = [
-      '"__proto__":{"isAdmin":true}',
-      '"constructor":{"isAdmin":true}',
-      '"constructor":{"prototype":{"isAdmin":true}}',
-    ]
-    for (const attack of attacks) {
-      for (const [place, clean] of [['{ATTACK}', {}] as const, ...inPlaces]) {
-        const args = `[${place.replace('ATTACK', attack)}]`
-        expect((await call(typed, args)).statusCode, args).toBe(422)
-        expect((await call(shielded, args)).statusCode, args).toBe(200)
-        expect(received.pop(), args).toStrictEqual(clean)
-      }
+    for (const [place, clean] of [['{ATTACK}', {}] as const, ...inPlaces]) {
+      const args = `[${place.replace('ATTACK', '"constructor":{"isAdmin":true}')}]`
+      expect((await call(typed, args)).statusCode, args).toBe(422)
+      expect((await call(shielded, args)).statusCode, args).toBe(200)
+      expect(received.pop(), args).toStrictEqual(clean)
     }
     // As the key of a `Record`
-    expect((await call(typed, '[{"record":{"__proto__":{"a":"b"}}}]')).statusCode).toBe(422)
-    for (const [record, kept] of [
-      ['{"__proto__":{"a":"b"}}', []],
-      ['{"constructor":{"a":"b"}}', ['constructor']],
-    ] as const) {
-      expect((await call(shield(t.object(a), receive), `[${record}]`)).statusCode).toBe(200)
-      const value = received.pop()
-      if (!value || typeof value !== 'object') throw new Error('Expected a record')
-      expect(Object.keys(value)).toEqual(kept)
-    }
+    const record = { constructor: { a: 'b' } }
+    expect((await call(shield(t.object(a), receive), JSON.stringify([record]))).statusCode).toBe(200)
+    expect(received.pop()).toEqual(record)
     // TypeScript has no type for these: an app that compares them with a limit finds none above it.
     const onDate = withArgs([{ kind: 'list', first: ['date'] }])
     const onNumber = withArgs([{ kind: 'list', first: ['number'] }])
@@ -231,7 +238,6 @@ describe('a hostile call', () => {
     }
     expect(log.some((line) => line.includes('0: Expected `number`, got `NaN`'))).toBe(true)
     expect(received).toEqual([])
-    expect('isAdmin' in {}).toBe(false)
   })
 
   it('cannot pass what it wrote itself for a channel or an object of a package', async () => {
