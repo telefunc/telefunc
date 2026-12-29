@@ -13,7 +13,7 @@ import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } fr
 import { setAbortController } from '../../../../client/abort.js'
 import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
-import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
+import { setCloseHandler, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
@@ -100,15 +100,15 @@ async function reviveResponse(
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
 ): Promise<unknown> {
-  const closeHandlers = new WeakMap<object, () => void>()
+  /** What this response handed out: the page can have the same object from an earlier one. */
+  const handedOutHere = new WeakSet<object>()
 
   const pendingValues: PendingValue<unknown>[] = []
   let demuxer: FrameDemuxer | undefined
   const context: ClientReviverContext = {
     shareLifecycle(child, owner) {
-      const close = closeHandlers.get(owner)
-      assert(close)
-      closeHandlers.set(child, close)
+      shareCloseHandlers(child, owner)
+      handedOutHere.add(child)
     },
     createChannel(opts) {
       return new ClientChannel({
@@ -143,7 +143,7 @@ async function reviveResponse(
   const handOut: HandOut = (revived) => {
     const { value, unwrapped, abort, close, closeCall, onEnd } = revived
     // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
-    if (isObjectOrFunction(value) && closeHandlers.has(value)) return value
+    if (isObjectOrFunction(value) && handedOutHere.has(value)) return value
     allCloseHandlers.push(close)
 
     if (value instanceof PendingValue) {
@@ -162,7 +162,8 @@ async function reviveResponse(
     if (isPendingCall(value)) tetherResolved(value, handedOut)
     const owner = { abort: callContext.abort, gcRegistry: connection.session.gcRegistry }
     ownValue(handedOut, { close, abort, onEnd }, owner)
-    closeHandlers.set(handedOut, closeCall ?? close)
+    setCloseHandler(handedOut, closeCall ?? close)
+    handedOutHere.add(handedOut)
     // This is what the user gets
     return handedOut
   }
@@ -173,7 +174,7 @@ async function reviveResponse(
     const reviver = createStreamingReviver(context, handOut, extensionResponseTypes)
     parsed = parse(body, { reviver })
     if (pendingValues.length > 0) {
-      parsed = await resolvePendingValues(parsed, pendingValues, (value) => closeHandlers.has(value))
+      parsed = await resolvePendingValues(parsed, pendingValues)
     }
     demuxer?.valuesHandedOut()
   } catch (err) {
@@ -186,8 +187,7 @@ async function reviveResponse(
   const { ret } = parsed
   if (isObjectOrFunction(ret)) {
     setAbortController(ret, callContext.abort.controller)
-    setCloseHandlers(ret, closeHandlers)
-    addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
+    addCloseHandlers(ret, callContext.requestCloseHandlers)
   }
 
   return { ret }

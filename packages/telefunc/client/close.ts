@@ -1,82 +1,67 @@
-export { close, setCloseHandlers, getCloseHandlers, addExtraCloseHandlers }
+export { close, setCloseHandler, addCloseHandlers, shareCloseHandlers, isClosable }
+export type { CloseHandler }
 
-import { assertUsage } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
+import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { isObjectOrFunction } from '../utils/isObjectOrFunction.js'
+import { isPlainObject } from '../utils/isPlainObject.js'
 
-const CLOSE_HANDLERS = Symbol.for('telefuncCloseHandlers')
-const EXTRA_CLOSE_HANDLERS = Symbol.for('telefuncExtraCloseHandlers')
+type CloseHandler = () => void | Promise<unknown>
 
-export type CloseHandler = () => void | Promise<unknown>
-type CloseHandlers = WeakMap<object, CloseHandler>
-type ExtraCloseHandlers = Array<CloseHandler>
-type WithCloseHandlers = { [CLOSE_HANDLERS]?: CloseHandlers; [EXTRA_CLOSE_HANDLERS]?: ExtraCloseHandlers }
+/** What ends each value a telefunction returned. Global, as an app can load two copies of this file. */
+const { closeHandlers } = getGlobalObject('client/close.ts', () => ({
+  closeHandlers: new WeakMap<object, CloseHandler[]>(),
+}))
 
-function setCloseHandlers(value: object, closeHandlers: CloseHandlers): void {
-  const p = value as WithCloseHandlers
-  p[CLOSE_HANDLERS] = closeHandlers
+/** `close(value)` calls `closeHandler`, and none it called before. */
+function setCloseHandler(value: object, closeHandler: CloseHandler): void {
+  closeHandlers.set(value, [closeHandler])
 }
 
-function addExtraCloseHandlers(value: object, closeHandlers: ExtraCloseHandlers): void {
-  if (closeHandlers.length === 0) return
-  const p = value as WithCloseHandlers
-  p[EXTRA_CLOSE_HANDLERS] = closeHandlers
+/** `close(value)` calls `added` too. */
+function addCloseHandlers(value: object, added: CloseHandler[]): void {
+  closeHandlers.set(value, [...(closeHandlers.get(value) ?? []), ...added])
 }
 
+/** `close(child)` closes `owner`. */
+function shareCloseHandlers(child: object, owner: object): void {
+  const handlers = closeHandlers.get(owner)
+  assert(handlers)
+  closeHandlers.set(child, handlers)
+}
+
+function isClosable(value: object): boolean {
+  return closeHandlers.has(value)
+}
+
+/** Gracefully close what a telefunction returned, or one value of it, such as a channel or a room.
+ *
+ *  Closes for you only: others stay in the room.
+ *
+ *  ```ts
+ *  import { close } from 'telefunc/client'
+ *  const { room, channel } = await onOpenChat()
+ *  close(channel)
+ *  ```
+ *
+ *  https://telefunc.com/close
+ */
 async function close(value: object): Promise<void> {
-  assertUsage(isObjectOrFunction(value), '`close()`: the argument must be a telefunc return value')
-  const closeHandlers = getCloseHandlers(value)
-  assertUsage(closeHandlers, '`close()`: the argument is not a closable telefunc return value')
-  const extraHandlers = getExtraCloseHandlers(value)
-  await Promise.all([
-    ...(extraHandlers ?? []).map((h) => h()),
-    closeRecursively(value, closeHandlers, new WeakSet<object>()),
-  ])
+  const reached = new Set<object>()
+  collectObjects(value, reached)
+  const closables = [...reached].filter(isClosable)
+  assertUsage(
+    closables.length > 0,
+    '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
+  )
+  const handlers = closables.flatMap((closable) => closeHandlers.get(closable) ?? [])
+  await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
 
-async function closeRecursively(value: object, closeHandlers: CloseHandlers, seen: WeakSet<object>): Promise<boolean> {
-  if (seen.has(value)) return false
-  seen.add(value)
-
-  let closedAny = false
-  const pending: Promise<void>[] = []
-  const closeHandler = closeHandlers.get(value)
-  if (closeHandler) {
-    pending.push(Promise.resolve(closeHandler()).then(() => undefined))
-    closedAny = true
-  }
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (!isObjectOrFunction(item)) continue
-      pending.push(
-        closeRecursively(item, closeHandlers, seen).then((didClose) => {
-          if (didClose) closedAny = true
-        }),
-      )
-    }
-    await Promise.all(pending)
-    return closedAny
-  }
-
-  for (const item of Object.values(value)) {
-    if (!isObjectOrFunction(item)) continue
-    pending.push(
-      closeRecursively(item, closeHandlers, seen).then((didClose) => {
-        if (didClose) closedAny = true
-      }),
-    )
-  }
-
-  await Promise.all(pending)
-  return closedAny
-}
-
-function getCloseHandlers(value: object): CloseHandlers | undefined {
-  const p = value as WithCloseHandlers
-  return p[CLOSE_HANDLERS]
-}
-
-function getExtraCloseHandlers(value: object): ExtraCloseHandlers | undefined {
-  const p = value as WithCloseHandlers
-  return p[EXTRA_CLOSE_HANDLERS]
+/** `value` and all in it, looking only into plain objects and arrays: what a telefunction returned, or a copy of it. */
+function collectObjects(value: unknown, reached: Set<object>): void {
+  if (!isObjectOrFunction(value) || reached.has(value)) return
+  reached.add(value)
+  if (!Array.isArray(value) && !isPlainObject(value)) return
+  for (const item of Object.values(value)) collectObjects(item, reached)
 }
