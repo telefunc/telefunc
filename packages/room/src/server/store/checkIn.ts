@@ -5,7 +5,7 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { CheckIn, CheckedIn } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
-import { HOLD_CELL_KEYS, LEASE_CELL_PREFIX, META_DROP_PENDING_CELL_KEY, META_SEQ_CELL_KEY } from './cells.js'
+import { HOLD_CELL_KEYS, LEASE_CELL_PREFIX, META_SEQ_CELL_KEY } from './cells.js'
 import { roomMetaSeqOf } from './meta.js'
 import { leaseMutation, type RoomLease } from './RoomLease.js'
 assertIsNotBrowser()
@@ -16,8 +16,6 @@ type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
   /** What this server hosted under its lease is no longer its own. */
   leaseLost: boolean
   metaSeq: number
-  /** A replace left a generation of the room's meta to drop. */
-  metaDropPending: boolean
 }
 
 /** Tells the room that this server is still there, which renews its lease once a write
@@ -25,7 +23,7 @@ type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
 async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLease): Promise<RoomCheck | null> {
   const { id, created } = lease
   const request: CheckIn = {
-    keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY, META_DROP_PENDING_CELL_KEY],
+    keys: [...HOLD_CELL_KEYS, META_SEQ_CELL_KEY],
     lapsing: LEASE_CELL_PREFIX,
   }
   if (created) request.keep = leaseMutation(id)
@@ -34,6 +32,5 @@ async function checkIn(store: RoomStore, room: RoomIncarnationId, lease: RoomLea
   const leaseLost = created && !checked.kept
   if (leaseLost) lease.lost(id)
   const metaSeq = roomMetaSeqOf(checked.cells)
-  const metaDropPending = checked.cells.has(META_DROP_PENDING_CELL_KEY)
-  return { ...checked, leaseLost, metaSeq, metaDropPending }
+  return { ...checked, leaseLost, metaSeq }
 }
