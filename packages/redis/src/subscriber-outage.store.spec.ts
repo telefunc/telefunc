@@ -196,12 +196,31 @@ const MISSED_CHANGES = [
 await Room.join(id, { meta: { name: 'Bob' } })
 await Room.removeParticipant(id, { id: ana.id })`,
     told: ['join Bob', 'last from Ana', 'leave Ana'],
+    present: ['Ana, Bob'],
   },
   {
     name: 'another person replaced the only one and sent a text',
     change: `const replacement = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: 'Ana again' } })
 await replacement.publish('hello')`,
     told: ['last from Ana', 'leave Ana', 'join Ana again', 'hello from Ana again'],
+    present: ['Ana again'],
+  },
+  {
+    name: 'another person replaced the only one, and was replaced twice, each but the first sending a text',
+    change: `for (const name of ['Ana 2', 'Ana 3', 'Ana 4']) {
+  const ana = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name } })
+  if (name !== 'Ana 2') await ana.publish('hello')
+}`,
+    told: [
+      'last from Ana',
+      'leave Ana',
+      'join Ana 3',
+      'hello from Ana 3',
+      'leave Ana 3',
+      'join Ana 4',
+      'hello from Ana 4',
+    ],
+    present: ['Ana 3', 'Ana 4'],
   },
 ]
 
@@ -258,6 +277,14 @@ function heard(room: Room): string[] {
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`))
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' })
   return told
+}
+
+/** Who `room` lists at each join, as its listener is told of it. */
+function presentAtJoins(room: Room): string[] {
+  const present: string[] = []
+  const listed = () => room.getParticipants().map(({ meta }) => meta.name)
+  room.onJoin(() => void present.push(listed().sort().join(', ')))
+  return present
 }
 
 /** Puts back what the store held of room `id` at this moment, as a failover to a replica that lags does. */
@@ -375,7 +402,7 @@ await visitor.leave()`,
       expect(sorted(7, told.length)).toEqual(['leave leaver', 'leave visitor'])
     }, 60_000)
 
-    for (const [j, { name, change, told }] of MISSED_CHANGES.entries()) {
+    for (const [j, { name, change, told, present }] of MISSED_CHANGES.entries()) {
       it(`${store.name}: ${name}: the server and its page tell it in an order that never empties the room`, async () => {
         const at = await rows.reached(store)
         const id = `outage-${i}-change-${j}`
@@ -383,6 +410,7 @@ await visitor.leave()`,
         const page = await atPage(room)
         const server = heard(room)
         const client = heard(page)
+        const views = [presentAtJoins(room), presentAtJoins(page)]
         const ana = await Room.join(id, { identity: 'ana', meta: { name: 'Ana' } })
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
         try {
@@ -393,6 +421,8 @@ await visitor.leave()`,
           at.subscriber.to(at.host)
           const all = ['join Ana', ...told]
           await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: all }), { timeout: 10_000 })
+          const atJoins = ['Ana', ...present]
+          expect(views).toEqual([atJoins, atJoins])
         } finally {
           await Room.close(id)
           errors.mockRestore()
