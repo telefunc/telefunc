@@ -582,6 +582,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       missed.senders.add(frame.from)
     } else {
       bytes = heldTextWeight(delivery.text)
+      if (delivery.kind === 'semantic') missed.senders.add(decodeDataEnvelope(delivery.text).from)
     }
     // With no memory left for it, it is gone.
     if (!missed.hold(bytes, () => this.laneDelivered(delivery, info))) this.disconnect()
