@@ -53,7 +53,7 @@ import {
   type OperationValue,
   type RoomOperationRequest,
 } from '../server/store/roomOperations.js'
-import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, lostReason } from '../server/lanes/lanes.js'
+import { SEMANTIC_LANE, decodeRoomRecord, encodeRoomRecord, isMessageLane, lostReason } from '../server/lanes/lanes.js'
 import { ROOM_CLOUDFLARE_PREFIX, ROOM_TOMBSTONE_TTL_MS } from '../server/common/constants.js'
 import { fieldsOf, numberOf, textOf } from '../shared/readers.js'
 import { reportLaneLost } from '../server/common/config.js'
@@ -73,7 +73,7 @@ import {
   type OperationCall,
 } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { encodeRelays, incarnationOf, isLossyCommit, isMessageLane, laneRoute, routeScope } from './routes.js'
+import { encodeRelays, incarnationOf, isLossyCommit, laneRoute, routeScope } from './routes.js'
 import { RoomServers } from './RoomServers.js'
 import {
   compareExchangeCells,

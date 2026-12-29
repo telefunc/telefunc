@@ -347,7 +347,7 @@ class RedisRoomDriver implements RoomDriver {
     const owned = Buffer.from(payload)
     const lossy = opts?.lossy === true
     const message = new OutgoingMessage(lossy)
-    const outlastsOutage = isMessageLane(target.lane) && !lossy
+    const outlastsOutage = this.kit.isMessageLane(target.lane) && !lossy
     let keep: Keep | null = null
     if (outlastsOutage) keep = connection.kept.keep(owned.byteLength)
     const run = (redis: Pick<RedisConnection, 'run'>) =>
@@ -432,7 +432,7 @@ class RedisRoomDriver implements RoomDriver {
     let ordering: Ordering = (on) => this.readStarts(source, on)
     if (kind === 'presence') ordering = 'relay'
     let readKept: ReadKept | null = null
-    if (isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
+    if (this.kit.isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
@@ -699,11 +699,6 @@ class RedisRoomDriver implements RoomDriver {
     } while (cursor !== '0')
     return { authority, starts }
   }
-}
-
-/** Whether the lane carries an app's messages. What Room says on the others is read or asked for again whole. */
-function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
-  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
 }
 
 /** A binary commit also reaches its member's every-track and its track's every-member
