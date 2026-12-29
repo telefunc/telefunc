@@ -1,12 +1,10 @@
 export { PageCarets }
 
-import type { ClientReviverContext } from 'telefunc/client'
 import { Tick } from 'telefunc/__internal'
 import type { ParticipantMeta } from '@telefunc/room'
+import type { PageChannel } from '../page/PageEdits.js'
 import { caretsMessage, readNamedCarets, watchMessage } from '../shared/pageMessages.js'
 import type { Caret } from './carets.js'
-
-type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'sendBinary'>
 
 /** `state`: their awareness state, as JSON. */
 type OtherCaret = { clientID: number; state: string; meta: ParticipantMeta }
@@ -21,7 +19,7 @@ class PageCarets {
   private readonly tick = new Tick(() => this.tellOwn())
   private readonly watchers = new Set<() => void>()
   /** None on a server. */
-  private channel: Channel | null = null
+  private channel: PageChannel | null = null
 
   constructor(readonly roomId: string) {}
 
@@ -29,7 +27,7 @@ class PageCarets {
     return this.channel !== null
   }
 
-  connect(channel: Channel): void {
+  connect(channel: PageChannel): void {
     this.channel = channel
     if (this.watchers.size > 0) void channel.sendBinary(watchMessage())
     if (this.own.size > 0) this.tellOwn()

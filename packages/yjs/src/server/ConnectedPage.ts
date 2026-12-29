@@ -1,4 +1,5 @@
 export { ConnectedPage }
+export type { ServerChannel }
 
 import type { ParticipantMeta } from '@telefunc/room'
 import { Abort } from 'telefunc'
@@ -12,10 +13,7 @@ import { applyEdit, isTakenBack, isWatch, readCarets, refusalMessage } from '../
 import { askRule, type DocPermissions, type Rule } from './permissions.js'
 import { Servers } from './Servers.js'
 
-type Channel = Pick<
-  ReturnType<ServerReplacerContext['createChannel']>,
-  'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'
->
+type ServerChannel = ReturnType<ServerReplacerContext['createChannel']>
 
 type Owner = {
   onCaret: (caret: Caret) => void
@@ -39,7 +37,7 @@ class ConnectedPage {
 
   constructor(
     private readonly doc: Y.Doc,
-    readonly channel: Channel,
+    readonly channel: Pick<ServerChannel, 'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'>,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
   ) {

@@ -1,4 +1,5 @@
 export { PageEdits }
+export type { PageChannel }
 
 import type { ClientReviverContext } from 'telefunc/client'
 import * as Y from 'yjs'
@@ -8,10 +9,7 @@ import { applyEdit, editMessage, readRefusal, takenBackMessage } from '../shared
 import type { PageDoc } from './PageDoc.js'
 import { blankBefore, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
-type Channel = Pick<
-  ReturnType<ClientReviverContext['createChannel']>,
-  'isClosed' | 'isConnected' | 'sendBinary' | '_assertFits'
->
+type PageChannel = ReturnType<ClientReviverContext['createChannel']>
 
 /** Sends the page's edits of `doc`, and takes back those that fail: too large to send, or refused by the server. */
 class PageEdits {
@@ -22,7 +20,7 @@ class PageEdits {
 
   constructor(
     readonly doc: PageDoc,
-    public channel: Channel,
+    public channel: Pick<PageChannel, 'isClosed' | 'isConnected' | 'sendBinary' | '_assertFits'>,
     public edits: Edits,
   ) {
     // A take-back needs what is deleted, except for what the same edit had inserted
@@ -42,7 +40,7 @@ class PageEdits {
 
   /** Goes on over another channel, to a server whose doc holds `update`. What that doc lacks is one edit. False where it
    *  is too large to send: the page's doc stays as it is, and can reconnect later. */
-  reconnect(channel: Channel, edits: Edits, update: Uint8Array): boolean {
+  reconnect(channel: PageEdits['channel'], edits: Edits, update: Uint8Array): boolean {
     this.takeBackUnsent()
     const { doc } = this
     const couldEdit = this.edits !== 'refused'

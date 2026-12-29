@@ -1,18 +1,13 @@
 export { PageDoc, guidOf }
 
-import type { LocalParticipant } from '@telefunc/room'
-import type { ClientReviverContext } from 'telefunc/client'
 import { invokeChannelListener, Listeners } from 'telefunc/__internal'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { awarenessOf, watchingAwareness } from '../carets/awareness.js'
+import { awarenessOf, type Me, watchingAwareness } from '../carets/awareness.js'
 import { PageCarets } from '../carets/PageCarets.js'
 import { whileHeld } from '../shared/whileHeld.js'
+import type { PageChannel } from './PageEdits.js'
 
-type Channel = Pick<
-  ReturnType<ClientReviverContext['createChannel']>,
-  'isClosed' | 'sendBinary' | 'onDisconnect' | 'onReconnect'
->
 type ListenerOptions = { signal?: AbortSignal }
 
 /** A Yjs doc that a telefunction returned: every page and server that has it open shares it. */
@@ -37,7 +32,7 @@ class PageDoc extends Y.Doc {
 
   /** The Yjs awareness of the doc, for your editor: the carets of everyone in the room who has the doc open, and yours
    *  if you pass `me`, until `me` leaves the room. You get the same one each time you ask. */
-  awareness(me?: Pick<LocalParticipant, 'id' | 'onLeave'>): Awareness {
+  awareness(me?: Me): Awareness {
     if (me) return awarenessOf(this, me)
     return watchingAwareness(this)
   }
@@ -82,7 +77,7 @@ class PageDoc extends Y.Doc {
   }
 
   /** @internal */
-  _open(channel: Channel): void {
+  _open(channel: PageChannel): void {
     this._carets.connect(channel)
     this.isReconnecting = false
     this.closed = null

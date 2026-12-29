@@ -1,4 +1,5 @@
 export { awarenessOf, watchingAwareness }
+export type { Me }
 
 import type { LocalParticipant, ParticipantMeta } from '@telefunc/room'
 import { roomOfHeld } from '@telefunc/room/__internal'
@@ -10,7 +11,7 @@ import { whileHeld } from '../shared/whileHeld.js'
 import { STATE_MAX_LENGTH } from './carets.js'
 import type { PageCarets } from './PageCarets.js'
 
-type Me = Pick<LocalParticipant, 'id' | 'onLeave'>
+type Me = { readonly id: string; onLeave: LocalParticipant['onLeave'] }
 /** What a participant shows: the state their editor set, as JSON, and the participant's `meta`. */
 type Shown = { state: string; meta: ParticipantMeta }
 

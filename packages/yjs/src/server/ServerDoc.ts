@@ -3,7 +3,7 @@ export type { DocHome }
 
 import type { Room } from '@telefunc/room'
 import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
-import { NetworkError, type ServerReplacerContext } from 'telefunc'
+import { NetworkError } from 'telefunc'
 import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
@@ -14,13 +14,13 @@ import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
 import { editMessage } from '../shared/pageMessages.js'
 import type { AppStore } from '../storage/AppStore.js'
 import { DocStorage } from '../storage/DocStorage.js'
-import { ConnectedPage } from './ConnectedPage.js'
+import { ConnectedPage, type ServerChannel } from './ConnectedPage.js'
 import { HeldDocs } from './HeldDocs.js'
 import type { DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 
 /** `page` names the page, as it does for the rooms it was returned. */
-type PageConnection = { page: string; channel: ReturnType<ServerReplacerContext['createChannel']> }
+type PageConnection = { page: string; channel: ServerChannel }
 /** Which doc it is, in the life `inc` of its room, and where the app stores it. */
 type DocHome = { room: Room<any, any, any, any>; inc: string; name: string; store: AppStore | null }
 /** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
