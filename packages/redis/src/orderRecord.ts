@@ -4,6 +4,7 @@ export type { Commit, LaneRecord, LaneStart, StartRead, Starts }
 import type { BroadcastKind } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { decodeMessageId, NO_MESSAGE, type MessageId } from './messageId.js'
+import { WORD, ID_BYTES, LANE, BROADCAST } from './orderLayout.js'
 import { orderRecordRefusal } from './redisFailure.js'
 
 /** Where a lane stands: its last commit's place and id, `NO_MESSAGE` before its first. */
@@ -48,7 +49,7 @@ function isRecord({ place, id, reliable }: LaneRecord): boolean {
 
 /** A commit as commands.ts's `commitLua` packs it, `<dd`. */
 function decodeCommit(bytes: Buffer, at: number): Commit {
-  return { place: bytes.readDoubleLE(at), timestamp: bytes.readDoubleLE(at + 8) }
+  return { place: bytes.readDoubleLE(at), timestamp: bytes.readDoubleLE(at + WORD) }
 }
 
 /** A Room lane's record, as a refusal names it. */
@@ -56,33 +57,33 @@ function laneWhere(roomId: string, laneKey: string): string {
   return `lane ${laneKey} of the room '${roomId}'`
 }
 
-/** A Room lane's record, `<dc14c16dd>` as commands.ts's `ORDER_RECORD_LUA` packs it. */
+/** A Room lane's record. */
 function decodeLaneOrder(record: Buffer, where: string): LaneRecord {
-  if (record.byteLength === 54) {
+  if (record.byteLength === LANE.bytes) {
     const lane = {
       place: record.readDoubleLE(0),
-      id: decodeMessageId(record, 8),
-      reliable: decodeCommit(record, 22),
+      id: decodeMessageId(record, WORD),
+      reliable: decodeCommit(record, WORD + ID_BYTES),
     }
     if (isRecord(lane)) return lane
   }
   throw orderRecordRefusal(where)
 }
 
-/** Where a Broadcast key's `kind` stands, from its `<dddc14c14c16c16dddd>` record: the kinds share
+/** Where a Broadcast key's `kind` stands, from its record: the kinds share
  *  the seq, and each counts its own places. */
 function decodeBroadcastOrder(record: Buffer, kind: BroadcastKind, where: string): LaneRecord {
-  if (record.byteLength === 116) {
+  if (record.byteLength === BROADCAST.bytes) {
     const seq = record.readDoubleLE(0)
     const text = {
-      place: record.readDoubleLE(8),
-      id: decodeMessageId(record, 24),
-      reliable: decodeCommit(record, 52),
+      place: record.readDoubleLE(WORD),
+      id: decodeMessageId(record, BROADCAST.textId),
+      reliable: decodeCommit(record, BROADCAST.textCommit),
     }
     const binary = {
-      place: record.readDoubleLE(16),
-      id: decodeMessageId(record, 38),
-      reliable: decodeCommit(record, 68),
+      place: record.readDoubleLE(2 * WORD),
+      id: decodeMessageId(record, BROADCAST.binaryId),
+      reliable: decodeCommit(record, BROADCAST.binaryCommit),
     }
     if (isCount(seq) && seq >= text.place + binary.place && isRecord(text) && isRecord(binary)) {
       if (kind === 'text') return text

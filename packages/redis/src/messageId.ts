@@ -1,5 +1,7 @@
-export { MessageSender, OutgoingMessage, decodeMessageId, isSameId, nameOf, NO_MESSAGE, MESSAGE_ID_BYTES }
+export { MessageSender, OutgoingMessage, decodeMessageId, isSameId, nameOf, NO_MESSAGE }
 export type { MessageId }
+
+import { WORD, COUNT_BYTES, ID_BYTES } from './orderLayout.js'
 
 /** One message: its sender, a connection to Redis, and its number among all that one sent,
  *  0 for no message. `again`: a try before the one that brought it may have run. */
@@ -7,16 +9,12 @@ type MessageId = { sender: bigint; count: number; again: boolean }
 
 const NO_MESSAGE: MessageId = { sender: BigInt(0), count: 0, again: false }
 
-const SENDER_BYTES = 8
-const COUNT_BYTES = 6
-/** An id's bytes: the sender, then the count, whose highest bit is `again`. */
-const MESSAGE_ID_BYTES = SENDER_BYTES + COUNT_BYTES
 const AGAIN = 2 ** 47
 
 /** A connection to Redis as the sender of its messages. */
 class MessageSender {
   // Random, as two must never be taken for one.
-  readonly name = crypto.getRandomValues(Buffer.alloc(SENDER_BYTES))
+  readonly name = crypto.getRandomValues(Buffer.alloc(WORD))
   sent = 0
 }
 
@@ -28,7 +26,7 @@ class MessageSender {
  */
 class OutgoingMessage {
   /** The bytes a request sends. */
-  readonly id = Buffer.allocUnsafe(MESSAGE_ID_BYTES)
+  readonly id = Buffer.allocUnsafe(ID_BYTES)
   private again = false
 
   /** `lossy`: where a Cluster doesn't take it, it isn't sent again. */
@@ -38,27 +36,27 @@ class OutgoingMessage {
   sentBy(sender: MessageSender): void {
     if (this.again) return
     this.id.set(sender.name)
-    this.id.writeUIntBE(++sender.sent, SENDER_BYTES, COUNT_BYTES)
+    this.id.writeUIntBE(++sender.sent, WORD, COUNT_BYTES)
   }
 
   /** Its last try may have run: every later one has the same number. */
   mayHaveRun(): void {
     if (this.again) return
     this.again = true
-    this.id.writeUIntBE(AGAIN + this.id.readUIntBE(SENDER_BYTES, COUNT_BYTES), SENDER_BYTES, COUNT_BYTES)
+    this.id.writeUIntBE(AGAIN + this.id.readUIntBE(WORD, COUNT_BYTES), WORD, COUNT_BYTES)
   }
 
   /** The ids Redis can keep it under, once it may have run: its first try's, and a later one's. */
   keptIds(): [first: Buffer, later: Buffer] {
     const first = Buffer.from(this.id)
-    first.writeUIntBE(this.id.readUIntBE(SENDER_BYTES, COUNT_BYTES) - AGAIN, SENDER_BYTES, COUNT_BYTES)
+    first.writeUIntBE(this.id.readUIntBE(WORD, COUNT_BYTES) - AGAIN, WORD, COUNT_BYTES)
     return [first, this.id]
   }
 }
 
 function decodeMessageId(bytes: Buffer, at: number): MessageId {
   const sender = bytes.readBigUInt64BE(at)
-  const count = bytes.readUIntBE(at + SENDER_BYTES, COUNT_BYTES)
+  const count = bytes.readUIntBE(at + WORD, COUNT_BYTES)
   if (count >= AGAIN) return { sender, count: count - AGAIN, again: true }
   return { sender, count, again: false }
 }

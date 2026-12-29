@@ -2,6 +2,7 @@ export { KeepBudget, keptMsMax }
 export type { Keep }
 
 import { getBroadcastConfig } from 'telefunc/__internal'
+import { WORD, HEADER_BYTES } from './orderLayout.js'
 
 /** How Redis keeps a message for the servers that miss it: for at least `ms`, in a list of at most `listBytes`,
  *  0 where it isn't kept. */
@@ -13,7 +14,7 @@ function keptMsMax(): number {
 }
 
 /** What a message takes beside its payload, at most: its place, its ordering and its ids. */
-const FRAME_BYTES = 52
+const FRAME_BYTES = WORD + HEADER_BYTES
 
 /** What this server put aside in Redis within `config.broadcast.reconnectTimeout`, all keys together, counted here as
  *  Redis has no cheap total over its keys. It turns as a key's two lists do (`KEEP_LUA`). */

@@ -5,14 +5,9 @@ import { isOrdering } from 'telefunc/__internal'
 import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from './commands.js'
 import { assert } from './assert.js'
 import type { LaneFrame, LaneRoute } from './LaneHistory.js'
-import { decodeMessageId, MESSAGE_ID_BYTES, type MessageId } from './messageId.js'
+import { decodeMessageId, type MessageId } from './messageId.js'
+import { WORD, ID_AT, PREV_AT, HEADER_BYTES } from './orderLayout.js'
 
-// The ordering frame, as commands.ts's Lua writes it:
-// `[seq_hi][seq_lo][ts_hi][ts_lo]`, u32 big-endian words, then the commit's id and its
-// predecessor's on its lane, then the payload.
-const ID_AT = 16
-const PREV_AT = ID_AT + MESSAGE_ID_BYTES
-const ORDERING_FRAME_HEADER_BYTES = PREV_AT + MESSAGE_ID_BYTES
 const WORD_RANGE = 0x1_0000_0000
 
 /**
@@ -43,9 +38,9 @@ function decodeLaneFrame(
   }
   let place = 0
   if (placed) {
-    if (message.byteLength < at + 8) return null
+    if (message.byteLength < at + WORD) return null
     place = Number(message.readBigUInt64BE(at))
-    at += 8
+    at += WORD
   }
   const info = orderingAt(message, at)
   if (info === null) return null
@@ -57,7 +52,7 @@ function decodeLaneFrame(
     place,
     id,
     prev: decodeMessageId(message, at + PREV_AT),
-    payload: message.subarray(at + ORDERING_FRAME_HEADER_BYTES),
+    payload: message.subarray(at + HEADER_BYTES),
     info,
     token,
     via,
@@ -70,7 +65,7 @@ function decodeLaneFrame(
 function decodeRetainedFrame(frame: Buffer): { payload: Uint8Array; info: OrderingInfo } | null {
   const info = orderingAt(frame, 0)
   if (info === null || decodeMessageId(frame, ID_AT).count === 0) return null
-  return { payload: frame.subarray(ORDERING_FRAME_HEADER_BYTES), info }
+  return { payload: frame.subarray(HEADER_BYTES), info }
 }
 
 /** A kept message's id and ordering, from its ordering frame without the payload. */
@@ -83,10 +78,10 @@ function decodeKeptOrdering(header: Buffer): { id: MessageId; info: OrderingInfo
 /** The ordering of the ordering frame at `at`, or null where the frame is too short for
  *  one, or its ordering isn't one Telefunc's scripts write. */
 function orderingAt(message: Buffer, at: number): OrderingInfo | null {
-  if (message.byteLength < at + ORDERING_FRAME_HEADER_BYTES) return null
+  if (message.byteLength < at + HEADER_BYTES) return null
   const info = {
     seq: message.readUInt32BE(at) * WORD_RANGE + message.readUInt32BE(at + 4),
-    timestamp: message.readUInt32BE(at + 8) * WORD_RANGE + message.readUInt32BE(at + 12),
+    timestamp: message.readUInt32BE(at + WORD) * WORD_RANGE + message.readUInt32BE(at + WORD + 4),
   }
   if (!isOrdering(info)) return null
   return info
