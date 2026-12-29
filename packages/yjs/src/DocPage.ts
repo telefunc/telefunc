@@ -1,10 +1,11 @@
 export { DocPage }
 
+import type { ParticipantMeta } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import type * as Y from 'yjs'
-import type { Caret } from './carets.js'
+import type { Caret, NamedCaret } from './carets.js'
 import { SERVER_FELL_BEHIND } from './contracts.js'
 import { assertUsage, type DocPermissions, type Rule } from './permissions.js'
 import { caretsMessage, isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from './syncMessages.js'
@@ -19,6 +20,8 @@ type Owner = {
   onCaret: (caret: Caret) => void
   /** The page shows the carets of others from now on. */
   onWatch: () => void
+  /** The `meta` of a participant, whom this server may not know yet. */
+  metaOf: (me: string) => ParticipantMeta | undefined
 }
 
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
@@ -32,6 +35,8 @@ class DocPage {
   /** The carets that wait for the page to take the ones before. */
   private unsentCarets = new Map<string, Caret>()
   private isSendingCarets = false
+  /** What the page was told last of each participant. */
+  private readonly toldCarets = new Map<string, { caret: Caret; meta: ParticipantMeta }>()
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
 
@@ -89,18 +94,41 @@ class DocPage {
   /** One message at a time: a caret that moves meanwhile is sent once, where it is then. */
   sendCarets(carets: Caret[]): void {
     if (!this.isWatching) return
-    for (const caret of carets) this.unsentCarets.set(caret[0], caret)
-    if (!this.isSendingCarets) void this.sendUnsentCarets()
+    for (const caret of carets) if (this.isNews(caret)) this.unsentCarets.set(caret[0], caret)
+    if (this.unsentCarets.size > 0 && !this.isSendingCarets) void this.sendUnsentCarets()
+  }
+
+  private isNews(caret: Caret): boolean {
+    const [me, , state] = caret
+    if (state === null) return true
+    const meta = this.owner.metaOf(me)
+    // Told once their name is known
+    if (!meta) return false
+    const told = this.toldCarets.get(me)
+    return told?.caret !== caret || told.meta !== meta
   }
 
   private async sendUnsentCarets(): Promise<void> {
     this.isSendingCarets = true
     while (this.unsentCarets.size > 0 && !this.channel.isClosed && (await this.mayRead())) {
-      const carets = [...this.unsentCarets.values()]
+      const carets = [...this.unsentCarets.values()].map((caret) => this.named(caret))
       this.unsentCarets.clear()
       await this.deliver(caretsMessage(carets))
     }
     this.isSendingCarets = false
+  }
+
+  private named(caret: Caret): NamedCaret {
+    const [me, clientID, state] = caret
+    const meta = this.owner.metaOf(me)
+    const told = this.toldCarets.get(me)
+    if (state === null || !meta) {
+      this.toldCarets.delete(me)
+      return [me, clientID, null]
+    }
+    this.toldCarets.set(me, { caret, meta })
+    if (told?.meta === meta) return caret
+    return [...caret, meta]
   }
 
   sendEdit(message: Uint8Array): void {

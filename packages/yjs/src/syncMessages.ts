@@ -1,12 +1,12 @@
 export { updateMessage, readMessage }
 export { refusalMessage, readRefusal, takenBackMessage, isTakenBack }
-export { caretsMessage, readCarets, watchMessage, isWatch }
+export { caretsMessage, readCarets, readNamedCarets, watchMessage, isWatch }
 
 import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
 import * as sync from 'y-protocols/sync'
 import * as Y from 'yjs'
-import { caretsOf, type Caret } from './carets.js'
+import { caretsOf, type Caret, type NamedCaret } from './carets.js'
 
 function updateMessage(update: Uint8Array): Uint8Array {
   return encoding.encode((encoder) => sync.writeUpdate(encoder, update))
@@ -46,16 +46,27 @@ const CARETS = 4
 /** From a page: whether it shows the carets of others, which it is sent only then. */
 const WATCH = 5
 
-function caretsMessage(carets: Caret[]): Uint8Array {
+function caretsMessage(carets: NamedCaret[]): Uint8Array {
   return encoding.encode((encoder) => {
     encoding.writeVarUint(encoder, CARETS)
     encoding.writeVarString(encoder, JSON.stringify(carets))
   })
 }
 
+/** From a page. */
 function readCarets(message: Uint8Array): Caret[] | null {
   if (message[0] !== CARETS) return null
-  return caretsOf(decoding.readVarString(decoding.createDecoder(message.subarray(1))))
+  return caretsOf(jsonIn(message))
+}
+
+/** From the server. */
+function readNamedCarets(message: Uint8Array): NamedCaret[] | null {
+  if (message[0] !== CARETS) return null
+  return JSON.parse(jsonIn(message))
+}
+
+function jsonIn(message: Uint8Array): string {
+  return decoding.readVarString(decoding.createDecoder(message.subarray(1)))
 }
 
 function watchMessage(): Uint8Array {

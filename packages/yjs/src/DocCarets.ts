@@ -42,6 +42,11 @@ class DocCarets {
     for (const me of [...this.shown.keys()]) if (!this.pages.has(me)) this.set([me, 0, null])
   }
 
+  /** Someone joined, or has another `meta`. */
+  namesChanged(): void {
+    for (const [me, caret] of this.shown) this.changed.set(me, caret)
+  }
+
   takeChanges(): { changed: Caret[]; untold: Caret[] } {
     const { changed, untold } = this
     this.changed = new Map()

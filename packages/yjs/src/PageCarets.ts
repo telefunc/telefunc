@@ -2,16 +2,20 @@ export { PageCarets }
 
 import type { ClientReviverContext } from 'telefunc/client'
 import { Tick } from 'telefunc/__internal'
+import type { ParticipantMeta } from '@telefunc/room'
 import type { Caret } from './carets.js'
-import { caretsMessage, readCarets, watchMessage } from './syncMessages.js'
+import { caretsMessage, readNamedCarets, watchMessage } from './syncMessages.js'
 
 type Channel = Pick<ReturnType<ClientReviverContext['createChannel']>, 'isClosed' | 'sendBinary'>
+
+/** `state`: their awareness state, as JSON. */
+type OtherCaret = { clientID: number; state: string; meta: ParticipantMeta }
 
 /** The carets in a page's doc: those of the page's own participants, which it tells the server, and the others', which
  *  the server tells it once it watches. */
 class PageCarets {
-  /** The carets of others, by participant. */
-  readonly others = new Map<string, Caret>()
+  /** The carets of others, by participant, in the order they were first shown. */
+  readonly others = new Map<string, OtherCaret>()
   /** Also the ones taken away, which a message that was replaced may not have told. */
   private readonly own = new Map<string, Caret>()
   private readonly tick = new Tick(() => this.tellOwn())
@@ -39,12 +43,12 @@ class PageCarets {
 
   /** Whether the message was about carets. */
   receive(message: Uint8Array): boolean {
-    const carets = readCarets(message)
+    const carets = readNamedCarets(message)
     if (!carets) return false
-    for (const caret of carets) {
-      const [me, , state] = caret
+    for (const [me, clientID, state, newMeta] of carets) {
+      const meta = newMeta ?? this.others.get(me)?.meta ?? {}
       if (state === null) this.others.delete(me)
-      else this.others.set(me, caret)
+      else this.others.set(me, { clientID, state, meta })
     }
     this.changed()
     return true

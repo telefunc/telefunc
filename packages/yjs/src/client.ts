@@ -29,13 +29,13 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     channel.onClose(
       whileHeld(pageEdits, (pageEdits, err) => {
         const { doc } = pageEdits
+        doc._carets.disconnected()
         const hasEnded = !err || (err instanceof Abort && err.abortValue !== SERVER_FELL_BEHIND)
         if (hasEnded) {
           doc.destroy()
           return
         }
         keepLost(pageEdits)
-        doc._carets.disconnected()
         doc.emit('sync', [false, doc])
       }),
     )

@@ -9,14 +9,14 @@ async function onOpenDoc(id: string, userName: string) {
   Doc.allow(doc, { edit: true })
   Room.allow(room, { presence: true })
   const me = await room.join({ meta: { name: userName } })
-  return { room, doc, me }
+  return { doc, me }
 }
 
 /** For a page that joins later, or never. */
 async function onWatchDoc(id: string) {
   const room = await Room.getOrCreate(id)
   const doc = await Doc.open({ room, name: 'text' })
-  Room.allow(room, { join: true, presence: true })
+  Room.allow(room, { join: true, meta: true, presence: true })
   return { room, doc }
 }
 

@@ -1,6 +1,7 @@
 export { ServerDoc }
 export type { DocHome }
 
+import type { Room } from '@telefunc/room'
 import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, hostLocal, markHandled, reconnectWindow, Tick, unrefTimer } from 'telefunc/__internal'
@@ -19,7 +20,7 @@ import { updateMessage } from './syncMessages.js'
 /** `page` names the page, as it does for the rooms it was returned. */
 type PageEnd = { page: string; channel: ReturnType<ServerReplacerContext['createChannel']> }
 /** Which doc it is, in the life `inc` of its room, and where the app stores it. */
-type DocHome = { room: { readonly id: string }; inc: string; name: string; store: AppStore | null }
+type DocHome = { room: Room<any, any, any, any>; inc: string; name: string; store: AppStore | null }
 /** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
  *  one that `isNews`. */
 type Edit = { update: Uint8Array; origin: unknown; isNews: boolean }
@@ -40,6 +41,7 @@ class ServerDoc {
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
   private readonly carets = new DocCarets()
+  private readonly stopFollowing: () => void
   private readonly servers: Servers
   private readonly storage: DocStorage | null = null
   private isLeaving = false
@@ -84,6 +86,10 @@ class ServerDoc {
       })
     }
     this.doc.on('update', (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin))
+    this.stopFollowing = home.room.onChange(() => {
+      this.carets.namesChanged()
+      this.tick.due()
+    })
     this.opening = markHandled(this.open())
   }
 
@@ -176,6 +182,7 @@ class ServerDoc {
         this.tick.due()
       },
       onWatch: () => page.sendCarets(this.carets.forPage(page, this.carets.all)),
+      metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
     this.isAlone = false
     this.pages.add(page)
@@ -265,6 +272,7 @@ class ServerDoc {
   private end(): void {
     this.hasEnded = true
     this.forget()
+    this.stopFollowing()
     this.tick.stop()
   }
 

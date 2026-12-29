@@ -159,6 +159,8 @@ function YjsDemo() {
       const bob = await room.join({ meta: { name: 'Bob' } })
       doc.awareness(bob).setLocalStateField('caret', 7)
       await waitFor(() => peerNames(alice.awareness).includes('Bob at 7'))
+      await bob.updateMeta({ name: 'Rob' })
+      await waitFor(() => peerNames(alice.awareness).includes('Rob at 7'))
       const stillWatching = peerNames(watching)
       await bob.leave()
       await waitFor(() => peerNames(alice.awareness).length === 0)
