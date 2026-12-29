@@ -6,6 +6,7 @@ import {
   ChannelOverflowError,
   createDeferred,
   getBroadcastConfig,
+  Outage,
   markHandled,
   raceTimeout,
   unrefTimer,
@@ -69,8 +70,7 @@ type Line = {
   /** Why Redis couldn't take its last try: the next one goes alone. */
   outage: BackendError | null
   /** Since when it waits for a Redis that is away, null while it doesn't: a first connect isn't one. */
-  awaySince: number | null
-  retryDelay: number
+  away: Outage | null
 }
 
 /** What a waiting send takes beyond its message, its promises and callbacks, measured and rounded up. A participant's
@@ -78,8 +78,6 @@ type Line = {
 const WAITING_SEND_OVERHEAD_BYTES = 8 * 1024
 /** How long a send waits for our own new subscriptions on its channels. */
 const NEW_SUBSCRIPTION_WAIT_MS = 60_000
-const RETRY_DELAY_MIN_MS = 50
-const RETRY_DELAY_MAX_MS = 2_000
 
 /**
  * Where a send waits for its turn, in its queue's order, for one of two reasons:
@@ -140,7 +138,7 @@ class WaitingSends {
       return waiting.reject(unanswered(waiting) ?? overflowError())
     }
     const known = this.lines.get(queue)
-    const line = known ?? { queue, channels, sends: [], outage: null, awaySince: null, retryDelay: RETRY_DELAY_MIN_MS }
+    const line = known ?? { queue, channels, sends: [], outage: null, away: null }
     this.heldBytes += bytes
     // One that was on its way can fail after a later one began to wait.
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
@@ -174,12 +172,9 @@ class WaitingSends {
 
   /** Once Redis is back and no subscription is new, or none of the line's sends is left. */
   private async passable(line: Line): Promise<void> {
-    if (line.outage !== null) {
-      await this.untilExpired(line, sleep(line.retryDelay))
-      line.retryDelay = Math.min(line.retryDelay * 2, RETRY_DELAY_MAX_MS)
-    }
+    if (line.outage !== null && line.away !== null) await this.untilExpired(line, sleep(line.away.nextDelay()))
     while (!this.connection.isReady && line.sends.length > 0) {
-      if (this.connection.wasReady) line.awaySince ??= performance.now()
+      if (this.connection.wasReady) line.away ??= new Outage()
       try {
         await this.untilExpired(line, this.connection.nextReady())
       } catch (error) {
@@ -199,14 +194,15 @@ class WaitingSends {
 
   /** Once `back` settles, or each of the line's sends waited for Redis as long as it may. */
   private async untilExpired(line: Line, back: Promise<void>): Promise<void> {
-    if (line.awaySince === null) return back
+    const { away } = line
+    if (away === null) return back
     const isBack = markHandled(back.then(() => true))
     for (;;) {
       const [first] = line.sends
       if (first === undefined) return
-      const left = expiryOf(first, line.awaySince) - performance.now()
+      const left = away.expiresAt(first.madeAt) - performance.now()
       if (await raceTimeout(isBack, Math.max(0, left), () => false)) return
-      this.expire(line, line.awaySince)
+      this.expire(line, away)
     }
   }
 
@@ -237,7 +233,7 @@ class WaitingSends {
     if (!(await this.settleUnanswered(line))) return
     const [first] = line.sends
     if (line.outage === null || first === undefined) {
-      line.awaySince = null
+      line.away = null
       for (const waiting of line.sends.splice(0)) {
         this.heldBytes -= waiting.bytes
         void this.goAgain(waiting)
@@ -248,8 +244,7 @@ class WaitingSends {
     if (failure !== null) return this.foundAway(line, failure)
     this.leave(line, first)
     line.outage = null
-    line.awaySince = null
-    line.retryDelay = RETRY_DELAY_MIN_MS
+    line.away = null
   }
 
   private async goAgain(waiting: Waiting): Promise<void> {
@@ -308,13 +303,14 @@ class WaitingSends {
       for (const waiting of [...line.sends]) if (!waiting.outlastsOutage) this.giveUp(line, waiting, failure)
     }
     line.outage = failure
-    line.awaySince ??= performance.now()
+    line.away ??= new Outage()
   }
 
-  private expire(line: Line, awaySince: number): void {
+  private expire(line: Line, away: Outage): void {
     const now = performance.now()
     for (const waiting of [...line.sends]) {
-      if (expiryOf(waiting, awaySince) <= now) this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
+      if (away.expiresAt(waiting.madeAt) <= now)
+        this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
     }
   }
 
@@ -387,11 +383,6 @@ function canGoLater({ outlastsOutage, kept }: Send<unknown>, error: unknown): er
 function unanswered({ failure }: Waiting): BackendError | null {
   if (failure?.outcome === 'may-have-run') return failure
   return null
-}
-
-/** When `waiting` gave Redis, away since `awaySince`, `config.broadcast.reconnectTimeout`. */
-function expiryOf({ madeAt }: Waiting, awaySince: number): number {
-  return Math.max(madeAt, awaySince) + getBroadcastConfig().reconnectTimeout
 }
 
 function overflowError(): ChannelOverflowError {
