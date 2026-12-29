@@ -498,7 +498,7 @@ function testRefusedPresence() {
 }
 
 function testEndedConnection() {
-  test('Broadcast: a session whose connection to a key ended is told once that it may have missed messages, and gets what follows', async () => {
+  test("Broadcast: a session gets what was published while a key's Durable Object restarted, in order, and is told of no loss", async () => {
     await page.goto(getServerUrl() + '/ended-connection')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
@@ -508,33 +508,25 @@ function testEndedConnection() {
     await autoRetry(async () => expect(await state()).deep.equal({ received: [], reported: [] }))
     const key = await page.locator('#ended-connection-key').innerText()
     await fetch(`${getServerUrl()}/__reset-key?key=${key}`)
-    await autoRetry(async () => {
-      await page.click('#read')
-      expect(listOf(fieldOf(await state(), 'reported')).length).toBe(1)
-    })
     await page.click('#publish')
     await autoRetry(async () => {
       await page.click('#read')
-      expect(fieldOf(await state(), 'received')).deep.equal(['after'])
+      expect(await state()).deep.equal({ received: ['meanwhile', 'after'], reported: [] })
     })
-    expect(listOf(fieldOf(await state(), 'reported')).length).toBe(1)
   })
 }
 
 function testRefusedDelivery() {
-  test('Broadcast: a publish a session Durable Object refuses to take rejects, the other session still gets it, and the next publish reaches both', async () => {
+  test('Broadcast: a publish a session Durable Object refuses to take reaches it as it connects again, and the other session at once', async () => {
     const key = `refused-delivery:${Math.random()}`
     const regions = await sessionsInTwoRegions(key)
     const received = async () => (await regions.received()).map(textListOf)
-    const refused = await publishFromWorker(key, 'refused')
-    expect(refused.rejected).toContain('lost to 1/2 Durable Objects')
-    // And why: the refusing session's own error, as its relay caught it, marks included.
-    expect(refused.cause).toBe('Error: Test: the session refused the delivery')
-    expect(refused.causeRemote).toBe(true)
-    await autoRetry(async () => {
-      expect((await received()).map((got) => got.includes('refused')).sort()).deep.equal([false, true])
-    })
+    expect(await publishFromWorker(key, 'refused')).toBe(null)
     await regions.expectRecovery()
+    expect(await received()).deep.equal([
+      ['refused', 'after'],
+      ['refused', 'after'],
+    ])
     await regions.close()
   })
 }
@@ -550,8 +542,7 @@ function testKilledSession(setKilling: (active: boolean) => void) {
     await present(regions.sessions[0], "wnam's page").context().close()
     setKilling(true)
     try {
-      const killed = await publishFromWorker(key, 'kill')
-      expect(killed.rejected).toContain('lost to 1/2 Durable Objects')
+      await publishFromWorker(key, 'kill')
       // The subscriber died with the Durable Object: a new page in wnam subscribes again,
       // as the app would.
       regions.sessions[0] = await regions.open('p1', 'LAX', wnamSession)
@@ -681,8 +672,7 @@ async function sessionsInTwoRegions(key: string, { wnamSession }: { wnamSession?
       }),
     )
   const expectRecovery = async () => {
-    const delivered = { rejected: null, cause: null, causeRemote: null }
-    expect(await publishFromWorker(key, 'after')).deep.equal(delivered)
+    expect(await publishFromWorker(key, 'after')).toBe(null)
     await autoRetry(async () => {
       for (const got of await received()) expect(textListOf(got)).toContain('after')
     })
@@ -693,15 +683,11 @@ async function sessionsInTwoRegions(key: string, { wnamSession }: { wnamSession?
   return { sessions, open, received, expectRecovery, close }
 }
 
-/** Publishes `message` to `key` from the Worker: whether publish() rejected, with what and why. */
+/** Publishes `message` to `key` from the Worker: what publish() rejected with, or null. */
 async function publishFromWorker(key: string, message: string) {
   const query = new URLSearchParams({ key, message })
   const answer = await jsonOf(await fetch(`${getServerUrl()}/__refused-delivery-publish?${query}`))
-  return {
-    rejected: fieldOf(answer, 'rejected'),
-    cause: fieldOf(answer, 'cause'),
-    causeRemote: fieldOf(answer, 'causeRemote'),
-  }
+  return fieldOf(answer, 'rejected')
 }
 
 function testRoom() {
