@@ -1,4 +1,15 @@
-export { TAKE_PART, RELEASE_PART, CLOSE_PART, takePart, releasePart, releasePartsOf, readPart, closePart, partRecordIn }
+export {
+  TAKE_PART,
+  RELEASE_PART,
+  CLOSE_PART,
+  takePart,
+  releasePart,
+  releasePartsOf,
+  releasesOf,
+  readPart,
+  closePart,
+  partRecordIn,
+}
 
 // Who hosts each part of a room (`RoomPart`), one record per name. Its host saves what the
 // servers share, so a close waits for it, and for a while where the host stopped without a
@@ -122,12 +133,21 @@ async function releasePart(
 /** Nobody hosts what servers hosted under `leases`, which ended. */
 async function releasePartsOf(store: RoomStore, room: RoomIncarnationId, leases: readonly string[]): Promise<void> {
   const parts = await readPrefix(store, room, PART_CELL_PREFIX)
-  await eachInFlight(parts, async ([key, raw]) => {
-    const holder = partRecordIn(raw)?.holder
-    if (!holder || !leases.includes(holder.lease)) return
-    const name = decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
-    await releasePart(store, room, { name, claim: holder.claim, isGone: true })
+  await eachInFlight(releasesOf(parts, leases), async (release) => {
+    await releasePart(store, room, release)
   })
+}
+
+/** The release of each part in `cells` that a gone server hosted under one of `leases`. */
+function releasesOf(cells: ReadonlyMap<string, Uint8Array>, leases: readonly string[]): ReleasePartArgs[] {
+  const releases: ReleasePartArgs[] = []
+  for (const [key, raw] of cells) {
+    const holder = partRecordIn(raw)?.holder
+    if (!holder || !leases.includes(holder.lease)) continue
+    const name = decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
+    releases.push({ name, claim: holder.claim, isGone: true })
+  }
+  return releases
 }
 
 /** `now` is the authority's time. */
