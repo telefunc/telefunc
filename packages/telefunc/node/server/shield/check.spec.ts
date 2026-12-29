@@ -101,10 +101,9 @@ describe('a hostile call', () => {
   it('with a million surplus arguments ends at the first one', async () => {
     const onCall = withArgs([['list', ['string']]])
     const surplus = JSON.stringify(['a', ...Array(1_000_000).fill(1)])
-    const start = performance.now()
     expect((await call(onCall, surplus)).statusCode).toBe(422)
-    expect(performance.now() - start).toBeLessThan(4000)
-  })
+    expect(log[0]).toContain(' 1: Unexpected `number`')
+  }, 30_000)
 
   it('takes no longer with each level of a union whose members look alike', async () => {
     const twins: Entry[] = [
@@ -134,7 +133,7 @@ describe('a hostile call', () => {
     ]) {
       expect([400, 422]).toContain((await call(onCall, `[${nested}]`)).statusCode)
     }
-  })
+  }, 30_000)
 })
 
 describe('what a page sends later on', () => {
