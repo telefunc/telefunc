@@ -1,7 +1,7 @@
 export { AppStore }
 export type { DocStore }
 
-import { withoutContext } from '../server/withoutContext.js'
+import { withoutContext } from 'telefunc/__internal'
 import { assertUsage } from '../shared/assertUsage.js'
 
 /** Where your app stores a doc. The `load` and `save` of one user run for everyone who has the doc open, so
@@ -22,7 +22,7 @@ class AppStore {
   }
 
   async load(): Promise<Uint8Array | null> {
-    const bytes = await withoutContext(() => this.store.load())
+    const bytes = await withoutContext(async () => await this.store.load())
     assertUsage(
       bytes === null || bytes instanceof Uint8Array,
       'Doc.open() load should return the bytes that save stored, or null if there are none',
@@ -31,6 +31,6 @@ class AppStore {
   }
 
   async save(bytes: Uint8Array): Promise<void> {
-    await withoutContext(() => this.store.save(bytes))
+    await withoutContext(async () => await this.store.save(bytes))
   }
 }

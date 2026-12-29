@@ -2,9 +2,8 @@ export { askRule }
 export type { DocPermissions, Rule }
 
 import { Abort } from 'telefunc'
-import { handleCallbackBug } from 'telefunc/__internal'
+import { handleCallbackBug, withoutContext } from 'telefunc/__internal'
 import { assertUsage } from '../shared/assertUsage.js'
-import { withoutContext } from './withoutContext.js'
 
 /** Runs on the server: return `true` to allow it. */
 type Rule = () => boolean | Promise<boolean>
@@ -22,7 +21,7 @@ type DocPermissions = {
 /** A rule that throws allows nothing. */
 async function askRule(rule: Rule): Promise<{ isAllowed: boolean; abortValue?: unknown }> {
   try {
-    const isAllowed = await withoutContext(rule)
+    const isAllowed = await withoutContext(async () => await rule())
     assertUsage(typeof isAllowed === 'boolean', 'A function of Doc.allow() should return true or false')
     return { isAllowed }
   } catch (err) {
