@@ -35,6 +35,7 @@ import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/serve
 import { runs, STORES } from '../test/stores.js'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
 import { RedisConnection } from './RedisConnection.js'
+import { RedisRoomDriver } from './RedisRoomDriver.js'
 
 const CLOSED = 'Backend subscription closed'
 
@@ -506,6 +507,34 @@ for (const { text } of sent.sort((a, b) => a.seq - b.seq)) console.log(text)`,
         }
       }, 60_000)
     }
+
+    it(`${store.name}: the first check-in fails once the view is back, then its read of who is there: what it missed doesn't wait for the next heartbeat`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-check-in`
+      const room = await Room.create(id)
+      const told = heard(room)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await Room.join(id, { meta: { name: 'Bob' } })
+        at.subscriber.to('')
+        await atAnotherServer(
+          at.host,
+          id,
+          `const ana = await Room.join(id, { meta: { name: 'Ana' } })
+await ana.publish('missed')`,
+        )
+        for (const command of ['checkIn', 'readLaneOrder'] as const) {
+          vi.spyOn(RedisRoomDriver.prototype, command).mockRejectedValueOnce(new Error('the reply was lost'))
+        }
+        at.subscriber.to(at.host)
+        // The next heartbeat is up to 30 s away.
+        await vi.waitFor(() => expect(told).toEqual(['join Bob', 'join Ana', 'missed from Ana']), { timeout: 5_000 })
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
 
     it(`${store.name}: another person joined, and the only one left goes as the view comes back: it tells who joined first`, async () => {
       const at = await rows.reached(store)

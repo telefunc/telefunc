@@ -1,7 +1,7 @@
 export { RoomHeartbeat }
 
 import { getRoomPlane } from '../../backend/plane.js'
-import { unrefTimer } from 'telefunc/__internal'
+import { unrefTimer, type Outage } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
@@ -29,6 +29,8 @@ type RoomHeartbeatOptions = {
   /** Renews what this process told of its demand. */
   demandExchange: DemandExchange
   authority: AuthoritySync
+  /** While messages are held for what a check-in finds, with every lane back. */
+  held: () => Outage | undefined
 }
 
 /** Graceful departures use events; the heartbeat checks in with the room, which renews
@@ -43,6 +45,7 @@ class RoomHeartbeat {
   private ticking = false
   /** Whether something of the last check-in failed that no beat waits for. */
   private unfinished = false
+  private retry: ReturnType<typeof setTimeout> | null = null
 
   private readonly hosting: RoomHosting
   private readonly host: RoomHost
@@ -51,8 +54,9 @@ class RoomHeartbeat {
   private readonly lanePlan: LanePlan
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
+  private readonly held: RoomHeartbeatOptions['held']
 
-  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
+  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority, held }: RoomHeartbeatOptions) {
     this.hosting = hosting
     this.host = host
     this.incarnation = incarnation
@@ -60,6 +64,7 @@ class RoomHeartbeat {
     this.lanePlan = lanePlan
     this.demandExchange = demandExchange
     this.authority = authority
+    this.held = held
   }
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
@@ -74,9 +79,17 @@ class RoomHeartbeat {
     }
   }
 
-  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo. */
+  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo.
+   *  While messages are held for it, it goes again as soon as a send would. */
   sooner(): void {
     if (this.timer) this.beatEvery(ROOM_HEARTBEAT_INTERVAL_MS)
+    const outage = this.held()
+    if (outage === undefined || this.retry !== null) return
+    const again = () => {
+      this.retry = null
+      if (this.held() !== undefined) void this.checkInNow()
+    }
+    this.retry = unrefTimer(setTimeout(again, outage.nextDelay()))
   }
 
   private beatEvery(ms: number): void {
