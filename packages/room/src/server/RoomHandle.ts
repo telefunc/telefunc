@@ -259,7 +259,9 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
-    const member = { id, meta: this.model.metaOf(id) }
+    // A local replacement can leave before the next roster read tells its join.
+    const meta = this.model.metaOf(id) ?? this.localParticipants.get(id)?.meta
+    const member = { id, meta }
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     this.tellLeave(id, cause)
   }
