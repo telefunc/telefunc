@@ -60,13 +60,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
 
   /** This server gives the part up, and hosts it no more: all it did for it is done. */
   async leave(): Promise<void> {
-    const { run } = this
     this.isOpen = false
     this.watch(undefined)
     this.lane.stop()
-    this.endRun()
     this.replica.partLeft(this)
+    // It may be about to host the part
+    await this.taking?.catch(() => {})
+    const { run } = this
     if (run === null) return
+    this.endRun()
     try {
       await this.releaseClaim(run.claim)
     } catch (error) {
