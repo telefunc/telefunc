@@ -87,6 +87,9 @@ class LaneHistory {
   /** The history it follows, from its last start or a proof that its key lost
    *  nothing in a move: null before its first. */
   follows: string | null = null
+  /** When the last message it delivered was published, by Redis's clock; before its first, when it began, by this
+   *  server's. */
+  heardUntil = Date.now()
   private last = 0
   private tip = NO_ID
   private branch = 0
@@ -176,8 +179,10 @@ class LaneHistory {
     this.drain()
   }
 
-  /** Whether the lane delivered `start`'s commit, or started or stands at it. */
+  /** Whether the lane delivered `start`'s commit, or started or stands at it: once it has
+   *  one, it knows no start without. */
   knows({ place, id }: LaneStart): boolean {
+    if (id === NO_ID) return this.tip === NO_ID
     return (place === this.last && id === this.tip) || this.knowsAt(place, id)
   }
 
@@ -258,6 +263,7 @@ class LaneHistory {
     const rewound = this.rewindPending || frame.place <= this.last
     this.rewindPending = false
     this.follow(frame, frame.prev, branch)
+    this.heardUntil = frame.info.timestamp
     frame.via.deliver(frame, rewound)
   }
 
@@ -329,6 +335,7 @@ class LaneHistory {
       if (start.place < this.last) this.rewindPending = true
       this.follow(start, null, ++this.branches)
       this.tipOwed = start.id !== NO_ID
+      rest = [...early].sort((a, b) => a.place - b.place)
     }
     for (const frame of rest) this.offer(frame, passed(frame))
   }

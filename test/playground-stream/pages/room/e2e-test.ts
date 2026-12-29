@@ -2518,9 +2518,9 @@ function testRoomRedisSubscriberDropped() {
   )
   testRoomScenario<{ reported: string[]; arrivedAfter: number }>(
     'rewound',
-    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it goes on with the new history, and none reports a loss",
+    "room and broadcast: a failover rewinds Redis across a server's dropped subscriber connection: each lane that delivered past it goes on with the new history, and only the two it has nothing of report a loss",
     (r) => {
-      expect(r.reported).deep.equal([])
+      expect(r.reported.length).toBe(2)
       expect(r.arrivedAfter).toBe(3)
       expectLog('Redis subscriber connection closed')
     },
