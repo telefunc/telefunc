@@ -13,6 +13,9 @@ import { NamedTypes } from './NamedTypes.js'
 import type { Program, Questions } from './Program.js'
 import { inside, type At, type Task, type TypeQueue } from './TypeQueue.js'
 
+/** The method that gives the items of a `Map`, `[key, value]`, and of a `Set` */
+const ITERATORS = { map: 'entries', set: 'values' }
+
 /** Reads one type at a time: the types that it's made of go to the queue. */
 class TypeReader {
   readonly declarations: Declarations
@@ -118,32 +121,20 @@ class TypeReader {
     return Object.fromEntries(refs)
   }
 
-  /** What `forEach((value, key) => {})` passes for a `Map`, a `Set`, or a type that extends them */
-  private *readCollection(name: 'map' | 'set', properties: readonly Symbol[], at: At): Questions<Entry> {
+  /** The type of the items is the `T` of the `Iterator<T>` that `entries()` or `values()` returns. A type that extends
+   *  `Map` can have other type arguments than `Map` itself. */
+  private *readCollection(kind: 'map' | 'set', properties: readonly Symbol[], at: At): Questions<Entry> {
     const { checker } = this.program
-    const forEach = properties.find((property) => property.name === 'forEach')
-    assert(forEach)
-    for (const [callback] of yield* this.getParameterTypes(yield* checker.getTypeOfSymbol.gen(forEach))) {
-      assert(callback)
-      for (const [value, key] of yield* this.getParameterTypes(callback)) {
-        // A type may have further signatures, for example one that only passes the value.
-        if (!value || !key) continue
-        const item = inside(at, '[]')
-        if (name === 'set') return { kind: 'set', item: this.queue.add(value, item) }
-        const keyRef = this.queue.add(key, inside(item, '0'))
-        return { kind: 'map', key: keyRef, value: this.queue.add(value, inside(item, '1')) }
-      }
-    }
-    assert(false)
-  }
-
-  private *getParameterTypes(callable: Type): Questions<Type[][]> {
-    const { checker } = this.program
-    const lists: Type[][] = []
-    for (const signature of yield* checker.getSignaturesOfType.gen(callable, SignatureKind.Call)) {
-      lists.push(yield* checker.getTypeOfSymbol.gen(yield* signature.getParameters.gen()))
-    }
-    return lists
+    const method = properties.find(({ name }) => name === ITERATORS[kind])
+    assert(method)
+    const methodType = yield* checker.getTypeOfSymbol.gen(method)
+    const [signature] = yield* checker.getSignaturesOfType.gen(methodType, SignatureKind.Call)
+    assert(signature)
+    const iterator = yield* signature.getReturnType.gen()
+    assert(iterator.isTypeReference())
+    const [item] = yield* checker.getTypeArguments.gen(iterator)
+    assert(item)
+    return { kind, item: this.queue.add(item, inside(at, '[]')) }
   }
 }
 

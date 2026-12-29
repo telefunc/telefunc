@@ -20,8 +20,7 @@ type Entry =
   | { kind: 'template'; texts: string[]; placeholders: string[] }
   | { kind: 'object'; fields: Record<string, Ref>; indexes?: { key: Ref; value: Ref }[] }
   | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
-  | { kind: 'map'; key: Ref; value: Ref }
-  | { kind: 'set'; item: Ref }
+  | { kind: 'map' | 'set'; item: Ref }
   | { kind: 'union'; members: Ref[] }
   | { kind: 'live'; value: Ref; later: Record<string, Ref> }
   | { kind: 'unreadable'; reason: string }
@@ -76,7 +75,7 @@ class TypeTable {
           last: this.getAll(entry.last ?? []),
         }))
       case 'map':
-        return new CollectionType(Map, () => new ListType(() => ({ first: this.getAll([entry.key, entry.value]) })))
+        return new CollectionType(Map, () => this.get(entry.item))
       case 'set':
         return new CollectionType(Set, () => this.get(entry.item))
       case 'union':

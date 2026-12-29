@@ -247,8 +247,9 @@ describe('what a page sends later on', () => {
       { kind: 'list', first: [], rest: 2 },
       { kind: 'object', fields: { cb: 3 } },
       { kind: 'live', value: 'function', later: { return: 'number' } },
-      { kind: 'map', key: 'string', value: 5 },
+      { kind: 'map', item: 6 },
       { kind: 'live', value: 'function', later: { return: 'string' } },
+      { kind: 'list', first: ['string', 5] },
     ]
     const received: any[] = []
     const onCall = withArgs(table, async (...args) => void received.push(...args))

@@ -128,13 +128,10 @@ export function onCall<K extends keyof User, T extends User, E extends keyof Eve
   },
   {
     name: 'types that extend Map and Set',
-    code: `interface Scores extends Map<string, number> {}
-interface Ids extends ReadonlySet<number> {
-forEach(visit: (id: number) => void): void
-forEach(visit: (id: number, sameId: number, ids: ReadonlySet<number>) => void, thisArg?: unknown): void
-}
-export function onCall(a: Scores, b: Ids) {}`,
-    accepted: ["new Map([['a', 1]]), new Set([1])"],
+    code: `interface Groups<V> extends Map<V, V[]> {}
+class Ids extends Set<number> {}
+export function onCall(a: Groups<string>, b: Ids) {}`,
+    accepted: ["new Map([['a', ['b']]]), new Set([1])"],
     refused: ["new Map([['a', 'b']]), new Set([1])", "new Map(), new Set(['a'])"],
   },
   {

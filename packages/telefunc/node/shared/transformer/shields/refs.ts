@@ -28,7 +28,6 @@ function replaceRefs(entry: Entry, replace: Replace): Entry {
       return list
     }
     case 'map':
-      return { ...entry, key: replace(entry.key), value: replace(entry.value) }
     case 'set':
       return { ...entry, item: replace(entry.item) }
     case 'union':
