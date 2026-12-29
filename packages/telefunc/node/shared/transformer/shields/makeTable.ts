@@ -44,9 +44,7 @@ class TableMaker {
 
   /** Each reference can append another entry to process. */
   finish(): Entry[] {
-    for (let index = 0; index < this.entries.length; index++) {
-      const entry = this.entries[index]
-      assert(entry)
+    for (const [index, entry] of this.entries.entries()) {
       this.entries[index] = replaceRefs(entry, (ref) => this.add(ref))
     }
     return this.entries
@@ -59,7 +57,7 @@ class TableMaker {
   }
 
   private findNeeded(): Set<number> {
-    const parents = new Map<Ref, number[]>()
+    const parents = new Map<number, number[]>()
     const needed = new Set<number>()
     for (const [index, { definition }] of this.types.entries()) {
       if (typeof definition !== 'object') continue
@@ -69,35 +67,23 @@ class TableMaker {
       }
       for (const ref of getRefs(definition)) {
         const child = this.followAliases(ref)
-        getOrCreate(parents, child, () => []).push(index)
+        if (typeof child === 'number') getOrCreate(parents, child, () => []).push(index)
       }
     }
 
-    // Work up from each function or channel to the objects and lists that contain it.
-    const pending = [...needed]
+    // Work up from functions and channels. The set visits each parent added during the loop once.
     const compared = new Set<number>()
-    while (pending.length > 0) {
-      const index = pending.pop()
-      assert(index !== undefined)
+    for (const index of needed) {
       if (this.getEntry(index).kind === 'union') compared.add(index)
-      for (const parent of parents.get(index) ?? []) {
-        if (needed.has(parent)) continue
-        needed.add(parent)
-        pending.push(parent)
-      }
+      for (const parent of parents.get(index) ?? []) needed.add(parent)
     }
 
     // Work down from those unions because even a nested field can tell two members apart.
-    const toCompare = [...compared]
-    while (toCompare.length > 0) {
-      const index = toCompare.pop()
-      assert(index !== undefined)
+    for (const index of compared) {
+      needed.add(index)
       for (const ref of getRefs(this.getEntry(index))) {
         const child = this.followAliases(ref)
-        if (typeof child === 'string' || compared.has(child)) continue
-        compared.add(child)
-        needed.add(child)
-        toCompare.push(child)
+        if (typeof child === 'number') compared.add(child)
       }
     }
     return needed
