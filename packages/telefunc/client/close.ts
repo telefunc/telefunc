@@ -1,4 +1,4 @@
-export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable }
+export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable, CLOSE_HANDLERS }
 export type { CloseHandler }
 
 import { assert, assertUsage } from '../utils/assert.js'

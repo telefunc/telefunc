@@ -10,10 +10,10 @@ import { createDeferred, type Deferred } from '../../../../utils/createDeferred.
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
-import { setAbortController } from '../../../../client/abort.js'
 import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
-import { setCloseHandlers, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
+import { setCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
+import { markResult } from '../../../../client/markResult.js'
 import { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
@@ -37,6 +37,8 @@ type CallContext = {
   telefuncFilePath?: string
   abort: CallAbort
   requestCloseHandlers: CloseHandler[]
+  /** An argument, such as a callback or a stream, sends or receives through a channel. */
+  usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
   callAgain: ClientReviverContext['callAgain']
@@ -80,10 +82,10 @@ async function parseResponse(
     for (const close of callContext.requestCloseHandlers) void close()
     throw err
   }
-  const value = await revive(body, callContext, connection, streamReader)
+  const { value, isLive } = await revive(body, callContext, connection, streamReader)
   if (!isObject(value)) return value
   const { ret } = value
-  makeAbortable(ret, callContext)
+  markReturned(ret, callContext, isLive)
   return { ret }
 }
 
@@ -101,6 +103,7 @@ function answerReviver(
       telefuncFilePath,
       abort,
       requestCloseHandlers: [],
+      usesChannels: false,
       extensionResponseTypes,
       extensionLazyResponseTypes,
       callAgain,
@@ -118,16 +121,13 @@ async function parseAnswer(
   callContext: CallContext,
   connection: ClientConnectionOptions,
 ): Promise<unknown> {
-  const value = await revive(await answer, callContext, connection, null)
-  makeAbortable(value, callContext)
+  const { value, isLive } = await revive(await answer, callContext, connection, null)
+  markReturned(value, callContext, isLive)
   return value
 }
 
-/** `abort()` and `close()` take the value a call returned. */
-function makeAbortable(ret: unknown, callContext: CallContext): void {
-  if (!isObjectOrFunction(ret)) return
-  setAbortController(ret, callContext.abort.controller)
-  addCloseHandlers(ret, callContext.requestCloseHandlers)
+function markReturned(ret: unknown, { abort, requestCloseHandlers }: CallContext, isLive: boolean): void {
+  markResult(ret, { controller: abort.controller, closeHandlers: requestCloseHandlers, isLive })
 }
 
 async function readText(response: Response, abort: CallAbort): Promise<string> {
@@ -147,7 +147,8 @@ async function revive(
   callContext: CallContext,
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
-): Promise<unknown> {
+): Promise<{ value: unknown; isLive: boolean }> {
+  let isLive = callContext.usesChannels
   /** What this response handed out: the page can have the same object from an earlier one. */
   const handedOutHere = new WeakSet<object>()
 
@@ -207,6 +208,7 @@ async function revive(
     }
 
     assert(isObjectOrFunction(value))
+    isLive = true
     let handedOut = value
     if (!unwrapped) handedOut = wrapProxy(value)
     // A call's promise may resolve to a generator, which `close()` ends once the wrapper is collected
@@ -233,7 +235,7 @@ async function revive(
     for (const close of allCloseHandlers) close()
     throw err
   }
-  return parsed
+  return { value: parsed, isLive }
 }
 
 /** The extensions' response types, with those of each lazy extension whose

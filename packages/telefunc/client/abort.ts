@@ -1,4 +1,4 @@
-export { abort, setAbortController }
+export { abort, setAbortController, ABORT_CONTROLLER }
 
 import { assertUsage } from '../utils/assert.js'
 
