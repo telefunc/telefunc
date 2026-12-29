@@ -19,17 +19,19 @@ describe('addExtensionImports()', () => {
     )
   })
 
-  it('adds none for an import that TypeScript removes', () => {
-    const tsx = '/root/pages/index.tsx'
-    expect(add("import { type Config } from 'telefunc/client'", false, tsx)).toBe(undefined)
-    expect(add("import { Config } from 'telefunc/client'\nexport const config: Config = {}", false, tsx)).toBe(
-      undefined,
-    )
-    for (const moduleId of [tsx, '/root/pages/index.cts']) {
-      expect(add("import { config } from 'telefunc/client'\nconfig.headers = {}", false, moduleId)).toContain(
-        '@telefunc/a/client',
-      )
+  it('adds none for an import of types', () => {
+    for (const code of [
+      "import type { Config } from 'telefunc/client'",
+      "import { type Config } from 'telefunc/client'",
+      "export { type Config } from 'telefunc/client'",
+    ]) {
+      expect(add(code, false, '/root/pages/index.tsx')).toBe(undefined)
     }
+  })
+
+  it('adds them for `export … from` and `import()`', () => {
+    expect(add("export { config } from 'telefunc/client'")).toContain('@telefunc/a/client')
+    expect(add("const client = await import('telefunc/client')")).toContain('@telefunc/a/client')
   })
 
   it('adds the server side to server modules only', () => {

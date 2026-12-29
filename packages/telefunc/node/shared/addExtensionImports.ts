@@ -1,7 +1,5 @@
 export { addExtensionImports }
 
-import { ts } from 'ts-morph'
-import { isTypeScriptFile } from '../../utils/isTypeScriptFile.js'
 import { getExtensionImports, type Extensions } from './extensionImports.js'
 import { getMagicString } from './getMagicString.js'
 import { parseModule } from './parseModule.js'
@@ -22,38 +20,19 @@ function addExtensionImports(code: string, id: string, extensions: Extensions, i
   return getMagicStringResult()
 }
 
-/** What the module imports, also with `export … from` and `import()`. In TypeScript, without what only types need. */
+/** What the module imports, also with `export … from` and `import()`, without the imports of types. */
 function getImports(code: string, id: string): string[] {
-  if (!isTypeScriptFile(id)) return getSpecifiers(parseModule(code, id))
-  let imports: string[] = []
-  const readImports = (file: ts.SourceFile) => {
-    imports = getSpecifiers(file)
-    return file
+  const { staticImports, staticExports, dynamicImports } = parseModule(code, id).module
+  const imports: string[] = []
+  for (const { moduleRequest, entries } of staticImports) {
+    if (entries.length === 0 || entries.some(({ isType }) => !isType)) imports.push(moduleRequest.value)
   }
-  ts.transpileModule(code, {
-    // TypeScript would turn the imports of a `.cts` file into `require()`
-    fileName: id.replace(/\.cts$/, '.ts'),
-    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
-    transformers: { after: [() => readImports] },
-  })
+  for (const { moduleRequest, isType } of staticExports.flatMap(({ entries }) => entries)) {
+    if (moduleRequest && !isType) imports.push(moduleRequest.value)
+  }
+  for (const { moduleRequest } of dynamicImports) {
+    // Without the quotes
+    imports.push(code.slice(moduleRequest.start + 1, moduleRequest.end - 1))
+  }
   return imports
-}
-
-function getSpecifiers(file: ts.SourceFile): string[] {
-  const specifiers: string[] = []
-  // Not recursive: minified code can nest thousands of expressions
-  const nodes: ts.Node[] = [file]
-  for (const node of nodes) {
-    const specifier = getSpecifier(node)
-    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.push(specifier.text)
-    ts.forEachChild(node, (child) => {
-      nodes.push(child)
-    })
-  }
-  return specifiers
-}
-
-function getSpecifier(node: ts.Node): ts.Expression | undefined {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0]
 }

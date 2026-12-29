@@ -1,61 +1,76 @@
 export { getExportList }
 export type { ExportList }
 
-import { ts } from 'ts-morph'
+import type {
+  BindingPattern,
+  BindingRestElement,
+  Declaration,
+  ExportDefaultDeclarationKind,
+  ExportNamedDeclaration,
+  ModuleExportName,
+} from 'oxc-parser'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { parseModule } from '../parseModule.js'
 
 type ExportList = { exportName: string; localName: string | null }[]
 
-const { SyntaxKind } = ts
-
 /** The values that a `.telefunc.js` file exports. */
 function getExportList(src: string, filePath: string): ExportList {
-  const file = parseModule(src, filePath)
-  return file.statements.flatMap((statement) => {
-    if (!ts.isExportDeclaration(statement)) return getDeclaredExports(statement)
-    assertNoReExport(statement, file)
-    return getListedExports(statement)
+  return parseModule(src, filePath).program.body.flatMap((statement) => {
+    if (statement.type === 'ExportDefaultDeclaration') {
+      return [{ exportName: 'default', localName: getDefaultName(statement.declaration) }]
+    }
+    if (statement.type !== 'ExportNamedDeclaration' && statement.type !== 'ExportAllDeclaration') return []
+    if (statement.exportKind === 'type') return []
+    // A re-export creates no local binding for the generated code to reference.
+    assertUsage(
+      statement.type === 'ExportNamedDeclaration' && !statement.source,
+      `The telefunc file ${filePath} contains \`${src.slice(statement.start, statement.end)}\` which isn't supported — define telefunctions in the .telefunc file itself instead of re-exporting them. If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462`,
+    )
+    return getNamedExports(statement)
   })
 }
 
-// A re-export creates no local binding for the generated code to reference.
-function assertNoReExport(statement: ts.ExportDeclaration, file: ts.SourceFile) {
-  assertUsage(
-    !statement.moduleSpecifier || statement.isTypeOnly,
-    `The telefunc file ${file.fileName} contains \`${statement.getText(file)}\` which isn't supported — define telefunctions in the .telefunc file itself instead of re-exporting them. If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462`,
-  )
+function getDefaultName(declaration: ExportDefaultDeclarationKind): string | null {
+  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') return null
+  return declaration.id?.name ?? null
 }
 
-/** Those of `export { onFoo, onBar as onBaz }`. */
-function getListedExports({ isTypeOnly, exportClause }: ts.ExportDeclaration): ExportList {
-  if (isTypeOnly || !exportClause || !ts.isNamedExports(exportClause)) return []
-  return exportClause.elements
-    .filter((specifier) => !specifier.isTypeOnly)
-    .map(({ name, propertyName }) => ({ exportName: name.text, localName: (propertyName ?? name).text }))
+function getNamedExports({ declaration, specifiers }: ExportNamedDeclaration): ExportList {
+  if (declaration) return getDeclaredNames(declaration).map((name) => ({ exportName: name, localName: name }))
+  return specifiers
+    .filter(({ exportKind }) => exportKind !== 'type')
+    .map(({ exported, local }) => ({ exportName: toText(exported), localName: toText(local) }))
 }
 
-/** Those of `export function onFoo() {}`. */
-function getDeclaredExports(statement: ts.Statement): ExportList {
-  if (ts.isExportAssignment(statement)) return [{ exportName: 'default', localName: null }]
-  if (!ts.canHaveModifiers(statement)) return []
-  const modifiers = ts.getModifiers(statement)?.map(({ kind }) => kind) ?? []
-  if (!modifiers.includes(SyntaxKind.ExportKeyword) || modifiers.includes(SyntaxKind.DeclareKeyword)) return []
-  if (ts.isVariableStatement(statement)) {
-    const names = statement.declarationList.declarations.flatMap(getNames)
-    return names.map((name) => ({ exportName: name, localName: name }))
-  }
-  if (!ts.isFunctionDeclaration(statement) && !ts.isClassDeclaration(statement)) return []
-  // The signatures of an overloaded function have no body
-  if (ts.isFunctionDeclaration(statement) && !statement.body) return []
-  const localName = statement.name?.text ?? null
-  if (modifiers.includes(SyntaxKind.DefaultKeyword)) return [{ exportName: 'default', localName }]
-  assert(localName)
-  return [{ exportName: localName, localName }]
+/** None for a type, nor for the signatures of an overloaded function. */
+function getDeclaredNames(declaration: Declaration): string[] {
+  if (declaration.type === 'VariableDeclaration') return declaration.declarations.flatMap(({ id }) => getNames(id))
+  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') return []
+  assert(declaration.id)
+  return [declaration.id.name]
 }
 
 /** Several for `const { onFoo, onBar } = createTelefunctions()`. */
-function getNames({ name }: ts.VariableDeclaration | ts.BindingElement): string[] {
-  if (ts.isIdentifier(name)) return [name.text]
-  return [...name.elements].filter(ts.isBindingElement).flatMap(getNames)
+function getNames(pattern: BindingPattern | BindingRestElement): string[] {
+  switch (pattern.type) {
+    case 'Identifier':
+      return [pattern.name]
+    case 'AssignmentPattern':
+      return getNames(pattern.left)
+    case 'RestElement':
+      return getNames(pattern.argument)
+    case 'ArrayPattern':
+      return pattern.elements.filter((element) => element !== null).flatMap(getNames)
+    case 'ObjectPattern':
+      return pattern.properties.flatMap((property) => {
+        if (property.type === 'RestElement') return getNames(property)
+        return getNames(property.value)
+      })
+  }
+}
+
+function toText(name: ModuleExportName): string {
+  if (name.type === 'Literal') return name.value
+  return name.name
 }

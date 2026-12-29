@@ -17,7 +17,7 @@
     "@brillout/vite-plugin-server-entry": "^0.7.25",
     "crossws": "^0.4.17",
     "magic-string": "^0.30.17",
-    "ts-morph": "^26.0.0",
+    "oxc-parser": "^0.163.0",
     "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
