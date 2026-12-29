@@ -1,7 +1,7 @@
 export { TypeReader }
 
-import { SignatureKind, TypeFlags } from 'typescript/async'
-import type { Signature, Symbol, TemplateLiteralType, Type, UnionType } from 'typescript/async'
+import { SignatureKind, SymbolFlags, TypeFlags } from 'typescript/async'
+import type { Symbol, TemplateLiteralType, Type, UnionType } from 'typescript/async'
 import { assert } from '../../../../../utils/assert.js'
 import { getAt } from '../../../../../utils/getAt.js'
 import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
@@ -21,8 +21,6 @@ const ARGUMENT = { position: 'argument', stopsBuild: true } as const
 const SCHEMA_ARGUMENT = { position: 'schemaArgument', stopsBuild: false } as const
 const RETURNED = { position: 'returned', stopsBuild: false } as const
 
-type Telefunction = { name: string; symbol: Symbol; signatures: readonly Signature[] }
-
 /** Reads types, each with all that it's made of. */
 class TypeReader {
   readonly found: FoundTypes
@@ -35,9 +33,20 @@ class TypeReader {
     this.functions = new FunctionReader(program, this.found, this.lists)
   }
 
-  async readTelefunction({ name, symbol, signatures }: Telefunction): Promise<Ref> {
-    const { declarations, namedTypes } = this.program
-    const path = [name]
+  /** A telefunction by its exported name, or `undefined` for what isn't a function. */
+  async readExport(exported: Symbol): Promise<Ref | undefined> {
+    const { checker, declarations, namedTypes } = this.program
+    let symbol = exported
+    if (symbol.flags & SymbolFlags.Alias) symbol = await checker.getAliasedSymbol(symbol)
+    if (!(symbol.flags & SymbolFlags.Value)) return undefined
+    const path = [exported.name]
+    const type = await checker.getTypeOfSymbol(symbol)
+    if (type.flags & TypeFlags.Any) {
+      this.found.problem ??= { path, type, reason: "isn't known to TypeScript" }
+    }
+    const signatures = await checker.getSignaturesOfType(type, SignatureKind.Call)
+    if (signatures.length === 0) return undefined
+
     let argument: At = { path, ...ARGUMENT }
     if (await declarations.isShielded(symbol, namedTypes.shield)) argument = { path, ...SCHEMA_ARGUMENT }
     const returned: At = { path, ...RETURNED }

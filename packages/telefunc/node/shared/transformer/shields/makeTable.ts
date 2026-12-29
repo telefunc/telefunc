@@ -5,7 +5,7 @@ import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
 import type { FoundType } from './compiler/FoundTypes.js'
-import type { TelefuncFileTypes } from './compiler/readTelefuncFile.js'
+import type { TelefuncFileTypes } from './compiler/readTypes.js'
 import { getRefs, replaceRefs } from './refs.js'
 
 /** `telefunctions` gives the place of each one's type, by the name of its export. */
