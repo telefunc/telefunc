@@ -504,7 +504,7 @@ function testRefusedPresence() {
 }
 
 function testEndedConnection() {
-  test("Broadcast: a session gets what was published while a key's Durable Object restarted, in order, and is told of no loss", async () => {
+  async function subscribe() {
     await page.goto(getServerUrl() + '/ended-connection')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
@@ -513,11 +513,29 @@ function testEndedConnection() {
     await page.click('#subscribe')
     await autoRetry(async () => expect(await state()).deep.equal({ received: [], reported: [] }))
     const key = await page.locator('#ended-connection-key').innerText()
-    await fetch(`${getServerUrl()}/__reset-key?key=${key}`)
+    const read = async () => {
+      await page.click('#read')
+      return await state()
+    }
+    return { url: `${getServerUrl()}/__reset-key?key=${key}`, read }
+  }
+
+  test("Broadcast: a session gets what was published while a key's Durable Object restarted, in order, and is told of no loss", async () => {
+    const { url, read } = await subscribe()
+    expect((await fetch(url)).status).toBe(204)
     await page.click('#publish')
     await autoRetry(async () => {
-      await page.click('#read')
-      expect(await state()).deep.equal({ received: ['meanwhile', 'after'], reported: [] })
+      expect(await read()).deep.equal({ received: ['meanwhile', 'after'], reported: [] })
+    })
+  })
+
+  test('Broadcast: a delivery fails after the connection breaks and the key restarts before the subscriber returns', async () => {
+    const { url, read } = await subscribe()
+    expect((await fetch(`${url}&cut=during`)).status).toBe(204)
+    await autoRetry(async () => {
+      const state = await read()
+      expect(fieldOf(state, 'received')).deep.equal([])
+      expect(listOf(fieldOf(state, 'reported')).length).toBe(1)
     })
   })
 }

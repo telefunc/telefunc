@@ -190,9 +190,9 @@ class ConnectedServers {
    *  went out since a server took it. It is marked who doesn't get it. */
   follow(scopes: readonly string[], at: number): number[] {
     this.marks.messageSent()
-    for (const [session, { scopes: taken, marked }] of this.cutOff) {
+    for (const [session, { scopes: taken }] of this.cutOff) {
       const missing = scopes.some((scope) => taken.has(scope) && !this.takers.get(scope)?.placements.has(session))
-      if (missing && !marked) this.markMissed(session)
+      if (missing) this.markMissed(session)
     }
     return scopes.map((scope) => {
       const taken = this.takers.get(scope)
@@ -215,11 +215,13 @@ class ConnectedServers {
   reconnect(sessions: readonly string[], kept: boolean): void {
     for (const session of sessions) {
       const connected = this.servers.get(session)
-      if (connected === undefined) continue
-      this.drop(connected)
-      this.cut(connected)
+      if (connected !== undefined) {
+        this.drop(connected)
+        this.cut(connected)
+        this.owner.serverEnded(serverOf(connected.connection), 'broke')
+      }
+      // The socket may have closed before the delivery failed.
       if (kept) this.markMissed(session)
-      this.owner.serverEnded(serverOf(connected.connection), 'broke')
     }
   }
 
@@ -240,7 +242,8 @@ class ConnectedServers {
 
   private markMissed(session: string): void {
     const cutOff = this.cutOff.get(session)
-    if (cutOff !== undefined) cutOff.marked = true
+    if (cutOff === undefined || cutOff.marked) return
+    cutOff.marked = true
     this.marks.missedBy(session)
   }
 

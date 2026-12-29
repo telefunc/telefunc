@@ -85,6 +85,13 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
   private testEffect(frame: Frame): (() => unknown) | null {
     if (frame.kind !== 'deliver') return null
     const { delivery } = frame
+    const key = delivery.routes[0]?.key
+    if (key?.startsWith('ended-connection:') && payloadText(delivery).includes('in flight')) {
+      return async () => {
+        await keyAuthority(key).telefuncDurableObjectCall('test:cut', '', [])
+        throw new Error('Test: the session refused the delivery')
+      }
+    }
     const refused = delivery.routes.find(({ key }) => /^refused-delivery:|inbox:/.test(key))?.key
     const refuses = refused !== undefined && payloadText(delivery).includes('refused')
     if (refuses && !refusedDeliveries.has(refused)) {
@@ -107,6 +114,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
   override async telefuncDurableObjectCall(name: string, method: string, args: unknown[]) {
+    if (name === 'test:cut') {
+      // The authority sees the failure first. The session learns of it when the authority resets.
+      const [socket] = this.ctx.getWebSockets()
+      return this.webSocketError(present(socket, 'the subscriber'))
+    }
     if (name === 'test:reset') this.ctx.abort('Test: the object was reset')
     const room = name === 'room-directory' ? args[0] : null
     const object = this.ctx.id.name ?? null
@@ -145,6 +157,7 @@ type TelefuncDurableObjectWithRpcs = new (
   ctx: DurableObjectState,
   env: Env,
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
+  webSocketError(socket: WebSocket): void
   fetch(request: Request): Promise<Response>
   telefuncLink(): SessionLink
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
@@ -157,7 +170,7 @@ function withTestRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObj
   return base
 }
 function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithRpcs {
-  const methods = ['fetch', 'telefuncLink', 'telefuncDurableObjectCall']
+  const methods = ['webSocketError', 'fetch', 'telefuncLink', 'telefuncDurableObjectCall']
   return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
 }
 const realNow = Date.now
@@ -263,18 +276,21 @@ app.all('/__room-call-from-worker', async (c) => {
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
   return c.body(null, 204)
 })
-// Test-only: resets the authority of `?key=`, which ends every connection open to it, and
-// publishes to the key before one can be open again.
+function keyAuthority(key: string) {
+  const namespace = exports.TelefuncDurableObject
+  return namespace.get(namespace.idFromName(`telefunc:broadcast:authority:${key}`))
+}
+
 app.all('/__reset-key', async (c) => {
   const key = present(c.req.query('key'), 'a key')
-  const namespace = exports.TelefuncDurableObject
-  const authority = namespace.get(namespace.idFromName(`telefunc:broadcast:authority:${key}`))
+  const cut = c.req.query('cut')
+  if (cut === 'during') await Broadcast.publish(key, 'in flight')
   try {
-    await authority.telefuncDurableObjectCall('test:reset', '', [])
+    await keyAuthority(key).telefuncDurableObjectCall('test:reset', '', [])
   } catch {
     // Its reset fails the call.
   }
-  await Broadcast.publish(key, 'meanwhile')
+  if (!cut) await Broadcast.publish(key, 'meanwhile')
   return c.body(null, 204)
 })
 // Test-only: the run the backlog page asked for, as its telefunction recorded it; a POST says the page is stalled.
