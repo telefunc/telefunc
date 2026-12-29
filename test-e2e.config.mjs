@@ -34,7 +34,7 @@ function getCiJobs() {
     // Vitest
     {
       name: 'Vitest',
-      command: 'pnpm run test:units',
+      command: 'pnpm run test:units && pnpm run test:shield',
       setups: [ubuntu, ubuntuOldest],
     },
 

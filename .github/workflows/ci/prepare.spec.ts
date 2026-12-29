@@ -8,7 +8,7 @@ describe('prepare()', () => {
       [
         {
           "groups": null,
-          "jobCmd": "pnpm run test:units",
+          "jobCmd": "pnpm run test:units && pnpm run test:shield",
           "jobName": "Vitest",
           "jobSetups": [
             {
