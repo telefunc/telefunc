@@ -197,6 +197,8 @@ class ServerConnection {
         if (tookBy(answer)) this.tookByOperation(opened, attempt)
         return answer
       } catch (error) {
+        // The scope refused is another attempt's, which ended: the next connection opens without it.
+        if (error instanceof ScopeRefused) continue
         const reason = retry.reasonFor(error)
         const delay = retry.delayAfter(error)
         // A copy of a call the object didn't answer may still reach it, on this connection.
