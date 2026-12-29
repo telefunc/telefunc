@@ -103,6 +103,11 @@ class AuthoritySync {
     return this.covered
   }
 
+  /** A check-in found the room closed. */
+  roomClosed(): void {
+    this.owner.applyControl({ __r: 'closed' })
+  }
+
   /** A check-in found the stored meta at `seq`: read again only once it is past the view's. */
   async checkMeta(seq: number): Promise<void> {
     if (seq <= this.model.metaSeq && !this.model.metaWaiting) return
@@ -297,7 +302,7 @@ class AuthoritySync {
     let stored: StoredRoomMeta | null = null
     if (config !== null) stored = await readRoomMeta(store, id, config)
     if (stored === null) {
-      this.owner.applyControl({ __r: 'closed' })
+      this.roomClosed()
       return false
     }
     this.owner.applyControl({ __r: 'update', seq: stored.seq, meta: stored.entries })

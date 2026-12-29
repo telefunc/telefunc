@@ -84,8 +84,7 @@ class RoomHeartbeat {
     const before = this.authority.coveredSeq
     const check = await this.hosting.checkIn()
     if (check === null) {
-      // Reads that the room closed.
-      await this.authority.reconcileMeta(getRoomPlane().direct)
+      this.authority.roomClosed()
       return
     }
     await allSettledOrThrow([
