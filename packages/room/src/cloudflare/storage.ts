@@ -112,7 +112,6 @@ function initSchema(sql: SqlStore): void {
     CREATE TABLE IF NOT EXISTS handoff
       (inc TEXT NOT NULL, seq INTEGER NOT NULL, lane_key TEXT NOT NULL, ts INTEGER NOT NULL, payload BLOB NOT NULL,
        resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq));
-    DROP TABLE IF EXISTS stored_answer;
     CREATE TABLE IF NOT EXISTS join_answer
       (scope TEXT PRIMARY KEY, inc TEXT NOT NULL, commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT,
        kept_until INTEGER NOT NULL) WITHOUT ROWID;
