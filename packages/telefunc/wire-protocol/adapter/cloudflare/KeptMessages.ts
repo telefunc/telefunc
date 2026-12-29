@@ -102,16 +102,19 @@ class KeptMessages {
     for (const [scope, place] of after) if (goneBefore && place.run !== this.run) gapped.add(scope)
     const messages: (MissedMessage & { bytes: number })[] = []
     for (const lane of this.lanes.values()) {
-      const wanted = lane.scopes.filter((scope) => after.has(scope))
-      if (wanted.length === 0) continue
       let from = Infinity
-      for (const scope of wanted) {
-        const at = this.atOf(after.get(scope) ?? FIRST_PLACE)
+      for (const scope of lane.scopes) {
+        const place = after.get(scope)
+        if (place === undefined) continue
+        const at = this.atOf(place)
         if (lane.droppedAt > at) gapped.add(scope)
         from = Math.min(from, at)
       }
-      for (const { at, ...message } of lane.messages) {
-        if (at > from) messages.push({ ...message, scopes: lane.scopes, place: this.placeOf(at) })
+      if (from === Infinity) continue
+      for (const entry of lane.messages) {
+        if (entry.at <= from) continue
+        const { payload, info, id, bytes, at } = entry
+        messages.push({ payload, info, id, bytes, scopes: lane.scopes, place: this.placeOf(at) })
       }
     }
     messages.sort((a, b) => a.place.at - b.place.at)
