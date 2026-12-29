@@ -225,7 +225,7 @@ function dmReplyOf(bytes: Uint8Array): RoomDmAckEnvelope {
 }
 
 /** A departed member's record, kept while its leave settles: why it left and, where who
- *  removed it knew its meta, its join. */
+ *  removed it knew its meta and it wasn't too large, its join. */
 type Departure = { cause: WireLeaveCause; join?: Extract<RoomCtrlEnvelope, { __r: 'join' }> }
 
 function departureOf(bytes: Uint8Array): Departure {

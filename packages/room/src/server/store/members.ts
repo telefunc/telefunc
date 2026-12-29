@@ -80,7 +80,7 @@ const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-
   },
 }
 
-/** `meta`: the member's, where who removes it knows it. */
+/** `meta`: the member's, where who removes it knows it and it isn't too large. */
 type LeaveArgs = { id: string; meta?: ParticipantMeta; cause: WireLeaveCause }
 
 /** A leave: the member's record, identity marker, lease mark, meta, DM replies,
