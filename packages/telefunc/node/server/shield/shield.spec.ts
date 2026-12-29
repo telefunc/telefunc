@@ -1,4 +1,4 @@
-import { __applyShield, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
+import { __applyShield, buildShieldValidators, shield, shieldApply, shieldToHumandReadable } from '../shield.js'
 import type { StandardSchemaV1 } from './standardSchema.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { getContext, provideTelefuncContext } from '../context/getContext.js'
@@ -334,6 +334,35 @@ describe('shield', () => {
     )
     expect(shieldApply(myTelefunction, [{ a: 0 }])).toBe('[root] > [tuple: element 1] is of wrong type')
     expect(shieldApply(myTelefunction, [])).toBe('[root] > [tuple: element 0] is `undefined` but should be `object`.')
+  })
+
+  it('a change may keep what the type does not declare, in an object of the same type', () => {
+    const t = shield.type
+    const user = t.or({ kind: t.const('guest'), at: { x: t.number } }, { kind: t.const('host'), at: { y: t.number } })
+    const roles = t.optional(t.array({ name: t.string }))
+    const ctx = { telefunctionName: 'onTest', shieldErrors: { dev: false, prod: false } }
+    const validate = buildShieldValidators({ data: [{ user, roles }] }, ctx).get('data')
+    const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
+    const previous = {
+      user: guest,
+      roles: [
+        { name: 'a', id: 1 },
+        { name: 'b', id: 2 },
+      ],
+      id: 1,
+    }
+    const isAccepted = (change: object) => validate?.change({ ...previous, ...change }, previous) === true
+
+    expect(isAccepted({})).toBe(true)
+    expect(isAccepted({ user: { ...guest, at: { x: 2 } } })).toBe(true)
+    expect(isAccepted({ user: { ...guest, kind: 'host', at: { y: 1 } } })).toBe(true)
+    expect(isAccepted({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })).toBe(true)
+    expect(isAccepted({ id: 2 })).toBe(false)
+    expect(isAccepted({ isAdmin: true })).toBe(false)
+    expect(isAccepted({ user: { ...guest, isAdmin: true } })).toBe(false)
+    expect(isAccepted({ roles: [{ name: 'c', id: 3 }] })).toBe(false)
+    expect(isAccepted({ user: { ...guest, kind: 'host' } })).toBe(false)
+    expect(validate?.(previous)).not.toBe(true)
   })
 
   function testTypescriptBuiltin() {

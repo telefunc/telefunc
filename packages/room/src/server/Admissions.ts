@@ -109,13 +109,17 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
-   *  holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). */
+  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
+   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
+   *  hook runs once that call answered (`afterJoin()`). */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<void> {
     const { actor, id, meta, identity } = admission
-    const rule = pageRule(this.owner, 'join', actor)
-    if (rule !== null) await rule({ id, meta, identity })
+    const checkJoin = pageRule(this.owner, 'join', actor)
+    if (checkJoin !== null) await checkJoin({ id, meta, identity })
+    if (Object.keys(meta).length > 0) {
+      const checkMeta = pageRule(this.owner, 'meta', actor)
+      if (checkMeta !== null) await checkMeta({ id, meta: null, identity }, meta)
+    }
     hold()
     await this.commitAdmission(store, admission)
   }

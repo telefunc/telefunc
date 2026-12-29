@@ -32,6 +32,7 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
 import { getRawContext, restoreContext, type Context } from './context/context.js'
 import pc from '@brillout/picocolors'
+import { addKept, isKept, isListing, verifyChange } from './shield/keptFields.js'
 import {
   assertShieldArg,
   isStandardSchema,
@@ -93,17 +94,25 @@ function logInvalidData(name: string, wrongType: string, ctx: ShieldValidatorCtx
 function buildShieldValidators(entries: ShieldMap, ctx: ShieldValidatorCtx): ShieldValidators {
   const validators: ShieldValidators = new Map()
   for (const [name, shield] of Object.entries(entries)) {
-    validators.set(name, (...values) => {
-      const res = verifyOuter(shield, values)
+    const logged = (res: true | string) => {
       if (res !== true) logInvalidData(name, res, ctx)
       return res
-    })
+    }
+    const verify = (...values: unknown[]) => verifyOuter(shield, values)
+    const validate = (...values: unknown[]) => logged(verify(...values))
+    const change = (value: unknown, previous: unknown) => logged(verifyChange(value, previous, verify))
+    validators.set(name, Object.assign(validate, { change }))
   }
   return validators
 }
 
 /** A shield validator — returns `true` on success, or a formatted error string on failure. */
-type ShieldValidator = (...values: unknown[]) => true | string
+type ShieldValidator = {
+  (...values: unknown[]): true | string
+  /** Also accepts a field that the type doesn't declare, if `previous` has it with the same value, where an object of that
+   *  type may be. */
+  change(value: unknown, previous: unknown): true | string
+}
 /** Map of named shield validators for a single value (e.g. a channel's 'data' and 'ack' validators). */
 type ShieldValidators = Map<string, ShieldValidator>
 /** Request-local binding: per-value shield maps. Built once per request by walking the return value. */
@@ -333,10 +342,12 @@ function verifyObject(
   if (!isPlainObject(arg)) {
     return errorMessage(breadcrumbs, getTypeName(arg), 'object')
   }
+  if (isListing()) return listFields(obj, arg, breadcrumbs, others)
   for (const key of unique([...Object.keys(obj), ...Object.keys(arg)])) {
     let verifier = obj[key]
     let keyBreadcrumbs = `${breadcrumbs} > [object: value of key \`${key}\`]`
     if (!Object.hasOwn(obj, key)) {
+      if (!others && isKept(obj, key, arg[key])) continue
       verifier = others
       keyBreadcrumbs = sentKeyBreadcrumbs(breadcrumbs, key)
       // A key that the verifier doesn't declare is refused, also if its value is `undefined`
@@ -348,6 +359,21 @@ function verifyObject(
     }
   }
   return true
+}
+
+/** Notes the fields that `obj` doesn't declare, for `isKept()`. Never `true`, so that a union asks each of its members. */
+function listFields(
+  obj: Record<string, unknown>,
+  arg: Record<string, unknown>,
+  breadcrumbs: string,
+  others?: unknown,
+): string {
+  for (const [key, value] of Object.entries(arg)) {
+    if (Object.hasOwn(obj, key)) verifyRecursive(obj[key], value, breadcrumbs)
+    else if (others) verifyRecursive(others, value, breadcrumbs)
+    else addKept(obj, key, value)
+  }
+  return `${breadcrumbs} is listed`
 }
 
 /** Why the input is invalid, `true` to pass the input itself, or the value to pass and whether it lacks an input field */

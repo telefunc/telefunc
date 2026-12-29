@@ -1,10 +1,18 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
+export {
+  PendingDmReplies,
+  roomResult,
+  receiveFromPage,
+  assertShield,
+  assertChange,
+  admitsPresence,
+  closeAfterReconnectWindow,
+}
 export type { StubEndpoint }
 
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { ShieldValidationError, type ShieldValidator } from 'telefunc'
+import { ShieldValidationError, type ShieldValidator, type ShieldValidators } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
@@ -15,8 +23,8 @@ assertIsNotBrowser()
 /** A stub's channel to its page, and the shields of what the page sends on it. */
 type StubEndpoint = {
   end: ServerBroadcastEnd
-  publishShield?: ShieldValidator
-  presenceShield?: ShieldValidator
+  /** By the names `RoomShield` gives them. */
+  validators: ShieldValidators
 }
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
@@ -92,11 +100,18 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }
 
-/** The publish shield validates a page's Room data at ingress only. */
-function assertPublishShield(validate: ShieldValidator | undefined, data: unknown): void {
-  if (!validate) return
-  const result = validate(data)
-  if (result !== true) throw new ShieldValidationError(result)
+/** Refuses a value of a page that doesn't fit the room's type. */
+function assertShield(validate: ShieldValidator | undefined, value: unknown): void {
+  assertValid(validate?.(value))
+}
+
+/** The same for a value that replaces `previous`. */
+function assertChange(validate: ShieldValidator | undefined, value: unknown, previous: unknown): void {
+  assertValid(validate?.change(value, previous))
+}
+
+function assertValid(result: true | string | undefined): void {
+  if (typeof result === 'string') throw new ShieldValidationError(result)
 }
 
 /** The presence a page sent for its member `id`, `null` for none. */

@@ -1,6 +1,7 @@
 export { RoomHandle }
 export type { RoomHandleOptions }
 
+import type { ShieldValidator } from 'telefunc'
 import { type ChannelPublishAck, handleCallbackBug, MemoryAccount, type OrderingInfo } from 'telefunc/__internal'
 import { assert, assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
@@ -62,6 +63,9 @@ type RoomHandleOptions = {
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
   hosting: RoomHosting
 }
+
+/** A member's request, and the shield of a page's meta. */
+type MemberCall = { actor: Actor; id: string; req: MemberRequest; metaShield?: ShieldValidator }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
@@ -174,14 +178,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async perform({ actor, id, req }: { actor: Actor; id: string; req: MemberRequest }): Promise<unknown> {
+  async perform({ actor, id, req, metaShield }: MemberCall): Promise<unknown> {
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta } })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta }, metaShield })
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs } })
+        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs }, metaShield })
       case 'req-dm':
         return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':
