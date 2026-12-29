@@ -457,18 +457,6 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  packages/tanstack-query:
-    devDependencies:
-      '@tanstack/query-core':
-        specifier: ^5.0.0
-        version: 5.101.0
-      telefunc:
-        specifier: link:../telefunc
-        version: link:../telefunc
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-
   packages/telefunc:
     dependencies:
       '@brillout/import':
@@ -890,9 +878,6 @@ importers:
       '@tanstack/ai-react':
         specifier: ^0.7.7
         version: 0.7.15(@tanstack/ai@0.13.0)(@types/react@19.2.14)(react@19.2.4)
-      '@tanstack/react-query':
-        specifier: ^5.95.2
-        version: 5.101.0(react@19.2.4)
       '@telefunc/redis':
         specifier: workspace:*
         version: link:../../packages/redis
@@ -902,9 +887,6 @@ importers:
       '@telefunc/rxjs':
         specifier: workspace:*
         version: link:../../packages/rxjs
-      '@telefunc/tanstack-query':
-        specifier: workspace:*
-        version: link:../../packages/tanstack-query
       '@telefunc/yjs':
         specifier: workspace:*
         version: link:../../packages/yjs

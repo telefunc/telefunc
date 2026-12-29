@@ -15,4 +15,5 @@ const redirects = {
   '/telefunc': '/serve',
   '/server': '/Telefunc',
   '/shield-config': '/shield',
+  '/tanstack-query': '/live#tanstack-query',
 } as const satisfies Config['redirects']
