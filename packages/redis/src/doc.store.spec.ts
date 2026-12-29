@@ -113,7 +113,7 @@ await holds('milk')`,
       expect({ savesBefore, saves: saved.times }).toEqual({ savesBefore: 0, saves: 1 })
     }, 60_000)
 
-    it(`${store.name}: is saved by neither once it is closed, so the app can delete it`, async () => {
+    it(`${store.name}: saves the last edit as it closes and nothing after that, so the app can delete it`, async () => {
       const admin = await reached(store)
       const id = `doc-closed-${i}`
       const elsewhere = atAnotherServer(
@@ -130,12 +130,14 @@ console.log(saves)`,
       const { room, saved, text } = await openHere(admin, id)
       text.insert(0, 'milk ')
       await Doc.close({ room, name: 'text' })
+      const closed = await storedText(admin, id)
       await admin.del(`app:${id}`)
       const [savesElsewhere] = await elsewhere
       const stored = await storedText(admin, id)
       admin.disconnect()
 
-      expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '1' })
+      expect(closed).toBe('milk eggs ')
+      expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '2' })
     }, 60_000)
 
     it(`${store.name}: an edit in a doc kept after the last page left stays out of its replacement`, async () => {

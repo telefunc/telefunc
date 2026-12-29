@@ -78,9 +78,12 @@ class Doc extends PageDoc {
     doc[PERMISSIONS] = { edit, read }
   }
 
-  /** Closes a doc for everyone who has it open. Await it before you delete the doc: `save` doesn't run after it. */
+  /** Closes a doc for everyone who has it open, and saves what isn't saved yet. `save` doesn't run after it: await it
+   *  before you delete what you stored. */
   static async close({ room, name }: DocName): Promise<void> {
     assertName(name)
+    const { inc } = await roomIncarnationOf(room)
+    await ServerDoc.handIn({ inc, name })
     await closePart(room, name)
   }
 }

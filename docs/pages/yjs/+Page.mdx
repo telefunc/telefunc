@@ -221,9 +221,9 @@ doc.onError(() => toast('Your last change was undone'))
 ```
 
 
-## Delete a document
+## Close a document
 
-Close a document before you delete it. It then closes for everyone, and `save` doesn't run again:
+`Doc.close()` closes a document for everyone. It saves what isn't saved yet, and `save` doesn't run again after it. So close a document before you delete it:
 
 ```ts
 // Editor.telefunc.ts

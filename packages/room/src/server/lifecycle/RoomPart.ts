@@ -10,6 +10,7 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '../lanes/LaneSubscription.js'
 import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
 import type { RoomReplica } from '../RoomReplica.js'
+import { PART_SAVE_MS } from '../common/constants.js'
 import { partCellKey } from '../store/cells.js'
 import { readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
@@ -81,17 +82,18 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return this.record !== null && this.record.turn > this.record.closes + 1
   }
 
-  /** Before the host saves: whether it still hosts the part, which nobody is closing. Of a
-   *  store that is away, or a room that closed, it learns nothing else. */
+  /** Before the host saves: whether it still hosts the part, and `closePart()` waits for the
+   *  save. Of a store that is away, or a room that closed, it learns nothing else. */
   async mayStillSave(): Promise<boolean> {
     const { run } = this
     if (run === null) return false
     try {
-      const { record } = await readPart(getRoomPlane().direct, this.replica.incarnation, this.name)
+      const { record, now } = await readPart(getRoomPlane().direct, this.replica.incarnation, this.name)
       // The store named this run once: what it says is newer, or a failover took that back
       if (this.isHost && record?.holder?.claim !== run.claim) this.rewound()
       this.told(record)
-      return this.run === run && record?.closing === undefined
+      if (this.run !== run) return false
+      return record?.closing === undefined || record.closing - now >= PART_SAVE_MS
     } catch {
       return true
     }

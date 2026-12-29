@@ -50,10 +50,14 @@ class ServerDoc {
 
   /** This server's copy, shared by every call of `Doc.open()`. */
   static of(home: DocHome): ServerDoc {
-    // Per channel host: a Cloudflare session Durable Object has docs of its own
-    const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
-    const key = JSON.stringify([home.inc, home.name])
+    const serverDocs = serverDocsHere()
+    const key = keyOf(home)
     return getOrCreate(serverDocs, key, () => new ServerDoc(home, () => serverDocs.delete(key)))
+  }
+
+  /** Resolves once the server that saves the doc has every edit made here. */
+  static async handIn(doc: { inc: string; name: string }): Promise<void> {
+    await serverDocsHere().get(keyOf(doc))?.handIn()
   }
 
   private constructor(
@@ -217,6 +221,12 @@ class ServerDoc {
     return true
   }
 
+  private async handIn(): Promise<void> {
+    this.flush()
+    if (this.isOpening || this.servers.isHost || !this.servers.isAhead) return
+    await this.servers.agree().catch(handleCallbackBug)
+  }
+
   private get isSaver(): boolean {
     return !this.isOpening && (this.servers.isHost || this.isAlone)
   }
@@ -261,7 +271,7 @@ class ServerDoc {
     }
   }
 
-  /** `closed`: nothing is saved any more. Otherwise what isn't saved still is, which needs no room. */
+  /** What isn't saved still is: after `closed` once, by the host, otherwise without the room. */
   private async endAs(cause: PartEnd): Promise<void> {
     if (this.hasEnded) return
     this.flush()
@@ -341,4 +351,13 @@ function updatesWithin(maxBytes: number, edits: Edit[]): Uint8Array[] {
     bytes = update.byteLength
   }
   return groups.map((updates) => Y.mergeUpdates(updates))
+}
+
+/** Per channel host: a Cloudflare session Durable Object has docs of its own. */
+function serverDocsHere(): Map<string, ServerDoc> {
+  return hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
+}
+
+function keyOf({ inc, name }: { inc: string; name: string }): string {
+  return JSON.stringify([inc, name])
 }

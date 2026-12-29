@@ -98,11 +98,12 @@ class DocStorage {
     await this.saved()
   }
 
-  /** Begins no save any more, and resolves once the one under way ended or took too long. */
+  /** The doc closes: saves at once what isn't saved, and begins no save after that. */
   async stop(): Promise<void> {
     this.isStopped = true
     this.endPause()
     await this.running
+    if (this.unsavedSince !== null && this.owner.isSaver()) await this.save().catch(handleCallbackBug)
   }
 
   private get mustSave(): boolean {
@@ -152,7 +153,7 @@ class DocStorage {
       this.unsavedSince = null
       return
     }
-    if (!(await this.owner.mayStillSave()) || this.isStopped) {
+    if (!(await this.owner.mayStillSave())) {
       this.unsavedSince = Date.now()
       return
     }
