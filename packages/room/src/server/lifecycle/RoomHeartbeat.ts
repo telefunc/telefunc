@@ -56,24 +56,15 @@ class RoomHeartbeat {
   private readonly authority: AuthoritySync
   private readonly held: RoomHeartbeatOptions['held']
 
-  constructor({
-    replicaLease,
-    host,
-    incarnation,
-    model,
-    lanePlan,
-    demandExchange,
-    authority,
-    held,
-  }: RoomHeartbeatOptions) {
-    this.replicaLease = replicaLease
-    this.host = host
-    this.incarnation = incarnation
-    this.model = model
-    this.lanePlan = lanePlan
-    this.demandExchange = demandExchange
-    this.authority = authority
-    this.held = held
+  constructor(options: RoomHeartbeatOptions) {
+    this.replicaLease = options.replicaLease
+    this.host = options.host
+    this.incarnation = options.incarnation
+    this.model = options.model
+    this.lanePlan = options.lanePlan
+    this.demandExchange = options.demandExchange
+    this.authority = options.authority
+    this.held = options.held
   }
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
