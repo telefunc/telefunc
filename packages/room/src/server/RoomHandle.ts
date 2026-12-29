@@ -97,6 +97,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private _wasHeld = false
   /** Its run of the room's host ended: it takes no participant more. */
   private ended = false
+  /** Resolves once whoever that run joined has left. */
+  private joinedLeft: Promise<unknown> = Promise.resolve()
 
   constructor({ replica, lanePlan, roster, incomingDemand, acks, hosting, claim }: RoomHandleOptions) {
     this.replica = replica
@@ -201,13 +203,15 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.admissions.abandonAll()
     this.state.dropListeners()
     const { inc } = this.replica.incarnation
+    const leaving: Promise<void>[] = []
     for (const id of [...this.localParticipants.keys()]) {
-      if (id !== inc) void this.removeDepartedMember(id)
+      if (id !== inc) leaving.push(this.removeDepartedMember(id))
       else {
         this.memberLeft(id, { type: 'left' })
         this.replica.release(id, this)
       }
     }
+    this.joinedLeft = Promise.all(leaving)
   }
 
   /** A request of a participant here, which server code made. */
@@ -248,8 +252,12 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
-    // The host stays in the room: leaving it is handing it over.
-    if (id === this.replica.incarnation.inc) return await this.replica.host.handOver(this.claim)
+    // The host stays in the room: leaving it is handing it over, and whoever its run joined leaves.
+    if (id === this.replica.incarnation.inc) {
+      await this.replica.host.handOver(this.claim)
+      await this.joinedLeft
+      return
+    }
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
     this.model.applyLeave(id, cause)
   }
