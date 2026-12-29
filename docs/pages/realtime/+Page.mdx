@@ -1,14 +1,18 @@
 import { Link } from '@brillout/docpress'
 
-Open your to-do list in two tabs. Add something in one, and the other doesn't know. In this chapter you fix that by changing what a function returns.
+Keep your to-do list in sync across tabs. When you add a to-do in one tab, the other gets it too.
 
 ## 1. Prepare your database
 
-Install `@telefunc/live`, and wrap your database with it once. <Link href="/live#1-install-it" /> has the lines for yours.
+```shell
+npm install @telefunc/live @tanstack/react-query
+```
+
+Replace `src/prisma/db.ts` with the <Link href="/live#2-wrap-your-database">Prisma example</Link>. Then <Link href="/live#put-it-online">include the Postgres query parser in your Nitro build</Link>.
 
 ## 2. Make the list live
 
-Return the rows from your query so the page gets each to-do’s ID and text. End the query with `.live()`:
+Replace `src/TodoList.telefunc.ts`. End the read with `.live()` to keep the rows up to date. The write only needs to return the new to-do.
 
 ```ts ts-only
 // src/TodoList.telefunc.ts
@@ -16,6 +20,7 @@ Return the rows from your query so the page gets each to-do’s ID and text. End
 
 import { shield } from 'telefunc'
 import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
 import { Text } from './Todo'
 
 export async function onLoad() {
@@ -25,15 +30,29 @@ export async function onLoad() {
 
 export const onNewTodo = shield(Text, async (text) => {
   const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
+  return await db.orm.public.Todo.create({ text, userId: user.id })
 })
 ```
 
-`onNewTodo` writes to the database as before, and says nothing about realtime.
-
 ## 3. Watch it in the browser
 
-Read the list with [TanStack Query](https://tanstack.com/query), and wrap your function with `watch()`. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
+In `src/main.tsx`, add a [TanStack Query](https://tanstack.com/query) client above `createRoot(...)`.
+
+```tsx ts-only
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+const client = new QueryClient()
+```
+
+Wrap the existing `<App />` in the provider.
+
+```tsx ts-only
+<QueryClientProvider client={client}>
+  <App />
+</QueryClientProvider>
+```
+
+Replace `src/TodoList.tsx`. `watch(onLoad)` keeps the list up to date, so `add` can use the saved to-do for a confirmation.
 
 ```tsx ts-only
 // src/TodoList.tsx
@@ -41,6 +60,9 @@ Read the list with [TanStack Query](https://tanstack.com/query), and wrap your f
 
 import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
+import { useState } from 'react'
+import { NetworkError } from 'telefunc/client'
+import { Text } from './Todo'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
@@ -48,15 +70,30 @@ export default function TodoList() {
     queryKey: ['todos'],
     queryFn: watch(onLoad), // [!code highlight]
   })
+  const [message, setMessage] = useState('')
+
   async function add(form: FormData) {
-    await onNewTodo(String(form.get('text')))
+    const result = Text.safeParse(form.get('text'))
+    if (!result.success) return setMessage(result.error.issues[0].message)
+    try {
+      const todo = await onNewTodo(result.data)
+      setMessage(`Added ${todo.text}`)
+    } catch (err) {
+      if (err instanceof NetworkError) {
+        setMessage('Reload when you reconnect. Your to-do may already be there.')
+        return
+      }
+      setMessage('Could not save your to-do.')
+    }
   }
 
   return (
     <form action={add}>
-      <input name="text" required maxLength={200} />
+      <h1>My to-dos</h1>
+      <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
-      <ul>
+      <p role="status">{message}</p>
+      <ul style={{ width: 'fit-content', margin: '1em auto', textAlign: 'left' }}>
         {todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}
       </ul>
     </form>
@@ -64,18 +101,18 @@ export default function TodoList() {
 }
 ```
 
-Add a to-do in one tab, and it appears in the other. Your permission check still runs each time the list is read, so people only ever see their own to-dos.
+Restart `npm run dev` and open the list in two tabs. Add a to-do in one and watch it appear in the other. Each read checks who's signed in.
+
+Next, <Link href="/testing">test your permission check</Link>.
 
 ## Return something else
-
-Live queries are one of the things a function can return. The others work the same way: return it on the server, use it in the browser.
 
 | Your users want to | Return | Read |
 |---|---|---|
 | See data change by itself | A query ending with `.live()` | <Link href="/live" /> |
 | See who's here, chat, follow cursors | A room | <Link href="/room" /> |
 | Write a text together | A Yjs document | <Link href="/yjs" /> |
-| Read an answer while it's being written | An `async function*` | <Link href="/stream" /> |
+| Read an answer as it arrives | Values yielded by an `async function*` | <Link href="/stream" /> |
 | Send and receive messages at any time | A channel | <Link href="/channel" /> |
 
 The <Link href="/demos/kanban">Kanban board</Link> uses the first three in one small app. Its page shows the function behind each part.

@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 End a database query with `.live()`, and every screen that shows it stays up to date. When your app writes to your database, Telefunc finds the screens whose rows changed, and they load again.
 
-It's your own database, with the library you already use for it. There's no service to sign up for and no paid version, and without `.live()` the same query is a normal one again.
+Keep your database and ORM. There's no hosted service or paid tier. Remove `.live()` to run a regular query.
 
 It works with [Prisma 8](https://www.prisma.io/docs/orm), [Drizzle](https://orm.drizzle.team) and [Kysely](https://kysely.dev). Your database can be Postgres 14 or later (`pg`, `postgres.js`, PGlite), or SQLite (`better-sqlite3`, `bun:sqlite`, Cloudflare D1, and `node:sqlite` with Prisma).
 
@@ -63,20 +63,20 @@ liveKysely(new Kysely<Database>({ dialect: new SqliteDialect({ database }) }), d
 import { Abort, getContext } from 'telefunc'
 import { db } from './prisma/db'
 
-export async function onGetTodos() {
+export async function onLoad() {
   const { user } = getContext()
   if (!user) throw Abort()
   return await db.orm.public.Todo.where({ userId: user.id }).all().live() // [!code highlight]
 }
 
-export async function onAddTodo(text: string) {
+export async function onNewTodo(text: string) {
   const { user } = getContext()
   if (!user) throw Abort()
-  await db.orm.public.Todo.create({ userId: user.id, text })
+  return await db.orm.public.Todo.create({ userId: user.id, text })
 }
 ```
 
-`onAddTodo()` writes as usual. Your permission check runs each time the list loads again, so people only see their own to-dos.
+`onNewTodo()` writes as usual. Your permission check runs each time the list loads again, so people only see their own to-dos.
 
 Return the live query directly. Telefunc calls the function again when the data changes, so keep it read-only. To return several results, <Link href="#return-several-queries-as-one">combine them with `derived()`</Link>.
 
@@ -96,7 +96,7 @@ One row, a count and raw SQL can be live too:
 ```ts
 // Prisma 8
 await db.orm.public.Todo.first({ id }).live()
-await db.orm.public.Todo.where({ done: false }).aggregate((todo) => ({ open: todo.count() })).live()
+await db.orm.public.Todo.where({ isDone: false }).aggregate((todo) => ({ open: todo.count() })).live()
 // Drizzle
 await db.query.todos.findFirst({ where: eq(todos.id, id), with: { tags: true } }).live()
 await db.$count(todos, eq(todos.done, false)).live()
@@ -109,7 +109,7 @@ await sql`select * from todos`.execute(db).live()
 
 ## 4. Show it
 
-With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. This is React, and it's the same in Vue, Solid, Svelte and Angular. If TanStack Query is new to your app, follow its [short setup](https://tanstack.com/query/latest/docs/framework/react/quick-start) first.
+With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. The same `watch()` works with React, Vue, Solid, Svelte and Angular. For the React setup, <Link href="/realtime#3-watch-it-in-the-browser">add the provider</Link> first.
 
 ```tsx
 // TodoList.tsx
@@ -117,18 +117,20 @@ With [TanStack Query](https://tanstack.com/query), wrap your function with `watc
 
 import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import { onGetTodos } from './TodoList.telefunc'
+import { onLoad } from './TodoList.telefunc'
 
 function TodoList({ userId }: { userId: string }) {
   const { data: todos } = useQuery({
     queryKey: ['todos', userId],
-    queryFn: watch(onGetTodos), // [!code highlight]
+    queryFn: watch(onLoad), // [!code highlight]
   })
   return <ul>{todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
 
-Add a to-do in one tab, and it appears in the other. If your function takes arguments, pass them after it: `watch(onGetTodos, projectId)`.
+Open the <Link href="/realtime#3-watch-it-in-the-browser">form from Make it live</Link> in another tab and add a to-do. This list updates too.
+
+If your function takes arguments, pass them after the function, as in `watch(onLoadProject, projectId)`.
 
 In an infinite query, your function gets the page's parameter last, and only the pages that changed load again:
 
@@ -137,12 +139,14 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onGetPosts } from './Posts.telefunc'
 
-const { data, fetchNextPage } = useInfiniteQuery({
-  queryKey: ['posts', topic],
-  queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
-  initialPageParam: null,
-  getNextPageParam: (posts) => posts.at(-1)?.id,
-})
+export function usePosts(topic: string) {
+  return useInfiniteQuery({
+    queryKey: ['posts', topic],
+    queryFn: watch(onGetPosts, topic), // onGetPosts(topic, before)
+    initialPageParam: null,
+    getNextPageParam: (posts) => posts.at(-1)?.id,
+  })
+}
 ```
 
 Without TanStack Query, read `data` and listen for changes:
@@ -151,9 +155,9 @@ Without TanStack Query, read `data` and listen for changes:
 // TodoList.ts
 // Environment: client
 
-import { onGetTodos } from './TodoList.telefunc'
+import { onLoad } from './TodoList.telefunc'
 
-const todos = await onGetTodos()
+const todos = await onLoad()
 render(todos.data)
 todos.onChange(() => render(todos.data))
 ```
@@ -175,11 +179,12 @@ import { db } from './prisma/db'
 export async function onGetTodoList() {
   const { user } = getContext()
   if (!user) throw Abort()
-  const [todoRows, userRows] = await Promise.all([
-    db.orm.public.Todo.where({ userId: user.id }).all().live(),
-    db.orm.public.User.where({ id: user.id }).all().live(),
+  const mine = db.orm.public.Todo.where({ userId: user.id })
+  const [open, done] = await Promise.all([
+    mine.where({ isDone: false }).all().live(),
+    mine.where({ isDone: true }).all().live(),
   ])
-  return derived(() => ({ todos: todoRows.data, user: userRows.data[0] }))
+  return derived(() => ({ open: open.data, done: done.data }))
 }
 ```
 
@@ -188,6 +193,8 @@ export async function onGetTodoList() {
 Every write that goes through the database you wrapped. A migration, `psql` or another app writes past it, so screens don't update for those.
 
 ## Put it online
+
+With Nitro and Postgres, include the query parser in the server build. In `vite.config.ts`, change `nitro()` to `nitro({ traceDeps: ['libpg-query*'] })`.
 
 With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
@@ -240,11 +247,14 @@ export function connect() {
 // TodoList.telefunc.ts
 // Environment: server
 
+import { Abort, getContext } from 'telefunc'
 import { connect } from './prisma/db'
 
-export async function onGetTodos() {
+export async function onLoad() {
   const db = connect()
-  // ...
+  const { user } = getContext()
+  if (!user) throw Abort()
+  return await db.orm.public.Todo.where({ userId: user.id }).all().live()
 }
 ```
 

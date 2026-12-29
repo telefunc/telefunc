@@ -1,36 +1,28 @@
 import { Link } from '@brillout/docpress'
 
-A telefunction is a function, so a test imports it and calls it. You need no server and no browser:
+Call a telefunction directly in a test. Give it a user with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-```ts ts-only
-// src/TodoList.telefunc.test.ts
-// Environment: server
+## Test a signed-out request
 
-import { onLoad } from './TodoList.telefunc'
-
-test('starts with one to-do', async () => {
-  expect(await onLoad()).toEqual(['Buy milk'])
-})
-```
-
-## Test as a signed-in user
-
-If your function calls <Link href="/getContext">`getContext()`</Link>, run it inside <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
+Run `npm install --save-dev vitest`. Then check that `onNewTodo()` refuses to write when there's no user.
 
 ```ts ts-only
 // src/TodoList.telefunc.test.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
+import { expect, test } from 'vitest'
 import { onNewTodo } from './TodoList.telefunc'
 
 test('refuses someone who is signed out', async () => {
   const call = provideTelefuncContext({ user: null }, () => onNewTodo('Buy milk'))
-  await expect(call).rejects.toThrow()
+  await expect(call).rejects.toMatchObject({ abortValue: 'signed-out' })
 })
 ```
 
-Write one such test for each permission that matters. It's the quickest way to know that nobody can read someone else's data.
+```shell
+npx vitest run src/TodoList.telefunc.test.ts
+```
 
 ## Test what needs a connection
 
