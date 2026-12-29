@@ -3,7 +3,7 @@ export { YjsDemo }
 import React, { useEffect, useRef, useState } from 'react'
 import type { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { close } from 'telefunc/client'
+import { Abort, close } from 'telefunc/client'
 import {
   onOpenDoc,
   onWatchDoc,
@@ -47,14 +47,17 @@ function YjsDemo() {
   const [hydrated, setHydrated] = useState(false)
   const sessionRef = useRef<OpenedSession | null>(null)
   const ignoredRef = useRef<unknown>(null)
+  const eventsRef = useRef<unknown[]>([])
   useEffect(() => setHydrated(true), [])
 
-  function publishTabState(session: OpenedSession, state: { closed?: true; isSame?: boolean } = {}) {
+  function publishTabState(session: OpenedSession, state: { isSame?: boolean } = {}) {
     setResult(
       JSON.stringify({
         peers: peerNames(session.awareness),
         text: session.doc.getText('content').toString(),
-        isSynced: session.doc.isSynced,
+        isConnected: session.doc.isConnected,
+        isClosed: session.doc.isClosed,
+        events: eventsRef.current,
         keepsAwareness: session.doc.awareness(session.me) === session.awareness,
         ...state,
       }),
@@ -72,10 +75,15 @@ function YjsDemo() {
     const session = await openDoc(guid, user)
     const isSame = session.doc === previous?.doc
     sessionRef.current = session
-    const sync = () => publishTabState(session, { isSame })
-    session.doc.getText('content').observe(sync)
+    const sync = () => {
+      if (sessionRef.current === session) publishTabState(session, { isSame })
+    }
+    session.doc.onChange(sync)
     session.awareness.on('change', sync)
-    session.doc.on('sync', sync)
+    if (!isSame) {
+      session.doc.onDisconnect(() => eventsRef.current.push('disconnected'))
+      session.doc.onClose((err) => eventsRef.current.push(err?.name))
+    }
     sync()
   }
 
@@ -93,7 +101,7 @@ function YjsDemo() {
     if (!session) return
     sessionRef.current = null
     await close(session)
-    publishTabState(session, { closed: true })
+    publishTabState(session)
   }
 
   async function runReadOnly() {
@@ -103,8 +111,10 @@ function YjsDemo() {
       const text = session.doc.getText('content')
       const initialText = text.toString()
       text.insert(0, 'blocked-')
+      let heardText = ''
+      session.doc.onChange(() => (heardText = text.toString()))
       await session.pushFromServer()
-      await waitFor(() => text.toString().includes('server'))
+      await waitFor(() => heardText.includes('server'))
       const serverText = await session.readServerText()
       setResult(JSON.stringify({ initialText, serverText, pageText: text.toString(), done: true }))
     } finally {
@@ -132,13 +142,16 @@ function YjsDemo() {
       await waitFor(async () => (await editor.readServerText()) !== 'allowed')
       const serverText = await editor.readServerText()
 
-      let isReaderClosed = false
-      reader.doc.on('destroy', () => (isReaderClosed = true))
+      let abortValue: unknown
+      reader.doc.onClose((err) => {
+        if (err instanceof Abort) abortValue = err.abortValue
+      })
       await reader.setRights({ read: false })
       await reader.pushFromServer()
-      await waitFor(() => isReaderClosed)
+      await waitFor(() => reader.doc.isClosed)
       const readerText = reader.doc.getText('content').toString()
-      setResult(JSON.stringify({ textAfterRefusal, errors: errors.length, serverText, readerText, done: true }))
+      const { length } = errors
+      setResult(JSON.stringify({ textAfterRefusal, errors: length, serverText, readerText, abortValue, done: true }))
     } finally {
       await close(editor)
       await close(reader)
@@ -185,11 +198,11 @@ function YjsDemo() {
 
     const reopened = await onOpenStored(id)
     const reopenedText = reopened.getText('content').toString()
-    let isDestroyed = false
-    reopened.on('destroy', () => (isDestroyed = true))
+    const closes: unknown[] = []
+    reopened.onClose((err) => closes.push(err))
     await onDeleteStored(id)
-    await waitFor(() => isDestroyed)
-    setResult(JSON.stringify({ reopenedText, isStored: await onIsStored(id), done: true }))
+    await waitFor(() => reopened.isClosed)
+    setResult(JSON.stringify({ reopenedText, closes, isStored: await onIsStored(id), done: true }))
   }
 
   async function runFlushClose() {

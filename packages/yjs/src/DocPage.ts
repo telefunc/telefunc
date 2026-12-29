@@ -79,7 +79,8 @@ class DocPage {
       return
     }
     if (this.isTakingBack) return
-    if (await isAllowed(edit)) {
+    const { isAllowed } = await askRule(edit)
+    if (isAllowed) {
       this.apply(message)
       return
     }
@@ -157,9 +158,19 @@ class DocPage {
   /** The doc closes on a page that may read it no longer. */
   private async mayRead(): Promise<boolean> {
     const { read } = this.permissions
-    if (!read || (await isAllowed(read))) return true
-    this.channel.abort()
-    return false
+    if (!read) return true
+    const { isAllowed, abortValue } = await askRule(read)
+    if (!isAllowed) this.endAccess(abortValue)
+    return isAllowed
+  }
+
+  private endAccess(abortValue: unknown): void {
+    try {
+      this.channel.abort(abortValue)
+    } catch (err) {
+      // It ended, without the value: that one isn't serializable
+      handleCallbackBug(err)
+    }
   }
 
   /** A page that can't be sent an edit would miss it for good, so its connection ends. One that closed the doc needs no
@@ -174,13 +185,14 @@ class DocPage {
 }
 
 /** A rule that throws allows nothing. */
-async function isAllowed(rule: Rule): Promise<boolean> {
+async function askRule(rule: Rule): Promise<{ isAllowed: boolean; abortValue?: unknown }> {
   try {
-    const answer = await withoutContext(rule)
-    assertUsage(typeof answer === 'boolean', 'A function of Doc.allow() should return true or false')
-    return answer
+    const isAllowed = await withoutContext(rule)
+    assertUsage(typeof isAllowed === 'boolean', 'A function of Doc.allow() should return true or false')
+    return { isAllowed }
   } catch (err) {
-    if (!(err instanceof Abort)) handleCallbackBug(err)
-    return false
+    if (err instanceof Abort) return { isAllowed: false, abortValue: err.abortValue }
+    handleCallbackBug(err)
+    return { isAllowed: false }
   }
 }

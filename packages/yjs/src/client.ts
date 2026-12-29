@@ -1,4 +1,4 @@
-import { Abort, config } from 'telefunc/client'
+import { Abort, config, NetworkError } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
 import * as Y from 'yjs'
 import { DOC_PREFIX, SERVER_FELL_BEHIND } from './contracts.js'
@@ -17,8 +17,8 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
     if (pageEdits) pageEdits.reconnect(channel, edits, update)
     else pageEdits = new PageEdits(opened, channel, edits)
     const { doc } = pageEdits
-    doc._carets.connect(channel)
     Y.applyUpdate(doc, update, channel)
+    doc._open(channel)
     doc.emit('sync', [true, doc])
 
     channel.listenBinary(
@@ -30,13 +30,15 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
       whileHeld(pageEdits, (pageEdits, err) => {
         const { doc } = pageEdits
         doc._carets.disconnected()
-        const hasEnded = !err || (err instanceof Abort && err.abortValue !== SERVER_FELL_BEHIND)
-        if (hasEnded) {
+        if (err instanceof Abort && err.abortValue === SERVER_FELL_BEHIND) err = new NetworkError(err.abortValue, true)
+        if (!err || err instanceof Abort) {
           doc.destroy()
+          doc._close(err)
           return
         }
         keepLost(pageEdits)
         doc.emit('sync', [false, doc])
+        doc._close(err)
       }),
     )
     const destroy = whileHeld(pageEdits, (pageEdits) => {

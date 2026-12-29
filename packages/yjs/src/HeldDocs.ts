@@ -1,14 +1,15 @@
 export { HeldDocs }
 
 import * as Y from 'yjs'
+import type { PageDoc } from './PageDoc.js'
 
 /** The docs that `Doc.open()` returned, for as long as the app holds them. The class is the origin of what it brings to
  *  them. */
 class HeldDocs {
-  private readonly refs = new Set<WeakRef<Y.Doc>>()
+  private readonly refs = new Set<WeakRef<PageDoc>>()
 
   /** Returns whether it is new, and then gives it what `doc` holds. */
-  add(held: Y.Doc, doc: Y.Doc): boolean {
+  add(held: PageDoc, doc: Y.Doc): boolean {
     if (this.held().includes(held)) return false
     this.refs.add(new WeakRef(held))
     Y.applyUpdate(held, Y.encodeStateAsUpdate(doc), HeldDocs)
@@ -20,13 +21,16 @@ class HeldDocs {
     for (const held of this.held()) if (held !== origin) Y.applyUpdate(held, update, HeldDocs)
   }
 
-  destroy(): void {
-    for (const held of this.held()) held.destroy()
+  close(): void {
+    for (const held of this.held()) {
+      held.destroy()
+      held._close(null)
+    }
   }
 
   /** Those that the app still holds; it forgets the others. */
-  private held(): Y.Doc[] {
-    const docs: Y.Doc[] = []
+  private held(): PageDoc[] {
+    const docs: PageDoc[] = []
     for (const ref of this.refs) {
       const held = ref.deref()
       if (held) docs.push(held)

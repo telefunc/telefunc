@@ -13,6 +13,7 @@ import { DocCarets } from './DocCarets.js'
 import { DocPage } from './DocPage.js'
 import { DocStorage } from './DocStorage.js'
 import { HeldDocs } from './HeldDocs.js'
+import type { PageDoc } from './PageDoc.js'
 import { assertUsage, type DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 import { updateMessage } from './syncMessages.js'
@@ -50,7 +51,7 @@ class ServerDoc {
   hasEnded = false
 
   /** The server's copy of the doc that `held` is, a doc of the app. */
-  static of(home: DocHome, held: Y.Doc): ServerDoc {
+  static of(home: DocHome, held: PageDoc): ServerDoc {
     // Per channel host: a Cloudflare session Durable Object has docs of its own
     const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
     const key = JSON.stringify([home.inc, home.name])
@@ -117,7 +118,7 @@ class ServerDoc {
   }
 
   /** Keeps `held` and this doc the same. */
-  private include(held: Y.Doc): void {
+  private include(held: PageDoc): void {
     const isNew = this.heldDocs.add(held, this.doc)
     if (isNew && held.store.clients.size > 0) this.apply(Y.encodeStateAsUpdate(held), held)
   }
@@ -283,7 +284,7 @@ class ServerDoc {
   private closePages(): void {
     for (const page of this.pages) void page.channel.close()
     // An edit that the app's code makes later would open the doc again
-    this.heldDocs.destroy()
+    this.heldDocs.close()
   }
 
   private abortPages(): void {

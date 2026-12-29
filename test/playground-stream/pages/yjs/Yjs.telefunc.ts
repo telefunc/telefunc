@@ -2,6 +2,7 @@ export { onOpenDoc, onWatchDoc, onOpenReadOnly, onOpenChecked, onOpenStored, onI
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
+import { Abort } from 'telefunc'
 
 async function onOpenDoc(id: string, userName: string) {
   const room = await Room.getOrCreate(id)
@@ -61,7 +62,13 @@ async function onOpenReadOnly(id: string) {
 async function onOpenChecked(id: string) {
   const may = { read: true, edit: true }
   const doc = await Doc.open({ room: await Room.getOrCreate(id), name: 'text' })
-  Doc.allow(doc, { read: () => may.read, edit: async () => may.edit })
+  Doc.allow(doc, {
+    edit: async () => may.edit,
+    read() {
+      if (!may.read) throw Abort('removed')
+      return true
+    },
+  })
   return {
     doc,
     setRights(rights: { read?: boolean; edit?: boolean }) {

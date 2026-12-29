@@ -49,7 +49,8 @@ function testYjs() {
       await autoRetry(async () => {
         const resA = await getResult('#yjs-result')
         const resB = await getPageResult(pageB)
-        expect(resA.closed).toBe(true)
+        expect(resA.isClosed).toBe(true)
+        expect(resA.events).deep.equal([null])
         expect(resB.peers).deep.equal([])
       })
 
@@ -92,6 +93,7 @@ function testYjs() {
       expect(result.errors).toBe(1)
       expect(result.serverText).toBe('allowed again')
       expect(result.readerText).toBe('')
+      expect(result.abortValue).toBe('removed')
     })
   })
 
@@ -102,6 +104,7 @@ function testYjs() {
       const result = await getResult('#yjs-result')
       expect(result.done).toBe(true)
       expect(result.reopenedText).toBe('Milk')
+      expect(result.closes).deep.equal([null])
       expect(result.isStored).toBe(false)
     })
   })
@@ -127,7 +130,11 @@ function testYjsLostConnection() {
       await navigate(`${url}&user=Bob&write=${encodeURIComponent('eggs ')}`, undefined, pageB)
       await page.click('#test-yjs-join')
       await pageB.click('#test-yjs-join')
-      await autoRetry(async () => expect((await getResult('#yjs-result')).peers).deep.equal(['Bob']))
+      await autoRetry(async () => {
+        const { peers, isConnected } = await getResult('#yjs-result')
+        expect(peers).deep.equal(['Bob'])
+        expect(isConnected).toBe(true)
+      })
       await page.click('#test-yjs-write')
       await autoRetry(async () => expect((await getPageResult(pageB)).text).toBe('milk '))
 
@@ -135,8 +142,10 @@ function testYjsLostConnection() {
       await cutWire()
       await page.click('#test-yjs-write')
       await autoRetry(async () => {
-        const { isSynced, peers, keepsAwareness } = await getResult('#yjs-result')
-        expect(isSynced).toBe(false)
+        const { events, isConnected, isClosed, peers, keepsAwareness } = await getResult('#yjs-result')
+        expect(events).deep.equal(['disconnected', 'NetworkError'])
+        expect(isConnected).toBe(false)
+        expect(isClosed).toBe(true)
         expect(peers).deep.equal([])
         expect(keepsAwareness).toBe(true)
       })
@@ -148,6 +157,8 @@ function testYjsLostConnection() {
       await autoRetry(async () => {
         const [a, b] = [await getResult('#yjs-result'), await getPageResult(pageB)]
         expect(a.isSame).toBe(true)
+        expect(a.isConnected).toBe(true)
+        expect(a.isClosed).toBe(false)
         for (const { text } of [a, b]) expect([...text.matchAll(/milk|eggs/g)].sort().join()).toBe('eggs,milk,milk')
         expect(a.peers).deep.equal(['Bob at 10'])
         expect(b.peers).deep.equal(['Alice'])

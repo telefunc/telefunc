@@ -3,6 +3,7 @@ export { Doc, HOME }
 import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
 import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
+import { handleCallbackBug } from 'telefunc/__internal'
 import type * as Y from 'yjs'
 import { AppStore, type DocStore } from './AppStore.js'
 import { HeldDocs } from './HeldDocs.js'
@@ -35,6 +36,10 @@ class Doc extends PageDoc {
     this.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin !== HeldDocs) ServerDoc.of(home, this).apply(update, this)
     })
+  }
+
+  protected override report(error: unknown): void {
+    handleCallbackBug(error)
   }
 
   /** Opens a doc of `room`. `load` runs as a server opens it and before each save, `save` about two seconds after an
