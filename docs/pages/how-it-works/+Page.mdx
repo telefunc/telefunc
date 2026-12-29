@@ -25,7 +25,7 @@ So a password or a database query in that file stays private, and the libraries 
 
 ## What the server checks
 
-Your types become checks when you build for production. A call with a wrong argument gets the answer `422`, and your function doesn't run. For rules of your own, you add a schema: see <Link href="/validation" />.
+Telefunc's plugin turns your TypeScript types into checks in development and production. If you send a number for `text: string`, the server replies with HTTP `422` before your function runs. You can also <Link href="/validation">check the length of the text</Link> with a schema.
 
 ## When data keeps coming
 

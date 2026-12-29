@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Anyone who finds your site can call your functions, even without opening your page. So each function decides who may use it. In this chapter, people can only see and delete their own to-dos.
+Anyone who finds your site can call your functions, even without opening your page. So each function decides who may use it. In this chapter, people can create to-dos and delete their own.
 
 From here on, the to-dos are in a database, which the examples call `db`. They use [Prisma 8](https://www.prisma.io/docs/orm), and any other library works the same way.
 
@@ -39,7 +39,7 @@ export async function onDeleteTodo(id: number) {
   const todo = await db.orm.public.Todo.first({ id })
   if (todo?.userId !== user.id) throw Abort() // [!code highlight]
 
-  await db.orm.public.Todo.where({ id }).deleteFirst()
+  await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
 }
 ```
 
@@ -68,11 +68,19 @@ export function getSignedInUser() {
 
 import { getSignedInUser } from './getSignedInUser'
 
+export async function onLoad() {
+  const user = getSignedInUser()
+  const todos = await db.orm.public.Todo.where({ userId: user.id }).all()
+  return todos.map((todo) => todo.text)
+}
+
 export async function onNewTodo(text: string) {
   const user = getSignedInUser() // [!code highlight]
   await db.orm.public.Todo.create({ text, userId: user.id })
 }
 ```
+
+In your form, call `await onNewTodo(text)` and then `setTodos(await onLoad())` to refresh the list.
 
 ## Send people to your login page
 
@@ -90,6 +98,8 @@ onAbort((err) => {
   }
 })
 ```
+
+Next, <Link href="/validation">check what people send</Link>.
 
 ## See also
 

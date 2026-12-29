@@ -68,8 +68,8 @@ export default {
 type User = { id: string; name: string }
 
 export async function getUser(_request: Request): Promise<User | null> {
-  // Ask your auth library who sent the request. Until then, everyone is Eva.
-  return { id: '1', name: 'Eva' }
+  // For local development. Use your auth library here before publishing.
+  return { id: '1', name: 'Test user' }
 }
 
 // The type of `context`, for all your functions
@@ -82,7 +82,7 @@ declare global {
 }
 ```
 
-All your functions can read it with `getContext()`. That's where the next chapter starts.
+Your functions can read `context.user` with `getContext()`.
 
 ## 3. Run it as in production
 
@@ -92,3 +92,5 @@ node .output/server/index.mjs
 ```
 
 Open `http://localhost:3000`. The `.output` folder is your whole app, so copy it to your server and start it there. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).
+
+Next, <Link href="/permissions">let people change only their own to-dos</Link>.
