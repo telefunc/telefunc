@@ -38,6 +38,8 @@ type ServersOwner = {
   serverEnded(server: string, end: ServerEnd): void
 }
 
+type AttachedScopes = { names: string[]; characters: number }
+
 type Connected = {
   connection: string
   bucket: string
@@ -102,8 +104,9 @@ class ConnectedServers {
     const earlier = this.servers.get(sessionOf(connection))
     if (earlier !== undefined) this.drop(earlier)
     const connected = this.add({ connection, bucket, socket, scopes: new Map(), openedAt })
-    if (scope === null) attach(connected)
-    else this.take(connection, [scope])
+    const attached = attachedScopes(connected)
+    if (scope !== null) this.placeScope(connected, scope, attached)
+    attach(connected, attached.names)
     if (earlier !== undefined && serverOf(earlier.connection) !== serverOf(connection)) {
       this.owner.serverEnded(serverOf(earlier.connection), 'gone')
     }
@@ -140,24 +143,16 @@ class ConnectedServers {
     const connected = this.connected(connection)
     if (connected === undefined) return null
     const refused: string[] = []
+    const attached = attachedScopes(connected)
     for (const scope of scopes) {
       if (connected.scopes.has(scope)) continue
       if (!this.owner.hasScope(scope)) {
         refused.push(scope)
         continue
       }
-      if (attachedLength(connected) + scope.length <= ATTACHED_SCOPES_MAX) {
-        this.addScope(connected, scope, 'attached')
-        continue
-      }
-      this.host.storage.sql.exec(
-        'INSERT INTO telefunc_server_scope (connection, scope) VALUES (?, ?)',
-        connection,
-        scope,
-      )
-      this.addScope(connected, scope, 'stored')
+      this.placeScope(connected, scope, attached)
     }
-    attach(connected)
+    attach(connected, attached.names)
     return refused
   }
 
@@ -173,7 +168,7 @@ class ConnectedServers {
       connected.scopes.delete(scope)
       this.removeTaker(connection, scope)
     }
-    attach(connected)
+    attach(connected, attachedScopes(connected).names)
     return true
   }
 
@@ -258,6 +253,20 @@ class ConnectedServers {
     return connected
   }
 
+  private placeScope(connected: Connected, scope: string, attached: AttachedScopes): void {
+    if (attached.characters + scope.length <= ATTACHED_SCOPES_MAX) {
+      attached.names.push(scope)
+      attached.characters += scope.length
+      return this.addScope(connected, scope, 'attached')
+    }
+    this.host.storage.sql.exec(
+      'INSERT INTO telefunc_server_scope (connection, scope) VALUES (?, ?)',
+      connected.connection,
+      scope,
+    )
+    this.addScope(connected, scope, 'stored')
+  }
+
   private addScope(connected: Connected, scope: string, kept: 'attached' | 'stored'): void {
     connected.scopes.set(scope, kept)
     const session = sessionOf(connected.connection)
@@ -290,18 +299,19 @@ class ConnectedServers {
   }
 }
 
-function attach({ socket, connection, bucket, scopes }: Connected): void {
-  socket.serializeAttachment({ connection, bucket, scopes: attachedScopes(scopes) })
+function attach({ socket, connection, bucket }: Connected, scopes: string[]): void {
+  socket.serializeAttachment({ connection, bucket, scopes })
 }
 
-function attachedScopes(scopes: Connected['scopes']): string[] {
-  return [...scopes.keys()].filter((scope) => scopes.get(scope) === 'attached')
-}
-
-function attachedLength({ scopes }: Connected): number {
-  let length = 0
-  for (const scope of attachedScopes(scopes)) length += scope.length
-  return length
+function attachedScopes({ scopes }: Connected): AttachedScopes {
+  const names: string[] = []
+  let characters = 0
+  for (const [scope, where] of scopes) {
+    if (where === 'stored') continue
+    names.push(scope)
+    characters += scope.length
+  }
+  return { names, characters }
 }
 
 /** What `attach()` left with a socket; null once this object gave its connection up. */

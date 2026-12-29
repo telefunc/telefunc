@@ -246,7 +246,8 @@ class RoomAuthority {
       runTogether: (inc, requests) => this.runTogether(inc, requests),
       commitLane: (target, payload) => this.commitLane(target, payload),
     })
-    if (this.roomServers.nextAsk(Date.now()) < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded())
+    const maintenance = this.maintenance()
+    if (maintenance.askAt < Infinity) ctx.waitUntil(this.scheduleMaintenanceIfNeeded(maintenance))
   }
 
   /** Whether the scope is of a lane that is still committed to: a server can't take one of
@@ -680,7 +681,7 @@ class RoomAuthority {
       const { sql } = tx
       const head = readLiveHead(sql, now)
       const closerStopped = head?.closeLease !== undefined && head.closeLease.until < now
-      const closesAt = closesUnheldAt(sql, now)
+      const closesAt = closesUnheldAt(sql, now, head)
       if (!closerStopped && closesAt > now) return null
       assert(head !== null && head.currentInc !== null) // an open or a closing head names its incarnation
       const inc = head.currentInc
@@ -777,13 +778,18 @@ class RoomAuthority {
     return result
   }
 
+  private maintenance() {
+    const now = Date.now()
+    const head = readLiveHead(this.ctx.storage.sql, now)
+    return { now, head, askAt: this.roomServers.nextAsk(now, head) }
+  }
+
   /** Sets the alarm to the next deadline in the turn of the write that stored it, with no
    *  `await` between them, so both are stored or neither. */
-  private scheduleMaintenanceIfNeeded(): Promise<void> {
-    const now = Date.now()
+  private scheduleMaintenanceIfNeeded({ now, head, askAt } = this.maintenance()): Promise<void> {
     const { sql } = this.ctx.storage
-    const dueAt = Math.min(closesUnheldAt(sql, now), this.roomServers.nextAsk(now))
-    const sweepAt = nextMaintenanceDeadline(sql, now) ?? Infinity
+    const dueAt = Math.min(closesUnheldAt(sql, now, head), askAt)
+    const sweepAt = nextMaintenanceDeadline(sql, now, head?.currentInc ?? null) ?? Infinity
     const current = this.alarmAt
     let nextAlarm = Math.min(sweepAt, dueAt)
     if (nextAlarm === Infinity) {
