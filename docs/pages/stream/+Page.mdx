@@ -13,13 +13,13 @@ Some answers aren't ready all at once: an AI writes word by word, a report takes
 | Data that follows your database | <Link href="/live">Live queries</Link> |
 | What several people do together | <Link href="/room">Rooms</Link> and <Link href="/yjs">shared documents</Link> |
 
-You can return several of them from one function, for example `{ room, history, answer }`. Telefunc Stream is in beta, so an update can change its API.
+You can return several values together, for example `{ room, history, answer }`. Return a <Link href="/live#return-several-queries-as-one">live query</Link> on its own. Telefunc Stream is in beta, so an update can change its API.
 
 ## Values one after the other {#async-generator}
 
 Write an `async function*`, and `yield` each value when you have it:
 
-```ts
+```ts ts-only
 // AiChat.telefunc.ts
 // Environment: server
 
@@ -42,7 +42,7 @@ Read them with `for await`:
 import { onAsk } from './AiChat.telefunc'
 
 const answer = onAsk('What did customers ask for this week?')
-stopButton.onclick = () => answer.return()
+stopButton.onclick = () => answer.return(undefined)
 
 for await (const words of answer) {
   show(words)
@@ -55,7 +55,7 @@ When the user stops the answer or leaves the page, `signal` stops the AI too.
 
 Pass a function as an argument. Your server calls it, and it runs in the browser:
 
-```ts
+```ts ts-only
 // Import.telefunc.ts
 // Environment: server
 
@@ -81,7 +81,7 @@ await onImport(file, (rowCount) => setStatus(`${rowCount} customers imported`))
 
 Return a function, and the browser can call it. Each call runs on your server, where the function still knows what you loaded for it:
 
-```ts
+```ts ts-only
 // Quiz.telefunc.ts
 // Environment: server
 
@@ -90,7 +90,7 @@ import { Abort, getContext } from 'telefunc'
 export async function onOpenQuiz(quizId: string) {
   const { user } = getContext()
   const quiz = await getQuiz(quizId)
-  if (!quiz.players.includes(user.id)) throw Abort()
+  if (!user || !quiz.players.includes(user.id)) throw Abort()
 
   return {
     title: quiz.title,
@@ -110,6 +110,8 @@ const isRight = await answer('Lisbon')
 ```
 
 You check the permission and load the quiz once, and the solution never reaches the page. Like any telefunction, `answer()` is <Link href="/shield">refused</Link> if the browser sends something other than a string.
+
+A returned function like `answer()` can return plain data. To start a stream, open a channel or follow a live query, return it from the telefunction itself.
 
 ## The fast part first {#multiple-promise}
 
@@ -142,7 +144,7 @@ showReport(await report)
 
 A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) goes in either direction, as an argument or as the return value:
 
-```ts
+```ts ts-only
 // Gzip.telefunc.ts
 // Environment: server
 
@@ -167,7 +169,7 @@ To send files, see <Link href="/file-upload" /> and <Link href="/file-download" 
 
 A stream closes by itself when it's done, and when the visitor leaves. If you started something for it, such as a timer or a subscription, stop it in `onClose()`. Otherwise it runs forever:
 
-```ts
+```ts ts-only
 // Ticker.telefunc.ts
 // Environment: server
 
@@ -186,7 +188,7 @@ To close a stream from the browser before it's done, see <Link href="/close" />.
 
 Check them at the top of the function, as in <Link href="/permissions">any other telefunction</Link>:
 
-```ts
+```ts ts-only
 // TeamFeed.telefunc.ts
 // Environment: server
 
@@ -218,7 +220,7 @@ try {
 }
 ```
 
-Channels, callbacks, rooms and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>. See <Link href="/error-handling" /> for the other errors.
+Channels, callbacks, rooms, shared documents and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>. See <Link href="/error-handling" /> for the other errors.
 
 ## Put it online
 

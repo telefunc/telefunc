@@ -4,7 +4,7 @@ A file is an argument like any other. Pass the [`File`](https://developer.mozill
 
 ## Upload a file
 
-```ts
+```ts ts-only
 // FileUpload.telefunc.ts
 // Environment: server
 
@@ -44,7 +44,7 @@ export function FileUpload() {
 
 Pass a <Link href="/stream#callback">callback</Link>, and call it as you read:
 
-```ts
+```ts ts-only
 // Upload.telefunc.ts
 // Environment: server
 
@@ -91,7 +91,7 @@ export function Upload() {
 
 Pass them as separate arguments, or in an array, and read them all at once:
 
-```ts
+```ts ts-only
 // Environment: server
 
 export async function onUploadPhotos(photos: File[]) {
