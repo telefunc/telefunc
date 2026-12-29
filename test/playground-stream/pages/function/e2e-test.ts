@@ -66,9 +66,7 @@ function testFunction(lane: LaneView) {
       const ok = await getResult<number>('#shield-return-ok')
       expect(ok).toBe(7)
 
-      // Invalid call (strings instead of numbers) — the server-side listener returns a
-      // marker object (`FN_SHIELD_ERROR_KEY`) as its ack payload and the client-side
-      // function reviver throws with the validator's message.
+      // Invalid call (strings instead of numbers)
       const error = await getResult<string>('#shield-return-error')
       expect(error).not.toBe('NO_ERROR')
       expect(error).toMatch(/shield validation error/i)

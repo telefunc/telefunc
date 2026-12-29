@@ -12,7 +12,7 @@ export function refusingContext(isRoot: boolean) {
   const context: ServerReplacerContext = {
     createChannel,
     registerChannel: unused,
-    answerCall: unused,
+    serializeAnswer: unused,
     createBroadcastChannel: unused,
     sendStream: unused,
     shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/Page.telefunc.ts' }),

@@ -30,7 +30,7 @@ const clientTypes = [
 
 /** Creates a JSON-serializer reviver that delegates to type-specific plugins.
  *
- *  Duplicated references are deduplicated, mirroring createReplacer: the server emits
+ *  Duplicated references are deduplicated, mirroring createStreamingReplacer: the server emits
  *  one replacement string per value identity, so equal wire strings denote the same server-side
  *  value — the first occurrence revives (side effects run once), duplicates resolve to the
  *  already-revived object, and server-side `===` holds on the client too. */

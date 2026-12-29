@@ -1,4 +1,4 @@
-export { createReplacer, builtInTypes }
+export { createStreamingReplacer, createStreamingDetector }
 
 import { asyncGeneratorReplacer } from './asyncGenerator.js'
 import { readableStreamReplacer } from './readableStream.js'
@@ -19,7 +19,7 @@ assertIsNotBrowser()
 
 // Order: fileDownload/blobDownload before file/blob (brand-checked vs instanceof);
 // file before blob (File extends Blob).
-const builtInTypes = [
+const serverTypes = [
   asyncGeneratorReplacer,
   readableStreamReplacer,
   fileDownloadReplacer,
@@ -49,7 +49,11 @@ type Serialized = {
  *  stub channel, another lifecycle registration, another wire subscription. Instead, duplicates
  *  re-emit the first occurrence's replacement verbatim (wire format unchanged), and the client's
  *  mirror cache (createStreamingReviver) revives equal wire strings to one object. */
-function createReplacer(serialized: Serialized, types: readonly ReplacerType<TypeContract, ServerReplacerContext>[]) {
+function createStreamingReplacer(
+  serialized: Serialized,
+  extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
+) {
+  const types: ReplacerType<TypeContract, ServerReplacerContext>[] = [...serverTypes, ...extensionTypes]
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
   return function replacer(_key: string, value: unknown, serializer: (v: unknown) => string) {
@@ -78,4 +82,10 @@ function createReplacer(serialized: Serialized, types: readonly ReplacerType<Typ
     }
     return undefined
   }
+}
+
+/** Finds what only the result of a telefunction can hold: a channel, a stream, ... */
+function createStreamingDetector(extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[]) {
+  const types = [...serverTypes, ...extensionTypes]
+  return (value: unknown): boolean => types.some((type) => type.detect(value))
 }

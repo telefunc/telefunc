@@ -12,7 +12,6 @@ type LiveContract = TypeContract<LiveCell<unknown>, unknown, { data: unknown; ch
 
 const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
   prefix: LIVE_PREFIX,
-  inAnswers: true,
   detect: (value): value is LiveCell<unknown> => isObject(value) && LIVE in value,
   replace(live, context) {
     assertUsage(

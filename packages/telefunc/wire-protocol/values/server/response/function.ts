@@ -3,7 +3,7 @@ export { functionReplacer }
 import type { FunctionContract, ReplacerType, ServerReplacerContext } from '../../types.js'
 import { SERIALIZER_PREFIX_FUNCTION } from '../../../constants.js'
 import { ServerChannel } from '../../../channel/server/ServerChannel.js'
-import { assert } from '../../../../utils/assert.js'
+import { callReturnedFunction } from '../../../../node/server/shield/callReturnedFunction.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
 assertIsNotBrowser()
 
@@ -12,10 +12,10 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
   detect(value): value is FunctionContract['value'] {
     return typeof value === 'function'
   },
-  replace(fn, { registerChannel, answerCall, maxFrameBytes }) {
-    const channel = new FunctionChannel({ ack: true })
+  replace(fn, { registerChannel, serializeAnswer, shield, maxFrameBytes }) {
+    const channel = new FunctionChannel(serializeAnswer)
     registerChannel(channel)
-    channel.listen((args) => answerCall(fn, args))
+    channel.listen((args) => callReturnedFunction(fn, args, shield))
     const metadata: FunctionContract['metadata'] = { channelId: channel.id }
     if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
     return {
@@ -30,10 +30,13 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
   },
 }
 
-/** Its listener serializes its answers itself (`answerCall()`). */
-class FunctionChannel extends ServerChannel<readonly unknown[], unknown> {
+/** The page sends the arguments of a call, and gets what the function returns. */
+class FunctionChannel extends ServerChannel<unknown, unknown> {
+  constructor(private readonly serialize: (answer: unknown) => string) {
+    super({ ack: true })
+  }
+
   protected override serializeAnswer(answer: unknown): string {
-    assert(typeof answer === 'string')
-    return answer
+    return this.serialize(answer)
   }
 }

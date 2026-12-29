@@ -4,6 +4,7 @@ import { serve } from './telefunc.js'
 import { shield } from './shield.js'
 import { config as serverConfig } from './serverConfig.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
@@ -147,6 +148,30 @@ describe('createClient()', () => {
     filter.user = 3
     await callAgain()
     expect(users).toEqual([1, 1])
+  })
+
+  it('lets a returned function answer with plain data, and with nothing that a telefunction itself returns', async () => {
+    const answers = {
+      data: async () => new Map([['at', new Date(0)]]),
+      channel: async () => ({ rows: [new Channel().client] }),
+      generator: async () => (async function* () {})(),
+      promise: async () => ({ name: Promise.resolve('a') }),
+    }
+    const client = createClient<{ load: () => Promise<typeof answers> }>({
+      fetch: async (input, init) => {
+        const request = new Request(new URL(String(input), 'http://a'), init)
+        const response = await serve({ request, telefunctions: { load: async () => answers } })
+        return new Response(response.getReadableWebStream(), { status: response.statusCode, headers: response.headers })
+      },
+    })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const loaded = await client.load()
+    expect(await loaded.data()).toEqual(new Map([['at', new Date(0)]]))
+    await expect(loaded.channel()).rejects.toThrow()
+    await expect(loaded.generator()).rejects.toThrow()
+    await expect(loaded.promise()).rejects.toThrow()
+    await close(loaded)
   })
 
   const { gc } = globalThis as { gc?: () => void }

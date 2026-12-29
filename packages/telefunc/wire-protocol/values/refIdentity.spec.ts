@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
 import { ValueShield } from '../../node/server/shield/ValueShield.js'
-import { builtInTypes, createReplacer } from './server/response/registry.js'
+import { createStreamingReplacer } from './server/response/registry.js'
 import { createStreamingReviver } from './client/response/registry.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
@@ -56,7 +56,9 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     registerChannel(channel) {
       registeredChannels.push(channel)
     },
-    answerCall: () => Promise.reject(new Error('Unexpected call')),
+    serializeAnswer() {
+      throw new Error('Unexpected answer')
+    },
     createBroadcastChannel() {
       const end = new ServerBroadcastEnd()
       context.registerChannel(end)
@@ -77,7 +79,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     contextFor: () => context,
     onReplaced: (replaced: Lifecycle) => void lifecycles.push(replaced),
   }
-  const replacer = createReplacer(serialized, [...builtInTypes, ...extensionTypes])
+  const replacer = createStreamingReplacer(serialized, extensionTypes)
   function serialize(value: unknown): string {
     return stringify(value, { forbidReactElements: true, replacer })
   }
@@ -103,7 +105,6 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
       throw new Error('registry-level harness does not stream')
     },
     callAgain: () => Promise.reject(new Error('Unexpected call again')),
-    reviveAnswer: () => Promise.reject(new Error('Unexpected answer')),
   }
   const reviver = createStreamingReviver(
     context,

@@ -66,13 +66,10 @@ type TypeContract<V = unknown, R = unknown, M extends Record<string, unknown> = 
  *  `close` runs once the value it sent is let go.
  *
  *  Duplicated references run `replace` once and revive as one client object (see
- *  createReplacer), so metadata must identify the value uniquely within the
+ *  createStreamingReplacer), so metadata must identify the value uniquely within the
  *  payload: mint a fresh id per `replace` call, the way every built-in does. */
 type ReplacerType<C extends TypeContract = TypeContract, Context = unknown> = {
   prefix: string
-  /** Whether a function the response holds may return the value too. No shield checks what the page sends through such a
-   *  value, so it must take nothing from the page. */
-  inAnswers?: true
   detect(value: unknown): value is C['value']
   replace(
     value: C['value'],
@@ -155,7 +152,6 @@ type ClientReviverContext = {
     channelId: string
     ack?: boolean
     maxFrameBytes?: number
-    parseAnswer?: (text: string) => unknown
   }): ClientChannel<ClientToServer, ServerToClient>
   createBroadcastChannel<T = unknown, Publish = T>(opts: BroadcastContract['metadata']): ClientBroadcast<T, Publish>
   receiveStream(metadata: StreamingMetadata): StreamSource
@@ -164,12 +160,6 @@ type ClientReviverContext = {
   /** Calls the telefunction again with the arguments as the call sent them, and its call options except `signal`: it
    *  gets the one passed. */
   callAgain: (opts?: { signal?: AbortSignal }) => Promise<unknown>
-  /** Revives what a function of the response answers (`answerCall()`). A value in it calls the function again with
-   *  `callAgain`. Aborting `signal` fails the call, or ends what it returned. */
-  reviveAnswer(
-    answer: Promise<string>,
-    call: { callAgain: ClientReviverContext['callAgain']; signal: AbortSignal | undefined },
-  ): Promise<unknown>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
@@ -181,7 +171,9 @@ type ServerReviverContext = {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   receiveStream(metadata: { channelId: string }): StreamSource
-  /** Checks what the page sends to the value: call it where that enters. */
+  /** Checks what the page sends to this value against its TypeScript type, such as `shield.check('return', answer)` for
+   *  a callback: it throws if the type is wrong. The names are `args` and `return` for a function, and those in
+   *  `[TELEFUNC_SHIELDS]` for anything else. */
   shield: ValueShield
 }
 
@@ -193,9 +185,8 @@ type ServerReplacerContext = {
   /** Registers a channel with the response lifecycle: the response carries it once serialized, and `shield`
    *  checks its messages. */
   registerChannel(channel: ServerChannel<any, any>): void
-  /** Runs a page's call of a function that the response holds, and serializes what it returns, with the values of
-   *  `inAnswers` types in it. */
-  answerCall(fn: Function, args: unknown): Promise<string>
+  /** Serializes the answer of a function that the response holds: plain data. Throws if a channel, a stream, ... is in it. */
+  serializeAnswer(answer: unknown): string
   /** Creates and registers the server end of a page's `ClientBroadcast`. */
   createBroadcastChannel(): ServerBroadcastEnd
   sendStream(
@@ -206,7 +197,9 @@ type ServerReplacerContext = {
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }
-  /** Checks what the page sends to the value: call it where that enters. */
+  /** Checks what the page sends to this value against its TypeScript type, such as `shield.check('return', answer)` for
+   *  a callback: it throws if the type is wrong. The names are `args` and `return` for a function, and those in
+   *  `[TELEFUNC_SHIELDS]` for anything else. */
   shield: ValueShield
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */

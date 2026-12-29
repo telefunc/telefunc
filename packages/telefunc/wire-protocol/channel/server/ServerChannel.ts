@@ -1264,6 +1264,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Answers ack request `seq` with an error where its answer threw `err`; an `Abort` aborts the channel instead. */
   protected answerFailed(seq: number, err: unknown): void {
     if (this.lifecycle.handleCallbackError(err)) return
+    if (err instanceof ShieldRefusal) return this.sendAckRes(seq, err.message, ACK_STATUS.SHIELD_ERROR)
     this.sendAckRes(seq, `${STATUS_BODY_INTERNAL_SERVER_ERROR} — see server logs`, ACK_STATUS.ERROR)
   }
 

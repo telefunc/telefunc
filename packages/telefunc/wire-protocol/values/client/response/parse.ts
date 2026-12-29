@@ -14,7 +14,7 @@ import { setAbortController } from '../../../../client/abort.js'
 import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addExtraCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
+import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
 import { PendingValue, resolvePendingValues } from './PendingValue.js'
@@ -80,55 +80,7 @@ async function parseResponse(
     for (const close of callContext.requestCloseHandlers) void close()
     throw err
   }
-  const { value, closeHandlers } = await revive(body, callContext, connection, streamReader)
-  if (!isObject(value)) return value
-  const { ret } = value
-  makeAbortable(ret, callContext, closeHandlers)
-  return { ret }
-}
-
-/** Outside of `revive()`, whose scope keeps the arguments of the call: a page holds what it returns as long as the
- *  function whose answers it revives. */
-function answerReviver(
-  { telefunctionName, telefuncFilePath, abort, extensionResponseTypes, extensionLazyResponseTypes }: CallContext,
-  connection: ClientConnectionOptions,
-): ClientReviverContext['reviveAnswer'] {
-  const { id } = abort
-  return (answer, { callAgain, signal }) => {
-    const abort = new CallAbort(id, signal)
-    const callContext = {
-      telefunctionName,
-      telefuncFilePath,
-      abort,
-      requestCloseHandlers: [],
-      extensionResponseTypes,
-      extensionLazyResponseTypes,
-      callAgain,
-    }
-    const revived = parseAnswer(answer, callContext, connection)
-    // Until it answers, only `signal` can abort the call.
-    if (!signal) return revived
-    return abort.race(revived)
-  }
-}
-
-/** What a function of a response answers. An answer that comes after its call aborted ends as it is revived. */
-async function parseAnswer(
-  answer: Promise<string>,
-  callContext: CallContext,
-  connection: ClientConnectionOptions,
-): Promise<unknown> {
-  const { value, closeHandlers } = await revive(await answer, callContext, connection, null)
-  makeAbortable(value, callContext, closeHandlers)
-  return value
-}
-
-/** `abort()` and `close()` take the value a call returned. */
-function makeAbortable(ret: unknown, callContext: CallContext, closeHandlers: WeakMap<object, CloseHandler>): void {
-  if (!isObjectOrFunction(ret)) return
-  setAbortController(ret, callContext.abort.controller)
-  setCloseHandlers(ret, closeHandlers)
-  addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
+  return reviveResponse(body, callContext, connection, streamReader)
 }
 
 async function readText(response: Response, abort: CallAbort): Promise<string> {
@@ -143,12 +95,12 @@ async function readText(response: Response, abort: CallAbort): Promise<string> {
 
 // ===== Response revival =====
 
-async function revive(
+async function reviveResponse(
   body: string,
   callContext: CallContext,
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
-): Promise<{ value: unknown; closeHandlers: WeakMap<object, () => void> }> {
+): Promise<unknown> {
   const closeHandlers = new WeakMap<object, () => void>()
 
   const pendingValues: PendingValue<unknown>[] = []
@@ -164,7 +116,6 @@ async function revive(
         channelId: opts.channelId,
         ack: opts.ack,
         maxFrameBytes: opts.maxFrameBytes,
-        parseAnswer: opts.parseAnswer,
         connection,
       })
     },
@@ -188,7 +139,6 @@ async function revive(
       return demuxer.create(metadata.__index)
     },
     callAgain: callContext.callAgain,
-    reviveAnswer: answerReviver(callContext, connection),
   }
 
   const allCloseHandlers = [...callContext.requestCloseHandlers]
@@ -233,7 +183,16 @@ async function revive(
     for (const close of allCloseHandlers) close()
     throw err
   }
-  return { value: parsed, closeHandlers }
+  if (!isObject(parsed)) return parsed
+
+  const { ret } = parsed
+  if (isObjectOrFunction(ret)) {
+    setAbortController(ret, callContext.abort.controller)
+    setCloseHandlers(ret, closeHandlers)
+    addExtraCloseHandlers(ret, callContext.requestCloseHandlers)
+  }
+
+  return { ret }
 }
 
 /** The extensions' response types, with those of each lazy extension whose

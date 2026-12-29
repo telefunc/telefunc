@@ -4,7 +4,10 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
-import { builtInTypes, createReplacer } from '../../../wire-protocol/values/server/response/registry.js'
+import {
+  createStreamingDetector,
+  createStreamingReplacer,
+} from '../../../wire-protocol/values/server/response/registry.js'
 import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
@@ -12,14 +15,12 @@ import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBro
 import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import { callReturnedFunction } from '../shield/callReturnedFunction.js'
-import { ShieldRefusal } from '../shield/ShieldRefusal.js'
 import { ValueShield } from '../shield/ValueShield.js'
 import { findShielded } from '../shield/types/findShielded.js'
 import type { Type } from '../shield/types/Type.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
-import { FN_SHIELD_ERROR_KEY, STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
+import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
 import { encodeSseEvent } from '../../../wire-protocol/wire/SseEvents.js'
 import type {
   ServerReplacerContext,
@@ -27,11 +28,10 @@ import type {
   StreamingValueServer,
 } from '../../../wire-protocol/values/types.js'
 import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
-import { REQUEST_CONTEXT, RequestContext } from '../context/requestContext.js'
+import type { RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
-import { withheldContext } from '../context/getContext.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
@@ -42,7 +42,7 @@ function serializeTelefunctionResult(
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
   const values = new ResponseValues(runContext, getAdapterMaxFrameBytes())
-  const replacer = createReplacer(values, [...builtInTypes, ...getServerExtensionTypes().responseTypes])
+  const replacer = createStreamingReplacer(values, getServerExtensionTypes().responseTypes)
   let text: string
   try {
     values.addTypes()
@@ -124,9 +124,7 @@ class ResponseValues {
     return {
       createChannel: (opts) => this.createChannel(opts),
       registerChannel: (channel) => this.stage({ channel }),
-      get answerCall() {
-        return createFunctionCaller(values.run, values.maxFrameBytes, values.shieldOf(value))
-      },
+      serializeAnswer,
       createBroadcastChannel: () => this.createBroadcastChannel(),
       responseState: (key, init) => this.responseState(key, init),
       get page() {
@@ -244,42 +242,10 @@ class ResponseValues {
   }
 }
 
-/** Tells the page that its arguments are refused. The server's log says why. */
-const REFUSED = JSON.stringify({ [FN_SHIELD_ERROR_KEY]: true })
-
-/** Creates `answerCall()` for a function that the response of `run` holds. The page can hold it for hours, so what the
- *  telefunction returned isn't kept. */
-function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined, shield: ValueShield) {
-  const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, isUnchecked } = run
-  const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, isUnchecked }
-  const { request, signal } = run.requestContext
-
-  return async function answerCall(fn: Function, args: unknown): Promise<string> {
-    // What the call opens, such as a live query, belongs to the call.
-    const requestContext = new RequestContext(request, signal)
-    const context = { ...withheldContext(), [REQUEST_CONTEXT]: requestContext }
-    try {
-      const answer = await restoreContext(context, () => callReturnedFunction(fn, args, shield))
-      return serializeAnswer({ ...kept, telefunctionReturn: answer, context, requestContext }, maxFrameBytes)
-    } catch (err) {
-      requestContext.responseAbort.abort()
-      if (err instanceof ShieldRefusal) return REFUSED
-      throw err
-    } finally {
-      requestContext.markComplete()
-    }
-  }
-}
-
-/** Serializes what a returned function answered, and starts what the answer carries. */
-function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number | undefined): string {
-  const values = new ResponseValues(run, maxFrameBytes)
-  const typesInAnswers = getServerExtensionTypes().responseTypes.filter((type) => type.inAnswers)
-  const replacer = createReplacer(values, typesInAnswers)
-  const answer = run.telefunctionReturn
-  const text = stringifyValue(answer, 'answer', answer, replacer)
-  values.finish(text)
-  return text
+/** What a returned function answers. It holds nothing that lives longer than the call, such as a channel. */
+function serializeAnswer(answer: unknown): string {
+  const isStreaming = createStreamingDetector(getServerExtensionTypes().responseTypes)
+  return stringifyValue(answer, 'returned', answer, isStreaming)
 }
 
 function getResponseChannel(value: unknown): ServerChannel | undefined {
