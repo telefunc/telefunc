@@ -59,7 +59,7 @@ interface Waiting {
   reject(error: unknown): void
 }
 
-type SendMade = Pick<Waiting, 'number' | 'madeAt' | 'failure'>
+type SendMade = { number: number; madeAt: number; failure: BackendError | null }
 
 /** The waiting sends of one queue, in the order they were made. */
 type Line = {
