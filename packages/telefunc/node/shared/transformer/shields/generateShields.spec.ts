@@ -12,7 +12,7 @@ import { checkCall, checkReturnedCall, getResultShield } from '../../../server/s
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
-import { addPackageType } from '../../../server/shield/types/scalars.js'
+import { addPackageType } from '../../../server/shield/builtin.js'
 import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
 import { useProgram } from './compiler/Compiler.js'
 import { NamedTypes } from './compiler/NamedTypes.js'
@@ -180,6 +180,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     'string[] & { length: 2 }',
     'string[] & { 1: string }',
     'Uint8Array & { 0: 1 }',
+    'Date & { [key: string]: string }',
   ])('a type that says more than what the server checks: %s', async (type) => {
     write('narrowed.telefunc.ts', `export async function onCall(a: ${type}) {}`)
     onTestFinished(() => fs.rmSync(path.posix.join(app.root, 'narrowed.telefunc.ts')))
@@ -429,6 +430,17 @@ export async function onLoad(id: Id, name: Name) {}`,
     expect(await isCallAccepted(onLoad, ['id-1', 'a'])).toBe(true)
     expect(await isCallAccepted(onLoad, ['a', 'a'])).toBe(false)
     expect(await isCallAccepted(onLoad, ['id-1', 1])).toBe(false)
+  })
+
+  it('keeps optional and nullable values when the app disables strictNullChecks', async () => {
+    const compilerOptions = { ...options, strictNullChecks: false }
+    write('nullable/tsconfig.json', JSON.stringify({ compilerOptions }))
+    write('nullable/load.telefunc.ts', 'export function onLoad(filter?: { query?: string; after: string | null }) {}')
+    const { onLoad } = await load('nullable/load.telefunc.ts')
+    expect(await isCallAccepted(onLoad, [])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{ after: null }])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{ after: 'May' }])).toBe(true)
+    expect(await isCallAccepted(onLoad, [{}])).toBe(false)
   })
 
   it('without `types` knows the global types of all `@types` packages', async () => {

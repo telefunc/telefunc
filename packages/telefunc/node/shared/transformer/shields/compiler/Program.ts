@@ -24,8 +24,14 @@ type Loaded = {
   namedTypes: NamedTypes
 }
 
-/** Without `strict`, TypeScript reads `string | null` as `string`. */
-const FORCED_OPTIONS = { strict: true, skipLibCheck: true, noEmit: true, exactOptionalPropertyTypes: false }
+/** An explicit `strictNullChecks: false` overrides `strict` and makes TypeScript read `string | null` as `string`. */
+const FORCED_OPTIONS = {
+  strict: true,
+  strictNullChecks: true,
+  exactOptionalPropertyTypes: false,
+  skipLibCheck: true,
+  noEmit: true,
+}
 
 /** The user's TypeScript program for one tsconfig, as its files are on disk */
 class Program {
