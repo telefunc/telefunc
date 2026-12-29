@@ -898,7 +898,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   /** `LaneRoute`: what a lane waited for isn't coming. `lost` says it may have missed
-   *  messages, which is what makes Room catch up (`deliveries-lost`). */
+   *  messages, so Room checks in again. */
   waitEnded(): void {
     if (this.state() !== 'ready') return
     this.transition('lost')
