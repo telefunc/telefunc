@@ -6,7 +6,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
 import type { LaterCheck } from './LaterCheck.js'
-import { refuse, type ShieldRefusal } from './refusal.js'
+import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { Check, keepUndeclared, refuseUndeclared } from './types/Check.js'
 import { findLiveTypes } from './types/findLiveTypes.js'
 import type { LiveType } from './types/LiveType.js'
@@ -23,11 +23,11 @@ type Call = {
   telefunction: Function
   args: unknown[]
   telefuncId: TelefuncId
-  /** What checks the values that the page sends later on, for each function, channel, ... in `args` */
+  /** The functions, channels, ... in `args`, each with what checks the values that the page sends for it later on */
   sent: ReadonlyMap<unknown, LaterCheck>
 }
 
-/** `handler(...args)` is what's left to do. */
+/** The function to run and its arguments as the shield leaves them, or why the call is refused */
 type Checked = { handler: Function; args: unknown[] } | ShieldRefusal
 type MaybePromise<T> = T | Promise<T>
 
@@ -44,7 +44,7 @@ function setShields(json: string, telefunctions: [telefunction: Function, ref: R
   for (const [telefunction, ref] of telefunctions) shields.set(telefunction, { file, ref })
 }
 
-/** What leads to the functions and channels in what `telefunction` returns, if there may be any */
+/** The type of what `telefunction` returns, which only says where the functions and channels in it are */
 function getResultType(telefunction: Function): Type | undefined {
   return getType(telefunction)?.getLater('return')
 }

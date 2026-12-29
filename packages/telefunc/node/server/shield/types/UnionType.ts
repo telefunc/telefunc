@@ -4,7 +4,7 @@ import type { Check } from './Check.js'
 import { Refusal } from './Refusal.js'
 import { CompoundType, type Part, type Type } from './Type.js'
 
-/** `inner` are its members. */
+/** A value of it is of one of the types in `inner`, its members. */
 class UnionType extends CompoundType<readonly Type[]> {
   get name(): string {
     const names = this.inner.map((member) => member.name)
@@ -26,6 +26,7 @@ class UnionType extends CompoundType<readonly Type[]> {
     return check.readOnce(best, value)
   }
 
+  /** The members that `value` looks like */
   getFitting(value: unknown): readonly Type[] {
     return this.inner.filter((member) => member.fits(value))
   }

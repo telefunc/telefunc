@@ -6,13 +6,14 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 import type { Program, Questions } from './Program.js'
 import { inside, type At, type TypeQueue } from './TypeQueue.js'
 
-/** Reads arrays and tuples. `first` are the types of the elements before them: the parameters before `...args`. */
+/** Reads arrays, tuples and the parameters of functions */
 class ListReader {
   constructor(
     private readonly program: Program,
     private readonly queue: TypeQueue,
   ) {}
 
+  /** For the parameters `(a, b, ...list)`, `first` are the types of `a` and `b`, and `type` is that of `list`. */
   *read(type: Type, at: At, first: Ref[] = []): Questions<Entry> {
     if (type.isTupleType()) return yield* this.readTuple(type, at, first)
     const item = yield* this.program.checker.getIndexTypeOfType.gen(type, IndexKind.Number)
@@ -26,11 +27,7 @@ class ListReader {
       tuple.getTarget.gen(),
       this.program.checker.getTypeArguments.gen(tuple),
     )
-    const refs = elementFlags.map((flags, i) => {
-      const ref = this.queue.add(getAt(types, i), inside(at, String(i)))
-      if (flags & ElementFlags.Optional) return this.queue.addUnion([ref, 'undefined'], at)
-      return ref
-    })
+    const refs = types.map((type, i) => this.queue.add(type, inside(at, String(i))))
     if (refs.length === fixedLength) return { kind: 'list', first: [...first, ...refs] }
     const lastStart = elementFlags.findLastIndex((flags) => flags & ElementFlags.NonRequired) + 1
     return {

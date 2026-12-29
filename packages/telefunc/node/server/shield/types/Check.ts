@@ -14,8 +14,10 @@ const refuseUndeclared: ReadUndeclared = (_object, _key, field) => new Refusal(f
 const dropUndeclared: ReadUndeclared = () => DROPPED
 const keepUndeclared: ReadUndeclared = (_object, _key, field) => field
 
-/** Checks one value. The types read the value, and ask the check what concerns all of them. */
+/** One check of one value. The types read the value, and ask here what to do with a field that they don't declare, and
+ *  which member of a union a value is of. */
 class Check {
+  /** What `readOnce()` read */
   private readonly known = new Map<Type, Map<unknown, unknown>>()
   private strict: Check | undefined
 
@@ -32,7 +34,8 @@ class Check {
     }
   }
 
-  /** The same, but reads a value only once: else, a union in a union in a union would read it 2 * 2 * 2 times. */
+  /** The same, but only once for each value: a union reads it as each member, so three unions inside each other would
+   *  read it 2 * 2 * 2 times. */
   readOnce(type: Type, value: unknown): unknown {
     const known = getOrCreate(this.known, type, () => new Map<unknown, unknown>())
     return getOrCreate(known, value, () => this.read(type, value))

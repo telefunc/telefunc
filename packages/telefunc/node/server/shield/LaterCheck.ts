@@ -1,7 +1,7 @@
 export { LaterCheck }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
-import { refuse, type ShieldRefusal } from './refusal.js'
+import { refuse, type ShieldRefusal } from './ShieldRefusal.js'
 import { Check, refuseUndeclared, type ReadUndeclared } from './types/Check.js'
 import { keepFieldsOf } from './types/keepFieldsOf.js'
 import type { LiveType } from './types/LiveType.js'

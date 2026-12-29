@@ -6,7 +6,7 @@ import { useProgram, type App } from './compiler/Compiler.js'
 import type { Program } from './compiler/Program.js'
 import { TelefuncFileReader } from './compiler/TelefuncFileReader.js'
 import { describeProblem } from './describeProblem.js'
-import { linkTable, type ShieldTable } from './linkTable.js'
+import { makeTable, type ShieldTable } from './makeTable.js'
 
 type TelefuncFile = {
   path: string
@@ -30,7 +30,7 @@ function generateShields({ path, exportList, app, addDependencies }: TelefuncFil
 function generate(path: string, exportList: ExportList, program: Program): { code: string } | { problem: string } {
   const found = new TelefuncFileReader(program).read(path)
   const [problem] = found.problems
-  if (!problem) return { code: writeCode(linkTable(found), exportList) }
+  if (!problem) return { code: writeCode(makeTable(found), exportList) }
   program.invalidate()
   return { problem: describeProblem(problem, path, program) }
 }

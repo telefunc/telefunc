@@ -4,7 +4,7 @@ import type { FunctionContract, ReplacerType, ServerReplacerContext } from '../.
 import { SERIALIZER_PREFIX_FUNCTION, FN_SHIELD_ERROR_KEY } from '../../../constants.js'
 import { ServerChannel } from '../../../channel/server/ServerChannel.js'
 import { checkReturnedCall } from '../../../../node/server/shield/check.js'
-import { ShieldRefusal } from '../../../../node/server/shield/refusal.js'
+import { ShieldRefusal } from '../../../../node/server/shield/ShieldRefusal.js'
 import { assert } from '../../../../utils/assert.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
 import { mapMaybePromise } from '../../../../utils/mapMaybePromise.js'

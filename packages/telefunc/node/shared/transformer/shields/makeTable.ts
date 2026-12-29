@@ -1,4 +1,4 @@
-export { linkTable }
+export { makeTable }
 export type { ShieldTable }
 
 import { assert } from '../../../../utils/assert.js'
@@ -8,46 +8,49 @@ import type { FoundTypes } from './compiler/TelefuncFileReader.js'
 import type { FoundType } from './compiler/TypeQueue.js'
 import { getRefs, replaceRefs } from './refs.js'
 
+/** `telefunctions` gives the place of each one's type, by the name of its export. */
 type ShieldTable = { entries: Entry[]; telefunctions: Map<string, Ref> }
 
-/** Makes the table that the server reads: only the types that it uses. */
-function linkTable({ types, telefunctions }: FoundTypes): ShieldTable {
-  const linker = new Linker(types)
-  const linked = new Map<string, Ref>()
-  for (const [name, ref] of telefunctions) linked.set(name, linker.link(ref))
-  return { entries: linker.linkEntries(), telefunctions: linked }
+/** Makes the table that the server reads. Most types that a telefunction returns stay out of it: the server only needs
+ *  those that lead to a function or a channel. */
+function makeTable({ types, telefunctions }: FoundTypes): ShieldTable {
+  const maker = new TableMaker(types)
+  const added = new Map<string, Ref>()
+  for (const [name, ref] of telefunctions) added.set(name, maker.add(ref))
+  return { entries: maker.getEntries(), telefunctions: added }
 }
 
-class Linker {
-  /** Where each type that's used goes in the table */
+class TableMaker {
+  /** The place in the table of each type that's in it, by its place among the types found */
   private readonly places = new Map<number, number>()
-  private readonly leadToLive: Set<number>
+  private readonly withLiveValues: Set<number>
 
   constructor(private readonly types: readonly FoundType[]) {
-    this.leadToLive = this.findWaysToLive()
+    this.withLiveValues = this.findWithLiveValues()
   }
 
-  link(ref: Ref): Ref {
+  /** Gives the type's place in the table. */
+  add(ref: Ref): Ref {
     const target = this.resolve(ref)
     if (typeof target === 'string') return target
     if (!this.isUsed(target)) return 'any'
     return getOrCreate(this.places, target, () => this.places.size)
   }
 
-  linkEntries(): Entry[] {
+  /** The types that were added, and those that they're made of */
+  getEntries(): Entry[] {
     const entries: Entry[] = []
     // This loop also goes over the types that it adds
     for (const place of this.places.keys()) {
-      entries.push(replaceRefs(this.getEntry(place), (ref) => this.link(ref)))
+      entries.push(replaceRefs(this.getEntry(place), (ref) => this.add(ref)))
     }
     return entries
   }
 
-  /** Where the server doesn't check a value, it still needs to find the functions and channels in it. */
   private isUsed(place: number): boolean {
     const position = this.types[place]?.position
     if (position === 'argument' || position === 'message') return true
-    return this.leadToLive.has(place) || this.isTag(place)
+    return this.withLiveValues.has(place) || this.isTag(place)
   }
 
   /** Whether it tells the members of a union apart: `{ type: 'text' } | { type: 'number' }` */
@@ -59,8 +62,8 @@ class Linker {
     return entry.kind === 'const' || entry.kind === 'bigint'
   }
 
-  /** The functions and channels, and all types that contain one */
-  private findWaysToLive(): Set<number> {
+  /** The types of functions and channels, and all types that contain one */
+  private findWithLiveValues(): Set<number> {
     const holders = new Map<Ref, number[]>()
     const found = new Set<number>()
     for (const [place, { read }] of this.types.entries()) {
@@ -78,6 +81,7 @@ class Linker {
     return found
   }
 
+  /** Follows a type that was found to be the same as another one. */
   private resolve(ref: Ref): Ref {
     let target = ref
     while (typeof target === 'number') {

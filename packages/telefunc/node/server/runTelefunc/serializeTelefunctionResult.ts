@@ -75,7 +75,7 @@ type ResponseValuesRun = TelefuncId & {
   requestContext: RequestContext
   streamTransport: StreamTransport
   useNodeStream: boolean
-  /** What leads to the functions and channels in `telefunctionReturn` */
+  /** The type of `telefunctionReturn`: it says where the functions and channels in it are. */
   resultType?: Type
 }
 

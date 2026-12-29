@@ -63,7 +63,7 @@ class FunctionReader {
     const types = yield* this.program.checker.getTypeOfSymbol.gen(parameters)
     return types.map((type, i) => {
       const ref = this.queue.add(type, inside(at, String(i)))
-      if (this.declarations.isOptional(getAt(parameters, i))) return this.queue.addUnion([ref, 'undefined'], at)
+      if (this.declarations.hasDefault(getAt(parameters, i))) return this.queue.addUnion([ref, 'undefined'], at)
       return ref
     })
   }

@@ -5,7 +5,7 @@ import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethod
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { getRawContext, restoreContext } from '../context/context.js'
-import { formatIssues } from './refusal.js'
+import { formatIssues } from './ShieldRefusal.js'
 import type { Validated } from './schema/validateArguments.js'
 import type { UserShield } from './userShield.js'
 

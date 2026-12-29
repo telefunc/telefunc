@@ -11,7 +11,7 @@ import { isNumberText, isOfTemplate } from './isOfTemplate.js'
 import { Refusal } from './Refusal.js'
 import type { Type } from './Type.js'
 
-/** A type that needs no look inside: `fits()` says it all. */
+/** A type that isn't made of others: `fits()` says it all. */
 class ScalarType implements Type {
   constructor(
     readonly name: string,
@@ -79,8 +79,7 @@ const scalars = {
   function: new ScalarType('function', isCallable),
 }
 
-/** Whether a value may be of a type, as far as it shows without looking inside */
-type Fits = (value: unknown) => boolean
+type Fits = Type['fits']
 
 // Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own
 // types, so it makes them itself.

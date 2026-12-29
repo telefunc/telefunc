@@ -42,11 +42,11 @@ class Declarations {
     return !(getCombinedModifierFlags(declaration) & ModifierFlags.NonPublicAccessibilityModifier)
   }
 
-  /** `(a?: string, b = 1)`: the type of `b` is `number`. */
-  isOptional({ valueDeclaration }: Symbol): boolean {
+  /** `(a = 1)`: a page can leave out `a`, but its type is `number`. */
+  hasDefault({ valueDeclaration }: Symbol): boolean {
     const declaration = valueDeclaration?.resolve()
     if (!declaration || !isParameterDeclaration(declaration)) return false
-    return declaration.questionToken !== undefined || declaration.initializer !== undefined
+    return declaration.initializer !== undefined
   }
 
   /** `export const onSave = shield(...)` */

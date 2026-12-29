@@ -12,7 +12,7 @@ import { walk } from './walk.js'
  *  of a list may have moved. */
 function keepFieldsOf(previous: unknown, type: Type): ReadUndeclared {
   const kept = new Map<Type, Set<string>>()
-  for (const [object, value] of walk(type, previous, (union) => union.inner)) {
+  for (const [object, value] of walk(type, previous, ([type, value]) => type.getParts(value))) {
     if (!(object instanceof ObjectType)) continue
     const fields = getOrCreate(kept, object, () => new Set())
     for (const [key, field] of object.getUndeclared(value)) fields.add(stringify([key, field]))
