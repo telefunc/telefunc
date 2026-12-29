@@ -2,7 +2,7 @@ export { CloudflareBroadcastMember }
 
 import type { LocationBucket } from './routing.js'
 import type { Links, LinkTarget } from './Links.js'
-import { ServerConnection } from './ServerConnection.js'
+import { ServerConnection, type ScopeReceiver } from './ServerConnection.js'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import {
@@ -17,6 +17,10 @@ import type { CloudflareBroadcast } from './CloudflareBroadcast.js'
 
 /** How long a route that was released accounts for what was sent to it before. */
 const RETIRED_ROUTE_MS = 90_000
+
+const NO_LONGER_KEPT =
+  "messages published while this server had no connection to the key's Durable Object are gone: it had none for longer " +
+  'than `config.broadcast.reconnectTimeout`, or they passed `maxKeyMemory` or `maxMemory`'
 
 type CloudflareBroadcastMemberOptions = { broadcast: CloudflareBroadcast; id: string; links: Links }
 
@@ -37,7 +41,7 @@ class CloudflareBroadcastMember {
   /** The receivers, by route key. */
   private readonly receivers = new Map<
     string,
-    { receiver: BackendReceiver; until?: never } | { until: number; receiver?: never }
+    { receiver: ScopeReceiver; until?: never } | { until: number; receiver?: never }
   >()
   private nextRetirementExpiry = Infinity
 
@@ -56,8 +60,7 @@ class CloudflareBroadcastMember {
       scope: kind,
       route,
       receiver,
-      onLost: () =>
-        reportBroadcastDeliveryLost(key, 'the connection to the key ended, so messages may have been missed'),
+      onGap: () => reportBroadcastDeliveryLost(key, NO_LONGER_KEPT),
     })
   }
 
@@ -81,7 +84,7 @@ class CloudflareBroadcastMember {
   }
 
   /** Passes `route`'s deliveries to `receiver` until the function it returns is called. */
-  private receive(route: BroadcastRoute, receiver: BackendReceiver): () => void {
+  private receive(route: BroadcastRoute, receiver: ScopeReceiver): () => void {
     this.sweepRetiredRoutes()
     const routeKey = broadcastRouteKey(route)
     const registration = { receiver }
@@ -106,7 +109,7 @@ class CloudflareBroadcastMember {
   }
 
   /** Returns the number of owed routes that have no receiver. */
-  deliver({ routes, payload, info, owed }: BroadcastDelivery): number {
+  deliver({ routes, payload, info, place, owed }: BroadcastDelivery): number {
     this.sweepRetiredRoutes()
     let missing = 0
     for (const route of routes) {
@@ -115,12 +118,7 @@ class CloudflareBroadcastMember {
         if (owed && known === undefined) missing++
         continue
       }
-      // A receiver's bug is no lost delivery, and the routes after it still get theirs.
-      try {
-        known.receiver.deliver(payload, info)
-      } catch (error) {
-        console.error(error)
-      }
+      known.receiver.deliver(payload, info, place)
     }
     return missing
   }

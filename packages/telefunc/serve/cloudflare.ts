@@ -7,7 +7,7 @@ import { DurableObject, exports as workerExports } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { setAdapterLimits } from '../node/server/serverConfig.js'
+import { getBroadcastConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
@@ -17,6 +17,7 @@ import { preloadBundledEntry } from '../node/server/runTelefunc/loadTelefuncFile
 import { installBackend } from '../wire-protocol/backend/install.js'
 import {
   CloudflareBroadcast,
+  PLACE_HEADER,
   SCOPE_REFUSED_STATUS,
   SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
@@ -26,7 +27,12 @@ import {
   SERVER_TAG,
   type ServerHello,
 } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
-import { SERVERS_EXTENSION, type ServerMethods } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
+import {
+  SERVERS_EXTENSION,
+  type ServerMethods,
+  type TakenScopes,
+} from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
+import { KeptMessages, type Place } from '../wire-protocol/adapter/cloudflare/KeptMessages.js'
 import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
 import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
@@ -71,6 +77,9 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
 /** An isolate has 128 MB, heap included, and is replaced past it, with the channels it holds. A channel holds this and its
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
+
+/** How often an object looks whether a server it waits for is back. */
+const SERVER_BACK_CHECK_MS = 1_000
 
 type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   className?: string
@@ -157,9 +166,11 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private connectedServers: ConnectedServers | undefined
     /** Where it is a Broadcast key's authority: the key's `seq`. */
     private keySequences: SequenceBlocks | undefined
+    /** Its last messages, for the servers that miss them. */
+    private readonly kept = new KeptMessages()
     private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
     private readonly serverMethods: ServerMethods = {
-      take: async (connection, scopes) => this.takeScopes(connection, scopes),
+      take: async (connection, scopes, after) => this.takeScopes(connection, scopes, after),
       release: async (connection, scopes) => this.servers().release(connection, scopes),
       isHere: async (server) => server === this.member.hostKey,
     }
@@ -199,6 +210,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const { links } = this
       const durableObject = extension.durableObject(this.ctx, {
         servers: this.servers(),
+        kept: this.kept,
         isHere: (server) => broadcast.isHere(links, server),
         regions: broadcast.regions(links, this.giveUpConnections),
         links,
@@ -229,23 +241,48 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const { 0: theirs, 1: ours } = new WebSocketPair()
       const replaced = this.servers().open(ours, hello)
       if (replaced !== null) this.serverEnded(replaced, 'gone')
-      return new Response(null, { status: 101, webSocket: theirs })
+      const headers = { [PLACE_HEADER]: JSON.stringify(this.kept.place) }
+      return new Response(null, { status: 101, headers, webSocket: theirs })
     }
 
-    private takeScopes = (connection: string, scopes: string[]): string[] | null => {
+    /** In one turn, so all that comes after what it answers reaches the server on the scopes. */
+    private takeScopes = (connection: string, scopes: string[], after: Map<string, Place>): TakenScopes | null => {
+      if (!this.servers().has(connection)) return null
       const refused: string[] = []
       const name = this.getStoredExtension()
       if (name !== undefined) {
         const durableObject = this.getExtensionDurableObject(name)
         refused.push(...scopes.filter((scope) => durableObject.hasScope?.(scope) === false))
       }
+      const missed = this.kept.missed(after)
       const taken = scopes.filter((scope) => !refused.includes(scope))
-      if (!this.servers().take(connection, taken)) return null
-      return refused
+      if (!missed.more) this.servers().take(connection, taken)
+      return { ...missed, refused }
     }
 
     private giveUpConnections = (sessions: string[]): void => {
-      for (const server of this.servers().reconnect(sessions)) this.serverEnded(server, 'broke')
+      for (const server of this.servers().reconnect(sessions)) this.connectionBroke(server)
+    }
+
+    /** That doesn't tell that the server is gone, so its object is asked. */
+    private connectionBroke = (server: string): void => {
+      this.ctx.waitUntil(this.awaitServer(server))
+    }
+
+    /** One that is there connects again by itself, for what it misses meanwhile. This object
+     *  would forget that as it falls asleep, so it stays awake until then. */
+    private awaitServer = async (server: string): Promise<void> => {
+      const until = Date.now() + getBroadcastConfig().reconnectTimeout
+      try {
+        if (!(await broadcast.isHere(this.links, server))) return this.serverEnded(server, 'gone')
+      } catch (error) {
+        // Its leases lapse, or the next run of this object asks again.
+        console.error(error)
+        return
+      }
+      while (!this.servers().hasServer(server) && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
+      }
     }
 
     private serverEnded = (server: string, end: ServerEnd): void => {
@@ -261,7 +298,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const server = this.servers().closed(ws)
       if (server === null) return
       if (code === SERVER_LEFT) this.serverEnded(server, 'left')
-      else this.serverEnded(server, 'broke')
+      else this.connectionBroke(server)
     }
 
     async fetch(request: Request) {
@@ -306,7 +343,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
         switch (frame.kind) {
           case 'publish':
             return broadcast.publishToSubscribers(
-              { sequences: this.sequences(), servers: this.servers() },
+              {
+                sequences: this.sequences(),
+                servers: this.servers(),
+                kept: this.kept,
+                giveUp: this.giveUpConnections,
+              },
               this.links,
               frame.request,
             )

@@ -1,4 +1,4 @@
-export { isLossyCommit, laneRoute, laneSlot, routeScope, incarnationOf, encodeRelays, decodeRelays }
+export { isLossyCommit, isMessageLane, laneRoute, laneSlot, routeScope, incarnationOf, encodeRelays, decodeRelays }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
 import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
@@ -43,6 +43,12 @@ function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
  *  isn't retained. */
 function isLossyCommit(lane: LaneId, opts?: CommitOptions): boolean {
   return lane.kind === 'binary' && opts?.lossy === true && opts.retain !== true
+}
+
+/** Whether `lane` carries what participants send. A server that missed any other finds what
+ *  it says in the store, or asks again. */
+function isMessageLane({ kind }: LaneId): boolean {
+  return kind !== 'control' && kind !== 'demand'
 }
 
 /** A presence route's frame: the relays of one tick, each led by its

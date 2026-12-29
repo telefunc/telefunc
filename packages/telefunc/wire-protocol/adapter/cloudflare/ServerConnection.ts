@@ -1,7 +1,9 @@
 export { ServerConnection, ScopeRefused, SERVERS_EXTENSION, serverMethodsOf }
-export type { ScopeAttempt, ServerMethods, WebSocketEnd }
+export type { OpenedSocket, ScopeAttempt, ScopeReceiver, ServerMethods, TakenScopes, WebSocketEnd }
 
-import { DriverAttempt, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
+import { getBroadcastConfig } from '../../../node/server/serverConfig.js'
+import { DriverAttempt, type BackendPayload, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
+import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { raceTimeout } from '../../../utils/raceTimeout.js'
@@ -9,23 +11,29 @@ import { extensionStub } from './extensions.js'
 import { viewedInvoke, type CallOptions, type Invoke, type Links, type LinkTarget } from './Links.js'
 import type { TelefuncExtensionStub } from './linkProtocol.js'
 import { SERVER_LEFT, type ServerHello } from './ConnectedServers.js'
+import { FIRST_PLACE, isUpTo, type MissedMessages, type Place } from './KeptMessages.js'
 import { CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, TransientRetry } from './transientRetry.js'
 
 // A session Durable Object's connection to an object it takes messages from. It tells the
 // object that this server is there, for as long as it is, and each write of what the
-// server takes names it: the object refuses one that comes after its connection ended.
+// server takes names it: the object refuses one that comes after its connection ended. Once
+// another is open, the server first gets what the object kept for it meanwhile.
 
 const SERVERS_EXTENSION = 'telefunc:servers'
 const SERVER_METHODS = ['take', 'release', 'isHere'] as const satisfies readonly (keyof ServerMethods)[]
 
 type ServerMethods = {
-  /** The connection's server takes `scopes` too: those refused, as nothing more comes on
-   *  them, or null where the connection isn't open. */
-  take(connection: string, scopes: string[]): Promise<string[] | null>
+  /** The connection's server takes `scopes` too, and gets what it missed on each after its
+   *  place in `after`: where there is `more`, it takes them only once it asked for the last.
+   *  Null where the connection isn't open. */
+  take(connection: string, scopes: string[], after: Map<string, Place>): Promise<TakenScopes | null>
   release(connection: string, scopes: string[]): Promise<boolean>
   /** Asked of a session Durable Object: whether it still is the run `server`. */
   isHere(server: string): Promise<boolean>
 }
+
+/** `refused`: the scopes nothing more comes on. */
+type TakenScopes = MissedMessages & { refused: string[] }
 
 /** The close code of a connection this server replaces with another. */
 const REPLACED = 4001
@@ -35,17 +43,24 @@ const UNWANTED_MS = 1_000
 
 type Opened = {
   name: string
-  ready: Promise<WebSocketEnd>
+  ready: Promise<OpenedSocket>
   established: boolean
-  /** The scopes it was asked to take, and those of them the object took. */
+  /** The scopes it was asked to take, and of those the object took, up to where this server
+   *  had what came on them as it took them, or as it last stopped wanting them. */
   asked: Set<string>
-  taken: Set<string>
+  taken: Map<string, Place>
 }
 
 type WebSocketEnd = {
   close(code: number, reason: string): void
   addEventListener(type: 'close' | 'error', listener: () => void): void
 }
+
+/** A connection's socket, and the object's last message as it took the first scope. */
+type OpenedSocket = { socket: WebSocketEnd; place: Place }
+
+/** Takes a scope's messages, each with its place where the object keeps it. */
+type ScopeReceiver = { deliver(payload: BackendPayload, info: OrderingInfo, place?: Place): void }
 
 type Subscription = {
   scope: string
@@ -54,8 +69,8 @@ type Subscription = {
   receiver: BackendReceiver
   /** An operation takes the scope in its own write (`runTaking()`), not a call of its own. */
   takenByOperation?: boolean
-  /** Messages may be missing until the scope is taken again. */
-  onLost?: () => void
+  /** Messages it missed are gone. */
+  onGap?: () => void
 }
 
 type ServerConnectionOptions = {
@@ -64,9 +79,9 @@ type ServerConnectionOptions = {
   /** Whose object `target` is, null for Broadcast's. */
   extension: string | null
   newName: () => string
-  connect: (target: LinkTarget, hello: Omit<ServerHello, 'bucket'>) => Promise<WebSocketEnd>
+  connect: (target: LinkTarget, hello: Omit<ServerHello, 'bucket'>) => Promise<OpenedSocket>
   /** Passes the route's messages to the receiver, until the function returned is called. */
-  receive: (route: BroadcastRoute, receiver: BackendReceiver) => () => void
+  receive: (route: BroadcastRoute, receiver: ScopeReceiver) => () => void
   onClosed: () => void
 }
 
@@ -86,9 +101,9 @@ class ServerConnection {
     this.options = options
   }
 
-  subscribe({ scope, route, receiver, takenByOperation = false, onLost }: Subscription): ScopeAttempt {
-    const stopReceiving = this.options.receive(route, receiver)
-    const attempt = new ScopeAttempt({ connection: this, scope, takenByOperation, stopReceiving, onLost })
+  subscribe({ scope, route, receiver, takenByOperation = false, onGap }: Subscription): ScopeAttempt {
+    const receive = (taking: ScopeReceiver) => this.options.receive(route, taking)
+    const attempt = new ScopeAttempt({ connection: this, scope, receiver, receive, takenByOperation, onGap })
     this.attempts.set(scope, attempt)
     if (!takenByOperation) this.take(attempt)
     return attempt
@@ -100,14 +115,20 @@ class ServerConnection {
 
   private take(attempt: ScopeAttempt): void {
     const opened = this.current
-    if (opened === null) this.open()
-    else if (opened.taken.has(attempt.scope)) attempt.taken()
+    if (opened === null) {
+      this.open()
+      return
+    }
+    const place = opened.taken.get(attempt.scope)
+    if (place !== undefined) attempt.taken(place)
     else if (!opened.asked.has(attempt.scope)) void this.takeScopes(opened, [attempt.scope])
   }
 
   /** `attempt` closed. */
   unwanted(attempt: ScopeAttempt): void {
-    if (this.attempts.get(attempt.scope) === attempt) this.attempts.delete(attempt.scope)
+    const { scope, last } = attempt
+    if (this.attempts.get(scope) === attempt) this.attempts.delete(scope)
+    if (last !== null && this.current?.taken.has(scope)) this.current.taken.set(scope, last)
     this.unwantedTimer ??= setTimeout(() => {
       this.unwantedTimer = undefined
       void this.releaseUnwanted()
@@ -172,31 +193,35 @@ class ServerConnection {
 
   private tookByOperation(opened: Opened, attempt: ScopeAttempt): void {
     attempt.takenByOperation = false
+    // The operation made the scope, so all that came on it is this server's.
+    attempt.last ??= FIRST_PLACE
     opened.asked.add(attempt.scope)
-    opened.taken.add(attempt.scope)
+    opened.taken.set(attempt.scope, attempt.last)
     if (attempt.state() === 'closed') return
-    if (this.current === opened) attempt.taken()
+    if (this.current === opened) attempt.taken(attempt.last)
     else this.take(attempt)
   }
 
-  /** Opens it with the first scope wanted, and takes the others once it is open. */
+  /** Opens it with the first scope wanted that is new, and takes the others once it is open. */
   private open(): Opened {
     clearTimeout(this.reopenTimer)
     const { links, target, extension, newName, connect } = this.options
-    const scopes = this.wantedScopes()
+    const wanted = this.wanted()
+    const first = wanted.find(({ last }) => last === null)
+    const scopes = wanted.map(({ scope }) => scope)
     const name = newName()
-    const hello = { connection: name, extension, scope: scopes[0] ?? null }
-    const closeLate = (socket: WebSocketEnd) => socket.close(REPLACED, 'late')
+    const hello = { connection: name, extension, scope: first?.scope ?? null }
+    const closeLate = ({ socket }: OpenedSocket) => socket.close(REPLACED, 'late')
     const ready = links.openFirst(target, () => this.windowNow().attempt(() => connect(target, hello)), closeLate)
     const opened = {
       name,
       ready: markHandled(ready),
       established: false,
       asked: new Set(scopes),
-      taken: new Set<string>(),
+      taken: new Map<string, Place>(),
     }
     this.current = opened
-    void this.establish(opened, scopes)
+    void this.establish(opened, hello.scope)
     return opened
   }
 
@@ -212,24 +237,27 @@ class ServerConnection {
     return this.retry !== null && Date.now() >= this.retry.deadline
   }
 
-  private wantedScopes(): string[] {
-    return [...this.attempts.values()].filter((attempt) => !attempt.takenByOperation).map((attempt) => attempt.scope)
+  private wanted(): ScopeAttempt[] {
+    return [...this.attempts.values()].filter((attempt) => !attempt.takenByOperation)
   }
 
-  private async establish(opened: Opened, [first, ...others]: string[]): Promise<void> {
+  private async establish(opened: Opened, first: string | null): Promise<void> {
+    const others = [...opened.asked].filter((scope) => scope !== first)
+    let place: Place
     try {
-      const socket = await opened.ready
+      const { socket, place: last } = await opened.ready
+      place = last
       const onEnd = () => this.broke(opened, new ConnectionBroken(this.options.target.name))
       socket.addEventListener('close', onEnd)
       socket.addEventListener('error', onEnd)
     } catch (error) {
-      if (error instanceof ScopeRefused && first !== undefined) return this.refused(opened, first)
+      if (error instanceof ScopeRefused && first !== null) return this.refused(opened, first)
       return this.broke(opened, error)
     }
     if (this.current !== opened) return
     opened.established = true
     this.openedInWindow = true
-    if (first !== undefined) this.took(opened, [first])
+    if (first !== null) this.took(opened, [first], place)
     if (others.length > 0) await this.takeScopes(opened, others)
   }
 
@@ -241,31 +269,58 @@ class ServerConnection {
   }
 
   private reopen(): void {
-    if (this.wantedScopes().length > 0) this.open()
+    if (this.wanted().length > 0) this.open()
   }
 
   private async takeScopes(opened: Opened, scopes: string[]): Promise<void> {
     for (const scope of scopes) opened.asked.add(scope)
-    let refused: string[] | null
-    try {
-      refused = await this.call(opened, (object) => object.take(opened.name, scopes))
-    } catch (error) {
-      return this.broke(opened, error)
-    }
-    if (refused === null) return this.broke(opened, new ConnectionBroken(this.options.target.name))
-    if (this.current !== opened) return
-    for (const scope of refused) {
+    let answer: TakenScopes | null
+    do {
+      try {
+        answer = await this.call(opened, (object) => object.take(opened.name, scopes, this.lastPlaces(scopes)))
+      } catch (error) {
+        return this.broke(opened, error)
+      }
+      if (answer === null) return this.broke(opened, new ConnectionBroken(this.options.target.name))
+      if (this.current !== opened) return
+      this.catchUp(scopes, answer)
+    } while (answer.more)
+    for (const scope of answer.refused) {
       opened.asked.delete(scope)
       this.attempts.get(scope)?.ended()
     }
-    this.took(opened, scopes)
+    this.took(opened, scopes, answer.place)
   }
 
-  private took(opened: Opened, scopes: string[]): void {
+  /** Of the scopes this server had before. */
+  private lastPlaces(scopes: string[]): Map<string, Place> {
+    const places = new Map<string, Place>()
+    for (const scope of scopes) {
+      const last = this.attempts.get(scope)?.last
+      if (last) places.set(scope, last)
+    }
+    return places
+  }
+
+  private catchUp(scopes: string[], { gapped, messages, place }: MissedMessages): void {
+    const resuming = new Map<string, ScopeAttempt>()
+    for (const scope of scopes) {
+      const attempt = this.attempts.get(scope)
+      if (attempt === undefined || attempt.last === null) continue
+      resuming.set(scope, attempt)
+      if (gapped.includes(scope) || attempt.outlasted()) attempt.gap()
+    }
+    for (const message of messages) {
+      for (const scope of message.scopes) resuming.get(scope)?.pass(message)
+    }
+    for (const attempt of resuming.values()) attempt.reached(place)
+  }
+
+  private took(opened: Opened, scopes: string[], place: Place): void {
     for (const scope of scopes) {
       if (!opened.asked.has(scope)) continue
-      opened.taken.add(scope)
-      this.attempts.get(scope)?.taken()
+      opened.taken.set(scope, place)
+      this.attempts.get(scope)?.taken(place)
     }
   }
 
@@ -286,7 +341,7 @@ class ServerConnection {
     if (this.current !== opened) return
     this.current = null
     void closeOnceOpen(opened, REPLACED, 'replaced')
-    for (const attempt of [...this.attempts.values()]) attempt.lost()
+    for (const attempt of [...this.attempts.values()]) attempt.cut()
     if (opened.established && this.windowOver()) return this.reopen()
     const retry = this.retry ?? new TransientRetry()
     const reason = retry.reasonFor(error)
@@ -296,7 +351,7 @@ class ServerConnection {
       const { links, target } = this.options
       delay = Math.max(CLOUDFLARE_RETRY_WINDOW_MS, links.pausedFor(target.name))
       const attempts = [...this.attempts.values()]
-      if (attempts.some((attempt) => attempt.state() === 'lost')) {
+      if (attempts.some((attempt) => attempt.state() === 'away')) {
         console.error(new Error(`No connection to the Durable Object '${target.name}'`, { cause: reason }))
       }
       for (const attempt of attempts) attempt.failed(reason)
@@ -308,34 +363,85 @@ class ServerConnection {
 type ScopeAttemptOptions = {
   connection: ServerConnection
   scope: string
+  receiver: BackendReceiver
+  /** Passes the scope's messages to `taking`, until the function returned is called. */
+  receive: (taking: ScopeReceiver) => () => void
   takenByOperation: boolean
-  stopReceiving: () => void
-  onLost?: () => void
+  onGap?: () => void
 }
+type ScopeMessage = { payload: BackendPayload; info: OrderingInfo; place?: Place }
 
 /** A subscription to what an object sends on a scope: ready while the scope is taken on
- *  this server's connection to the object. */
-class ScopeAttempt extends DriverAttempt {
+ *  this server's connection to the object, and it got what it missed before. */
+class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   readonly scope: string
   /** Until the operation that takes the scope did. */
   takenByOperation: boolean
+  /** Up to where it has what came on the scope: null until the scope was taken. */
+  last: Place | null = null
+  private awaySince = 0
+  /** What came while it wasn't back: it waits for what was missed before it. */
+  private early: ScopeMessage[] = []
   private readonly options: ScopeAttemptOptions
+  private readonly stopReceiving: () => void
 
   constructor(options: ScopeAttemptOptions) {
     super()
     this.options = options
     this.scope = options.scope
     this.takenByOperation = options.takenByOperation
+    this.stopReceiving = options.receive(this)
   }
 
-  taken(): void {
+  deliver(payload: BackendPayload, info: OrderingInfo, place?: Place): void {
+    const message = { payload, info, place }
+    if (this.state() === 'away' || this.state() === 'gapped') this.early.push(message)
+    else this.pass(message)
+  }
+
+  /** Hands on a message it doesn't have yet. */
+  pass({ payload, info, place }: ScopeMessage): void {
+    if (place !== undefined) {
+      if (isUpTo(place, this.last)) return
+      this.last = place
+    }
+    // A receiver's bug is no lost message, and those after it still arrive.
+    try {
+      this.options.receiver.deliver(payload, info)
+    } catch (error) {
+      console.error(error)
+    }
+  }
+
+  reached(place: Place): void {
+    if (!isUpTo(place, this.last)) this.last = place
+  }
+
+  taken(place: Place): void {
+    this.reached(place)
     this.transition('ready')
+    const early = this.early
+    this.early = []
+    for (const message of early) this.pass(message)
   }
 
-  lost(): void {
+  /** Its connection ended. */
+  cut(): void {
     if (this.state() !== 'ready') return
-    this.transition('lost')
-    this.options.onLost?.()
+    this.awaySince = Date.now()
+    this.transition('away')
+  }
+
+  /** Whether it was away for longer than the object keeps messages for certain. */
+  outlasted(): boolean {
+    return this.state() === 'away' && Date.now() - this.awaySince > getBroadcastConfig().reconnectTimeout
+  }
+
+  /** Messages it missed are gone, which it tells once per absence. */
+  gap(): void {
+    if (this.state() === 'gapped') return
+    this.options.onGap?.()
+    this.transition('gapped')
   }
 
   /** The object refused the scope: nothing more comes on it. */
@@ -354,7 +460,7 @@ class ScopeAttempt extends DriverAttempt {
 
   private stop(reason?: unknown): void {
     this.transition('closed', reason)
-    this.options.stopReceiving()
+    this.stopReceiving()
     this.options.connection.unwanted(this)
   }
 }
@@ -388,7 +494,7 @@ async function whenOpen<Stub, T>({ ready }: Opened, invoke: Invoke<Stub, T>): Pr
 
 async function closeOnceOpen({ ready }: Opened, code: number, reason: string): Promise<void> {
   try {
-    const socket = await ready
+    const { socket } = await ready
     socket.close(code, reason)
   } catch {
     // It never opened, or ended by itself.

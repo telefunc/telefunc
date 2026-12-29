@@ -31,6 +31,7 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   CLOUDFLARE_RETRY_WINDOW_MS,
   type BroadcastDelivery,
+  type Place,
   getOrCreate,
   type CloudflareExtensionKit,
   type CloudflareRegions,
@@ -71,7 +72,7 @@ import {
   type OperationCall,
 } from './objects.js'
 import { deleteRetained, installRetained, listRetained, readRetained, retainedOwner } from './retained.js'
-import { encodeRelays, incarnationOf, isLossyCommit, laneRoute, routeScope } from './routes.js'
+import { encodeRelays, incarnationOf, isLossyCommit, isMessageLane, laneRoute, routeScope } from './routes.js'
 import { RoomServers } from './RoomServers.js'
 import {
   compareExchangeCells,
@@ -221,6 +222,7 @@ class RoomAuthority {
   private snapshot: CommitSnapshot | undefined
   /** The session DOs connected here, and the lanes each takes. */
   private readonly servers: CloudflareExtensionKit['servers']
+  private readonly kept: CloudflareExtensionKit['kept']
   private readonly roomServers: RoomServers
   private readonly sequences: SequenceBlocks
   /** The presence each incarnation's sessions relayed since the last tick,
@@ -230,13 +232,14 @@ class RoomAuthority {
   /** The batches forwarded, which number them. */
   private relayBatches = 0
 
-  constructor(ctx: RoomAuthority['ctx'], { servers, isHere, regions, links }: CloudflareExtensionKit) {
+  constructor(ctx: RoomAuthority['ctx'], { servers, kept, isHere, regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
     initSchema(ctx.storage.sql)
     this.sequences = new SequenceBlocks(ctx.storage.sql)
     this.links = links
     this.regions = regions
     this.servers = servers
+    this.kept = kept
     this.roomServers = new RoomServers({ sql: ctx.storage.sql, servers, isHere })
     if (this.roomServers.missing().length > 0) ctx.waitUntil(this.roomServers.askMissing())
   }
@@ -542,25 +545,33 @@ class RoomAuthority {
     return lost
   }
 
-  /** Fans a commit out; an inbox or control commit's receipt waits for its handoff. */
+  /** Fans a commit out, and keeps a message for the sessions that miss it, in the turn that
+   *  accepted it; an inbox or control commit's receipt waits for its handoff. */
   private async deliver({ target, payload, accepted, lossy }: Delivered): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const { roomId, inc, lane } = target
     const { mark, laneKeys, routes } = accepted
     const owed = lane.kind === 'inbox' || lane.kind === 'control'
-    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, owed, lossy })
+    const keptAs = routeScope(inc, encodeLaneKey(lane))
+    let place: Place | undefined
+    if (isMessageLane(lane) && !lossy) {
+      const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
+      place = this.kept.keep(keptAs, { scopes, payload, info: mark })
+    }
+    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, place, owed, lossy })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
     if (!owed) {
       // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
       this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
     }
-    if (lane.kind === 'inbox' && routes.length === 0) {
-      receipt.lost = `no session holds the inbox of '${lane.member}'`
-      return receipt
-    }
-    const lost = await lostReason(delivery)
-    if (lost !== null) receipt.lost = lost
+    let lost: string | null
+    if (lane.kind === 'inbox' && routes.length === 0) lost = `no session holds the inbox of '${lane.member}'`
+    else lost = await lostReason(delivery)
+    if (lost === null) return receipt
+    receipt.lost = lost
+    // Its sender is told that it was lost.
+    if (place !== undefined) this.kept.forget(keptAs, place)
     return receipt
   }
 
@@ -568,9 +579,9 @@ class RoomAuthority {
    *  bucket when needed. Non-owed relay deliveries settle at relay intake, and the relay
    *  logs subsequent session RPC losses. Direct and owed deliveries await the session
    *  DOs. A missing receiver counts as a loss for owed deliveries. */
-  private forward({ inc, laneKeys, routes, payload, info, owed, lossy }: Forward): Promise<void> {
+  private forward({ inc, laneKeys, routes, payload, info, place, owed, lossy }: Forward): Promise<void> {
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
-    const delivery: BroadcastDelivery = { routes: routed, payload, info }
+    const delivery: BroadcastDelivery = { routes: routed, payload, info, place }
     if (owed) delivery.owed = true
     if (lossy) delivery.lossy = true
     return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, routes)
@@ -803,6 +814,7 @@ type Forward = {
   routes: MemberPlacement[]
   payload: Uint8Array
   info: OrderingInfo
+  place?: Place
   owed: boolean
   lossy: boolean
 }

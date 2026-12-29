@@ -7,7 +7,6 @@ export type {
   ForwardLoss,
   Frame,
   LinkStub,
-  PublishAnswer,
   TakeAnswer,
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
@@ -15,6 +14,7 @@ export type {
 
 import type { BroadcastPayload, BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import type { OrderingInfo } from '../../backend/driverOrdering.js'
+import type { Place } from './KeptMessages.js'
 import type { CarriedError } from './transientRetry.js'
 
 // What Telefunc Durable Objects send each other. The types name no Cloudflare global, so
@@ -43,7 +43,7 @@ type Frame =
 
 /** What the peer answers to each kind of data frame. */
 type Answers = {
-  publish: PublishAnswer
+  publish: PublishResult
   forward: ForwardLoss | null
   deliver: number
 }
@@ -56,11 +56,12 @@ type BroadcastPublishRequest = BroadcastRoute & { payload: BroadcastPayload }
 /** A sequenced payload for the subscribers of `routes` on each member DO it reaches.
  *  `owed`: its sender awaits every receiver, so a member DO that has none for a route it
  *  wasn't released from counts it lost. `lossy`: waiting ones of its first route can
- *  coalesce. */
+ *  coalesce. `place`: where its sender keeps it, for the servers that miss it. */
 type BroadcastDelivery = {
   routes: BroadcastRoute[]
   payload: BroadcastPayload
   info: OrderingInfo
+  place?: Place
   owed?: true
   lossy?: true
 }
@@ -78,6 +79,3 @@ type BroadcastForwardRequest = {
 type ForwardLoss = { lost: number; reason: CarriedError; failed: string[] }
 /** What a delivery lost, of its `total` member DOs, by the time it is answered to its sender. */
 type DeliveryLoss = ForwardLoss & { total: number }
-/** A key's authority's answer to a publish: its `seq`, or what its delivery lost, which
- *  `publish()` rejects with. */
-type PublishAnswer = { kind: 'published'; info: PublishResult } | ({ kind: 'lost' } & DeliveryLoss)

@@ -7,9 +7,15 @@ import {
   readForwardedTarget,
   resolveSessionRoutingTarget,
 } from './routing.js'
-import { CloudflareBroadcast, SERVER_HELLO_HEADER, type CloudflareNamespace } from './CloudflareBroadcast.js'
+import {
+  CloudflareBroadcast,
+  PLACE_HEADER,
+  SERVER_HELLO_HEADER,
+  type CloudflareNamespace,
+} from './CloudflareBroadcast.js'
 import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import { ConnectedServers, type ServerHello, type ServerSocket } from './ConnectedServers.js'
+import { KeptMessages, type Place } from './KeptMessages.js'
 import { SERVERS_EXTENSION, type WebSocketEnd } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import type {
@@ -17,13 +23,12 @@ import type {
   BroadcastForwardRequest,
   BroadcastPublishRequest,
   ForwardLoss,
-  PublishAnswer,
 } from './linkProtocol.js'
 import { LinkEnd } from './LinkEnd.js'
 import { hasNodeSqlite, sqliteStorage } from '../../test/cloudflareSql.js'
 import { cloudflareSession } from './session.js'
 import { disposeBackend, installBackend } from '../../backend/install.js'
-import type { BroadcastRoute } from '../../backend/driver.js'
+import type { BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
@@ -42,11 +47,13 @@ function createCloudflareRequest({ colo, continent }: { colo?: string; continent
   return Object.assign(new Request('https://telefunc.test'), { cf: { colo, continent } })
 }
 
-/** A key's authority: its `seq`, and the servers connected to it. */
+/** A key's authority: its `seq`, the servers connected to it, and the messages it keeps. */
 function createAuthority() {
   const storage = sqliteStorage()
   const host = { storage, acceptWebSocket() {}, getWebSockets: () => [] }
-  return { sequences: new SequenceBlocks(storage.sql), servers: new ConnectedServers(host) }
+  const servers = new ConnectedServers(host)
+  const giveUp = (members: string[]) => void servers.reconnect(members)
+  return { sequences: new SequenceBlocks(storage.sql), servers, kept: new KeptMessages(), giveUp }
 }
 type Authority = ReturnType<typeof createAuthority>
 
@@ -90,7 +97,7 @@ async function flushMicrotasks(turns = 6): Promise<void> {
  *  is answered at once otherwise. `onServer` gets what a server's call does at the key's authority. */
 function createBasicNamespace(
   overrides?: Partial<{
-    onPublish: (id: { name: string }, request: BroadcastPublishRequest) => Promise<PublishAnswer>
+    onPublish: (id: { name: string }, request: BroadcastPublishRequest) => Promise<PublishResult>
     onForward: (id: { name: string }, request: BroadcastForwardRequest) => Promise<ForwardLoss | null>
     onDeliver: (id: { name: string }, delivery: BroadcastDelivery) => Promise<number>
     onServer: <Answer>(call: ServerCall, apply: ApplyCall<Answer>) => Promise<Answer>
@@ -110,13 +117,13 @@ function createBasicNamespace(
         return overrides.onServer(call, apply)
       }
       const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
-        const [connection, scopes] = args as [string, string[]]
+        const [connection, scopes, after] = args as [string, string[], Map<string, Place>]
         if (extension !== SERVERS_EXTENSION) throw new Error("The spec's namespace serves no extension call")
         if (method === 'release') {
           return serve({ op: method, connection, scopes }, ({ servers }) => servers.release(connection, scopes))
         }
-        return serve({ op: 'take', connection, scopes }, ({ servers }) => {
-          if (servers.take(connection, scopes)) return []
+        return serve({ op: 'take', connection, scopes }, ({ servers, kept }) => {
+          if (servers.take(connection, scopes)) return { ...kept.missed(after), refused: [] }
           return null
         })
       }
@@ -126,12 +133,7 @@ function createBasicNamespace(
             new LinkEnd(async (frame) => {
               switch (frame.kind) {
                 case 'publish':
-                  return (
-                    overrides?.onPublish?.(id, frame.request) ?? {
-                      kind: 'published',
-                      info: { seq: 1, timestamp: Date.now() },
-                    }
-                  )
+                  return overrides?.onPublish?.(id, frame.request) ?? { seq: 1, timestamp: Date.now() }
                 case 'forward':
                   return overrides?.onForward?.(id, frame) ?? null
                 case 'deliver':
@@ -145,10 +147,11 @@ function createBasicNamespace(
         telefuncDurableObjectCall: call,
         async fetch(_url, { headers }) {
           const hello: ServerHello = JSON.parse(decodeURIComponent(headers[SERVER_HELLO_HEADER] ?? ''))
-          return serve({ op: 'connect', hello }, ({ servers }) => {
+          return serve({ op: 'connect', hello }, ({ servers, kept }) => {
             const { ours, theirs } = socketPair((socket) => void servers.closed(socket))
             servers.open(ours, hello)
-            return { status: 101, webSocket: theirs }
+            const headers = new Headers({ [PLACE_HEADER]: JSON.stringify(kept.place) })
+            return { status: 101, headers, webSocket: theirs }
           })
         },
       }
@@ -374,35 +377,53 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     expect(relays).toEqual(['telefunc:broadcast:weur:0'])
   })
 
-  it("A relay refusal preserves the member's error as cause", async () => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const authority = createAuthority()
-    // As the member throws it: its link marks it remote, as Workers RPC marks an error
-    // thrown across it.
-    const refused = new Error('The member Durable Object refused the delivery')
-    // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
-    const returned = <Answer>(answer: Answer) => structuredClone(answer)
-    const broadcast: CloudflareBroadcast = createBroadcast(
-      createBasicNamespace({
-        // The authority and relay each return an answer over their link.
-        onPublish: async (_id, request) => {
-          const links = broadcast.links()
-          return returned(await broadcast.publishToSubscribers(authority, links, request))
-        },
-        onForward: async (_id, request) => {
-          const loss = await broadcast.forwardToBucket(broadcast.links(), request)
-          return returned(loss)
-        },
-        onDeliver: (id) => (id.name === 'telefunc-shard-weur-1' ? Promise.reject(refused) : Promise.resolve(0)),
-      }),
-    )
-    connectServer(authority, 'telefunc-shard-weur-0', 'weur')
-    connectServer(authority, 'telefunc-shard-weur-1', 'weur')
-    await expect(broadcast.publish({ key: 'room:test', kind: 'text' }, '"hello"')).rejects.toMatchObject({
-      message: "Cloudflare Broadcast delivery of 'room:test' lost to 1/2 Durable Objects",
-      cause: { message: 'The member Durable Object refused the delivery', remote: true },
+  describe('where a member Durable Object refuses a delivery its relay hands on', () => {
+    function refusing() {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      onTestFinished(() => void vi.restoreAllMocks())
+      const authority = createAuthority()
+      // As the member throws it: its link marks it remote, as Workers RPC marks an error
+      // thrown across it.
+      const refused = new Error('The member Durable Object refused the delivery')
+      const broadcast: CloudflareBroadcast = createBroadcast(
+        createBasicNamespace({
+          onPublish: (_id, request) => broadcast.publishToSubscribers(authority, broadcast.links(), request),
+          // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
+          onForward: async (_id, request) =>
+            structuredClone(await broadcast.forwardToBucket(broadcast.links(), request)),
+          onDeliver: (id) => (id.name === 'telefunc-shard-weur-1' ? Promise.reject(refused) : Promise.resolve(0)),
+        }),
+      )
+      connectServer(authority, 'telefunc-shard-weur-0', 'weur')
+      connectServer(authority, 'telefunc-shard-weur-1', 'weur')
+      return { authority, broadcast }
+    }
+
+    it("a delivery its sender is owed rejects with the member's error as cause", async () => {
+      const { authority, broadcast } = refusing()
+      const forwarding = broadcast
+        .regions(broadcast.links(), () => {})
+        .forward(
+          'room:test',
+          {
+            routes: [{ key: 'room:test', kind: 'text' }],
+            payload: '"hello"',
+            info: { seq: 1, timestamp: 1 },
+            owed: true,
+          },
+          authority.servers.takersOf(['text']),
+        )
+      await expect(forwarding).rejects.toMatchObject({
+        message: "Cloudflare Broadcast delivery of 'room:test' lost to 1/2 Durable Objects",
+        cause: { message: 'The member Durable Object refused the delivery', remote: true },
+      })
     })
-    logged.mockRestore()
+
+    it('a publish resolves, and the connection of that member alone is given up, so it connects again and gets it', async () => {
+      const { authority, broadcast } = refusing()
+      await broadcast.publish({ key: 'room:test', kind: 'text' }, '"hello"')
+      expect(authority.servers.takersOf(['text']).map(({ member }) => member)).toEqual(['telefunc-shard-weur-0'])
+    })
   })
 
   it('serializes authority dispatch without blocking later publishes on remote delivery completion', async () => {
@@ -980,30 +1001,41 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
     })
 
-    it('a subscriber whose connection ended is reported to have missed messages once, and hears what another Durable Object publishes once it is connected again', async () => {
+    /** A subscriber whose connection is gone for `ms`, while another Durable Object publishes `published`. */
+    async function heardAfterCut(ms: number, published: string[]) {
       vi.useFakeTimers()
       const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const lost = () => reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of')).length
-      const { state, inObject, sessions, dropConnections, takers } = worker()
       const heard: string[] = []
+      const { state, inObject, sessions, dropConnections } = worker()
       const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
       await vi.advanceTimersByTimeAsync(0)
       await subscriber.opened
-      await vi.advanceTimersByTimeAsync(60_000)
+      const publish = async (text: string) => {
+        await inObject(() => Broadcast.publish('room:test', text), sessions.second)
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await publish('before')
       state.refuse = true
       dropConnections()
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect({ takers: takers(), lost: lost() }).toEqual({ takers: [], lost: 1 })
+      for (const text of published) await publish(text)
+      await vi.advanceTimersByTimeAsync(ms)
       state.refuse = false
       await vi.advanceTimersByTimeAsync(10_000)
-      await inObject(() => Broadcast.publish('room:test', 'after'), sessions.second)
-      await vi.advanceTimersByTimeAsync(0)
-      expect({ takers: takers(), lost: lost(), heard }).toEqual({
-        takers: ['telefunc-shard-weur-0'],
-        lost: 1,
-        heard: ['after'],
-      })
+      await publish('after')
       subscriber()
+      const lost = reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of'))
+      return { heard, lost: lost.length }
+    }
+
+    it('a subscriber whose connection ended gets what was published meanwhile once it is connected again, each once and in order', async () => {
+      expect(await heardAfterCut(3_000, ['first', 'second'])).toEqual({
+        heard: ['before', 'first', 'second', 'after'],
+        lost: 0,
+      })
+    })
+
+    it('a subscriber whose connection was gone for longer than `reconnectTimeout` is told once that messages are gone', async () => {
+      expect(await heardAfterCut(60_000, [])).toEqual({ heard: ['before', 'after'], lost: 1 })
     })
 
     it('a connection that ends 10 s after it opened is open again 100 ms later', async () => {
@@ -1123,19 +1155,21 @@ describe("a Durable Object's delivery to a receiver that throws, ahead of anothe
   it('is reported, and the route after it and the deliveries after it still arrive', () => {
     const reports: unknown[] = []
     vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(error))
-    const broadcast = createBroadcast()
+    const unanswered = createBasicNamespace({ onServer: () => new Promise(() => {}) })
+    const broadcast = createBroadcast(unanswered)
     const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
+    member.bucket = 'weur'
     const throwing: BroadcastRoute = { key: 'room:throwing', kind: 'text' }
     const healthyRoute: BroadcastRoute = { key: 'room:healthy', kind: 'text' }
     const thrower: unknown[] = []
     const healthy: unknown[] = []
-    member['receive'](throwing, {
+    member.openSubscription(throwing, {
       deliver(payload) {
         thrower.push(payload)
         throw new Error('Test: a receiver throws')
       },
     })
-    member['receive'](healthyRoute, { deliver: (payload) => void healthy.push(payload) })
+    member.openSubscription(healthyRoute, { deliver: (payload) => void healthy.push(payload) })
 
     const missing = [1, 2].map((seq) =>
       member.deliver({

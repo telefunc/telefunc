@@ -27,6 +27,7 @@ import { currentBroadcastMember } from './session.js'
 import { DEFAULT_BROADCAST_BUCKETS } from './routing.js'
 import type { Links, LinkTarget } from './Links.js'
 import type { ConnectedServers } from './ConnectedServers.js'
+import type { KeptMessages } from './KeptMessages.js'
 import type { ServerConnection } from './ServerConnection.js'
 import type { BroadcastDelivery, TelefuncExtensionStub } from './linkProtocol.js'
 import type { DurableStorage } from './sqlStorage.js'
@@ -64,6 +65,8 @@ type CloudflareLinks = {
 type CloudflareExtensionKit = {
   /** The servers with a connection open to this Durable Object, and what each takes. */
   servers: Pick<ConnectedServers, 'has' | 'hasServer' | 'take' | 'takersOf'>
+  /** The messages this Durable Object keeps for the servers that miss them. */
+  kept: Pick<KeptMessages, 'keep' | 'forget'>
   /** Asks a server's session Durable Object whether it still is that run: false starts another. */
   isHere(server: string): Promise<boolean>
   /** Sends through Broadcast's regions from this Durable Object. */
@@ -96,10 +99,9 @@ type CloudflareMember = {
  *  all a call can reach of it. */
 type CloudflareExtensionMethods = Readonly<Record<string, (...args: never[]) => Promise<unknown>>>
 
-/** How a server's connection ended: it `left`, as it takes nothing more; it is `gone`, as
- *  another run of its session DO opened one; or the connection `broke`, which leaves open
- *  whether the server is still there. */
-type ServerEnd = 'left' | 'gone' | 'broke'
+/** Why a server is no longer connected: it `left`, as it takes nothing more, or it is
+ *  `gone`, as its session DO is another run. */
+type ServerEnd = 'left' | 'gone'
 
 /** An extension's part of a Durable Object: its methods, its alarm, and what it has to say
  *  of the servers that connect to it. */
@@ -107,7 +109,7 @@ type CloudflareExtensionDurableObject = {
   methods: CloudflareExtensionMethods
   /** Whether anything more comes on `scope`: a server can't take one that ended. */
   hasScope?(scope: string): boolean
-  /** The server's connection here ended. */
+  /** The server's connection here ended, and it opens no other. */
   serverEnded?(server: string, end: ServerEnd): Promise<void>
   alarm?(): Promise<void>
 }

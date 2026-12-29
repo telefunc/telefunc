@@ -1,6 +1,6 @@
 export { RoomServers }
 
-import { TransientRetry, type CloudflareExtensionKit, type ServerEnd, type SqlStore } from 'telefunc/__internal'
+import type { CloudflareExtensionKit, ServerEnd, SqlStore } from 'telefunc/__internal'
 import { cellSelection } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
 import { publicHead } from '../backend/semantics.js'
@@ -36,11 +36,6 @@ class RoomServers {
     this.isHere = isHere
   }
 
-  async ended(server: string, end: ServerEnd): Promise<void> {
-    if (end === 'broke') await this.removeIfGone(server)
-    else await this.remove(server, end)
-  }
-
   /** Removes what the servers that didn't connect again in time hosted, where they are gone. */
   async askMissing(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS))
@@ -55,24 +50,18 @@ class RoomServers {
     return [...new Set(hosting)].filter((server) => !this.servers.hasServer(server))
   }
 
-  /** A broken connection doesn't tell that its server is gone, so the server's object is
-   *  asked. One that is still there connects again by itself. */
+  /** One that is still there connects again by itself. */
   private async removeIfGone(server: string): Promise<void> {
-    const retry = new TransientRetry()
-    for (;;) {
-      try {
-        if (!(await this.isHere(server))) await this.remove(server, 'gone')
-        return
-      } catch (error) {
-        const delay = retry.delayAfter(error)
-        // Its leases lapse, or the next run of this object asks again.
-        if (delay === null) return reportRoomError(error)
-        await new Promise((resolve) => setTimeout(resolve, delay))
-      }
+    try {
+      if (!(await this.isHere(server))) await this.ended(server, 'gone')
+    } catch (error) {
+      // Its leases lapse, or the next run of this object asks again.
+      reportRoomError(error)
     }
   }
 
-  private async remove(server: string, end: ServerEnd): Promise<void> {
+  /** Removes what the server hosted. */
+  async ended(server: string, end: ServerEnd): Promise<void> {
     const room = this.openRoom()
     if (room === null) return
     if (end === 'gone') await dropDemand(room, server)

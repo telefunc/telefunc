@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
-export { CloudflareBroadcast, SERVER_HELLO_HEADER, SCOPE_REFUSED_STATUS }
+export { CloudflareBroadcast, SERVER_HELLO_HEADER, PLACE_HEADER, SCOPE_REFUSED_STATUS }
 export type { CloudflareNamespace }
 
 import {
@@ -25,10 +25,17 @@ import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentBroadcastMember } from './session.js'
 import type { ConnectedServers, ServerHello } from './ConnectedServers.js'
-import { ScopeRefused, SERVERS_EXTENSION, serverMethodsOf, type WebSocketEnd } from './ServerConnection.js'
+import type { KeptMessages } from './KeptMessages.js'
+import {
+  ScopeRefused,
+  SERVERS_EXTENSION,
+  serverMethodsOf,
+  type OpenedSocket,
+  type WebSocketEnd,
+} from './ServerConnection.js'
 import { sessionOf } from './serverNames.js'
 import type { SequenceBlocks } from './SequenceBlocks.js'
-import { CLOUDFLARE_RETRY_WINDOW_MS, carriedError, restoredError, type CarriedError } from './transientRetry.js'
+import { TransientRetry, carriedError, restoredError, type CarriedError } from './transientRetry.js'
 import {
   currentCloudflareHostKey,
   getCloudflareExtensionPlanes,
@@ -44,7 +51,6 @@ import type {
   ForwardLoss,
   DeliveryLoss,
   Frame,
-  PublishAnswer,
   TelefuncBroadcastStub,
 } from './linkProtocol.js'
 import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
@@ -52,6 +58,8 @@ import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 /** Holds the `ServerHello` of a request that opens a server's connection. A page's request
  *  never carries it: `serve()` takes it off. */
 const SERVER_HELLO_HEADER = 'x-telefunc-server-hello'
+/** Holds the `Place` of the object's last message as the connection opened. */
+const PLACE_HEADER = 'x-telefunc-place'
 /** The answer to a connection whose first scope the object refuses. */
 const SCOPE_REFUSED_STATUS = 409
 
@@ -60,7 +68,11 @@ type CloudflareStub = TelefuncBroadcastStub & {
   fetch(
     url: string,
     init: { headers: Record<string, string> },
-  ): Promise<{ status: number; webSocket: (WebSocketEnd & { accept(): void }) | null }>
+  ): Promise<{
+    status: number
+    headers: { get(name: string): string | null }
+    webSocket: (WebSocketEnd & { accept(): void }) | null
+  }>
 }
 
 type BroadcastNamespace = {
@@ -80,6 +92,14 @@ type Forwarding = {
   delivery: BroadcastDelivery
   members: Iterable<MemberPlacement>
   mode: 'settled' | 'intake' | 'lossy-publish'
+}
+
+/** A key's authority: its `seq`, the servers connected to it and the messages it keeps. */
+type BroadcastAuthority = {
+  sequences: SequenceBlocks
+  servers: ConnectedServers
+  kept: KeptMessages
+  giveUp: (members: string[]) => void
 }
 
 type CloudflareBroadcastOptions = {
@@ -141,44 +161,53 @@ class CloudflareBroadcast implements BroadcastDriver {
         if (outcome.kind === 'dropped') {
           throw new Error(`Cloudflare dropped a queued lossy publish for '${route.key}'.`)
         }
-        // The authority answers a lossy publish as it takes it.
-        assert(outcome.answer.kind === 'published')
-        return outcome.answer.info
+        return outcome.answer
       }
-      const answer = await links.send(authority, frame, { barrier })
-      if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
-      return answer.info
+      return await links.send(authority, frame, { barrier })
     } finally {
       if (member === undefined) links.close()
     }
   }
 
   /** Opens a server's connection to `target`. */
-  async connect({ name, hint }: LinkTarget, hello: ServerHello): Promise<WebSocketEnd> {
+  async connect({ name, hint }: LinkTarget, hello: ServerHello): Promise<OpenedSocket> {
     const headers = { Upgrade: 'websocket', [SERVER_HELLO_HEADER]: encodeURIComponent(JSON.stringify(hello)) }
     const response = await this.stubByName(name, hint ?? null).fetch('https://telefunc.internal/', { headers })
     const socket = response.webSocket
     if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
-    if (!socket) throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
+    const place = response.headers.get(PLACE_HEADER)
+    if (!socket || place === null) {
+      throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
+    }
     socket.accept()
-    return socket
+    return { socket, place: JSON.parse(place) }
   }
 
   /** Whether `server`'s session DO still is that run. */
-  isHere(links: Links, server: string): Promise<boolean> {
+  async isHere(links: Links, server: string): Promise<boolean> {
     const target = { name: sessionOf(server), byId: true } as const
-    const options = { deadline: Date.now() + CLOUDFLARE_RETRY_WINDOW_MS }
-    return links.call(target, (peer) => serverMethodsOf(peer).isHere(server), options)
+    const retry = new TransientRetry()
+    for (;;) {
+      try {
+        const options = { deadline: retry.deadline }
+        return await links.call(target, (peer) => serverMethodsOf(peer).isHere(server), options)
+      } catch (error) {
+        const delay = retry.delayAfter(error)
+        if (delay === null) throw error
+        await new Promise((resolve) => setTimeout(resolve, delay))
+      }
+    }
   }
 
-  /** At the key's authority: sequences the publish and forwards it to the servers that
-   *  take its kind, all in one synchronous turn, so forwards leave through this DO's links
-   *  in `seq` order. */
+  /** At the key's authority: sequences the publish, keeps it and forwards it to the servers
+   *  that take its kind, all in one synchronous turn, so forwards leave through this DO's
+   *  links in `seq` order. `giveUp` gets the member DOs that didn't take it: each connects
+   *  again and gets it then, so it isn't lost. */
   async publishToSubscribers(
-    { sequences, servers }: { sequences: SequenceBlocks; servers: ConnectedServers },
+    { sequences, servers, kept, giveUp }: BroadcastAuthority,
     links: Links,
     request: BroadcastPublishRequest,
-  ): Promise<PublishAnswer> {
+  ): Promise<PublishResult> {
     const { key, kind, payload } = request
     const route = { key, kind }
     const info = sequences.next(key, Date.now())
@@ -188,15 +217,17 @@ class CloudflareBroadcast implements BroadcastDriver {
     if (lossy) {
       delivery.lossy = true
       mode = 'lossy-publish'
+    } else {
+      delivery.place = kept.keep(kind, { scopes: [kind], payload, info })
     }
     const forwarding = this.forward(links, { key, delivery, members: servers.takersOf([kind]), mode })
     if (lossy) {
       links.track(reportLostPublish(key, forwarding))
-      return { kind: 'published', info }
+      return info
     }
     const loss = await forwarding
-    if (loss === null) return { kind: 'published', info }
-    return { kind: 'lost', ...loss }
+    if (loss !== null) giveUp(loss.failed)
+    return info
   }
 
   /** Copies a delivery once across each bucket, directly or through its relay. */
@@ -248,16 +279,18 @@ class CloudflareBroadcast implements BroadcastDriver {
     }
   }
 
-  /** `onFailed` gets the member DOs that didn't take an owed delivery. */
-  regions(links: Links, onFailed: (members: string[]) => void): CloudflareRegions {
+  /** `giveUp` gets the member DOs that didn't take an owed delivery, or a kept one, which
+   *  isn't lost: each connects again and gets it then. */
+  regions(links: Links, giveUp: BroadcastAuthority['giveUp']): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
         let mode: Forwarding['mode'] = 'intake'
         if (delivery.owed === true) mode = 'settled'
         const loss = await this.forward(links, { key, delivery, members, mode })
         if (loss === null) return
-        if (delivery.owed === true) onFailed(loss.failed)
-        throw lostDeliveryError(key, loss)
+        const kept = delivery.place !== undefined
+        if (delivery.owed === true || kept) giveUp(loss.failed)
+        if (delivery.owed === true || !kept) throw lostDeliveryError(key, loss)
       },
     }
   }
