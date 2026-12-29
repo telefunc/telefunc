@@ -6,7 +6,11 @@
 // - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
 //   in order, then what is published after.
 // - Messages were published that Redis doesn't keep: the view closes with `NetworkError`.
+//   The room's host its server ran goes to another, from what it saved.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
+// - A failover took back a `lossy` message the view got, on a track whose normal messages Redis no longer keeps, or that
+//   had none: nothing is gone, so the view goes on. A normal one sent meanwhile that Redis doesn't keep is gone: it
+//   closes with `NetworkError`.
 // - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
 //   each message with its sender's meta, then who left.
 // - The only person left after another joined, meanwhile or as it comes back, or was replaced: it tells who joined
@@ -24,7 +28,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast, BroadcastChannel, config } from 'telefunc'
-import { Room } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
 import { atPage } from '../test/page.js'
 import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/servers.js'
@@ -201,6 +205,50 @@ await replacement.publish('hello')`,
   },
 ]
 
+/** The change of `MISSED_CHANGES` that has Ana joined again. */
+const replaceAna = (name: string) =>
+  `const replacement = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: '${name}' } })`
+
+// Ana and Bob are in the room. `meanwhile` happens during the cut, and `asItReads` once the view read who is there.
+const CHANGES_AS_IT_READS = [
+  {
+    name: 'Ana was replaced, and is again, and writes to Bob',
+    meanwhile: replaceAna('Ana 2'),
+    asItReads: `${replaceAna('Ana 3')}
+await replacement.send(bob, 'hi')`,
+    told: ['leave Ana', 'join Ana 3', 'hi to Bob from Ana 3'],
+    people: [{ name: 'Ana 3' }, { name: 'Bob' }],
+  },
+  {
+    name: 'Bob left, and Ana is replaced twice and sends a text',
+    meanwhile: `await Room.removeParticipant(id, { id: bob })`,
+    asItReads: `await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: 'Ana 2' } })
+${replaceAna('Ana 3')}
+await replacement.publish('hello')`,
+    told: ['leave Ana', 'join Ana 3', 'hello from Ana 3', 'leave Bob'],
+    people: [{ name: 'Ana 3' }],
+  },
+  {
+    name: 'Bob left, and Ana is replaced and changes her meta',
+    meanwhile: `await Room.removeParticipant(id, { id: bob })`,
+    asItReads: `${replaceAna('Ana 2')}
+await replacement.setMeta({ name: 'Ana 2', status: 'back' })`,
+    told: ['leave Ana', 'join Ana 2', 'leave Bob'],
+    people: [{ name: 'Ana 2', status: 'back' }],
+  },
+]
+
+const LOSSY_TRACKS = [
+  { name: 'that never had another kind: the view goes on', before: false, meanwhile: false, closes: false },
+  { name: 'whose normal message is no longer kept: the view goes on', before: true, meanwhile: false, closes: false },
+  {
+    name: "before a normal one that Redis doesn't keep: the view closes with `NetworkError`",
+    before: false,
+    meanwhile: true,
+    closes: true,
+  },
+]
+
 /** What `room`'s listeners hear of its people and their texts, in order. */
 function heard(room: Room): string[] {
   const told: string[] = []
@@ -208,6 +256,7 @@ function heard(room: Room): string[] {
   room.onLeave((member) => void told.push(`leave ${member.meta.name}`))
   room.onEmpty(() => void told.push('empty'))
   room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`))
+  room.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' })
   return told
 }
 
@@ -339,11 +388,53 @@ await visitor.leave()`,
         try {
           await vi.waitFor(() => expect(client).toEqual(['join Ana']), { timeout: 10_000 })
           at.subscriber.to('')
-          await ana.publish('last')
+          await ana.publish('last', { track: 'notes' })
           await atAnotherServer(at.host, id, change)
           at.subscriber.to(at.host)
           const all = ['join Ana', ...told]
           await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: all }), { timeout: 10_000 })
+        } finally {
+          await Room.close(id)
+          errors.mockRestore()
+          at.admin.disconnect()
+        }
+      }, 60_000)
+    }
+
+    for (const [j, { name, meanwhile, asItReads, told, people }] of CHANGES_AS_IT_READS.entries()) {
+      it(`${store.name}: ${name} as the view reads who is there: the server and its page tell it once, and list who is there`, async () => {
+        const at = await rows.reached(store)
+        const id = `outage-${i}-reads-${j}`
+        const room = await Room.create(id)
+        const page = await atPage(room)
+        const server = heard(room)
+        const client = heard(page)
+        await Room.join(id, { identity: 'ana', meta: { name: 'Ana' } })
+        const bob = await Room.join(id, { meta: { name: 'Bob' } })
+        bob.listen((text, { from }) => void server.push(`${text} to Bob from ${from?.meta.name}`))
+        const withBob = (change: string) => `const bob = '${bob.id}'\n${change}`
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          const before = ['join Ana', 'join Bob']
+          await vi.waitFor(() => expect(client).toEqual(before), { timeout: 10_000 })
+          at.subscriber.to('')
+          await atAnotherServer(at.host, id, withBob(meanwhile))
+          const read = beforeThe(REDIS_COMMANDS.readExpiringCells, async () => {
+            await atAnotherServer(at.host, id, withBob(asItReads))
+            // Its events arrive before the view tells what it read.
+            await sleep(300)
+          })
+          at.subscriber.to(at.host)
+          await read
+          const all = [...before, ...told]
+          const atClient = all.filter((each) => !each.includes(' to Bob '))
+          await vi.waitFor(() => expect({ server, client }).toEqual({ server: all, client: atClient }), {
+            timeout: 10_000,
+          })
+          const listed = (view: Room) => view.getParticipants().map((each) => each.meta)
+          const byName = expect.arrayContaining(people)
+          expect({ server: listed(room), client: listed(page) }).toEqual({ server: byName, client: byName })
+          expect(room.getParticipants()).toHaveLength(people.length)
         } finally {
           await Room.close(id)
           errors.mockRestore()
@@ -386,6 +477,39 @@ await visitor.leave()`,
       }
     }, 60_000)
 
+    it(`${store.name}: messages were published that Redis doesn't keep: the room's host runs again, from what it saved`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-host`
+      const ran: unknown[] = []
+      const run = async (_room: Room, host: LocalParticipant) => {
+        ran.push(host.meta)
+        await host.setMeta({ score: 7 })
+      }
+      const room = await Room.create(id)
+      await Room.host(room, run)
+      const closes: unknown[] = []
+      room.onClose((err) => void closes.push(err?.name))
+      const texts: unknown[] = []
+      room.subscribe((text) => void texts.push(text))
+      await Room.publish(id, 'before')
+      await vi.waitFor(() => expect(texts).toEqual(['before']), { timeout: 10_000 })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        config.broadcast.maxMemory = 0
+        at.subscriber.to('')
+        await Room.publish(id, 'missed')
+        at.subscriber.to(at.host)
+        await vi.waitFor(() => expect(closes).toEqual(['NetworkError']), { timeout: 10_000 })
+        await Room.host(await Room.get(id), run)
+        await vi.waitFor(() => expect(ran).toEqual([{}, { score: 7 }]), { timeout: 10_000 })
+      } finally {
+        config.broadcast = {}
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
     it(`${store.name}: a failover lost as many changes as were made since: the view reads who is there again`, async () => {
       const at = await rows.reached(store)
       const id = `outage-${i}-failover`
@@ -411,6 +535,52 @@ await visitor.leave()`,
         at.admin.disconnect()
       }
     }, 60_000)
+
+    for (const { name, before, meanwhile, closes } of LOSSY_TRACKS) {
+      it(`${store.name}: a failover took back a lossy message of a track ${name}`, async () => {
+        const at = await rows.reached(store)
+        const id = `outage-${i}-lossy-${before}-${meanwhile}`
+        const room = await Room.create(id)
+        const closedWith: unknown[] = []
+        const got: unknown[] = []
+        room.onClose((err) => void closedWith.push(err?.name))
+        room.subscribe((data) => void got.push(data), { track: 'cursor' })
+        const member = await Room.join(id)
+        const send = (data: string, lossy: boolean) => member.publish(data, { track: 'cursor', lossy })
+        const sent = ['one', 'two']
+        if (before) {
+          sent.unshift('normal')
+          await send('normal', false)
+          // As once their time is over.
+          await at.admin.del(await at.admin.keys(`*{${id}}*kept*`))
+        }
+        await send('one', true)
+        const failOver = await failover(at.admin, id)
+        await send('two', true)
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          await vi.waitFor(() => expect(got).toEqual(sent), { timeout: 10_000 })
+          at.subscriber.to('')
+          await failOver()
+          config.broadcast.maxMemory = 0
+          await send('three', !meanwhile)
+          const read = beforeTheMissedRead(async () => {})
+          at.subscriber.to(at.host)
+          await read
+          await send('four', true)
+          if (closes) await vi.waitFor(() => expect(closedWith).toEqual(['NetworkError']), { timeout: 10_000 })
+          else
+            await vi.waitFor(() => expect({ got, closedWith }).toEqual({ got: [...sent, 'four'], closedWith: [] }), {
+              timeout: 10_000,
+            })
+        } finally {
+          config.broadcast = {}
+          await Room.close(id)
+          errors.mockRestore()
+          at.admin.disconnect()
+        }
+      }, 60_000)
+    }
 
     it(`${store.name}: a join arrives after a read that found the person gone: the view tells nothing`, async () => {
       const at = await rows.reached(store)

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getRoomPlane } from '../../backend/plane.js'
 import { RoomModel } from '../../shared/RoomModel.js'
+import { Slice } from '../../shared/Slice.js'
 import { DemandExchange } from '../lanes/DemandExchange.js'
 import { LanePlan } from '../lanes/LanePlan.js'
 import { PresenceExchange } from '../lanes/PresenceExchange.js'
@@ -23,6 +24,7 @@ function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyContro
     laneEvent() {},
     applyControl,
     heldSenders: () => null,
+    needsRosterRead: () => false,
     deliverMissed: () => true,
   }
   const model = new RoomModel({ roomId: incarnation.id, meta: [], seed, metaSeq: 0, owner })
@@ -102,5 +104,17 @@ describe('AuthoritySync', () => {
     model.applyClosed()
     await check
     expect(applyControl).not.toHaveBeenCalled()
+  })
+
+  it("keeps a member's meta change that comes while a roster is merged in steps, after the member's own step", async () => {
+    const { model } = replicaParts(await openRoom(), [], vi.fn())
+    // Each step takes a turn of its own, as in a large room.
+    vi.spyOn(Slice.prototype, 'over', 'get').mockReturnValue(true)
+    const members = ['ana', 'bob'].map((id) => ({ id, meta: {}, joinedAt: 0, metaSeq: 0 }))
+    const merged = model.reconcileRoster({ members }, model.recordMembership())
+    while (!model.hasMember('ana')) await new Promise(setImmediate)
+    model.leaveToRosterRead({ kind: 'meta', id: 'ana', update: { seq: 1, meta: { status: 'back' } } })
+    await merged
+    expect(model.metaOf('ana')).toEqual({ status: 'back' })
   })
 })

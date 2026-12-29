@@ -41,8 +41,10 @@ import type { OutgoingMessage } from './messageId.js'
 import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts, twoOf } from './replies.js'
 import {
   decodeBroadcastOrder,
+  decodeCommit,
   decodeLaneOrder,
   laneWhere,
+  type Commit,
   type LaneRecord,
   type StartRead,
   type Starts,
@@ -57,6 +59,7 @@ import {
   directoryChecksKey,
   directoryIndexKey,
   directoryTagsKey,
+  serverSignKey,
   expiringCellKey,
   incarnationInvalidationChannel,
   incarnationKeysKey,
@@ -273,11 +276,11 @@ end
 `
 
 // Order records, packed little-endian, which `decodeOrderRecord()` reads: a Room lane's
-// '<dc14ddd>', its last commit's place and id, the place of its last reliable one, which a
-// server that missed it reads later, and when its recent list started and that list's bytes
-// (`KEEP_LUA`); a Broadcast key's '<dddc14c14dddddd>', its seq, each kind's place, the id of
-// each kind's last publish, the place of each kind's last reliable one, and the text's list,
-// then the binary's.
+// '<dc14c16dd>', its last commit's place and id, its last reliable one, which a server that
+// missed it reads later, and when its recent list started and that list's bytes (`KEEP_LUA`);
+// a Broadcast key's '<dddc14c14c16c16dddd>', its seq, each kind's place, the id of each kind's
+// last publish, each kind's last reliable one, and the text's list, then the binary's.
+// A reliable commit is `commitLua`'s 16 bytes, its place and its time, all zero for none.
 // An id is the 14 bytes of messageId.ts, all zero for none. A record Telefunc didn't write,
 // or one whose next count would pass 2^53 - 1, is refused before the script's first write, as
 // any value Telefunc didn't write is (`refuseLua`).
@@ -287,15 +290,17 @@ const countOk = (n: string) => `${n} == math.floor(${n}) and ${n} >= 0 and ${n} 
 // A missing Broadcast record (new, evicted or flushed) starts at authority time `time`
 // (Redis TIME's pair) in microseconds, above every seq it issued.
 const firstSeqOf = (time: string) => `tonumber(${time}[1]) * 1000000 + tonumber(${time}[2])`
+const NO_COMMIT_LUA = `string.rep('\\0', 16)`
+const commitLua = (place: string) => `struct.pack('<dd', ${place}, now)`
 // Declares tf_lane_order(raw): a Room lane's record decoded, zeros and no id for none, nil
 // for one that `orderRefusal` refuses.
 const ORDER_RECORD_LUA = `
 local function tf_lane_order(raw)
   local no_id = string.rep('\\0', 14)
-  if not raw then return 0, no_id, 0, 0, 0 end
-  if #raw ~= 46 then return nil end
-  local place, id, reliable, kept_started, kept_bytes = struct.unpack('<dc14ddd', raw)
-  if not (${countOk('place')} and ${countOk('reliable')}) or (place == 0) ~= (id == no_id) then return nil end
+  if not raw then return 0, no_id, ${NO_COMMIT_LUA}, 0, 0 end
+  if #raw ~= 54 then return nil end
+  local place, id, reliable, kept_started, kept_bytes = struct.unpack('<dc14c16dd', raw)
+  if not (${countOk('place')}) or (place == 0) ~= (id == no_id) then return nil end
   return place, id, reliable, kept_started, kept_bytes
 end
 `
@@ -305,31 +310,34 @@ end
 // their fence token ahead of its frame, after a byte no frame starts with.
 const COMMIT_PRELUDE = `${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
 local function tf_order_record(place, id, reliable, kept_started, kept_bytes)
-  return struct.pack('<dc14ddd', place, id, reliable, kept_started, kept_bytes)
+  return struct.pack('<dc14c16dd', place, id, reliable, kept_started, kept_bytes)
 end
 local function tf_publish(channel, token, frame)
   if token ~= '' then frame = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. token .. frame end
-  redis.call('PUBLISH', channel, frame)
+  return redis.call('PUBLISH', channel, frame)
 end
 -- '%.0f', as tostring keeps only 14 significant digits.
 local function tf_accepted(seq, now)
   return string.format('{"kind":"accepted","seq":%.0f,"timestamp":%.0f}', seq, now)
 end
+local function tf_unheard(seq, now)
+  return string.format('{"kind":"accepted","seq":%.0f,"timestamp":%.0f,"unheard":true}', seq, now)
+end
 `
 
 // What a lane keeps of its reliable commits, for the servers that miss them: two lists, the
 // recent and the older one, each its head and then one frame per commit, none left out. The
-// head is '<d', the place of the last reliable commit before them. Once the recent list is
-// `keep_ms` old, or full, it takes the older one's place, so nothing is trimmed message by
-// message, and a message is kept for `keep_ms` to twice that. A server that missed a commit
-// that isn't kept has no use for what came before it, so both lists go with it, and with a
-// recent list that Redis dropped. It leaves a head of its own place: where there is no list,
-// no reliable commit was made for `keep_ms`.
+// head is the last reliable commit before them. Once the recent list is `keep_ms` old, or
+// full, it takes the older one's place, so nothing is trimmed message by message, and a
+// message is kept for `keep_ms` to twice that. A server that missed a commit that isn't kept
+// has no use for what came before it, so both lists go with it, and with a recent list that
+// Redis dropped. It leaves itself as the head: where there is no list, no reliable commit was
+// made for `keep_ms`.
 //
 // A script's first write, after its checks: RPUSHX answers 0 where there is no list, and refuses
 // a key of another type itself. It reads `keep_ms` ('' for a commit that isn't reliable),
 // `list_bytes` (0 for one that isn't kept), `kept_key`, `kept_older_key`, `frame`, `now`, its
-// `place`, and `reliable`, the place of the last one before it; it takes `kept_started` and `kept_bytes`
+// `place`, and `reliable`, the last one before it; it takes `kept_started` and `kept_bytes`
 // from the lane's order record and leaves them as the script writes them there.
 const KEEP_LUA = `
 if keep_ms ~= '' then
@@ -353,18 +361,18 @@ if keep_ms ~= '' then
     end
     kept_started, kept_bytes = now, 0
     if list_bytes > 0 then
-      redis.call('RPUSH', kept_key, struct.pack('<d', reliable), frame)
+      redis.call('RPUSH', kept_key, reliable, frame)
       kept_bytes = #frame
     else
-      redis.call('RPUSH', kept_key, struct.pack('<d', place))
+      redis.call('RPUSH', kept_key, ${commitLua('place')})
     end
     redis.call('PEXPIREAT', kept_key, string.format('%.0f', now + 2 * keep_ms))
   end
 end
 `
 
-// What a lane keeps of its reliable commits after a place, the oldest first, and the place
-// of the last one before those it keeps, 0 for none.
+// What a lane keeps of its reliable commits after a place, the oldest first, and the last one
+// before those it keeps; false where it keeps none.
 //   KEYS: [1]=kept [2]=kept older ARGV: [1]=the place
 const KEPT_AFTER_LUA = `
 local after = tonumber(ARGV[1])
@@ -375,7 +383,7 @@ end
 local missed = {}
 local function tf_take(key)
   local head = redis.call('LINDEX', key, 0)
-  if not head then return nil end
+  if not head then return false end
   -- Each has a place of its own, so those after it are among the last ones.
   local most = tf_place(redis.call('LINDEX', key, -1)) - after
   if most > 0 then
@@ -384,17 +392,16 @@ local function tf_take(key)
       if tf_place(frame) > after then missed[#missed + 1] = frame end
     end
   end
-  return (struct.unpack('<d', head))
+  return head
 end
-local before = tf_take(KEYS[1]) or 0
-if before > after then
+local before = tf_take(KEYS[1])
+if before and struct.unpack('<d', before) > after then
   local recent = missed
   missed = {}
   before = tf_take(KEYS[2]) or before
   for _, frame in ipairs(recent) do missed[#missed + 1] = frame end
 end
--- DragonflyDB answers a float as text.
-return { math.floor(before), missed }
+return { before, missed }
 `
 
 // The ordering frames, without their payloads, of a lane's kept messages with the ids asked
@@ -425,15 +432,14 @@ local now = ${msOfTime('t')}
 -- The key's record, or a missing one's start.
 local no_id = string.rep('\\0', 14)
 local seq, text, binary, text_id, binary_id = ${firstSeqOf('t')}, 0, 0, no_id, no_id
-local text_reliable, binary_reliable = 0, 0
+local text_reliable, binary_reliable = ${NO_COMMIT_LUA}, ${NO_COMMIT_LUA}
 local text_started, text_bytes, binary_started, binary_bytes = 0, 0, 0, 0
 ${heldCallLua('local raw', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
 if raw then
-  if #raw ~= 100 then ${orderRefusal('KEYS[1]')} end
+  if #raw ~= 116 then ${orderRefusal('KEYS[1]')} end
   seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
-    text_started, text_bytes, binary_started, binary_bytes = struct.unpack('<dddc14c14dddddd', raw)
+    text_started, text_bytes, binary_started, binary_bytes = struct.unpack('<dddc14c14c16c16dddd', raw)
   if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
-    and ${countOk('text_reliable')} and ${countOk('binary_reliable')}
     and (text == 0) == (text_id == no_id) and (binary == 0) == (binary_id == no_id)) then
     ${orderRefusal('KEYS[1]')}
   end
@@ -443,11 +449,11 @@ local place, prev, reliable, kept_started, kept_bytes
 if ARGV[2] == 'text' then
   text, prev, text_id = text + 1, text_id, ARGV[3]
   place, reliable, kept_started, kept_bytes = text, text_reliable, text_started, text_bytes
-  if keep_ms ~= '' then text_reliable = text end
+  if keep_ms ~= '' then text_reliable = ${commitLua('text')} end
 else
   binary, prev, binary_id = binary + 1, binary_id, ARGV[3]
   place, reliable, kept_started, kept_bytes = binary, binary_reliable, binary_started, binary_bytes
-  if keep_ms ~= '' then binary_reliable = binary end
+  if keep_ms ~= '' then binary_reliable = ${commitLua('binary')} end
 end
 local frame = struct.pack('>I4I4I4I4I4I4', ${u64Words('place')}, ${u64Words('seq')}, ${u64Words('now')})
   .. ARGV[3] .. prev .. ARGV[1]
@@ -460,7 +466,7 @@ else
   binary_started, binary_bytes = kept_started, kept_bytes
 end
 redis.call('SET', KEYS[1],
-  struct.pack('<dddc14c14dddddd', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
+  struct.pack('<dddc14c14c16c16dddd', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
     text_started, text_bytes, binary_started, binary_bytes))
 redis.call('PUBLISH', KEYS[2], frame)
 return {seq, now}
@@ -859,7 +865,8 @@ ${heldCallLua('local raw', 'string', `'GET', KEYS[1]`, 'KEYS[1]')}
 if raw or tf_former then return {authority, raw or ''} end
 local t = redis.call('TIME')
 local no_id = string.rep('\\0', 14)
-raw = struct.pack('<dddc14c14dddddd', ${firstSeqOf('t')}, 0, 0, no_id, no_id, 0, 0, 0, 0, 0, 0)
+local none = ${NO_COMMIT_LUA}
+raw = struct.pack('<dddc14c14c16c16dddd', ${firstSeqOf('t')}, 0, 0, no_id, no_id, none, none, 0, 0, 0, 0)
 redis.call('SET', KEYS[1], raw)
 return {authority, raw}
 `
@@ -1045,7 +1052,7 @@ const COMMIT_HOLD = {
 
 /** Lua that takes `raw_order`, what a lane's order record at `orderKey` answered, into the
  *  locals `base`, `prev`, `reliable`, `kept_started` and `kept_bytes`: its last commit's place
- *  and id, 0 and no id with none yet, its last reliable one's place, and its recent list
+ *  and id, 0 and no id with none yet, its last reliable one, and its recent list
  *  (`KEEP_LUA`). A record a later commit couldn't go on from is refused (`orderRefusal`). */
 function laneOrderLua(orderKey: string): string {
   return `base, prev, reliable, kept_started, kept_bytes = tf_lane_order(raw_order)
@@ -1142,7 +1149,7 @@ if retain then
   end
 end
 ${KEEP_LUA}
-if keep_ms ~= '' then reliable = seq end
+if keep_ms ~= '' then reliable = ${commitLua('seq')} end
 local record = tf_order_record(seq, id, reliable, kept_started, kept_bytes)
 if member_lane then
   redis.call('HSET', order_key, lane_key, record)
@@ -1175,7 +1182,8 @@ if retain then
     end
   end
 end
-tf_publish(${COMMIT_KEY.channel}, ${COMMIT_ARG.fenceToken}, frame)
+local heard = tf_publish(${COMMIT_KEY.channel}, ${COMMIT_ARG.fenceToken}, frame)
+if kind == 'inbox' and heard == 0 then return tf_unheard(seq, now) end
 if binary then
   local fan_in = struct.pack('>I2', #lane_key) .. lane_key .. frame
   redis.call('PUBLISH', ${COMMIT_KEY.everyTrackChannel}, fan_in)
@@ -1453,6 +1461,20 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 `
 
+// Shows the sign of the server ARGV[1], unless it is '', for ARGV[2] ms. Returns those of the servers
+// ARGV[3..] whose sign is there.
+//   KEYS: [1]=own sign [2..]=the asked servers' signs
+const SERVER_SIGNS_LUA = `${ALLOWED_LUA}
+tf_allowed('GET', KEYS[1])
+${heldCallLua('local shown', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
+if ARGV[1] ~= '' then redis.call('SET', KEYS[1], '', 'PX', ARGV[2]) end
+local there = {}
+for i = 2, #KEYS do
+  if redis.call('EXISTS', KEYS[i]) == 1 then table.insert(there, ARGV[i + 1]) end
+end
+return there
+`
+
 // Up to ARGV[1] entries due at authority time, earliest first: each room id, then its listing.
 //   KEYS: [1]=checks [2]=tags
 const DIRECTORY_DUE_LUA = `${NOW_LUA}
@@ -1546,7 +1568,8 @@ type PublishInput = { route: BroadcastRoute; payload: string | Buffer; message: 
 type CommitReply =
   | StaleIncarnation
   | { kind: 'stale-cell'; index: number }
-  | { kind: 'accepted'; seq: number; timestamp: number }
+  /** `unheard`: a private message with no subscriber on the node that published it. */
+  | { kind: 'accepted'; seq: number; timestamp: number; unheard?: true }
 
 type AcceptedReply = Extract<CommitReply, { kind: 'accepted' }>
 /** A commit as the driver hands it on: a required cell that doesn't hold by its key. */
@@ -1885,7 +1908,8 @@ const REDIS_COMMANDS = {
     invoke: (_prefix, { keys, after }: { keys: KeptKeys; after: number }) => ({ keys, argv: [String(after)] }),
     parse: (reply): KeptAfter => {
       const [before, frames] = twoOf(list(reply))
-      return { before: number(before), frames: bytesList(frames) }
+      if (before === null) return { before, frames: [] }
+      return { before: decodeCommit(bytes(before), 0), frames: bytesList(frames) }
     },
   }),
   keptOrderings: command({
@@ -2083,6 +2107,16 @@ const REDIS_COMMANDS = {
     }),
     parse: () => {},
   }),
+  serverSigns: command({
+    writes: true,
+    script: scriptOf(SERVER_SIGNS_LUA),
+    numberOfKeys: null,
+    invoke: (prefix, { own, signMs, servers }: ServerSignsInput) => ({
+      keys: [own ?? '', ...servers].map((server) => serverSignKey(prefix, server)),
+      argv: [own ?? '', String(signMs), ...servers],
+    }),
+    parse: (reply) => new Set(list(reply).map(text)),
+  }),
   directoryDue: command({
     writes: false,
     script: scriptOf(DIRECTORY_DUE_LUA),
@@ -2132,7 +2166,7 @@ function publicHead(stored: unknown): RoomHead {
 /** The commit script's JSON reply. */
 function commitReply(reply: unknown): CommitReply {
   assert(isObject(reply), 'Commit script returned an unexpected reply')
-  const { kind, index, seq, timestamp } = reply
+  const { kind, index, seq, timestamp, unheard } = reply
   if (kind === 'stale-incarnation') return { kind }
   if (kind === 'stale-cell') {
     assert(typeof index === 'number', 'Commit script returned a stale cell with no index')
@@ -2142,6 +2176,7 @@ function commitReply(reply: unknown): CommitReply {
     kind === 'accepted' && typeof seq === 'number' && typeof timestamp === 'number',
     'Commit script returned an unexpected reply',
   )
+  if (unheard === true) return { kind, seq, timestamp, unheard }
   return { kind, seq, timestamp }
 }
 
@@ -2253,6 +2288,15 @@ function directoryWriteKeys(prefix: string): string[] {
   return [directoryIndexKey(prefix), directoryTagsKey(prefix), directoryChecksKey(prefix)]
 }
 
+type ServerSignsInput = {
+  /** The server that shows its sign, null for one that only asks. */
+  own: string | null
+  /** How long a sign lasts. */
+  signMs: number
+  /** The servers it asks for. */
+  servers: string[]
+}
+
 /** Each count as its script's arguments: its key, its delta, and `'1'` where it creates
  *  the key, else `''`. */
 function countsArgv(counts: readonly CellCount[]): string[] {
@@ -2312,9 +2356,9 @@ function assertCommittable({ lane, payload, kit }: { lane: LaneId; payload: Uint
   )
 }
 
-/** What a lane keeps after a place, the oldest first, and the place of the last reliable commit before
- *  those it keeps, 0 for none. */
-type KeptAfter = { before: number; frames: Buffer[] }
+/** What a lane keeps after a place, the oldest first, and the last reliable commit before those it
+ *  keeps, null where it keeps none. */
+type KeptAfter = { before: Commit | null; frames: Buffer[] }
 
 /** A lane whose messages Redis keeps: `order`'s node keeps them in `kept`. */
 type KeptLane = { kind: keyof typeof FRAME_AT; order: string; kept: KeptKeys }

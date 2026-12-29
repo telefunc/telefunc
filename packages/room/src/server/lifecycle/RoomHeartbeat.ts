@@ -13,6 +13,7 @@ import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
+import type { RoomHost } from './RoomHost.js'
 import type { RoomHosting } from './RoomHosting.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
@@ -20,6 +21,8 @@ assertIsNotBrowser()
 type RoomHeartbeatOptions = {
   /** What this server checks in with, and redoes where it failed. */
   hosting: RoomHosting
+  /** Told who runs the room's host, where this server has a part in it. */
+  host: RoomHost
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
@@ -42,14 +45,16 @@ class RoomHeartbeat {
   private unfinished = false
 
   private readonly hosting: RoomHosting
+  private readonly host: RoomHost
   private readonly incarnation: RoomIncarnation
   private readonly model: RoomModel
   private readonly lanePlan: LanePlan
   private readonly demandExchange: DemandExchange
   private readonly authority: AuthoritySync
 
-  constructor({ hosting, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
+  constructor({ hosting, host, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
     this.hosting = hosting
+    this.host = host
     this.incarnation = incarnation
     this.model = model
     this.lanePlan = lanePlan
@@ -122,11 +127,13 @@ class RoomHeartbeat {
   private async checkIn(opts?: { beat: boolean }): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
-    const check = await this.hosting.checkIn()
+    const asksHost = this.host.isKnown
+    const check = await this.hosting.checkIn(asksHost)
     if (check === null) {
       this.authority.roomClosed()
       return
     }
+    if (asksHost) this.host.told(check.host)
     // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
     // server hosted, can outlast several.
     const beside = [

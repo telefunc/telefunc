@@ -187,7 +187,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return data
   }
 
-  // Messaging is often fire-and-forget: a usage error throws, and a
+  // Messages and meta writes are often fire-and-forget: a usage error throws, and a
   // failure is a rejection left handled.
   publish(data: unknown, options?: PublishOptions): Promise<ChannelPublishAck> {
     assertPublishOptions(options)
@@ -245,14 +245,14 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   // Concurrent writes can commit out of request order: the participant adopts the
   // sequence-accepted value, as observers do.
-  async setMeta(meta: ParticipantMeta): Promise<void> {
+  setMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'setMeta() meta')
-    await this.writeMeta({ __r: 'req-set-meta', meta: owned })
+    return markHandled(this.writeMeta({ __r: 'req-set-meta', meta: owned }))
   }
 
-  async updateMeta(meta: ParticipantMeta): Promise<void> {
+  updateMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'updateMeta() meta')
-    await this.writeMeta({ __r: 'req-update-meta', attrs: owned })
+    return markHandled(this.writeMeta({ __r: 'req-update-meta', attrs: owned }))
   }
 
   /** Sends a meta write, unless it leaves the meta as it is and no write of its own is on

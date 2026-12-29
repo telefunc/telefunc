@@ -27,6 +27,8 @@ interface AuthoritySyncOwner {
   applyControl(change: AuthorityChange): void
   /** Whose messages wait for a roster read, by id; null while none is waited for. */
   heldSenders(): ReadonlySet<string> | null
+  /** Whether the view left an event of who is in the room to a roster read. */
+  needsRosterRead(): boolean
   /** The view knows who joined, and `replacements` who joined in place of whom, which it is
    *  still to tell: what its lanes missed goes out. False while a lane is cut. */
   deliverMissed(replacements?: Replacements): boolean
@@ -146,6 +148,7 @@ class AuthoritySync {
 
   /** Whether the view is known to lack nothing up to `mark`, or nothing here needs its roster. */
   private covers(mark: number): boolean {
+    if (this.owner.needsRosterRead()) return false
     const unread = !this.model.rosterKnown && this.pendingRefresh === null
     if (unread && !this.lanePlan.needsRoster) return true
     return this.current() && mark <= this.covered
@@ -327,12 +330,13 @@ class AuthoritySync {
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)
-      for (const id of this.owner.heldSenders() ?? []) {
+      const senders = this.owner.heldSenders() ?? new Set<string>()
+      for (const id of senders) {
         if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
       }
-      const [departures] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
+      const [departing] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
       if (this.model.closed) return
-      const read = { ...roster, ...departures, covers: mark }
+      const read = { ...roster, departing, senders, covers: mark }
       if (!(await this.roster.reconcile(read, events, deliverMissed))) return
       this.lanePlan.rosterReconciled()
       // The read once every lane is back covers what this one didn't.

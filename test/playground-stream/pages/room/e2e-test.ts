@@ -1500,6 +1500,19 @@ function testRoom(lane: LaneView) {
       expect(r.told).deep.equal(told)
     },
   )
+  testRoomScenario<Record<string, unknown>>(
+    'host',
+    'room: `Room.host()` runs a host once at a time: a page plays with the same host across its runs, from what the last one saved; one that failed to start is tried again',
+    (r) => {
+      expect(r).deep.equal({
+        isSame: true,
+        answers: [{ run: 1, score: 1 }, 'refused', { run: 2, score: 2 }, { run: 4, score: 3 }],
+        handedOver: { runs: 1, cleanups: 1, refused: true, bots: 0 },
+        isHostListed: true,
+      })
+      expectLog('game-bug: a run that fails')
+    },
+  )
   testRoomScenario<{ names: string[]; count: number; causes: string[]; listed: boolean[] }>(
     'departed-returned',
     'room: a member returned after it left, held across an await, from an older snapshot or hidden, has left on the page too',

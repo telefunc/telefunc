@@ -403,6 +403,12 @@ class RoomState {
     for (const dispose of this.roomDisposers) dispose()
   }
 
+  /** Its side is done with the room, which goes on: every listener goes. */
+  dropListeners(): void {
+    for (const entry of this.model.entries()) this.releaseMemberListeners(entry)
+    for (const dispose of this.roomDisposers) dispose()
+  }
+
   /** A package's message to a member this state's side holds, for its
    *  field's `onPrivate()` callbacks only. */
   applyPrivate(field: string, from: string, data: unknown): void {

@@ -30,6 +30,7 @@ import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate 
 import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation, RoomIncarnationId } from '../common/protocol.js'
 import type { ParticipantMeta, RoomMeta } from '../../types.js'
 import {
+  holdsClaims,
   MEMBER_META_CELL_PREFIX,
   META_CELL_PREFIX,
   META_DROP_CELL_PREFIX,
@@ -378,7 +379,12 @@ function memberMetaMutations(id: string, meta: ParticipantMeta): CellMutation[] 
   return metaEntriesAt(meta, 0).map((entry) => metaKeyMutation(prefix, entry))
 }
 
-type SetMemberMetaArgs = { id: string; write: MemberMetaWrite }
+type SetMemberMetaArgs = {
+  id: string
+  write: MemberMetaWrite
+  /** The claims the write requires (`RoomWrites.claims`). */
+  claims: string[]
+}
 type MemberMetaWritten = {
   update: MemberMetaUpdate
   event: Extract<RoomCtrlEnvelope, { __r: 'p-meta' }>
@@ -390,11 +396,11 @@ type MemberMetaWritten = {
  *  leave with. New keys are placed at the write's own `metaSeq`. */
 const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberMetaWritten | 'gone'> = {
   name: 'setMemberMeta',
-  plan(tx, { id, write }) {
+  plan(tx, { id, write, claims }) {
     const { kind, attrs } = metaWriteOf(write)
     const memberKey = memberCellKey(id)
     const raw = tx.cell(memberKey)
-    if (raw === undefined) return 'gone'
+    if (raw === undefined || !holdsClaims(tx, claims)) return 'gone'
     const record = memberRecordOf(raw)
     const seq = record.metaSeq + 1
     let gen = record.metaGen
@@ -428,11 +434,10 @@ const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberM
 async function setMemberMeta(
   store: RoomStore,
   room: RoomIncarnation,
-  id: string,
-  write: MemberMetaWrite,
+  args: SetMemberMetaArgs,
 ): Promise<MemberMetaWritten> {
-  const { value } = await runOperation(store, room, SET_MEMBER_META, { id, write })
-  if (value === 'gone') throw participantGoneError(id)
+  const { value } = await runOperation(store, room, SET_MEMBER_META, args)
+  if (value === 'gone') throw participantGoneError(args.id)
   return value
 }
 

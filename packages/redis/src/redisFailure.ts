@@ -10,11 +10,10 @@ import {
   ClusterNodesFailed,
   commandTimeoutOf,
   isCluster,
-  isReplyError,
   isTimedOut,
   isUnsent,
-  lastClusterReply,
   REDIRECTION,
+  replyOf,
   type RedisClient,
 } from './ioredis.js'
 
@@ -132,18 +131,15 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
     if (refusal !== undefined) return refusal
   }
   // A Cluster command ioredis gave up is told by the reply that ended it, as if that
-  // reply had come on its own: every try before it was a redirection, MOVED, ASK,
+  // reply had come on its own: every try before it was refused with MOVED, ASK,
   // TRYAGAIN or CLUSTERDOWN, which ran nothing, as ioredis tries a command again on those
   // only and counts its redirections down before it reads a reply, so at an app's
   // `maxRedirections: 0` the first reply, whatever it is, ends it.
-  const last = lastClusterReply(error)
-  if (last !== undefined) {
-    const gaveUp = clusterGaveUp(last, redis)
-    if (gaveUp !== null) return outage(gaveUp)
-    return replyFailure(last, redis, writes)
-  }
-  if (!isReplyError(error)) return outage(unreachable(error, redis, writes))
-  return replyFailure(error.message, redis, writes)
+  const reply = replyOf(error)
+  if (reply === undefined) return outage(unreachable(error, redis, writes))
+  const gaveUp = clusterGaveUp(reply, redis)
+  if (gaveUp !== null) return outage(gaveUp)
+  return replyFailure(reply, redis, writes)
 }
 
 /** A refusal stands for the Cluster once every node it tried refused: a node that is only

@@ -1,10 +1,16 @@
-export { reapAndReadRoster, readDepartures, reapAndReadMembersById, reapAndCountRoster, reapAndResolveIdentity }
+export {
+  reapAndReadRoster,
+  readDepartures,
+  reapAndReadMembersById,
+  readMembersById,
+  reapAndCountRoster,
+  reapAndResolveIdentity,
+}
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
-import type { RosterRead } from '../../shared/RoomModel.js'
+import type { Departure } from '../../shared/RoomModel.js'
 import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause } from '../../shared/leaveCause.js'
 import type { ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
 import { readOpenCells, readPrefix, readPrefixAt, type Kept } from './cellStore.js'
@@ -43,7 +49,11 @@ function hosts(read: Extract<CellsRead, { kind: 'read' }>, key: string): boolean
   return lease !== null
 }
 
-const HOSTED_MEMBERS: Kept = { beside: MEMBER_LEASE_BESIDE, keeps: hosts }
+/** The members that host, and the room's host, which stays while nobody runs it. */
+function present({ inc }: RoomIncarnation): Kept {
+  const host = memberCellKey(inc)
+  return { beside: MEMBER_LEASE_BESIDE, keeps: (read, key) => key === host || hosts(read, key) }
+}
 
 /** The members that host, as `reapAndRead()` reads them. */
 async function reapAndReadRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
@@ -58,7 +68,7 @@ async function reapAndRead<T>(store: RoomStore, room: RoomIncarnation, read: () 
 }
 
 async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Roster> {
-  const { cells, left } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
+  const { cells, left } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, present(room))
   // After the member read: each member's cells are as new as its record or newer, so the
   // updates after the record's seq bring a view to them.
   const metaCells = await readMembersMetaCells(store, room, cells)
@@ -68,27 +78,26 @@ async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Rost
   }
 }
 
-/** Why each of `ids` left and whether another's join replaced it (`departing`), and who they
- *  were (`departed`), for those whose departing record the backend hasn't expired yet. Read
+/** The departure of each of `ids` whose departing record the backend hasn't expired yet. Read
  *  after the members, a leave committing in between has its record. */
 async function readDepartures(
   store: RoomStore,
   room: RoomIncarnation,
   ids: readonly string[],
-): Promise<Required<Pick<RosterRead, 'departing' | 'departed'>>> {
-  const departing = new Map<string, { cause: LeaveCause; replaced: boolean }>()
-  const departed: MemberSnapshot[] = []
-  if (ids.length === 0) return { departing, departed }
+): Promise<Map<string, Departure>> {
+  const departing = new Map<string, Departure>()
+  if (ids.length === 0) return departing
   const read = await store.reads.readExpiringCells(room.id, room.inc, ids.map(departingCellKey))
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
     if (raw === undefined) continue
     const { cause, replaced, join } = departureOf(raw)
-    departing.set(id, { cause: leaveCauseFromWire(cause), replaced: replaced === true })
-    if (join !== undefined) departed.push(joinedMember(join))
+    const departure: Departure = { cause: leaveCauseFromWire(cause), replaced: replaced === true }
+    if (join !== undefined) departure.member = joinedMember(join)
+    departing.set(id, departure)
   }
-  return { departing, departed }
+  return departing
 }
 
 function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<readonly [string, Uint8Array]> {
@@ -113,13 +122,14 @@ async function reapAndReadMembersById(
 }
 
 async function readMembersById(store: RoomStore, room: RoomIncarnation, ids: string[]): Promise<MemberSnapshot[]> {
-  const read = await readOpenCells(store, room, ids.map(memberCellKey), MEMBER_LEASE_BESIDE)
+  const { beside, keeps } = present(room)
+  const read = await readOpenCells(store, room, ids.map(memberCellKey), beside)
   const { cells } = read
   const metaCells = new Map<string, MemberMetaCells>()
   const entries = ids.flatMap((id) => {
     const key = memberCellKey(id)
     const raw = cells.get(key)
-    if (raw === undefined || !hosts(read, key)) return []
+    if (raw === undefined || !keeps(read, key)) return []
     return [[id, raw] as const]
   })
   await eachInFlight(entries, async ([id]) => {
@@ -170,7 +180,7 @@ async function reapAndCountRoster(store: RoomStore, room: RoomIncarnation): Prom
 
 /** The members that host and aren't hidden, from their records alone: a count reads no meta. */
 async function countRoster(store: RoomStore, room: RoomIncarnation): Promise<number> {
-  const { cells } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, HOSTED_MEMBERS)
+  const { cells } = await readPrefixAt(store, room, MEMBER_CELL_PREFIX, present(room))
   let count = 0
   for (const raw of cells.values()) {
     // slopzero-ignore utf8-chunk-boundary-corruption: each cell holds one whole record

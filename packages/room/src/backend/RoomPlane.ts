@@ -7,7 +7,7 @@ import {
   type BackendSubscription,
   type SourceRules,
 } from 'telefunc/__internal'
-import type { RoomDriver, RoomSubscriptionSource } from './contract.js'
+import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
@@ -32,10 +32,13 @@ class RoomPlane {
   /** The store with no account: background work and its reads, and a call
    *  whose only write is its last step. */
   readonly direct: RoomStore
+  /** Who is there, where the backend has servers tell it. */
+  readonly signs: ServerSigns | undefined
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
+    this.signs = driver.signs
     this.direct = new RoomStore(driver, roomReads(driver))
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
