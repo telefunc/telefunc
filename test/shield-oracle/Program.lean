@@ -208,7 +208,7 @@ def readEntry : Reader Entry := do
   | 'M' => return .map (← readRef)
   | 'S' => return .set (← readRef)
   | 'U' => return .union (← readRefs)
-  | 'V' => return .live (← readRef) (← readTypes)
+  | 'V' => return .shielded (← readRef) (← readTypes)
   | _ => return .unreadable
 
 /-! ## Writing -/
@@ -249,7 +249,7 @@ def facts : Facts := { isNumberText, isNumberKey, made := fun _ id => id % 10 �
 /-- Enough for each value that `compare.ts` makes: see `ends` -/
 def fuel : Nat := 400
 
-/-- `accepted by the automatic checks|what shield.type returns|the live values, each with the place of its type` -/
+/-- `accepted by the automatic checks|what shield.type returns|the shielded values, each with the place of its type` -/
 def answer (table : Table) (v : Value) : String :=
   let accepted := match read facts table false fuel (.place 0) v with
     | .running => "?"
@@ -259,16 +259,16 @@ def answer (table : Table) (v : Value) : String :=
   | .running => "?"
   | .refused => accepted ++ "|0|"
   | .gets w =>
-    let found := (findLiveTypes facts table fuel (.place 0) v).getD []
+    let found := (findShielded facts table fuel (.place 0) v).getD []
     let pairs := found.filterMap fun (_, u, n) => match u with
       | .opaque _ id => some (id, n)
       | _ => none
     let pairs := (pairs.mergeSort fun a b => a.1 < b.1 ∨ (a.1 = b.1 ∧ a.2 ≤ b.2)).eraseReps
     writeValue (accepted ++ "|") w ++ "|" ++ ",".intercalate (pairs.map fun (id, n) => s!"{id}:{n}")
 
-/-- For a line `L`: what a page sends as `a`, for a live value whose types are at these places -/
-def answerLater (table : Table) (ns : List Nat) (v : Value) : String :=
-  match checkLater facts table fuel ns ['a'] v with
+/-- For a line `L`: what a page sends as `a`, for a shielded value whose types are at these places -/
+def answerShield (table : Table) (ns : List Nat) (v : Value) : String :=
+  match checkShield facts table fuel ns ['a'] v with
   | .running => "?"
   | .refused => "0"
   | .gets _ => "1"
@@ -284,7 +284,7 @@ partial def run (stdin stdout : IO.FS.Stream) (table : Table) : IO Unit := do
   | 'V' => stdout.putStr ((answer table (readValue.run input).1).push '\n')
   | 'L' =>
     let (ns, input) := (skip *> readAll ']' readInt : Reader (List Int)).run input
-    stdout.putStr ((answerLater table (ns.map Int.toNat) (readValue.run input).1).push '\n')
+    stdout.putStr ((answerShield table (ns.map Int.toNat) (readValue.run input).1).push '\n')
   | 'N' =>
     let text := (readKey.run input).1
     stdout.putStr s!"{(isNumberText text).toNat}{(isNumberKey text).toNat}\n"

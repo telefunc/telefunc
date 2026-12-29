@@ -16,7 +16,8 @@ import { handleError } from './runTelefunc/handleError.js'
 import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
-import { checkCall, getResultShield } from './shield/check.js'
+import { checkCall } from './shield/checkCall.js'
+import { getTelefunctionType, isUnchecked } from './shield/telefunctionTypes.js'
 import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { getServerConfig } from './serverConfig.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
@@ -270,8 +271,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    response = { ...serverError, err }
+    response = getErrorResponse(err)
   } finally {
     // A call that answers without a value ends the live values it was passed as arguments.
     if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
@@ -279,6 +279,13 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     requestContext.markComplete()
   }
   return response
+}
+
+function getErrorResponse(err: unknown): HttpResponseParts {
+  // Of its arguments, or of what it answered to a call of its function
+  if (err instanceof ShieldRefusal) return { ...shieldValidationError }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
 }
 
 async function runTelefunc_(
@@ -347,16 +354,13 @@ async function runTelefunc_(
     if (parsedCall.isMalformedRequest) {
       return { ...malformedRequest }
     }
-    const { telefunctionArgs, sent, requestExtensions } = parsedCall
+    const { telefunctionArgs, shields, requestExtensions } = parsedCall
     objectAssign(runContext, { requestExtensions })
 
     const { telefunction, telefunctionName, telefuncFilePath } = runContext
-    const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, sent }
-    const checked = await restoreContext(runContext.context, () => checkCall(call))
-    if (checked instanceof ShieldRefusal) {
-      return { ...shieldValidationError }
-    }
-    objectAssign(runContext, { telefunctionArgs: checked.args, handler: checked.handler })
+    const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, shields }
+    const { handler, args } = await restoreContext(runContext.context, () => checkCall(call))
+    objectAssign(runContext, { handler, telefunctionArgs: args })
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
@@ -374,16 +378,14 @@ async function runTelefunc_(
     })
   }
 
-  if (runContext.telefunctionHasErrored) {
-    // The page answered a call of its function with something else, and the telefunction needed the answer.
-    if (runContext.telefunctionTopLevelError instanceof ShieldRefusal) {
-      return { ...shieldValidationError }
-    }
-    throw runContext.telefunctionTopLevelError
-  }
+  if (runContext.telefunctionHasErrored) throw runContext.telefunctionTopLevelError
 
   {
-    objectAssign(runContext, getResultShield(runContext.telefunction))
+    const { telefunction } = runContext
+    objectAssign(runContext, {
+      resultType: getTelefunctionType(telefunction)?.getShield('return'),
+      isUnchecked: isUnchecked(telefunction),
+    })
     const result = serializeTelefunctionResult(runContext)
 
     if (result.type === 'streaming') {

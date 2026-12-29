@@ -7,10 +7,11 @@ import { handleTelefunctionBug } from '../runTelefunc/validateTelefunctionError.
 import { config } from '../serverConfig.js'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
-import { checkReturnedCall, setShields, setUnchecked } from './check.js'
-import { LaterCheck } from './LaterCheck.js'
+import { callReturnedFunction } from './callReturnedFunction.js'
+import { setShields, setUnchecked } from './telefunctionTypes.js'
+import { ValueShield } from './ValueShield.js'
 import { ShieldRefusal } from './ShieldRefusal.js'
-import { LiveType } from './types/LiveType.js'
+import { ShieldedType } from './types/ShieldedType.js'
 import { scalars } from './types/scalars.js'
 import { TypeTable, type Entry } from './types/TypeTable.js'
 
@@ -29,10 +30,19 @@ afterEach(() => void vi.restoreAllMocks())
 
 /** The telefunction of the first entry of `table`: what the build writes for `(...args) => Promise<unknown>` */
 function withArgs(table: Entry[], telefunction = async (..._args: unknown[]): Promise<unknown> => 'done') {
-  setShields(JSON.stringify([...table, { kind: 'live', value: 'function', later: { args: 0 } }]), [
+  setShields(JSON.stringify([...table, { kind: 'shielded', value: 'function', shields: { args: 0 } }]), [
     [telefunction, table.length],
   ])
   return telefunction
+}
+
+/** What a function that `onCall()` returned answers a page that calls it with `args` */
+async function callReturned(
+  fn: Function,
+  args: unknown,
+  valueShield = new ValueShield({ telefunctionName: 'onCall' }),
+) {
+  return await callReturnedFunction(fn, args, valueShield)
 }
 
 /** What the server answers a page that sends `args`, as JSON */
@@ -84,9 +94,8 @@ describe('a call of a page', () => {
     const onCall = async (...args: unknown[]) => args.length
     expect((await call(onCall, '[]')).statusCode).toBe(200)
     expect((await call(onCall, '[1]')).statusCode).toBe(422)
-    const later = new LaterCheck({ telefunctionName: 'onCall' })
-    expect(await checkReturnedCall(onCall, [], later)).toEqual({ handler: onCall, args: [] })
-    expect(await checkReturnedCall(onCall, [1], later)).toBeInstanceOf(ShieldRefusal)
+    expect(await callReturned(onCall, [])).toBe(0)
+    await expect(callReturned(onCall, [1])).rejects.toThrow(ShieldRefusal)
     expect(log[0]).toContain('nor a shield(), see https://telefunc.com/shield')
     expect(log[1]).toBe(log[0])
   })
@@ -122,24 +131,23 @@ describe('config.shield', () => {
   })
 
   it('also decides what a returned function takes', async () => {
-    const later = new LaterCheck({ telefunctionName: 'onCall' })
-    const save = async (..._args: unknown[]) => {}
-    expect(await checkReturnedCall(save, [1], later)).toBeInstanceOf(ShieldRefusal)
+    const save = async (...args: unknown[]) => args
+    await expect(callReturned(save, [1])).rejects.toThrow(ShieldRefusal)
     config.shield = false
-    expect(await checkReturnedCall(save, [1], later)).toEqual({ handler: save, args: [1] })
-    expect(await checkReturnedCall(shield(shield.type.string, save), [1], later)).toBeInstanceOf(ShieldRefusal)
+    expect(await callReturned(save, [1])).toEqual([1])
+    await expect(callReturned(shield(shield.type.string, save), [1])).rejects.toThrow(ShieldRefusal)
   })
 
   it('is off for a telefunc file whose build says so, except for `shield()`', async () => {
-    const save = async (..._args: unknown[]) => {}
+    const save = async (...args: unknown[]) => args
     const shielded = shield(shield.type.string, async () => {})
     setUnchecked([save, shielded])
     expect((await call(save, '[1]')).statusCode).toBe(200)
     expect((await call(shielded, '[1]')).statusCode).toBe(422)
     expect((await call(async (_arg: unknown) => {}, '[1]')).statusCode).toBe(422)
-    const later = new LaterCheck({ telefunctionName: 'onCall' }, true)
-    expect(await checkReturnedCall(save, [1], later)).toEqual({ handler: save, args: [1] })
-    expect(await checkReturnedCall(shield(shield.type.string, save), [1], later)).toBeInstanceOf(ShieldRefusal)
+    const unchecked = new ValueShield({ telefunctionName: 'onCall' }, true)
+    expect(await callReturned(save, [1], unchecked)).toEqual([1])
+    await expect(callReturned(shield(shield.type.string, save), [1], unchecked)).rejects.toThrow(ShieldRefusal)
   })
 })
 
@@ -262,7 +270,7 @@ describe('a hostile call', () => {
     ] as const) {
       const onCall = withArgs([
         { kind: 'list', first: [1] },
-        { kind: 'live', value: name, later: {} },
+        { kind: 'shielded', value: name, shields: {} },
       ])
       const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${name}"}`)
       const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${name}"}`)
@@ -312,7 +320,7 @@ describe('a hostile call', () => {
       { kind: 'union', members: [1, 'undefined'] },
       { kind: 'union', members: [10, 'undefined'] },
       { kind: 'union', members: [2, 'undefined'] },
-      { kind: 'live', value: 'function', later: { return: 'string' } },
+      { kind: 'shielded', value: 'function', shields: { return: 'string' } },
     ]
     const nest = (channelId: string) => {
       const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"${channelId}"}`)
@@ -339,19 +347,19 @@ describe('a hostile call', () => {
   }, 30_000)
 })
 
-describe('what a page sends later on', () => {
+describe('what a page sends to a function or a channel', () => {
   it('is no bug of the app, whatever it is', async () => {
     const bugs: unknown[] = []
     onBug((err) => bugs.push(err))
-    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    const valueShield = new ValueShield({ telefunctionName: 'onCall' })
     const shielded = shield(shield.type.string, async () => {})
     for (const args of [0, {}, 'ab', new Map([['a', 1]])]) {
-      expect(await checkReturnedCall(async () => {}, args, later)).toBeInstanceOf(ShieldRefusal)
-      expect(await checkReturnedCall(shielded, args, later)).toBeInstanceOf(ShieldRefusal)
+      await expect(callReturned(async () => {}, args)).rejects.toThrow(ProtocolViolationError)
+      await expect(callReturned(shielded, args)).rejects.toThrow(ProtocolViolationError)
     }
     const chat = new ServerBroadcast<string>({ key: 'chat' })
-    later.addType(new LiveType(scalars.instance, () => scalars.string))
-    chat._later = later
+    valueShield.addType(new ShieldedType(scalars.instance, () => scalars.string))
+    chat._shield = valueShield
     for (const text of ['{', '["!BigInt:x"]']) {
       expect(() => chat._onPagePublish(text)).toThrow(ProtocolViolationError)
     }
@@ -368,9 +376,9 @@ describe('what a page sends later on', () => {
       { kind: 'list', first: [1, 4] },
       { kind: 'list', first: [], rest: 2 },
       { kind: 'object', fields: { cb: 3 } },
-      { kind: 'live', value: 'function', later: { return: 'number' } },
+      { kind: 'shielded', value: 'function', shields: { return: 'number' } },
       { kind: 'map', item: 6 },
-      { kind: 'live', value: 'function', later: { return: 'string' } },
+      { kind: 'shielded', value: 'function', shields: { return: 'string' } },
       { kind: 'list', first: ['string', 5] },
     ]
     const received: any[] = []
@@ -382,19 +390,19 @@ describe('what a page sends later on', () => {
   })
 
   it('is of one of the types of the places that a value is at', () => {
-    const later = new LaterCheck({ telefunctionName: 'onCall' })
-    const accepts = (value: unknown) => later.getRefusal('data', value) === undefined
+    const valueShield = new ValueShield({ telefunctionName: 'onCall' })
+    const accepts = (value: unknown) => !valueShield.refuses('data', value)
     const addType = (type: typeof scalars.string | undefined) => {
-      later.addType(new LiveType(scalars.function, () => type))
+      valueShield.addType(new ShieldedType(scalars.function, () => type))
     }
-    expect([later.has('data'), accepts(1)]).toEqual([false, true])
+    expect([valueShield.has('data'), accepts(1)]).toEqual([false, true])
     addType(scalars.string)
-    expect([later.has('data'), accepts('a'), accepts(1)]).toEqual([true, true, false])
+    expect([valueShield.has('data'), accepts('a'), accepts(1)]).toEqual([true, true, false])
     addType(scalars.number)
     expect([accepts('a'), accepts(1), accepts(true)]).toEqual([true, true, false])
     // `Channel<string> | Doc`: only one of them declares `data`
     addType(undefined)
-    expect([later.has('data'), accepts('a'), accepts(true)]).toEqual([true, true, false])
+    expect([valueShield.has('data'), accepts('a'), accepts(true)]).toEqual([true, true, false])
   })
 
   it('may keep what the type does not declare, in an object of the same type', () => {
@@ -411,10 +419,10 @@ describe('what a page sends later on', () => {
       { kind: 'union', members: [9, 'undefined'] },
       { kind: 'list', first: [], rest: 10 },
       { kind: 'object', fields: { name: 'string' } },
-      { kind: 'live', value: 'nonNullish', later: { data: 0 } },
+      { kind: 'shielded', value: 'nonNullish', shields: { data: 0 } },
     ]
-    const later = new LaterCheck({ telefunctionName: 'onCall' })
-    later.addType(new TypeTable(JSON.stringify(table)).getLive(11))
+    const valueShield = new ValueShield({ telefunctionName: 'onCall' })
+    valueShield.addType(new TypeTable(JSON.stringify(table)).getShielded(11))
     const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
     const previous = {
       user: guest,
@@ -426,7 +434,7 @@ describe('what a page sends later on', () => {
     }
     const isAccepted = (change: object) => {
       try {
-        later.checkChange('data', { ...previous, ...change }, previous)
+        valueShield.checkChange('data', { ...previous, ...change }, previous)
         return true
       } catch {
         return false
@@ -442,6 +450,6 @@ describe('what a page sends later on', () => {
     expect(isAccepted({ user: { ...guest, isAdmin: true } })).toBe(false)
     expect(isAccepted({ roles: [{ name: 'c', id: 3 }] })).toBe(false)
     expect(isAccepted({ user: { ...guest, kind: 'host' } })).toBe(false)
-    expect(() => later.check('data', previous)).toThrow('Shield Validation Error — see server logs')
+    expect(() => valueShield.check('data', previous)).toThrow('Shield Validation Error — see server logs')
   })
 })

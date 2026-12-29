@@ -1,7 +1,7 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish, MemberActor }
 
-import type { LaterCheck } from 'telefunc'
+import type { ValueShield } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -86,7 +86,7 @@ type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; mes
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type MemberActor = { id: string } & ({ actor: 'server' } | { actor: 'page'; later: LaterCheck })
+type MemberActor = { id: string } & ({ actor: 'server' } | { actor: 'page'; shield: ValueShield })
 
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
@@ -201,7 +201,7 @@ class RoomWrites {
     const sender = this.memberSender(member.id)
     const newMeta = metaAfter(sender.meta, write)
     // Server code may have given the member more than its type declares
-    member.later.checkChange('meta', newMeta, sender.meta)
+    member.shield.checkChange('meta', newMeta, sender.meta)
     if (rule !== null) await rule(sender, newMeta)
   }
 

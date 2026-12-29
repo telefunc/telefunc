@@ -11,7 +11,7 @@ import { useProgram } from '../../shared/transformer/shields/compiler/Compiler.j
 import { generateShields } from '../../shared/transformer/shields/generateShields.js'
 import { onBug } from '../runTelefunc/onBug.js'
 import { serve } from '../telefunc.js'
-import { setShields } from './check.js'
+import { setShields } from './telefunctionTypes.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
@@ -145,7 +145,7 @@ it.each([
 ])('a request with a file: %s', async (_, expected, files) => {
   const telefunctions = { onSave: async (..._files: File[]) => {} }
   const table = [
-    { kind: 'live', value: 'function', later: { args: 1 } },
+    { kind: 'shielded', value: 'function', shields: { args: 1 } },
     { kind: 'list', first: [], rest: 'file' },
   ]
   setShields(JSON.stringify(table), [[telefunctions.onSave, 0]])

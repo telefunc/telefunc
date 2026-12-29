@@ -21,7 +21,7 @@ import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '.
 import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
-import type { LaterCheck } from '../../../node/server/shield/LaterCheck.js'
+import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
 import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
@@ -56,7 +56,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   /** @internal Its channel to the page it is returned to. */
   readonly _end: ServerBroadcastEnd
   /** @internal Checks what its page publishes (`data`). */
-  _later: LaterCheck | undefined
+  _shield: ValueShield | undefined
 
   private readonly subscribers: BroadcastListeners<T> = {
     text: new Listeners(),
@@ -293,7 +293,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
 
   /** @internal Without a type, the page's payload is parsed here only if it may hold what no server takes. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._later?.has('data')) this._later.check('data', parsePeerText(serialized))
+    if (this._shield?.has('data')) this._shield.check('data', parsePeerText(serialized))
     else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }

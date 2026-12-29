@@ -4,7 +4,7 @@ export type { Entry, Ref }
 import { assert } from '../../../../utils/assert.js'
 import { CollectionType } from './CollectionType.js'
 import { ListType } from './ListType.js'
-import { LiveType } from './LiveType.js'
+import { ShieldedType } from './ShieldedType.js'
 import { ObjectType } from './ObjectType.js'
 import { ConstType, getScalar, TemplateType, UnreadableType } from './scalars.js'
 import type { Type } from './Type.js'
@@ -22,7 +22,7 @@ type Entry =
   | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
   | { kind: 'map' | 'set'; item: Ref }
   | { kind: 'union'; members: Ref[] }
-  | { kind: 'live'; value: Ref; later: Record<string, Ref> }
+  | { kind: 'shielded'; value: Ref; shields: Record<string, Ref> }
   | { kind: 'unreadable'; reason: string }
 
 /** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
@@ -42,9 +42,9 @@ class TypeTable {
   }
 
   /** The type of a function that a page may call */
-  getLive(ref: Ref): LiveType {
+  getShielded(ref: Ref): ShieldedType {
     const type = this.get(ref)
-    assert(type instanceof LiveType)
+    assert(type instanceof ShieldedType)
     return type
   }
 
@@ -80,8 +80,8 @@ class TypeTable {
         return new CollectionType(Set, () => this.get(entry.item))
       case 'union':
         return new UnionType(() => this.getAll(entry.members))
-      case 'live':
-        return new LiveType(this.get(entry.value), (name) => this.getOptional(entry.later[name]))
+      case 'shielded':
+        return new ShieldedType(this.get(entry.value), (name) => this.getOptional(entry.shields[name]))
       case 'unreadable':
         return new UnreadableType(entry.reason)
     }

@@ -2,14 +2,14 @@
 
 export { getTypes, getValues }
 
-import { live, setOwn, type Entry, type Ref } from './text.ts'
+import { opaque, setOwn, type Entry, type Ref } from './text.ts'
 
 /** Adds the types that it's made of to `entries`, and gives the type itself. */
 type Build = (entries: Entry[]) => Ref
 type Sized<T> = T[][]
 
 const scalars = ['string', 'number', 'undefined', 'any']
-const callback: Entry = { kind: 'live', value: 'function', later: {} }
+const callback: Entry = { kind: 'shielded', value: 'function', shields: {} }
 
 const unary: ((type: Ref) => Entry)[] = [
   (a) => ({ kind: 'object', fields: { a } }),
@@ -72,7 +72,7 @@ function isLoop(entries: Entry[], place: Ref, steps: number): boolean {
 
 /** All values of up to `size` */
 function getValues(size: number): unknown[] {
-  const leaves = [undefined, 1, 'a', live.F?.[0], live.F?.[2], {}, []]
+  const leaves = [undefined, 1, 'a', opaque.F?.[0], opaque.F?.[2], {}, []]
   const values: Sized<unknown> = [[], leaves]
   for (let i = 2; i <= size; i++) {
     const found = (values[i - 1] ?? []).flatMap((a) => [

@@ -106,7 +106,7 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   const body = await readBody(request, readable, requestKind, runContext)
   if (body.isMalformedRequest) return body
   const { text, registerFile } = body
-  const reviverContext: Omit<ServerReviverContext, 'later'> = {
+  const reviverContext: Omit<ServerReviverContext, 'shield'> = {
     registerFile,
     createChannel,
     receiveStream: ({ channelId }) => createChannel({ id: channelId })._receiveStream(),

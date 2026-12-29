@@ -1,4 +1,4 @@
-export { createStreamingReplacer, createReplacer }
+export { createReplacer, builtInTypes }
 
 import { asyncGeneratorReplacer } from './asyncGenerator.js'
 import { readableStreamReplacer } from './readableStream.js'
@@ -19,7 +19,7 @@ assertIsNotBrowser()
 
 // Order: fileDownload/blobDownload before file/blob (brand-checked vs instanceof);
 // file before blob (File extends Blob).
-const serverTypes = [
+const builtInTypes = [
   asyncGeneratorReplacer,
   readableStreamReplacer,
   fileDownloadReplacer,
@@ -49,14 +49,7 @@ type Serialized = {
  *  stub channel, another lifecycle registration, another wire subscription. Instead, duplicates
  *  re-emit the first occurrence's replacement verbatim (wire format unchanged), and the client's
  *  mirror cache (createStreamingReviver) revives equal wire strings to one object. */
-function createStreamingReplacer(
-  serialized: Serialized,
-  extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
-) {
-  return createReplacer(serialized, [...serverTypes, ...extensionTypes])
-}
-
-function createReplacer(serialized: Serialized, types: ReplacerType<TypeContract, ServerReplacerContext>[]) {
+function createReplacer(serialized: Serialized, types: readonly ReplacerType<TypeContract, ServerReplacerContext>[]) {
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
   return function replacer(_key: string, value: unknown, serializer: (v: unknown) => string) {

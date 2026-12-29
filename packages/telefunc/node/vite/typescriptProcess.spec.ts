@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { build, createServer, type InlineConfig } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { config } from '../server/serverConfig.js'
-import { checkCall } from '../server/shield/check.js'
+import { checkCall } from '../server/shield/checkCall.js'
 import { ShieldRefusal } from '../server/shield/ShieldRefusal.js'
 import { pluginTransformTelefuncFiles } from './plugins/pluginTransformTelefuncFiles.js'
 
@@ -123,8 +123,8 @@ async function readBuild(): Promise<Function> {
 
 async function checkArguments(telefunction: Function, id: unknown, key: unknown) {
   const telefuncId = { telefunctionName: 'onSave' }
-  const check = (...args: unknown[]) => checkCall({ telefunction, args, telefuncId, sent: new Map() })
+  const check = (...args: unknown[]) => checkCall({ telefunction, args, telefuncId, shields: new Map() })
   expect(await check(id, key)).toMatchObject({ args: [id, key] })
-  expect(await check(null, key)).toBeInstanceOf(ShieldRefusal)
-  expect(await check(id, null)).toBeInstanceOf(ShieldRefusal)
+  await expect(check(null, key)).rejects.toThrow(ShieldRefusal)
+  await expect(check(id, null)).rejects.toThrow(ShieldRefusal)
 }

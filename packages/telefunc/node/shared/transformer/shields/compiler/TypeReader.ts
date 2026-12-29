@@ -18,7 +18,7 @@ const TEXT_PATTERN = 'is a text pattern that only TypeScript can check (use `str
 
 /** What a page sends with a call: the types check it, or a `shield()` does. */
 const ARGUMENT = { position: 'argument', stopsBuild: true } as const
-const SHIELDED = { position: 'shielded', stopsBuild: false } as const
+const SCHEMA_ARGUMENT = { position: 'schemaArgument', stopsBuild: false } as const
 const RETURNED = { position: 'returned', stopsBuild: false } as const
 
 type Telefunction = { name: string; symbol: Symbol; signatures: readonly Signature[] }
@@ -39,13 +39,13 @@ class TypeReader {
     const { declarations, namedTypes } = this.program
     const path = [name]
     let argument: At = { path, ...ARGUMENT }
-    if (await declarations.isShielded(symbol, namedTypes.shield)) argument = { path, ...SHIELDED }
+    if (await declarations.isShielded(symbol, namedTypes.shield)) argument = { path, ...SCHEMA_ARGUMENT }
     const returned: At = { path, ...RETURNED }
     const [args, result] = await Promise.all([
       this.functions.readArguments(signatures, argument),
       this.functions.readAnswers(signatures, returned),
     ])
-    return this.found.addEntry({ kind: 'live', value: 'function', later: { args, return: result } }, returned)
+    return this.found.addEntry({ kind: 'shielded', value: 'function', shields: { args, return: result } }, returned)
   }
 
   private async read(type: Type, at: At): Promise<Entry | Ref> {
@@ -97,7 +97,7 @@ class TypeReader {
     if (marker) {
       // Only a call can hold a channel, ...
       if (at.position === 'message') return 'never'
-      return { kind: 'live', value: name ?? 'instance', later: await this.readMarker(marker, at) }
+      return { kind: 'shielded', value: name ?? 'instance', shields: await this.readMarker(marker, at) }
     }
     if (name === 'array') return this.lists.read(type, at)
     if (name === 'map' || name === 'set') return this.readCollection(type, name, at)
@@ -148,11 +148,11 @@ class TypeReader {
     return { kind: 'template', texts: [...template.texts], placeholders }
   }
 
-  /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends for the value later on */
+  /** What a package declares at `[TELEFUNC_SHIELDS]`: the types of what a page sends to the value */
   private async readMarker(marker: Symbol, at: At): Promise<Record<string, Ref>> {
     const { checker } = this.program
-    const later = await checker.getPropertiesOfType(await checker.getTypeOfSymbol(marker))
-    return this.addFields(await this.getFields(later), { ...at, position: 'message' })
+    const shields = await checker.getPropertiesOfType(await checker.getTypeOfSymbol(marker))
+    return this.addFields(await this.getFields(shields), { ...at, position: 'message' })
   }
 
   private async getFields(symbols: readonly Symbol[]): Promise<Field[]> {

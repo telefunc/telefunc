@@ -53,7 +53,7 @@ inductive Scalar where
   /-- What a key of `{ [key: number]: T }` is -/
   | numericString
   | date | regExp | uint8Array | file | blob | readableStream | function | channel | broadcast
-  /-- An object of a package that gave it no name. Only a live type has it: `Facts.made` says what such an object is. -/
+  /-- An object of a package that gave it no name. Only a shielded type has it: `Facts.made` says what such an object is. -/
   | instance
   | package (name : Text)
   deriving DecidableEq, Repr
@@ -84,8 +84,8 @@ inductive Entry where
   | map (item : Ref)
   | set (item : Ref)
   | union (members : List Ref)
-  /-- A function or an object of a package, with the types of what a page sends for it later on -/
-  | live (value : Ref) (later : List (Text × Ref))
+  /-- A function or an object of a package, with the types of what a page sends to it -/
+  | shielded (value : Ref) (shields : List (Text × Ref))
   /-- A type that the build couldn't read -/
   | unreadable
   deriving Repr
@@ -231,7 +231,7 @@ inductive Fits : Ref → Value → Prop where
   /-- `A | B` -/
   | union : table n = .union members → m ∈ members → Fits m v → Fits (.place n) v
   /-- `(name: string) => void`, `Channel<string>` -/
-  | live : table n = .live value later → isMade facts v → Fits value v → Fits (.place n) v
+  | shielded : table n = .shielded value shields → isMade facts v → Fits value v → Fits (.place n) v
 
 /-- One step into a value -/
 inductive Step where
@@ -283,7 +283,7 @@ def OfOneOf (Ts : List Ref) (v : Value) : Prop :=
     ∀ path u, At v path u → ∃ T ∈ Ts, Fits facts table T v ∧ ∃ U, TypeAt facts table T v path U
 
 /-- The type at the place `n` of the table is that of a function or of an object of a package. -/
-def IsLive (n : Nat) : Prop := ∃ value later, table n = .live value later
+def IsShielded (n : Nat) : Prop := ∃ value shields, table n = .shielded value shields
 
 /-- **What `shield.type` returns for `v`:** the places that `T` gives a type to, and no others. -/
 def Kept (T : Ref) (v w : Value) : Prop :=
@@ -319,7 +319,7 @@ structure WellMade (table : Table) : Prop where
   /-- `JSON.parse()` gives an object each field once. -/
   once : table n = .object types indexes → (types.map Prod.fst).Nodup
   /-- `FunctionReader.ts` and `TypeReader.ts` write one of these names there. -/
-  live : table n = .live value later → ∃ s, value = .name s ∧
+  shielded : table n = .shielded value shields → ∃ s, value = .name s ∧
     (s = .function ∨ s = .channel ∨ s = .broadcast ∨ s = .instance ∨ ∃ name, s = .package name)
 
 /-- Each cycle of the table passes a field or an item: a union doesn't contain itself directly. TypeScript guarantees
@@ -455,7 +455,7 @@ def looksLike : Nat → Ref → Value → Option Bool
     | .map _, .map _ => some true
     | .set _, .set _ => some true
     | .union members, v => anyOf (looksLike fuel · v) members
-    | .live value _, v => looksLike fuel value v
+    | .shielded value _, v => looksLike fuel value v
     | _, _ => some false
 
 /-- `getTypes()` of `ObjectType.ts`: the types of the field `k` -/
@@ -493,7 +493,7 @@ def accepts : Nat → Ref → Value → Option Bool
     | .union members, v => match filterOf (looksLike facts table fuel · v) members with
       | none => none
       | some fitting => anyOf (accepts fuel · v) fitting
-    | .live value _, v => if isMade facts v then accepts fuel value v else some false
+    | .shielded value _, v => if isMade facts v then accepts fuel value v else some false
     | _, _ => some false
 
 /-- `xs.find(f)` -/
@@ -646,44 +646,44 @@ def readAsOneOf (drops : Bool) (fuel : Nat) (Ts : List Ref) (v : Value) : Read V
 def read (drops : Bool) (fuel : Nat) (T : Ref) (v : Value) : Read Value :=
   readAsOneOf facts table drops fuel [T] v
 
-/-! ## `findLiveTypes.ts` and `LaterCheck.ts` -/
+/-! ## `findShielded.ts` and `ValueShield.ts` -/
 
 def under (step : Step) (found : List (List Step × Value × Nat)) : List (List Step × Value × Nat) :=
-  found.map fun (path, live) => (step :: path, live)
+  found.map fun (path, shielded) => (step :: path, shielded)
 
 /-- The functions and the objects of packages in `v`: where each is, and the place of its type in the table. `walk()`
 has a list of what's left and remembers what it has seen, which changes the order only. -/
-def findLiveTypes : Nat → Ref → Value → Option (List (List Step × Value × Nat))
+def findShielded : Nat → Ref → Value → Option (List (List Step × Value × Nat))
   | 0, _, _ => none
   | _ + 1, .name _, _ => some []
   | fuel + 1, .place n, v => match table n, v with
-    | .live _ _, v => some [([], v, n)]
+    | .shielded _ _, v => some [([], v, n)]
     | .union members, v => match filterOf (accepts facts table fuel · v) members with
       | none => none
-      | some accepting => flatMapOf (findLiveTypes fuel · v) accepting
+      | some accepting => flatMapOf (findShielded fuel · v) accepting
     | .object types indexes, .object fields => flatMapOf (fun (k, u) =>
         match getTypes facts table fuel types indexes k with
         | none => none
-        | some Us => (flatMapOf (findLiveTypes fuel · u) Us).map (under (.field k))) fields
+        | some Us => (flatMapOf (findShielded fuel · u) Us).map (under (.field k))) fields
     | .list first rest last, .list items => flatMapOf (fun (u, i) =>
-        (findLiveTypes fuel (itemType first rest last (countItems items.length first last) i) u).map (under (.item i)))
+        (findShielded fuel (itemType first rest last (countItems items.length first last) i) u).map (under (.item i)))
         items.zipIdx
     | .map item, .map entries => flatMapOf (fun ((k, u), i) =>
-        (findLiveTypes fuel item (.list [k, u])).map (under (.item i))) entries.zipIdx
+        (findShielded fuel item (.list [k, u])).map (under (.item i))) entries.zipIdx
     | .set item, .set items => flatMapOf (fun (u, i) =>
-        (findLiveTypes fuel item u).map (under (.item i))) items.zipIdx
+        (findShielded fuel item u).map (under (.item i))) items.zipIdx
     | _, _ => some []
 
 /-- The types that the places `ns` of the table give to what a page sends under `name`: `return`, `data`, ... -/
-def getLaterTypes (ns : List Nat) (name : Text) : List Ref :=
+def getShields (ns : List Nat) (name : Text) : List Ref :=
   ns.filterMap fun n => match table n with
-    | .live _ later => later.lookup name
+    | .shielded _ shields => shields.lookup name
     | _ => none
 
 /-- Whether what a page sends under `name` gets through, for a value whose types are `ns`. A name that none of them has
 isn't checked. Only a call can hold functions, channels, ...: `made` has nothing here. -/
-def checkLater (fuel : Nat) (ns : List Nat) (name : Text) (v : Value) : Read Value :=
-  match getLaterTypes table ns name with
+def checkShield (fuel : Nat) (ns : List Nat) (name : Text) (v : Value) : Read Value :=
+  match getShields table ns name with
   | [] => .gets v
   | Ts => readAsOneOf { facts with made := fun _ _ => false } table false fuel Ts v
 
@@ -712,27 +712,27 @@ def DropsNothingElse : Prop := ∀ facts table fuel T v w, WellMade table → Pr
 
 /-- **Each function, channel or object of a package in an accepted value is found, with each type that its place
 has.** No other is: not that of a union member which refuses the value. -/
-def FindsLive : Prop := ∀ facts table fuel T v found, WellMade table → Proper v → Fits facts table T v →
-  findLiveTypes facts table fuel T v = some found →
-  ∀ path u n, (path, u, n) ∈ found ↔ At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsLive table n
+def FindsShielded : Prop := ∀ facts table fuel T v found, WellMade table → Proper v → Fits facts table T v →
+  findShielded facts table fuel T v = some found →
+  ∀ path u n, (path, u, n) ∈ found ↔ At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsShielded table n
 
 /-- **None goes without a type:** it's found, unless its type is only a name, for example `Function` or `any`. Such a
 type says nothing about what follows. -/
 def ForgetsNone : Prop := ∀ facts table fuel T v found, WellMade table → Proper v → Of facts table T v →
-  findLiveTypes facts table fuel T v = some found → ∀ path kind id, At v path (.opaque kind id) →
+  findShielded facts table fuel T v = some found → ∀ path kind id, At v path (.opaque kind id) →
   (∃ n, (path, .opaque kind id, n) ∈ found) ∨ ∃ s, TypeAt facts table T v path (.name s)
 
-/-- **What a page sends for it later on is of the type that one of its places gives it.** Nothing is checked only if no
+/-- **What a page sends to it is of the type that one of its places gives it.** Nothing is checked only if no
 place gives it a type. -/
 def ChecksWhatFollows : Prop := ∀ facts table fuel ns name v w, WellMade table → Proper v →
-  checkLater facts table fuel ns name v = .gets w → w = v ∧
-    ((∃ T, T ∈ getLaterTypes table ns name) →
-      OfOneOf { facts with made := fun _ _ => false } table (getLaterTypes table ns name) v)
+  checkShield facts table fuel ns name v = .gets w → w = v ∧
+    ((∃ T, T ∈ getShields table ns name) →
+      OfOneOf { facts with made := fun _ _ => false } table (getShields table ns name) v)
 
 /-- **It ends:** there is an amount of fuel that is enough for a value, and so is any larger one. -/
 def Ends : Prop := ∀ facts table rank most, WellMade table → NoLoops table rank most → ∀ T v, ∃ enough,
   ∀ fuel, enough ≤ fuel → ∀ drops, read facts table drops fuel T v ≠ .running ∧
-    findLiveTypes facts table fuel T v ≠ none
+    findShielded facts table fuel T v ≠ none
 
 /-! # 4. The proofs -/
 
@@ -1444,7 +1444,7 @@ theorem looksLike_false (wm : WellMade table) : ∀ fuel T v, looksLike facts ta
     | union e m f =>
       simp only [looksLike, e] at h
       exact ih _ _ (anyOf_false h _ m) f
-    | live e _ f =>
+    | shielded e _ f =>
       simp only [looksLike, e] at h
       exact ih _ _ h f
 
@@ -1498,13 +1498,13 @@ theorem looksLike_key (wm : WellMade table) : ∀ fuel T k b, looksLike facts ta
           | union e' hm hk =>
             rw [e] at e'; cases e'
             exact (ih _ _ _ (anyOf_false h _ hm)).mpr hk
-      | live value later =>
+      | shielded value shields =>
         simp only [looksLike, e] at h
         have none : b = false := by
           cases fuel with
           | zero => simp [looksLike] at h
           | succ fuel =>
-            obtain ⟨_, rfl, rfl | rfl | rfl | rfl | ⟨_, rfl⟩⟩ := wm.live e <;>
+            obtain ⟨_, rfl, rfl | rfl | rfl | rfl | ⟨_, rfl⟩⟩ := wm.shielded e <;>
               simp [looksLike, looksLikeScalar, isOfScalar] at h <;> exact h
         subst none
         exact ⟨fun h => (by cases h), fun h => (by cases h <;> simp_all)⟩
@@ -1623,7 +1623,7 @@ theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts
             exact .union e (((filterOf_some hf).1 m).mp hm).1 ((ih _ _ _ p h).mp rfl)
         · rename_i e
           split at h
-          · rename_i made; exact .live e made ((ih _ _ _ p h).mp rfl)
+          · rename_i made; exact .shielded e made ((ih _ _ _ p h).mp rfl)
           · simp at h
         · simp at h
       | false =>
@@ -1673,7 +1673,7 @@ theorem accepts_iff (wm : WellMade table) : ∀ fuel T v b, Proper v → accepts
             cases b with
             | true => exact (ih _ _ _ p (anyOf_false h _ (((filterOf_some hf).1 _).mpr ⟨m, hb⟩))).mpr f
             | false => exact absurd f (looksLike_false wm _ _ _ hb)
-        | live e made f =>
+        | shielded e made f =>
           simp only [accepts, e, made, ite_true] at h
           exact (ih _ _ _ p h).mpr f
 
@@ -1700,13 +1700,13 @@ inductive Declares : Ref → Value → List Step → Prop where
   | member : table n = .union members → m ∈ members → Fits facts table m v → Declares m v path →
       Declares (.place n) v path
 
-/-- `u`, at `path` of `v`, has the type at the place `n` of the table, which is that of a live value. -/
-inductive ChecksLater : Ref → Value → List Step → Value → Nat → Prop where
-  | here : table n = .live value later → ChecksLater (.place n) v [] v n
-  | inside : Inside v step w → InsideType facts table T v step U → ChecksLater U w path u n →
-      ChecksLater T v (step :: path) u n
+/-- `u`, at `path` of `v`, has the type at the place `n` of the table, which is that of a shielded value. -/
+inductive ShieldedAt : Ref → Value → List Step → Value → Nat → Prop where
+  | here : table n = .shielded value shields → ShieldedAt (.place n) v [] v n
+  | inside : Inside v step w → InsideType facts table T v step U → ShieldedAt U w path u n →
+      ShieldedAt T v (step :: path) u n
   | member : table place = .union members → m ∈ members → Fits facts table m v →
-      ChecksLater m v path u n → ChecksLater (.place place) v path u n
+      ShieldedAt m v path u n → ShieldedAt (.place place) v path u n
 end
 
 /-- Not a union -/
@@ -1997,7 +1997,7 @@ theorem leaf_object (f : Fits facts table l (.object fields)) (a : Alone table l
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | object e => exact ⟨_, _, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
+  | shielded _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
@@ -2008,7 +2008,7 @@ theorem leaf_list (f : Fits facts table l (.list items)) (a : Alone table l)
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | list e => exact ⟨_, _, _, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
+  | shielded _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
@@ -2019,7 +2019,7 @@ theorem leaf_map (f : Fits facts table l (.map entries)) (a : Alone table l)
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | map e => exact ⟨_, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
+  | shielded _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
@@ -2030,7 +2030,7 @@ theorem leaf_set (f : Fits facts table l (.set items)) (a : Alone table l)
   | scalar e => subst h; rename_i s; cases s <;> simp_all [isOfScalar, allowsAnything]
   | set e => exact ⟨_, _, rfl, e⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
+  | shielded _ made _ => subst h; obtain ⟨_, _, h⟩ := isMade_isOpaque made; cases h
   | union e => exact absurd e (a _ _ rfl)
   | _ => cases h
 
@@ -2047,8 +2047,8 @@ theorem declares_iff : Declares facts table T v path ↔ ∃ U, TypeAt facts tab
     | inside i t _ ih => exact .inside i t ih
     | member e m f _ ih => exact .member e m f ih
 
-theorem checksLater_iff (p : Proper v) : ChecksLater facts table T v path u n ↔
-    At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsLive table n := by
+theorem shieldedAt_iff (p : Proper v) : ShieldedAt facts table T v path u n ↔
+    At v path u ∧ TypeAt facts table T v path (.place n) ∧ IsShielded table n := by
   constructor
   · intro h
     induction h with
@@ -2103,7 +2103,7 @@ theorem findsUndeclared_false (wm : WellMade table) : ∀ fuel T v, Proper v →
       | scalar _ => exact anything_declares (leaf_scalar f i) (.inside i a)
       | const _ => rename_i c _; cases c <;> cases i
       | template _ _ => cases i
-      | live _ made _ => obtain ⟨_, _, rfl⟩ := isMade_isOpaque made; cases i
+      | shielded _ made _ => obtain ⟨_, _, rfl⟩ := isMade_isOpaque made; cases i
       | @object n types indexes fields e f1 f2 =>
         cases i with | field m =>
           rename_i k
@@ -2702,7 +2702,7 @@ theorem dropsNothingElse : DropsNothingElse := by
 
 theorem checksWhatFollows : ChecksWhatFollows := by
   intro facts table fuel ns name v w wm p e
-  unfold checkLater at e
+  unfold checkShield at e
   split at e
   · rename_i none
     cases e
@@ -2714,7 +2714,7 @@ theorem checksWhatFollows : ChecksWhatFollows := by
     obtain ⟨T, m, d⟩ := good.declared path u at_
     exact ⟨T, ((mem T).mp m).1, ((mem T).mp m).2, declares_iff.mp d⟩
 
-/-! ## `findLiveTypes()` -/
+/-! ## `findShielded()` -/
 
 theorem mem_under : (path, x) ∈ under s found ↔ ∃ rest, path = s :: rest ∧ (rest, x) ∈ found := by
   simp only [under, List.mem_map, Prod.exists, Prod.mk.injEq]
@@ -2722,18 +2722,18 @@ theorem mem_under : (path, x) ∈ under s found ↔ ∃ rest, path = s :: rest �
   · rintro ⟨rest, y, z, m, rfl, rfl⟩; exact ⟨rest, rfl, m⟩
   · rintro ⟨rest, rfl, m⟩; exact ⟨rest, x.1, x.2, m, rfl, rfl⟩
 
-theorem name_checksNothing (h : ChecksLater facts table T v path u n) (e : T = .name s) : False := by
+theorem name_checksNothing (h : ShieldedAt facts table T v path u n) (e : T = .name s) : False := by
   induction h generalizing s with
   | here => cases e
   | inside _ t _ ih => subst e; cases t with | anything => exact ih rfl
   | member => cases e
 
-theorem checksLater_place (h : ChecksLater facts table (.place n) v path u m) :
-    (∃ value later, table n = .live value later ∧ path = [] ∧ u = v ∧ m = n) ∨
+theorem shieldedAt_place (h : ShieldedAt facts table (.place n) v path u m) :
+    (∃ value shields, table n = .shielded value shields ∧ path = [] ∧ u = v ∧ m = n) ∨
     (∃ s rest w U, path = s :: rest ∧ Inside v s w ∧ InsideType facts table (.place n) v s U ∧
-      ChecksLater facts table U w rest u m) ∨
+      ShieldedAt facts table U w rest u m) ∨
     (∃ members T, table n = .union members ∧ T ∈ members ∧ Fits facts table T v ∧
-      ChecksLater facts table T v path u m) := by
+      ShieldedAt facts table T v path u m) := by
   cases h with
   | here e => exact .inl ⟨_, _, e, rfl, rfl, rfl⟩
   | inside i t h => exact .inr (.inl ⟨_, _, _, _, rfl, i, t, h⟩)
@@ -2748,14 +2748,14 @@ theorem insideType_entry (t : InsideType facts table (.place n) v s U) :
   | entry e => exact .inr (.inr (.inl ⟨_, e⟩))
   | member e => exact .inr (.inr (.inr ⟨_, e⟩))
 
-theorem live_inside {γ : Type} {g : γ → Option (List (List Step × Value × Nat))} {xs : List γ}
-    (h : flatMapOf g xs = some found) (notLive : ∀ a b, table n ≠ .live a b) (notUnion : ∀ a, table n ≠ .union a)
+theorem shielded_inside {γ : Type} {g : γ → Option (List (List Step × Value × Nat))} {xs : List γ}
+    (h : flatMapOf g xs = some found) (notShielded : ∀ a b, table n ≠ .shielded a b) (notUnion : ∀ a, table n ≠ .union a)
     (right : γ → Step → Value → Prop)
     (reads : ∀ c s u, right c s u → Inside v s u → ∀ zs, g c = some zs → ∃ ys, zs = under s ys ∧ ∀ rest,
       (rest, x, k) ∈ ys ↔
-        ∃ U, InsideType facts table (.place n) v s U ∧ ChecksLater facts table U u rest x k)
+        ∃ U, InsideType facts table (.place n) v s U ∧ ShieldedAt facts table U u rest x k)
     (down : ∀ c ∈ xs, ∃ s u, right c s u ∧ Inside v s u) (up : ∀ s u, Inside v s u → ∃ c ∈ xs, right c s u) :
-    (path, x, k) ∈ found ↔ ChecksLater facts table (.place n) v path x k := by
+    (path, x, k) ∈ found ↔ ShieldedAt facts table (.place n) v path x k := by
   obtain ⟨mem, all⟩ := flatMapOf_some h
   rw [mem]
   constructor
@@ -2766,46 +2766,46 @@ theorem live_inside {γ : Type} {g : γ → Option (List (List Step × Value × 
     obtain ⟨U, t, h⟩ := (hy rest).mp my
     exact .inside i t h
   · intro h
-    rcases checksLater_place h with ⟨_, _, e, _⟩ | ⟨s, rest, u, U, rfl, i, t, h⟩ | ⟨_, _, e, _⟩
-    · exact absurd e (notLive _ _)
+    rcases shieldedAt_place h with ⟨_, _, e, _⟩ | ⟨s, rest, u, U, rfl, i, t, h⟩ | ⟨_, _, e, _⟩
+    · exact absurd e (notShielded _ _)
     · obtain ⟨c, m, r⟩ := up s u i
       obtain ⟨zs, e⟩ := all c m
       obtain ⟨ys, rfl, hy⟩ := reads c s u r i zs e
       exact ⟨c, m, _, e, mem_under.mpr ⟨rest, rfl, (hy rest).mpr ⟨U, t, h⟩⟩⟩
     · exact absurd e (notUnion _)
 
-theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v → Fits facts table T v →
-    findLiveTypes facts table fuel T v = some found →
-    ∀ path u n, (path, u, n) ∈ found ↔ ChecksLater facts table T v path u n := by
+theorem findShielded_some (wm : WellMade table) : ∀ fuel T v found, Proper v → Fits facts table T v →
+    findShielded facts table fuel T v = some found →
+    ∀ path u n, (path, u, n) ∈ found ↔ ShieldedAt facts table T v path u n := by
   intro fuel
   induction fuel with
-  | zero => intro T v found _ _ h; simp [findLiveTypes] at h
+  | zero => intro T v found _ _ h; simp [findShielded] at h
   | succ fuel ih =>
     intro T v found p f h path x k
-    have nothing {n : Nat} (notLive : ∀ a b, table n ≠ .live a b) (notUnion : ∀ a, table n ≠ .union a)
+    have nothing {n : Nat} (notShielded : ∀ a b, table n ≠ .shielded a b) (notUnion : ∀ a, table n ≠ .union a)
         (none : ∀ s U, ¬ InsideType facts table (.place n) v s U) (h : some [] = some found) :
-        (path, x, k) ∈ found ↔ ChecksLater facts table (.place n) v path x k := by
+        (path, x, k) ∈ found ↔ ShieldedAt facts table (.place n) v path x k := by
       cases h
       simp only [List.not_mem_nil, false_iff]
       intro h
-      rcases checksLater_place h with ⟨_, _, e, _⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, _, e, _⟩
-      · exact notLive _ _ e
+      rcases shieldedAt_place h with ⟨_, _, e, _⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, _, e, _⟩
+      · exact notShielded _ _ e
       · exact none _ _ t
       · exact notUnion _ e
     cases id f with
     | scalar _ =>
-      simp only [findLiveTypes, Option.some.injEq] at h; subst h
+      simp only [findShielded, Option.some.injEq] at h; subst h
       simp only [List.not_mem_nil, false_iff]
       exact fun h => name_checksNothing h rfl
     | const e =>
-      simp only [findLiveTypes, e] at h
+      simp only [findShielded, e] at h
       exact nothing (by simp [e]) (by simp [e]) (fun s U t => by have := insideType_entry t; simp_all) h
     | template e _ =>
-      simp only [findLiveTypes, e] at h
+      simp only [findShielded, e] at h
       exact nothing (by simp [e]) (by simp [e]) (fun s U t => by have := insideType_entry t; simp_all) h
     | @object n types indexes fields e _ _ =>
-      simp only [findLiveTypes, e] at h
-      refine live_inside h (by simp [e]) (by simp [e]) (fun c s u => c = (match s with | .field k => k | _ => [], u) ∧
+      simp only [findShielded, e] at h
+      refine shielded_inside h (by simp [e]) (by simp [e]) (fun c s u => c = (match s with | .field k => k | _ => [], u) ∧
         ∃ k, s = .field k) ?_ ?_ ?_
       · rintro c s u ⟨rfl, k', rfl⟩ i zs hz
         simp only at hz
@@ -2829,8 +2829,8 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
       · rintro ⟨k', u⟩ m; exact ⟨.field k', u, ⟨rfl, k', rfl⟩, .field m⟩
       · intro s u i; cases i with | field m => exact ⟨_, m, rfl, _, rfl⟩
     | @list n first rest last items e _ =>
-      simp only [findLiveTypes, e] at h
-      refine live_inside h (by simp [e]) (by simp [e]) (fun c s u => c.1 = u ∧ s = .item c.2) ?_ ?_ ?_
+      simp only [findShielded, e] at h
+      refine shielded_inside h (by simp [e]) (by simp [e]) (fun c s u => c.1 = u ∧ s = .item c.2) ?_ ?_ ?_
       · rintro ⟨_, j⟩ s u ⟨rfl, rfl⟩ i zs hz
         simp only [Option.map_eq_some_iff] at hz
         obtain ⟨ys, hy, rfl⟩ := hz
@@ -2840,8 +2840,8 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
       · rintro ⟨u, j⟩ m; exact ⟨.item j, u, ⟨rfl, rfl⟩, .item (List.mem_zipIdx_iff_getElem?.mp m)⟩
       · intro s u i; cases i with | item m => exact ⟨(u, _), List.mem_zipIdx_iff_getElem?.mpr m, rfl, rfl⟩
     | @map n item entries e _ =>
-      simp only [findLiveTypes, e] at h
-      refine live_inside h (by simp [e]) (by simp [e]) (fun c s u => .list [c.1.1, c.1.2] = u ∧ s = .item c.2) ?_ ?_ ?_
+      simp only [findShielded, e] at h
+      refine shielded_inside h (by simp [e]) (by simp [e]) (fun c s u => .list [c.1.1, c.1.2] = u ∧ s = .item c.2) ?_ ?_ ?_
       · rintro ⟨⟨_, _⟩, j⟩ s u ⟨rfl, rfl⟩ i zs hz
         simp only [Option.map_eq_some_iff] at hz
         obtain ⟨ys, hy, rfl⟩ := hz
@@ -2852,8 +2852,8 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
       · rintro ⟨⟨k', u⟩, j⟩ m; exact ⟨.item j, _, ⟨rfl, rfl⟩, .entry (List.mem_zipIdx_iff_getElem?.mp m)⟩
       · intro s u i; cases i with | entry m => exact ⟨(_, _), List.mem_zipIdx_iff_getElem?.mpr m, rfl, rfl⟩
     | @set n item items e _ =>
-      simp only [findLiveTypes, e] at h
-      refine live_inside h (by simp [e]) (by simp [e]) (fun c s u => c.1 = u ∧ s = .item c.2) ?_ ?_ ?_
+      simp only [findShielded, e] at h
+      refine shielded_inside h (by simp [e]) (by simp [e]) (fun c s u => c.1 = u ∧ s = .item c.2) ?_ ?_ ?_
       · rintro ⟨_, j⟩ s u ⟨rfl, rfl⟩ i zs hz
         simp only [Option.map_eq_some_iff] at hz
         obtain ⟨ys, hy, rfl⟩ := hz
@@ -2864,7 +2864,7 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
       · rintro ⟨u, j⟩ m; exact ⟨.item j, u, ⟨rfl, rfl⟩, .member (List.mem_zipIdx_iff_getElem?.mp m)⟩
       · intro s u i; cases i with | member m => exact ⟨(u, _), List.mem_zipIdx_iff_getElem?.mpr m, rfl, rfl⟩
     | union e _ _ =>
-      simp only [findLiveTypes, e] at h
+      simp only [findShielded, e] at h
       split at h
       · simp at h
       · rename_i accepting ha
@@ -2874,26 +2874,26 @@ theorem findLiveTypes_some (wm : WellMade table) : ∀ fuel T v found, Proper v 
         · rintro ⟨T, m, zs, e', mz⟩
           exact .member e ((mem T).mp m).1 ((mem T).mp m).2 ((ih T v zs p ((mem T).mp m).2 e' _ _ _).mp mz)
         · intro h'
-          rcases checksLater_place h' with ⟨_, _, e', _⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, T, e', m, f, h'⟩
+          rcases shieldedAt_place h' with ⟨_, _, e', _⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, T, e', m, f, h'⟩
           · rw [e] at e'; cases e'
           · have := insideType_entry t; simp_all
           · rw [e] at e'; cases e'
             obtain ⟨zs, e'⟩ := (flatMapOf_some h).2 T ((mem T).mpr ⟨m, f⟩)
             exact ⟨T, (mem T).mpr ⟨m, f⟩, zs, e', (ih T v zs p f e' _ _ _).mpr h'⟩
-    | live e _ _ =>
-      simp only [findLiveTypes, e, Option.some.injEq] at h; subst h
+    | shielded e _ _ =>
+      simp only [findShielded, e, Option.some.injEq] at h; subst h
       simp only [List.mem_singleton, Prod.mk.injEq]
       constructor
       · rintro ⟨rfl, rfl, rfl⟩; exact .here e
       · intro h
-        rcases checksLater_place h with ⟨_, _, _, a, b, c⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, _, e', _⟩
+        rcases shieldedAt_place h with ⟨_, _, _, a, b, c⟩ | ⟨_, _, _, _, _, _, t, _⟩ | ⟨_, _, e', _⟩
         · exact ⟨a, b, c⟩
         · have := insideType_entry t; simp_all
         · rw [e] at e'; cases e'
 
-theorem findsLive : FindsLive := by
+theorem findsShielded : FindsShielded := by
   intro facts table fuel T v found wm p f h path u n
-  rw [findLiveTypes_some wm fuel T v found p f h, checksLater_iff p]
+  rw [findShielded_some wm fuel T v found p f h, shieldedAt_iff p]
 
 theorem typeAt_fits (h : TypeAt facts table T v path U) (p : Proper v) (f : Fits facts table T v)
     (a : At v path u) : Fits facts table U u := by
@@ -2912,13 +2912,13 @@ theorem typeAt_trans (h : TypeAt facts table T v path U) (p : Proper v) (a : At 
   | member e m f _ ih => exact .member e m f (ih p a g)
 
 theorem opaque_type {kind : Kind} {id : Nat} (f : Fits facts table U (.opaque kind id)) :
-    (∃ n, TypeAt facts table U (.opaque kind id) [] (.place n) ∧ IsLive table n) ∨
+    (∃ n, TypeAt facts table U (.opaque kind id) [] (.place n) ∧ IsShielded table n) ∨
       ∃ s, TypeAt facts table U (.opaque kind id) [] (.name s) := by
   generalize h : Value.opaque kind id = v at f ⊢
   induction f with
   | scalar _ => exact .inr ⟨_, .here⟩
   | const _ => rename_i c _; cases c <;> cases h
-  | live e _ _ => exact .inl ⟨_, .here, _, _, e⟩
+  | shielded e _ _ => exact .inl ⟨_, .here, _, _, e⟩
   | union e m f ih =>
     rcases ih h with ⟨n, t, l⟩ | ⟨s, t⟩
     · exact .inl ⟨n, .member e m f t, l⟩
@@ -2929,7 +2929,7 @@ theorem forgetsNone : ForgetsNone := by
   intro facts table fuel T v found wm p ⟨f, d⟩ h path kind id a
   obtain ⟨U, t⟩ := d path _ a
   rcases opaque_type (typeAt_fits t p f a) with ⟨n, g, l⟩ | ⟨s, g⟩
-  · exact .inl ⟨n, (findsLive _ _ _ _ _ _ wm p f h _ _ _).mpr ⟨a, typeAt_trans t p a g, l⟩⟩
+  · exact .inl ⟨n, (findsShielded _ _ _ _ _ _ wm p f h _ _ _).mpr ⟨a, typeAt_trans t p a g, l⟩⟩
   · exact .inr ⟨s, typeAt_trans t p a g⟩
 
 mutual
@@ -3006,8 +3006,8 @@ theorem unions_member (nl : NoLoops table rank most) (e : table n = .union membe
   | name => simp [unions]
   | place k => have := nl.union e m; simp [unions]; exact this
 
-theorem unions_live (wm : WellMade table) (e : table n = .live value later) : unions rank value = 0 := by
-  obtain ⟨_, rfl, _⟩ := wm.live e; rfl
+theorem unions_shielded (wm : WellMade table) (e : table n = .shielded value shields) : unions rank value = 0 := by
+  obtain ⟨_, rfl, _⟩ := wm.shielded e; rfl
 
 /-- One level less leaves enough for the unions of the next type. -/
 theorem lower (most : Nat) (b : Nat) (h : a < b) : a * (most + 1) + (most + 1) ≤ b * (most + 1) := by
@@ -3072,7 +3072,7 @@ theorem looksLike_ends (wm : WellMade table) (nl : NoLoops table rank most) : �
         have := unions_member nl e m
         exact ih _ _ (by omega) stuck
       · rename_i e
-        have := unions_live (rank := rank) wm e
+        have := unions_shielded (rank := rank) wm e
         simp only [unions] at h
         exact ih _ _ (by omega) stuck
       · simp at stuck
@@ -3154,7 +3154,7 @@ theorem accepts_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ 
           have := unions_member nl e (((filterOf_some hf).1 T).mp m).1
           exact ih _ _ (by omega) stuck
       · rename_i e
-        have := unions_live (rank := rank) wm e
+        have := unions_shielded (rank := rank) wm e
         simp only [unions] at h
         split at stuck
         · exact ih _ _ (by omega) stuck
@@ -3332,17 +3332,17 @@ theorem readAsAllOf_ends {drops : Bool} (wm : WellMade table) (nl : NoLoops tabl
           · simp
         · simp
 
-theorem findLiveTypes_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
-    height v * (most + 1) + unions rank T < fuel → findLiveTypes facts table fuel T v ≠ none := by
+theorem findShielded_ends (wm : WellMade table) (nl : NoLoops table rank most) : ∀ fuel T v,
+    height v * (most + 1) + unions rank T < fuel → findShielded facts table fuel T v ≠ none := by
   intro fuel
   induction fuel with
   | zero => intro T v h; omega
   | succ fuel ih =>
     intro T v h stuck
     cases T with
-    | name => simp [findLiveTypes] at stuck
+    | name => simp [findShielded] at stuck
     | place n =>
-      simp only [findLiveTypes] at stuck
+      simp only [findShielded] at stuck
       split at stuck
       · simp at stuck
       · rename_i members e
@@ -3406,7 +3406,7 @@ theorem ends : Ends := by
   intro facts table rank most wm nl T v
   refine ⟨height v * (most + 1) + most + 3, fun fuel h drops => ?_⟩
   have := unions_le nl T
-  refine ⟨?_, findLiveTypes_ends wm nl fuel T v (by omega)⟩
+  refine ⟨?_, findShielded_ends wm nl fuel T v (by omega)⟩
   unfold read readAsOneOf
   split
   · rename_i why

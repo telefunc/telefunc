@@ -24,7 +24,7 @@ import {
   type ObservableMetadata,
 } from './shared.js'
 
-/** The type of what a page sends for a Subject or an Observable: `later.check('next', value)` checks it. No value has
+/** The type of what a page sends for a Subject or an Observable: `shield.check('next', value)` checks it. No value has
  *  the field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {
@@ -55,7 +55,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
 
     // Server-returned Subject: client calls `.next()` on its proxy → the server's `wireSubject`
     // receives those values via `msg.v`. Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.later)
+    const wire = wireSubject(subject, channel, context.shield)
 
     return {
       metadata,
@@ -93,7 +93,7 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
     const subject = new Subject<unknown>()
     // Client-passed Subject arg: the client owns the Subject; server receives `msg.v` from it.
     // Those arrivals are untrusted client data — validate.
-    const wire = wireSubject(subject, channel, context.later)
+    const wire = wireSubject(subject, channel, context.shield)
 
     // Proxy side: Subject is per-request (created here). Propagate abort errors
     // to local subscribers so the server function sees the error.
@@ -115,7 +115,7 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: metadata.channelId })
     // Client-passed Observable arg: client emits → server's proxy receives via `msg.v`.
     // Those arrivals are untrusted client data — validate.
-    const wire = wireProxyObservable(channel, context.later)
+    const wire = wireProxyObservable(channel, context.shield)
 
     return {
       value: wire.observable,

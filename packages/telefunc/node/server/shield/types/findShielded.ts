@@ -1,14 +1,18 @@
-export { findLiveTypes }
+export { findShielded }
 
-import { Check, type LiveValues } from './Check.js'
-import { LiveType } from './LiveType.js'
+import { Check, type ShieldedValues } from './Check.js'
+import { ShieldedType } from './ShieldedType.js'
 import type { Part, Type } from './Type.js'
 import { UnionType } from './UnionType.js'
 import { walk } from './walk.js'
 
-/** Finds the live values in `value`: its functions and channels, each with the type of its place. */
-function* findLiveTypes(type: Type, value: unknown, live: LiveValues): Generator<[value: unknown, type: LiveType]> {
-  const check = new Check(live)
+/** Finds the functions, channels, ... in `value`, each with the type of its place. */
+function* findShielded(
+  type: Type,
+  value: unknown,
+  shielded: ShieldedValues,
+): Generator<[value: unknown, type: ShieldedType]> {
+  const check = new Check(shielded)
   const getParts = ([type, value]: Part): readonly Part[] => {
     if (!(type instanceof UnionType)) return type.getParts(value)
     const accepting = check.getAccepting([type], value)
@@ -17,6 +21,6 @@ function* findLiveTypes(type: Type, value: unknown, live: LiveValues): Generator
     return accepting.map((member) => [member, value])
   }
   for (const [found, inner] of walk(type, value, getParts)) {
-    if (found instanceof LiveType) yield [inner, found]
+    if (found instanceof ShieldedType) yield [inner, found]
   }
 }

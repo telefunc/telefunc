@@ -2,10 +2,30 @@
 
 export { Random }
 
-import { live, packageNames, setOwn, type Entry, type Ref } from './text.ts'
+import { opaque, packageNames, setOwn, type Entry, type Ref } from './text.ts'
 
 const KEYS = ['a', 'b', 'c', 'n-1', '1', 'constructor', '__proto__', 'toString']
-const STRINGS = ['', 'a', 'b', '1', '-1', '0', '01', '1.5', '1e3', 'n-1', 'n-a', 'n-', 'a-1-b', '--', '-0', 'a1', '1-1', '😀', '😀1']
+const STRINGS = [
+  '',
+  'a',
+  'b',
+  '1',
+  '-1',
+  '0',
+  '01',
+  '1.5',
+  '1e3',
+  'n-1',
+  'n-a',
+  'n-',
+  'a-1-b',
+  '--',
+  '-0',
+  'a1',
+  '1-1',
+  '😀',
+  '😀1',
+]
 /** What a page writes for `${number}`. The last ones aren't numbers. */
 const NUMBERS = ['0', '1', '-1', '1.5', '-0', '01', '1e21', '1e+21', ' 1', '0x1f', '.5', '1.', '-', '', '1e999', 'x']
 const TEXTS = ['', '-', 'n-', 'a', '--', '1']
@@ -14,7 +34,7 @@ const SCALARS = [
   ...['numericString', 'date', 'regExp', 'uint8Array', 'file', 'blob', 'readableStream', 'function'],
   ...packageNames,
 ]
-const LIVE = ['function', 'function', 'function', 'channel', 'broadcast', 'instance', 'p', 'q']
+const SHIELDED = ['function', 'function', 'function', 'channel', 'broadcast', 'instance', 'p', 'q']
 const CONSTANTS: Entry[] = [
   { kind: 'const', value: 'a' },
   { kind: 'const', value: 'b' },
@@ -84,7 +104,7 @@ class Random {
         return { kind: 'map', item: ref() }
       case 7:
       case 8:
-        return this.getLiveType(ref)
+        return this.getShieldedType(ref)
       default:
         // Only later places, so that no union contains itself directly
         return { kind: 'union', members: this.times(5, () => this.getRef(place + 1, count)) }
@@ -123,10 +143,10 @@ class Random {
     return { kind: 'list', first, rest: ref(), last }
   }
 
-  private getLiveType(ref: () => Ref): Entry {
-    const later: Record<string, Ref> = {}
-    for (const name of ['a', 'b']) if (this.once(2)) later[name] = ref()
-    return { kind: 'live', value: this.pick(LIVE), later }
+  private getShieldedType(ref: () => Ref): Entry {
+    const shields: Record<string, Ref> = {}
+    for (const name of ['a', 'b']) if (this.once(2)) shields[name] = ref()
+    return { kind: 'shielded', value: this.pick(SHIELDED), shields }
   }
 
   /** A value that's of the type or almost */
@@ -152,7 +172,7 @@ class Random {
         return new Set(this.times(3, () => inner(entry.item)))
       case 'union':
         return this.getOfMembers(entries, entry.members, level)
-      case 'live':
+      case 'shielded':
         return this.getScalar(String(entry.value), level)
       default:
         return this.getAnything(level)
@@ -225,7 +245,7 @@ class Random {
       ...{ channel: 'C', broadcast: 'W', p: 'p', q: 'q' },
     }
     const kind = kinds[name]
-    if (kind !== undefined) return this.pick(live[kind] ?? [])
+    if (kind !== undefined) return this.pick(opaque[kind] ?? [])
     switch (name) {
       case 'string':
         return this.pick(STRINGS)
@@ -242,11 +262,11 @@ class Random {
       case 'null':
         return null
       case 'blob':
-        return this.pick([...(live.b ?? []), ...(live.f ?? [])])
+        return this.pick([...(opaque.b ?? []), ...(opaque.f ?? [])])
       case 'instance':
         // An object that the page wrote
         if (this.once(4)) return this.getAnything(level)
-        return this.pick([...(live.p ?? []), ...(live.q ?? [])])
+        return this.pick([...(opaque.p ?? []), ...(opaque.q ?? [])])
       default:
         return this.getAnything(level)
     }
@@ -262,7 +282,7 @@ class Random {
       case 1:
         return this.pick(STRINGS)
       case 2:
-        return this.pick(this.pick(Object.values(live)))
+        return this.pick(this.pick(Object.values(opaque)))
       case 3:
         return this.times(3, inner)
       case 4:

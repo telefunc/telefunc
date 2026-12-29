@@ -19,7 +19,7 @@ export type {
   ObservableMessage,
 }
 
-import type { TypeContract, ChannelBase, LaterCheck } from 'telefunc'
+import type { TypeContract, ChannelBase, ValueShield } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import { tetherTo, untether } from 'telefunc/__internal'
 import type { Subject, Subscriber } from 'rxjs'
@@ -109,7 +109,7 @@ function wireSubject(
   subject: Subject<unknown>,
   channel: ChannelBase<SubjectMessage, SubjectMessage>,
   /** Only on the server: the page trusts what the server sends. */
-  later?: LaterCheck,
+  shield?: ValueShield,
 ) {
   let isProcessingRemote = false
   /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
@@ -185,7 +185,7 @@ function wireSubject(
           break
         case MSG.NEXT:
           // A value of the wrong type is dropped and logged: an error would end the Subject for its other subscribers.
-          if (later?.getRefusal('next', msg.v)) break
+          if (shield?.refuses('next', msg.v)) break
           subject.next(msg.v)
           break
         case MSG.ERROR: {
@@ -285,7 +285,7 @@ function wireSourceObservable(
 function wireProxyObservable(
   channel: ChannelBase<ObservableMessage, ObservableMessage>,
   /** Only on the server: the page trusts what the server sends. */
-  later?: LaterCheck,
+  shield?: ValueShield,
 ) {
   const subscribers = new Map<number, Subscriber<unknown>>()
   let nextId = 0
@@ -300,7 +300,7 @@ function wireProxyObservable(
     switch (msg.t) {
       case OBS_MSG.NEXT:
         // As for a Subject: one value of the wrong type doesn't end the subscription.
-        if (later?.getRefusal('next', msg.v)) break
+        if (shield?.refuses('next', msg.v)) break
         sub.next(msg.v)
         break
       case OBS_MSG.ERROR: {

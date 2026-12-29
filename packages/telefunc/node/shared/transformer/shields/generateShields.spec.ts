@@ -8,10 +8,12 @@ import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import { toPosixPath } from '../../../../utils/path.js'
 import { config } from '../../../server/serverConfig.js'
-import { checkCall, checkReturnedCall, getResultShield } from '../../../server/shield/check.js'
-import { LaterCheck } from '../../../server/shield/LaterCheck.js'
+import { callReturnedFunction } from '../../../server/shield/callReturnedFunction.js'
+import { checkCall } from '../../../server/shield/checkCall.js'
+import { getTelefunctionType } from '../../../server/shield/telefunctionTypes.js'
+import { ValueShield } from '../../../server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
-import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
+import { findShielded } from '../../../server/shield/types/findShielded.js'
 import { addPackageType } from '../../../server/shield/builtin.js'
 import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
 import { useProgram } from './compiler/Compiler.js'
@@ -51,8 +53,8 @@ describe('what TypeScript accepts, and nothing else', () => {
     if (called) {
       const result = await onCall()
       const fn = calls.find(result)
-      const later = findLaters(result, onCall)(fn)
-      isAccepted = async (args) => !((await checkReturnedCall(fn, args, later)) instanceof ShieldRefusal)
+      const shield = findShields(result, onCall)(fn)
+      isAccepted = (args) => isTaken(() => callReturnedFunction(fn, args, shield))
     }
     const getArguments = (...args: unknown[]) => args
     for (const [n, args] of calls.accepted(getArguments).entries())
@@ -82,7 +84,7 @@ export async function onDog(a: { isAnimal: true; isDog: true }) {}`,
     expect(await isCallAccepted(onDog, ['animal'])).toBe(false)
   })
 
-  it('what a page sends later on for a value of a package', async () => {
+  it('what a page sends to a value of a package', async () => {
     write(
       'marker.telefunc.ts',
       `import type { TELEFUNC_SHIELDS } from '${here}/compiler/shieldKey.ts'
@@ -96,11 +98,11 @@ export async function onLoad(): Promise<{ payload: Payload<number, unknown> }> {
     expect(await isCallAccepted(onEither, [() => 'a'])).toBe(true)
     expect(await isCallAccepted(onEither, [() => 1])).toBe(false)
     const payload = {}
-    const sent = new LaterCheck(telefuncId)
-    await checkCall({ telefunction: onSend, args: [payload], telefuncId, sent: new Map([[payload, sent]]) })
+    const sent = new ValueShield(telefuncId)
+    await checkCall({ telefunction: onSend, args: [payload], telefuncId, shields: new Map([[payload, sent]]) })
     const result = await onLoad()
-    const returned = findLaters(result, onLoad)(result.payload)
-    const isAccepted = (later: LaterCheck, name: string, value: unknown) => !later.getRefusal(name, value)
+    const returned = findShields(result, onLoad)(result.payload)
+    const isAccepted = (shield: ValueShield, name: string, value: unknown) => !shield.refuses(name, value)
     expect([isAccepted(sent, 'data', 'a'), isAccepted(sent, 'data', 1)]).toEqual([true, false])
     expect([isAccepted(sent, 'ack', undefined), isAccepted(sent, 'ack', 1)]).toEqual([true, false])
     expect(isAccepted(sent, 'empty', undefined)).toBe(false)
@@ -232,12 +234,12 @@ export async function onLoad() {
       config.log = { shieldErrors: false }
     })
     const result = await onLoad()
-    const getLater = findLaters(result, onLoad)
-    const call = async (fn: Function, ...args: unknown[]) => checkReturnedCall(fn, args, getLater(fn))
-    expect(await call(result.tag, 'a')).not.toBeInstanceOf(ShieldRefusal)
-    expect(await call(result.tag, { of: 1 })).toBeInstanceOf(ShieldRefusal)
+    const getShield = findShields(result, onLoad)
+    const call = async (fn: Function, ...args: unknown[]) => callReturnedFunction(fn, args, getShield(fn))
+    await call(result.tag, 'a')
+    await expect(call(result.tag, { of: 1 })).rejects.toThrow(ShieldRefusal)
     expect(logged.mock.lastCall?.[0]).toContain("0.of: Expected `a type that isn't known to TypeScript`")
-    expect(await call(result.patch, 1, { name: 'a' })).toBeInstanceOf(ShieldRefusal)
+    await expect(call(result.patch, 1, { name: 'a' })).rejects.toThrow(ShieldRefusal)
     expect(logged.mock.lastCall?.[0]).toContain('1: Expected `a type that depends on a type parameter`')
   })
 
@@ -571,33 +573,42 @@ function importCode(code: string) {
 
 /** Whether a page may call `onCall` with `args`, and the functions in them may answer what they do */
 async function isCallAccepted(onCall: Function, args: unknown[]): Promise<boolean> {
-  const sent = new Map<Function, LaterCheck>()
+  const shields = new Map<Function, ValueShield>()
   stringify(args, {
     replacer(_key, value) {
       if (typeof value !== 'function') return undefined
-      sent.set(value, new LaterCheck(telefuncId))
+      shields.set(value, new ValueShield(telefuncId))
       return { replacement: '' }
     },
   })
-  const checked = await checkCall({ telefunction: onCall, args, telefuncId, sent })
-  if (checked instanceof ShieldRefusal) return false
-  for (const [callback, later] of sent) {
-    if (later.getRefusal('return', await callback())) return false
+  if (!(await isTaken(() => checkCall({ telefunction: onCall, args, telefuncId, shields })))) return false
+  for (const [callback, shield] of shields) {
+    if (shield.refuses('return', await callback())) return false
   }
   return true
 }
 
-/** What checks the page's calls of the functions in `result` */
-function findLaters(result: unknown, onCall: Function): (value: unknown) => LaterCheck {
-  const found = new Map<unknown, LaterCheck>()
-  const { resultType } = getResultShield(onCall)
+async function isTaken(call: () => unknown): Promise<boolean> {
+  try {
+    await call()
+    return true
+  } catch (err) {
+    if (err instanceof ShieldRefusal) return false
+    throw err
+  }
+}
+
+/** The shields of the functions in `result` */
+function findShields(result: unknown, onCall: Function): (value: unknown) => ValueShield {
+  const found = new Map<unknown, ValueShield>()
+  const resultType = getTelefunctionType(onCall)?.getShield('return')
   assert(resultType)
-  for (const [value, type] of findLiveTypes(resultType, result, { has: () => true })) {
-    getOrCreate(found, value, () => new LaterCheck(telefuncId)).addType(type)
+  for (const [value, type] of findShielded(resultType, result, { has: () => true })) {
+    getOrCreate(found, value, () => new ValueShield(telefuncId)).addType(type)
   }
   return (value) => {
-    const later = found.get(value)
-    assert(later)
-    return later
+    const shield = found.get(value)
+    assert(shield)
+    return shield
   }
 }

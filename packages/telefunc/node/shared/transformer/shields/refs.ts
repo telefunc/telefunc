@@ -32,8 +32,8 @@ function replaceRefs(entry: Entry, replace: Replace): Entry {
       return { ...entry, item: replace(entry.item) }
     case 'union':
       return { ...entry, members: entry.members.map(replace) }
-    case 'live':
-      return { ...entry, later: replaceFields(entry.later, replace) }
+    case 'shielded':
+      return { ...entry, shields: replaceFields(entry.shields, replace) }
     default:
       return entry
   }

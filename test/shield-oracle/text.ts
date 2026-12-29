@@ -1,6 +1,6 @@
 // Writes tables and values as text, for the proven program: Program.lean reads the same form.
 
-export { writeTable, writeValue, live, made, packageNames, setOwn }
+export { writeTable, writeValue, made, opaque, packageNames, setOwn }
 export type { Entry, Ref }
 
 type Ref = number | string
@@ -12,7 +12,7 @@ type Entry =
   | { kind: 'list'; first: Ref[]; rest?: Ref; last?: Ref[] }
   | { kind: 'map' | 'set'; item: Ref }
   | { kind: 'union'; members: Ref[] }
-  | { kind: 'live'; value: Ref; later: Record<string, Ref> }
+  | { kind: 'shielded'; value: Ref; shields: Record<string, Ref> }
   | { kind: 'unreadable'; reason: string }
 
 const packageNames = ['p', 'q']
@@ -34,10 +34,10 @@ class Broadcast {
   readonly [BROADCAST] = true
 }
 
-/** What `live` holds for one of these: its kind in Program.lean, and which one it is */
+/** What `opaque` holds for one of these: its kind in Program.lean, and which one it is */
 const names = new WeakMap<object, string>()
 /** Three of each kind of value that nothing looks into */
-const live: Record<string, object[]> = {
+const opaque: Record<string, object[]> = {
   d: make('d', (i) => new Date(i)),
   D: make('D', () => new Date(Number.NaN)),
   r: make('r', () => /a/),
@@ -53,7 +53,7 @@ const live: Record<string, object[]> = {
 }
 
 /** Those that a reviver made in this call. The last one of each kind only looks like it. */
-const made = new Set<unknown>(Object.values(live).flatMap((some) => some.slice(0, 2)))
+const made = new Set<unknown>(Object.values(opaque).flatMap((some) => some.slice(0, 2)))
 
 function make(kind: string, create: (i: number) => object): object[] {
   return [0, 1, 2].map((i) => {
@@ -153,8 +153,8 @@ function writeEntry(entry: Entry): string {
       return `S${writeRef(entry.item)}`
     case 'union':
       return `U${writeRefs(entry.members)}`
-    case 'live':
-      return `V${writeRef(entry.value)}${writeFields(entry.later)}`
+    case 'shielded':
+      return `V${writeRef(entry.value)}${writeFields(entry.shields)}`
     case 'unreadable':
       return 'X'
   }

@@ -60,7 +60,7 @@ class TableMaker {
     const found = new Set<number>()
     for (const [place, { read }] of this.types.entries()) {
       if (typeof read !== 'object') continue
-      if (read.kind === 'live') {
+      if (read.kind === 'shielded') {
         found.add(place)
         continue
       }

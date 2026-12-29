@@ -14,21 +14,21 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { Random } from './randomCases.ts'
 import { getTypes, getValues } from './smallCases.ts'
-import { live, made, packageNames, writeTable, writeValue, type Entry } from './text.ts'
+import { made, opaque, packageNames, writeTable, writeValue, type Entry } from './text.ts'
 
 const { DIST = '../../packages/telefunc/dist', PROGRAM = './shield' } = process.env
-const shield = `${DIST}/node/server/shield`
-const { TypeTable } = await import(`${shield}/types/TypeTable.js`)
-const { readValue, refuseUndeclared, dropUndeclared } = await import(`${shield}/types/readValue.js`)
-const { Mismatch } = await import(`${shield}/types/Mismatch.js`)
-const { addPackageType } = await import(`${shield}/builtin.js`)
-const { isOfTemplate } = await import(`${shield}/types/isOfTemplate.js`)
-const { scalars } = await import(`${shield}/types/scalars.js`)
-const { findLiveTypes } = await import(`${shield}/types/findLiveTypes.js`)
-const { LaterCheck } = await import(`${shield}/LaterCheck.js`)
+const folder = `${DIST}/node/server/shield`
+const { TypeTable } = await import(`${folder}/types/TypeTable.js`)
+const { readValue, refuseUndeclared, dropUndeclared } = await import(`${folder}/types/readValue.js`)
+const { Mismatch } = await import(`${folder}/types/Mismatch.js`)
+const { addPackageType } = await import(`${folder}/builtin.js`)
+const { isOfTemplate } = await import(`${folder}/types/isOfTemplate.js`)
+const { scalars } = await import(`${folder}/types/scalars.js`)
+const { findShielded } = await import(`${folder}/types/findShielded.js`)
+const { ValueShield } = await import(`${folder}/ValueShield.js`)
 const { config } = await import(`${DIST}/node/server/index.js`)
 config.log = { shieldErrors: { dev: false, prod: false } }
-for (const name of packageNames) addPackageType(name, (value: unknown) => live[name]?.includes(Object(value)))
+for (const name of packageNames) addPackageType(name, (value: unknown) => opaque[name]?.includes(Object(value)))
 
 const ANSWERS = new URL('./answers.txt', import.meta.url)
 type Sizes = { types: number; values: number }
@@ -56,7 +56,7 @@ class Checks {
     this.table = new TypeTable(JSON.stringify(entries))
     this.type = this.table.get(0)
     for (const [place, entry] of entries.entries()) {
-      if (entry.kind === 'live') this.places.set(this.table.get(place), place)
+      if (entry.kind === 'shielded') this.places.set(this.table.get(place), place)
     }
   }
 
@@ -64,15 +64,15 @@ class Checks {
     const accepted = this.getAccepted(value)
     const read = readValue(this.type, value, dropUndeclared, made)
     if (read instanceof Mismatch) return `${accepted}|0|`
-    if (read === value) return `${accepted}|${text}|${this.findLive(value)}`
-    return `${accepted}|${writeValue(read)}|${this.findLive(value)}`
+    if (read === value) return `${accepted}|${text}|${this.findShielded(value)}`
+    return `${accepted}|${writeValue(read)}|${this.findShielded(value)}`
   }
 
-  /** What a page sends as `a`, for a live value whose types are at `places` */
-  getLaterAnswer(places: number[], value: unknown): string {
-    const later = new LaterCheck({ telefunctionName: 'onCall', telefuncFilePath: '/a.telefunc.ts' })
-    for (const place of places) later.addType(this.table.get(place))
-    if (later.getRefusal('a', value)) return '0'
+  /** What a page sends as `a`, for a function or a channel whose types are at `places` */
+  getShieldAnswer(places: number[], value: unknown): string {
+    const shield = new ValueShield({ telefunctionName: 'onCall', telefuncFilePath: '/a.telefunc.ts' })
+    for (const place of places) shield.addType(this.table.get(place))
+    if (shield.refuses('a', value)) return '0'
     return '1'
   }
 
@@ -83,9 +83,9 @@ class Checks {
     return 'changed'
   }
 
-  private findLive(value: unknown): string {
+  private findShielded(value: unknown): string {
     const found: [id: number, place: number][] = []
-    for (const [inner, type] of findLiveTypes(this.type, value, made)) {
+    for (const [inner, type] of findShielded(this.type, value, made)) {
       found.push([Number(writeValue(inner).slice(2, -1)), this.places.get(type) ?? -1])
     }
     found.sort(([id, place], [otherId, otherPlace]) => id - otherId || place - otherPlace)
@@ -120,10 +120,10 @@ class Comparison {
   count = 0
   different = 0
   /** What the cases are like: values that the automatic checks accept, those that `shield.type` leaves fields out of, and
-   *  those with a live value */
+   *  those with functions or channels */
   private accepted = 0
   private changed = 0
-  private live = 0
+  private shielded = 0
   private readonly program = new Program()
   private question = ''
   private answers: string[] = []
@@ -161,15 +161,15 @@ class Comparison {
     const [accepted, read, found] = answer.split('|')
     if (accepted === '1') this.accepted++
     if (accepted === '0' && read !== undefined && read !== '0') this.changed++
-    if (found) this.live++
+    if (found) this.shielded++
   }
 
   async end(): Promise<void> {
     await this.compareAll()
     this.program.end()
-    const { accepted, changed, live } = this
+    const { accepted, changed, shielded } = this
     console.log(`${this.count} cases, ${this.different} different`)
-    console.log(`${accepted} accepted, ${changed} with fields left out, ${live} with a live value`)
+    console.log(`${accepted} accepted, ${changed} with fields left out, ${shielded} with functions or channels`)
     if (this.count === 0 || this.different > 0) process.exitCode = 1
   }
 }
@@ -192,7 +192,7 @@ function* getRandomCases(seed: number, count: number): Generator<Cases> {
     const entries = random.getTable()
     const checks = new Checks(entries)
     const cases = Array.from({ length: 40 }, () => getRandomCase(random, entries, checks))
-    cases.push(...getLaterCases(random, entries, checks))
+    cases.push(...getShieldCases(random, entries, checks))
     done += cases.length
     yield { table: writeTable(entries), cases }
   }
@@ -206,10 +206,10 @@ function getRandomCase(random: Random, entries: readonly Entry[], checks: Checks
   return { question: `V${text}\n`, answer }
 }
 
-/** What a page sends later on, for a live value that is at some of the places */
-function getLaterCases(random: Random, entries: readonly Entry[], checks: Checks): Case[] {
+/** What a page sends to a function or a channel that is at some of the places */
+function getShieldCases(random: Random, entries: readonly Entry[], checks: Checks): Case[] {
   const all = entries.flatMap((entry, place) => {
-    if (entry.kind === 'live') return [{ place, type: entry.later.a }]
+    if (entry.kind === 'shielded') return [{ place, type: entry.shields.a }]
     return []
   })
   if (all.length === 0) return []
@@ -217,7 +217,7 @@ function getLaterCases(random: Random, entries: readonly Entry[], checks: Checks
   const { type = 'any' } = random.pick(all)
   const value = random.getValue(entries, type)
   const question = `L[${places.map((place) => `${place};`).join('')}]${writeValue(value)}\n`
-  return [{ question, answer: checks.getLaterAnswer(places, value) }]
+  return [{ question, answer: checks.getShieldAnswer(places, value) }]
 }
 
 async function compareSmall(part: number, parts: number): Promise<void> {

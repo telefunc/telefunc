@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest'
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
-import { LaterCheck } from '../../node/server/shield/LaterCheck.js'
-import { createStreamingReplacer } from './server/response/registry.js'
+import { ValueShield } from '../../node/server/shield/ValueShield.js'
+import { builtInTypes, createReplacer } from './server/response/registry.js'
 import { createStreamingReviver } from './client/response/registry.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
@@ -67,7 +67,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
       producers.push({ createProducer, index })
       return { metadata: { __index: index }, close() {}, abort() {} }
     },
-    later: new LaterCheck({ telefunctionName: 'onLoad', telefuncFilePath: '/load.telefunc.ts' }),
+    shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/load.telefunc.ts' }),
     responseState: (_key, init) => init(),
     page: 'page',
     maxFrameBytes: undefined,
@@ -77,7 +77,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     contextFor: () => context,
     onReplaced: (replaced: Lifecycle) => void lifecycles.push(replaced),
   }
-  const replacer = createStreamingReplacer(serialized, extensionTypes)
+  const replacer = createReplacer(serialized, [...builtInTypes, ...extensionTypes])
   function serialize(value: unknown): string {
     return stringify(value, { forbidReactElements: true, replacer })
   }

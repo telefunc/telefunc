@@ -21,9 +21,9 @@ class FunctionReader {
     if (at.position === 'message') return 'function'
     const message: At = { ...at, position: 'message' }
     if (at.position === 'returned') {
-      return { kind: 'live', value: 'function', later: { args: await this.readArguments(signatures, message) } }
+      return { kind: 'shielded', value: 'function', shields: { args: await this.readArguments(signatures, message) } }
     }
-    return { kind: 'live', value: 'function', later: { return: await this.readAnswers(signatures, message) } }
+    return { kind: 'shielded', value: 'function', shields: { return: await this.readAnswers(signatures, message) } }
   }
 
   async readArguments(signatures: readonly Signature[], at: At): Promise<Ref> {

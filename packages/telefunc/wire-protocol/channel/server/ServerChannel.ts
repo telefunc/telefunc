@@ -33,7 +33,7 @@ import { ChannelStreamSource } from '../../values/ChannelStreamSource.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toError } from '../../../utils/toError.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import type { LaterCheck } from '../../../node/server/shield/LaterCheck.js'
+import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
@@ -250,7 +250,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   }
 
   /** @internal Checks what the page sends: its messages (`data`) and its answers (`ack`), see `ChannelShield`. */
-  _later: LaterCheck | undefined
+  _shield: ValueShield | undefined
 
   constructor({ ack = false, id }: ChannelOptions = {}) {
     // The control-frame cap counts each channel's id at this length (`WIRE_MAX_CTRL_FRAME_BYTES`).
@@ -878,7 +878,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.holdWhile(bytes, () => {
         const data = parsePeerText(text) as ChannelData<ClientToServer>
         // The page waits for no answer that could tell it: the log does.
-        if (this._later?.getRefusal('data', data)) return undefined
+        if (this._shield?.refuses('data', data)) return undefined
         return this.callListeners(this.listeners, data)
       })
     } finally {
@@ -891,9 +891,10 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     // turn, where the violation still names the wire that sent it.
     const data = parsePeerText(text) as ChannelData<ClientToServer>
     return this.answerHeld(seq, bytes, async () => {
-      const refusal = this._later?.getRefusal('data', data)
       // The page's `send()` rejects with a `ShieldValidationError`.
-      if (refusal) return this.sendAckRes(seq, refusal.message, ACK_STATUS.SHIELD_ERROR)
+      if (this._shield?.refuses('data', data)) {
+        return this.sendAckRes(seq, new ShieldRefusal().message, ACK_STATUS.SHIELD_ERROR)
+      }
       return this.answerAckReq(this.listeners, data, seq)
     })
   }
@@ -990,8 +991,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** Resolves `pending` with the page's answer, unless it's of the wrong type. */
   private settleAck(pending: PendingAck<ServerToClient>, parsed: ChannelAck<ServerToClient>): void {
-    const refusal = this._later?.getRefusal('ack', parsed)
-    if (refusal) pending.reject(refusal)
+    if (this._shield?.refuses('ack', parsed)) pending.reject(new ShieldRefusal())
     else pending.resolve(parsed)
   }
 

@@ -7,10 +7,10 @@ import type { Entry, Ref } from '../../../../server/shield/types/TypeTable.js'
 
 /** Where a value of a type comes from.
  *  - `argument`: from a page, with its call. The server checks it.
- *  - `message`: from a page, later on. The server checks it. It can't hold functions or channels.
- *  - `shielded`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
+ *  - `message`: what a page sends to a function or a channel. The server checks it. It can't hold functions or channels.
+ *  - `schemaArgument`: from a page, with its call. A `shield()` checks it: the server only looks for functions and channels.
  *  - `returned`: from a telefunction. The server only looks for functions and channels. */
-type Position = 'argument' | 'message' | 'shielded' | 'returned'
+type Position = 'argument' | 'message' | 'schemaArgument' | 'returned'
 
 /** A type as it was found: a `Ref` is another type that it's the same as. */
 type FoundType = { read: Entry | Ref; position: Position }

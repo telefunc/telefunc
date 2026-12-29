@@ -1,4 +1,4 @@
-export { ShieldRefusal, refuse, formatIssues }
+export { ShieldRefusal, logRefusal, formatIssues }
 
 import { STATUS_BODY_SHIELD_VALIDATION_ERROR } from '../../../shared/constants.js'
 import { markErrorClass } from '../../../shared/markErrorClass.js'
@@ -24,17 +24,14 @@ type Refused = {
   issues: readonly StandardSchemaV1.Issue[]
 }
 
-/** Logs why, and returns what to throw or to answer. */
-function refuse(telefuncId: TelefuncId, { subject, value, issues }: Refused): ShieldRefusal {
-  if (isLogged()) {
-    const parts = [
-      `${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${formatTelefuncId(telefuncId)} refused ${subject}: ${formatIssues(issues)}.`,
-    ]
-    // It can hold secrets, such as a password
-    if (!isProduction()) parts.push(`Received: \`${formatValue(value)}\`.`)
-    console.error(parts.join(' '))
-  }
-  return new ShieldRefusal()
+function logRefusal(telefuncId: TelefuncId, { subject, value, issues }: Refused): void {
+  if (!isLogged()) return
+  const parts = [
+    `${STATUS_BODY_SHIELD_VALIDATION_ERROR}: ${formatTelefuncId(telefuncId)} refused ${subject}: ${formatIssues(issues)}.`,
+  ]
+  // It can hold secrets, such as a password
+  if (!isProduction()) parts.push(`Received: \`${formatValue(value)}\`.`)
+  console.error(parts.join(' '))
 }
 
 function isLogged(): boolean {

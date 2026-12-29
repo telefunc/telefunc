@@ -46,7 +46,7 @@ import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js
 import type { ClientChannel } from '../channel/client/ClientChannel.js'
 import type { ClientBroadcast } from '../channel/client/ClientBroadcast.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { LaterCheck } from '../../node/server/shield/LaterCheck.js'
+import type { ValueShield } from '../../node/server/shield/ValueShield.js'
 import type { FileDownload, BlobDownload } from './client/response/DownloadClasses.js'
 import type { PendingValue } from './client/response/PendingValue.js'
 
@@ -66,7 +66,7 @@ type TypeContract<V = unknown, R = unknown, M extends Record<string, unknown> = 
  *  `close` runs once the value it sent is let go.
  *
  *  Duplicated references run `replace` once and revive as one client object (see
- *  createStreamingReplacer), so metadata must identify the value uniquely within the
+ *  createReplacer), so metadata must identify the value uniquely within the
  *  payload: mint a fresh id per `replace` call, the way every built-in does. */
 type ReplacerType<C extends TypeContract = TypeContract, Context = unknown> = {
   prefix: string
@@ -181,9 +181,8 @@ type ServerReviverContext = {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   receiveStream(metadata: { channelId: string }): StreamSource
-  /** Checks what the page sends for the value later on: call it where that enters. It has its types once the call is
-   *  accepted, before the telefunction gets the value. */
-  later: LaterCheck
+  /** Checks what the page sends to the value: call it where that enters. */
+  shield: ValueShield
 }
 
 /** Context for all server-side response replacers (streaming + placeholder). */
@@ -191,12 +190,12 @@ type ServerReplacerContext = {
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
-  /** Registers a channel with the response lifecycle: the response carries it once serialized, and `later`
+  /** Registers a channel with the response lifecycle: the response carries it once serialized, and `shield`
    *  checks its messages. */
   registerChannel(channel: ServerChannel<any, any>): void
-  /** Makes a page's call of a function the response holds, and serializes its answer, with the values of `inAnswers`
-   *  types in it. */
-  answerCall(call: () => unknown): Promise<string>
+  /** Runs a page's call of a function that the response holds, and serializes what it returns, with the values of
+   *  `inAnswers` types in it. */
+  answerCall(fn: Function, args: unknown): Promise<string>
   /** Creates and registers the server end of a page's `ClientBroadcast`. */
   createBroadcastChannel(): ServerBroadcastEnd
   sendStream(
@@ -207,8 +206,8 @@ type ServerReplacerContext = {
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }
-  /** Checks what the page sends for the value later on: call it where that enters. */
-  later: LaterCheck
+  /** Checks what the page sends to the value: call it where that enters. */
+  shield: ValueShield
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */
   responseState<T>(key: symbol, init: () => T): T
