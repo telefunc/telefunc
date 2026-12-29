@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-Using Telefunc with [Next.js](https://nextjs.org) and its App Router.
+Call a server function from a client component in the [Next.js](https://nextjs.org) App Router. Use Turbopack with Next.js 16.4 or later, or webpack with earlier versions.
 
 ## 1. Install Telefunc
 
@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {}
 
 export default withTelefunc(nextConfig)
 ```
+
+Pass your config object to `withTelefunc()`. Next.js bundles Telefunc and finds your functions for the API route, even before anyone opens a page.
 
 ## 2. Write your functions
 

@@ -47,7 +47,7 @@ export default {
 }
 ```
 
-`npm run dev` and `npm run build` now include your server. Start what you built with `node .output/server/index.mjs`.
+Both `npm run dev` and `npm run build` include your server. Start what you built with `node .output/server/index.mjs`.
 :::
 
 :::Choice{id="SvelteKit"}
@@ -205,13 +205,13 @@ export default { fetch: app.fetch }
 ```
 :::
 
-That's the whole setup. Go on with <Link href="/start#your-first-function" />.
+Set any <Link href="/config#on-your-server">server options</Link> in your server file. Go on with <Link href="/start#your-first-function" />.
 
 ## On your own server {#without-transformer}
 
 ### 1. Write your functions
 
-Put them in an object. <Link href="/shield">`shield()`</Link> checks the arguments that people send:
+Put them in an object. Here, <Link href="/shield">`shield()`</Link> checks the to-do text:
 
 ```bash
 npm install telefunc zod
@@ -397,7 +397,7 @@ Everything else in these docs works the same way. Go on with <Link href="/permis
 
 `@telefunc/room`, `@telefunc/yjs` and the others work as soon as you install them, because the plugin finds them in your `package.json`.
 
-On your own server there's no plugin, so import them once on each side:
+On each side you build without the plugin, import the add-on once. For example, for rooms:
 
 ```ts
 // server/index.ts
