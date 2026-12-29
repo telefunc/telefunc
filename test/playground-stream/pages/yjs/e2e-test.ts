@@ -166,6 +166,11 @@ function testYjsLostConnection() {
         expect(a.text).toBe(b.text)
       })
       await page.click('#test-yjs-leave')
+      await autoRetry(async () => {
+        const { events, isClosed } = await getResult('#yjs-result')
+        expect(events).deep.equal(['disconnected', 'NetworkError', null])
+        expect(isClosed).toBe(true)
+      })
       await pageB.click('#test-yjs-leave')
     } finally {
       await page.context().setOffline(false)

@@ -22,9 +22,7 @@ type OpenedSession = Awaited<ReturnType<typeof openDoc>>
 
 async function openDoc(guid: string, userName: string) {
   const session = await onOpenDoc(guid, userName)
-  const awareness = session.doc.awareness(session.me)
-  // Adds to what the telefunction returned, which is what `close()` takes
-  return Object.assign(session, { awareness })
+  return { ...session, awareness: session.doc.awareness(session.me) }
 }
 
 function peerNames(awareness: Awareness): string[] {
@@ -108,8 +106,9 @@ function YjsDemo() {
     const session = sessionRef.current
     if (!session) return
     sessionRef.current = null
-    await close(session)
+    await close(session.doc)
     publishTabState(session)
+    await close(session)
   }
 
   async function runReadOnly() {

@@ -30,40 +30,47 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
         if (!pageEdits.doc._carets.receive(message)) pageEdits.receive(message)
       }),
     )
+    let isClosedByPage = false
     channel.onClose(
       whileHeld(pageEdits, (pageEdits, err) => {
-        const { doc } = pageEdits
-        doc._carets.disconnected()
-        if (err instanceof Abort && err.abortValue === SERVER_FELL_BEHIND) err = new NetworkError(err.abortValue, true)
-        if (!err || err instanceof Abort) {
-          doc.destroy()
-          doc._close(err)
-          return
-        }
-        keepLost(pageEdits)
-        // It didn't open: its edits are too large to send
-        if (doc.isClosed) return
-        doc.emit('sync', [false, doc])
-        doc._close(err)
+        if (isClosedByPage) err = null
+        connectionEnded(pageEdits, err)
       }),
     )
-    const destroy = whileHeld(pageEdits, (pageEdits) => {
-      // Else another call opened the doc again
-      if (pageEdits.channel === channel) pageEdits.doc.destroy()
-    })
+    const destroy = whileHeld(doc, (doc) => doc.destroy())
 
     return {
       value: doc,
       // Yjs compares docs by identity, as in `new UndoManager(doc)`
       unwrapped: true,
       async close() {
+        isClosedByPage = true
+        // Its connection was lost: no call opens it again
+        if (channel.isClosed) destroy()
         await channel.close()
-        destroy()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),
     }
   },
+}
+
+/** For good where `err` is `null` or an `Abort`, else until a telefunction returns the doc again. */
+function connectionEnded(pageEdits: PageEdits, err: Error | null): void {
+  const { doc } = pageEdits
+  doc._carets.disconnected()
+  const isLost = err !== null && !(err instanceof Abort && err.abortValue !== SERVER_FELL_BEHIND)
+  if (!isLost) {
+    doc.destroy()
+    doc._close(err)
+    return
+  }
+  keepLost(pageEdits)
+  // It didn't open: its edits are too large to send
+  if (doc.isClosed) return
+  doc.emit('sync', [false, doc])
+  if (err instanceof Abort) err = new NetworkError(SERVER_FELL_BEHIND, true)
+  doc._close(err)
 }
 
 config.extensions.push({
