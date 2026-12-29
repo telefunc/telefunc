@@ -251,7 +251,9 @@ class Random {
 
   private getAnything(level: number): unknown {
     const inner = () => this.getAnything(level + 1)
-    switch (this.below(level > LEVELS ? 3 : 7)) {
+    let choices = 7
+    if (level > LEVELS) choices = 3
+    switch (this.below(choices)) {
       case 0:
         return this.pick(ANYTHING)
       case 1:

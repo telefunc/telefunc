@@ -1,6 +1,5 @@
 // What a page can send, all the way: the build reads the types of telefunctions, and the server gets real requests.
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -16,7 +15,7 @@ import { setShields } from './check.js'
 
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
 
-const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'page-')))
+const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(import.meta.dirname, '../../../.page-')))
 const app = { root: toPosixPath(directory), extensions: [] }
 const server = toPosixPath(path.join(import.meta.dirname, '../index.ts'))
 const compilerOptions = { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', types: [] }
@@ -38,7 +37,9 @@ async function load(name: string, code: string): Promise<Record<string, any>> {
   const names = Object.keys(exported)
   const exportList = names.map((exportName) => ({ exportName, localName: null }))
   const shields = await generateShields({ telefuncFile: toPosixPath(file), exportList, app })
-  new Function('__setShields', ...names, shields.replace(/^import .*$/m, ''))(setShields, ...Object.values(exported))
+  const install = path.join(directory, `${name}.install.ts`)
+  fs.writeFileSync(install, `import { ${names.join(', ')} } from './${name}'\n${shields}`)
+  await import(pathToFileURL(install).href)
   return exported
 }
 
@@ -87,7 +88,8 @@ it('a telefunction runs exactly if TypeScript accepts the call', async () => {
     for (const [j, value] of VALUES.entries()) {
       const body = stringify({ name: `on${i}`, args: [made[j]] })
       const { statusCode } = await serve({ request: makeRequest('txt', body), telefunctions: exported })
-      const expected = refused.has(i * VALUES.length + j) ? 422 : 200
+      let expected = 200
+      if (refused.has(i * VALUES.length + j)) expected = 422
       if (statusCode !== expected) differences.push(`${type} <- ${value}: ${statusCode}`)
     }
   }

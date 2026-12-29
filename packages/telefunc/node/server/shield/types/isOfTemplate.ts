@@ -20,9 +20,11 @@ function isOfTemplate(str: string, texts: string[], placeholders: string[]): boo
   return isOfPlaceholder(rest, placeholders.at(-1))
 }
 
+const BIGINT_TEXT = /^(0|-?[1-9]\d*)$/
+
 function isOfPlaceholder(text: string, placeholder: string | undefined): boolean {
   if (placeholder === 'number') return isNumberText(text)
-  if (placeholder === 'bigint') return /^(0|-?[1-9]\d*)$/.test(text)
+  if (placeholder === 'bigint') return BIGINT_TEXT.test(text)
   return true
 }
 
