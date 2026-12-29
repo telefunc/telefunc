@@ -6,7 +6,6 @@ import {
   ChannelOverflowError,
   createDeferred,
   getBroadcastConfig,
-  getOrCreate,
   markHandled,
   raceTimeout,
   unrefTimer,
@@ -100,8 +99,6 @@ class WaitingSends {
   private sendsMade = 0
   private heldBytes = 0
   private outageReported = false
-  /** What the sends of an outage reject with: one error for those told the same, so it is reported once. */
-  private readonly rejections = new Map<string, BackendError>()
 
   constructor(private readonly connection: RedisConnection) {}
 
@@ -172,9 +169,7 @@ class WaitingSends {
       }
     }
     this.lines.delete(line.queue)
-    if (this.lines.size > 0) return
-    this.outageReported = false
-    this.rejections.clear()
+    if (this.lines.size === 0) this.outageReported = false
   }
 
   /** Once Redis is back and no subscription is new, or none of the line's sends is left. */
@@ -326,8 +321,7 @@ class WaitingSends {
     if (!(error instanceof BackendError)) return waiting.reject(error)
     const { code, message } = error
     const outcome = unanswered(waiting)?.outcome ?? 'not-run'
-    const told = () => new BackendError({ code, message, outcome })
-    waiting.reject(getOrCreate(this.rejections, `${outcome} ${message}`, told))
+    waiting.reject(new BackendError({ code, message, outcome }))
   }
 }
 
