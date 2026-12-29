@@ -141,6 +141,15 @@ class StoreRequest extends Command {
     }
   }
 
+  /** The slot whose node it goes to once, for a request ioredis shouldn't pick a node for: a lossy
+   *  message sent again could come after a newer one, and so could a PUBLISH, which has no key, on
+   *  another node. */
+  get onlySlot(): number | null {
+    if (this.name === 'publish') return slotOf(String(this.args[0]))
+    if (this.messages.some(({ lossy }) => lossy)) return this.getSlot()
+    return null
+  }
+
   /** Ends the socket it was written to, whose reply didn't come in time: every later
    *  reply on it waits behind that one, and ioredis keeps each request it wrote there,
    *  payload included, until its reply comes. */
@@ -241,12 +250,20 @@ function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[]
 
 /** Sends `request` on `client`: its reply, as its `bytes` says. */
 async function sendRequest(client: RedisClient, request: StoreRequest): Promise<unknown> {
-  void client.sendCommand(request)
-  if (isCluster(client)) request.watchRefusals()
+  if (isCluster(client)) {
+    const { onlySlot } = request
+    // With a slot of the caller's, ioredis hands a redirection back.
+    if (onlySlot !== null) void client.sendCommand(request, undefined, { slot: onlySlot })
+    else void client.sendCommand(request)
+    request.watchRefusals()
+  } else {
+    void client.sendCommand(request)
+  }
   try {
     return await request.promise
   } catch (error) {
     if (isTimedOut(error)) request.endStalledSocket()
+    if (isCluster(client) && isRedirection(error)) client.refreshSlotsCache()
     throw error
   }
 }
@@ -391,6 +408,7 @@ const GAVE_UP = /^Too many Cluster redirections\. Last error: ReplyError: /
  *  last reply tells what the command did. */
 function lastClusterReply(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined
+  if (isRedirection(error)) return error.message
   const gaveUp = GAVE_UP.exec(error.message)
   if (gaveUp === null) return undefined
   return error.message.slice(gaveUp[0].length)
@@ -543,6 +561,11 @@ const NO_REPLICATION_ID = /^0+$/
 /** A Cluster's redirection of a command to another node, which ioredis
  *  follows until its redirections run out. */
 const REDIRECTION = /^(MOVED|ASK) /
+
+/** A redirection ioredis handed back (`sendRequest()`). */
+function isRedirection(error: unknown): boolean {
+  return isReplyError(error) && REDIRECTION.test(error.message)
+}
 
 /** `node`, a Cluster node as the slot map named it; null where it can't be
  *  reached or answers otherwise. */

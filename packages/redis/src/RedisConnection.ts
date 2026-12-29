@@ -7,6 +7,7 @@ import {
   createSubscriberSocket,
   formerMaster,
   isCluster,
+  isReplyError,
   lastFailure,
   nextReady,
   sendRequest,
@@ -22,7 +23,8 @@ import { LostConnections } from './LostConnections.js'
 import type { OutgoingMessage } from './messageId.js'
 import type { RawCommand } from './rawCommands.js'
 import { redisFailure } from './redisFailure.js'
-import type { RedisCommand } from './commands.js'
+import type { Invocation, RedisCommand } from './commands.js'
+import { list } from './replies.js'
 import { RedisSubscriptions } from './RedisSubscriptions.js'
 import { WaitingSends } from './WaitingSends.js'
 
@@ -217,5 +219,26 @@ class RedisConnection {
     assert(command.formerScript !== undefined)
     const former = new StoreRequest(command.formerScript, args, bytes)
     return command.parse(await sendRequest(on, former), input)
+  }
+
+  /** Runs `command` once for each of `invocations`, in one call: what each answers, or its failure. */
+  async runPacked(command: RedisCommand<never, unknown>, invocations: readonly Invocation[]): Promise<unknown[]> {
+    const { packed, numberOfKeys } = command
+    assert(packed !== undefined && numberOfKeys !== null)
+    const keys: string[] = []
+    const argv: (string | Buffer)[] = [String(numberOfKeys)]
+    const messages: OutgoingMessage[] = []
+    for (const invocation of invocations) {
+      keys.push(...invocation.keys)
+      argv.push(String(invocation.argv.length), ...invocation.argv)
+      if (invocation.message !== undefined) messages.push(invocation.message)
+    }
+    const args = [String(keys.length), ...keys, ...argv]
+    const client = this.commands
+    const answers = list(await this.dispatch(true, () => new StoreRequest(packed, args, false, messages)))
+    return answers.map((answer) => {
+      if (isReplyError(answer)) return redisFailure(answer, client, true)
+      return answer
+    })
   }
 }

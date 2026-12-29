@@ -13,8 +13,10 @@ import {
 } from 'telefunc/__internal'
 import { assert } from './assert.js'
 import { REDIS_COMMANDS, type KeptLane } from './commands.js'
+import { isCluster } from './ioredis.js'
 import { decodeMessageId, nameOf, type OutgoingMessage } from './messageId.js'
 import { decodeKeptOrdering } from './orderingFrame.js'
+import { Package } from './Package.js'
 import type { RedisConnection } from './RedisConnection.js'
 import { isAway } from './redisFailure.js'
 
@@ -34,8 +36,12 @@ type Send<Result> = {
   bytes: () => number
   /** Whether it waits for Redis to be back, and goes again after a try that may have run. */
   outlastsOutage: boolean
+  /** How it goes to a Cluster, which can refuse one now and take the next: `'package'`, with the ones
+   *  before and after it, or `'alone'`, each once the one before it was answered; `'free'`, once
+   *  no other kind of its queue is before it. */
+  turn: 'package' | 'alone' | 'free'
   /** Hands it to Redis: each time the same bytes. */
-  run: () => Promise<Result>
+  run: (redis: Pick<RedisConnection, 'run'>) => Promise<Result>
   /** Null for one that commits no message. */
   message: OutgoingMessage | null
   /** Null where Redis doesn't keep it. */
@@ -50,6 +56,7 @@ interface Waiting {
   readonly place: SendPlace
   readonly bytes: number
   readonly outlastsOutage: boolean
+  readonly turn: Send<unknown>['turn']
   readonly message: OutgoingMessage | null
   readonly kept: KeptMessage<unknown> | null
   /** Why its last try got nowhere. */
@@ -57,7 +64,7 @@ interface Waiting {
   /** Its last try may have run, and nobody looked yet. */
   mayBeKept: boolean
   /** Tries it: null once it is settled, else why Redis is away. */
-  go(): Promise<BackendError | null>
+  go(redis: Pick<RedisConnection, 'run'>): Promise<BackendError | null>
   ran(ordering: OrderingInfo): void
   /** Of one that may have run, it says that first. */
   reject(error: unknown): void
@@ -84,6 +91,9 @@ const WAITING_SEND_OVERHEAD_BYTES = 8 * 1024
 const NEW_SUBSCRIPTION_WAIT_MS = 60_000
 const RETRY_DELAY_MIN_MS = 50
 const RETRY_DELAY_MAX_MS = 2_000
+/** The most a package takes, `WAITING_SEND_OVERHEAD_BYTES` counted for each message: 100 small messages or so,
+ *  as Redis serves nobody else while it runs one. */
+const PACKAGE_MAX_BYTES = 1024 * 1024
 
 /**
  * Where a send waits for its turn, in its queue's order, for one of two reasons:
@@ -100,6 +110,8 @@ const RETRY_DELAY_MAX_MS = 2_000
  */
 class WaitingSends {
   private readonly lines = new Map<string, Line>()
+  /** On a Cluster, by queue: what waits for the answer of the one, or the package, on its way. */
+  private readonly turns = new Map<string, Waiting[]>()
   private sendsMade = 0
   private heldBytes = 0
   private outageReported = false
@@ -112,8 +124,13 @@ class WaitingSends {
     const madeAt = performance.now()
     let failure: BackendError | null = null
     if (this.goesAtOnce(send)) {
+      if (isCluster(this.connection.client)) {
+        const inTurn = new WaitingSend(send, { number, madeAt, failure })
+        this.goInTurn(inTurn)
+        return inTurn.answer
+      }
       try {
-        return await send.run()
+        return await send.run(this.connection)
       } catch (error) {
         if (!canGoLater(send, error)) throw error
         failure = error
@@ -243,11 +260,11 @@ class WaitingSends {
       line.awaySince = null
       for (const waiting of line.sends.splice(0)) {
         this.heldBytes -= waiting.bytes
-        void this.goAgain(waiting)
+        this.goInTurn(waiting)
       }
       return
     }
-    const failure = await first.go()
+    const failure = await first.go(this.connection)
     if (failure !== null) return this.foundAway(line, failure)
     this.leave(line, first)
     line.outage = null
@@ -256,7 +273,45 @@ class WaitingSends {
   }
 
   private async goAgain(waiting: Waiting): Promise<void> {
-    if ((await waiting.go()) !== null) this.join(waiting)
+    if ((await waiting.go(this.connection)) !== null) this.join(waiting)
+  }
+
+  private goInTurn(waiting: Waiting): void {
+    const { queue } = waiting.place
+    const behind = this.turns.get(queue)
+    if (behind !== undefined) return void behind.push(waiting)
+    if (waiting.turn === 'free' || !isCluster(this.connection.client)) return void this.goAgain(waiting)
+    const sends = [waiting]
+    this.turns.set(queue, sends)
+    void this.takeTurns(queue, sends)
+  }
+
+  private async takeTurns(queue: string, sends: Waiting[]): Promise<void> {
+    while (sends.length > 0) {
+      const going = sends.splice(0, sizeOfNext(sends))
+      const [first] = going
+      if (first?.turn === 'free') {
+        void this.goAgain(first)
+        continue
+      }
+      const failed = await this.goTogether(going)
+      if (failed.length === 0) continue
+      for (const waiting of [...failed, ...sends.splice(0)]) this.join(waiting)
+    }
+    this.turns.delete(queue)
+  }
+
+  /** Those of `going` that found Redis away. */
+  private async goTogether(going: Waiting[]): Promise<Waiting[]> {
+    const [first] = going
+    if (first?.turn === 'alone') {
+      await first.go(this.connection)
+    } else {
+      const together = new Package(this.connection)
+      const tries = going.map((waiting) => waiting.go(together))
+      await Promise.all([together.go(), ...tries])
+    }
+    return going.filter(({ failure }) => failure !== null)
   }
 
   /** Settles the sends that Redis keeps; the others can go. False where Redis is away again. */
@@ -332,6 +387,7 @@ class WaitingSend<Result> implements Waiting {
   readonly place: SendPlace
   readonly bytes: number
   readonly outlastsOutage: boolean
+  readonly turn: Send<unknown>['turn']
   readonly message: OutgoingMessage | null
   readonly kept: KeptMessage<unknown> | null
   failure: BackendError | null = null
@@ -349,16 +405,17 @@ class WaitingSend<Result> implements Waiting {
     this.place = send.place()
     this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
     this.outlastsOutage = send.outlastsOutage
+    this.turn = send.turn
     this.message = send.message
     this.kept = send.kept
     this.answer = this.settled.promise
     if (failure !== null) this.failed(failure)
   }
 
-  async go(): Promise<BackendError | null> {
+  async go(redis: Pick<RedisConnection, 'run'>): Promise<BackendError | null> {
     this.failure = null
     try {
-      this.settled.resolve(await this.send.run())
+      this.settled.resolve(await this.send.run(redis))
     } catch (error) {
       if (canGoLater(this.send, error)) this.failed(error)
       else this.reject(error)
@@ -389,6 +446,17 @@ class WaitingSend<Result> implements Waiting {
 /** Whether `send`, which failed with `error`, may go once Redis is back. */
 function canGoLater({ outlastsOutage }: Send<unknown>, error: unknown): error is BackendError {
   return outlastsOutage && isAway(error)
+}
+
+/** How many of `sends`, from the first, go at once. */
+function sizeOfNext(sends: readonly Waiting[]): number {
+  let bytes = 0
+  const end = sends.findIndex((waiting) => {
+    bytes += waiting.bytes
+    return waiting.turn !== 'package' || bytes > PACKAGE_MAX_BYTES
+  })
+  if (end === -1) return sends.length
+  return Math.max(end, 1)
 }
 
 /** When `waiting` gave Redis, away since `awaySince`, `config.broadcast.reconnectTimeout`. */

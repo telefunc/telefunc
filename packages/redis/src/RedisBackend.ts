@@ -36,7 +36,7 @@ class RedisBackend implements BroadcastDriver {
     const { connection } = this
     const { prefix } = connection
     const lossy = isLossy(payload)
-    const message = new OutgoingMessage()
+    const message = new OutgoingMessage(lossy)
     let owned: string | Buffer
     if (typeof payload === 'string') owned = payload
     else owned = Buffer.from(payload)
@@ -53,11 +53,14 @@ class RedisBackend implements BroadcastDriver {
         answer: (ordering) => ordering,
       }
     }
+    let turn: 'package' | 'free' = 'package'
+    if (lossy) turn = 'free'
     return connection.sends.send({
       place: () => broadcastSendPlace(prefix, route),
       bytes: () => Buffer.byteLength(owned),
       outlastsOutage: !lossy,
-      run: () => connection.run(REDIS_COMMANDS.publish, { route, payload: owned, message, keep }),
+      turn,
+      run: (redis) => redis.run(REDIS_COMMANDS.publish, { route, payload: owned, message, keep }),
       message,
       kept,
     })

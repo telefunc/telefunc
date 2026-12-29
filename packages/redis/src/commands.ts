@@ -5,7 +5,7 @@ export {
   REDIS_COMMANDS,
   assertCommittable,
 }
-export type { CommitInput, KeptAfter, KeptLane, RedisCommand }
+export type { CommitInput, Invocation, KeptAfter, KeptLane, RedisCommand }
 
 // Every Lua script and the one command table that registers and invokes them.
 
@@ -1475,6 +1475,8 @@ type Invocation = {
  *  it, from its own data (`startRead`). */
 type RedisCommand<Input, Output> = {
   readonly script: StoreScript
+  /** The same script for several messages in one call (`packedLua()`). */
+  readonly packed?: StoreScript
   /** It may write: a failure that Redis doesn't prove came before it ran may have taken effect. */
   readonly writes: boolean
   readonly numberOfKeys: number | null
@@ -1485,6 +1487,25 @@ type RedisCommand<Input, Output> = {
 }
 
 const command = <Input, Output>(spec: RedisCommand<Input, Output>): RedisCommand<Input, Output> => spec
+
+/** `lua` run once per message of a package, which Redis runs or refuses as a whole: a message's
+ *  own refusal is its answer.
+ *    KEYS: each message's, in turn  ARGV: [1]=how many KEYS a message has, then each message's
+ *    count of ARGV and its ARGV */
+const packedLua = (lua: string) => `
+local function tf_one(KEYS, ARGV)
+${lua}
+end
+local per, at, answers = tonumber(ARGV[1]), 2, {}
+for first = 1, #KEYS, per do
+  local last = at + tonumber(ARGV[at])
+  local ran, answer = pcall(tf_one, { unpack(KEYS, first, first + per - 1) }, { unpack(ARGV, at + 1, last) })
+  if not ran and type(answer) == 'string' then answer = { err = answer } end
+  answers[#answers + 1] = answer
+  at = last + 1
+end
+return answers
+`
 
 /** A start read's script, and the same read as a Cluster node that lost the key's slot
  *  answers it: from a replica too, and writing nothing. */
@@ -1583,6 +1604,7 @@ const REDIS_COMMANDS = {
   publish: command({
     writes: true,
     script: scriptOf(PUBLISH_LUA),
+    packed: scriptOf(packedLua(PUBLISH_LUA)),
     numberOfKeys: 4,
     invoke: (prefix, { route, payload, message, keep }: PublishInput) => {
       const data = publishedData(payload)
@@ -1929,6 +1951,7 @@ const REDIS_COMMANDS = {
   commit: command({
     writes: true,
     script: scriptOf(COMMIT_LUA),
+    packed: scriptOf(packedLua(COMMIT_LUA)),
     numberOfKeys: Object.keys(COMMIT_KEYS).length,
     invoke: commitInvocation,
     parse: (reply, { required }): CommitOutcome => {

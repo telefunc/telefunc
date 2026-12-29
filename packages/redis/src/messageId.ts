@@ -31,6 +31,9 @@ class OutgoingMessage {
   readonly id = Buffer.allocUnsafe(MESSAGE_ID_BYTES)
   private again = false
 
+  /** `lossy`: where a Cluster doesn't take it, it isn't sent again. */
+  constructor(readonly lossy: boolean) {}
+
   /** Numbers it for a try. */
   sentBy(sender: MessageSender): void {
     if (this.again) return
