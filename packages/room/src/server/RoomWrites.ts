@@ -365,19 +365,32 @@ class RoomWrites {
       await rule(sender, target, data)
       payload = dm.encode()
     }
-    const claims = [...this.claims]
-    const claim = this.replica.host.claimOf(to)
-    if (claim !== null) {
-      claims.push(claim)
-      payload = dm.encodeFor(claim)
-      if (ackId !== undefined) this.acks.sentToRun(ackId, claim)
-    }
-    const committed = await this.commit(store, inbox, payload, { required: hostedMembers([from, to], claims) })
-    if (claim !== null && committed.kind === 'accepted' && committed.unheard) this.replica.host.holderGone(claim)
+    const committed = await this.commitDm(store, input, dm, payload)
     const info = deliveredOrThrow(this.incarnation.id, committed)
     const onAfterSend = this.owner.permissions?.onAfterSend
     if (onAfterSend) await runAfterHook(() => onAfterSend(sender, target, data, info))
     return info
+  }
+
+  /** One to the room's host is for the run known here: its wait ends with that run, and
+   *  where nobody heard it, that run's server seems gone. */
+  private async commitDm(
+    store: RoomStore,
+    { from, to, ackId }: DmInput,
+    dm: ParticipantDm,
+    payload: Uint8Array,
+  ): Promise<LaneCommit> {
+    const inbox = inboxOf(this.incarnation.id, this.incarnation.inc, to)
+    const { host } = this.replica
+    const claim = host.claimOf(to)
+    if (claim === null) {
+      return await this.commit(store, inbox, payload, { required: hostedMembers([from, to], this.claims) })
+    }
+    if (ackId !== undefined) this.acks.sentToRun(ackId, claim)
+    const required = hostedMembers([from, to], [...this.claims, claim])
+    const commit = await this.commit(store, inbox, dm.encodeFor(claim), { required })
+    if (commit.kind === 'accepted' && commit.unheard) host.holderGone(claim)
+    return commit
   }
 
   /** A sender that left had its wait failed by its leave; only a closed room is an

@@ -186,8 +186,8 @@ class RoomHost {
       let saved: MemberSnapshot | undefined
       // Read once it holds the host, as the run before it can save nothing more.
       if (record.holder?.claim === run.claim && record.turn > 1) {
-        const { direct } = getRoomPlane()
-        ;[saved] = await readMembersById(direct, incarnation, [incarnation.inc])
+        const [host] = await readMembersById(getRoomPlane().direct, incarnation, [incarnation.inc])
+        saved = host
       }
       if (!model.closed && this.record?.holder?.claim === run.claim) {
         this.run = run
