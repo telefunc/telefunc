@@ -1,13 +1,15 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
-import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { build, createServer, type InlineConfig } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
-import { assert } from '../../utils/assert.js'
+import { config } from '../server/serverConfig.js'
+import { checkCall } from '../server/shield/check.js'
+import { ShieldRefusal } from '../server/shield/ShieldRefusal.js'
 import { pluginTransformTelefuncFiles } from './plugins/pluginTransformTelefuncFiles.js'
 
 const viteCli = path.join(path.dirname(createRequire(import.meta.url).resolve('vite/package.json')), 'bin/vite.js')
@@ -17,14 +19,18 @@ const settings: InlineConfig = {
   build: {
     ssr: true,
     minify: false,
-    rolldownOptions: { input: 'app.telefunc.ts', external: ['telefunc', 'telefunc/__internal/loadBuildEntry'] },
+    rolldownOptions: {
+      input: { app: 'app.telefunc.ts' },
+      external: ['telefunc', 'telefunc/__internal/loadBuildEntry'],
+    },
   },
   logLevel: 'error',
 }
 
 let root: string
 beforeEach(() => {
-  root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'vite-')))
+  config.log = { shieldErrors: false }
+  root = fs.realpathSync.native(fs.mkdtempSync(path.join(import.meta.dirname, '../../.vite-')))
   const compilerOptions = { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', types: [] }
   write('tsconfig.json', JSON.stringify({ compilerOptions, include: ['*.ts'] }))
   write('package.json', '{ "type": "module" }')
@@ -50,7 +56,7 @@ it.each([
 export default { plugins: ${plugins}, ...${JSON.stringify(settings)} }`,
   )
   await promisify(execFile)(process.execPath, [viteCli, 'build'], { cwd: root, timeout: 50_000 })
-  expect(getArguments(readBuild())).toEqual(['string', 'string'])
+  await checkArguments(await readBuild(), 'id', 'key')
 })
 
 it('goes on after it closed TypeScript', { timeout: 60_000 }, async () => {
@@ -65,23 +71,23 @@ await closeCompiler(root)
 export default ${JSON.stringify(settings)}`,
   )
   await promisify(execFile)(process.execPath, [viteCli, 'build'], { cwd: root, timeout: 50_000 })
-  expect(readBuild()).toContain('onSave')
+  expect(await readBuild()).toBeTypeOf('function')
 })
 
 describe('reads all files again', { timeout: 60_000 }, () => {
   it('for the next build in the same process', async () => {
     const run = async () => {
       await build({ ...settings, root, configFile: false, plugins: pluginTransformTelefuncFiles() })
-      return getArguments(readBuild())
+      return readBuild()
     }
-    expect(await run()).toEqual(['string', 'string'])
+    await checkArguments(await run(), 'id', 'key')
     write('id.ts', 'export type Id = number')
     write('node_modules/client/key.d.ts', 'export type Key = boolean')
-    expect(await run()).toEqual(['number', 'boolean'])
+    await checkArguments(await run(), 1, true)
     write('id.ts', 'export type Id = Missing')
     await expect(run()).rejects.toThrow("Cannot find name 'Missing'")
     write('id.ts', 'export type Id = bigint')
-    expect(await run()).toEqual(['bigint', 'boolean'])
+    await checkArguments(await run(), BigInt(1), true)
   })
 
   it('after a restart of the development server', async () => {
@@ -94,15 +100,11 @@ describe('reads all files again', { timeout: 60_000 }, () => {
       optimizeDeps: { noDiscovery: true },
     })
     onTestFinished(() => server.close())
-    const read = async () => {
-      const transformed = await server.environments.ssr.transformRequest('/app.telefunc.ts')
-      assert(transformed)
-      return getArguments(transformed.code)
-    }
-    expect(await read()).toEqual(['string', 'string'])
+    const read = async () => (await server.ssrLoadModule('/app.telefunc.ts')).onSave
+    await checkArguments(await read(), 'id', 'key')
     write('node_modules/client/key.d.ts', 'export type Key = boolean')
     await server.restart()
-    expect(await read()).toEqual(['string', 'boolean'])
+    await checkArguments(await read(), 'id', true)
   })
 })
 
@@ -111,15 +113,16 @@ function write(file: string, content: string): void {
   fs.writeFileSync(path.join(root, file), content)
 }
 
-function readBuild(): string {
-  const dist = path.join(root, 'dist')
-  const files = fs.readdirSync(dist, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('js'))
-  return files.map((file) => fs.readFileSync(path.join(dist, file), 'utf8')).join('\n')
+async function readBuild(): Promise<Function> {
+  const file = pathToFileURL(path.join(root, 'dist/app.js'))
+  file.search = randomUUID()
+  return (await import(file.href)).onSave
 }
 
-/** The types of the telefunction's arguments, as the generated table has them */
-function getArguments(code: string): unknown {
-  const [json] = /\[\{.*?\}\](?="|`)/s.exec(code.replaceAll('\\"', '"')) ?? []
-  assert(json)
-  return JSON.parse(json).find(({ kind }: { kind: string }) => kind === 'list').first
+async function checkArguments(telefunction: Function, id: unknown, key: unknown) {
+  const telefuncId = { telefunctionName: 'onSave' }
+  const check = (...args: unknown[]) => checkCall({ telefunction, args, telefuncId, sent: new Map() })
+  expect(await check(id, key)).toMatchObject({ args: [id, key] })
+  expect(await check(null, key)).toBeInstanceOf(ShieldRefusal)
+  expect(await check(id, null)).toBeInstanceOf(ShieldRefusal)
 }
