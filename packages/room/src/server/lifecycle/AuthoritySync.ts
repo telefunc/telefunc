@@ -59,9 +59,9 @@ class AuthoritySync {
   private runStart = 0
   /** The waits for delivery to reach a seq, each settled once it does or given up. */
   private readonly waiters = new Set<{ seq: number; reached: () => void }>()
-  /** The control lane's mark once its current subscription was ready: what it committed
-   *  up to then never arrives on it, so a roster read settles it. Null until read. */
-  private baseline: Promise<number> | null = null
+  /** The control lane's mark as a check first found it once the current subscription was
+   *  ready: what it committed up to then may never arrive on it. Null until found. */
+  private baseline: number | null = null
 
   private readonly owner: AuthoritySyncOwner
   private readonly incarnation: RoomIncarnation
@@ -122,7 +122,7 @@ class AuthoritySync {
 
   /** The control lane was found at `mark`, once this view covered `before`: the roster is
    *  read again only where that is past what the view covers, or the lane doesn't deliver
-   *  to it. */
+   *  to it. One that nothing here needs isn't read: once it is, it is read anew. */
   async checkCoverage(mark: number, before: number): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
@@ -130,6 +130,8 @@ class AuthoritySync {
       this.onControlLaneRewound()
       if (!(await this.reconcileMeta(getRoomPlane().direct))) return
     }
+    this.baseline ??= mark
+    if (!this.model.rosterKnown && !this.lanePlan.needsRoster) return this.cover(mark)
     const covered = () => this.current() && mark <= this.covered
     if (covered()) return
     // A read already running may predate the mark.
@@ -159,11 +161,9 @@ class AuthoritySync {
   }
 
   /** The control lane's subscription is ready, new or again after a loss. It delivers
-   *  only what commits from here on, so the mark it starts at is read now, before a
-   *  roster read compares delivery with a later one. */
+   *  only what commits from here on: the check-in that follows finds what it missed. */
   controlSubscribed(): void {
     this.baseline = null
-    void this.subscriptionBaseline().catch(reportRoomError)
   }
 
   /** The meta and roster cells share the control lane's slot, so a
@@ -251,11 +251,12 @@ class AuthoritySync {
   /** Waits for the frames on their way behind a roster read, so that they tell what they
    *  carry themselves: at most `ROOM_META_REPAIR_MS`, past which they are lost and the
    *  read tells it. What the lane committed before the current subscription never
-   *  arrives. A view the lane doesn't deliver to, or a first roster, which narrates
-   *  nothing, waits for nothing. */
+   *  arrives. A view the lane doesn't deliver to, or whose check-in is still to find where
+   *  it started, or a first roster, which narrates nothing, waits for nothing. */
   private async framesUnderWay(): Promise<void> {
-    if (!this.current()) return
-    const [mark, baseline] = await Promise.all([this.controlMark(getRoomPlane().direct), this.subscriptionBaseline()])
+    const { baseline } = this
+    if (baseline === null || !this.current()) return
+    const mark = await this.controlMark(getRoomPlane().direct)
     if (mark <= Math.max(baseline, this.received, this.covered)) return
     const reached = createDeferred<void>()
     const waiter = { seq: mark, reached: () => reached.resolve() }
@@ -264,23 +265,6 @@ class AuthoritySync {
       await raceTimeout(reached.promise, ROOM_META_REPAIR_MS, () => {})
     } finally {
       this.waiters.delete(waiter)
-    }
-  }
-
-  /** The current subscription's baseline, read again after a failed read. */
-  private subscriptionBaseline(): Promise<number> {
-    if (this.baseline === null) {
-      this.baseline = this.controlMark(getRoomPlane().direct)
-      void this.forgetFailedBaseline(this.baseline)
-    }
-    return this.baseline
-  }
-
-  private async forgetFailedBaseline(read: Promise<number>): Promise<void> {
-    try {
-      await read
-    } catch {
-      if (this.baseline === read) this.baseline = null
     }
   }
 

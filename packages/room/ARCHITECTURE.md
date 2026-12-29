@@ -93,10 +93,10 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - A cell written with `lapsesInMs` lapses that long after the write, by the authority's clock. It stays there: a read
   lists it among `lapsed`, and a plan sees it through `tx.lapsed()`. Room's leases are such cells, so the store, not
   Room, judges when one lapsed.
-- `checkIn()` is a server's one call at each heartbeat: at one authority time it writes the cell the server keeps, its
-  lease, again while that is there, and answers the head, the cells asked for, the lapsed keys under a prefix and the
-  control lane's last seq (`store/checkIn.ts`). A driver whose operations plan outside the step writes the kept cell at
-  a new version, so a plan that read it lapsed plans again.
+- `checkIn()` is a server's one call at each heartbeat, and as its control lane starts to deliver: at one authority
+  time it writes the cell the server keeps, its lease, again while that is there, and answers the head, the cells asked
+  for, the lapsed keys under a prefix and the control lane's last seq (`store/checkIn.ts`). A driver whose operations
+  plan outside the step writes the kept cell at a new version, so a plan that read it lapsed plans again.
 - `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
   for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
   a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease.

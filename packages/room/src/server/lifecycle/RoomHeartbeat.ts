@@ -81,9 +81,9 @@ class RoomHeartbeat {
     }
   }
 
-  /** At each beat, and once the control lane delivers again after a loss: this server's
-   *  lease may have lapsed meanwhile, and what the lane dropped is found as any lost event
-   *  is. */
+  /** At each beat, once the control lane delivers, for the first time or again after a
+   *  loss, and once a lane ended: what committed before the lane delivered is found as any
+   *  lost event is, and this server's lease may have lapsed meanwhile. */
   async checkIn(): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq

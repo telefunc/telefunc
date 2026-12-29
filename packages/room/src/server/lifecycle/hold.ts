@@ -155,7 +155,7 @@ async function extendLapse(
   record: HoldRecord,
   opts: { firstHold?: boolean; head?: RoomHead },
 ): Promise<void> {
-  const firstHold = opts.firstHold === true
+  let firstHold = opts.firstHold === true
   let known = opts.head
   const timeout = unheldTimeout(record)
   const ttlMs = heldHeadTtl(timeout)
@@ -178,8 +178,10 @@ async function extendLapse(
         ttlMs,
       },
     )
-    if (result.kind === 'conflict') return EXCHANGE_CONFLICT
-    return undefined
+    if (result.kind !== 'conflict') return undefined
+    // Another may have pushed the lapse out since, as the check-in beside a first hold does.
+    firstHold = false
+    return EXCHANGE_CONFLICT
   })
 }
 
