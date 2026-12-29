@@ -225,7 +225,7 @@ describe('a hostile call', () => {
       [onDate, ['!Date:abc']],
       [shield(t.date, receive), ['!Date:abc']],
       [onNumber, ['!NaN', '!Infinity', '!-Infinity']],
-      [onRow, ['row_ 1', 'row_0x10', 'row_1.0', 'row_Infinity']],
+      [onRow, ['row_', 'row_1x', 'row_1e999', 'row_Infinity']],
     ] as const) {
       for (const value of values) expect((await call(telefunction, `["${value}"]`)).statusCode, value).toBe(422)
     }

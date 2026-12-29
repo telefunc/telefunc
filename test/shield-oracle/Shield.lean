@@ -94,8 +94,10 @@ abbrev Table := Nat → Entry
 
 /-- What the checks ask others. Everything below holds whatever the answers are. -/
 structure Facts where
-  /-- Whether `${n}` writes this text for some finite number `n`: JavaScript says it. -/
-  writesNumber : Text → Bool
+  /-- Whether `Number()` reads a finite number from this text, which isn't empty: `05` too -/
+  isNumberText : Text → Bool
+  /-- Whether `String()` writes this text for a finite number: `5`, not `05` -/
+  isNumberKey : Text → Bool
   /-- Whether the function, the channel or the object was made for the page in this call, by a reviver. The call has a
   list of them (`call.sent`). Nothing that a page can write is in it. -/
   made : Kind → Nat → Bool
@@ -111,10 +113,10 @@ def Const.value : Const → Value
 section
 variable (facts : Facts) (table : Table)
 
-/-- What a placeholder stands for: what `${n}` writes for a string, a number or a bigint -/
+/-- What a placeholder stands for: any text, one that is read as a number, or what `${n}` writes for a bigint -/
 def Fills : Placeholder → Text → Prop
   | .string, _ => True
-  | .number, s => facts.writesNumber s
+  | .number, s => facts.isNumberText s
   | .bigint, s => ∃ n : Int, (toString n).toList = s
 
 /-- What's between the start and the tail of a template. As for TypeScript, a placeholder ends where the text after it
@@ -149,7 +151,7 @@ def isOfScalar : Scalar → Value → Bool
   | .nonPrimitive, .object _ => true
   | .nonPrimitive, .map _ => true
   | .nonPrimitive, .set _ => true
-  | .numericString, .string s => facts.writesNumber s
+  | .numericString, .string s => facts.isNumberKey s
   -- Not a broken date
   | .date, .opaque .date _ => true
   | .regExp, .opaque .regExp _ => true
@@ -397,10 +399,9 @@ def isBigintText : Text → Bool
 section
 variable (facts : Facts) (table : Table)
 
-/-- `facts.writesNumber` stands for `isNumberText()`, which asks JavaScript: `String(Number(text)) === text`. -/
 def isOfPlaceholder : Placeholder → Text → Bool
   | .string, _ => true
-  | .number, s => facts.writesNumber s
+  | .number, s => facts.isNumberText s
   | .bigint, s => isBigintText s
 
 /-- The loop over the separators -/
