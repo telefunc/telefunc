@@ -3,6 +3,6 @@ export async function onInvite(
   email: string,
   role: 'admin' | 'member',
 ) {
-  await sendInvite(email, role)
+  return await sendInvite(email, role)
 }
 ```

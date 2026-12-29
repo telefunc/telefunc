@@ -1,9 +1,11 @@
 ```tsx ts-only hide-menu
+import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import { onGetTodos } from './todos.telefunc'
+import { onLoad } from './todos.telefunc'
 
-const { data: todos } = useQuery({
-  queryKey: ['todos'],
-  queryFn: watch(onGetTodos),
-})
+export function Todos() {
+  const queryFn = watch(onLoad)
+  const { data } = useQuery({ queryKey: ['todos'], queryFn })
+  return data?.map(t => <p key={t.id}>{t.text}</p>)
+}
 ```

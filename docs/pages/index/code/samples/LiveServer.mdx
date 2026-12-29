@@ -1,9 +1,10 @@
 ```ts ts-only hide-menu
-export async function onGetTodos() {
-  return await db.orm.public.Todo.all().live()
-}
+import { db } from './prisma/db'
+import { getSignedInUser } from './getSignedInUser'
 
-export async function onAdd(text: string) {
-  await db.orm.public.Todo.create({ text })
+export async function onLoad() {
+  const userId = getSignedInUser().id
+  const mine = db.orm.public.Todo.where({ userId })
+  return await mine.all().live()
 }
 ```

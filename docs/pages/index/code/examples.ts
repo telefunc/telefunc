@@ -47,7 +47,7 @@ const examples: Example[] = [
   {
     name: 'Document',
     href: '/yjs',
-    browser: { file: 'Notes.tsx', Code: DocumentBrowser },
+    browser: { file: 'Notes.ts', Code: DocumentBrowser },
     server: { file: 'notes.telefunc.ts', Code: DocumentServer },
     text: 'Team lunch on Friday, at noon.\nWe meet at the entrance.',
   },

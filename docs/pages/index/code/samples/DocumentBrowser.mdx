@@ -1,9 +1,11 @@
-```tsx ts-only hide-menu
+```ts ts-only hide-menu
+import { EditorView } from '@codemirror/view'
+import { yCollab } from 'y-codemirror.next'
 import { onOpenNotes } from './notes.telefunc'
 
-const document = await onOpenNotes('friday')
-
-const editor = useEditor({
-  extensions: [Collaboration.configure({ document })],
-})
+const notes = await onOpenNotes('friday')
+const text = notes.getText('content')
+const extensions = [yCollab(text, null)]
+const doc = text.toString()
+new EditorView({ parent: document.body, doc, extensions })
 ```
