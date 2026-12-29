@@ -21,7 +21,7 @@ That's it.
 
 ## Example: collaborative editor
 
-A document lives in a <Link href="/room">room</Link>. Open it there, say how your app loads and saves it, and return both:
+A document lives in a <Link href="/room">room</Link>. Open it there, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
@@ -42,9 +42,8 @@ export async function onOpenDoc(docId: string) {
     load: () => db.docs.getBytes(docId), // Returns null for a new document
     save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
   })
-  Room.allow(room, { join: true, presence: true })
   Doc.allow(doc, { edit: true })
-  return { room, doc }
+  return { doc }
 }
 ```
 
@@ -58,15 +57,15 @@ import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
-  const opened = await onOpenDoc(docId)
-  const text = opened.doc.getText('content')
+  const { doc } = await onOpenDoc(docId)
+  const text = doc.getText('content')
 
   render(text.toString())
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
   // Return a cleanup callback for component unmount:
-  return () => close(opened)
+  return () => close(doc)
 }
 ```
 
@@ -77,7 +76,19 @@ Your server runs `save` about two seconds after an edit and when the last user l
 
 ## Show carets and pointers
 
-Join the room, and `doc.awareness(me)` is the document's Yjs `Awareness`, which editors use to show carets: everyone's, and yours under the name in your `meta`. `doc.awareness()` shows you the others' without joining. `doc.awareness(me)` needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>.
+Editors show carets from a Yjs `Awareness`. The document's is `doc.awareness()`: the carets of everyone who joined the room, under the name in their `meta`.
+
+To show yours too, return the room as well, and <Link href="/room#control-who-can-join-and-post">allow the page</Link> to join it:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+Room.allow(room, { join: true, presence: true })
+return { room, doc }
+```
+
+Then join, and pass `me`:
 
 ```ts
 // Editor.ts
@@ -135,7 +146,7 @@ export function RichEditor({ docId }: { docId: string }) {
   } = useSuspenseQuery({
     queryKey: ['doc', docId],
     queryFn: () => onOpenDoc(docId),
-    staleTime: 'static', // Never refetch: it would open the document again
+    staleTime: 'static', // No automatic refetch: it would open a second document
     gcTime: 0,
   })
   const [me, setMe] = useState<LocalParticipant>()
@@ -215,9 +226,40 @@ On a single server, a document synchronizes automatically across connected clien
 
 Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
 
-When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document loses its connection and emits `sync` with `false`. The user can go on writing. Call the telefunction again: it returns the same document, and sends what the user wrote meanwhile. If you show carets, join again and use `doc.awareness(me)` with the new `me`.
+Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call the telefunction again to go on with the same document:
 
-It emits `destroy` after `close()`, once `read` returned `false`, and after `Doc.close()`.
+```tsx
+// Editor.tsx
+// Environment: client
+
+import { useSyncExternalStore } from 'react'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { onOpenDoc } from './Editor.telefunc'
+
+export function Editor({ docId }: { docId: string }) {
+  const { data, refetch } = useSuspenseQuery({
+    queryKey: ['doc', docId],
+    queryFn: () => onOpenDoc(docId),
+    staleTime: 'static',
+    gcTime: 0,
+  })
+  const { doc } = data
+  const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
+  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
+
+  return (
+    <>
+      {!isConnected && <p>You're offline</p>}
+      {isClosed && <button onClick={() => refetch()}>Reconnect</button>}
+      <TextEditor doc={doc} />
+    </>
+  )
+}
+```
+
+The user can go on writing while it's closed, and what they wrote is sent once your telefunction runs again. If you show carets, join again and use `doc.awareness(me)` with the new `me`.
+
+Use `doc.onChange()` to run code when the text, `isConnected` or `isClosed` changes. Use `doc.onClose()` to learn why the document closed: its callback gets a `NetworkError` if the connection is gone, an `Abort` if `read` ended the access, and `null` after `close()` or `Doc.close()`.
 
 
 ## See also

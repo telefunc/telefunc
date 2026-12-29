@@ -12,7 +12,7 @@ The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) dete
 
 ## Usage
 
-A document lives in a [room](https://telefunc.com/room). Open it there, say how your app loads and saves it, and return both:
+A document lives in a [room](https://telefunc.com/room). Open it there, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
@@ -33,9 +33,8 @@ export async function onOpenDoc(docId: string) {
     load: () => db.docs.getBytes(docId), // Returns null for a new document
     save: (bytes) => db.docs.updateBytes(docId, bytes), // Updates the existing row
   })
-  Room.allow(room, { join: true, presence: true })
   Doc.allow(doc, { edit: true })
-  return { room, doc }
+  return { doc }
 }
 ```
 
@@ -49,19 +48,19 @@ import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
-  const opened = await onOpenDoc(docId)
-  const text = opened.doc.getText('content')
+  const { doc } = await onOpenDoc(docId)
+  const text = doc.getText('content')
 
   render(text.toString())
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
   // Call the returned cleanup on unmount to flush pending edits:
-  return () => close(opened)
+  return () => close(doc)
 }
 ```
 
-To show carets, join the room and give your editor `doc.awareness(me)`. `doc.awareness()` shows the others' carets without joining:
+To show the others' carets, give your editor `doc.awareness()`. To show yours too, `return { room, doc }`, allow the page to join with `Room.allow(room, { join: true, presence: true })`, and pass `me`:
 
 ```ts
 const me = await room.join({ meta: { name: 'Alice' } })
@@ -80,6 +79,8 @@ Doc.allow(doc, {
 ```
 
 A change that the `edit` function refuses, or that is too large to send, is undone on the page, and `doc.onError(callback)` tells you there. Once `read` returns `false`, the document closes on that page.
+
+Telefunc reconnects by itself. When your server restarts, or the user is offline for longer than `reconnectTimeout`, the document closes: `doc.isClosed` is `true`, and `doc.onChange(callback)` tells you. Call the telefunction again to go on with the same document, with what the user wrote meanwhile.
 
 Call `Doc.close({ room, name })` before you delete a document.
 
