@@ -118,7 +118,7 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
 - `checkInMs` is how often a server checks in, and the leases' times follow it (`server/common/liveness.ts`). It is short
   where only a missed check-in tells that a server is gone, and half an hour on Cloudflare, whose connections tell it.
 - `signs` is for a backend that isn't told when a server is gone: each server that runs a host shows one sign of life
-  for all its rooms, and those standing by watch for it (`redis/src/ServerSigns.ts`). It is a guess, which only starts
+  for all its rooms, and those standing by watch for it (`redis/src/hosting/ServerSigns.ts`). It is a guess, which only starts
   a takeover: the store still decides who hosts. Without it, a takeover waits for the end of the lease, which on Cloudflare the room's
   object ends once it knows that the server is gone.
 - `directoryPut()` writes one room's entry, with its tag and when it is due, at a new version: no put of any room
@@ -147,7 +147,7 @@ the read, announces senders before their messages and departures after their las
 updated roster. If a reliable message is gone for good, this server closes its views and releases the host. Other
 servers can keep the room open.
 
-**Redis's operation packet.** `OPERATION_LUA` (`redis/src/commands.ts`) takes a number of KEYS and ARGV that depends on
+**Redis's operation packet.** `OPERATION_LUA` (`redis/src/commands/commands.ts`) takes a number of KEYS and ARGV that depends on
 the operation. `operation.invoke()` in the same file alone lays them out past the script's fixed KEYS: the plan it sends
 (`OperationPacket`) gives the script the index of each entry's KEYS and ARGV. The lane commit's own KEYS and ARGV, which `commitLane()` and an operation share, can't drift: `COMMIT_KEYS`
 and `COMMIT_ARGS` name each slot once, and both its script and `commitInvocation()` are built from them.

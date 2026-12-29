@@ -40,10 +40,10 @@ import type {
   RoomSubscriptionSource,
   StaleIncarnation,
 } from '@telefunc/room/backend'
-import { decodeRetainedFrame } from './orderingFrame.js'
-import { addressOf, isCluster, type RedisClient } from './ioredis.js'
-import { staleStart } from './redisFailure.js'
-import type { Keep } from './KeepBudget.js'
+import { decodeRetainedFrame } from './ordering/orderingFrame.js'
+import { addressOf, isCluster, type RedisClient } from './connection/ioredis.js'
+import { staleStart } from './connection/redisFailure.js'
+import type { Keep } from './sending/KeepBudget.js'
 import {
   channelKey,
   directoryIndexKey,
@@ -61,16 +61,16 @@ import {
   commitRoute,
   type CommitChannels,
   type CommitRoute,
-} from './keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands.js'
-import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './orderRecord.js'
+} from './commands/keys.js'
+import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands/commands.js'
+import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './ordering/orderRecord.js'
 import { assert } from './assert.js'
-import { OutgoingMessage } from './messageId.js'
-import type { RedisConnection } from './RedisConnection.js'
-import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './RedisSubscriptions.js'
-import { RAW_COMMANDS } from './rawCommands.js'
-import { RedisServerSigns } from './ServerSigns.js'
-import type { KeptMessage, SendPlace } from './WaitingSends.js'
+import { OutgoingMessage } from './ordering/messageId.js'
+import type { RedisConnection } from './connection/RedisConnection.js'
+import { NO_LONGER_KEPT, type DeliveryFence, type Ordering, type ReadKept } from './subscriptions/RedisSubscriptions.js'
+import { RAW_COMMANDS } from './commands/rawCommands.js'
+import { RedisServerSigns } from './hosting/ServerSigns.js'
+import type { KeptMessage, SendPlace } from './sending/WaitingSends.js'
 
 /** A member an operation drops, with the lanes its order hash had and the
  *  binary lanes it retained when read. */

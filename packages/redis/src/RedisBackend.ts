@@ -10,14 +10,14 @@ import type {
 } from 'telefunc/__internal'
 import { isLossy, planeKey, reportBroadcastDeliveryLost, servePlane } from 'telefunc/__internal'
 import type { RoomPlaneKey } from '@telefunc/room/backend'
-import { REDIS_COMMANDS } from './commands.js'
-import type { Keep } from './KeepBudget.js'
-import { broadcastChannel, broadcastKeptKeys, broadcastSequenceKey } from './keys.js'
-import type { RedisConnection } from './RedisConnection.js'
-import { NO_LONGER_KEPT } from './RedisSubscriptions.js'
+import { REDIS_COMMANDS } from './commands/commands.js'
+import type { Keep } from './sending/KeepBudget.js'
+import { broadcastChannel, broadcastKeptKeys, broadcastSequenceKey } from './commands/keys.js'
+import type { RedisConnection } from './connection/RedisConnection.js'
+import { NO_LONGER_KEPT } from './subscriptions/RedisSubscriptions.js'
 import { RedisRoomDriver } from './RedisRoomDriver.js'
-import { OutgoingMessage } from './messageId.js'
-import type { KeptMessage, SendPlace } from './WaitingSends.js'
+import { OutgoingMessage } from './ordering/messageId.js'
+import type { KeptMessage, SendPlace } from './sending/WaitingSends.js'
 
 /** The installed backend: Broadcast on `connection`, and Room's driver,
  *  built on the same connection. */

@@ -1,7 +1,7 @@
 export { globalObject }
 
 import type { BackendError } from 'telefunc/__internal'
-import type { ClientState, RedisClient, SocketState } from './ioredis.js'
+import type { ClientState, RedisClient, SocketState } from './connection/ioredis.js'
 
 /** The state the package keeps on `globalThis`, which two module graphs of one process (a
  *  dev server's) share. */
