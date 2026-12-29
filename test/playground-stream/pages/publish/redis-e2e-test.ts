@@ -105,17 +105,17 @@ function testBroadcastRedisPublishLimit() {
 }
 
 function testBroadcastRedisSubscriberDropped() {
-  type Dropped = { received: { text: number[]; binary: number[] }; opened: number; bugs: string[] }
-  const all = Array.from({ length: 300 }, (_, i) => i)
-  const outsideGap = all.filter((i) => i < 100 || i >= 200)
+  type Dropped = { received: number[]; opened: number; bugs: string[] }
+  const all = Array.from({ length: 600 }, (_, i) => i)
+  const outsideGap = all.filter((i) => i < 200 || i >= 400)
 
-  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: each arrives, once", async () => {
+  test("broadcast: Redis drops a server's subscriber connection during publishes of both kinds: each arrives once in publish order", async () => {
     await navigate(`${getServerUrl()}/publish`)
     await page.click('#test-redis-subscriber-dropped')
     await autoRetry(
       async () => {
         expect(await getResult<Dropped>('#redis-subscriber-dropped-result')).deep.equal({
-          received: { text: all, binary: all },
+          received: all,
           opened: 2,
           bugs: [],
         })
@@ -131,7 +131,7 @@ function testBroadcastRedisSubscriberDropped() {
     await autoRetry(
       async () => {
         expect(await getResult<Dropped>('#redis-subscriber-dropped-result')).deep.equal({
-          received: { text: outsideGap, binary: outsideGap },
+          received: outsideGap,
           opened: 4,
           bugs: ['rejected', 'thrown'],
         })

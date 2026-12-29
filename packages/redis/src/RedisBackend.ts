@@ -70,6 +70,7 @@ class RedisBackend implements BroadcastDriver {
     const channel = broadcastChannel(this.connection.prefix, route)
     return this.connection.subscriptions.subscribe({
       channel,
+      broadcastKey: route.key,
       invalidationChannel: null,
       frames: {
         fanIn: false,

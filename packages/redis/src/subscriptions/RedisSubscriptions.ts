@@ -24,7 +24,7 @@ import {
   type SubscriberSocket,
 } from '../connection/ioredis.js'
 import { keptMsMax } from '../sending/KeepBudget.js'
-import { LaneHistory, type LaneFrame, type LaneRoute } from '../ordering/LaneHistory.js'
+import { LaneHistory, replayInOrder, type LaneFrame, type LaneRoute, type Replay } from '../ordering/LaneHistory.js'
 import { decodeLaneFrame } from '../ordering/orderingFrame.js'
 import type { KeptAfter } from '../commands/commands.js'
 import { isSameId } from '../ordering/messageId.js'
@@ -68,6 +68,7 @@ type ReadKept = (laneKey: string, after: number) => Promise<KeptAfter>
 /** Where an attempt's frames arrive, what they carry, how it orders
  *  them, and whom it delivers to. */
 type RedisAttemptOptions = {
+  broadcastKey?: string
   channel: string
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
   invalidationChannel: string | null
@@ -163,8 +164,8 @@ class RedisSubscriptions {
   private readonly holders = new Map<string, Holder>()
   /** The channels some attempt started or stopped needing since the last sync read them. */
   private changedChannels = new Set<string>()
-  /** The attempts that may await confirmation; a sync confirms those its connection covers. */
-  private readonly unconfirmed = new Set<RedisAttempt>()
+  /** A successful read waits here if the other kind of its key needs a retry. */
+  private readonly unconfirmed = new Map<RedisAttempt, Replay | undefined>()
   /** Attempts never ready yet, counted down a microtask after: at 0, no send waits for one. */
   private establishingCount = 0
   private socket: SocketState = { phase: 'idle' }
@@ -198,7 +199,7 @@ class RedisSubscriptions {
         this.changedChannels.add(channel)
       }
     }
-    this.unconfirmed.add(attempt)
+    this.unconfirmed.set(attempt, undefined)
     if (this.socket.phase === 'connected') this.syncChannels()
     else if (this.socket.phase === 'idle') void this.connect()
     return attempt
@@ -375,7 +376,7 @@ class RedisSubscriptions {
   reread(attempt: RedisAttempt): void {
     if (attempt.state() !== 'ready') return
     attempt.reread()
-    this.unconfirmed.add(attempt)
+    this.unconfirmed.set(attempt, undefined)
     this.syncChannels()
   }
 
@@ -383,7 +384,7 @@ class RedisSubscriptions {
     this.disconnect()
     for (const attempt of this.attempts()) {
       attempt.lose(error)
-      this.unconfirmed.add(attempt)
+      this.unconfirmed.set(attempt, undefined)
     }
   }
 
@@ -515,21 +516,42 @@ class RedisSubscriptions {
   /** Confirms the attempts `subscribed` covers. An attempt made during a
    *  SUBSCRIBE waits for the sync it queued. */
   private async confirmCovered(connection: ConnectedSocket): Promise<void> {
-    const covered: RedisAttempt[] = []
-    for (const attempt of this.unconfirmed) {
+    const groups = new Map<string | RedisAttempt, RedisAttempt[]>()
+    for (const attempt of this.unconfirmed.keys()) {
       if (!attempt.awaitsConfirmation()) {
         this.unconfirmed.delete(attempt)
       } else if (attempt.channels.every((channel) => connection.subscribed.has(channel))) {
-        this.unconfirmed.delete(attempt)
-        covered.push(attempt)
+        let key: string | undefined
+        if (attempt.state() === 'away') key = attempt.broadcastKey
+        getOrCreate(groups, key ?? attempt, () => []).push(attempt)
       }
     }
-    await Promise.all(covered.map((attempt) => this.confirm(attempt, connection)))
+    await Promise.all([...groups.values()].map((group) => this.confirmTogether(group, connection)))
+  }
+
+  /** Only the kinds of one Broadcast key resuming together wait for one another. */
+  private async confirmTogether(group: RedisAttempt[], connection: ConnectedSocket): Promise<void> {
+    const read = async (attempt: RedisAttempt) => {
+      const ready = this.unconfirmed.get(attempt)
+      this.unconfirmed.delete(attempt)
+      return ready ?? this.confirm(attempt, connection)
+    }
+    const results = await Promise.all(group.map(read))
+    if (!this.isCurrent(connection.id)) return
+    const retry = group.some((attempt) => this.unconfirmed.has(attempt))
+    const lanes: Replay[] = []
+    for (const [i, attempt] of group.entries()) {
+      const ready = results[i]
+      if (!ready || !attempt.awaitsConfirmation()) continue
+      if (retry) this.unconfirmed.set(attempt, ready)
+      else lanes.push(ready)
+    }
+    replayInOrder(lanes)
   }
 
   /** Its channels are subscribed on a live connection: ready from where each lane stands
    *  now, unless its incarnation is no longer open. */
-  private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<void> {
+  private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<Replay | void> {
     const { ordering } = attempt
     if (ordering === 'relay') return attempt.confirmRelays()
     let starts: Starts | 'ended' | null
@@ -562,7 +584,7 @@ class RedisSubscriptions {
   }
 
   private retryRead(attempt: RedisAttempt, error: unknown): void {
-    this.unconfirmed.add(attempt)
+    this.unconfirmed.set(attempt, undefined)
     if (this.readRetry !== null) return
     if (!this.readFailureReported) {
       this.readFailureReported = true
@@ -602,6 +624,7 @@ class RedisSubscriptions {
 class RedisAttempt extends DriverAttempt implements LaneRoute {
   readonly channel: string
   readonly invalidationChannel: string | null
+  readonly broadcastKey: string | undefined
   readonly ordering: Ordering
   readonly channels: readonly string[]
   readonly holder: Holder
@@ -639,6 +662,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   constructor({
     owner,
+    broadcastKey,
     channel,
     invalidationChannel,
     frames,
@@ -651,6 +675,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }: Omit<RedisAttemptOptions, 'holder'> & { owner: RedisSubscriptions; holder: Holder }) {
     super()
     this.owner = owner
+    this.broadcastKey = broadcastKey
     this.channel = channel
     this.invalidationChannel = invalidationChannel
     this.frames = frames
@@ -851,7 +876,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   /** Its lanes start at `starts`; a lane missing from them has no commit yet. A first
    *  establish promises nothing from before it is ready. After a loss, each lane goes on
    *  from what it delivered, and its consumers are told of `losses` first. */
-  markReady({ authority, starts }: Starts, losses: ReadonlyMap<string, Loss>): void {
+  *markReady({ authority, starts }: Starts, losses: ReadonlyMap<string, Loss>): Replay {
     if (!this.awaitsConfirmation()) return
     const resuming = this.state() === 'away'
     const now = historyOf(authority)
@@ -872,7 +897,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
       // A consumer may close the lane.
       if (this.state() !== 'ready') return
       const start = starts.get(laneKey)
-      this.laneOf(laneKey).establish(this, { start, early: early.get(laneKey) ?? [], resuming, history: now })
+      yield* this.laneOf(laneKey).replay(this, { start, early: early.get(laneKey) ?? [], resuming, history: now })
     }
   }
 
