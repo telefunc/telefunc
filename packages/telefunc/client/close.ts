@@ -62,16 +62,17 @@ function hasNothingToClose(value: unknown): boolean {
 
 /** What `close(value)` ends: `value`, and what is in it, looking only into plain objects and arrays. */
 function closablesIn(value: unknown): Closable[] {
-  const reached = new Set<object>()
-  collectObjects(value, reached)
-  return [...reached].filter(isClosable)
+  const closables: Closable[] = []
+  collectClosables(value, new Set(), closables)
+  return closables
 }
 
-function collectObjects(value: unknown, reached: Set<object>): void {
+function collectClosables(value: unknown, reached: Set<object>, closables: Closable[]): void {
   if (!isObjectOrFunction(value) || reached.has(value)) return
   reached.add(value)
+  if (isClosable(value)) closables.push(value)
   if (!isContainer(value)) return
-  for (const item of Object.values(value)) collectObjects(item, reached)
+  for (const item of Object.values(value)) collectClosables(item, reached, closables)
 }
 
 function isContainer(value: unknown): value is object {
