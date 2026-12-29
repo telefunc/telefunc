@@ -91,6 +91,16 @@ class RoomHeartbeat {
     if (this.timer && !this.hosting.owes) this.beatEvery(getRoomPlane().checkInMs)
   }
 
+  /** A check-in between two beats: one that fails is tried again as a beat is. */
+  async checkInNow(): Promise<void> {
+    try {
+      await this.checkIn()
+    } catch (error) {
+      reportRoomError(error)
+      this.sooner()
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.ticking) return
     this.ticking = true
@@ -105,7 +115,7 @@ class RoomHeartbeat {
   /** At each beat, and once the control lane delivers again after a loss: this server's
    *  lease may have lapsed meanwhile, and what the lane dropped is found as any lost event
    *  is. */
-  async checkIn(): Promise<void> {
+  private async checkIn(): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
     const check = await this.hosting.checkIn()

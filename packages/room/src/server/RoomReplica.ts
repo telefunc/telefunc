@@ -560,7 +560,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'roster-needed':
         return void this.authority.refreshMembers().catch(reportRoomError)
       case 'deliveries-lost':
-        return void this.heartbeat.checkIn().catch(reportRoomError)
+        return void this.heartbeat.checkInNow()
       case 'lanes-changed':
         this.staleReads.lanesChanged()
         return this.heartbeat.update()
