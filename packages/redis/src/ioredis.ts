@@ -175,10 +175,9 @@ class StoreRequest extends Command {
         this.args[0] = this.script.lua
       }
     }
-    const bytes = frameBytes(this.name, this.args)
     // A socket that isn't a Node stream gets the frame whole.
-    if (bytes <= SLICE_BYTES || !(socket instanceof Writable)) return super.toWritable(socket)
-    const slices = slicesOf(framePieces(this.name, this.args), bytes)
+    if (fitsASlice(this.args) || !(socket instanceof Writable)) return super.toWritable(socket)
+    const slices = slicesOf(framePieces(this.name, this.args))
     const last = slices.pop()
     assert(last !== undefined)
     // ioredis writes what this returns right after, so the frame reaches
@@ -188,18 +187,16 @@ class StoreRequest extends Command {
   }
 }
 
-/** The length in bytes of the RESP frame of a command `name` with `args`, as ioredis
- *  writes it: each argument is `$<length>\r\n<argument>\r\n`. */
-function frameBytes(name: string, args: readonly unknown[]): number {
-  let bytes = Buffer.byteLength(frameHead(name, args), 'utf8')
-  for (const arg of args) {
-    const length = Buffer.byteLength(argument(arg), 'utf8')
-    bytes += String(length).length + length + 5
-  }
-  return bytes
+/** Whether a command's `args` surely fit in a slice: UTF-8 takes at most 3 bytes for each unit of a
+ *  string's length. Measuring each would cost more than writing a small one. */
+function fitsASlice(args: readonly unknown[]): boolean {
+  let length = 0
+  for (const arg of args) length += argument(arg).length
+  return length * 3 <= SLICE_BYTES
 }
 
-/** The RESP frame of a command `name` with `args`, as the pieces ioredis joins. */
+/** The RESP frame of a command `name` with `args`, as the pieces ioredis joins: each argument is
+ *  `$<length>\r\n<argument>\r\n`. */
 function framePieces(name: string, args: readonly unknown[]): (string | Buffer)[] {
   const pieces: (string | Buffer)[] = [frameHead(name, args)]
   for (const arg of args) {
@@ -220,7 +217,7 @@ function argument(arg: unknown): string | Buffer {
 
 /** The frame's pieces as slices of at most `SLICE_BYTES`: a piece longer than a
  *  slice is cut into views of itself. */
-function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[] {
+function slicesOf(pieces: readonly (string | Buffer)[]): Buffer[] {
   const slices: Buffer[] = []
   let pending: Buffer[] = []
   let pendingBytes = 0
@@ -244,7 +241,6 @@ function slicesOf(pieces: readonly (string | Buffer)[], bytes: number): Buffer[]
     }
   }
   if (pendingBytes > 0) flush()
-  assert(slices.reduce((sum, slice) => sum + slice.length, 0) === bytes)
   return slices
 }
 
