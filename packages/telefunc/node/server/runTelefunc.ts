@@ -283,6 +283,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
+  if (!requestContext.uploadOver) return response
   return { ...response, uploadOver: requestContext.uploadOver }
 }
 

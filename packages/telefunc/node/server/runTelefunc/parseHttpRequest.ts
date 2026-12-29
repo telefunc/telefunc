@@ -34,7 +34,7 @@ import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from 
 import { toPathKey } from '../../../utils/pathKey.js'
 import type { Telefunction } from '../types.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
-import { callTooLarge, type CallTooLarge } from './callTooLarge.js'
+import { STATUS_BODY_TOO_LARGE } from '../../../shared/constants.js'
 
 type RunContext = {
   request: Request
@@ -291,6 +291,16 @@ async function readText(
   const text = await decodeTextChunks(chunks, maxPayloadSize)
   if (text === null) return refuse(`over ${maxPayloadSize}`)
   return text
+}
+
+/** Refuses a call over `config.maxPayloadSize`. The page's error quotes `body`. */
+type CallTooLarge = { kind: 'tooLarge'; body: string }
+
+function callTooLarge(size: string, maxPayloadSize: number): CallTooLarge {
+  return {
+    kind: 'tooLarge',
+    body: `${STATUS_BODY_TOO_LARGE}: ${size} bytes encoded, the server accepts ${maxPayloadSize} at most`,
+  }
 }
 
 type Envelope =
