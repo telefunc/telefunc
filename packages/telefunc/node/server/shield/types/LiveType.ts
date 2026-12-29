@@ -22,7 +22,7 @@ class LiveType implements Type {
 
   check(value: unknown, check: Check): Mismatch | undefined {
     // A page can write an object that looks like one.
-    if (!check.isLive(value)) return new Mismatch(value, this)
+    if (!check.live.has(value)) return new Mismatch(value, this)
     return this.value.check(value, check)
   }
 

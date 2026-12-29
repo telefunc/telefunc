@@ -28,18 +28,23 @@ class ObjectType extends CompoundType<ObjectTypes> {
 
   check(value: unknown, check: Check): Mismatch | undefined {
     if (!isPlainObject(value)) return new Mismatch(value, this)
-    const { fields } = this.inner
+    const { fields, indexes = [] } = this.inner
     for (const [key, type] of fields) {
       const refusal = type.check(getOwn(value, key), check)
       if (refusal) return refusal.at(key)
     }
     for (const key of Object.keys(value)) {
       if (fields.has(key)) continue
-      const types = this.getTypes(key)
-      if (types.length === 0) check.foundUndeclared = true
-      const refusing = types.find((type) => !check.accepts(type, value[key]))
-      const refusal = refusing?.check(value[key], check)
-      if (refusal) return refusal.atUnknownKey(key)
+      const field = value[key]
+      let declared = false
+      for (const index of indexes) {
+        if (!matchesKey(index, key)) continue
+        declared = true
+        if (isObject(field) && check.accepts(index.value, field)) continue
+        const refusal = index.value.check(field, check)
+        if (refusal) return refusal.atUnknownKey(key)
+      }
+      if (!declared) check.foundUndeclared = true
     }
     return undefined
   }
@@ -56,14 +61,15 @@ class ObjectType extends CompoundType<ObjectTypes> {
 
   /** The types of the field at `key`: several if it fits several index signatures, none if it isn't declared */
   getTypes(key: string): readonly Type[] {
-    const { fields, indexes } = this.inner
+    const { fields, indexes = [] } = this.inner
     const type = fields.get(key)
     if (type) return [type]
-    // An app that copies the fields of a `Record` would give its object another prototype
-    if (!indexes || key === '__proto__') return []
-    return indexes.filter((index) => index.key.fits(key)).map((index) => index.value)
+    return indexes.filter((index) => matchesKey(index, key)).map((index) => index.value)
   }
 }
+
+// An app that copies the fields of a `Record` would give its object another prototype
+const matchesKey = (index: Index, key: string) => key !== '__proto__' && index.key.fits(key)
 
 /** Whether the type of a field tells objects apart: `type: 'circle'` */
 function isTag(type: Type): boolean {
