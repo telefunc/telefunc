@@ -1,0 +1,138 @@
+// A doc of `@telefunc/yjs` between servers, on Redis and Valkey: one server at a time saves it, and none once it is
+// closed.
+import type { Redis } from 'ioredis'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import * as Y from 'yjs'
+import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
+import { atAnotherServer } from '../test/servers.js'
+import { endReached, reached, runs, STORES } from '../test/stores.js'
+
+afterAll(() => endReached())
+afterEach(() => void vi.useRealTimers())
+
+/** How often a server asks who is there (`ServerSigns.ts`). */
+const ROUND_MS = 3_000
+
+/** The app of the other server: it keeps the doc where `openHere()` does. */
+const OTHER_APP = `
+const { Doc } = await import('@telefunc/yjs')
+const { setTimeout: sleep } = await import('node:timers/promises')
+const app = new Redis({ host: process.argv[1] })
+const room = await Room.getOrCreate(id)
+let saves = 0
+const doc = await Doc.open({
+  room,
+  name: 'text',
+  load: () => app.getBuffer('app:' + id),
+  save: (bytes) => (saves++, app.set('app:' + id, Buffer.from(bytes))),
+})
+const text = doc.getText()
+const holds = async (word) => {
+  while (!text.toString().includes(word)) await sleep(10)
+}`
+
+/** The doc on this server, and how often this server saved it. */
+async function openHere(admin: Redis, id: string) {
+  const saved = { times: 0 }
+  const room = await Room.getOrCreate(id)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => admin.getBuffer(`app:${id}`),
+    async save(bytes) {
+      saved.times++
+      await admin.set(`app:${id}`, Buffer.from(bytes))
+    },
+  })
+  return { room, saved, text: doc.getText() }
+}
+
+async function storedText(admin: Redis, id: string): Promise<string | null> {
+  const bytes = await admin.getBuffer(`app:${id}`)
+  if (!bytes) return null
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, bytes)
+  return doc.getText().toString()
+}
+
+describe.runIf(runs)('a doc that two servers have open', () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: is saved by one of them, with the edits of both`, async () => {
+      const admin = await reached(store)
+      const id = `doc-saved-${i}`
+      const { saved, text } = await openHere(admin, id)
+      const elsewhere = atAnotherServer(
+        String(admin.options.host),
+        id,
+        `${OTHER_APP}
+text.insert(0, 'eggs ')
+await holds('milk')
+await sleep(2_500)
+console.log(saves)`,
+      )
+      await vi.waitFor(() => expect(text.toString()).toBe('eggs '), 10_000)
+      text.insert(0, 'milk ')
+      const [savesElsewhere] = await elsewhere
+      const stored = await storedText(admin, id)
+      admin.disconnect()
+
+      expect({ stored, saves: saved.times, savesElsewhere }).toEqual({
+        stored: 'milk eggs ',
+        saves: 1,
+        savesElsewhere: '0',
+      })
+    }, 60_000)
+
+    it(`${store.name}: is saved by the other once the one that saved it is gone`, async () => {
+      const admin = await reached(store)
+      const id = `doc-taken-over-${i}`
+      const elsewhere = atAnotherServer(
+        String(admin.options.host),
+        id,
+        `${OTHER_APP}
+await app.set('opened:' + id, '')
+await holds('milk')`,
+      )
+      await vi.waitFor(async () => expect(await admin.exists(`opened:${id}`)).toBe(1), 10_000)
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      const { saved, text } = await openHere(admin, id)
+      text.insert(0, 'milk')
+      await elsewhere
+      const savesBefore = saved.times
+      await admin.del(await admin.keys('tf:0:{servers}:*'))
+      vi.advanceTimersByTime(ROUND_MS)
+      vi.advanceTimersByTime(ROUND_MS)
+      vi.useRealTimers()
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
+      admin.disconnect()
+
+      expect({ savesBefore, saves: saved.times }).toEqual({ savesBefore: 0, saves: 1 })
+    }, 60_000)
+
+    it(`${store.name}: is saved by neither once it is closed, so the app can delete it`, async () => {
+      const admin = await reached(store)
+      const id = `doc-closed-${i}`
+      const elsewhere = atAnotherServer(
+        String(admin.options.host),
+        id,
+        `${OTHER_APP}
+const destroyed = new Promise((resolve) => doc.on('destroy', resolve))
+text.insert(0, 'eggs ')
+await destroyed
+await sleep(2_500)
+console.log(saves)`,
+      )
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs '), 10_000)
+      const { room, saved, text } = await openHere(admin, id)
+      text.insert(0, 'milk ')
+      await Doc.close({ room, name: 'text' })
+      await admin.del(`app:${id}`)
+      const [savesElsewhere] = await elsewhere
+      const stored = await storedText(admin, id)
+      admin.disconnect()
+
+      expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '1' })
+    }, 60_000)
+  }
+})

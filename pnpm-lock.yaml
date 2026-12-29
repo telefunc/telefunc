@@ -340,6 +340,9 @@ importers:
       '@telefunc/room':
         specifier: workspace:*
         version: link:../room
+      '@telefunc/yjs':
+        specifier: workspace:*
+        version: link:../yjs
       ioredis:
         specifier: 5.10.1
         version: 5.10.1
@@ -349,6 +352,9 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      yjs:
+        specifier: ^13.6.33
+        version: 13.6.33
 
   packages/room:
     dependencies:
