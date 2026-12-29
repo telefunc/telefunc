@@ -2,13 +2,7 @@ export { Servers }
 
 import type { PartEnd, PartOwner, RoomPart } from '@telefunc/room/__internal/server'
 import { openPart } from '@telefunc/room/__internal/server'
-import {
-  createDeferred,
-  handleCallbackBug,
-  isChannelOverflowError,
-  markHandled,
-  raceTimeout,
-} from 'telefunc/__internal'
+import { createDeferred, handleCallbackBug, isChannelOverflowError, raceTimeout } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
 import type { ServerCarets } from '../carets/ServerCarets.js'
@@ -125,7 +119,6 @@ class Servers implements PartOwner {
   async agree(): Promise<void> {
     while (this.agreeing) await this.agreeing
     this.agreeing = this.agreeOnce()
-    void markHandled(this.agreeing)
     try {
       await this.agreeing
     } finally {

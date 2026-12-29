@@ -19,9 +19,8 @@ import { Servers } from './Servers.js'
 
 /** `page` names the page, as it does for the rooms it was returned. */
 type PageConnection = { page: string; channel: ServerChannel; held: Doc }
-/** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
- *  one that `isNews`. */
-type Edit = { update: Uint8Array; origin: unknown; isNews: boolean }
+/** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. */
+type Edit = { update: Uint8Array; origin: unknown }
 
 const HOME: unique symbol = Symbol.for('telefunc.yjs.home')
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
@@ -145,8 +144,8 @@ class ServerDoc {
     if (this.hasEnded) return
     this.heldDocs.apply(update, origin)
     // Of what was stored when it was opened, the others are told only what they lack
-    const isNews = origin !== Servers && !(origin === DocStorage && this.isOpening)
-    this.edits.push({ update, origin, isNews })
+    if (origin === DocStorage && this.isOpening) return
+    this.edits.push({ update, origin })
     this.tick.due()
   }
 
@@ -175,7 +174,7 @@ class ServerDoc {
   }
 
   private tellServers(edits: Edit[], carets: Caret[]): void {
-    const news = edits.filter(({ isNews }) => isNews)
+    const news = edits.filter(({ origin }) => origin !== Servers)
     if (news.length === 0 && carets.length === 0) return
     const [first, ...rest] = updatesWithin(this.servers.maxEditBytes, news)
     this.servers.publish(first, carets)
