@@ -373,10 +373,11 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
     },
     listenBinary: (listener: Listener) => toServer.listen(listener),
     abort() {},
-    async close() {},
+    close: async () => null,
   }
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
-  const serverEnd = new ConnectedPage(server, serverChannel, permissions[edits], { onCaret() {}, onWatch() {} })
+  const noCarets = { onCaret() {}, onWatch() {}, metaOf: () => undefined }
+  const serverEnd = new ConnectedPage(server, serverChannel, permissions[edits], noCarets)
   serverEnd.listen()
   const channel = {
     isClosed: false,
