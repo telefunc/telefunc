@@ -6,7 +6,7 @@ import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setAbortController } from '../../../client/abort.js'
-import { setCloseHandler, addCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
+import { setCloseHandlers, addCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -65,8 +65,8 @@ async function runDirect(
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context }
   const ret = ownLiveValues(value, call, new WeakMap())
   // As over HTTP, `close()` and `abort()` take what the call returned.
-  if (isObjectOrFunction(ret)) {
-    if (Object.isExtensible(ret)) setAbortController(ret, abort.controller)
+  if (isObjectOrFunction(ret) && Object.isExtensible(ret)) {
+    setAbortController(ret, abort.controller)
     addCloseHandlers(ret, [])
   }
   return ret
@@ -149,7 +149,7 @@ function ownReads(
   const value = toValue(generator)
   // The GC registry keeps `close`, which keeps the generator, not `value`.
   ownValue(value, { close, abort: reading.abort, onEnd }, call)
-  setCloseHandler(value, close)
+  setCloseHandlers(value, [close])
   return value
 }
 
@@ -175,7 +175,7 @@ function ownPromise(source: Promise<unknown>, call: DirectCall, owned: WeakMap<o
   // Settled, it has nothing left to abort; this also handles a rejection the caller never awaits.
   promise.then(forgetAbort, forgetAbort)
   const closeValue = isPendingCall(source) ? addAsyncGeneratorMethods(promise, { stop: close }) : close
-  setCloseHandler(promise, closeValue)
+  setCloseHandlers(promise, [closeValue])
   return promise
 }
 

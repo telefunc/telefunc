@@ -4,7 +4,7 @@ import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.j
 import { assertUsage } from '../../utils/assert.js'
 import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
 import { setAbortController } from '../abort.js'
-import { setCloseHandler } from '../close.js'
+import { setCloseHandlers } from '../close.js'
 
 /** Augment a promise with the AsyncGenerator interface
  *  so `for await...of` works directly without an intermediate `await`. */
@@ -23,9 +23,11 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   // resolvedGen.catch: suppresses unhandledRejection on the monitoring branch only —
   // the rejection still propagates through every awaited path (.next, .return, .throw).
   resolvedGen.catch(() => {})
-  setCloseHandler(promise, () => {
-    void resolvedGen.then((g) => g.return(undefined)).catch(() => {})
-  })
+  setCloseHandlers(promise, [
+    () => {
+      void resolvedGen.then((g) => g.return(undefined)).catch(() => {})
+    },
+  ])
 
   addAsyncGeneratorMethods(promise, { getGenerator: () => resolvedGen })
 }
