@@ -9,6 +9,7 @@ import { FoundTypes, inside, type At } from './FoundTypes.js'
 import { FunctionReader } from './FunctionReader.js'
 import { getConstraint } from './getConstraint.js'
 import { ListReader } from './ListReader.js'
+import type { Field } from './Declarations.js'
 import type { Program } from './Program.js'
 
 /** The method that gives the items of a `Map`, `[key, value]`, and of a `Set` */
@@ -63,14 +64,14 @@ class TypeReader {
   }
 
   private async readUnion(union: UnionType, at: At): Promise<Entry | Ref> {
-    const [members, signatures, name] = await Promise.all([
-      union.getTypes(),
-      this.program.checker.getSignaturesOfType(union, SignatureKind.Call),
-      union.getAliasSymbol(),
-    ])
+    const [members, name] = await Promise.all([union.getTypes(), union.getAliasSymbol()])
     this.found.addFiles([name])
-    // `isTest ? sendFake : send` is called as both
-    if (signatures.length > 0) return this.functions.read(signatures, at)
+    // Spares the question for most unions
+    if (!members.some(({ flags }) => flags & TypeFlags.Primitive)) {
+      const signatures = await this.program.checker.getSignaturesOfType(union, SignatureKind.Call)
+      // `isTest ? sendFake : send` is called as both
+      if (signatures.length > 0) return this.functions.read(signatures, at)
+    }
     const isBoolean = members.filter((member) => member.isBooleanLiteralType()).length === 2
     const refs = members.map(async (member) => {
       if (isBoolean && member.isBooleanLiteralType()) return 'boolean'
@@ -104,17 +105,20 @@ class TypeReader {
 
   private async readFields(type: Type, properties: readonly Symbol[], at: At): Promise<Entry | Ref> {
     this.found.addFiles(properties)
-    const [indexInfos, fields] = await Promise.all([
+    const [indexInfos, declared] = await Promise.all([
       this.program.checker.getIndexInfosOfType(type),
-      this.program.declarations.filterPublic(properties),
+      this.getFields(properties),
     ])
+    // No object has such a field. Whether it's private may be in a file of 20 MB, as for the `JsonNull` of a Prisma client.
+    if (declared.some((field) => field.type.flags & TypeFlags.Never)) return 'never'
+    const fields = await this.program.declarations.filterPublic(declared)
     if (fields.length === 0 && indexInfos.length === 0) {
       // For example a `Promise`: no page can send what it is.
       if (properties.length > 0) return 'never'
       if (await this.isEmptyObject(type)) return 'nonNullish'
       return this.found.giveUp(type, at, 'can only be checked by TypeScript')
     }
-    const entry: Entry = { kind: 'object', fields: await this.readSymbols(fields, at) }
+    const entry: Entry = { kind: 'object', fields: await this.addFields(fields, at) }
     if (indexInfos.length === 0) return entry
     const indexes = indexInfos.map(async ({ keyType, valueType }) => ({
       key: await this.found.addKey(keyType, at),
@@ -146,14 +150,18 @@ class TypeReader {
   private async readMarker(marker: Symbol, at: At): Promise<Record<string, Ref>> {
     const { checker } = this.program
     const later = await checker.getPropertiesOfType(await checker.getTypeOfSymbol(marker))
-    return this.readSymbols(later, { ...at, position: 'message' })
+    return this.addFields(await this.getFields(later), { ...at, position: 'message' })
   }
 
-  private async readSymbols(symbols: readonly Symbol[], at: At): Promise<Record<string, Ref>> {
-    if (symbols.length === 0) return {}
+  private async getFields(symbols: readonly Symbol[]): Promise<Field[]> {
+    if (symbols.length === 0) return []
     const types = await this.program.checker.getTypeOfSymbol(symbols)
-    const refs = symbols.map(async ({ name }, i): Promise<[string, Ref]> => {
-      return [name, await this.found.add(getAt(types, i), inside(at, name))]
+    return symbols.map((symbol, i) => ({ symbol, type: getAt(types, i) }))
+  }
+
+  private async addFields(fields: readonly Field[], at: At): Promise<Record<string, Ref>> {
+    const refs = fields.map(async ({ symbol: { name }, type }): Promise<[string, Ref]> => {
+      return [name, await this.found.add(type, inside(at, name))]
     })
     return Object.fromEntries(await Promise.all(refs))
   }

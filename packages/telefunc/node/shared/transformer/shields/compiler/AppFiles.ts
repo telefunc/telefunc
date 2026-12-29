@@ -14,6 +14,8 @@ type Changes = { changed: string[]; deleted: string[]; times: Times }
 /** For a file that may have changed since TypeScript read it: it counts as changed at the next look. */
 const UNKNOWN = -1
 
+const DECLARATION_FILE = /\.d\.[cm]?ts$/
+
 /** The files in a loaded TypeScript program that can change while the app is developed: when each was last changed, and
  *  what it imports. They're the app's own files, and those of packages that declare a type of a telefunction: the client of
  *  an ORM can be generated into `node_modules`. */
@@ -72,13 +74,15 @@ class AppFiles {
       const imports = await getOrCreate(this.imports, added, () => this.readImports(added))
       await Promise.all(imports.map(add))
     }
-    const global = [...this.times.keys()].filter((file) => file === this.tsconfig || file.endsWith('.d.ts'))
+    const global = [...this.times.keys()].filter((file) => file === this.tsconfig || DECLARATION_FILE.test(file))
     await Promise.all([file, ...global, ...declaring].map(add))
     found.delete(file)
     return [...found]
   }
 
   private async readImports(file: string): Promise<string[]> {
+    // The client of an ORM can be 20 MB. The types that such a file imports are found where they're declared.
+    if (DECLARATION_FILE.test(file)) return []
     const { compiled } = this
     const source = await compiled.getSourceFile(file)
     const specifiers = source?.imports.filter(isStringLiteral) ?? []

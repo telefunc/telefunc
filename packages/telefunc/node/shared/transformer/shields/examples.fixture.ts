@@ -376,6 +376,13 @@ export function onCall(a: Pick<Point, 'x'>, b?: Point) {}`,
     refused: ["{ x: 'a' }", '{ x: 1 }, { x: 1 }'],
   },
   {
+    name: 'an object with a field that has no value',
+    code: `class JsonNull { private type!: never; id = 1 }
+export function onCall(a: string | JsonNull | { gone: never }) {}`,
+    accepted: ["'a'"],
+    refused: ['{ id: 1 }', '{ gone: undefined }'],
+  },
+  {
     name: 'what a callback answers',
     code: `export function onCall(a: () => number, b?: () => Promise<{ id: number }>) {}`,
     accepted: ['() => 1', '() => 1, async () => ({ id: 1 })'],

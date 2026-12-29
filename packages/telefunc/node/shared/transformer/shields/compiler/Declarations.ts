@@ -1,4 +1,5 @@
 export { Declarations }
+export type { Field }
 
 import { SyntaxKind, type Declaration } from 'typescript/ast'
 import { isCallExpression, isParameterDeclaration, isVariableDeclaration } from 'typescript/ast/is'
@@ -22,6 +23,8 @@ const CLASS_MEMBERS = new Set([
   SyntaxKind.Parameter,
 ])
 
+type Field = { symbol: Symbol; type: Type }
+
 /** What the code that declares a field, a parameter or a telefunction says beside its type */
 class Declarations {
   private readonly files = new Map<string, Promise<unknown>>()
@@ -30,8 +33,8 @@ class Declarations {
   constructor(private readonly compiled: Compiled) {}
 
   /** Without symbol keys, private fields, and JavaScript's own methods such as `then()` */
-  async filterPublic(fields: readonly Symbol[]): Promise<Symbol[]> {
-    const arePublic = await Promise.all(fields.map((field) => this.isPublic(field)))
+  async filterPublic(fields: readonly Field[]): Promise<Field[]> {
+    const arePublic = await Promise.all(fields.map(({ symbol }) => this.isPublic(symbol)))
     return fields.filter((_, i) => arePublic[i])
   }
 
