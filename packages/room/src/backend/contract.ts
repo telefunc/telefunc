@@ -162,8 +162,8 @@ type HeadExchangeResult =
 
 /** What a write keeps of a payload, as its size goes: `delivered`, a commit that hands it
  *  to the lane's subscribers; `stored`, also a record of its own that a later read takes
- *  (a DM's reply, a leave's handoff). */
-type CommitKept = 'delivered' | 'stored'
+ *  (a DM's reply); `cell`, only such a record (a member's departing record). */
+type CommitKept = 'delivered' | 'stored' | 'cell'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the
  *  write, by the authority's clock (at once where it is negative): a read then lists it
