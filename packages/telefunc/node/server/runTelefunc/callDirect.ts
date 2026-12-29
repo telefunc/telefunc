@@ -5,8 +5,8 @@ import type { AbortError } from '../../../shared/Abort.js'
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
+import { setAbortController } from '../../../client/abort.js'
 import { setCloseHandlers, shareCloseHandlers } from '../../../client/close.js'
-import { markResult } from '../../../client/markResult.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
@@ -64,9 +64,8 @@ async function runDirect(
   const value = isAsyncGenerator(result) ? result : await result
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context }
   const ret = ownLiveValues(value, call, new WeakMap())
-  // Something live in it was replaced.
-  const isLive = ret !== value
-  markResult(ret, { controller: abort.controller, closeHandlers: [], isLive })
+  // As over HTTP, `abort()` takes a result with something live in it, which was replaced.
+  if (ret !== value && isObjectOrFunction(ret)) setAbortController(ret, abort.controller)
   return ret
 }
 

@@ -10,10 +10,10 @@ import { createDeferred, type Deferred } from '../../../../utils/createDeferred.
 import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
+import { setAbortController } from '../../../../client/abort.js'
 import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
-import { setCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
-import { markResult } from '../../../../client/markResult.js'
+import { setCloseHandlers, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
@@ -85,7 +85,7 @@ async function parseResponse(
   const { value, isLive } = await revive(body, callContext, connection, streamReader)
   if (!isObject(value)) return value
   const { ret } = value
-  markReturned(ret, callContext, isLive)
+  if (isLive) markLive(ret, callContext)
   return { ret }
 }
 
@@ -122,12 +122,16 @@ async function parseAnswer(
   connection: ClientConnectionOptions,
 ): Promise<unknown> {
   const { value, isLive } = await revive(await answer, callContext, connection, null)
-  markReturned(value, callContext, isLive)
+  if (isLive) markLive(value, callContext)
   return value
 }
 
-function markReturned(ret: unknown, { abort, requestCloseHandlers }: CallContext, isLive: boolean): void {
-  markResult(ret, { controller: abort.controller, closeHandlers: requestCloseHandlers, isLive })
+/** `abort()` and `close()` take the value a call returned, and a spread of it. Data alone stays unmarked: a mark would
+ *  make `toEqual()` fail. */
+function markLive(ret: unknown, { abort, requestCloseHandlers }: CallContext): void {
+  if (!isObjectOrFunction(ret)) return
+  setAbortController(ret, abort.controller)
+  addCloseHandlers(ret, requestCloseHandlers)
 }
 
 async function readText(response: Response, abort: CallAbort): Promise<string> {

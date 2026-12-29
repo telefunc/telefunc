@@ -1,6 +1,7 @@
-export { abort, setAbortController, ABORT_CONTROLLER }
+export { abort, setAbortController }
 
 import { assertUsage } from '../utils/assert.js'
+import { hasNothingToClose } from './close.js'
 
 const ABORT_CONTROLLER = Symbol.for('telefuncAbort')
 
@@ -32,6 +33,6 @@ function getAbortController(call: TelefuncCall): AbortController | undefined {
  */
 function abort(call: TelefuncCall): void {
   const controller = getAbortController(call)
-  assertUsage(controller, '`abort()`: the argument is not a pending telefunc call')
-  controller.abort()
+  assertUsage(controller || hasNothingToClose(call), '`abort()`: the argument is not a pending telefunc call')
+  controller?.abort()
 }
