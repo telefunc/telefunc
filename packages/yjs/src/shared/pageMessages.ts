@@ -1,4 +1,4 @@
-export { updateMessage, readMessage }
+export { editMessage, applyEdit }
 export { refusalMessage, readRefusal, takenBackMessage, isTakenBack }
 export { caretsMessage, readCarets, readNamedCarets, watchMessage, isWatch }
 
@@ -8,17 +8,19 @@ import * as sync from 'y-protocols/sync'
 import * as Y from 'yjs'
 import { caretsOf, type Caret, type NamedCaret } from '../carets/carets.js'
 
-function updateMessage(update: Uint8Array): Uint8Array {
+// The first byte of a message. Those of `y-protocols/sync`, the edits, start with 0, 1 or 2.
+const REFUSAL = 3
+const CARETS = 4
+const WATCH = 5
+
+function editMessage(update: Uint8Array): Uint8Array {
   return encoding.encode((encoder) => sync.writeUpdate(encoder, update))
 }
 
 /** Applies the edit in `message` to `doc` with `origin`. */
-function readMessage(doc: Y.Doc, message: Uint8Array, { origin }: { origin: unknown }): void {
+function applyEdit(doc: Y.Doc, message: Uint8Array, { origin }: { origin: unknown }): void {
   sync.readSyncMessage(decoding.createDecoder(message), encoding.createEncoder(), doc, origin)
 }
-
-/** The first byte of a refusal. The messages of `y-protocols/sync` start with 0, 1 or 2. */
-const REFUSAL = 3
 
 /** Tells a page that its edit was refused, and what `doc` holds without it. */
 function refusalMessage(doc: Y.Doc): Uint8Array {
@@ -41,10 +43,6 @@ function takenBackMessage(): Uint8Array {
 function isTakenBack(message: Uint8Array): boolean {
   return message.byteLength === 0
 }
-
-const CARETS = 4
-/** From a page: whether it shows the carets of others, which it is sent only then. */
-const WATCH = 5
 
 function caretsMessage(carets: NamedCaret[]): Uint8Array {
   return encoding.encode((encoder) => {
@@ -69,6 +67,7 @@ function jsonIn(message: Uint8Array): string {
   return decoding.readVarString(decoding.createDecoder(message.subarray(1)))
 }
 
+/** The page shows the carets of others from now on, which it isn't sent before. */
 function watchMessage(): Uint8Array {
   return Uint8Array.of(WATCH)
 }

@@ -7,20 +7,20 @@ import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug, hostLocal, markHandled, reconnectWindow, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
-import { DocCarets } from '../carets/DocCarets.js'
+import { ServerCarets } from '../carets/ServerCarets.js'
 import type { PageDoc } from '../page/PageDoc.js'
 import { assertUsage } from '../shared/assertUsage.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
-import { updateMessage } from '../shared/syncMessages.js'
+import { editMessage } from '../shared/pageMessages.js'
 import type { AppStore } from '../storage/AppStore.js'
 import { DocStorage } from '../storage/DocStorage.js'
-import { DocPage } from './DocPage.js'
+import { ConnectedPage } from './ConnectedPage.js'
 import { HeldDocs } from './HeldDocs.js'
 import type { DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 
 /** `page` names the page, as it does for the rooms it was returned. */
-type PageEnd = { page: string; channel: ReturnType<ServerReplacerContext['createChannel']> }
+type PageConnection = { page: string; channel: ReturnType<ServerReplacerContext['createChannel']> }
 /** Which doc it is, in the life `inc` of its room, and where the app stores it. */
 type DocHome = { room: Room<any, any, any, any>; inc: string; name: string; store: AppStore | null }
 /** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
@@ -38,11 +38,11 @@ class ServerDoc {
   /** Settles once the doc holds what is stored of it and what the other servers have. */
   readonly opening: Promise<void>
   private isOpening = true
-  private readonly pages = new Set<DocPage>()
+  private readonly pages = new Set<ConnectedPage>()
   private readonly heldDocs = new HeldDocs()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
-  private readonly carets = new DocCarets()
+  private readonly carets = new ServerCarets()
   private readonly stopFollowing: () => void
   private readonly servers: Servers
   private readonly storage: DocStorage | null = null
@@ -176,8 +176,8 @@ class ServerDoc {
   }
 
   /** Keeps the page `page` in step over `channel`, as far as `permissions` let it. */
-  connect({ channel, page: key }: PageEnd, permissions: DocPermissions): void {
-    const page = new DocPage(this.doc, channel, permissions, {
+  connect({ channel, page: key }: PageConnection, permissions: DocPermissions): void {
+    const page = new ConnectedPage(this.doc, channel, permissions, {
       onCaret: (caret) => {
         const [me, , state] = caret
         if (state === null || this.servers.allowsCaret(key, me)) this.carets.setAt(page, caret)
@@ -294,7 +294,7 @@ class ServerDoc {
 }
 
 function messageOf(edits: Edit[]): Uint8Array {
-  return updateMessage(Y.mergeUpdates(edits.map(({ update }) => update)))
+  return editMessage(Y.mergeUpdates(edits.map(({ update }) => update)))
 }
 
 /** `edits` in as few updates as fit in messages of `maxBytes`. */

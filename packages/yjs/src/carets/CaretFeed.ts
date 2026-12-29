@@ -1,7 +1,7 @@
 export { CaretFeed }
 
 import type { ParticipantMeta } from '@telefunc/room'
-import { caretsMessage } from '../shared/syncMessages.js'
+import { caretsMessage } from '../shared/pageMessages.js'
 import type { Caret, NamedCaret } from './carets.js'
 
 type Page = {

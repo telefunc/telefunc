@@ -4,7 +4,7 @@ import type { ClientReviverContext } from 'telefunc/client'
 import * as Y from 'yjs'
 import { deletedOnlyIn, holdsMore, snapshotOf, type Ranges } from '../shared/compare.js'
 import type { Edits } from '../shared/contracts.js'
-import { readMessage, readRefusal, takenBackMessage, updateMessage } from '../shared/syncMessages.js'
+import { applyEdit, readRefusal, takenBackMessage, editMessage } from '../shared/pageMessages.js'
 import type { PageDoc } from './PageDoc.js'
 import { blankBefore, isOfTakenBack, skipTakenBack, takeBack } from './takeBack.js'
 
@@ -57,7 +57,7 @@ class PageEdits {
       return true
     }
     try {
-      void channel.sendBinary(updateMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
+      void channel.sendBinary(editMessage(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(server.sv))))
     } catch (error) {
       console.error(error)
       return false
@@ -70,7 +70,7 @@ class PageEdits {
     this.takeBackUnsent()
     const accepted = readRefusal(message)
     if (!accepted) {
-      readMessage(this.doc, message, { origin: this.channel })
+      applyEdit(this.doc, message, { origin: this.channel })
       return
     }
     this.returnTo(accepted)
@@ -96,12 +96,12 @@ class PageEdits {
     if (isOfTakenBack(edit)) throw new Error('[@telefunc/yjs] An edit of what was undone before was undone too')
     // Without a connection, `reconnect()` sends it
     if (this.channel.isClosed) {
-      this.channel._assertFits(updateMessage(update))
+      this.channel._assertFits(editMessage(update))
       return
     }
     const blank = blankBefore(edit)
     if (blank) update = Y.mergeUpdates([blank, update])
-    void this.channel.sendBinary(updateMessage(update))
+    void this.channel.sendBinary(editMessage(update))
     this.forgetDeleted(edit)
   }
 

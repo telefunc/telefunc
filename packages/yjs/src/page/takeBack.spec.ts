@@ -1,9 +1,9 @@
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { DocPage } from '../server/DocPage.js'
+import { ConnectedPage } from '../server/ConnectedPage.js'
 import { Servers } from '../server/Servers.js'
 import type { Edits } from '../shared/contracts.js'
-import { updateMessage } from '../shared/syncMessages.js'
+import { editMessage } from '../shared/pageMessages.js'
 import { PageDoc } from './PageDoc.js'
 import { PageEdits } from './PageEdits.js'
 
@@ -22,7 +22,7 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
   for (const doc of [server, ...pages.map((page) => page.doc)]) doc.clientID = Math.floor(random() * 2 ** 32)
   server.on('update', (update: Uint8Array, origin: unknown) => {
     for (const { connection } of pages)
-      if (connection.serverEnd !== origin) connection.serverEnd.sendEdit(updateMessage(update))
+      if (connection.serverEnd !== origin) connection.serverEnd.sendEdit(editMessage(update))
   })
 
   let made = 0
@@ -150,7 +150,7 @@ test('a value that is too large leaves the one before it', async () => {
 test('a refused value leaves the one that another page set meanwhile', async () => {
   const server = new PageDoc('room', 'doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(editMessage(update)))
   // Of two values set at once, the one of the higher ID wins
   server.clientID = 1
   page.doc.clientID = 2
@@ -166,7 +166,7 @@ test('a refused value leaves the one that another page set meanwhile', async () 
 test('what an app deletes in answer to a take-back comes back', async () => {
   const server = new PageDoc('room', 'doc')
   const page = openPage(server)
-  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(updateMessage(update)))
+  server.on('update', (update: Uint8Array) => page.connection.serverEnd.sendEdit(editMessage(update)))
   const cards = page.doc.getArray<Y.Text>('cards')
   for (const card of ['a', 'b', 'c']) cards.push([new Y.Text(card)])
   await exchange(page)
@@ -303,7 +303,7 @@ test('an edit of a page that builds on one the server lacks is dropped', async (
   const page = openPage(server)
   const other = new Y.Doc()
   append(other, 'milk')
-  void page.connection.channel.sendBinary(updateMessage(append(other, ' and eggs')))
+  void page.connection.channel.sendBinary(editMessage(append(other, ' and eggs')))
   await exchange(page)
   expect([...Y.encodeStateAsUpdate(server)]).toEqual([0, 0])
 })
@@ -376,7 +376,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
     async close() {},
   }
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
-  const serverEnd = new DocPage(server, serverChannel, permissions[edits], { onCaret() {}, onWatch() {} })
+  const serverEnd = new ConnectedPage(server, serverChannel, permissions[edits], { onCaret() {}, onWatch() {} })
   serverEnd.listen()
   const channel = {
     isClosed: false,

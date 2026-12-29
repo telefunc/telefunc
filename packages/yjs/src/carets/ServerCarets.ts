@@ -1,19 +1,19 @@
-export { DocCarets }
+export { ServerCarets }
 
-import type { DocPage } from '../server/DocPage.js'
+import type { ConnectedPage } from '../server/ConnectedPage.js'
 import type { Caret } from './carets.js'
 
 /** The carets in a doc as this server knows them: one per participant, who shows it at one page. */
-class DocCarets {
+class ServerCarets {
   private readonly shown = new Map<string, Caret>()
   /** The pages here, by the participant whose caret they show. */
-  private readonly pages = new Map<string, DocPage>()
+  private readonly pages = new Map<string, ConnectedPage>()
   /** What changed since `takeChanges()`, and the part of it that other servers don't know. */
   private changed = new Map<string, Caret>()
   private untold = new Map<string, Caret>()
 
   /** `page` shows the caret of a participant it holds, or takes it away. */
-  setAt(page: DocPage, caret: Caret): void {
+  setAt(page: ConnectedPage, caret: Caret): void {
     const [me, , state] = caret
     if (state !== null) this.pages.set(me, page)
     else if (this.pages.get(me) === page) this.pages.delete(me)
@@ -33,7 +33,7 @@ class DocCarets {
   }
 
   /** The page has the doc open no more. */
-  pageLeft(page: DocPage): void {
+  pageLeft(page: ConnectedPage): void {
     for (const [me, at] of [...this.pages]) if (at === page) this.setAt(page, [me, 0, null])
   }
 
@@ -63,7 +63,7 @@ class DocCarets {
   }
 
   /** Those of `carets` that `page` doesn't show itself. */
-  forPage(page: DocPage, carets: Caret[]): Caret[] {
+  forPage(page: ConnectedPage, carets: Caret[]): Caret[] {
     return carets.filter(([me]) => this.pages.get(me) !== page)
   }
 }

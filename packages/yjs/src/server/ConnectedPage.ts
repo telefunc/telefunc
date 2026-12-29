@@ -1,4 +1,4 @@
-export { DocPage }
+export { ConnectedPage }
 
 import type { ParticipantMeta } from '@telefunc/room'
 import { Abort } from 'telefunc'
@@ -8,7 +8,7 @@ import * as Y from 'yjs'
 import { CaretFeed } from '../carets/CaretFeed.js'
 import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
-import { isTakenBack, isWatch, readCarets, readMessage, refusalMessage } from '../shared/syncMessages.js'
+import { isTakenBack, isWatch, readCarets, applyEdit, refusalMessage } from '../shared/pageMessages.js'
 import { askRule, type DocPermissions, type Rule } from './permissions.js'
 import { Servers } from './Servers.js'
 
@@ -26,7 +26,7 @@ type Owner = {
 }
 
 /** A page that has a doc open, held to what `Doc.allow()` lets it do. */
-class DocPage {
+class ConnectedPage {
   /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
   private isTakingBack = false
   /** The messages that wait for the `read` rule. */
@@ -95,7 +95,7 @@ class DocPage {
   private apply(message: Uint8Array): void {
     const ofOtherServers = takeWaiting(this.doc)
     try {
-      readMessage(this.doc, message, { origin: this })
+      applyEdit(this.doc, message, { origin: this })
     } finally {
       takeWaiting(this.doc)
       for (const edit of ofOtherServers) Y.applyUpdateV2(this.doc, edit, Servers)
