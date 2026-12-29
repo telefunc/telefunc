@@ -14,6 +14,10 @@ const packageDir = path.join(directory, '../../..')
 
 function telefuncPlugin<T>(nextConfig: T): T
 function telefuncPlugin(nextConfig: NextConfig): NextConfig {
+  assertUsage(
+    typeof nextConfig !== 'function',
+    'withTelefunc() expects the config object, not a function that returns it.',
+  )
   const { serverExternalPackages, transpilePackages = [] } = nextConfig
   assertUsage(
     !serverExternalPackages?.includes('telefunc'),
