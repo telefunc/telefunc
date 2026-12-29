@@ -8,6 +8,7 @@ export {
   lapseLease,
   endLease,
   lapsedLease,
+  lapseHead,
   leaveRecordBytes,
 }
 
@@ -96,6 +97,14 @@ async function lapsedLease(admin: Redis, id: string): Promise<() => Promise<bool
   if (values === undefined) throw new Error(`room ${id} has no cells`)
   await lapseLease(admin, values, 'lapsed')
   return async () => (await admin.hkeys(values)).some((key) => key.startsWith('session:') && key.endsWith(':lapsed'))
+}
+
+/** Room `id`'s head lapsed, as it does once no server is left to close the room or to push the lapse out. */
+async function lapseHead(admin: Redis, id: string): Promise<void> {
+  const key = `tf:0:room:{${id}}:head`
+  const stored = await admin.get(key)
+  if (stored === null) throw new Error(`room ${id} has no head`)
+  await admin.set(key, JSON.stringify({ ...JSON.parse(stored), exp: 0 }), 'KEEPTTL')
 }
 
 /** The bytes of the leave record that removing participant `id` with `reason` publishes. */

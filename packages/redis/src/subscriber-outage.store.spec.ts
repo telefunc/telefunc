@@ -3,20 +3,18 @@
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
 //   so, so the view closes and no lane is reported closed.
 // - Nothing happened: the view receives what is published after.
+// - The view was first followed meanwhile: it shows what changed before its lanes delivered.
 // - Its server's lease lapsed, as nothing reached the store for long: a server that starts just then sees its
 //   participant, who stays.
 // - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
 //   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
-import { execFile } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast, BroadcastChannel } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows, type StandaloneRow } from '../test/endpoints.js'
-import { atAnotherServer, joinedByAnotherServer } from '../test/servers.js'
+import { atAnotherServer, joinedByAnotherServer, lapseHead } from '../test/servers.js'
 import { runs, STORES } from '../test/stores.js'
 
 const CLOSED = 'Backend subscription closed'
@@ -48,6 +46,12 @@ const OUTAGES = [
       await Room.close(id)
       await Room.create(id)
     },
+    closes: true,
+    reported: false,
+  },
+  {
+    name: 'the room lapsed: the view closes, and no lane is reported closed',
+    during: (at: StandaloneRow, id: string) => lapseHead(at.admin, id),
     closes: true,
     reported: false,
   },
@@ -127,39 +131,6 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       }, 60_000)
     }
 
-    it(`${store.name}: the room lapsed, as the server that created it is gone: the view closes, and no lane is reported closed`, async () => {
-      const at = await rows.reached(store)
-      const id = `outage-${i}-lapse`
-      // Its head lapses 2.5 s, plus the 5 s past an unheld room's close, after its creation.
-      await createdElsewhere(at.host, id, 2_500)
-      const view = await Room.get(id)
-      const texts: unknown[] = []
-      const unsubscribe = view.subscribe((data) => void texts.push(data))
-      for (let tries = 0; !texts.includes('before') && tries < 25; tries++) {
-        await Room.publish(id, 'before')
-        await sleep(200)
-      }
-      expect(texts).toContain('before')
-
-      const reports: string[] = []
-      const errors = vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
-      try {
-        at.subscriber.to('')
-        await vi.waitFor(async () => expect(await getRoomPlane().direct.reads.readHead(id)).toBeNull(), {
-          timeout: 15_000,
-          interval: 250,
-        })
-        at.subscriber.to(at.host)
-        await vi.waitFor(() => expect(view.isClosed).toBe(true), { timeout: 10_000 })
-      } finally {
-        unsubscribe()
-        errors.mockRestore()
-        at.admin.disconnect()
-      }
-
-      expect(reports.filter((report) => report.includes(CLOSED))).toEqual([])
-    }, 60_000)
-
     it(`${store.name}: a view that only follows its room's changes gets those made meanwhile once it is back, who left before who joined`, async () => {
       const at = await rows.reached(store)
       const id = `outage-${i}-quiet`
@@ -190,6 +161,38 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         await vi.waitFor(() => expect(people).toEqual(['join', 'leave', 'join']), { timeout: 10_000 })
       } finally {
         stop()
+        errors.mockRestore()
+        await Room.close(id)
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
+    it(`${store.name}: a view first followed meanwhile shows who joined, who left and the metadata changed before its lanes delivered`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-opened`
+      await Room.create(id, { meta: { topic: 'before' } })
+      const first = await joinedByAnotherServer(at.host, id)
+      const view = await Room.get(id)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        at.subscriber.to('')
+        const stop = view.onChange(() => {})
+        // What a follower reads as it starts is read before the changes.
+        await sleep(500)
+        const second = (
+          await atAnotherServer(
+            at.host,
+            id,
+            `await Room.setMeta(id, { topic: 'after' })
+await Room.removeParticipant(id, { id: '${first}' })
+console.log((await Room.join(id)).id)`,
+          )
+        ).at(-1)
+        at.subscriber.to(at.host)
+        const shown = () => ({ topic: view.meta.topic, people: view.getParticipants().map((each) => each.id) })
+        await vi.waitFor(() => expect(shown()).toEqual({ topic: 'after', people: [second] }), { timeout: 10_000 })
+        stop()
+      } finally {
         errors.mockRestore()
         await Room.close(id)
         at.admin.disconnect()
@@ -286,21 +289,3 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
     }, 60_000)
   }
 })
-
-/** Creates room `id`, with `emptyTimeout`, on a server of its own that then stops, on the built packages: no server is
- *  left to close it once nothing holds it, so its head lapses. */
-async function createdElsewhere(host: string, id: string, emptyTimeout: number): Promise<void> {
-  const server = `
-import { Redis } from 'ioredis'
-import { Room } from '@telefunc/room'
-import { installRedis } from '@telefunc/redis'
-const [host, id, emptyTimeout] = process.argv.slice(1)
-installRedis(new Redis({ host, username: 'telefunc', password: 'pw' }))
-await Room.create(id, { emptyTimeout: Number(emptyTimeout) })
-process.exit(0)
-`
-  const cwd = fileURLToPath(new URL('..', import.meta.url))
-  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', server, host, id, String(emptyTimeout)], {
-    cwd,
-  })
-}
