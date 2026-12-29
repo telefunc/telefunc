@@ -168,9 +168,9 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 ## Reconnect
 
-Telefunc reconnects by itself. The user can go on writing meanwhile, and what they wrote is sent once they're back.
+Telefunc reconnects by itself, and the user can go on writing meanwhile.
 
-When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document:
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document, with what the user wrote meanwhile:
 
 ```tsx
 // Connection.tsx
