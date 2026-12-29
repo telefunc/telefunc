@@ -439,7 +439,7 @@ function testUnsubscribeTwice() {
     await autoRetry(async () => {
       expect(await publisher.locator('#hydrated').count()).toBe(1)
     })
-    // Each try publishes again: another session's publish may reach the key's authority before the subscriber's presence.
+    // Each try publishes again: another session's publish may reach the key's authority before the subscriber's connection.
     await autoRetry(
       async () => {
         await publisher.click('#publish')
@@ -475,16 +475,16 @@ function testResubscribe() {
 }
 
 function testRefusedPresence() {
-  test("Broadcast: a publish made while the key's authority refuses its subscriber's presence settles, the subscriber is removed, and the one the app subscribes again receives the next publish once", async () => {
+  test("Broadcast: a publish made while the key's authority refuses its subscriber's connection settles, the subscriber is removed, and the one the app subscribes again receives the next publish once", async () => {
     await page.goto(getServerUrl() + '/refused-presence')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
     })
     await page.click('#subscribe')
-    // KV refused the presence: the subscription's `opened` rejected, and the publish made meanwhile settled.
+    // The authority refused the connection: the subscription's `opened` rejected, and the publish made meanwhile settled.
     await autoRetry(async () => {
       const state = await shownJson(page, '#refused-presence-state')
-      // The subscriber's `opened` keeps the refusal of its first presence.
+      // The subscriber's `opened` keeps the refusal of its first connection.
       expect({ published: fieldOf(state, 'published'), opened: fieldOf(state, 'opened') }).deep.equal({
         published: true,
         opened: 'rejected',
@@ -1074,7 +1074,7 @@ async function fullPageReload() {
 }
 
 function testColdPublish() {
-  test("Broadcast: a publish a listener makes in answer to a key's first publish, as its first presence is written, arrives", async () => {
+  test("Broadcast: a publish a listener makes in answer to a key's first publish, as its first subscriber connects, arrives", async () => {
     await page.goto(getServerUrl() + '/cold-publish')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)

@@ -169,11 +169,11 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
   )
 }
 
-/** The incarnation the listing names, at its version. */
 function readListedRoomId(sql: SqlStore): string | null {
   return readListingRow(sql)?.roomId ?? null
 }
 
+/** The incarnation the listing names, at its version. */
 function readListedEntry(sql: SqlStore): Omit<DirectoryEntry, 'roomId'> | undefined {
   const listing = readListingRow(sql)
   if (listing === null || listing.incTag === null) return undefined
