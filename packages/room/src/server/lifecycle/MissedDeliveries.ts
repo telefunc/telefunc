@@ -1,6 +1,6 @@
 export { MissedDeliveries }
 
-import { Fifo, MemoryAccount, Outage } from 'telefunc/__internal'
+import { Fifo, getOrCreate, MemoryAccount, Outage } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { Replacement, Replacements } from '../../shared/RoomModel.js'
@@ -27,9 +27,7 @@ class MissedDeliveries {
   hold(bytes: number, lane: string, message: MissedMessage): boolean {
     if (!this.memory.tryHold(bytes)) return false
     if (message.from !== null) this.senders.add(message.from)
-    const messages = this.lanes.get(lane) ?? new Fifo<MissedMessage>()
-    messages.push(message)
-    this.lanes.set(lane, messages)
+    getOrCreate(this.lanes, lane, () => new Fifo<MissedMessage>()).push(message)
     return true
   }
 
