@@ -6,7 +6,6 @@ import { getOrCreate } from '../../../../utils/getOrCreate.js'
 import type { Entry, Ref } from '../../../server/shield/types/TypeTable.js'
 import type { FoundTypes } from './compiler/TelefuncFileReader.js'
 import type { FoundType } from './compiler/TypeQueue.js'
-import { mergeEqual } from './mergeEqual.js'
 import { getRefs, replaceRefs } from './refs.js'
 
 type ShieldTable = { entries: Entry[]; telefunctions: Map<string, Ref> }
@@ -16,7 +15,7 @@ function linkTable({ types, telefunctions }: FoundTypes): ShieldTable {
   const linker = new Linker(types)
   const linked = new Map<string, Ref>()
   for (const [name, ref] of telefunctions) linked.set(name, linker.link(ref))
-  return mergeEqual({ entries: linker.linkEntries(), telefunctions: linked })
+  return { entries: linker.linkEntries(), telefunctions: linked }
 }
 
 class Linker {
