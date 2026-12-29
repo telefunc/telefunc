@@ -441,6 +441,14 @@ export async function onLoad(id: Id, name: Name) {}`,
   })
 })
 
+it('takes a time that grows with the number of types', { timeout: 8_000 }, async () => {
+  const codes: string[] = []
+  for (let i = 0; i < 1000; i++) codes.push(`export async function on${i}(a: { id: ${i}; b: { c${i}: string } }) {}`)
+  write('many.telefunc.ts', codes.join('\n'))
+  // It takes twice as long as it may if TypeScript sends the file for each function.
+  expect(await generate('many.telefunc.ts', [], ['on999'])).toContain('__setShields')
+})
+
 it.each([
   [false, true, true],
   [{ dev: false }, true, false],
