@@ -55,7 +55,10 @@ type CloudflareRegions = {
   forward(key: string, delivery: BroadcastDelivery, members: Iterable<MemberPlacement>): Promise<void>
 }
 
-type CloudflareLinks = Pick<Links, 'call' | 'nextMessageId'>
+type CloudflareLinks = {
+  call: Links['call']
+  nextMessageId: Links['nextMessageId']
+}
 
 /** What an extension's Durable Object gets from Telefunc. */
 type CloudflareExtensionKit = {

@@ -25,7 +25,9 @@ import { cellKeys, hasCell, heldCell, readListedRoomId, readLiveHead } from './s
 const RECONNECT_MS = 5_000
 const ASK_AGAIN_MS = 30_000
 
-type RoomServersOptions = Pick<CloudflareExtensionKit, 'servers' | 'isHere'> & {
+type RoomServersOptions = {
+  servers: CloudflareExtensionKit['servers']
+  isHere: CloudflareExtensionKit['isHere']
   sql: SqlStore
   /** Runs operations of the open room, all or none. */
   runTogether(inc: string, requests: readonly RoomOperationRequest[]): void

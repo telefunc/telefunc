@@ -22,12 +22,7 @@ import {
   SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
 import { ConnectedServers, SERVER_TAG, type ServerHello } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
-import {
-  SERVERS_EXTENSION,
-  type MissedAfter,
-  type ServerMethods,
-  type TakenScopes,
-} from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
+import { SERVERS_EXTENSION, type ServerMethods } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
 import { KeptMessages, type Place } from '../wire-protocol/adapter/cloudflare/KeptMessages.js'
 import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
@@ -166,7 +161,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private readonly kept = new KeptMessages()
     private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
     private readonly serverMethods: ServerMethods = {
-      take: async (connection, scopes, after) => this.takeScopes(connection, scopes, after),
+      take: async (connection, scopes, after) => this.servers().takeWithMissed(connection, scopes, after, this.kept),
       release: async (connection, scopes) => this.servers().release(connection, scopes),
       isHere: async (server) => server === this.member.hostKey,
     }
@@ -251,20 +246,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return new Response(null, { status: 101, headers, webSocket: theirs })
     }
 
-    /** In one turn, so all that comes after what it answers reaches the server on the scopes. */
-    private takeScopes = (connection: string, scopes: string[], after: MissedAfter): TakenScopes | null => {
-      if (!this.servers().hasConnection(connection)) return null
-      const missed = this.kept.missed(after.places, this.servers().isMissing(connection, after.since))
-      if (missed.more) return { ...missed, refused: [] }
-      const refused = this.servers().take(connection, scopes)
-      if (refused === null) return null
-      return { ...missed, refused }
-    }
-
     private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
-      let lacking = sessions
-      if (place !== undefined) lacking = this.servers().openedBefore(sessions, place.at)
-      this.servers().reconnect(lacking, place !== undefined)
+      this.servers().reconnect(sessions, place)
     }
 
     /** A broken connection doesn't tell that its server is gone, so the server's object is

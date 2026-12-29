@@ -62,8 +62,6 @@ import { compareCodePoints } from '../utils/SortedIds.js'
 import { assert } from '../utils/assert.js'
 import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
 
-type RoomCallOptions = Pick<CallOptions, 'bytes' | 'opensLink' | 'outlastsOutage'>
-
 /** Authority calls from a session DO use its ordered line. Other callers use the authority stub. */
 class CloudflareRoomDriver implements RoomDriver {
   /** Half an hour: a room's authority hears from a server's connection when the server is
@@ -244,7 +242,7 @@ class CloudflareRoomDriver implements RoomDriver {
   protected call<T>(
     roomId: string,
     invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: RoomCallOptions,
+    options?: CallOptions,
   ): Promise<T> {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
@@ -280,9 +278,9 @@ class StepRoomDriver extends CloudflareRoomDriver {
   protected override call<T>(
     roomId: string,
     invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: RoomCallOptions,
+    options?: CallOptions,
   ): Promise<T> {
-    const lasting: RoomCallOptions = { ...options, outlastsOutage: true }
+    const lasting: CallOptions = { ...options, outlastsOutage: true }
     return rowLimited(this.overLinks((calls) => calls.callAuthority(roomId, invoke, lasting)))
   }
 }

@@ -17,7 +17,7 @@ import {
 import type { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
 import { ConnectedServers, SERVER_LEFT, type ServerHello, type ServerSocket } from './ConnectedServers.js'
 import { KeptMessages, type Place } from './KeptMessages.js'
-import { SERVERS_EXTENSION, type MissedAfter } from './ServerConnection.js'
+import { SERVERS_EXTENSION, type ServerMethods } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import { sessionOf } from './serverNames.js'
 import type {
@@ -56,7 +56,7 @@ function createAuthority() {
   const host = { storage, acceptWebSocket() {}, getWebSockets: () => [] }
   const servers = new ConnectedServers(host, { hasScope: () => true, serverEnded() {} })
   const kept = new KeptMessages()
-  const giveUp = (members: string[], place: Place | undefined) => servers.reconnect(members, place !== undefined)
+  const giveUp = (members: string[], place: Place | undefined) => servers.reconnect(members, place)
   return { sequences: new SequenceBlocks(storage.sql), servers, kept, giveUp }
 }
 type Authority = ReturnType<typeof createAuthority>
@@ -66,8 +66,12 @@ function socketPair(onServerClose: (socket: ServerSocket) => void = () => {}) {
   let attachment: unknown = null
   const listeners: (() => void)[] = []
   const accepted = Promise.withResolvers<void>()
+  async function closeAfterAccept() {
+    await accepted.promise
+    for (const listener of listeners) listener()
+  }
   const ours: ServerSocket = {
-    close: () => void accepted.promise.then(() => listeners.forEach((listener) => listener())),
+    close: () => void closeAfterAccept(),
     serializeAttachment: (value) => void (attachment = structuredClone(value)),
     deserializeAttachment: () => attachment,
   }
@@ -121,17 +125,19 @@ function createBasicNamespace(
         if (overrides?.onServer === undefined) throw new Error("The spec's namespace takes no server")
         return overrides.onServer(call, apply)
       }
+      const methods: Omit<ServerMethods, 'isHere'> = {
+        take: (connection, scopes, after) =>
+          serve({ op: 'take', connection, scopes }, ({ servers, kept }) =>
+            servers.takeWithMissed(connection, scopes, after, kept),
+          ),
+        release: (connection, scopes) =>
+          serve({ op: 'release', connection, scopes }, ({ servers }) => servers.release(connection, scopes)),
+      }
       const call = (extension: string, method: string, args: unknown[]): Promise<unknown> => {
-        const [connection, scopes, after] = args as [string, string[], MissedAfter]
         if (extension !== SERVERS_EXTENSION) throw new Error("The spec's namespace serves no extension call")
-        if (method === 'release') {
-          return serve({ op: method, connection, scopes }, ({ servers }) => servers.release(connection, scopes))
-        }
-        return serve({ op: 'take', connection, scopes }, ({ servers, kept }) => {
-          const refused = servers.take(connection, scopes)
-          if (refused === null) return null
-          return { ...kept.missed(after.places, servers.isMissing(connection, after.since)), refused }
-        })
+        if (method === 'release') return Reflect.apply(methods.release, methods, args)
+        if (method === 'take') return Reflect.apply(methods.take, methods, args)
+        throw new Error(`Unexpected server method ${method}`)
       }
       return {
         telefuncLink: () => {
@@ -401,7 +407,10 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
           // An answer returned across Workers RPC is a copy: an error in it keeps its cause and loses its own properties.
           onForward: async (_id, request) =>
             structuredClone(await broadcast.forwardToBucket(broadcast.links(), request)),
-          onDeliver: (id) => (id.name === 'telefunc-shard-weur-1' ? Promise.reject(refused) : Promise.resolve(0)),
+          async onDeliver(id) {
+            if (id.name === 'telefunc-shard-weur-1') throw refused
+            return 0
+          },
         }),
       )
       connectServer(authority, 'telefunc-shard-weur-0', 'weur')
@@ -623,10 +632,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       return session
     }
     const dropConnections = () =>
-      authority.servers.reconnect(
-        authority.servers.takersOf(['text']).map(({ member }) => member),
-        false,
-      )
+      authority.servers.reconnect(authority.servers.takersOf(['text']).map(({ member }) => member))
     const sessions = { first: session('telefunc-shard-weur-0'), second: session('telefunc-shard-weur-1') }
     return {
       state,
@@ -642,14 +648,17 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       delivering,
       /** A sender's delivery of `routes` to the named member DOs, through the relays, as
        *  Room's fanout sends it. */
-      forward: (routes: BroadcastRoute[], members: string[], owed: boolean) =>
-        broadcast
+      forward(routes: BroadcastRoute[], members: string[], owed: boolean) {
+        const delivery: BroadcastDelivery = { routes, payload: 'frame', info: { seq: 1, timestamp: 1 } }
+        if (owed) delivery.owed = true
+        return broadcast
           .regions(broadcast.links(), () => {})
           .forward(
             'room:test',
-            { routes, payload: 'frame', info: { seq: 1, timestamp: 1 }, ...(owed ? { owed: true } : {}) },
+            delivery,
             members.map((member) => ({ member, bucket: 'weur' })),
-          ),
+          )
+      },
     }
   }
 
@@ -1047,15 +1056,12 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       const { state, inObject } = worker()
       state.held = new Promise<void>(() => {})
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      let ready = 'pending'
-      subscriber.opened.then(
-        () => (ready = 'resolved'),
-        () => (ready = 'rejected'),
-      )
+      const rejected = vi.fn()
+      void subscriber.opened.catch(rejected)
       await vi.advanceTimersByTimeAsync(0)
       state.held = undefined
       await vi.advanceTimersByTimeAsync(10_000)
-      expect(ready).toBe('rejected')
+      expect(rejected).toHaveBeenCalledOnce()
       subscriber()
     })
 

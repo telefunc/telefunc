@@ -306,7 +306,7 @@ class Links {
     const opening = open()
     try {
       return await raceTimeout(opening, CLOUDFLARE_RETRY_WINDOW_MS, () => {
-        void opening.then(onLate, () => {})
+        void closeLate(opening, onLate)
         throw new CallTimedOut(name)
       })
     } catch (error) {
@@ -841,6 +841,16 @@ class Links {
     entry.replaced = []
     return replaced
   }
+}
+
+async function closeLate<T>(opening: Promise<T>, close: (opened: T) => void): Promise<void> {
+  let opened: T
+  try {
+    opened = await opening
+  } catch {
+    return
+  }
+  close(opened)
 }
 
 /** Whether `entry` waits on `pass` for the pace: a lossy frame skips to the next take,

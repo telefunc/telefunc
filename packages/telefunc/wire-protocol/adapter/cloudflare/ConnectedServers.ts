@@ -1,10 +1,12 @@
 export { ConnectedServers, SERVER_LEFT, SERVER_TAG }
-export type { ServerHello, ServerSocket, ServerSocketHost }
+export type { ServerHello, ServerSocket }
 
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assert } from '../../../utils/assert.js'
 import type { MemberPlacement, ServerEnd } from './extensions.js'
+import type { KeptMessages, Place } from './KeptMessages.js'
+import type { MissedAfter, TakenScopes } from './ServerConnection.js'
 import { MissedMarks } from './MissedMarks.js'
 import { sessionOf, serverOf } from './serverNames.js'
 import { textColumn, type DurableStorage } from './sqlStorage.js'
@@ -137,6 +139,17 @@ class ConnectedServers {
     return connected !== undefined && serverOf(connected.connection) === server
   }
 
+  /** Take the scopes in the turn that returns the last page, so the server gets everything after it. */
+  takeWithMissed(connection: string, scopes: string[], after: MissedAfter, kept: KeptMessages): TakenScopes | null {
+    if (!this.hasConnection(connection)) return null
+    const missing = this.marks.isMissing(sessionOf(connection), after.since)
+    const missed = kept.missed(after.places, missing)
+    if (missed.more) return { ...missed, refused: [] }
+    const refused = this.take(connection, scopes)
+    if (refused === null) return null
+    return { ...missed, refused }
+  }
+
   /** Returns the scopes that ended, which it doesn't take, or null where the connection
    *  isn't open here. */
   take(connection: string, scopes: readonly string[]): string[] | null {
@@ -198,37 +211,24 @@ class ConnectedServers {
     })
   }
 
-  /** Those of `sessions` whose connection, if any, didn't open after the message at `at`: one
-   *  that did asked for what it missed until then. */
-  openedBefore(sessions: readonly string[], at: number): string[] {
-    return sessions.filter((session) => (this.servers.get(session)?.openedAt ?? 0) < at)
-  }
-
-  /** Gives up the connections of the session Durable Objects `sessions`, which missed
-   *  what they had to get, a `kept` message if it is: each opens another and looks at what
-   *  it missed. */
-  reconnect(sessions: readonly string[], kept: boolean): void {
+  /** A server that missed a delivery reconnects to ask for it. A newer connection already did. */
+  reconnect(sessions: readonly string[], place?: Place): void {
     for (const session of sessions) {
       const connected = this.servers.get(session)
+      if (place !== undefined && connected !== undefined && connected.openedAt >= place.at) continue
       if (connected !== undefined) {
         this.drop(connected)
         this.cut(connected)
         this.owner.serverEnded(serverOf(connected.connection), 'broke')
       }
       // The socket may have closed before the delivery failed.
-      if (kept) this.markMissed(session)
+      if (place !== undefined) this.markMissed(session)
     }
   }
 
   /** The server whose connection broke has another, or isn't waited for any longer. */
   settled(server: string): void {
     this.cutOff.delete(sessionOf(server))
-  }
-
-  /** Whether the connection's server, which had all until its connection of `since`, missed a message of an
-   *  earlier run. */
-  isMissing(connection: string, since: number): boolean {
-    return this.marks.isMissing(sessionOf(connection), since)
   }
 
   private cut({ connection, scopes }: Connected): void {

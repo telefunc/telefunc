@@ -1,5 +1,5 @@
 export { ServerConnection, ScopeRefused, SERVERS_EXTENSION, serverMethodsOf }
-export type { MissedAfter, OpenedSocket, ScopeAttempt, ScopeReceiver, ServerMethods, TakenScopes, WebSocketEnd }
+export type { MissedAfter, OpenedSocket, ScopeReceiver, ServerMethods, TakenScopes, WebSocketEnd }
 
 import { getBroadcastConfig } from '../../../node/server/serverConfig.js'
 import { DriverAttempt, type BackendPayload, type BackendReceiver, type BroadcastRoute } from '../../backend/driver.js'
