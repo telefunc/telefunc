@@ -4,7 +4,7 @@ export type { DocHome }
 import type { Room } from '@telefunc/room'
 import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
 import type { ServerReplacerContext } from 'telefunc'
-import { handleCallbackBug, hostLocal, markHandled, reconnectWindow, Tick, unrefTimer } from 'telefunc/__internal'
+import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
 import { ServerCarets } from '../carets/ServerCarets.js'
@@ -47,7 +47,7 @@ class ServerDoc {
   private readonly servers: Servers
   private readonly storage: DocStorage | null = null
   private isLeaving = false
-  /** Whether it can't reach the other servers, and saves the doc itself. */
+  /** Whether it saves the doc itself, whoever hosts it. */
   private isAlone = false
   hasEnded = false
 
@@ -104,7 +104,7 @@ class ServerDoc {
         // Until this server hosted the doc, the one before it may have saved
         hasLoadedAsHost = servers.isHost
         if (storage && !(await storage.open())) return await this.closeForAll()
-        await servers.agree({ within: 0 })
+        await servers.agree()
       } while (servers.isHost && !hasLoadedAsHost)
     } catch (error) {
       this.abortPages()
@@ -166,8 +166,8 @@ class ServerDoc {
     const news = edits.filter(({ isNews }) => isNews)
     if (news.length === 0 && carets.length === 0) return
     const [first, ...rest] = updatesWithin(this.servers.maxEditBytes, news)
-    void this.servers.publish(first, carets)
-    for (const update of rest) void this.servers.publish(update, [])
+    this.servers.publish(first, carets)
+    for (const update of rest) this.servers.publish(update, [])
   }
 
   /** The largest edit that a page can send to the other servers too. */
@@ -186,8 +186,6 @@ class ServerDoc {
       onWatch: () => page.carets.send(this.carets.forPage(page, this.carets.all)),
       metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
-    // The other servers may be back once this page leaves
-    this.isAlone = false
     this.pages.add(page)
     page.listen()
     channel.onClose(async () => {
@@ -224,7 +222,7 @@ class ServerDoc {
   /** Saved where this server saves, and with the other servers. */
   private get isInGoodHands(): boolean {
     if (this.isStoring) return false
-    return this.isAlone || !this.servers.isAhead
+    return !this.servers.isAhead
   }
 
   /** Whether a save is under way here, or still to come. */
@@ -237,10 +235,10 @@ class ServerDoc {
   private async handOver(): Promise<void> {
     if (this.isStoring) return await this.storage?.saveNow()
     try {
-      await this.servers.agree({ within: reconnectWindow() })
+      await this.servers.agree()
     } catch (error) {
       handleCallbackBug(error)
-      this.isAlone = true
+      await this.endAs('failed')
     }
   }
 

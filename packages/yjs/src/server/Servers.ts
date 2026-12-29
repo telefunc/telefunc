@@ -2,7 +2,13 @@ export { Servers }
 
 import type { PartEnd, PartOwner, RoomPart } from '@telefunc/room/__internal/server'
 import { openPart } from '@telefunc/room/__internal/server'
-import { createDeferred, handleCallbackBug, isChannelOverflowError, raceTimeout } from 'telefunc/__internal'
+import {
+  createDeferred,
+  handleCallbackBug,
+  isChannelOverflowError,
+  markHandled,
+  raceTimeout,
+} from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
 import type { ServerCarets } from '../carets/ServerCarets.js'
@@ -11,7 +17,6 @@ import { decodeServerMessage, encodeServerMessage, type ServerMessage } from './
 
 /** How long a server may take to answer before another one saves the doc in its place. */
 const ANSWER_WITHIN_MS = 2_000
-const TRY_AGAIN_AFTER_MS = 2_000
 /** What a message holds at most besides an edit: who sent it, and carets. */
 const BESIDES_EDIT_BYTES = 1024 * 1024
 
@@ -32,9 +37,9 @@ class DocTooLargeError extends Error {
   }
 }
 
-/** The servers that have a doc open, one of which saves it: the host. Each edit goes to all of them, in one order.
- *  Whoever may have missed something asks: the host asks every server, any other the host. The class is the origin of
- *  what the others bring to the doc. */
+/** The servers that have a doc open, one of which saves it: the host. Each edit goes to all of them, in one order, also
+ *  after an outage. Whoever opens the doc or leaves it agrees with the host. The class is the origin of what the others
+ *  bring to the doc. */
 class Servers implements PartOwner {
   private part: RoomPart | null = null
   /** Those heard of. A host that is alone tells nobody what is edited. */
@@ -42,15 +47,13 @@ class Servers implements PartOwner {
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
   private confirmed = 0
-  /** The edits made here that aren't sent yet. */
-  private readonly untold = new Set<Uint8Array>()
+  /** The edits made here that wait to go out. */
+  private readonly sending = new Set<Promise<void>>()
   /** Resolves with the host's answer. */
   private answer = createDeferred<Outcome>()
   /** Resolves once another server hosts the doc, or none. */
   private hostChange = createDeferred<Outcome>()
   private agreeing: Promise<void> | null = null
-  /** Whether `agreeAgain()` waits to begin. */
-  private mustAgree = false
   private wasHost = false
   private hasEnded = false
 
@@ -72,7 +75,7 @@ class Servers implements PartOwner {
 
   /** Whether an edit was made here that the host may lack, or that the host didn't tell the others. */
   get isAhead(): boolean {
-    if (this.isHost) return this.untold.size > 0
+    if (this.isHost) return this.sending.size > 0
     return this.made > this.confirmed
   }
 
@@ -91,23 +94,21 @@ class Servers implements PartOwner {
   }
 
   /** Tells the others what was edited here, and the carets that changed here. */
-  async publish(update: Uint8Array | undefined, carets: Caret[]): Promise<void> {
+  publish(update: Uint8Array | undefined, carets: Caret[]): void {
     if (update) this.made++
     if (this.isHost && this.others.size === 0) return
-    if (update) this.untold.add(update)
+    const sent = this.sendEdit(update, carets)
+    if (!update) return
+    this.sending.add(sent)
+    void sent.then(() => this.sending.delete(sent))
+  }
+
+  private async sendEdit(update: Uint8Array | undefined, carets: Caret[]): Promise<void> {
     try {
       await this.send({ kind: 'edit', update, carets })
     } catch (error) {
-      if (!isChannelOverflowError(error)) return void this.agreeAgain()
-      handleCallbackBug(error)
-    }
-    if (update) this.untold.delete(update)
-  }
-
-  private async tellUntold(): Promise<void> {
-    for (const update of this.untold) {
-      await this.send({ kind: 'edit', update })
-      this.untold.delete(update)
+      if (isChannelOverflowError(error)) handleCallbackBug(error)
+      else this.opened.failed()
     }
   }
 
@@ -115,10 +116,12 @@ class Servers implements PartOwner {
     await this.send({ kind: 'saveAgain' }).catch(() => {})
   }
 
-  /** Afterwards the host has all edits that this server has, and the other way around. The host itself tells the others
-   *  what they lack and asks them, whose answers are edits like any other. Tries for `within` milliseconds, then throws. */
-  async agree({ within }: { within: number }): Promise<void> {
-    this.agreeing = this.agreeUntil(Date.now() + within)
+  /** Afterwards the host has all edits that this server has, and the other way around. The host itself asks the others,
+   *  whose answers are edits like any other. */
+  async agree(): Promise<void> {
+    while (this.agreeing) await this.agreeing
+    this.agreeing = this.agreeOnce()
+    void markHandled(this.agreeing)
     try {
       await this.agreeing
     } finally {
@@ -126,32 +129,19 @@ class Servers implements PartOwner {
     }
   }
 
-  private async agreeUntil(deadline: number): Promise<void> {
-    while (!this.hasEnded) {
-      try {
-        return await this.agreeOnce()
-      } catch (error) {
-        const isLastTry = Date.now() + TRY_AGAIN_AFTER_MS > deadline
-        if (isLastTry || error instanceof DocTooLargeError) throw error
-        await sleep(TRY_AGAIN_AFTER_MS)
-      }
-    }
-  }
-
   private async agreeOnce(): Promise<void> {
     while (!this.hasEnded && !this.isHost) {
       const { made } = this
       const outcome = await this.askHost()
-      if (outcome === 'answered' && made === this.made) {
+      if (outcome === 'answered') {
         this.confirmed = made
-        this.untold.clear()
-        return
+        if (made === this.made) return
       }
       if (outcome === 'too large') throw new DocTooLargeError()
       if (outcome === 'unheard') await this.opened.takeOver()
     }
-    if (!this.isHost) return
-    await this.tellUntold()
+    if (this.hasEnded) return
+    await Promise.all(this.sending)
     if (this.opened.hadHost || this.others.size > 0) await this.ask('askAll')
   }
 
@@ -169,16 +159,13 @@ class Servers implements PartOwner {
     await this.send({ kind, snapshot: Y.snapshot(this.doc), carets: this.carets.ofPagesHere })
   }
 
-  /** Until it did: what this server or the others have may not have arrived. */
+  /** After a failover: Redis may have lost a message that some servers have, and may name a host of before. */
   private async agreeAgain(): Promise<void> {
-    if (this.mustAgree) return
-    this.mustAgree = true
-    await this.agreeing?.catch(() => {})
-    this.mustAgree = false
+    if (this.agreeing) return
     try {
-      await this.agree({ within: Infinity })
-    } catch (error) {
-      handleCallbackBug(error)
+      await this.agree()
+    } catch {
+      this.opened.failed()
     }
   }
 
@@ -187,7 +174,7 @@ class Servers implements PartOwner {
     this.hasEnded = true
     const { part } = this
     if (!part) return
-    if (!this.isHost || this.others.size > 0) await this.send({ kind: 'leave' }).catch(() => {})
+    if (!this.isHost || this.others.size > 0) void this.send({ kind: 'leave' }).catch(() => {})
     await part.leave()
   }
 
@@ -201,12 +188,14 @@ class Servers implements PartOwner {
     }
     this.others.add(from)
     if (update) Y.applyUpdate(this.doc, update, Servers)
+    // It builds on an edit that this server lacks
+    if (this.doc.store.pendingStructs) void this.agreeAgain()
     for (const caret of carets) this.carets.set(caret)
     if (carets.length > 0) this.owner.onCarets()
     if (kind === 'askAll' || (kind === 'askHost' && this.isHost)) void this.reply(message)
     if (kind === 'saveAgain') this.owner.onSaveAgain()
     if (to !== this.doc.clientID) return
-    if (snapshot && holdsMore(this.doc, snapshot)) void this.publish(missingIn(snapshot, this.doc), [])
+    if (snapshot && holdsMore(this.doc, snapshot)) this.publish(missingIn(snapshot, this.doc), [])
     if (kind === 'answer') this.answered('answered')
     if (kind === 'tooLarge') this.answered('too large')
   }
@@ -237,20 +226,8 @@ class Servers implements PartOwner {
     this.hostChange = createDeferred()
     const { wasHost, isHost } = this
     this.wasHost = isHost
-    if (isHost) {
-      // Else it asks the others next
-      if (!this.agreeing) void this.agreeAgain()
-      this.owner.onHost()
-    } else if (wasHost) {
-      // Another may host the doc without having it open, after a failover
-      void this.agreeAgain()
-    }
-  }
-
-  onMissed(): void {
-    this.carets.forgetOthers()
-    this.owner.onCarets()
-    void this.agreeAgain()
+    if (isHost) this.owner.onHost()
+    else if (wasHost) void this.agreeAgain()
   }
 
   /** The server that showed their caret may be gone. */
@@ -270,10 +247,6 @@ class Servers implements PartOwner {
   private async send(message: Omit<ServerMessage, 'from'>): Promise<void> {
     await this.opened.publish(encodeServerMessage({ ...message, from: this.doc.clientID }))
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function missingIn(snapshot: Y.Snapshot, doc: Y.Doc): Uint8Array {

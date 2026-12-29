@@ -24,8 +24,6 @@ interface PartOwner {
   onMessage(message: Uint8Array): void
   /** Another server hosts the part, this one does, or nobody. */
   onHostChange(): void
-  /** Messages of others may be missing. */
-  onMissed(): void
   onParticipantLeft(id: string): void
   onEnd(cause: PartEnd): void
 }
@@ -40,7 +38,6 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   private readonly owner: PartOwner
   private readonly lane: LaneSubscription
   private isOpen = true
-  private wasReady = false
   /** How often the part was closed before it was opened here, null until that is known. */
   private closes: number | null = null
 
@@ -195,11 +192,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     if (this.isOpen) this.owner.onMessage(payload)
   }
 
-  onLanePending(_lane: LaneSubscription, pending: boolean): void {
-    if (pending || !this.isOpen) return
-    if (this.wasReady) this.owner.onMissed()
-    this.wasReady = true
-  }
+  onLanePending(): void {}
 
   onLaneCut(): void {}
 

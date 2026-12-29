@@ -37,11 +37,6 @@ class ServerCarets {
     for (const [me, at] of [...this.pages]) if (at === page) this.setAt(page, [me, 0, null])
   }
 
-  /** What other servers took away meanwhile may have been missed: they tell again what they show. */
-  forgetOthers(): void {
-    for (const me of [...this.shown.keys()]) if (!this.pages.has(me)) this.set([me, 0, null])
-  }
-
   /** Someone joined, or has another `meta`. */
   namesChanged(): void {
     for (const [me, caret] of this.shown) this.changed.set(me, caret)
