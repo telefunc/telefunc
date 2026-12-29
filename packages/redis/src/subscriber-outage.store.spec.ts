@@ -401,6 +401,40 @@ await visitor.leave()`,
       }, 60_000)
     }
 
+    it(`${store.name}: Ana is replaced, then sends 60 texts at once with Bob: the server and its page get them in order`, async () => {
+      const at = await rows.reached(store)
+      const id = `outage-${i}-burst`
+      const room = await Room.create(id)
+      const page = await atPage(room)
+      const server: unknown[] = []
+      const client: unknown[] = []
+      room.subscribe((text) => void server.push(text))
+      page.subscribe((text) => void client.push(text))
+      const ana = await Room.join(id, { identity: 'ana' })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await ana.publish('before')
+        await vi.waitFor(() => expect(client).toEqual(['before']), { timeout: 10_000 })
+        at.subscriber.to('')
+        const sent = await atAnotherServer(
+          at.host,
+          id,
+          `const people = [await Room.join(id), await Room.join(id, { identity: 'ana', unique: 'replace' })]
+const send = async (_, i) => ({ text: String(i), ...(await people[i % 2].publish(String(i))) })
+const sent = await Promise.all(Array.from({ length: 60 }, send))
+for (const { text } of sent.sort((a, b) => a.seq - b.seq)) console.log(text)`,
+        )
+        at.subscriber.to(at.host)
+        const all = ['before', ...sent]
+        await vi.waitFor(() => expect(client).toHaveLength(all.length), { timeout: 10_000 })
+        expect({ server, client }).toEqual({ server: all, client: all })
+      } finally {
+        await Room.close(id)
+        errors.mockRestore()
+        at.admin.disconnect()
+      }
+    }, 60_000)
+
     for (const [j, { name, meanwhile, asItReads, told, people }] of CHANGES_AS_IT_READS.entries()) {
       it(`${store.name}: ${name} as the view reads who is there: the server and its page tell it once, and list who is there`, async () => {
         const at = await rows.reached(store)

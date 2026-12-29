@@ -60,6 +60,7 @@ import type { RoomStub } from './RoomStub.js'
 import type { RoomParticipantStub } from './RoomParticipantStub.js'
 import { MemberMessageBodies, orderedBody, trackFrameBody, unorderedEventBody } from './common/publishBodies.js'
 import { LanePlan, type LaneDelivery, type LaneEvent, type LanePlanOwner } from './lanes/LanePlan.js'
+import type { LaneSubscription } from './lanes/LaneSubscription.js'
 import { RoomHeartbeat } from './lifecycle/RoomHeartbeat.js'
 assertIsNotBrowser()
 
@@ -599,8 +600,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   // What the replica's parts ask of it
 
   /** `LanePlanOwner`: a lane's frame, to the handler for its kind. */
-  laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void {
-    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info)
+  laneDelivered(delivery: LaneDelivery, info: OrderingInfo, lane: LaneSubscription): void {
+    if (this.missed !== null && delivery.kind !== 'control') return this.holdMissed(this.missed, delivery, info, lane)
     switch (delivery.kind) {
       case 'control':
         return this.onControl(delivery.text, info)
@@ -617,13 +618,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     missed: MissedDeliveries,
     delivery: Exclude<LaneDelivery, { kind: 'control' }>,
     info: OrderingInfo,
+    lane: LaneSubscription,
   ): void {
     let bytes: number
     if (delivery.kind === 'binary') bytes = heldWeight(delivery.framed)
     else bytes = heldTextWeight(delivery.text)
-    const deliver = () => this.laneDelivered(delivery, info)
+    const deliver = () => this.laneDelivered(delivery, info, lane)
+    const message = { time: info.timestamp, from: senderOf(delivery), deliver }
     // With no memory left for it, it is gone.
-    if (!missed.hold(bytes, { time: info.timestamp, from: senderOf(delivery), deliver })) this.disconnect()
+    if (!missed.hold(bytes, lane, message)) this.disconnect()
   }
 
   private releaseMissed(replacements: Replacements = new Map()): void {

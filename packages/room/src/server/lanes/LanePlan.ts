@@ -51,7 +51,7 @@ type LaneEvent =
 /** The replica the subscriptions serve: it aggregates every handle's holders, applies
  *  what the lanes carry, and answers what they ask. */
 interface LanePlanOwner {
-  laneDelivered(delivery: LaneDelivery, info: OrderingInfo): void
+  laneDelivered(delivery: LaneDelivery, info: OrderingInfo, lane: LaneSubscription): void
   laneEvent(event: LaneEvent): void
 }
 
@@ -702,7 +702,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       case 'control':
       case 'semantic':
       case 'inbox':
-        return this.owner.laneDelivered({ kind, text: decodeRoomText(payload) }, info)
+        return this.owner.laneDelivered({ kind, text: decodeRoomText(payload) }, info, lane)
       case 'demand':
         return this.demandExchange.onPage(decodeRoomText(payload))
       case 'presence':
@@ -710,7 +710,7 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
       case 'binary':
       case 'binary-all':
       case 'binary-track':
-        return this.owner.laneDelivered({ kind: 'binary', framed: payload }, info)
+        return this.owner.laneDelivered({ kind: 'binary', framed: payload }, info, lane)
     }
   }
 
