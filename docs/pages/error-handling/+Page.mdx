@@ -1,71 +1,23 @@
 import { Link } from '@brillout/docpress'
 
-Return a message when the user can fix a problem. For other failures, catch the error in the browser or handle it once for your whole app.
+If the connection drops after the server saves a to-do, the browser may never get the answer. Ask the user to check the list before trying again.
 
-## The user can fix it: return it
-
-A taken name or a full event is a normal answer. Return it, and your component gets it with its type:
-
-```ts ts-only
-// src/Event.telefunc.ts
-// Environment: server
-
-export async function onBook(eventId: number) {
-  const event = await getEvent(eventId)
-  if (event.seatsLeft === 0) {
-    return { error: 'This event is sold out.' } // [!code highlight]
-  }
-  await book(event)
-  return { error: null }
-}
-```
+In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`. Replace the last two lines of `add()`, after validation, with this block.
 
 ```tsx ts-only
-// src/Event.tsx
-// Environment: client
-
-import { onBook } from './Event.telefunc'
-
-const { error } = await onBook(eventId)
-if (error) setMessage(error)
-```
-
-## The call isn't allowed: throw `Abort()`
-
-Your page never makes these calls, or only when someone's session ended. <Link href="/Abort">`throw Abort()`</Link> stops the function, and `onAbort()` handles it in the browser. You did this in <Link href="/permissions" />.
-
-## Your code has a bug: Telefunc reports it
-
-When a function throws anything else, the browser only learns that something failed. The message and the stack stay on your server, where <Link href="/onBug">`onBug()`</Link> gets them:
-
-```ts
-// server.ts
-// Environment: server
-
-import { onBug } from 'telefunc'
-
-onBug((err) => {
-  Sentry.captureException(err)
-})
-```
-
-## The network is gone: catch it
-
-In the browser, every failed call throws. Catch it where you can tell the user what to do:
-
-```tsx ts-only
-// src/TodoList.tsx
-// Environment: client
-
-import { NetworkError } from 'telefunc/client'
-
 try {
-  await onNewTodo(text)
+  setTodos(await onNewTodo(result.data))
+  setMessage('')
 } catch (err) {
-  if (err instanceof NetworkError) setMessage('You’re offline. Try again when you’re back.')
-  else setMessage('Something went wrong on our side.')
+  if (err instanceof NetworkError) {
+    setMessage('Reload when you reconnect. Your to-do may already be there.')
+    return
+  }
+  setMessage('Could not save your to-do.')
 }
 ```
+
+For a problem the user can fix, such as a name that's taken, return a message from your function. Your component gets it like any other return value.
 
 ## Which is which {#error-flows}
 
@@ -74,13 +26,7 @@ try {
 | The user can fix it | `return { error }` | The value you returned |
 | Not allowed | `throw Abort(value)` | Throws an `Abort`, with `err.abortValue` |
 | The arguments don't fit | Nothing, <Link href="/validation">Telefunc refuses them</Link> | Throws a `ShieldValidationError` |
-| A bug | Any other error, reported to `onBug()` | Throws, without details |
+| A bug | Any other error, reported to <Link href="/onBug">`onBug()`</Link> | Throws, without details |
 | No connection | The function may have run | Throws a `NetworkError` |
 
 Next, <Link href="/realtime">keep the list in sync across tabs</Link>.
-
-## See also
-
-- <Link href="/Abort" />
-- <Link href="/onAbort" />
-- <Link href="/onBug" />

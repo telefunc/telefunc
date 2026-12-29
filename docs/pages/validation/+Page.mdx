@@ -1,122 +1,16 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-Your to-do list takes a string. You also want to trim the text and keep it between 1 and 200 characters.
-
-## Your types are checked for you
-
-With Telefunc's plugin, your server checks the arguments against your TypeScript types in development and production:
-
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
-}
-```
-
-If someone sends a number, the server refuses the call before `onNewTodo()` runs. Telefunc checks objects, arrays, dates, files and unions too.
+Three spaces count as a string. Trim the text and require 1 to 200 characters to keep blank to-dos out of your list.
 
 ## Add rules with a schema
 
-Install a schema library, for example `npm install zod`. Wrap the function with <Link href="/shield">`shield()`</Link> and pass it a schema from any [Standard Schema](https://standardschema.dev) library.
+With the plugin, Telefunc already checks your TypeScript types on the server in development and production. A number sent to `onNewTodo(text: string)` never reaches your function.
 
-<Tabs choice={'schemas'} />
+For more rules, install [Zod](https://zod.dev) and put the schema in a file both sides can import.
 
-:::Choice{#Zod}
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-import { getSignedInUser } from './getSignedInUser'
-
-const Text = z.string().trim().min(1).max(200)
-
-export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
-})
+```shell
+npm install zod
 ```
-:::
-
-:::Choice{#Valibot}
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import * as v from 'valibot'
-import { getSignedInUser } from './getSignedInUser'
-
-const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
-
-export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
-})
-```
-:::
-
-:::Choice{#ArkType}
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-import { type } from 'arktype'
-import { shield } from 'telefunc'
-import { getSignedInUser } from './getSignedInUser'
-
-const Text = type('string.trim').to('1 <= string <= 200')
-
-export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
-})
-```
-:::
-
-Your function gets the trimmed string. TypeScript infers its type from the schema. The examples below use Zod.
-
-## Several arguments, and objects
-
-Pass one schema per argument, in the same order:
-
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-export const onRename = shield(z.number(), Text, async (id, text) => {
-  const user = getSignedInUser()
-  await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
-})
-```
-
-A form is easier to read as an object:
-
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-const Todo = z.object({
-  text: Text,
-  due: z.date().optional(),
-  priority: z.enum(['low', 'high']).default('low'),
-})
-
-export const onNewTodo = shield(Todo, async ({ text, due, priority }) => {
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, due, priority, userId: user.id })
-})
-```
-
-## Show the message in your form
-
-A schema is an ordinary object, so the browser can use the same one. Put it in a file that both sides import:
 
 ```ts ts-only
 // src/Todo.ts
@@ -127,51 +21,91 @@ import { z } from 'zod'
 export const Text = z.string()
   .trim()
   .min(1, 'Write something first.')
-  .max(200, 'Keep it under 200 characters.')
+  .max(200, 'Use at most 200 characters.')
 ```
 
-In the first Zod example, replace the `const Text` line with `import { Text } from './Todo'`. Use the same import in your component:
-
-```tsx ts-only
-// src/TodoList.tsx
-// Environment: client
-
-import { Text } from './Todo'
-import { onLoad, onNewTodo } from './TodoList.telefunc'
-
-async function add(form: FormData) {
-  const result = Text.safeParse(form.get('text'))
-  if (!result.success) return setError(result.error.issues[0].message)
-  await onNewTodo(result.data)
-  setTodos(await onLoad())
-}
-```
-
-People see the message as soon as they press the button, and `shield()` still protects your server from everyone who skips your form.
-
-## Rules that need your database
-
-"This email is taken" depends on your data, so check it inside the function and return the answer:
+In `src/TodoList.telefunc.ts`, add these imports and replace `onNewTodo()`. Keep `onLoad()`. <Link href="/shield">`shield()`</Link> checks the argument and passes the trimmed string to your function.
 
 ```ts ts-only
-// src/SignUp.telefunc.ts
-// Environment: server
-
 import { shield } from 'telefunc'
-import { z } from 'zod'
+import { Text } from './Todo'
 
-export const onSignUp = shield(z.email(), async (email) => {
-  if (await emailExists(email)) {
-    return { error: 'This email is already in use.' }
-  }
-  await createUser(email)
-  return { error: null }
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.orm.public.Todo.create({ text, userId: user.id })
+  return onLoad()
 })
 ```
 
-Next, <Link href="/error-handling">decide which problems to return and which to throw</Link>.
+## Show the message in your form
 
-## See also
+In `src/TodoList.tsx`, add `import { Text } from './Todo'`. Inside `TodoList`, replace `add` with these lines.
 
-- <Link href="/shield" />
-- <Link href="/config#shield" />
+```tsx ts-only
+const [message, setMessage] = useState('')
+
+async function add(form: FormData) {
+  const result = Text.safeParse(form.get('text'))
+  if (!result.success) return setMessage(result.error.issues[0].message)
+  setTodos(await onNewTodo(result.data))
+  setMessage('')
+}
+```
+
+Put `<p role="status">{message}</p>` below the Add button. Try adding three spaces. You see “Write something first.” without a request to the server.
+
+Next, <Link href="/error-handling">handle a failed call</Link>.
+
+## Several arguments and objects
+
+To rename a to-do, pass one schema per argument. Add this to `src/TodoList.telefunc.ts`.
+
+```ts ts-only
+import { z } from 'zod'
+
+export const onRename = shield(z.number(), Text, async (id, text) => {
+  const user = getSignedInUser()
+  return await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
+})
+```
+
+For a form with several fields, you can group them in one object. Here's the same function taking `{ id, text }`.
+
+```ts ts-only
+const Edit = z.object({ id: z.number(), text: Text })
+
+export const onRename = shield(Edit, async ({ id, text }) => {
+  const user = getSignedInUser()
+  return await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
+})
+```
+
+## Other schema libraries
+
+`shield()` accepts any [Standard Schema](https://standardschema.dev) library. Here's the text rule in three of them.
+
+<Tabs choice={'schemas'} />
+
+:::Choice{#Zod}
+```ts ts-only
+import { z } from 'zod'
+
+const Text = z.string().trim().min(1).max(200)
+```
+:::
+
+:::Choice{#Valibot}
+```ts ts-only
+import * as v from 'valibot'
+
+const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+```
+:::
+
+:::Choice{#ArkType}
+```ts ts-only
+import { type } from 'arktype'
+
+const Text = type('string.trim').to('1 <= string <= 200')
+```
+:::

@@ -14,11 +14,11 @@ import { z } from 'zod'
 const Text = z.string().trim().min(1, 'Write something first.')
 
 export const onNewTodo = shield(Text, async (text) => {
-  // `text` is a trimmed `string`
+  return { text }
 })
 ```
 
-You don't write the type twice: your function gets the schema's output. For several arguments, pass one schema for each, in the same order.
+The schema determines the argument type. For several arguments, pass one schema for each, in the same order.
 
 To show the message in your form, see <Link href="/validation#show-the-message-in-your-form" />.
 
