@@ -282,6 +282,14 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.lanePlan.memberReleased(member)
   }
 
+  /** Whether this server has a page or a participant of the room, other than those of the
+   *  host's run. */
+  get isHeld(): boolean {
+    if (this.stubs.size > 0) return true
+    for (const owner of this.owners.values()) if (owner.claim === null) return true
+    return false
+  }
+
   /** Forgets the member here: its owner, its inbox seq, its demand and its published tracks. */
   private disown(member: string, handle: RoomHandle): void {
     if (this.owners.get(member) !== handle) return
@@ -289,6 +297,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.inboxSeqs.delete(member)
     this.incomingDemand.forgetMember(member)
     this.publishedTracks.forget(member)
+    this.host.someoneLeft()
   }
 
   /** The handle's stub attached at the page `page` names: its view is
@@ -323,6 +332,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.handleChanged(handle)
     this.leavePage(stub)
     this.stubs.delete(stub)
+    this.host.someoneLeft()
     this.rosterClients.delete(stub)
     void this.hosting.dropView(stub.end)
     this.lanePlan.holderGone(stub)

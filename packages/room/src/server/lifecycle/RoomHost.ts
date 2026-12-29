@@ -20,13 +20,17 @@ type RoomHostOptions = {
   lease: RoomLease
 }
 
-/** This server's part in running the room's host. It stands by for the handles that called
- *  `Room.host()`, and takes the host where nobody runs it. The store decides who does: a
- *  server that is wrongly held for gone costs a handover. */
+/** A `Room.host()` call: the handle it was made with, and what it runs. */
+type HostCall = { handle: RoomHandle; run: RunHost }
+
+/** This server's part in running the room's host. Once `Room.host()` was called here it stands
+ *  by, and takes the host where nobody runs it. The store decides who does: a server that is
+ *  wrongly held for gone costs a handover. */
 class RoomHost {
   private readonly replica: RoomReplica
   private readonly lease: RoomLease
-  private readonly standingBy = new Map<RoomHandle, RunHost>()
+  /** The newest `Room.host()` call here, while this server stands by. */
+  private standingBy: HostCall | null = null
   /** The newest record heard of, by an event, a check-in or this server's own operation. */
   private record: HostRecord | null = null
   /** The run here, once it holds the host. */
@@ -52,30 +56,27 @@ class RoomHost {
   }
 
   /** `Room.host()`: resolves once the host is known, and its run started if it is here. */
-  async standBy(handle: RoomHandle, app: RunHost): Promise<void> {
-    const isFirst = this.standingBy.size === 0
-    if (!this.standingBy.has(handle)) {
-      this.standingBy.set(handle, app)
-      this.replica.handleChanged(handle)
-    }
+  async standBy(handle: RoomHandle, run: RunHost): Promise<void> {
+    const isFirst = this.standingBy === null
+    this.standFor({ handle, run })
     try {
       if (this.taking !== null) await this.taking
       else if (this.run === null && (isFirst || this.isVacant)) await this.take(null)
     } catch (error) {
-      this.withdraw(handle)
+      if (this.standsBy(handle)) this.withdraw()
       throw error
     }
   }
 
   standsBy(handle: RoomHandle): boolean {
-    return this.standingBy.has(handle)
+    return this.standingBy?.handle === handle
   }
 
-  /** The handle's last page left, or its host was handed over. */
-  withdraw(handle: RoomHandle): void {
-    if (!this.standingBy.delete(handle)) return
-    if (this.standingBy.size === 0) this.watch(undefined)
-    this.replica.handleChanged(handle)
+  /** A page or a participant here left. With the last one, this server stands by no more,
+   *  unless the newest call's handle never had one: that call is still under way, or it is
+   *  a worker's without pages. */
+  someoneLeft(): void {
+    if (this.standingBy?.handle.wasHeld && !this.replica.isHeld) this.withdraw()
   }
 
   /** The host is as `record` says, unless a newer record was heard of; null before its first run. */
@@ -101,7 +102,7 @@ class RoomHost {
   /** The server of the run that holds `claim` seems gone: it missed its signs of life, or no
    *  subscription heard a message to it. */
   holderGone(claim: string): void {
-    if (this.standingBy.size === 0 || this.run !== null || this.taking !== null) return
+    if (this.standingBy === null || this.run !== null || this.taking !== null) return
     if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
   }
 
@@ -109,13 +110,13 @@ class RoomHost {
    *  stands by again with its next `Room.host()`. */
   async handOver(claim: string | null): Promise<void> {
     if (claim === null || this.run?.claim !== claim) return
-    this.withdrawAll()
+    this.withdraw()
     await this.release(claim)
   }
 
   /** The room closed. */
   close(): void {
-    this.withdrawAll()
+    this.withdraw()
     this.endRun()
   }
 
@@ -144,7 +145,7 @@ class RoomHost {
     if (this.replica.model.closed || this.taking !== null) return
     if (this.run !== null) return this.watch(undefined)
     const holder = this.record?.holder
-    if (this.standingBy.size === 0) {
+    if (this.standingBy === null) {
       // Its run failed, and so did its release.
       if (holder && this.isHeldHere) void this.release(holder.claim).catch(reportRoomError)
       return
@@ -172,9 +173,8 @@ class RoomHost {
   }
 
   private async takeOnce(gone: string | null): Promise<void> {
-    const [app] = this.standingBy.values()
-    assert(app !== undefined)
-    const run = new HostRun(this.replica, app)
+    assert(this.standingBy !== null)
+    const run = new HostRun(this.replica, this.standingBy.run)
     try {
       const { incarnation, model } = this.replica
       // Before it takes the host: a message to the host waits here until the app listens.
@@ -206,7 +206,7 @@ class RoomHost {
     } catch (error) {
       handleCallbackBug(error)
       if (this.run !== run) return
-      this.withdrawAll()
+      this.withdraw()
       this.endRun()
       await this.release(run.claim).catch(reportRoomError)
     }
@@ -217,8 +217,16 @@ class RoomHost {
     this.told(await getRoomPlane().call((store) => releaseHost(store, incarnation, claim)))
   }
 
-  private withdrawAll(): void {
-    for (const handle of [...this.standingBy.keys()]) this.withdraw(handle)
+  private withdraw(): void {
+    this.watch(undefined)
+    this.standFor(null)
+  }
+
+  private standFor(call: HostCall | null): void {
+    const before = this.standingBy
+    this.standingBy = call
+    if (call !== null) this.replica.handleChanged(call.handle)
+    if (before !== null) this.replica.handleChanged(before.handle)
   }
 
   private endRun(): void {

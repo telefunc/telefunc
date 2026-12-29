@@ -93,7 +93,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   private readonly lanePlan: LanePlan
   private readonly roster: RosterStream
   private readonly incomingDemand: RoomDemand
-  private readonly claim: string | null
+  readonly claim: string | null
+  private _wasHeld = false
   /** Its run of the room's host ended: it takes no participant more. */
   private ended = false
 
@@ -376,7 +377,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     }
   }
 
+  /** Whether a page ever had it, or a participant joined through it. */
+  get wasHeld(): boolean {
+    return this._wasHeld
+  }
+
   private attachStub(stub: RoomStub, page: string): void {
+    this._wasHeld = true
     this.stubs.add(stub)
     if (this.tail !== null) {
       stub.beginTail(this.tail.take())
@@ -404,7 +411,6 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (!this.stubs.delete(stub)) return
     stub.endTail()
     stub.replay.dropHolds()
-    if (this.stubs.size === 0) this.replica.host.withdraw(this)
     this.replica.detachStub(this, stub)
     for (const id of stub.heldMembers()) {
       this.stubOf.delete(id)
@@ -508,8 +514,9 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return !this.ended && this.holderOf(id) !== undefined
   }
 
-  /** A drop of the page's wire during the admission skipped this member: it starts disconnected. */
   joined(id: string): void {
+    this._wasHeld = true
+    // A drop of the page's wire during the admission skipped this member: it starts disconnected.
     if (this.stubOf.get(id)?.end.isConnected === false) this.setMemberConnected(id, false)
   }
 
