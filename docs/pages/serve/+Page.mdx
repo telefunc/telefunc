@@ -71,6 +71,8 @@ app.listen(3000)
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
 | `err` | `unknown` | The error thrown by your telefunction, if any (otherwise `undefined`). See <Link href="/error-handling" />. |
 
+If an argument list exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the server responds with `413`.
+
 ## See also
 
 - <Link href="/Telefunc" />

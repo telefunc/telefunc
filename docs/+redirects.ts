@@ -23,6 +23,7 @@ const redirects = {
   '/telefuncUrl': '/config#telefuncurl',
   '/headers': '/config#headers',
   '/fetch': '/config#fetch',
+  '/maxPayloadSize': '/config#maxpayloadsize',
   '/shield-config': '/config#shield',
   '/log': '/config#log',
   '/disableNamingConvention': '/config#disablenamingconvention',

@@ -1,10 +1,3 @@
-> You can define client-side configs (`import { config } from 'telefunc/client'`) anywhere, just make sure to do it at global client-side code that is always executed. For example [`/pages/+client.js`](https://vike.dev/client) if you use [Vike](https://vike.dev/):
-> ```ts
-> // /pages/+client.ts
-> // Environment: client
->
-> import { config } from 'telefunc/client'
->
-> // Config values can be set here
-> config.someClientSideSetting = 'some-value'
-> ```
+import { Link } from '@brillout/docpress'
+
+Set this in <Link href="/config#in-the-browser">the code that runs on every page</Link>.

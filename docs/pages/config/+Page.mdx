@@ -76,18 +76,38 @@ config.maxPayloadSize = '4m'
 | Setting | What it's for |
 |---|---|
 | <Link href="#maxpayloadsize">`maxPayloadSize`</Link> | How much a browser may send at once |
+| <Link href="#shield">`shield`</Link> | Automatic TypeScript checks |
 | <Link href="#log">`log`</Link> | Whether refused arguments are logged |
 | <Link href="#disablenamingconvention">`disableNamingConvention`</Link> | Names that don't start with `on` |
 | <Link href="/channel-config">`channel`</Link> | Memory and timeouts of live connections |
-| <Link href="/broadcast-config">`broadcast`</Link> | Your own message broker |
+| <Link href="/broadcast-config">`broadcast`</Link> | Messages between servers and your own broker |
 
 ### `maxPayloadSize`
 
 **Default**: `'1m'{:ts}`
 
-The most a browser may send at once: the arguments of a call, a message on a channel or in a room, or an edit of a Yjs document, where all that a user wrote offline counts as one. Your server refuses anything larger without reading it. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
+This limits the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>. The server refuses oversized calls with HTTP `413` before parsing the arguments. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
 
-Write it as text, such as `'64k'` or `'4m'`, or as a number of bytes.
+Use a number of bytes or a size such as `'64k'` or `'4m'`. The minimum is `'1k'`. On Bun, set it before you pass `telefunc.websocket` to `Bun.serve()`.
+
+When a document reopens, all the changes still on the page count as one edit. If they exceed the limit, the page keeps them locally. Raise the limit and reopen the document to sync them.
+
+### `shield`
+
+**Default**: `true`
+
+Telefunc <Link href="/shield#typescript-automatic">checks arguments against your TypeScript types</Link> in development and production. To turn off automatic checks in one environment, set `dev` or `prod` to `false`:
+
+```ts
+// server.ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+config.shield = { dev: false }
+```
+
+Set `config.shield = false` to disable both. In your server file this turns off checks when functions run. In `vite.config.ts` it skips generating them. Explicit `shield()` schemas still run.
 
 ### `log`
 
@@ -114,21 +134,3 @@ Telefunc reminds you when a telefunction's name doesn't start with `on`. The nam
 
 config.disableNamingConvention = true
 ```
-
-## In your bundler's config
-
-`config.shield` works while your app is built, so set it where you configure Vite or Next.js:
-
-```ts
-// vite.config.ts or next.config.ts
-
-import { config } from 'telefunc'
-
-config.shield = { dev: true }
-```
-
-### `shield`
-
-**Default**: `{ dev: false, prod: true }{:ts}`
-
-Telefunc turns your TypeScript types into <Link href="/validation">checks</Link> when you build for production. With `{ dev: true }`, you also have them while you develop. In a large app, that can make development slower.

@@ -3,7 +3,7 @@ import { ConfigWhereServer } from '../../components'
 
 **Environment**: server.
 
-Change how long live connections wait, and how much memory they use. They carry your <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link>.
+Change how long live connections wait, and how much memory they use. They carry your <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link>.
 
 ```ts
 // Environment: server
@@ -29,5 +29,7 @@ config.channel.reconnectTimeout = 120_000
 | `NetworkError` for people with a bad connection | Raise `reconnectTimeout` |
 | `ChannelOverflowError` | <Link href="/channel#backpressure">Await each `send()`</Link>. If one message is larger than the limit, raise `maxChannelMemory` |
 | Your server uses too much memory | Lower `maxMemory` |
+
+For connections between servers, see <Link href="/broadcast-config" />.
 
 <ConfigWhereServer />
