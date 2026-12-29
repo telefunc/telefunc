@@ -31,6 +31,7 @@ import { cellSelection, retainedSelection } from '../backend/contract.js'
 import {
   CLOUDFLARE_RETRY_WINDOW_MS,
   type BroadcastDelivery,
+  type MessageId,
   type Place,
   getOrCreate,
   type CloudflareExtensionKit,
@@ -322,11 +323,17 @@ class RoomAuthority {
     return this.transaction((tx) => compareExchangeCells(tx, { inc, exchange, now }))
   }
 
-  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitWire> {
+  /** `id`: of a message that is sent again where no answer came. */
+  async commitLane(
+    target: CommitTarget,
+    payload: Uint8Array,
+    opts?: CommitOptions,
+    id?: MessageId,
+  ): Promise<CommitWire> {
     const outcome = this.accept({ target, payload, opts, now: Date.now() })
     if (outcome.kind !== 'accepted') return outcome
     const lossy = isLossyCommit(target.lane, opts)
-    return await this.deliver({ target, payload, accepted: outcome, lossy })
+    return await this.deliver({ target, payload, id, accepted: outcome, lossy })
   }
 
   private accept({ target, payload, opts, now }: CommitIn): AcceptedCommit | StaleCommit {
@@ -567,8 +574,9 @@ class RoomAuthority {
   }
 
   /** Fans a commit out, and keeps a message for the sessions that miss it, in the turn that
-   *  accepted it; an inbox or control commit's receipt waits for its handoff. */
-  private async deliver({ target, payload, accepted, lossy }: Delivered): Promise<AcceptedCommitWire> {
+   *  accepted it. The receipt waits until each session has it, or lost its connection; that
+   *  of a lossy frame or a demand page doesn't. */
+  private async deliver({ target, payload, id, accepted, lossy }: Delivered): Promise<AcceptedCommitWire> {
     this.resumeHandoffs()
     const { roomId, inc, lane } = target
     const { mark, laneKeys, routes } = accepted
@@ -578,13 +586,13 @@ class RoomAuthority {
     let before: number[] | undefined
     if (isMessageLane(lane) && !lossy) {
       const scopes = laneKeys.map((laneKey) => routeScope(inc, laneKey))
-      place = this.kept.keep(keptAs, { scopes, payload, info: mark })
+      place = this.kept.keep(keptAs, { scopes, payload, info: mark, id })
       // A private message that doesn't arrive is told to its sender, and forgotten here.
       if (!owed) before = this.servers.follow(scopes, place.at)
     }
-    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, place, before, owed, lossy })
+    const delivery = this.forward({ inc, laneKeys, routes, payload, info: mark, id, place, before, owed, lossy })
     const receipt: AcceptedCommitWire = { kind: 'accepted', seq: mark.seq, timestamp: mark.timestamp }
-    if (!owed) {
+    if (!owed && place === undefined) {
       // Report failed handoffs here. Relays log subsequent session RPC losses after intake.
       this.ctx.waitUntil(reportIfLost(delivery, roomId, lane))
       return receipt
@@ -600,12 +608,11 @@ class RoomAuthority {
   }
 
   /** Hands a commit to each session DO in commit order, through one relay per
-   *  bucket when needed. Non-owed relay deliveries settle at relay intake, and the relay
-   *  logs subsequent session RPC losses. Direct and owed deliveries await the session
-   *  DOs. A missing receiver counts as a loss for owed deliveries. */
-  private forward({ inc, laneKeys, routes, payload, info, place, before, owed, lossy }: Forward): Promise<void> {
+   *  bucket when needed. A relay settles a delivery that is neither owed nor kept at its
+   *  intake, and logs subsequent session RPC losses. All others await the session DOs. A missing receiver counts as a loss for owed deliveries. */
+  private forward({ inc, laneKeys, routes, payload, info, id, place, before, owed, lossy }: Forward): Promise<void> {
     const routed = laneKeys.map((laneKey) => laneRoute(inc, laneKey))
-    const delivery: BroadcastDelivery = { routes: routed, payload, info, place, before }
+    const delivery: BroadcastDelivery = { routes: routed, payload, info, id, place, before }
     if (owed) delivery.owed = true
     if (lossy) delivery.lossy = true
     return this.regions.forward(ROOM_CLOUDFLARE_PREFIX + inc, delivery, routes)
@@ -828,6 +835,7 @@ type KeptOperation<Value> = {
 type Delivered = {
   target: CommitTarget
   payload: Uint8Array
+  id?: MessageId
   accepted: AcceptedCommit
   lossy: boolean
 }
@@ -839,6 +847,7 @@ type Forward = {
   routes: MemberPlacement[]
   payload: Uint8Array
   info: OrderingInfo
+  id?: MessageId
   place?: Place
   before?: number[]
   owed: boolean

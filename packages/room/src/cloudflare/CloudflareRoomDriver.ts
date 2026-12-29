@@ -94,8 +94,9 @@ class CloudflareRoomDriver implements RoomDriver {
     return session.subscribe(source, receiver)
   }
 
+  /** A message whose call reads the head or a member first waits for its room as one without does. */
   async readHead(roomId: string): Promise<RoomHead | null> {
-    return this.call(roomId, (authority) => authority.readHead())
+    return this.call(roomId, (authority) => authority.readHead(), { outlastsOutage: true })
   }
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
@@ -106,7 +107,7 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
-    return this.call(roomId, (authority) => authority.readCells(inc, sel))
+    return this.call(roomId, (authority) => authority.readCells(inc, sel), { outlastsOutage: true })
   }
 
   /** Over no link of its own: the authority of an idle room sleeps again at once. */
@@ -246,7 +247,7 @@ class CloudflareRoomDriver implements RoomDriver {
   private call<T>(
     roomId: string,
     invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: Pick<CallOptions, 'bytes' | 'opensLink'>,
+    options?: Pick<CallOptions, 'bytes' | 'opensLink' | 'outlastsOutage'>,
   ): Promise<T> {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))

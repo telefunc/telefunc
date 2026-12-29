@@ -8,13 +8,14 @@ import {
   viewedInvoke,
   type CallOptions,
   type Invoke,
+  type MessageId,
   type TelefuncExtensionStub,
 } from 'telefunc/__internal'
 import type { DroppedCommit, LaneId, ReplacedCommit, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { ROOM_CLOUDFLARE_EXTENSION } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
-import { decodeRelays, laneRoute, laneSlot, routeScope } from './routes.js'
+import { decodeRelays, isLossyCommit, isMessageLane, laneRoute, laneSlot, routeScope } from './routes.js'
 import type { CommitWire, OperationWire } from './RoomAuthority.js'
 import type { OperationArgs, OperationValue } from '../server/store/roomOperations.js'
 import {
@@ -95,15 +96,21 @@ class RoomSession {
   ): Promise<CommitWire | DroppedCommit | ReplacedCommit> {
     const [commit, payload, opts] = args
     const { lane } = commit
+    const { links } = this.member
     const target = this.authorityTarget(commit.roomId)
-    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(...args)
-    const options = {
+    const options: CallOptions = {
       bytes: payload.byteLength,
       opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
     }
+    let id: MessageId | undefined
+    if (isMessageLane(lane) && !isLossyCommit(lane, opts)) {
+      id = links.nextMessageId()
+      options.outlastsOutage = true
+    }
+    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(commit, payload, opts, id)
     const { slot, barrier } = laneSlot(commit.inc, lane, opts)
-    if (slot === undefined) return this.member.links.call(target, invoke, { ...options, barrier })
-    const outcome = await this.member.links.call(target, invoke, { ...options, slot })
+    if (slot === undefined) return links.call(target, invoke, { ...options, barrier })
+    const outcome = await links.call(target, invoke, { ...options, slot })
     if (outcome.kind === 'dropped') return outcome
     const { answer } = outcome
     if (outcome.kind === 'sent' || answer.kind !== 'accepted') return answer
