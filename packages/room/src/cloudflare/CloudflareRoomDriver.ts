@@ -239,11 +239,7 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  protected call<T>(
-    roomId: string,
-    invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: CallOptions,
-  ): Promise<T> {
+  protected call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, options))
