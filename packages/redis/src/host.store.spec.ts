@@ -52,9 +52,10 @@ describe.runIf(runs)("a room's host whose server stopped", () => {
       let ran = 0
       await Room.host(room, () => void ran++)
       await admin.del(await admin.keys('tf:0:{servers}:*'))
-      vi.advanceTimersByTime(ROUND_MS)
-      vi.advanceTimersByTime(ROUND_MS)
-      await vi.waitFor(() => expect(ran).toBe(1))
+      await vi.waitFor(() => {
+        vi.advanceTimersByTime(ROUND_MS)
+        expect(ran).toBe(1)
+      })
       admin.disconnect()
     }, 60_000)
   }

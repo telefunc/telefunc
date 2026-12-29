@@ -22,6 +22,7 @@ class RedisServerSigns implements ServerSigns {
   private showing = 0
   private readonly watched = new Map<string, Watched>()
   private timer: ReturnType<typeof setInterval> | null = null
+  private isAsking = false
 
   constructor(private readonly connection: RedisConnection) {}
 
@@ -50,10 +51,22 @@ class RedisServerSigns implements ServerSigns {
   private update(): void {
     const isNeeded = this.showing > 0 || this.watched.size > 0
     if (isNeeded && this.timer === null) {
-      this.timer = unrefTimer(setInterval(() => void this.round([...this.watched]), ROUND_MS))
+      this.timer = unrefTimer(setInterval(() => void this.tick(), ROUND_MS))
     } else if (!isNeeded && this.timer !== null) {
       clearInterval(this.timer)
       this.timer = null
+    }
+  }
+
+  /** None while the last one has no answer: Redis would answer all that came while it stood
+   *  still at once, and every server would have missed several. */
+  private async tick(): Promise<void> {
+    if (this.isAsking) return
+    this.isAsking = true
+    try {
+      await this.round([...this.watched])
+    } finally {
+      this.isAsking = false
     }
   }
 
