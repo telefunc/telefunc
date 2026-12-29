@@ -762,6 +762,8 @@ async function onBackgroundErrors(roomId: string) {
   authority.publish('after-close')
   authority.publishBinary(new Uint8Array([1]))
   authority.send(member.id, 'after-close')
+  authority.setMeta({ name: 'after-close' })
+  authority.updateMeta({ name: 'after-close' })
   const awaited = await authority.publish('after-close').then(
     () => null,
     (err: Error) => err.message,

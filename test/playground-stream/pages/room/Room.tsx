@@ -3222,6 +3222,8 @@ function Room() {
         me.publish('after-leave', { track: 'cursor', lossy: true })
         me.publishBinary(new Uint8Array([1]))
         me.send(me.id, 'after-leave')
+        me.setMeta({ name: 'after-leave' })
+        me.updateMeta({ name: 'after-leave' })
         const awaited = await me.publish('after-leave').then(
           () => null,
           (err: Error) => err.message,
