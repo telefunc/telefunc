@@ -3,7 +3,7 @@ export { RoomParts }
 import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomHosting } from './RoomHosting.js'
-import type { RoomPart } from './RoomPart.js'
+import type { PartEnd, RoomPart } from './RoomPart.js'
 assertIsNotBrowser()
 
 /** The parts of a room that are open here, or that the store may still say are hosted here. */
@@ -53,12 +53,7 @@ class RoomParts {
     for (const part of this.open.values()) part.rewound()
   }
 
-  /** This server's view of the room ended. */
-  disconnected(): void {
-    for (const part of [...this.open.values()]) part.failed()
-  }
-
-  roomClosed(): void {
-    for (const part of [...this.open.values()]) part.roomClosed()
+  endAs(cause: PartEnd): void {
+    for (const part of [...this.open.values()]) part.endAs(cause)
   }
 }

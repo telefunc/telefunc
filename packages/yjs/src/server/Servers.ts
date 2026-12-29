@@ -108,7 +108,7 @@ class Servers implements PartOwner {
       await this.send({ kind: 'edit', update, carets })
     } catch (error) {
       if (isChannelOverflowError(error)) handleCallbackBug(error)
-      else this.opened.failed()
+      else this.opened.endAs('failed')
     }
   }
 
@@ -165,7 +165,7 @@ class Servers implements PartOwner {
     try {
       await this.agree()
     } catch {
-      this.opened.failed()
+      this.opened.endAs('failed')
     }
   }
 

@@ -124,14 +124,11 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     this.owner.onParticipantLeft(id)
   }
 
-  /** The room closed. */
-  roomClosed(): void {
-    this.endAs('room-closed')
-  }
-
-  /** This server lacks messages of the part for good. */
-  failed(): void {
-    this.endAs('failed')
+  /** Nothing of the part reaches this server from here on. */
+  endAs(cause: PartEnd): void {
+    if (!this.isOpen) return
+    this.isOpen = false
+    this.owner.onEnd(cause)
   }
 
   // What a slot asks of it
@@ -203,7 +200,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   onLaneStopped(): void {}
 
   onGap(): void {
-    this.failed()
+    this.endAs('failed')
   }
 
   /** Where the lane ended: the room closed, which its control lane may tell later, or the
@@ -213,7 +210,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
       await this.lane.ready
     } catch (error) {
       if (isRoomError(error)) this.endAs('room-closed')
-      else this.failed()
+      else this.endAs('failed')
     }
   }
 
@@ -224,11 +221,5 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
 
   private hostChanged(): void {
     if (this.isOpen) this.owner.onHostChange()
-  }
-
-  private endAs(cause: PartEnd): void {
-    if (!this.isOpen) return
-    this.isOpen = false
-    this.owner.onEnd(cause)
   }
 }
