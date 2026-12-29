@@ -247,7 +247,8 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return !this.left && member === this.participant.id
   }
 
-  /** Also once it left: its last messages can come after. */
+  /** Until this stub closes, also once its participant left: the last messages can come
+   *  after. A page that leaves by itself closes it at once. */
   suppresses(member: string): boolean {
     return member === this.participant.id && !this.participant.selfDelivery
   }
