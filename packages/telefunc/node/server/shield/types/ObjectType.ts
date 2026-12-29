@@ -56,11 +56,11 @@ class ObjectType extends CompoundType<ObjectTypes> {
 
   /** The types of the field at `key`: several if it fits several index signatures, none if it isn't declared */
   getTypes(key: string): readonly Type[] {
-    const { fields, indexes = [] } = this.inner
+    const { fields, indexes } = this.inner
     const type = fields.get(key)
     if (type) return [type]
     // An app that copies the fields of a `Record` would give its object another prototype
-    if (key === '__proto__') return []
+    if (!indexes || key === '__proto__') return []
     return indexes.filter((index) => index.key.fits(key)).map((index) => index.value)
   }
 }

@@ -25,13 +25,18 @@ class Check {
 
   /** With the members that accept `value` in place of each union */
   getAccepting(types: readonly Type[], value: unknown): readonly Type[] {
-    const accepting = types.flatMap((type) => {
-      if (!(type instanceof UnionType)) return type
-      const members = type.getFitting(value)
-      if (members.length === 1) return this.getAccepting(members, value)
-      const accepting = members.filter((member) => this.accepts(member, value))
-      return this.getAccepting(accepting, value)
-    })
-    return [...new Set(accepting)]
+    const accepting = new Set<Type>()
+    for (const type of types) {
+      if (type instanceof UnionType) {
+        for (const member of this.getAccepting(this.getMembers(type, value), value)) accepting.add(member)
+      } else accepting.add(type)
+    }
+    return [...accepting]
+  }
+
+  private getMembers(union: UnionType, value: unknown): readonly Type[] {
+    const members = union.getFitting(value)
+    if (members.length === 1) return members
+    return members.filter((member) => this.accepts(member, value))
   }
 }

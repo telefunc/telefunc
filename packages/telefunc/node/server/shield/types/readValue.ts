@@ -84,23 +84,25 @@ class FieldReader {
   }
 
   private readObject(objects: readonly ObjectType[], value: Record<string, unknown>): unknown {
-    let output = value
+    const output = {}
+    let isChanged = false
     for (const key of Object.keys(value)) {
-      const read = this.readField(objects, key, value[key])
+      const field = value[key]
+      const read = this.readField(objects, key, field)
       if (read instanceof Refusal) {
         if (objects.some((object) => object.inner.fields.has(key))) return read.at(key)
         return read.atUnknownKey(key)
       }
-      if (Object.is(read, value[key])) continue
-      if (output === value) output = { ...value }
-      if (read === DROPPED) delete output[key]
-      else setOwnProperty(output, key, read)
+      if (!Object.is(read, field)) isChanged = true
+      if (read !== DROPPED) setOwnProperty(output, key, read)
     }
-    return output
+    if (isChanged) return output
+    return value
   }
 
   private readField(objects: readonly ObjectType[], key: string, field: unknown): unknown {
-    const types = objects.flatMap((object) => object.getTypes(key))
+    const types: Type[] = []
+    for (const object of objects) types.push(...object.getTypes(key))
     if (types.length === 0) return this.readUndeclared(key, field, objects)
     return this.read(types, field)
   }
