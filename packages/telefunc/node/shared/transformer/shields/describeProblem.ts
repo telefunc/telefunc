@@ -2,6 +2,8 @@ export { describeProblem }
 
 import path from 'node:path'
 import { TypeFlags } from 'typescript/async'
+import { assert } from '../../../../utils/assert.js'
+import { isTypeScriptFile } from '../../../../utils/isTypeScriptFile.js'
 import type { Program } from './compiler/Program.js'
 import type { Problem } from './compiler/FoundTypes.js'
 
@@ -31,10 +33,13 @@ function describePath([telefunction, ...argument]: string[]): string {
 async function getErrors(telefuncFile: string, program: Program): Promise<string[]> {
   const errors: string[] = []
   for (const file of [telefuncFile, ...(await program.files.getDependencies(telefuncFile, []))]) {
-    const source = await program.compiled.getSourceFile(file)
     // `tsconfig.json`
-    if (!source) continue
-    for (const { pos, text } of await program.compiled.getSemanticDiagnostics(file)) {
+    if (!isTypeScriptFile(file)) continue
+    const diagnostics = await program.compiled.getSemanticDiagnostics(file)
+    if (diagnostics.length === 0) continue
+    const source = await program.compiled.getSourceFile(file)
+    assert(source)
+    for (const { pos, text } of diagnostics) {
       errors.push(`  ${path.posix.basename(file)}:${source.getLineAndCharacterOfPosition(pos).line + 1}: ${text}`)
       if (errors.length === MAX_ERRORS) return errors
     }

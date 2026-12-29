@@ -10,16 +10,20 @@ type TsConfig = { path: string; files: ReadonlySet<string> }
 /** TypeScript 7 parses `baseUrl`, but doesn't follow it. */
 type Options = CompilerOptions & { baseUrl?: string }
 
+/** The packages of `@types` whose global types an app knows, unless its tsconfig says which */
+const ALL_TYPES = ['*']
+
 const OPTIONS_WITHOUT_TSCONFIG = {
   target: 'esnext',
   module: 'esnext',
   moduleResolution: 'bundler',
   lib: ['esnext', 'dom', 'dom.iterable'],
+  types: ALL_TYPES,
 }
 
 /** Tells to which tsconfig a telefunc file belongs. */
 class TsConfigs {
-  /** By the nearest `tsconfig.json`: those that it refers to, and itself as the last one */
+  /** By the nearest `tsconfig.json`: those that it refers to, also by way of others, and itself as the last one */
   private readonly nearby = new Map<string, Promise<TsConfig[]>>()
 
   constructor(private readonly api: API) {}
@@ -41,19 +45,26 @@ class TsConfigs {
     // refers to `tsconfig.app.json` and `tsconfig.node.json`.
     const own = tsconfigs.at(-1)
     if (own && own.files.size > 0) return own.path
-    return tsconfigs[0]?.path
+    return (tsconfigs.find(({ files }) => files.size > 0) ?? own)?.path
   }
 
   private async read(nearest: string): Promise<TsConfig[]> {
-    const { fileNames, projectReferences = [] } = await this.api.parseConfigFile(nearest)
-    const referred = projectReferences.map(async (reference) => {
-      let file: string = reference.path
-      if (!file.endsWith('.json')) file = path.posix.join(file, 'tsconfig.json')
-      const { fileNames } = await this.api.parseConfigFile(file)
-      return { path: file, files: new Set<string>(fileNames) }
-    })
-    return [...(await Promise.all(referred)), { path: nearest, files: new Set<string>(fileNames) }]
+    const seen = new Set<string>()
+    const read = async (file: string): Promise<TsConfig[]> => {
+      if (seen.has(file)) return []
+      seen.add(file)
+      const { fileNames, projectReferences = [] } = await this.api.parseConfigFile(file)
+      const referred = await Promise.all(projectReferences.map((reference) => read(getReferredPath(reference.path))))
+      return [...referred.flat(), { path: file, files: new Set<string>(fileNames) }]
+    }
+    return read(nearest)
   }
+}
+
+/** A reference can be a folder. */
+function getReferredPath(reference: string): string {
+  if (reference.endsWith('.json')) return reference
+  return path.posix.join(reference, 'tsconfig.json')
 }
 
 /** The files that `tsconfig` includes, and its options. They mean what they do in TypeScript 5: most apps were made for
@@ -68,8 +79,7 @@ async function readTsConfig(tsconfig: string | undefined, root: string, api: API
 }
 
 function modernize({ baseUrl, ...options }: Options): CompilerOptions {
-  // All packages of `@types`
-  const modern = { types: ['*'], ...options }
+  const modern = { types: ALL_TYPES, ...options }
   if (baseUrl === undefined) return modern
   const paths: Record<string, string[]> = { '*': [`${baseUrl}/*`] }
   for (const [name, targets] of Object.entries(options.paths ?? {})) {
