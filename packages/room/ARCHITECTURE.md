@@ -132,14 +132,15 @@ and returns the refusal its result type names (`conflict`, `stale-incarnation` o
   and each turn that names another, and the two only schedule its due check.
 
 The other calls are each atomic only on their own. A cell read, and each page of `readCellPages()`, is taken at once,
-but nothing holds between two of them. `subscribe()` delivers each lane's commits in seq order from when it confirms;
-a frame retained before that is read with `readRetained()`. The presence lane gets relays as they come, unordered:
+but nothing holds between two of them. `subscribe()` delivers each lane's commits in seq order from when it confirms; a
+frame retained before that is read with `readRetained()`. The presence lane gets relays as they come, unordered:
 `relay()` hands a batch of presence to its subscriptions without committing or retaining it, and rejects when it
-couldn't. Room retries a failed relay once; further failures wait for another change or request. `dropIncarnation()` returns quietly for an incarnation
-already dropped, because a close, a create and the directory's due check can each drop one that was left over. In
-memory the head's exchange ends the incarnation it stops naming. In every store a drop leaves what a live head names,
-as its caller may have read the head before a turn that named it: Redis checks the head in each page's script. An
-inbox or control commit's `delivery`, its handoff to the subscriptions, settles after the step, outside it.
+couldn't. Room relays the members' current presence again about a second after a failed relay, until one arrives or the
+room closes. `dropIncarnation()` returns quietly for an incarnation already dropped, because a close, a create and the
+directory's due check can each drop one that was left over. In memory the head's exchange ends the incarnation it stops
+naming. In every store a drop leaves what a live head names, as its caller may have read the head before a turn that
+named it: Redis checks the head in each page's script. An inbox or control commit's `delivery`, its handoff to the
+subscriptions, settles after the step, outside it.
 
 **When a server comes back.** If one lane drops, the replica holds messages from all lanes. Redis replays each lane
 in order. Once all lanes are back, the replica checks whether it needs a fresh roster. It merges any changes since
