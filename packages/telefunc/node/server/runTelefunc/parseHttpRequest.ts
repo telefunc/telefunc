@@ -206,8 +206,8 @@ async function readBody(
   return {
     isMalformedRequest: false,
     text,
-    registerFile: (index) => {
-      throw new ProtocolViolationError(`a text call names file ${index}`)
+    registerFile: () => {
+      throw new ProtocolViolationError('a text call names a file')
     },
   }
 }

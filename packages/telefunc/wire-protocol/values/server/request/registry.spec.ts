@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { createClient } from '../../../../client/createClient.js'
 import { Telefunc } from '../../../../serve/node.js'
+import { onBug } from '../../../../node/server/runTelefunc/onBug.js'
 import { serve } from '../../../../node/server/telefunc.js'
 import { shield } from '../../../../node/server/shield.js'
 import type { Telefunctions } from '../../../../node/server/runTelefunc/telefunctions.js'
@@ -110,6 +111,29 @@ describe('request decoder prototype-pollution protection', () => {
     } finally {
       Object.defineProperty(String.prototype, 'trim', originalTrim)
     }
+  })
+
+  it('refuses metadata that cannot be written into a message, without reporting a bug', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const bugs: unknown[] = []
+    onBug((err) => bugs.push(err))
+    const unprintable = { toString: 1, valueOf: 1 }
+    const file = { index: 0, size: 1, type: '', name: 'a', lastModified: 0 }
+    for (const [prefix, metadata] of [
+      ['!TelefuncFile:', { ...file, index: unprintable }],
+      ['!TelefuncFile:', { ...file, size: unprintable }],
+      ['!TelefuncFile:', { index: unprintable }],
+      ['!TelefuncBlob:', { ...file, index: unprintable }],
+      ['!TelefuncBlob:', { index: unprintable }],
+      ['!TelefuncFunction:', { channelId: unprintable }],
+      ['!TelefuncStream:', { channelId: unprintable }],
+    ] as const) {
+      const arg = prefix + JSON.stringify(metadata)
+      const { statusCode } = await sendRawRequest(JSON.stringify({ name: 'on', args: [arg] }), { on: async () => {} })
+      expect(statusCode, arg).toBe(400)
+    }
+    expect(bugs).toEqual([])
   })
 
   it('preserves real uploads under fields named prototype/constructor and bang-prefixed filenames', async () => {
