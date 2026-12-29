@@ -378,7 +378,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
   const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
   const noCarets = { onCaret() {}, onWatch() {}, metaOf: () => undefined }
   const serverEnd = new ConnectedPage(server, serverChannel, permissions[edits], noCarets)
-  serverEnd.listen()
+  serverEnd.listen(Promise.resolve(true))
   const channel = {
     isClosed: false,
     isConnected: true,

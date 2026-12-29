@@ -48,21 +48,21 @@ class ConnectedPage {
     })
   }
 
-  /** Listens at once. Edits wait in order until the page can join this copy of the doc. */
-  listen(ready?: Promise<boolean>): void {
-    const receive = (message: Uint8Array) => {
-      if (this.takeCarets(message)) return
-      const { edit } = this.permissions
-      if (!edit) return
-      if (edit === true) return this.apply(message)
-      const applied = this.decided.then(() => this.applyAllowed(message, edit))
-      this.decided = applied.catch(() => {})
-      return applied
-    }
-    if (!ready) return void this.channel.listenBinary(receive)
+  /** Takes what the page sends, in the order it arrives, once `hasJoined` tells that the page has this doc. */
+  listen(hasJoined: Promise<boolean>): void {
     this.channel.listenBinary(async (message) => {
-      if (await ready) return receive(message)
+      if (await hasJoined) await this.receive(message)
     })
+  }
+
+  private receive(message: Uint8Array): Promise<void> | void {
+    if (this.takeCarets(message)) return
+    const { edit } = this.permissions
+    if (!edit) return
+    if (edit === true) return this.apply(message)
+    const applied = this.decided.then(() => this.applyAllowed(message, edit))
+    this.decided = applied.catch(() => {})
+    return applied
   }
 
   /** Whether the message is about carets. */

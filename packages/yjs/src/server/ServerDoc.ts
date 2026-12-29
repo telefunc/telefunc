@@ -183,15 +183,14 @@ class ServerDoc {
       onWatch: () => page.carets.send(this.carets.forPage(page, this.carets.all)),
       metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
-    const ready = this.join(held, page).catch((error) => {
+    const hasJoined = this.join(held, page).catch((error) => {
       channel.abort(SERVER_FELL_BEHIND)
       handleCallbackBug(error)
       return false
     })
-    if (this.isOpening) page.listen(ready)
-    else if (this.pages.has(page)) page.listen()
+    page.listen(hasJoined)
     channel.onClose(async () => {
-      if (!(await ready)) return
+      if (!(await hasJoined)) return
       this.carets.pageLeft(page)
       this.tick.due()
       // The last edits of a page that closed may still wait for their rule
