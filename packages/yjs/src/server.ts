@@ -3,9 +3,9 @@ import '@telefunc/room/server'
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
 import * as Y from 'yjs'
-import { HOME, PERMISSIONS, type Doc } from './server/Doc.js'
+import { PERMISSIONS, type Doc } from './server/Doc.js'
 import type { DocPermissions } from './server/permissions.js'
-import { ServerDoc } from './server/ServerDoc.js'
+import { HOME, ServerDoc } from './server/ServerDoc.js'
 import { assertUsage } from './shared/assertUsage.js'
 import { DOC_PREFIX } from './shared/contracts.js'
 import type { DocContract, Edits } from './shared/contracts.js'
@@ -22,19 +22,16 @@ const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
     const permissions = doc[PERMISSIONS]
     const channel = context.createChannel()
     let { maxFrameBytes } = context
-    const serverDoc = ServerDoc.resume(home, doc)
-    if (!serverDoc) {
-      // It was closed since it was opened
-      void channel.close()
-    } else {
-      serverDoc.connect({ channel, page: context.page }, permissions)
-      maxFrameBytes = Math.min(maxFrameBytes, serverDoc.maxEditBytes)
+    if (doc.isDestroyed) void channel.close()
+    else {
+      const limit = ServerDoc.of(home).connect({ channel, page: context.page, held: doc }, permissions)
+      maxFrameBytes = Math.min(maxFrameBytes, limit)
     }
     const metadata: DocContract['metadata'] = {
       channelId: channel.id,
       roomId: home.room.id,
       guid: doc.guid,
-      update: Y.encodeStateAsUpdate(serverDoc?.doc ?? doc),
+      update: Y.encodeStateAsUpdate(doc),
       edits: editsOf(permissions),
       maxFrameBytes,
     }

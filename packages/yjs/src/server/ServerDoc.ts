@@ -1,39 +1,29 @@
-export { ServerDoc }
-export type { DocHome }
+export { HOME, ServerDoc }
 
-import type { Room } from '@telefunc/room'
 import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
 import { NetworkError } from 'telefunc'
-import { handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
+import { getOrCreate, handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import type { Caret } from '../carets/carets.js'
 import { ServerCarets } from '../carets/ServerCarets.js'
-import type { PageDoc } from '../page/PageDoc.js'
+import { holdsMore, missingIn } from '../shared/compare.js'
 import { assertUsage } from '../shared/assertUsage.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
 import { editMessage } from '../shared/pageMessages.js'
-import type { AppStore } from '../storage/AppStore.js'
 import { DocStorage } from '../storage/DocStorage.js'
 import { ConnectedPage, type ServerChannel } from './ConnectedPage.js'
+import type { Doc, DocHome } from './Doc.js'
 import { HeldDocs } from './HeldDocs.js'
 import type { DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 
 /** `page` names the page, as it does for the rooms it was returned. */
-type PageConnection = { page: string; channel: ServerChannel }
-/** Which doc it is, in the life `inc` of its room, and where the app stores it. */
-type DocHome = {
-  room: Room<any, any, any, any>
-  inc: string
-  name: string
-  store: AppStore | null
-  /** The number of closes when this doc opened, null for a new Doc.open(). */
-  closes: number | null
-}
+type PageConnection = { page: string; channel: ServerChannel; held: Doc }
 /** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
  *  one that `isNews`. */
 type Edit = { update: Uint8Array; origin: unknown; isNews: boolean }
 
+const HOME: unique symbol = Symbol.for('telefunc.yjs.home')
 const SERVER_DOCS = Symbol.for('telefunc.yjs.serverDocs')
 /** How long a doc waits for a telefunction to return it. */
 const UNUSED_MS = 10_000
@@ -41,7 +31,7 @@ const UNUSED_MS = 10_000
 /** A server's one copy of a doc: from the first `Doc.open()` until no page here has it open and its edits are in good
  *  hands. It sends them to the pages and to the other servers, once per tick. */
 class ServerDoc {
-  readonly doc = new Y.Doc()
+  private readonly doc = new Y.Doc()
   /** Settles once the doc holds what is stored of it and what the other servers have. */
   readonly opening: Promise<void>
   private isOpening = true
@@ -56,39 +46,14 @@ class ServerDoc {
   private isLeaving = false
   /** Whether it saves the doc itself, whoever hosts it. */
   private isAlone = false
-  hasEnded = false
+  private hasEnded = false
 
   /** This server's copy, shared by every call of `Doc.open()`. */
   static of(home: DocHome): ServerDoc {
     // Per channel host: a Cloudflare session Durable Object has docs of its own
     const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
     const key = JSON.stringify([home.inc, home.name])
-    let serverDoc = serverDocs.get(key)
-    if (!serverDoc) {
-      serverDoc = new ServerDoc(home, () => serverDocs.delete(key))
-      serverDocs.set(key, serverDoc)
-    }
-    if (home.closes === null || home.closes === serverDoc.closes) {
-      assertUsage(
-        (serverDoc.storage === null) === (home.store === null),
-        'Doc.open() should be given `load` and `save` in every call for a doc, or in none',
-      )
-    }
-    return serverDoc
-  }
-
-  /** A doc the app kept after the last page left may have missed a close. */
-  static resume(home: DocHome, held: PageDoc, update?: Uint8Array): ServerDoc | null {
-    if (held.isDestroyed) return null
-    const copy = ServerDoc.of(home)
-    // The part may still be opening for a concurrent Doc.open().
-    copy.servers.closes ??= home.closes
-    if (copy.closes !== home.closes) {
-      held._close(null)
-      return null
-    }
-    copy.include(held, update)
-    return copy
+    return getOrCreate(serverDocs, key, () => new ServerDoc(home, () => serverDocs.delete(key)))
   }
 
   private constructor(
@@ -120,8 +85,7 @@ class ServerDoc {
   private async open(): Promise<void> {
     const { servers, storage } = this
     try {
-      const { room, name, closes } = this.home
-      if (!(await servers.open(room, name, closes))) return
+      if (!(await servers.open(this.home.room, this.home.name))) return
       let hasLoadedAsHost: boolean
       do {
         // Until this server hosted the doc, the one before it may have saved
@@ -141,16 +105,30 @@ class ServerDoc {
     unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
   }
 
-  get closes(): number | null {
-    return this.servers.closes
+  edit(held: Doc, update: Uint8Array): void {
+    if (this.isOpening) void this.opening.then(() => this.include(held)).catch(handleCallbackBug)
+    else this.include(held, update)
   }
 
-  /** Keeps `held` and this doc the same. */
-  include(held: PageDoc, update?: Uint8Array): void {
+  /** A doc the app kept after the last page left may have missed a close. */
+  include(held: Doc, update?: Uint8Array): boolean {
+    if (held.isDestroyed) return false
+    const home = held[HOME]
+    const closes = this.servers.closes
+    home.closes ??= closes
+    if (this.hasEnded || closes === null || home.closes !== closes) {
+      held._close(null)
+      return false
+    }
+    assertUsage(
+      (this.storage === null) === (home.store === null),
+      'Doc.open() should be given `load` and `save` in every call for a doc, or in none',
+    )
     const hadContent = held.store.clients.size > 0
     const isNew = this.heldDocs.add(held, this.doc)
     if (isNew && hadContent) update = Y.encodeStateAsUpdate(held)
     if (update) Y.applyUpdate(this.doc, update, held)
+    return true
   }
 
   private onUpdate(update: Uint8Array, origin: unknown): void {
@@ -194,13 +172,8 @@ class ServerDoc {
     for (const update of rest) this.servers.publish(update, [])
   }
 
-  /** The largest edit that a page can send to the other servers too. */
-  get maxEditBytes(): number {
-    return this.servers.maxEditBytes
-  }
-
-  /** Keeps the page `page` in step over `channel`, as far as `permissions` let it. */
-  connect({ channel, page: id }: PageConnection, permissions: DocPermissions): void {
+  /** Keeps the page in step with the doc and returns the largest edit the servers can share. */
+  connect({ channel, page: id, held }: PageConnection, permissions: DocPermissions): number {
     const page = new ConnectedPage(this.doc, channel, permissions, {
       onCaret: (caret) => {
         const [me, , state] = caret
@@ -210,9 +183,15 @@ class ServerDoc {
       onWatch: () => page.carets.send(this.carets.forPage(page, this.carets.all)),
       metaOf: (me) => this.home.room.getParticipant(me)?.meta,
     })
-    this.pages.add(page)
-    page.listen()
+    const ready = this.join(held, page).catch((error) => {
+      channel.abort(SERVER_FELL_BEHIND)
+      handleCallbackBug(error)
+      return false
+    })
+    if (this.isOpening) page.listen(ready)
+    else if (this.pages.has(page)) page.listen()
     channel.onClose(async () => {
+      if (!(await ready)) return
       this.carets.pageLeft(page)
       this.tick.due()
       // The last edits of a page that closed may still wait for their rule
@@ -220,6 +199,23 @@ class ServerDoc {
       this.pages.delete(page)
       void this.endIfUnused()
     })
+    return this.servers.maxEditBytes
+  }
+
+  /** When the app returns a doc it kept, the page gets its contents before this copy opens. */
+  private async join(held: Doc, page: ConnectedPage): Promise<boolean> {
+    let snapshot: Y.Snapshot | undefined
+    if (this.isOpening) {
+      snapshot = Y.snapshot(held)
+      await this.opening
+    }
+    if (!this.include(held)) {
+      void page.channel.close()
+      return false
+    }
+    this.pages.add(page)
+    if (snapshot && holdsMore(this.doc, snapshot)) page.sendEdit(editMessage(missingIn(snapshot, this.doc)))
+    return true
   }
 
   private get isSaver(): boolean {

@@ -48,9 +48,9 @@ class ConnectedPage {
     })
   }
 
-  /** Applies the edits the page may make, in the order they arrive. */
-  listen(): void {
-    this.channel.listenBinary((message) => {
+  /** Listens at once. Edits wait in order until the page can join this copy of the doc. */
+  listen(ready?: Promise<boolean>): void {
+    const receive = (message: Uint8Array) => {
       if (this.takeCarets(message)) return
       const { edit } = this.permissions
       if (!edit) return
@@ -58,6 +58,10 @@ class ConnectedPage {
       const applied = this.decided.then(() => this.applyAllowed(message, edit))
       this.decided = applied.catch(() => {})
       return applied
+    }
+    if (!ready) return void this.channel.listenBinary(receive)
+    this.channel.listenBinary(async (message) => {
+      if (await ready) return receive(message)
     })
   }
 

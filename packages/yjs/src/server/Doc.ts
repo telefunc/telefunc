@@ -1,4 +1,5 @@
-export { Doc, HOME, PERMISSIONS }
+export { Doc, PERMISSIONS }
+export type { DocHome }
 
 import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
 import type { Room } from '@telefunc/room'
@@ -10,7 +11,7 @@ import { assertUsage } from '../shared/assertUsage.js'
 import { AppStore, type DocStore } from '../storage/AppStore.js'
 import { HeldDocs } from './HeldDocs.js'
 import type { DocPermissions } from './permissions.js'
-import { ServerDoc, type DocHome } from './ServerDoc.js'
+import { HOME, ServerDoc } from './ServerDoc.js'
 
 type DocName = {
   /** The room of the people who have the doc open: always the same one for a doc. */
@@ -21,8 +22,10 @@ type DocName = {
 /** Without `load` and `save`, the doc is gone once nobody has it open. */
 type OpenDoc = DocName & (DocStore | { load?: undefined; save?: undefined })
 
+/** Which doc, where it is stored and how often the room had closed it when the app opened it. */
+type DocHome = DocName & { inc: string; store: AppStore | null; closes: number | null }
+
 // On the doc itself, as an app and a library of its may each load a copy of this package
-const HOME: unique symbol = Symbol.for('telefunc.yjs.home')
 const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
 
 /** A Yjs doc that a telefunction can return: every page and server that opens the same `name` in the same room shares
@@ -38,7 +41,7 @@ class Doc extends PageDoc {
     super(roomId, JSON.stringify([roomId, home.name]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== HeldDocs) ServerDoc.resume(home, this, update)
+      if (origin !== HeldDocs) ServerDoc.of(home).edit(this, update)
     })
   }
 
@@ -54,13 +57,10 @@ class Doc extends PageDoc {
     const { id, inc } = await roomIncarnationOf(room)
     let store: AppStore | null = null
     if (options.load || options.save) store = new AppStore(options)
-    const home: DocHome = { room, inc, name, store, closes: null }
-    const serverDoc = ServerDoc.of(home)
-    await serverDoc.opening
-    if (serverDoc.hasEnded || serverDoc.closes === null) throw Abort()
-    home.closes = serverDoc.closes
-    const doc = new Doc(id, home)
-    serverDoc.include(doc)
+    const doc = new Doc(id, { room, inc, name, store, closes: null })
+    const copy = ServerDoc.of(doc[HOME])
+    await copy.opening
+    if (!copy.include(doc)) throw Abort()
     return doc
   }
 
