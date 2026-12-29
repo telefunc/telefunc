@@ -176,14 +176,17 @@ When your server restarts, or the user is offline for longer than <Link href="/c
 // Connection.tsx
 // Environment: client
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { NetworkError } from 'telefunc/client'
 import type { Doc } from '@telefunc/yjs'
 
 export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
+  const [reason, setReason] = useState<Error | null>(null)
+  useEffect(() => doc.onClose(setReason), [doc])
   const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
   const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
-
-  if (isClosed) return <button onClick={() => reopen()}>Reconnect</button>
+  if (isClosed && reason instanceof NetworkError) return <button onClick={() => reopen()}>Reconnect</button>
+  if (isClosed) return <p>This document was closed.</p>
   if (!isConnected) return <p>You're offline</p>
   return null
 }
