@@ -13,9 +13,9 @@ import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
   wireSourceSubject,
-  wireProxySubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
   isRxSubject,
   type ObservableContract,
   type SubjectContract,
@@ -25,7 +25,7 @@ import {
 
 /** Module augmentation: declares inbound-data shields for rxjs values.
  *  The generateShield walker descends into `[TELEFUNC_SHIELDS]` to emit a `next` validator
- *  that fires on the server side where client-sent `msg.v` arrives (joinSubject / wireProxyObservable).
+ *  that fires on the server side where client-sent `msg.v` arrives (joinSubject / reviveObservable).
  *  Type-only — the property is never read at runtime — and server-only, because the shield generator
  *  runs server-side and no client code depends on the marker. */
 declare module 'rxjs' {
@@ -76,7 +76,7 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   revive({ channelId }, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ id: channelId })
-    return wireProxySubject(channel, context.validators)
+    return reviveSubject(channel, context.validators)
   },
 }
 
@@ -84,7 +84,7 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   revive({ channelId }, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: channelId })
-    return wireProxyObservable(channel, context.validators)
+    return reviveObservable(channel, context.validators)
   },
 }
 

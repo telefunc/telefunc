@@ -11,9 +11,9 @@ import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
   wireSourceSubject,
-  wireProxySubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
   swallowedErrors,
   end,
   isRxSubject,
@@ -38,14 +38,14 @@ rxjsConfig.onUnhandledError = (err) => {
 const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   revive({ channelId }, context) {
-    return wireProxySubject(context.createChannel<SubjectMessage, SubjectMessage>({ channelId }))
+    return reviveSubject(context.createChannel<SubjectMessage, SubjectMessage>({ channelId }))
   },
 }
 
 const observableReviver: ReviverType<ObservableContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   revive({ channelId }, context) {
-    return wireProxyObservable(context.createChannel<ObservableMessage, ObservableMessage>({ channelId }))
+    return reviveObservable(context.createChannel<ObservableMessage, ObservableMessage>({ channelId }))
   },
 }
 

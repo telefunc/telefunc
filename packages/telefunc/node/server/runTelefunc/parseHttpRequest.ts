@@ -165,8 +165,6 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
           },
           ({ value, unwrapped, close, abort }) => {
             assert(isObjectOrFunction(value))
-            // Holder side: the telefunction gets a GC-anchor wrapper; once it drops it, the
-            // underlying channel/stream closes and the client releases the original.
             let handedOut = value
             if (!unwrapped) handedOut = wrapProxy(value)
             // Holder-side GC tracking of revived request stubs (callback channels, streams). Its scan timer runs

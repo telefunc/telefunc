@@ -7,7 +7,6 @@ import { blobReviver } from './blob.js'
 import { functionReviver } from './function.js'
 import { readableStreamReviver } from './readableStream.js'
 import type { ServerReviverContext, ReviverType, TypeContract } from '../../types.js'
-import type { AbortError } from '../../../../shared/Abort.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
 import { get } from '../../../../utils/get.js'
 import { isObject } from '../../../../utils/isObject.js'
@@ -58,12 +57,7 @@ function resolveDeferredRevivals(
   args: unknown[],
   deferreds: DeferredRevival[],
   getContext: (segments: string[]) => ServerReviverContext,
-  handOut: (revived: {
-    value: unknown
-    unwrapped?: true
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }) => unknown,
+  handOut: (revived: ReturnType<ReviverType['revive']>) => unknown,
 ): void {
   for (const entry of deferreds) {
     assertProtocol(

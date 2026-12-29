@@ -2,9 +2,9 @@ export {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
   wireSourceSubject,
-  wireProxySubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
   swallowedErrors,
   end,
   isRxSubject,
@@ -53,10 +53,8 @@ type ObservableChannel = ChannelBase<ObservableMessage, ObservableMessage>
 
 // === Subject wiring ===
 
-/** What `received` is while the Subject emits nothing of the other end's. */
 const NOTHING = Symbol('nothing')
 
-/** Joins a Subject and its channel, at either end: `sender` sends what it emits, `receive` emits what came. */
 function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
   // Only populated on the server side: the client trusts what the server emits.
   const validateNext = validators?.get('next')
@@ -111,12 +109,7 @@ function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validat
   return { sender, receive }
 }
 
-/**
- * Wire the SOURCE Subject (replacer side — the app's own Subject, which is left as it is).
- *
- * One subscription forwards its values while the remote side is subscribed. On channel close, only that subscription
- * ends: other channels can share the Subject, so whether an error ends it too is up to the caller.
- */
+/** Other channels can share the app's `subject`, so a channel that closes doesn't end it. */
 function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
   const { sender, receive } = joinSubject(subject, channel, validators)
   let forwarding: Subscription | null = null
@@ -142,12 +135,8 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
   return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-/**
- * Wire the PROXY Subject (reviver side — a new Subject that stands for the one at the channel's other end).
- *
- * The channel holds it only while the app is subscribed: one the app dropped is collected, which closes the channel.
- */
-function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators) {
+/** The channel holds the Subject only while the app is subscribed: one the app dropped is collected and closes it. */
+function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   const subject = new Subject<unknown>()
   const { sender, receive } = joinSubject(subject, channel, validators)
   // The first subscriber, so what the app's subscribers emit in turn is sent after the value they got.
@@ -193,12 +182,6 @@ function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators
 
 // === Observable wiring ===
 
-/**
- * Wire the SOURCE Observable (replacer side — owns the original Observable).
- *
- * Listens for multiplexed subscription requests. Each MSG.SUBSCRIBE
- * creates a fresh observable.subscribe() — matching rxjs per-subscription semantics.
- */
 function wireSourceObservable(observable: Observable<unknown>, channel: ObservableChannel) {
   const subscriptions = new Map<number, Subscription>()
 
@@ -206,6 +189,7 @@ function wireSourceObservable(observable: Observable<unknown>, channel: Observab
     const { id } = msg
     switch (msg.t) {
       case MSG.SUBSCRIBE: {
+        // A forged page can repeat an id: the subscription it replaced would never end
         if (channel.isClosed || subscriptions.has(id)) break
         const subscription = observable.subscribe({
           next(v) {
@@ -240,13 +224,7 @@ function wireSourceObservable(observable: Observable<unknown>, channel: Observab
   return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-/**
- * Wire the PROXY Observable (reviver side — reconstructs an Observable from a channel).
- *
- * Each subscribe() sends MSG.SUBSCRIBE with a unique id, triggering a fresh
- * server-side subscription. Messages are routed by id.
- */
-function wireProxyObservable(channel: ObservableChannel, validators?: ShieldValidators) {
+function reviveObservable(channel: ObservableChannel, validators?: ShieldValidators) {
   // Only populated on the server side: the client trusts what the server emits.
   const validateNext = validators?.get('next')
   /** Each with its Observable, which can't be collected, closing the channel, while somebody listens to it. */
@@ -288,7 +266,6 @@ function wireProxyObservable(channel: ObservableChannel, validators?: ShieldVali
   return { value, unwrapped: true, ...channelEnds(channel) } as const
 }
 
-/** Ends `observer` the way the other end or the channel ended. */
 function end(observer: Observer<unknown>, err: Error | null) {
   if (err) {
     swallowedErrors.add(err)
