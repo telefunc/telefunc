@@ -397,7 +397,7 @@ export function onCall(a: A | B, b?: B | A) {}`,
   },
   {
     name: 'generic callbacks that answer more and more types',
-    code: `interface Query<T> { id: T; map: <U>() => Query<U> | null }
+    code: `interface Query<T> { id: T; map: <U>(change: (id: T) => U) => Query<U> | null }
 export function onCall(a: Query<number>) {}`,
     accepted: ['{ id: 1, map: () => null }'],
     refused: ["{ id: 'a', map: () => null }", '{ id: 1, map: () => 1 }'],
