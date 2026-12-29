@@ -105,6 +105,66 @@ describe('a hostile call', () => {
     expect(Object.hasOwn(Object.prototype, 'isAdmin')).toBe(false)
   })
 
+  it('leaves nothing in what the telefunction gets, wherever it is', async () => {
+    const t = shield.type
+    const received: unknown[] = []
+    const receive = async (arg: unknown) => void received.push(arg)
+    // { object?: { a?: string }; list?: { a?: string }[]; union?: { a?: string } | { b?: string }; record?: Record<string, { a?: string }> }
+    const typed = withArgs(
+      [
+        { kind: 'list', first: [1] },
+        { kind: 'object', fields: { object: 2, list: 3, union: 4, record: 5 } },
+        { kind: 'union', members: [6, 'undefined'] },
+        { kind: 'union', members: [7, 'undefined'] },
+        { kind: 'union', members: [6, 8, 'undefined'] },
+        { kind: 'union', members: [9, 'undefined'] },
+        { kind: 'object', fields: { a: 10 } },
+        { kind: 'list', first: [], rest: 6 },
+        { kind: 'object', fields: { b: 10 } },
+        { kind: 'object', fields: {}, indexes: [{ key: 'string', value: 6 }] },
+        { kind: 'union', members: ['string', 'undefined'] },
+      ],
+      receive,
+    )
+    const [a, b] = [{ a: t.optional(t.string) }, { b: t.optional(t.string) }]
+    const fields = { object: t.optional(a), list: t.optional(t.array(a)), union: t.optional(t.or(a, b)) }
+    const shielded = shield({ ...fields, record: t.optional(t.object(a)) }, receive)
+    const inPlaces: [string, unknown][] = [
+      ['{"object":{ATTACK}}', { object: {} }],
+      ['{"list":[{ATTACK}]}', { list: [{}] }],
+      ['{"union":{ATTACK}}', { union: {} }],
+      ['{"record":{"key":{ATTACK}}}', { record: { key: {} } }],
+    ]
+    const attacks = [
+      '"__proto__":{"isAdmin":true}',
+      '"constructor":{"isAdmin":true}',
+      '"constructor":{"prototype":{"isAdmin":true}}',
+    ]
+    for (const attack of attacks) {
+      for (const [place, clean] of [['{ATTACK}', {}] as const, ...inPlaces]) {
+        const args = `[${place.replace('ATTACK', attack)}]`
+        expect((await call(typed, args)).statusCode, args).toBe(422)
+        expect((await call(shielded, args)).statusCode, args).toBe(200)
+        expect(received.pop(), args).toStrictEqual(clean)
+      }
+    }
+    // As the key of a `Record`
+    expect((await call(typed, '[{"record":{"__proto__":{"a":"b"}}}]')).statusCode).toBe(422)
+    for (const [record, kept] of [
+      ['{"__proto__":{"a":"b"}}', []],
+      ['{"constructor":{"a":"b"}}', ['constructor']],
+    ] as const) {
+      expect((await call(shield(t.object(a), receive), `[${record}]`)).statusCode).toBe(200)
+      expect(Object.keys(received.pop() as object)).toEqual(kept)
+    }
+    // Each comparison with a broken date is `false`
+    for (const onDate of [withArgs([{ kind: 'list', first: ['date'] }]), shield(t.date, receive)]) {
+      expect((await call(onDate, '["!Date:abc"]')).statusCode).toBe(422)
+    }
+    expect(received).toEqual([])
+    expect('isAdmin' in {}).toBe(false)
+  })
+
   it('with a million surplus arguments ends at the first one', async () => {
     const onCall = withArgs([{ kind: 'list', first: ['string'] }])
     const surplus = JSON.stringify(['a', ...Array(1_000_000).fill(1)])

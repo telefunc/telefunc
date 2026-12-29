@@ -65,7 +65,7 @@ function formatValue(value: unknown): string {
       return field
     })
   } catch {
-    // For example an object that contains itself
+    // Nested too deeply
     return '[unserializable]'
   }
 }

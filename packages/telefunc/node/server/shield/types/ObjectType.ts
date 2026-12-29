@@ -1,5 +1,6 @@
 export { ObjectType }
 
+import { getOwn } from '../../../../utils/getOwn.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { isPlainObject } from '../../../../utils/isPlainObject.js'
 import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
@@ -68,7 +69,7 @@ class ObjectType extends CompoundType<ObjectTypes> {
     const { fields, indexes = [] } = this.inner
     const type = fields.get(key)
     if (type) return [type]
-    // An app that copies the fields of a `Record` would change the prototype
+    // An app that copies the fields of a `Record` would give its object another prototype
     if (key === '__proto__') return []
     return indexes.filter((index) => index.key.fits(key)).map((index) => index.value)
   }
@@ -78,11 +79,6 @@ class ObjectType extends CompoundType<ObjectTypes> {
 function isTag(type: Type): boolean {
   if (type instanceof UnionType) return type.inner.every(isTag)
   return type instanceof ConstType
-}
-
-function getOwn(object: PlainObject, key: string): unknown {
-  if (Object.hasOwn(object, key)) return object[key]
-  return undefined
 }
 
 /** `output`, a copy of `value` from the first change on, with `field` at `key` */

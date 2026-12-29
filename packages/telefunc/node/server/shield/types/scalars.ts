@@ -70,7 +70,7 @@ const scalars = {
   instance: new ScalarType('object', isObject),
   /** The keys of `Record<number, X>` */
   numericString: new ScalarType('numeric string', (value) => String(Number(value)) === value),
-  date: new ScalarType('date', (value) => value instanceof Date),
+  date: new ScalarType('date', (value) => value instanceof Date && !Number.isNaN(value.getTime())),
   regExp: new ScalarType('regExp', (value) => value instanceof RegExp),
   uint8Array: new ScalarType('uint8Array', (value) => value instanceof Uint8Array),
   file: new ScalarType('file', (value) => value instanceof File || isLazyFile(value)),

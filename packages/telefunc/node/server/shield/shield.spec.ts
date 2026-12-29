@@ -96,17 +96,14 @@ describe('shield', () => {
     const syncThrow = schema<string>(() => {
       throw new Error('Sync')
     })
-    await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Sync')
+    await expect(shield(asyncReject, syncThrow, async () => {})('a', 'b')).rejects.toThrow('Async')
 
     const t = shield.type
-    const special = shield(
-      { ['__proto__']: string, constructor: t.optional(t.string), note: t.optional(t.string) },
-      async (value) => value,
-    )
+    const special = shield({ ['__proto__']: string, note: t.optional(t.string) }, async (value) => value)
     const parsed = await special(JSON.parse('{"__proto__":"a"}'))
-    expect(Object.keys(parsed)).toEqual(['__proto__', 'constructor'])
+    expect(Object.keys(parsed)).toEqual(['__proto__'])
     expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
-    expect([parsed.__proto__, parsed.constructor]).toEqual(['a', undefined])
+    expect(parsed.__proto__).toBe('a')
     expect(() => shield({ [Symbol('key')]: string } as never, async () => {})).toThrow('symbol key')
   })
 

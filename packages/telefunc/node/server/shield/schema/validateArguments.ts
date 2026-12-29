@@ -1,6 +1,7 @@
 export { validateArguments }
 export type { Validated }
 
+import { getOwn } from '../../../../utils/getOwn.js'
 import { isPlainObject } from '../../../../utils/isPlainObject.js'
 import { isPromise } from '../../../../utils/isPromise.js'
 import { mapMaybePromise } from '../../../../utils/mapMaybePromise.js'
@@ -20,7 +21,7 @@ function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): Mayb
   if (args.length > schemas.length) {
     return { issues: [{ message: `Got ${args.length} arguments, expected at most ${schemas.length}` }] }
   }
-  const results = startAll(schemas, (schema, i) => validateValue(schema, args[i], [i]))
+  const results = waitForAll(schemas.map((schema, i) => validateValue(schema, args[i], [i])))
   return mapMaybePromise(results, (results) => {
     const issues = collectIssues(results)
     if (issues.length > 0) return { issues }
@@ -29,11 +30,19 @@ function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): Mayb
 }
 
 function validateValue(schema: ShieldArg, value: unknown, path: PropertyKey[]): MaybePromise<Validated<unknown>> {
-  if (isStandardSchema(schema)) {
-    return mapMaybePromise(schema['~standard'].validate(value), (result) => addPath(result, path))
-  }
+  if (isStandardSchema(schema)) return mapMaybePromise(callSchema(schema, value), (result) => addPath(result, path))
   if (!isPlainObject(value)) return { issues: [{ message: 'Expected an object', path }] }
   return validateFields(schema, value, path)
+}
+
+/** A schema that throws counts as one that rejects. Else, nobody would handle the rejection of an asynchronous one that
+ *  started before it, and that ends the server's process. */
+function callSchema(schema: StandardSchemaV1, value: unknown): MaybePromise<StandardSchemaV1.Result<unknown>> {
+  try {
+    return schema['~standard'].validate(value)
+  } catch (err) {
+    return Promise.reject(err)
+  }
 }
 
 /** The telefunction gets only the fields that the schemas declare. */
@@ -43,45 +52,27 @@ function validateFields(
   path: PropertyKey[],
 ): MaybePromise<Validated<unknown>> {
   const fields = Object.entries(schemas)
-  // What's read before an asynchronous schema ends is what the telefunction gets
-  const sent = new Set(fields.map(([field]) => field).filter((field) => Object.hasOwn(object, field)))
-  const results = startAll(fields, ([field, schema]) => {
-    let value: unknown
-    if (sent.has(field)) value = object[field]
-    return validateValue(schema, value, [...path, field])
-  })
+  const results = waitForAll(
+    fields.map(([field, schema]) => validateValue(schema, getOwn(object, field), [...path, field])),
+  )
   return mapMaybePromise(results, (results) => {
     const issues = collectIssues(results)
     if (issues.length > 0) return { issues }
     const output = {}
-    for (const [i, [field]] of fields.entries()) setField(output, field, results[i]?.value, sent.has(field))
+    for (const [i, [field]] of fields.entries()) {
+      const value = results[i]?.value
+      const isOmitted = value === undefined && !Object.hasOwn(object, field)
+      if (!isOmitted) setOwnProperty(output, field, value)
+    }
     return { value: output }
   })
-}
-
-/** An omitted field stays omitted, unless `output` inherits one of that name: `constructor` is then `undefined`. */
-function setField(output: object, field: string, value: unknown, isSent: boolean): void {
-  if (value === undefined && !isSent && !(field in output)) return
-  setOwnProperty(output, field, value)
 }
 
 function collectIssues(results: Validated<unknown>[]): Issue[] {
   return results.flatMap(({ issues = [] }) => issues)
 }
 
-/** Calls `start()` for each item before it waits for any. */
-function startAll<Item, Result>(
-  items: readonly Item[],
-  start: (item: Item, i: number) => MaybePromise<Result>,
-): MaybePromise<Result[]> {
-  const results: MaybePromise<Result>[] = []
-  try {
-    for (const [i, item] of items.entries()) results.push(start(item, i))
-  } catch (err) {
-    // The rejections of those that started are handled
-    void Promise.allSettled(results)
-    throw err
-  }
+function waitForAll<Result>(results: MaybePromise<Result>[]): MaybePromise<Result[]> {
   if (isSync(results)) return results
   return Promise.all(results)
 }
