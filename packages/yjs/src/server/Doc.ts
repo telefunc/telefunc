@@ -35,10 +35,10 @@ class Doc extends PageDoc {
 
   /** @internal */
   constructor(roomId: string, home: DocHome) {
-    super(roomId, home.name)
+    super(roomId, JSON.stringify([roomId, home.name, home.closes]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== HeldDocs) ServerDoc.of(home, this).apply(update, this)
+      if (origin !== HeldDocs) ServerDoc.resume(home, this, update)
     })
   }
 
@@ -54,10 +54,13 @@ class Doc extends PageDoc {
     const { id, inc } = await roomIncarnationOf(room)
     let store: AppStore | null = null
     if (options.load || options.save) store = new AppStore(options)
-    const doc = new Doc(id, { room, inc, name, store })
-    const serverDoc = ServerDoc.of(doc[HOME], doc)
+    const home: DocHome = { room, inc, name, store, closes: null }
+    const serverDoc = ServerDoc.of(home)
     await serverDoc.opening
-    if (serverDoc.hasEnded) throw Abort()
+    if (serverDoc.hasEnded || serverDoc.closes === null) throw Abort()
+    home.closes = serverDoc.closes
+    const doc = new Doc(id, home)
+    serverDoc.include(doc)
     return doc
   }
 

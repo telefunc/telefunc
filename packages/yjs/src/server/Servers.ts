@@ -41,6 +41,7 @@ class DocTooLargeError extends Error {
  *  after an outage. Whoever opens the doc or leaves it agrees with the host. The class is the origin of what the others
  *  bring to the doc. */
 class Servers implements PartOwner {
+  closes: number | null = null
   private part: RoomPart | null = null
   /** Those heard of. A host that is alone tells nobody what is edited. */
   private readonly others = new Set<number>()
@@ -64,7 +65,8 @@ class Servers implements PartOwner {
   ) {}
 
   /** False where the doc is being closed. */
-  async open(room: unknown, name: string): Promise<boolean> {
+  async open(room: unknown, name: string, closes: number | null): Promise<boolean> {
+    this.closes = closes
     this.part = await openPart(room, name, this)
     return this.part !== null
   }

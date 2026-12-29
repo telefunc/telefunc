@@ -22,7 +22,14 @@ import { Servers } from './Servers.js'
 /** `page` names the page, as it does for the rooms it was returned. */
 type PageConnection = { page: string; channel: ServerChannel }
 /** Which doc it is, in the life `inc` of its room, and where the app stores it. */
-type DocHome = { room: Room<any, any, any, any>; inc: string; name: string; store: AppStore | null }
+type DocHome = {
+  room: Room<any, any, any, any>
+  inc: string
+  name: string
+  store: AppStore | null
+  /** The number of closes when this doc opened, null for a new Doc.open(). */
+  closes: number | null
+}
 /** An edit, and where it came from: a page, a doc of the app, `Servers` or `DocStorage`. The other servers don't have
  *  one that `isNews`. */
 type Edit = { update: Uint8Array; origin: unknown; isNews: boolean }
@@ -51,8 +58,8 @@ class ServerDoc {
   private isAlone = false
   hasEnded = false
 
-  /** The server's copy of the doc that `held` is, a doc of the app. */
-  static of(home: DocHome, held: PageDoc): ServerDoc {
+  /** This server's copy, shared by every call of `Doc.open()`. */
+  static of(home: DocHome): ServerDoc {
     // Per channel host: a Cloudflare session Durable Object has docs of its own
     const serverDocs = hostLocal(SERVER_DOCS, () => new Map<string, ServerDoc>())
     const key = JSON.stringify([home.inc, home.name])
@@ -61,12 +68,27 @@ class ServerDoc {
       serverDoc = new ServerDoc(home, () => serverDocs.delete(key))
       serverDocs.set(key, serverDoc)
     }
-    assertUsage(
-      (serverDoc.storage === null) === (home.store === null),
-      'Doc.open() should be given `load` and `save` in every call for a doc, or in none',
-    )
-    serverDoc.include(held)
+    if (home.closes === null || home.closes === serverDoc.closes) {
+      assertUsage(
+        (serverDoc.storage === null) === (home.store === null),
+        'Doc.open() should be given `load` and `save` in every call for a doc, or in none',
+      )
+    }
     return serverDoc
+  }
+
+  /** A doc the app kept after the last page left may have missed a close. */
+  static resume(home: DocHome, held: PageDoc, update?: Uint8Array): ServerDoc | null {
+    if (held.isDestroyed) return null
+    const copy = ServerDoc.of(home)
+    // The part may still be opening for a concurrent Doc.open().
+    copy.servers.closes ??= home.closes
+    if (copy.closes !== home.closes) {
+      held._close(null)
+      return null
+    }
+    copy.include(held, update)
+    return copy
   }
 
   private constructor(
@@ -98,7 +120,8 @@ class ServerDoc {
   private async open(): Promise<void> {
     const { servers, storage } = this
     try {
-      if (!(await servers.open(this.home.room, this.home.name))) return
+      const { room, name, closes } = this.home
+      if (!(await servers.open(room, name, closes))) return
       let hasLoadedAsHost: boolean
       do {
         // Until this server hosted the doc, the one before it may have saved
@@ -118,16 +141,16 @@ class ServerDoc {
     unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
   }
 
-  /** Keeps `held` and this doc the same. */
-  private include(held: PageDoc): void {
-    const hadContent = held.store.clients.size > 0
-    const isNew = this.heldDocs.add(held, this.doc)
-    if (isNew && hadContent) this.apply(Y.encodeStateAsUpdate(held), held)
+  get closes(): number | null {
+    return this.servers.closes
   }
 
-  /** An edit that the app's code made in `held`. */
-  apply(update: Uint8Array, held: Y.Doc): void {
-    Y.applyUpdate(this.doc, update, held)
+  /** Keeps `held` and this doc the same. */
+  include(held: PageDoc, update?: Uint8Array): void {
+    const hadContent = held.store.clients.size > 0
+    const isNew = this.heldDocs.add(held, this.doc)
+    if (isNew && hadContent) update = Y.encodeStateAsUpdate(held)
+    if (update) Y.applyUpdate(this.doc, update, held)
   }
 
   private onUpdate(update: Uint8Array, origin: unknown): void {

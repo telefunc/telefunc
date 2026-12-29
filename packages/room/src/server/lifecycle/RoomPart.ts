@@ -20,6 +20,8 @@ type PartEnd = 'closed' | 'room-closed' | 'failed'
 
 /** The package that has a part open here, told what happens to it. */
 interface PartOwner {
+  /** How often the part was closed before it was opened here, null until that is known. */
+  closes: number | null
   /** What a server published, this one's own included. */
   onMessage(message: Uint8Array): void
   /** Another server hosts the part, this one does, or nobody. */
@@ -38,8 +40,6 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   private readonly owner: PartOwner
   private readonly lane: LaneSubscription
   private isOpen = true
-  /** How often the part was closed before it was opened here, null until that is known. */
-  private closes: number | null = null
 
   constructor({ name, owner, ...options }: HostSlotOptions & { name: string; owner: PartOwner }) {
     super(options)
@@ -143,7 +143,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
 
   protected takeFor({ claim }: PartRun, gone: string | null): Promise<PartRecord> {
     const { signs, direct } = getRoomPlane()
-    const taker = { name: this.name, closes: this.closes, claim, server: signs?.server ?? null, gone }
+    const taker = { name: this.name, closes: this.owner.closes, claim, server: signs?.server ?? null, gone }
     return takePart(direct, this.replica.incarnation, this.lease, taker)
   }
 
@@ -152,8 +152,8 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   }
 
   protected heard({ closes, closing }: PartRecord): void {
-    this.closes ??= closes
-    if (closing !== undefined || closes > this.closes) this.endAs('closed')
+    this.owner.closes ??= closes
+    if (closing !== undefined || closes > this.owner.closes) this.endAs('closed')
     else this.hostChanged()
   }
 

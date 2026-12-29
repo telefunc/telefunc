@@ -3,8 +3,12 @@
 import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
+import { close } from 'telefunc/client'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
+import '@telefunc/yjs/client'
+import '@telefunc/yjs/server'
+import { atPage } from '../test/page.js'
 import { atAnotherServer } from '../test/servers.js'
 import { endReached, reached, runs, STORES } from '../test/stores.js'
 
@@ -132,6 +136,26 @@ console.log(saves)`,
       admin.disconnect()
 
       expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '1' })
+    }, 60_000)
+
+    it(`${store.name}: an edit in a doc kept after the last page left stays out of its replacement`, async () => {
+      const admin = await reached(store)
+      const id = `doc-replaced-${i}`
+      const { room, doc, text } = await openHere(admin, id)
+      const page = await atPage(doc)
+      text.insert(0, 'milk')
+      await close(page)
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
+      await Doc.close({ room, name: 'text' })
+      await admin.del(`app:${id}`)
+
+      const again = await openHere(admin, id)
+      again.text.insert(0, 'eggs')
+      text.insert(0, 'more ')
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs'), 10_000)
+      admin.disconnect()
+
+      expect(doc.isClosed).toBe(true)
     }, 60_000)
 
     it(`${store.name}: can't be opened while a close waits for a save, and is saved once it is opened again`, async () => {

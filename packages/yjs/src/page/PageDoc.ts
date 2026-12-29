@@ -1,4 +1,4 @@
-export { PageDoc, guidOf }
+export { PageDoc }
 
 import { invokeChannelListener, Listeners } from 'telefunc/__internal'
 import type { Awareness } from 'y-protocols/awareness'
@@ -24,8 +24,8 @@ class PageDoc extends Y.Doc {
   private readonly errorListeners = new Listeners<(error: unknown) => void>()
 
   /** @internal */
-  constructor(roomId: string, name: string) {
-    super({ guid: guidOf(roomId, name) })
+  constructor(roomId: string, guid: string) {
+    super({ guid })
     this._carets = new PageCarets(roomId)
     this.on('update', () => this.tell(this.changeListeners))
   }
@@ -54,8 +54,8 @@ class PageDoc extends Y.Doc {
 
   /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or your `close()`, an `Abort` once the page may
    *  not read it any longer, or a `NetworkError` if the connection is gone. After that one, call your telefunction again:
-   *  it returns this same doc, open again. On a server, a `NetworkError` if it was disconnected from the others and missed
-   *  edits. */
+   *  it returns this same doc, open again, unless the app called `Doc.close()` meanwhile. On a server, a `NetworkError`
+   *  if it was disconnected from the others and missed edits. */
   readonly onClose = (callback: (err: Error | null) => void, options?: ListenerOptions): (() => void) => {
     if (this.closed && !options?.signal?.aborted) this.call(callback, this.closed.err)
     return this.closeListeners.add(callback, options)
@@ -136,9 +136,4 @@ class PageDoc extends Y.Doc {
   private call<Args extends unknown[]>(callback: (...args: Args) => void, ...args: Args): void {
     invokeChannelListener(callback, args, (error) => this.report(error))
   }
-}
-
-/** The ID of the doc `name` in the room `roomId`. */
-function guidOf(roomId: string, name: string): string {
-  return JSON.stringify([roomId, name])
 }
