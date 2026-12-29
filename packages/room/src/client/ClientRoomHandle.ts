@@ -128,10 +128,6 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return this.mirror.model.roomId
   }
 
-  get roomId(): string {
-    return this.id
-  }
-
   async join(options?: JoinOptions | UniqueJoinOptions): Promise<ClientParticipant> {
     assertUsage(
       options?.identity === undefined,

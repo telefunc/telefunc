@@ -11,6 +11,7 @@ import { SERVER_FELL_BEHIND } from './contracts.js'
 import { DocCarets } from './DocCarets.js'
 import { DocPage } from './DocPage.js'
 import { DocStorage } from './DocStorage.js'
+import { HeldDocs } from './HeldDocs.js'
 import { assertUsage, type DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 import { updateMessage } from './syncMessages.js'
@@ -35,8 +36,7 @@ class ServerDoc {
   readonly opening: Promise<void>
   private isOpening = true
   private readonly pages = new Set<DocPage>()
-  /** The docs that `Doc.open()` returned, for as long as the app holds them. */
-  private readonly held = new Set<WeakRef<Y.Doc>>()
+  private readonly heldDocs = new HeldDocs()
   private edits: Edit[] = []
   private readonly tick = new Tick(() => this.flush())
   private readonly carets = new DocCarets((me) => this.servers.isInRoom(me))
@@ -93,7 +93,7 @@ class ServerDoc {
       if (!(await servers.open(this.home.room, this.home.name))) return await this.endAs('closed')
       let hasLoadedAsHost: boolean
       do {
-        // The host before this one may have saved until it was
+        // Until this server hosted the doc, the one before it may have saved
         hasLoadedAsHost = servers.isHost
         if (storage && !(await storage.load({ isOpening: true }))) return await this.closeForAll()
         await servers.agree({ within: 0 })
@@ -112,10 +112,8 @@ class ServerDoc {
 
   /** Keeps `held` and this doc the same. */
   private include(held: Y.Doc): void {
-    if ([...this.held].some((ref) => ref.deref() === held)) return
-    this.held.add(new WeakRef(held))
-    Y.applyUpdate(held, Y.encodeStateAsUpdate(this.doc), ServerDoc)
-    if (held.store.clients.size > 0) this.apply(Y.encodeStateAsUpdate(held), held)
+    const isNew = this.heldDocs.add(held, this.doc)
+    if (isNew && held.store.clients.size > 0) this.apply(Y.encodeStateAsUpdate(held), held)
   }
 
   /** An edit that the app's code made in `held`. */
@@ -125,11 +123,7 @@ class ServerDoc {
 
   private onUpdate(update: Uint8Array, origin: unknown): void {
     if (this.hasEnded) return
-    for (const ref of this.held) {
-      const held = ref.deref()
-      if (!held) this.held.delete(ref)
-      else if (held !== origin) Y.applyUpdate(held, update, ServerDoc)
-    }
+    this.heldDocs.apply(update, origin)
     // Of what was stored when it was opened, the others are told only what they lack
     const isNews = origin !== Servers && !(origin === DocStorage && this.isOpening)
     this.edits.push({ update, origin, isNews })
@@ -274,7 +268,7 @@ class ServerDoc {
   private closePages(): void {
     for (const page of this.pages) void page.channel.close()
     // An edit that the app's code makes later would open the doc again
-    for (const ref of this.held) ref.deref()?.destroy()
+    this.heldDocs.destroy()
   }
 
   private abortPages(): void {

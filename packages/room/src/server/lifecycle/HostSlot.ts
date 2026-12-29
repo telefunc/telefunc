@@ -67,7 +67,7 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     if (this.record?.holder?.claim === claim) void this.take(claim).catch(reportRoomError)
   }
 
-  protected get isHeldHere(): boolean {
+  private get isHeldHere(): boolean {
     return this.record?.holder?.lease === this.lease.id
   }
 
@@ -76,13 +76,19 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     return !this.record?.holder || this.isHeldHere
   }
 
-  /** Does what the record asks of this server: take the slot, or watch the server that
-   *  hosts. */
-  protected follow(): void {
+  /** Does what the record asks of this server: take the slot, let go of it, or watch the
+   *  server that hosts. */
+  private follow(): void {
     if (this.replica.model.closed || this.taking !== null) return
-    if (this.run !== null || !this.standsBy) return this.watch(undefined)
+    if (this.run !== null) return this.watch(undefined)
+    const holder = this.record?.holder
+    if (!this.standsBy) {
+      // Its run failed, and so did its release.
+      if (holder && this.isHeldHere) void this.release(holder.claim).catch(reportRoomError)
+      return
+    }
     if (this.isVacant) void this.take(null).catch(reportRoomError)
-    else this.watch(this.record?.holder?.server)
+    else this.watch(holder?.server)
   }
 
   protected watch(server: string | undefined): void {

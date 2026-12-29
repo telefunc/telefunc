@@ -16,7 +16,7 @@ import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
-import type { RoomParts } from './RoomPart.js'
+import type { RoomParts } from './RoomParts.js'
 import type { RoomHosting } from './RoomHosting.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()

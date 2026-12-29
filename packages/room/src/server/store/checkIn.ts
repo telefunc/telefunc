@@ -11,14 +11,15 @@ import { leaseMutation, type LeaseState } from './RoomLease.js'
 assertIsNotBrowser()
 
 /** What a server found as it checked in with a room: `kept` says whether its lease was
- *  there, `cells` holds the room's hold counters (`hold.ts`) and what it asked besides, and `lapsed` names the cells
- *  of the leases that did. */
+ *  there, `cells` holds the room's hold counters (`hold.ts`) and what it asked besides, and
+ *  `lapsed` names the cells of the leases that did. */
 type RoomCheck = Extract<CheckedIn, { kind: 'checked-in' }> & {
   metaSeq: number
 }
 
 /** Tells the room that this server is still there, which renews its lease once a write
- *  created it, and asks what it may have missed, the cells `asked` too, in one call. Null once the room closed. */
+ *  created it, and asks what it may have missed, the cells `asked` too, in one call. Null
+ *  once the room closed. */
 async function checkIn(
   store: RoomStore,
   room: RoomIncarnationId,

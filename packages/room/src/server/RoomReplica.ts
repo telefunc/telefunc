@@ -35,7 +35,8 @@ import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
 import { RoomHost } from './lifecycle/RoomHost.js'
 import { RoomHosting } from './lifecycle/RoomHosting.js'
-import { RoomPart, RoomParts, type PartOwner } from './lifecycle/RoomPart.js'
+import { RoomPart, type PartOwner } from './lifecycle/RoomPart.js'
+import { RoomParts } from './lifecycle/RoomParts.js'
 import type { StoredRoomMeta } from './store/meta.js'
 import type { LaneHolder, ReplayHold, TextWantsChange } from './lifecycle/replay.js'
 import { ServerRoom } from './room.js'
@@ -297,8 +298,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (this.model.closed) throw roomClosedError(this.incarnation.id)
     const part = new RoomPart({ replica: this, lease: this.hosting.lease, name, owner })
     this.parts.add(part)
-    this.roles.observed = true
-    this.lanePlan.syncLanes()
+    this.partsChanged()
     let isOpen = false
     try {
       isOpen = await part.open()
@@ -312,6 +312,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The part is open here no more. */
   partLeft(part: RoomPart): void {
     this.parts.remove(part)
+    this.partsChanged()
+  }
+
+  private partsChanged(): void {
     this.syncRoles()
     this.lanePlan.syncLanes()
   }

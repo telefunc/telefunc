@@ -1,6 +1,6 @@
 export { openPart, closePart, roomIncarnationOf }
 
-// `__internalServer.ts`, once Room's server code is loaded.
+// What `__internalServer.ts` calls once Room's server code is loaded.
 
 import { getRoomPlane } from '../backend/plane.js'
 import { assertUsage } from '../utils/assert.js'

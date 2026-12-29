@@ -5,6 +5,7 @@ import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import type * as Y from 'yjs'
 import { AppStore, type DocStore } from './AppStore.js'
+import { HeldDocs } from './HeldDocs.js'
 import { PageDoc } from './PageDoc.js'
 import { assertUsage } from './permissions.js'
 import { ServerDoc, type DocHome } from './ServerDoc.js'
@@ -32,7 +33,7 @@ class Doc extends PageDoc {
     super(roomId, home.name)
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== ServerDoc) ServerDoc.of(home, this).apply(update, this)
+      if (origin !== HeldDocs) ServerDoc.of(home, this).apply(update, this)
     })
   }
 

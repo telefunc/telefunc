@@ -140,10 +140,11 @@ const ASK_AGAIN_MS = 100
 
 /** Closes the part, and resolves once nobody can still be saving it. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
-  let { value: record } = await runOperation(store, room, CLOSE_PART, { name })
-  let now = 0
-  while (record?.closing !== undefined && record.closing > now) {
+  const { value } = await runOperation(store, room, CLOSE_PART, { name })
+  let isClosing = value?.closing !== undefined
+  while (isClosing) {
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
-    ;({ record, now } = await readPart(store, room, name))
+    const { record, now } = await readPart(store, room, name)
+    isClosing = record?.closing !== undefined && record.closing > now
   }
 }

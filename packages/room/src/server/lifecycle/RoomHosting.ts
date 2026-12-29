@@ -15,8 +15,9 @@ assertIsNotBrowser()
 type View = { readonly id: string }
 
 /** What this process hosts in a room incarnation under its lease: the members its
- *  handles join, the pages' views, and that of the parts open here (`RoomParts`). The heartbeat calls `checkIn()`, which
- *  renews the lease, then `maintain()`, which redoes what failed. */
+ *  handles join, the pages' views, and that of the parts open here (`RoomParts`). The
+ *  heartbeat calls `checkIn()`, which renews the lease, then `maintain()`, which redoes
+ *  what failed. */
 class RoomHosting {
   readonly lease = new RoomLease()
   private readonly incarnation: RoomIncarnation

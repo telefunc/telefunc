@@ -119,14 +119,6 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     if (ended !== undefined && ended !== holder?.claim) this.replica.hostRunEnded()
   }
 
-  protected override follow(): void {
-    const holder = this.record?.holder
-    // Its run failed, and so did its release.
-    const isLeftOver = !this.standsBy && this.run === null && this.taking === null && this.isHeldHere
-    if (holder && isLeftOver && !this.replica.model.closed) void this.release(holder.claim).catch(reportRoomError)
-    else super.follow()
-  }
-
   protected begin(run: HostRun): void {
     void this.play(run)
   }
