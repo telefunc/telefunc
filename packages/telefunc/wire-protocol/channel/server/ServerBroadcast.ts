@@ -164,12 +164,16 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return this._end.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
@@ -368,8 +372,10 @@ type BroadcastChannel<T = unknown> = {
   subscribeBinary(callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void
   abort(abortValue: unknown, message?: string): void
