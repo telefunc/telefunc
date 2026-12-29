@@ -296,6 +296,21 @@ export function onCall(x: B & { c: 1 }) {}`,
     refused: ["{ a: 'x', c: 1, b: [{ a: 1 }] }", "{ a: 'x' }"],
   },
   {
+    name: 'fields narrowed by an intersection',
+    code: `type Brand = { __brand: 'Brand' }
+interface Row { tag: string | string[]; at: string | number | Date; size: string | [number, number]; id: (string & Brand) | number }
+type Narrowed = Row & { tag: string[]; at: Date | boolean; size: [number, number]; id: string }
+export function onCall(a: Narrowed, b?: 'a' | (string & {})) {}`,
+    accepted: ["{ tag: ['a'], at: new Date(0), size: [1, 2], id: 'a' as any }, 'b'"],
+    refused: [
+      "{ tag: 'a', at: new Date(0), size: [1, 2], id: 'a' as any }",
+      "{ tag: ['a'], at: 'a', size: [1, 2], id: 'a' as any }",
+      "{ tag: ['a'], at: 1, size: [1, 2], id: 'a' as any }",
+      "{ tag: ['a'], at: new Date(0), size: 'a', id: 'a' as any }",
+      "{ tag: ['a'], at: new Date(0), size: [1, 2], id: 1 }",
+    ],
+  },
+  {
     name: 'an intersection that no value fits',
     code: `type Event = { type: 'created'; id: number } | { type: 'deleted'; reason: string }
 export function onCall(a: Event & { type: 'created' }, b?: (Event & { type: 'other' })[]) {}`,

@@ -123,7 +123,17 @@ export async function onGrow(a: Grow<string>) {}`,
     [
       'a text of two patterns',
       'export async function onOrder(id: `a${string}` & `${string}b`) {}',
-      ['`0` of `onOrder()` is a text pattern that only TypeScript can check (use `string`)'],
+      ['`0` of `onOrder()` can only be checked by TypeScript'],
+    ],
+    [
+      'two tuples in one',
+      'export async function onMove(...to: [string | number, boolean] & [string, unknown]) {}',
+      ['`onMove()` can only be checked by TypeScript'],
+    ],
+    [
+      'a tuple whose element is narrowed',
+      'export async function onMove(to: [string | number, boolean] & { 0: string }) {}',
+      ['`0` of `onMove()` can only be checked by TypeScript'],
     ],
     [
       'a class',

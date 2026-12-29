@@ -1,5 +1,5 @@
 export { TypeQueue, inside }
-export type { At, FoundType, Position, Problem, Task }
+export type { At, FoundType, Position, Problem, Reason, Task }
 
 import { TypeFlags, type Type } from 'typescript/sync'
 import { getAt } from '../../../../../utils/getAt.js'

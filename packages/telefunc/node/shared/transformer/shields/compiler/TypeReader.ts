@@ -41,14 +41,10 @@ class TypeReader {
     if (type.isBooleanLiteralType()) return { kind: 'const', value: type.value }
     if (type.isUnionType()) return yield* this.readUnion(type, task)
     const constraint = yield* getConstraint(type, this.program.checker)
-    if (!constraint) return this.queue.giveUp(type, task, 'depends on a type parameter')
+    if (typeof constraint === 'string') return this.queue.giveUp(type, task, constraint)
     if (constraint.id !== type.id) return this.queue.add(constraint, task)
     if (type.isTemplateLiteralType()) return yield* this.readTemplate(type, task)
     if (type.isTupleType()) return yield* this.lists.read(type, task)
-    // Two patterns in one: `a${string}` & `${string}b`
-    if (type.isIntersectionType() && (yield* type.getTypes.gen()).some(isPrimitive)) {
-      return this.queue.giveUp(type, task, TEXT_PATTERN)
-    }
     return yield* this.readObject(type, task)
   }
 
@@ -60,11 +56,25 @@ class TypeReader {
     // `isTest ? sendFake : send` is called as both
     if (signatures.length > 0) return yield* this.functions.read(signatures, at)
     const isBoolean = members.filter((member) => member.isBooleanLiteralType()).length === 2
-    const refs = members.map((member) => {
+    const possible = yield* this.leaveOutMixed(members)
+    const refs = possible.map((member) => {
       if (isBoolean && member.isBooleanLiteralType()) return 'boolean'
       return this.queue.add(member, at)
     })
     return { kind: 'union', members: [...new Set(refs)] }
+  }
+
+  /** Narrowing `string | Date` to `Date` by an intersection leaves `(string & Date) | Date`. No value is a `string & Date`,
+   *  but it looks like a brand. */
+  private *leaveOutMixed(members: readonly Type[]): Questions<Type[]> {
+    const mixed: Type[] = []
+    for (const member of members) if (yield* isMixed(member)) mixed.push(member)
+    const possible = members.filter((member) => !mixed.includes(member))
+    for (const member of mixed) {
+      const answers = yield* all(...possible.map((other) => this.program.checker.isTypeAssignableTo.gen(member, other)))
+      if (!answers.includes(true)) possible.push(member)
+    }
+    return possible
   }
 
   private *readObject(type: Type, at: Task): Questions<Entry | Ref> {
@@ -116,7 +126,8 @@ class TypeReader {
   private *readTemplate(template: TemplateLiteralType, at: At): Questions<Entry | Ref> {
     const placeholders: string[] = []
     for (const type of yield* template.getTypes.gen()) {
-      const placeholder = getPlaceholder((yield* getConstraint(type, this.program.checker)) ?? type)
+      const constraint = yield* getConstraint(type, this.program.checker)
+      const placeholder = typeof constraint !== 'string' && getPlaceholder(constraint)
       // `${Uppercase<string>}`
       if (!placeholder) return this.queue.giveUp(template, at, TEXT_PATTERN)
       placeholders.push(placeholder)
@@ -155,6 +166,11 @@ class TypeReader {
     assert(item)
     return { kind, item: this.queue.add(item, inside(at, '[]')) }
   }
+}
+
+/** Whether it's made of a primitive and an object */
+function* isMixed(type: Type): Questions<boolean> {
+  return type.isIntersectionType() && (yield* type.getTypes.gen()).some(isPrimitive)
 }
 
 function getPlaceholder({ flags }: Type): string | undefined {

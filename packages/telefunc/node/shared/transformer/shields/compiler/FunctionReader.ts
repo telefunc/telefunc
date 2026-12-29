@@ -71,7 +71,7 @@ class FunctionReader {
   /** The lists that start with `first` and go on as `type`: several for `...args: [string] | [number, number]`. */
   private *readLists(type: Type, at: At, first: Ref[]): Questions<Ref[]> {
     const list = yield* getConstraint(type, this.program.checker)
-    if (!list) return [this.queue.giveUp(type, at, 'depends on a type parameter')]
+    if (typeof list === 'string') return [this.queue.giveUp(type, at, list)]
     // `(...args: never)` can't be called.
     if (list.flags & TypeFlags.Never) return []
     if (!list.isUnionType()) return [this.queue.addEntry(yield* this.lists.read(list, at, first), at)]
