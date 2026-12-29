@@ -239,7 +239,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   selfSuppressed(): string[] {
-    if (this.left || this.participant.selfDelivery) return []
+    if (this.participant.selfDelivery) return []
     return [this.participant.id]
   }
 
@@ -247,8 +247,10 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return !this.left && member === this.participant.id
   }
 
+  /** Until this stub closes, also once its participant left: the last messages can come
+   *  after. A page that leaves by itself closes it at once. */
   suppresses(member: string): boolean {
-    return this.holds(member) && !this.participant.selfDelivery
+    return member === this.participant.id && !this.participant.selfDelivery
   }
 
   /** Its participant's inbox forwards here. */

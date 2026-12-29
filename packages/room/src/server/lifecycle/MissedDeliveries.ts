@@ -7,7 +7,7 @@ assertIsNotBrowser()
 /** What a view's lanes bring from the first that dropped on, in their order, until a roster read says who
  *  joined: the read after the cut, or where it fails the heartbeat's next. */
 class MissedDeliveries {
-  /** Who sent the frames held, which name them by id alone. */
+  /** Who sent the messages held. */
   readonly senders = new Set<string>()
   private readonly memory = new MemoryAccount()
   private readonly deliveries: (() => void)[] = []

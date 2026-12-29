@@ -272,8 +272,8 @@ const CLOUDFLARE_ROW_MAX_BYTES = 8 * 1024 * 1024 + 34
 /** The most a row `assertCommittable()` guards holds besides its payload, as SQLite
  *  records it: a DM reply's cell, of an 11-byte header, the incarnation (a UUID, 36
  *  bytes), its key (`ack:<member>:<ack>`, two UUIDs, 77 bytes) and its version (8 bytes
- *  at most). A leave's expiring cell holds 98 bytes besides its departing record, and
- *  its handoff row 77 besides a shorter one. */
+ *  at most). A leave's handoff row holds 77 bytes besides its record, and its expiring
+ *  cell 98 besides the departing record, whose size `departingMeta()` limits. */
 const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 132
 const CLOUDFLARE_PAYLOAD_MAX_BYTES = CLOUDFLARE_ROW_MAX_BYTES - CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES
 

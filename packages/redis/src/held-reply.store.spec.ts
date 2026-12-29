@@ -1,11 +1,12 @@
 // What a call and a subscription are told when the store holds its reply, on Redis and Valkey, through an app client
 // whose `commandTimeout` is 400 ms. The store holds every write and script (`CLIENT PAUSE ... WRITE`), or every command
 // (`... ALL`), for 2 s. - A publish is answered once the store is, and went out once; so is one whose answer was lost
-// with its connection after it ran, and one the store no longer keeps is told it may have run. - One the store
-// answers with BUSY is refused. - While the store is away, a lossy publish and one past `maxMemory` are refused at once,
-// and the others after `reconnectTimeout`, which doesn't limit the wait for a new subscription. - A read fails at the deadline and changed nothing. - A
-// subscription whose start read the store holds reads it again, and is ready once the store answers. - A binary
-// publish made with the key's first binary subscription, while a publish of the key waits for its reply, reaches it.
+// with its connection after it ran. One the store no longer keeps, or whose key's new subscription is refused
+// meanwhile, is told it may have run. - One the store answers with BUSY is refused. - While the store is away, a
+// lossy publish and one past `maxMemory` are refused at once, and the others after `reconnectTimeout`, which doesn't
+// limit the wait for a new subscription. - A read fails at the deadline and changed nothing. - A subscription whose
+// start read the store holds reads it again, and is ready once the store answers. - A binary publish made with the
+// key's first binary subscription, while a publish of the key waits for its reply, reaches it.
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -96,6 +97,38 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
         { message: large, seq: lost.seq + 3 },
         { message: 'last', seq: lost.seq + 4 },
       ])
+    }, 60_000)
+
+    it(`${store.name}: a publish whose answer is lost after it ran, before a new subscription of its key is refused, may have run`, async () => {
+      const { command, subscriber, admin, host } = await rows.reached(store)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `lost-refused-${i}`
+      await Broadcast.publish(key, 'before')
+      command.hold('toClient')
+      const lost = Promise.resolve(Broadcast.publish(key, 'lost')).catch(told)
+      await command.until(() => command.waiting('toClient'))
+      command.to('')
+      await admin.call('ACL', 'SETUSER', 'telefunc', '-subscribe')
+      subscriber.hold('toStore')
+      const subscription = Broadcast.subscribe(key, () => {})
+      const opened = subscription.opened.catch(told)
+      await vi.waitFor(() => expect(Room.get(key)).rejects.toThrow())
+      // Past the first wait of the lost one's retry, so it goes on as soon as the store is back.
+      await sleep(100)
+      command.flow('toClient')
+      command.to(host)
+      // Once another key's publish is answered, the lost one waits for the subscription.
+      await Broadcast.publish(`${key}-other`, 'answered')
+      subscriber.flow('toStore')
+      const outcomes = { lost: await lost, opened: await opened }
+      subscription()
+      logged.mockRestore()
+      admin.disconnect()
+
+      expect(outcomes).toMatchObject({
+        lost: { name: 'BackendError', outcome: 'may-have-run' },
+        opened: { name: 'BackendError', code: 'denied' },
+      })
     }, 60_000)
 
     it(`${store.name}: a publish the store refuses while a script keeps it busy didn't run`, async () => {

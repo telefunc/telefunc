@@ -18,6 +18,7 @@ export {
   ROOM_META_REPAIR_MS,
   ROOM_TOMBSTONE_TTL_MS,
   ROOM_DEPARTING_RECORD_MS,
+  ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
   ROOM_ALLOW_USAGE,
@@ -63,6 +64,9 @@ const ROOM_TOMBSTONE_TTL_MS = 60_000
 // the leave event takes to read the roster again, after a lane that broke or at a check-in
 // 30 s later, so it reads why the member left.
 const ROOM_DEPARTING_RECORD_MS = 120_000
+// The largest departing record that says who left: half of what a Durable Object's row
+// takes, the smallest limit of a store.
+const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
 // A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
 /** How long past an unheld room's close its head lapses: the close that

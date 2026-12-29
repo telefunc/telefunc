@@ -20,7 +20,7 @@ import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'
 import { encodeRoomRecord, memberRecordOf } from '../lanes/lanes.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
-import { ROOM_DEPARTING_RECORD_MS } from '../common/constants.js'
+import { ROOM_DEPARTING_RECORD_MAX_BYTES, ROOM_DEPARTING_RECORD_MS } from '../common/constants.js'
 import {
   departingCellKey,
   dmReplyCellPrefix,
@@ -80,7 +80,7 @@ const JOIN: RoomOperation<'join', JoinArgs, 'joined' | 'lease-lost' | 'identity-
   },
 }
 
-/** `meta`: the member's, where who removes it knows it. */
+/** `meta`: the member's, where who removes it knows it and it isn't too large. */
 type LeaveArgs = { id: string; meta?: ParticipantMeta; cause: WireLeaveCause }
 
 /** A leave: the member's record, identity marker, lease mark, meta, DM replies,
@@ -129,18 +129,22 @@ function leaveRecord(id: string, cause: WireLeaveCause, hidden: boolean): Uint8A
   return encodeRoomRecord(leave)
 }
 
-/** The leave events `members`' removal commits and the departing records it stores, as
- *  their size goes. */
+/** The leave events `members`' removal commits, as their size goes. A leave
+ *  event's length depends only on its cause and on `hidden`, as member ids have
+ *  one length: one record per visibility. */
 function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): SizedCommit[] {
   const wire = leaveCauseToWire(cause)
-  return members.flatMap((member) => {
-    const leave = leaveRecord(member.id, wire, member.hidden === true)
-    const departure: Departure = { cause: wire, join: joinOf(member) }
-    return [
-      { lane: OPERATION_COMMIT_LANE, payload: leave, kept: 'delivered' },
-      { lane: OPERATION_COMMIT_LANE, payload: encodeRoomRecord(departure), kept: 'cell' },
-    ]
-  })
+  const commits: SizedCommit[] = []
+  for (const hidden of [false, true]) {
+    const member = members.find((each) => (each.hidden === true) === hidden)
+    if (member !== undefined)
+      commits.push({
+        lane: OPERATION_COMMIT_LANE,
+        payload: leaveRecord(member.id, wire, hidden),
+        kept: 'stored',
+      })
+  }
+  return commits
 }
 
 const cellTextEncoder = new TextEncoder()
@@ -165,6 +169,14 @@ async function joinMember(
   return true
 }
 
+/** The meta a departing record keeps: none where the record would be too large for a store,
+ *  so a member can leave whatever its meta is. */
+function departingMeta(meta: ParticipantMeta | undefined, cause: WireLeaveCause): ParticipantMeta | undefined {
+  const { byteLength } = encodeRoomRecord({ cause, meta })
+  if (byteLength > ROOM_DEPARTING_RECORD_MAX_BYTES) return undefined
+  return meta
+}
+
 /** Removes a member with its leave, if it is still there. */
 async function evictMember(
   store: RoomStore,
@@ -172,11 +184,12 @@ async function evictMember(
   { id, meta }: Pick<LeaveArgs, 'id' | 'meta'>,
   cause: LeaveCause,
 ): Promise<void> {
+  const wire = leaveCauseToWire(cause)
   try {
     const left = await runOperation(store, room, LEAVE, {
       id,
-      meta,
-      cause: leaveCauseToWire(cause),
+      meta: departingMeta(meta, wire),
+      cause: wire,
       hold: room.hold,
     })
     if (left.value === null) return

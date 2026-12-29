@@ -507,7 +507,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 
 Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
 
-The `onClose()` callback receives `cause.type` of `'closed'` when the room closes. It receives `'disconnected'` when messages were lost while the server was disconnected from Redis, or from the room's Durable Object on Cloudflare. On a page, it can also be `'removed'` if its last participant is removed or `'disconnected'` if its connection ends.
+The `onClose()` callback receives `cause.type` of `'closed'` when the room closes. It receives `'disconnected'` when messages may have been lost while the server was disconnected from Redis, or from the room's Durable Object on Cloudflare. On a page, it can also be `'removed'` if its last participant is removed or `'disconnected'` if its connection ends.
 
 Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`.
 

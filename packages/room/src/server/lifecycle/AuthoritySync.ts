@@ -8,7 +8,7 @@ import { getRoomPlane } from '../../backend/plane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { ROOM_META_REPAIR_MS } from '../common/constants.js'
 import type { RoomIncarnation } from '../common/protocol.js'
-import type { RoomModel, RosterRead } from '../../shared/RoomModel.js'
+import type { RoomModel } from '../../shared/RoomModel.js'
 import type { RoomCtrlEnvelope } from '../../shared/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { CONTROL_LANE, openConfig } from '../lanes/lanes.js'
@@ -327,8 +327,8 @@ class AuthoritySync {
         if (!listed.has(id) && !this.model.hasMember(id)) unlisted.push(id)
       }
       const [departures] = await Promise.all([readDepartures(store, this.incarnation, unlisted), this.framesUnderWay()])
-      const read: RosterRead = { ...roster, ...departures, joined: deliverMissed }
-      if (this.model.closed || !(await this.roster.reconcile(read, events))) return
+      if (this.model.closed) return
+      if (!(await this.roster.reconcile({ ...roster, ...departures }, events, deliverMissed))) return
       this.lanePlan.rosterReconciled()
       // The read once every lane is back covers what this one didn't.
       if (!delivered) return

@@ -1,13 +1,14 @@
 // A server-side room view whose subscriber connection is down while something happens to its room, on each Redis and
 // Valkey the store specs run: once the subscriber is back, each lane's start read decides.
 // - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
-//   so, so the view closes and no lane is reported closed.
+//   so, so the view gets the texts sent before, closes, and no lane is reported closed. One that listens to a track
+//   can't tell who sent on it meanwhile, so it closes as disconnected.
 // - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
 //   in order, then what is published after.
 // - Messages were published that Redis doesn't keep: the view closes as disconnected.
 // - A failover took back a message the view got: the view goes on with what follows on the ones before it.
-// - One person left and another joined, each with a message on a track: the view tells the join, both messages with
-//   their sender's meta, then the leave.
+// - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
+//   each message with its sender's meta, then who left.
 // - The view was first followed meanwhile: it shows what changed before its lanes delivered.
 // - Its server's lease lapsed, as nothing reached the store for long: a server that starts just then sees its
 //   participant, who stays.
@@ -58,9 +59,20 @@ const publishMeanwhile = async (_at: StandaloneRow, id: string) => {
 
 const OUTAGES = [
   {
-    name: 'the room closed on purpose: the view closes, and no lane is reported closed',
-    during: (_at: StandaloneRow, id: string) => Room.close(id),
+    name: 'the room closed on purpose after more messages: the view receives them and closes, and no lane is reported closed',
+    during: async (at: StandaloneRow, id: string) => {
+      await publishMeanwhile(at, id)
+      await Room.close(id)
+    },
     closes: 'closed',
+    receives: ['one', 'two'],
+    textOnly: true,
+    reported: false,
+  },
+  {
+    name: 'the room closed on purpose, and the view listens to a track: it closes as disconnected, and no lane is reported closed',
+    during: (_at: StandaloneRow, id: string) => Room.close(id),
+    closes: 'disconnected',
     reported: false,
   },
   {
@@ -70,6 +82,7 @@ const OUTAGES = [
       await Room.create(id)
     },
     closes: 'closed',
+    textOnly: true,
     reported: false,
   },
   {
@@ -81,6 +94,7 @@ const OUTAGES = [
       await Room.create(id)
     },
     closes: 'closed',
+    textOnly: true,
     reported: false,
   },
   {
@@ -170,12 +184,16 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         const unsubscribe = [
           view.onClose((cause) => void causes.push(cause.type)),
           view.subscribe((data) => void texts.push(data)),
-          view.subscribeBinary((data) => void frames.push(data[0] ?? -1), { track: 'cam' }),
         ]
+        const expected: number[] = []
+        if (!outage.textOnly) {
+          unsubscribe.push(view.subscribeBinary((data) => void frames.push(data[0] ?? -1), { track: 'cam' }))
+          expected.push(1)
+        }
         const member = await Room.join(id)
         await member.publish('before')
         await member.publishBinary(new Uint8Array([1]), { track: 'cam' })
-        await vi.waitFor(() => expect({ texts, frames }).toEqual({ texts: ['before'], frames: [1] }), {
+        await vi.waitFor(() => expect({ texts, frames }).toEqual({ texts: ['before'], frames: expected }), {
           timeout: 10_000,
         })
 
@@ -187,6 +205,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
           if (!outage.bringsBack) at.subscriber.to(at.host)
           if (outage.closes !== null) {
             await vi.waitFor(() => expect(causes).toEqual([outage.closes]), { timeout: 10_000 })
+            expect(texts).toEqual(['before', ...(outage.receives ?? [])])
             // The room the outage created again, if any.
             await Room.close(id)
           } else {
@@ -210,7 +229,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
       }, 60_000)
     }
 
-    it(`${store.name}: one person leaves and another joins, each with a message on a track: the view tells the join, the messages with their sender, then the leave`, async () => {
+    it(`${store.name}: people join, send and leave, the last one as it comes back: the view tells who joined, each message with its sender, then who left`, async () => {
       const at = await rows.reached(store)
       const id = `outage-${i}-people`
       const view = await Room.create(id)
@@ -219,6 +238,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         view.onJoin((member) => void told.push(`join ${member.meta.name}`)),
         view.onLeave((member) => void told.push(`leave ${member.meta.name}`)),
         view.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`), { track: 'notes' }),
+        view.subscribe((text, { from }) => void told.push(`${text} from ${from?.meta.name}`)),
       ]
       const leaver = await Room.join(id, { meta: { name: 'leaver' } })
       await leaver.publish('before', { track: 'notes' })
@@ -232,11 +252,16 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
         await atAnotherServer(
           at.host,
           id,
-          `await Room.removeParticipant(id, { id: '${leaver.id}' })
-const joiner = await Room.join(id, { meta: { name: 'joiner' } })
-await joiner.publish('hello', { track: 'notes' })`,
+          `const joiner = await Room.join(id, { meta: { name: 'joiner' } })
+await joiner.publish('hello', { track: 'notes' })
+const visitor = await Room.join(id, { meta: { name: 'visitor' } })
+await visitor.publish('hi')
+await visitor.leave()`,
         )
+        // Its event comes before the view has the leaver's last message.
+        const read = beforeTheMissedRead(() => Room.removeParticipant(id, { id: leaver.id }))
         at.subscriber.to(at.host)
+        await read
         await vi.waitFor(() => expect(told).toContain('leave leaver'), { timeout: 10_000 })
       } finally {
         for (const stop of stops) stop()
@@ -245,13 +270,10 @@ await joiner.publish('hello', { track: 'notes' })`,
         at.admin.disconnect()
       }
 
-      expect(told.slice(2)).toEqual([
-        'join joiner',
-        expect.stringMatching(/ from (leaver|joiner)$/),
-        expect.stringMatching(/ from (leaver|joiner)$/),
-        'leave leaver',
-      ])
-      expect(told.slice(3, 5).sort()).toEqual(['hello from joiner', 'last from leaver'])
+      const sorted = (from: number, to: number) => told.slice(from, to).sort()
+      expect(sorted(2, 4)).toEqual(['join joiner', 'join visitor'])
+      expect(sorted(4, 7)).toEqual(['hello from joiner', 'hi from visitor', 'last from leaver'])
+      expect(sorted(7, told.length)).toEqual(['leave leaver', 'leave visitor'])
     }, 60_000)
 
     it(`${store.name}: a view that only follows its room's changes gets a meta change made meanwhile once it is back`, async () => {
