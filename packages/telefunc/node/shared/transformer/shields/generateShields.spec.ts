@@ -313,18 +313,92 @@ it('reads a telefunc file again that was deleted and comes back', async () => {
   expect(await generate('one.telefunc.ts', [], ['onOne'])).toBe(before)
 })
 
-it('finds the tsconfig that a tsconfig refers to', async () => {
-  const { compilerOptions } = JSON.parse(fs.readFileSync(path.posix.join(app.root, 'tsconfig.json'), 'utf8'))
+describe('tsconfig.json', () => {
+  const options = { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler' }
   const paths = { '#id': ['./src/id.ts'] }
-  write('referring/tsconfig.json', JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }))
-  write(
-    'referring/tsconfig.app.json',
-    JSON.stringify({ compilerOptions: { ...compilerOptions, composite: true, paths }, include: ['src'] }),
-  )
-  write('referring/src/id.ts', 'export type Id = `id-${number}`')
-  write('referring/src/id.telefunc.ts', `import type { Id } from '#id'\nexport async function onLoad(id: Id) {}`)
-  const { onLoad } = await load('referring/src/id.telefunc.ts')
-  expect([await isCallAccepted(onLoad, ['id-1']), await isCallAccepted(onLoad, ['a'])]).toEqual([true, false])
+  const references = [{ path: './tsconfig.app.json' }, { path: './tsconfig.node.json' }]
+  const node = { compilerOptions: { ...options, composite: true }, include: ['*.config.ts'] }
+  const inSrc = { compilerOptions: { ...options, composite: true, types: [], paths }, include: ['src'] }
+
+  it.each<[string, { telefuncFile?: string; from?: string; tsconfigs: Record<string, object> }]>([
+    [
+      'refers to the one that includes the file',
+      {
+        tsconfigs: {
+          'tsconfig.json': { files: [], references },
+          'tsconfig.app.json': inSrc,
+          'tsconfig.node.json': node,
+        },
+      },
+    ],
+    [
+      'includes the file as well as one that it refers to',
+      {
+        tsconfigs: {
+          'tsconfig.json': { compilerOptions: { ...options, paths: { '#id': ['./other.ts'] } }, references },
+          'tsconfig.app.json': inSrc,
+          'tsconfig.node.json': node,
+        },
+      },
+    ],
+    [
+      'refers to others that all leave out the file',
+      {
+        telefuncFile: 'server/id.telefunc.ts',
+        tsconfigs: {
+          'tsconfig.json': { files: [], references },
+          'tsconfig.app.json': inSrc,
+          'tsconfig.node.json': node,
+        },
+      },
+    ],
+    ['leaves out the file', { telefuncFile: 'server/id.telefunc.ts', tsconfigs: { 'tsconfig.json': inSrc } }],
+    [
+      'has a `baseUrl`',
+      { from: 'id', tsconfigs: { 'tsconfig.json': { compilerOptions: { ...options, baseUrl: './src' } } } },
+    ],
+    [
+      'inherits a `baseUrl` that `paths` start from',
+      {
+        from: '@/id',
+        tsconfigs: {
+          'base.json': { compilerOptions: { ...options, baseUrl: './src', paths: { '@/*': ['*'] } } },
+          'tsconfig.json': { extends: './base.json' },
+        },
+      },
+    ],
+  ])('%s', async (_name, { telefuncFile = 'src/id.telefunc.ts', from = '#id', tsconfigs }) => {
+    const root = path.posix.basename(fs.mkdtempSync(path.posix.join(app.root, 'tsconfig-')))
+    for (const [file, tsconfig] of Object.entries(tsconfigs)) write(`${root}/${file}`, JSON.stringify(tsconfig))
+    write(`${root}/src/id.ts`, 'export type Id = `id-${number}`')
+    write(`${root}/other.ts`, 'export type Id = boolean')
+    write(`${root}/vite.config.ts`, '')
+    write(`${root}/node_modules/a-package/index.d.ts`, 'export type Name = string')
+    write(`${root}/node_modules/a-package/package.json`, '{ "name": "a-package", "types": "index.d.ts" }')
+    // One that every tsconfig but that of the app may include
+    write(`${root}/first.telefunc.ts`, 'export async function onFirst(a: string) {}')
+    await load(`${root}/first.telefunc.ts`)
+    write(
+      `${root}/${telefuncFile}`,
+      `import type { Id } from '${from}'
+import type { Name } from 'a-package'
+export async function onLoad(id: Id, name: Name) {}`,
+    )
+    const { onLoad } = await load(`${root}/${telefuncFile}`)
+    expect(await isCallAccepted(onLoad, ['id-1', 'a'])).toBe(true)
+    expect(await isCallAccepted(onLoad, ['a', 'a'])).toBe(false)
+    expect(await isCallAccepted(onLoad, ['id-1', 1])).toBe(false)
+  })
+
+  it('without `types` knows the global types of all `@types` packages', async () => {
+    write('types/tsconfig.json', JSON.stringify({ compilerOptions: options }))
+    write('types/node_modules/@types/geo/index.d.ts', 'declare type Point = { x: number }')
+    write('types/node_modules/@types/geo/package.json', '{ "name": "@types/geo", "types": "index.d.ts" }')
+    write('types/point.telefunc.ts', 'export async function onSave(point: Point) {}')
+    const { onSave } = await load('types/point.telefunc.ts')
+    expect(await isCallAccepted(onSave, [{ x: 1 }])).toBe(true)
+    expect(await isCallAccepted(onSave, [{ x: 'a' }])).toBe(false)
+  })
 })
 
 it.each([

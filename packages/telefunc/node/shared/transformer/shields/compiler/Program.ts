@@ -12,6 +12,7 @@ import { toPosixPath } from '../../../../../utils/path.js'
 import { addTimes, AppFiles, type Changes, type Times } from './AppFiles.js'
 import { Declarations } from './Declarations.js'
 import { NamedTypes } from './NamedTypes.js'
+import { readTsConfig } from './TsConfigs.js'
 
 type ProgramOptions = { root: string; extensions: string[]; tsconfig: string | undefined }
 
@@ -23,12 +24,6 @@ type Loaded = {
   namedTypes: NamedTypes
 }
 
-const OPTIONS_WITHOUT_TSCONFIG = {
-  target: 'esnext',
-  module: 'esnext',
-  moduleResolution: 'bundler',
-  lib: ['esnext', 'dom', 'dom.iterable'],
-}
 /** Without `strict`, TypeScript reads `string | null` as `string`. */
 const FORCED_OPTIONS = { strict: true, skipLibCheck: true, noEmit: true, exactOptionalPropertyTypes: false }
 
@@ -60,10 +55,6 @@ class Program {
     if (!isNew && !this.isStale && changes.changed.length === 0 && changes.deleted.length === 0) return
     this.current = await this.reload(this.current, changes)
     this.isStale = false
-  }
-
-  includes(telefuncFile: string): boolean {
-    return this.telefuncFiles.has(telefuncFile)
   }
 
   /** The next `refresh()` loads the program again, also if no file changed: one that was missing may be there. */
@@ -131,9 +122,9 @@ class Program {
   /** The program: the user's files, all telefunc files, our own types, and those of the installed packages. `times` gets
    *  the files' times before TypeScript reads them. */
   private async prepare(times: Times) {
-    const { tsconfig } = this.options
+    const { tsconfig, root } = this.options
     if (tsconfig) addTimes(times, [tsconfig])
-    const { fileNames, options } = await this.readConfig()
+    const { fileNames, options } = await readTsConfig(tsconfig, root, this.api)
     for (const file of fileNames) if (isTelefuncFilePath(file) && isTypeScriptFile(file)) this.telefuncFiles.add(file)
     const rootFiles = new Set([...fileNames, ...this.telefuncFiles, getHelperTypesPath(), this.extensionsFile])
     addTimes(times, rootFiles)
@@ -141,13 +132,6 @@ class Program {
       settings: { rootFiles: [...rootFiles], compilerOptions: { ...options, ...FORCED_OPTIONS } },
       fileSystem: createFileSystemLayer([[this.extensionsFile, this.importExtensions()]]),
     }
-  }
-
-  private readConfig() {
-    const { tsconfig, root } = this.options
-    if (tsconfig) return this.api.parseConfigFile(tsconfig)
-    const config = { compilerOptions: OPTIONS_WITHOUT_TSCONFIG, files: [] }
-    return this.api.parseJsonConfigFileContent(config, { configDirectory: root })
   }
 
   /** The packages declare their types globally. */
