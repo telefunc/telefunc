@@ -66,7 +66,6 @@ function testYjs() {
     await page.click('#test-yjs-watch')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
-      expect(result.done).toBe(true)
       expect(result.countWatched).toBe(1)
       expect(result.stillWatching).deep.equal(['Alice'])
     })
@@ -77,7 +76,6 @@ function testYjs() {
     await page.click('#test-yjs-readonly')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
-      expect(result.done).toBe(true)
       expect(result.initialText).toBe('initial')
       expect(result.serverText).toBe('initial server')
       expect(result.pageText).toBe('initial server')
@@ -89,7 +87,6 @@ function testYjs() {
     await page.click('#test-yjs-revoke')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
-      expect(result.done).toBe(true)
       expect(result.textAfterRefusal).toBe('allowed')
       expect(result.errors).toBe(1)
       expect(result.serverText).toBe('allowed again')
@@ -103,7 +100,6 @@ function testYjs() {
     await page.click('#test-yjs-stored')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
-      expect(result.done).toBe(true)
       expect(result.reopenedText).toBe('Milk')
       expect(result.closes).deep.equal([null])
       expect(result.isStored).toBe(false)
@@ -115,7 +111,6 @@ function testYjs() {
     await page.click('#test-yjs-flush-close')
     await autoRetry(async () => {
       const result = await getResult('#yjs-result')
-      expect(result.done).toBe(true)
       expect(result.entries).deep.equal({ k1: 'v1', k2: 'v2', k3: 'v3' })
     })
   })

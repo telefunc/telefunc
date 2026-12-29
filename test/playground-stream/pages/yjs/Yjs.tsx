@@ -122,7 +122,7 @@ function YjsDemo() {
       await session.pushFromServer()
       await waitFor(() => heardText.includes('server'))
       const serverText = await session.readServerText()
-      setResult(JSON.stringify({ initialText, serverText, pageText: text.toString(), done: true }))
+      setResult(JSON.stringify({ initialText, serverText, pageText: text.toString() }))
     } finally {
       await close(session)
     }
@@ -157,7 +157,7 @@ function YjsDemo() {
       await waitFor(() => reader.doc.isClosed)
       const readerText = reader.doc.getText('content').toString()
       const { length } = errors
-      setResult(JSON.stringify({ textAfterRefusal, errors: length, serverText, readerText, abortValue, done: true }))
+      setResult(JSON.stringify({ textAfterRefusal, errors: length, serverText, readerText, abortValue }))
     } finally {
       await close(editor)
       await close(reader)
@@ -187,7 +187,7 @@ function YjsDemo() {
       const aliceAgain = await room.join({ meta: { name: 'Alice' } })
       alice.doc.awareness(aliceAgain).setLocalStateField('caret', 3)
       await waitFor(() => peerNames(watching).includes('Alice at 3'))
-      setResult(JSON.stringify({ countWatched, stillWatching, done: true }))
+      setResult(JSON.stringify({ countWatched, stillWatching }))
     } finally {
       await close(alice)
       await close(watcher)
@@ -208,7 +208,7 @@ function YjsDemo() {
     reopened.onClose((err) => closes.push(err))
     await onDeleteStored(id)
     await waitFor(() => reopened.isClosed)
-    setResult(JSON.stringify({ reopenedText, closes, isStored: await onIsStored(id), done: true }))
+    setResult(JSON.stringify({ reopenedText, closes, isStored: await onIsStored(id) }))
   }
 
   async function runFlushClose() {
@@ -230,7 +230,7 @@ function YjsDemo() {
 
       const mapB = b.doc.getMap<string>('items')
       await waitFor(() => mapB.get('k2') === 'v2' && mapB.get('k3') === 'v3')
-      setResult(JSON.stringify({ entries: Object.fromEntries(mapB.entries()), done: true }))
+      setResult(JSON.stringify({ entries: Object.fromEntries(mapB.entries()) }))
     } finally {
       await close(a)
       await close(b)
