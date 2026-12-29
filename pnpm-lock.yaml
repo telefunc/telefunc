@@ -381,18 +381,6 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  packages/tanstack-query:
-    devDependencies:
-      '@tanstack/query-core':
-        specifier: ^5.0.0
-        version: 5.101.0
-      telefunc:
-        specifier: link:../telefunc
-        version: link:../telefunc
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-
   packages/telefunc:
     dependencies:
       '@brillout/import':
@@ -638,9 +626,6 @@ importers:
       '@tanstack/ai-react':
         specifier: ^0.7.7
         version: 0.7.15(@tanstack/ai@0.13.0)(@types/react@19.2.14)(react@19.2.4)
-      '@tanstack/react-query':
-        specifier: ^5.95.2
-        version: 5.101.0(react@19.2.4)
       '@telefunc/redis':
         specifier: workspace:*
         version: link:../../packages/redis
@@ -650,9 +635,6 @@ importers:
       '@telefunc/rxjs':
         specifier: workspace:*
         version: link:../../packages/rxjs
-      '@telefunc/tanstack-query':
-        specifier: workspace:*
-        version: link:../../packages/tanstack-query
       '@telefunc/yjs':
         specifier: workspace:*
         version: link:../../packages/yjs
@@ -3267,14 +3249,6 @@ packages:
     resolution: {integrity: sha512-OZI6QyULw0FI0wjgmeYzCIfbgPsOEzwJtCpa69XrfLMtNXLGnz3d/dIabk7frg0TmHo+Ah49w5I4KC7Tufwsvw==}
     engines: {node: '>=18'}
     hasBin: true
-
-  '@tanstack/query-core@5.101.0':
-    resolution: {integrity: sha512-cQetA74EB+seWySv1TTKr828TnP0u39m6LykwDXIo84SNortpDkp30TMEjkqtYCNP9c40uT/iwl6MLiufEt0Ow==}
-
-  '@tanstack/react-query@5.101.0':
-    resolution: {integrity: sha512-rLlJXSpkqfizLWgkR5+eLeIk0MvTx/meEIR7LRjxic+qxiQP8zVjq7BqQkiCMNLQBlLfuOLqqr6KO5GtrDlmSg==}
-    peerDependencies:
-      react: ^18 || ^19
 
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
@@ -9495,13 +9469,6 @@ snapshots:
       partial-json: 0.1.7
 
   '@tanstack/devtools-event-client@0.4.3': {}
-
-  '@tanstack/query-core@5.101.0': {}
-
-  '@tanstack/react-query@5.101.0(react@19.2.4)':
-    dependencies:
-      '@tanstack/query-core': 5.101.0
-      react: 19.2.4
 
   '@ts-morph/common@0.27.0':
     dependencies:

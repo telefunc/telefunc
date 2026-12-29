@@ -14,4 +14,5 @@ const redirects = {
   '/httpHeaders': '/headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
+  '/tanstack-query': '/stream',
 } as const satisfies Config['redirects']
