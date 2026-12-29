@@ -82,6 +82,8 @@ function scriptOf(lua: string): StoreScript {
  *  never copied whole into one frame. */
 const SLICE_BYTES = 1024 * 1024
 
+const PING = '*1\r\n$4\r\nPING\r\n'
+
 /** One request of the backend, a raw command or a script, with its arguments (a script's:
  *  its key count, its keys, then its arguments), as an ioredis command of its own, sent
  *  with `sendRequest()`. ioredis serializes it onto the socket it writes it to
@@ -94,6 +96,10 @@ class StoreRequest extends Command {
   private socket: object | undefined
   /** It was written, and Redis didn't answer that yet. */
   private unanswered: boolean
+  /** Its sender was told that it failed. A Cluster can still write it, as ioredis holds it for a
+   *  node that isn't connected yet, or for its next try: it then asks for nothing, so what didn't
+   *  run by now never does. */
+  failed: boolean
   private readonly messages: readonly OutgoingMessage[]
 
   constructor(
@@ -113,6 +119,7 @@ class StoreRequest extends Command {
     }
     this.messages = messages
     this.unanswered = false
+    this.failed = false
   }
 
   /** Whether `error` is Redis's answer that the socket the request was written to no
@@ -165,6 +172,8 @@ class StoreRequest extends Command {
   }
 
   override toWritable(socket: object): string | Buffer {
+    // ioredis waits for a reply to all it writes.
+    if (this.failed) return PING
     this.socket = socket
     this.unanswered = true
     if (this.script !== undefined) {
@@ -266,6 +275,7 @@ async function sendRequest(client: RedisClient, request: StoreRequest): Promise<
   try {
     return await request.promise
   } catch (error) {
+    request.failed = true
     if (isTimedOut(error)) request.endStalledSocket()
     if (isCluster(client) && isRedirection(error)) client.refreshSlotsCache()
     throw error
