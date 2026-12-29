@@ -31,6 +31,9 @@ type Call = {
 type Checked = { handler: Function; args: unknown[] } | ShieldRefusal
 type MaybePromise<T> = T | Promise<T>
 
+const UNTYPED =
+  'Expected none, as the function has neither TypeScript types nor a shield(), see https://telefunc.com/shield'
+
 // Global, as a development server can load this file several times. Each copy recognizes only the types it made itself.
 const { shields } = getGlobalObject('shield/check.ts', { shields: new WeakMap<Function, Shield>() })
 const tables = new WeakMap<Shield['file'], TypeTable>()
@@ -57,16 +60,15 @@ function checkCall(call: Call): MaybePromise<Checked> {
     return checkByHand(byHand, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
-  if (args.length === 0) return { handler: telefunction, args }
-  const message = 'Expected no arguments, as it has no shield(), see https://telefunc.com/shield'
-  return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [{ message }] })
+  return checkUntyped(telefunction, args, telefuncId)
 }
 
 /** Checks a page's call of a function that a telefunction returned. */
 function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): MaybePromise<Checked> {
   const byHand = getByHand(fn)
   if (byHand) return checkByHand(byHand, args, later.telefuncId)
-  return later.getRefusal('args', args) ?? { handler: fn, args }
+  if (later.has('args')) return later.getRefusal('args', args) ?? { handler: fn, args }
+  return checkUntyped(fn, args, later.telefuncId)
 }
 
 function checkByType(call: Call, type: Type): Checked {
@@ -83,6 +85,12 @@ function checkByHand({ handler, validate }: ByHand, args: unknown[], telefuncId:
     if (issues) return refuse(telefuncId, { subject: 'the arguments', value: args, issues })
     return { handler, args: value }
   })
+}
+
+/** Nothing says what the arguments of `fn` should be, so it takes none. */
+function checkUntyped(fn: Function, args: unknown[], telefuncId: TelefuncId): Checked {
+  if (args.length === 0) return { handler: fn, args }
+  return refuse(telefuncId, { subject: 'the arguments', value: args, issues: [{ message: UNTYPED }] })
 }
 
 function addSentTypes({ sent }: Call, live: Live): void {

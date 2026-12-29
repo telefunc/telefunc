@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { serve } from '../telefunc.js'
 import { shield } from '../shield.js'
-import { setShields } from './check.js'
+import { checkReturnedCall, setShields } from './check.js'
 import { LaterCheck } from './LaterCheck.js'
+import { ShieldRefusal } from './refusal.js'
 import { LiveType } from './types/LiveType.js'
 import { scalars } from './types/scalars.js'
 import { TypeTable, type Entry } from './types/TypeTable.js'
@@ -71,11 +72,15 @@ describe('a call of a page', () => {
     expect(log[1]).toContain('secret-value')
   })
 
-  it('takes no arguments if nothing says their types', async () => {
+  it('takes no arguments if nothing says their types, also of a function that a telefunction returned', async () => {
     const onCall = async (...args: unknown[]) => args.length
     expect((await call(onCall, '[]')).statusCode).toBe(200)
     expect((await call(onCall, '[1]')).statusCode).toBe(422)
-    expect(log[0]).toContain('it has no shield(), see https://telefunc.com/shield')
+    const later = new LaterCheck({ telefunctionName: 'onCall' })
+    expect(await checkReturnedCall(onCall, [], later)).toEqual({ handler: onCall, args: [] })
+    expect(await checkReturnedCall(onCall, [1], later)).toBeInstanceOf(ShieldRefusal)
+    expect(log[0]).toContain('nor a shield(), see https://telefunc.com/shield')
+    expect(log[1]).toBe(log[0])
   })
 })
 
