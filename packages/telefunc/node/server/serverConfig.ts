@@ -92,7 +92,7 @@ type BroadcastConfigUser = {
    */
   reconnectTimeout?: number
   /**
-   * The maximum memory this server's messages can use in Redis while they are kept for
+   * About how much memory this server's messages can use in Redis while they are kept for
    * servers that are away, and on this server while they wait for Redis. Also for rooms.
    *
    * https://telefunc.com/broadcast-config
@@ -101,9 +101,10 @@ type BroadcastConfigUser = {
    */
   maxMemory?: number | string
   /**
-   * The maximum memory a broadcast key's text messages can use in Redis, and its binary
+   * About how much memory a broadcast key's text messages can use in Redis, and its binary
    * messages, each within `maxMemory`. In a room: its messages, each track of each
-   * participant, and the private messages to each participant.
+   * participant, and the private messages to each participant. A server that was away is
+   * certain to receive the last half of it.
    *
    * https://telefunc.com/broadcast-config
    *
