@@ -36,9 +36,9 @@ const holds = async (word) => {
   while (!text.toString().includes(word)) await sleep(10)
 }`
 
-/** The doc on this server, and how often this server saved it, each time once `mayEnd` resolves. */
+/** The doc on this server, and how often this server tried to save it, each time once `mayEnd` resolves. */
 async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
-  const saved = { times: 0 }
+  const saved = { times: 0, nextFails: false }
   const room = await Room.getOrCreate(id)
   const doc = await Doc.open({
     room,
@@ -47,6 +47,10 @@ async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
     async save(bytes) {
       saved.times++
       await mayEnd
+      if (saved.nextFails) {
+        saved.nextFails = false
+        throw new Error('The database is locked')
+      }
       await admin.set(`app:${id}`, Buffer.from(bytes))
     },
   })
@@ -138,6 +142,23 @@ console.log(saves)`,
 
       expect(closed).toBe('milk eggs ')
       expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '2' })
+    }, 60_000)
+
+    it(`${store.name}: saves as it closes what was just typed in a doc kept after the last page left`, async () => {
+      const admin = await reached(store)
+      const id = `doc-kept-${i}`
+      const { room, doc, saved, text } = await openHere(admin, id)
+      const page = await atPage(doc)
+      text.insert(0, 'milk')
+      await close(page)
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
+      saved.nextFails = true
+      text.insert(0, 'more ')
+      await Doc.close({ room, name: 'text' })
+      const closed = await storedText(admin, id)
+      admin.disconnect()
+
+      expect(closed).toBe('more milk')
     }, 60_000)
 
     it(`${store.name}: an edit in a doc kept after the last page left stays out of its replacement`, async () => {

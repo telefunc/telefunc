@@ -222,6 +222,8 @@ class ServerDoc {
   }
 
   private async handIn(): Promise<void> {
+    // An edit in a doc that the app kept waits for it
+    await this.opening
     this.flush()
     if (this.isOpening || this.servers.isHost || !this.servers.isAhead) return
     await this.servers.agree().catch(handleCallbackBug)

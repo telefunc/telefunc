@@ -7,13 +7,13 @@ import type { AppStore } from './AppStore.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
-/** `Doc.close()` waits a little longer for a server that says nothing. */
+/** `Doc.close()` waits long enough for two of them. */
 const TIME_LIMIT_MS = 30_000
 
 type Owner = {
   /** Whether it is this server that saves the doc. */
   isSaver: () => boolean
-  /** Asked right before a save: whether it still is, and nobody is closing the doc. */
+  /** Asked right before a save: whether it still is, and a `Doc.close()` would wait for the save. */
   mayStillSave: () => Promise<boolean>
   /** A save ended that may have replaced a newer one of another server. */
   onOutdatedSave: () => void
@@ -36,6 +36,7 @@ class DocStorage {
   private isUrgent = false
   /** The saves that took too long and may still end. */
   private readonly late = new Set<Promise<void>>()
+  private isClosing = false
   private isStopped = false
   private endPause = () => {}
 
@@ -98,12 +99,14 @@ class DocStorage {
     await this.saved()
   }
 
-  /** The doc closes: saves at once what isn't saved, and begins no save after that. */
+  /** The doc closes: saves at once what isn't saved, as long as `Doc.close()` waits for it, and nothing after that. */
   async stop(): Promise<void> {
-    this.isStopped = true
+    this.isClosing = true
+    this.isUrgent = true
     this.endPause()
+    this.saveSoon()
     await this.running
-    if (this.unsavedSince !== null && this.owner.isSaver()) await this.save().catch(handleCallbackBug)
+    this.isStopped = true
   }
 
   private get mustSave(): boolean {
@@ -155,6 +158,7 @@ class DocStorage {
     }
     if (!(await this.owner.mayStillSave())) {
       this.unsavedSince = Date.now()
+      this.isStopped = this.isClosing
       return
     }
     this.unsavedSince = null
