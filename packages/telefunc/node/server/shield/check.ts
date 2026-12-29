@@ -5,7 +5,6 @@ import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { mapMaybePromise } from '../../../utils/mapMaybePromise.js'
-import { getByHand, type ByHand } from './byHand.js'
 import type { LaterCheck } from './LaterCheck.js'
 import { refuse, type ShieldRefusal } from './refusal.js'
 import { Check, keepUndeclared, refuseUndeclared } from './types/Check.js'
@@ -14,6 +13,7 @@ import type { LiveType } from './types/LiveType.js'
 import { Refusal } from './types/Refusal.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
+import { getUserShield, type UserShield } from './userShield.js'
 
 /** The types that the build found in a telefunc file, and which of them is the telefunction's */
 type Shield = { file: { json: string }; ref: Ref }
@@ -54,10 +54,10 @@ function checkCall(call: Call): MaybePromise<Checked> {
   const { telefunction, args, telefuncId } = call
   const type = getType(telefunction)
   const argsType = type?.getLater('args')
-  const byHand = getByHand(telefunction)
-  if (byHand) {
+  const userShield = getUserShield(telefunction)
+  if (userShield) {
     if (argsType) addSentTypes(call, argsType, new Check(keepUndeclared))
-    return checkByHand(byHand, args, telefuncId)
+    return checkByUser(userShield, args, telefuncId)
   }
   if (argsType) return checkByType(call, argsType)
   return checkUntyped(telefunction, args, telefuncId)
@@ -65,8 +65,8 @@ function checkCall(call: Call): MaybePromise<Checked> {
 
 /** Checks a page's call of a function that a telefunction returned. */
 function checkReturnedCall(fn: Function, args: unknown[], later: LaterCheck): MaybePromise<Checked> {
-  const byHand = getByHand(fn)
-  if (byHand) return checkByHand(byHand, args, later.telefuncId)
+  const userShield = getUserShield(fn)
+  if (userShield) return checkByUser(userShield, args, later.telefuncId)
   if (later.has('args')) return later.getRefusal('args', args) ?? { handler: fn, args }
   return checkUntyped(fn, args, later.telefuncId)
 }
@@ -83,7 +83,11 @@ function checkByType(call: Call, type: Type): Checked {
   return { handler: telefunction, args: read }
 }
 
-function checkByHand({ handler, validate }: ByHand, args: unknown[], telefuncId: TelefuncId): MaybePromise<Checked> {
+function checkByUser(
+  { handler, validate }: UserShield,
+  args: unknown[],
+  telefuncId: TelefuncId,
+): MaybePromise<Checked> {
   return mapMaybePromise(validate(args), ({ value, issues }) => {
     if (issues) return refuse(telefuncId, { subject: 'the arguments', value: args, issues })
     return { handler, args: value }

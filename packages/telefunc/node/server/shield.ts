@@ -4,11 +4,11 @@ import pc from '@brillout/picocolors'
 import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { builtin } from './shield/builtin.js'
-import { getByHand, setByHand } from './shield/byHand.js'
 import { callFromServer } from './shield/callFromServer.js'
 import { assertSchema, isStandardSchema } from './shield/schema/assertSchema.js'
 import type { InferInputs, InferOutput, InferOutputs, ShieldArg } from './shield/schema/StandardSchema.js'
 import { validateArguments } from './shield/schema/validateArguments.js'
+import { getUserShield, setUserShield } from './shield/userShield.js'
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, unknown, never>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
@@ -39,13 +39,13 @@ function shield(...args: unknown[]): Function {
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
   assertUsage(
-    !getByHand(handler),
+    !getUserShield(handler),
     '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
   )
   assertSchemas(schemas)
-  const byHand = { handler, validate: (args: unknown[]) => validateArguments(schemas, args) }
-  const telefunction = (...args: unknown[]) => callFromServer(byHand, args)
-  setByHand(telefunction, byHand)
+  const userShield = { handler, validate: (args: unknown[]) => validateArguments(schemas, args) }
+  const telefunction = (...args: unknown[]) => callFromServer(userShield, args)
+  setUserShield(telefunction, userShield)
   return telefunction
 }
 

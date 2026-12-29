@@ -146,8 +146,8 @@ describe('a hostile call', () => {
       return `[${'{"child":'.repeat(200)}{"cb":${callback}}${'}'.repeat(200)}]`
     }
     expect((await call(withArgs(twins), nest('typed'))).statusCode).toBe(200)
-    const byHand = shield(shield.type.any, async () => {})
-    expect((await call(withArgs(twins, byHand), nest('byHand'))).statusCode).toBe(200)
+    const shielded = shield(shield.type.any, async () => {})
+    expect((await call(withArgs(twins, shielded), nest('shielded'))).statusCode).toBe(200)
   })
 
   it('nested deeper than the call stack is refused', async () => {

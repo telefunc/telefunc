@@ -21,8 +21,6 @@ import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBro
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
 import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
-import { getByHand } from '../shield/byHand.js'
-import { getAccepted } from '../shield/callFromServer.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './telefunctions.js'
 
@@ -51,14 +49,7 @@ async function runDirect(
   abort: CallAbort,
   context: Context | null,
 ): Promise<unknown> {
-  const byHand = getByHand(telefunction)
-  let result: unknown
-  if (byHand) {
-    const accepted = getAccepted(await restoreContext(context, () => byHand.validate(args)))
-    result = restoreContext(context, () => byHand.handler(...accepted))
-  } else {
-    result = telefunction(...args)
-  }
+  const result: unknown = telefunction(...args)
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context, closeHandlers: new WeakMap() }
