@@ -1,6 +1,6 @@
 import { Link } from '@brillout/docpress'
 
-A call can go wrong for four reasons: the user can fix something, the call isn't allowed, your code has a bug, or the network is gone. This chapter handles each one.
+Return a message when the user can fix a problem. For other failures, catch the error in the browser or handle it once for your whole app.
 
 ## The user can fix it: return it
 
@@ -24,7 +24,9 @@ export async function onBook(eventId: number) {
 // src/Event.tsx
 // Environment: client
 
-const { error } = await onBook(event.id)
+import { onBook } from './Event.telefunc'
+
+const { error } = await onBook(eventId)
 if (error) setMessage(error)
 ```
 
@@ -73,7 +75,9 @@ try {
 | Not allowed | `throw Abort(value)` | Throws an `Abort`, with `err.abortValue` |
 | The arguments don't fit | Nothing, <Link href="/validation">Telefunc refuses them</Link> | Throws a `ShieldValidationError` |
 | A bug | Any other error, reported to `onBug()` | Throws, without details |
-| No connection | Nothing | Throws a `NetworkError` |
+| No connection | The function may have run | Throws a `NetworkError` |
+
+Next, <Link href="/realtime">keep the list in sync across tabs</Link>.
 
 ## See also
 

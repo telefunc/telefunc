@@ -1,27 +1,28 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-You wrote `text: string`, but a caller can send anything: a number, an empty text, a whole book. In this chapter you decide what gets in. Your types do the first part, and a schema library such as Zod does the rest.
+Your to-do list takes a string. You also want to trim the text and keep it between 1 and 200 characters.
 
 ## Your types are checked for you
 
-When you build your app, Telefunc turns the types of your arguments into checks:
+With Telefunc's plugin, your server checks the arguments against your TypeScript types in development and production:
 
 ```ts ts-only
 // src/TodoList.telefunc.ts
 // Environment: server
 
+import { getSignedInUser } from './getSignedInUser'
+
 export async function onNewTodo(text: string) {
-  // In production, `text` is always a string here
+  const user = getSignedInUser()
+  await db.orm.public.Todo.create({ text, userId: user.id })
 }
 ```
 
-A call with a number is refused before your function runs. You don't write anything for this, and it covers objects, arrays, dates, files and unions too. An object with a field that its type doesn't have is refused as well.
-
-To have the same checks while you develop, turn on <Link href="/config#shield">`config.shield`</Link>.
+If someone sends a number, the server refuses the call before `onNewTodo()` runs. Telefunc checks objects, arrays, dates, files and unions too.
 
 ## Add rules with a schema
 
-A type can't say "at most 200 characters". A schema can. Wrap your function with <Link href="/shield">`shield()`</Link>, and pass the schema first:
+Install a schema library, for example `npm install zod`. Wrap the function with <Link href="/shield">`shield()`</Link> and pass it a schema from any [Standard Schema](https://standardschema.dev) library.
 
 <Tabs choice={'schemas'} />
 
@@ -79,9 +80,7 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 ```
 :::
 
-Your function gets the parsed value, so `text` is already trimmed. TypeScript takes its type from the schema, and you don't write it twice.
-
-Any library that follows [Standard Schema](https://standardschema.dev) works here.
+Your function gets the trimmed string. TypeScript infers its type from the schema. The examples below use Zod.
 
 ## Several arguments, and objects
 
@@ -92,7 +91,8 @@ Pass one schema per argument, in the same order:
 // Environment: server
 
 export const onRename = shield(z.number(), Text, async (id, text) => {
-  // ...
+  const user = getSignedInUser()
+  await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
 })
 ```
 
@@ -109,7 +109,8 @@ const Todo = z.object({
 })
 
 export const onNewTodo = shield(Todo, async ({ text, due, priority }) => {
-  // ...
+  const user = getSignedInUser()
+  await db.orm.public.Todo.create({ text, due, priority, userId: user.id })
 })
 ```
 
@@ -123,14 +124,20 @@ A schema is an ordinary object, so the browser can use the same one. Put it in a
 
 import { z } from 'zod'
 
-export const Text = z.string().trim().min(1, 'Write something first.').max(200, 'Keep it under 200 characters.')
+export const Text = z.string()
+  .trim()
+  .min(1, 'Write something first.')
+  .max(200, 'Keep it under 200 characters.')
 ```
+
+In the first Zod example, replace the `const Text` line with `import { Text } from './Todo'`. Use the same import in your component:
 
 ```tsx ts-only
 // src/TodoList.tsx
 // Environment: client
 
 import { Text } from './Todo'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 async function add(form: FormData) {
   const result = Text.safeParse(form.get('text'))
@@ -150,6 +157,9 @@ People see the message as soon as they press the button, and `shield()` still pr
 // src/SignUp.telefunc.ts
 // Environment: server
 
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
 export const onSignUp = shield(z.email(), async (email) => {
   if (await emailExists(email)) {
     return { error: 'This email is already in use.' }
@@ -159,7 +169,7 @@ export const onSignUp = shield(z.email(), async (email) => {
 })
 ```
 
-The next chapter shows which problems to return, and which ones to throw.
+Next, <Link href="/error-handling">decide which problems to return and which to throw</Link>.
 
 ## See also
 

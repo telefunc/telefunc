@@ -8,11 +8,15 @@ Install `@telefunc/live`, and wrap your database with it once. <Link href="/live
 
 ## 2. Make the list live
 
-Your list comes from a database query. End it with `.live()`:
+Return the rows from your query so the page gets each to-do’s ID and text. End the query with `.live()`:
 
 ```ts ts-only
 // src/TodoList.telefunc.ts
 // Environment: server
+
+import { shield } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+import { Text } from './Todo'
 
 export async function onLoad() {
   const user = getSignedInUser()
@@ -44,7 +48,19 @@ export default function TodoList() {
     queryKey: ['todos'],
     queryFn: watch(onLoad), // [!code highlight]
   })
-  // ...
+  async function add(form: FormData) {
+    await onNewTodo(String(form.get('text')))
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" required maxLength={200} />
+      <button>Add</button>
+      <ul>
+        {todos?.map((todo) => <li key={todo.id}>{todo.text}</li>)}
+      </ul>
+    </form>
+  )
 }
 ```
 
@@ -63,11 +79,3 @@ Live queries are one of the things a function can return. The others work the sa
 | Send and receive messages at any time | A channel | <Link href="/channel" /> |
 
 The <Link href="/demos/kanban">Kanban board</Link> uses the first three in one small app. Its page shows the function behind each part.
-
-## What you can build now
-
-You have an app with typed calls, permissions, validation, and data that stays current on every screen. When you need more, the guides pick up from here.
-
-### Next
-
-<Link href="/demos/kanban" />
