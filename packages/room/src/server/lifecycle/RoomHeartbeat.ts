@@ -87,7 +87,7 @@ class RoomHeartbeat {
   async checkIn(): Promise<void> {
     if (this.model.closed) return
     const before = this.authority.coveredSeq
-    const asksHost = this.host.takesPart
+    const asksHost = this.host.isKnown
     const check = await this.hosting.checkIn(asksHost)
     if (check === null) {
       // Reads that the room closed.

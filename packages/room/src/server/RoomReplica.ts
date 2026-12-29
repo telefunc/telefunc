@@ -646,9 +646,10 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.applyControl({ __r: 'join', id: this.incarnation.inc, meta: {}, joinedAt, hidden: true })
   }
 
-  /** The run of the host that held `claim` ended: it answers nothing more. */
-  hostRunEnded(claim: string): void {
-    this.acks.settleMember(claim, DM_FAILURE.left)
+  /** A run of the host ended, which answers nothing more: `sentTo` is what the waits for it
+   *  are filed under. */
+  hostRunEnded(sentTo: string): void {
+    this.acks.settleMember(sentTo, DM_FAILURE.left)
   }
 
   private relayControl(event: RoomChangeEvent, carried: () => PublishBody): void {

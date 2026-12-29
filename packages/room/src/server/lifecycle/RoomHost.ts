@@ -39,9 +39,9 @@ class RoomHost {
     this.lease = lease
   }
 
-  /** Whether a check-in asks who runs the host. */
-  get takesPart(): boolean {
-    return this.standingBy.size > 0 || this.run !== null || this.isHeldHere
+  /** Whether this server knows of a host, so that its check-ins ask who runs it. */
+  get isKnown(): boolean {
+    return this.record !== null
   }
 
   /** The claim of the run a private message to member `id` goes to, null for anyone but
@@ -80,6 +80,9 @@ class RoomHost {
 
   /** The host is as `record` says, unless a newer record was heard of; null before its first run. */
   told(record: HostRecord | null): void {
+    // What was sent before any run was known here waits under the host's id. An event tells
+    // of a change, so it went to a run that ended.
+    if (!this.isKnown) this.replica.hostRunEnded(this.replica.incarnation.inc)
     this.hear(record)
     this.follow()
   }
