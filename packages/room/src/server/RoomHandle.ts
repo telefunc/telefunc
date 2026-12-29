@@ -155,7 +155,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
    *  finishes it once that call answered. Null for one with `unique: 'reject'` whose
    *  identity is taken. */
   async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<ServerJoin | null> {
-    this.assertNotKnownClosed()
+    this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
     const participant = new ServerLocalParticipant({
@@ -193,14 +193,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     return host
   }
 
-  /** Its run of the room's host is over: nobody joins through it any more. */
-  endJoins(): void {
+  /** Its run of the room's host is over: it lets go of its listeners, its host, and whoever
+   *  it joined, who leave. Nobody joins through it any more. */
+  release(): void {
     this.ended = true
     this.admissions.abandonAll()
-  }
-
-  /** Lets go of what the run held: its listeners, its host, and whoever it joined, who leave. */
-  release(): void {
     this.state.dropListeners()
     for (const [id, local] of [...this.localParticipants]) {
       if (id !== this.replica.incarnation.inc) {
@@ -266,9 +263,9 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     this.model.applyLeave(id, cause)
   }
 
-  /** A room whose close hasn't reached this process fails at its join
-   *  operation, with the same error. */
-  private assertNotKnownClosed(): void {
+  /** Neither the room nor the handle's run of its host is over, as far as this process
+   *  knows: a close that hasn't reached it fails the join operation, with the same error. */
+  private assertTakesJoins(): void {
     if (this.model.closed) throw roomClosedError(this.roomId)
     if (this.ended) throw participantLeftError()
   }
@@ -421,7 +418,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     stub: RoomStub,
     req: Extract<RoomRequest, { __r: 'req-join' }>,
   ): Promise<{ id: string; joinedAt: number }> {
-    this.assertNotKnownClosed()
+    this.assertTakesJoins()
     const admission = new Admission({
       actor: 'page',
       meta: ownMetadata(req.meta),

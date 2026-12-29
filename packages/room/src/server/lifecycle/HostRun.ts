@@ -50,7 +50,6 @@ class HostRun {
     if (this.ended) return
     this.ended = true
     this.hideSign?.()
-    this.handle.endJoins()
     this.stop()
   }
 
