@@ -13,7 +13,7 @@ export type { ObservableContract, SubjectContract, SubjectMessage, ObservableMes
 
 import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
 import { Abort } from 'telefunc/client'
-import { Observable, Subject, Subscription, isObservable, type Observer, type Subscriber } from 'rxjs'
+import { Observable, Subject, type Subscription, isObservable, type Observer, type Subscriber } from 'rxjs'
 
 /** Errors of Telefunc's own, which `onUnhandledError` handlers may use to suppress them. */
 const swallowedErrors = new WeakSet<object>()
@@ -135,7 +135,19 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
   return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-/** The channel holds the Subject only while the app is subscribed: one the app dropped is collected and closes it. */
+// A separate scope so the channel can hear an end between subscriptions without keeping the Subject alive.
+function listenForSubject(channel: SubjectChannel) {
+  const listener: { receive?: (msg: SubjectMessage) => void; end?: SubjectMessage } = {}
+  channel.listen((msg) => {
+    if (listener.receive) return listener.receive(msg)
+    if (msg.t === MSG.ERROR || msg.t === MSG.COMPLETE) {
+      listener.end = msg
+      void channel.close()
+    }
+  })
+  return listener
+}
+
 function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   const subject = new Subject<unknown>()
   const { sender, receive } = joinSubject(subject, channel, validators)
@@ -144,14 +156,18 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
 
   let subscriberCount = 0
-  let listening = Subscription.EMPTY
+  const listener = listenForSubject(channel)
+  let removeOnClose: (() => void) | undefined
   const listen = () => {
+    if (listener.end) return receive(listener.end)
+    listener.receive = receive
     if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
-    listening = new Subscription(() => {
-      if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
-    })
-    listening.add(channel.listen(receive))
-    listening.add(channel.onClose((err) => end(subject, err))) // at once if it's closed already
+    removeOnClose = channel.onClose((err) => end(subject, err)) // at once if it's closed already
+  }
+  const stopListening = () => {
+    listener.receive = undefined
+    removeOnClose?.()
+    if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
   }
 
   const { subscribe, unsubscribe } = subject
@@ -164,14 +180,14 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
       if (subscriberCount === 1) listen()
       subscription.add(() => {
         subscriberCount--
-        if (subscriberCount === 0) listening.unsubscribe()
+        if (subscriberCount === 0) stopListening()
       })
       return subscription
     },
     unsubscribe() {
       unsubscribe.call(subject)
       void channel.close()
-      listening.unsubscribe()
+      stopListening()
     },
   })
   // `sender` doesn't count

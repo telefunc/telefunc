@@ -321,9 +321,13 @@ function RxJSDemo() {
           const listenedOnce = await onSubjectServerError()
           await firstValueFrom(listenedOnce)
           await new Promise((resolve) => setTimeout(resolve, 200))
-          const lateEnd = await new Promise((resolve) => {
-            listenedOnce.subscribe({ error: (err) => resolve(String(err)), complete: () => resolve('completed') })
+          const late: string[] = []
+          listenedOnce.subscribe({
+            next: (value) => late.push(value),
+            error: (err) => late.push(String(err)),
+            complete: () => late.push('completed'),
           })
+          listenedOnce.next('extra edit')
 
           const subject = await onSubjectServerError()
           const received: string[] = []
@@ -332,7 +336,7 @@ function RxJSDemo() {
               received.push(v)
             },
             error(err) {
-              setResult(JSON.stringify({ received, error: String(err?.message ?? err), lateEnd }))
+              setResult(JSON.stringify({ received, error: String(err?.message ?? err), late }))
             },
           })
         }}
