@@ -13,7 +13,7 @@ import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } fr
 import { setAbortController } from '../../../../client/abort.js'
 import { ConnectionError } from '../../../../client/ConnectionError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
-import { setCloseHandler, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
+import { setCloseHandlers, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 import { ownValue } from '../../ownValue.js'
 import { InlineStreamReader } from './InlineStreamReader.js'
@@ -162,7 +162,7 @@ async function reviveResponse(
     if (isPendingCall(value)) tetherResolved(value, handedOut)
     const owner = { abort: callContext.abort, gcRegistry: connection.session.gcRegistry }
     ownValue(handedOut, { close, abort, onEnd }, owner)
-    setCloseHandler(handedOut, closeCall ?? close)
+    setCloseHandlers(handedOut, [closeCall ?? close])
     handedOutHere.add(handedOut)
     // This is what the user gets
     return handedOut

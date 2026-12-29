@@ -1,37 +1,35 @@
-export { close, setCloseHandler, addCloseHandlers, shareCloseHandlers, isClosable }
+export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable }
 export type { CloseHandler }
 
 import { assert, assertUsage } from '../utils/assert.js'
-import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { isObjectOrFunction } from '../utils/isObjectOrFunction.js'
 import { isPlainObject } from '../utils/isPlainObject.js'
 
+const CLOSE_HANDLERS = Symbol.for('telefuncClose')
+
 type CloseHandler = () => void | Promise<unknown>
 
-/** What ends each value a telefunction returned. Global, as an app can load two copies of this file. */
-const { closeHandlers } = getGlobalObject('client/close.ts', () => ({
-  closeHandlers: new WeakMap<object, CloseHandler[]>(),
-}))
+/** Carries what ends it, which a spread copies and a framework's proxy, such as Vue's, passes on. */
+type Closable = { [CLOSE_HANDLERS]: CloseHandler[] }
 
-/** `close(value)` calls `closeHandler`, and none it called before. */
-function setCloseHandler(value: object, closeHandler: CloseHandler): void {
-  closeHandlers.set(value, [closeHandler])
+function setCloseHandlers(value: object, closeHandlers: CloseHandler[]): void {
+  // Not an assignment, which throws on a frozen object.
+  Reflect.set(value, CLOSE_HANDLERS, closeHandlers)
 }
 
 /** `close(value)` calls `added` too. */
 function addCloseHandlers(value: object, added: CloseHandler[]): void {
-  closeHandlers.set(value, [...(closeHandlers.get(value) ?? []), ...added])
+  setCloseHandlers(value, isClosable(value) ? [...value[CLOSE_HANDLERS], ...added] : added)
 }
 
 /** `close(child)` closes `owner`. */
 function shareCloseHandlers(child: object, owner: object): void {
-  const handlers = closeHandlers.get(owner)
-  assert(handlers)
-  closeHandlers.set(child, handlers)
+  assert(isClosable(owner))
+  setCloseHandlers(child, owner[CLOSE_HANDLERS])
 }
 
-function isClosable(value: object): boolean {
-  return closeHandlers.has(value)
+function isClosable(value: object): value is Closable {
+  return Object.hasOwn(value, CLOSE_HANDLERS)
 }
 
 /** Gracefully close what a telefunction returned, or one value of it, such as a channel or a room.
@@ -54,7 +52,7 @@ async function close(value: object): Promise<void> {
     closables.length > 0,
     '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
   )
-  const handlers = closables.flatMap((closable) => closeHandlers.get(closable) ?? [])
+  const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
   await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
 
