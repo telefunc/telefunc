@@ -242,7 +242,11 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       if (hello !== null) return this.connectServer(JSON.parse(decodeURIComponent(hello)))
       return this.getSession().runInHost(async () => {
         const target = readForwardedTarget(request)
-        if (target) this.member.bucket = target.locationBucket
+        if (target) {
+          const { origin, pathname } = new URL(request.url)
+          this.member.url = origin + pathname
+          this.member.bucket = target.locationBucket
+        }
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
           const refusal = await prepareWebSocketUpgrade()

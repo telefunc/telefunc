@@ -29,6 +29,8 @@ class CloudflareBroadcastMember {
   readonly id: string
   /** The bucket the session was placed in, from the request that reached it. */
   bucket: LocationBucket | null = null
+  /** Where that request was sent, without its query. */
+  url: string | null = null
   /** This run of the DO (`serverNames.ts`): what an evicted one held is never shared with the next. */
   readonly hostKey: string
   /** By the name of the object each is to. */
@@ -62,8 +64,8 @@ class CloudflareBroadcastMember {
   }
 
   connectionTo(target: LinkTarget, extension: string | null): ServerConnection {
-    const { bucket } = this
-    assert(bucket, 'A session that takes messages knows its bucket')
+    const { bucket, url } = this
+    assert(bucket && url, 'A session that takes messages knows the request that reached it')
     return getOrCreate(
       this.connections,
       target.name,
@@ -73,7 +75,7 @@ class CloudflareBroadcastMember {
           target,
           extension,
           newName: () => `${this.hostKey}.${++this.connectionCount}`,
-          connect: (hello, onEnd) => this.broadcast.connect(target, { hello: { ...hello, bucket }, onEnd }),
+          connect: (hello, onEnd) => this.broadcast.connect(target, { url, hello: { ...hello, bucket }, onEnd }),
           receive: (route, receiver) => this.receive(route, receiver),
           onClosed: () => this.connections.delete(target.name),
         }),

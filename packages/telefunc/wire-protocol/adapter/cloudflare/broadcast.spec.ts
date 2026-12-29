@@ -367,6 +367,7 @@ describe.runIf(hasNodeSqlite)("cloudflare broadcast through a key's authority", 
     )
     const member = broadcast.member('telefunc-shard-weur-0', broadcast.links())
     member.bucket = 'weur'
+    member.url = 'https://telefunc.test/_telefunc'
     const attempt = member.openSubscription({ key: 'room:test', kind: 'text' }, { deliver() {} })
     const ready = Promise.withResolvers<void>()
     attempt.onStateChange((state) => {
@@ -592,6 +593,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const session = (name: string): Session => {
       const member = broadcast.member(name, broadcast.links())
       member.bucket = 'weur'
+      member.url = 'https://telefunc.test/_telefunc'
       const session = { member, mux: cloudflareSession(member) }
       byName.set(name, session)
       return session

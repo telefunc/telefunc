@@ -69,6 +69,8 @@ type AnsweredSocket = WebSocketEnd & {
 }
 
 type ServerOpening = {
+  /** Where the server's pages reach Telefunc. */
+  url: string
   hello: ServerHello
   onEnd: () => void
 }
@@ -163,10 +165,11 @@ class CloudflareBroadcast implements BroadcastDriver {
     }
   }
 
-  /** Opens a server's connection to `target`. */
-  async connect({ name, hint }: LinkTarget, { hello, onEnd }: ServerOpening): Promise<WebSocketEnd> {
+  /** Opens a server's connection to `target`, by a request to where its pages reach
+   *  Telefunc: a class with a `fetch()` of its own hands such a request to Telefunc's. */
+  async connect({ name, hint }: LinkTarget, { url, hello, onEnd }: ServerOpening): Promise<WebSocketEnd> {
     const headers = { Upgrade: 'websocket', [SERVER_HELLO_HEADER]: encodeURIComponent(JSON.stringify(hello)) }
-    const response = await this.stubByName(name, hint ?? null).fetch('https://telefunc.internal/', { headers })
+    const response = await this.stubByName(name, hint ?? null).fetch(url, { headers })
     const socket = response.webSocket
     if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
     if (!socket) throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
