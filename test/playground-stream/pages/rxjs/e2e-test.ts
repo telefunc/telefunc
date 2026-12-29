@@ -103,7 +103,7 @@ function testRxjs(lane: LaneView) {
     })
   })
 
-  test('rxjs: subject — unsubscribing stops the server sending, close() completes its subscribers', async () => {
+  test('rxjs: subject — a server end between subscriptions and close() both reach the page', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
 
     await page.click('#test-subject-unsubscribe')
@@ -111,8 +111,7 @@ function testRxjs(lane: LaneView) {
     await autoRetry(async () => {
       const result = await getResult('#rxjs-result')
       expect(result).deep.equal({
-        observedAfterUnsubscribe: false,
-        observedAgain: true,
+        late: 'completed',
         completed: true,
         observedAfterThrownAway: false,
       })

@@ -55,7 +55,7 @@ type ObservableChannel = ChannelBase<ObservableMessage, ObservableMessage>
 
 const NOTHING = Symbol('nothing')
 
-function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
+function joinSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   // Only populated on the server side: the client trusts what the server emits.
   const validateNext = validators?.get('next')
   /** The other end's value until `sender` gets it: that one isn't sent back, but what the app answers is. */
@@ -83,7 +83,7 @@ function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validat
     },
   }
 
-  const receive = (msg: SubjectMessage) => {
+  const receive = (subject: Subject<unknown>, msg: SubjectMessage) => {
     switch (msg.t) {
       case MSG.NEXT:
         // Shield fail = silent drop (validator auto-logs). We deliberately don't throw a
@@ -111,62 +111,55 @@ function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validat
 
 /** Other channels can share the app's `subject`, so a channel that closes doesn't end it. */
 function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
-  const { sender, receive } = joinSubject(subject, channel, validators)
-  let forwarding: Subscription | null = null
-  const stopForwarding = () => {
-    forwarding?.unsubscribe()
-    forwarding = null
+  const { sender, receive } = joinSubject(channel, validators)
+  // Once the other end has used the Subject, it needs to hear how it ends even between subscriptions.
+  const ends = { error: sender.error, complete: sender.complete }
+  let subscription: Subscription | undefined
+  const observe = (observer: Partial<Observer<unknown>>) => {
+    if (channel.isClosed || subscription?.closed) return
+    subscription?.unsubscribe()
+    subscription = subject.subscribe(observer)
   }
 
   channel.listen((msg) => {
-    switch (msg.t) {
-      case MSG.SUBSCRIBE:
-        if (!channel.isClosed) forwarding ??= subject.subscribe(sender)
-        break
-      case MSG.UNSUBSCRIBE:
-        stopForwarding()
-        break
-      default:
-        receive(msg)
-    }
+    if (msg.t === MSG.SUBSCRIBE) return observe(sender)
+    if (msg.t === MSG.UNSUBSCRIBE) return observe(ends)
+    receive(subject, msg)
+    if (!subscription) observe(ends)
   })
-  channel.onClose(stopForwarding)
+  channel.onClose(() => subscription?.unsubscribe())
 
   return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-// A separate scope so the channel can hear an end between subscriptions without keeping the Subject alive.
-function listenForSubject(channel: SubjectChannel) {
-  const listener: { receive?: (msg: SubjectMessage) => void; end?: SubjectMessage } = {}
+// The channel holds its Subject only while the app listens, so one that the app lost can be collected.
+// A function of its own, as closures that see the Subject would hold it.
+function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown>>, validators?: ShieldValidators) {
+  const { sender, receive } = joinSubject(channel, validators)
+  const listener: { active?: Subject<unknown> } = {}
   channel.listen((msg) => {
-    if (listener.receive) return listener.receive(msg)
-    if (msg.t === MSG.ERROR || msg.t === MSG.COMPLETE) {
-      listener.end = msg
-      void channel.close()
-    }
+    if (listener.active) return receive(listener.active, msg)
+    if (msg.t === MSG.NEXT) return
+    const subject = idle.deref()
+    if (subject && !subject.closed) receive(subject, msg)
   })
-  return listener
+  channel.onClose((err) => {
+    const subject = idle.deref()
+    if (subject && !subject.closed) end(subject, err)
+  })
+  return { sender, listener }
 }
 
 function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
   const subject = new Subject<unknown>()
-  const { sender, receive } = joinSubject(subject, channel, validators)
+  const { sender, listener } = listenForSubject(channel, new WeakRef(subject), validators)
   // The first subscriber, so what the app's subscribers emit in turn is sent after the value they got.
   const sending = subject.subscribe(sender)
   sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
 
-  const listener = listenForSubject(channel)
-  let removeOnClose: (() => void) | undefined
-  const listen = () => {
-    if (listener.end) return receive(listener.end)
-    listener.receive = receive
-    if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
-    removeOnClose = channel.onClose((err) => end(subject, err)) // at once if it's closed already
-  }
   const stopListening = () => {
     if (subject.observed) return
-    listener.receive = undefined
-    removeOnClose?.()
+    listener.active = undefined
     if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
   }
 
@@ -176,7 +169,10 @@ function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
     subscribe(...args: Parameters<typeof subscribe>) {
       const subscription = subscribe.apply(subject, args)
       if (subscription.closed) return subscription
-      if (listener.receive === undefined) listen()
+      if (!listener.active) {
+        listener.active = subject
+        if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
+      }
       subscription.add(stopListening)
       return subscription
     },

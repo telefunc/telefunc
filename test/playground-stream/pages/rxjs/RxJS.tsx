@@ -322,6 +322,7 @@ function RxJSDemo() {
           await firstValueFrom(listenedOnce)
           await new Promise((resolve) => setTimeout(resolve, 200))
           const late: string[] = []
+          listenedOnce.complete()
           listenedOnce.subscribe({
             next: (value) => late.push(value),
             error: (err) => late.push(String(err)),
@@ -444,24 +445,29 @@ function RxJSDemo() {
         Subject whose page leaves
       </button>
 
-      {/* Subject: unsubscribing stops the server's values, and close() completes whoever is still subscribed */}
+      {/* Subject: the server completes it between subscriptions */}
       <button
         id="test-subject-unsubscribe"
         onClick={async () => {
           setResult('')
           const returned = await onSubjectObserved()
-          const { subject, isObserved } = returned
-          await firstValueFrom(subject)
-          const observedAfterUnsubscribe = await isObserved()
-          let completed = false
-          subject.subscribe({ complete: () => (completed = true) })
-          const observedAgain = await isObserved()
+          await firstValueFrom(returned.subject)
+          await returned.complete()
+          const late = firstValueFrom(returned.subject, { defaultValue: 'completed' })
+          returned.subject.next('extra edit')
           await close(returned)
+
+          const open = await onSubject()
+          let completed = false
+          open.subscribe({ complete: () => (completed = true) })
+          await close(open)
+
           const thrownAway = await onSubjectObserved()
+          await firstValueFrom(thrownAway.subject)
           await new Promise((resolve) => thrownAway.subject.subscribe(resolve))
           thrownAway.subject.unsubscribe()
           const observedAfterThrownAway = await thrownAway.isObserved()
-          setResult(JSON.stringify({ observedAfterUnsubscribe, observedAgain, completed, observedAfterThrownAway }))
+          setResult(JSON.stringify({ late: await late, completed, observedAfterThrownAway }))
         }}
       >
         Subject unsubscribe, close(), then thrown away

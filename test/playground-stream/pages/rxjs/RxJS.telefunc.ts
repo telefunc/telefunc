@@ -250,8 +250,7 @@ async function onSubjectPageLeaves(input$: Subject<string>) {
   input$.subscribe({ error: (err: Error) => (cleanupState.pageLeavesErrored = err.name) })
 }
 
-// Returns a Subject, and whether the server still has a subscriber to send its values to.
 async function onSubjectObserved() {
   const subject = await onSubject()
-  return { subject, isObserved: async () => subject.observed }
+  return { subject, isObserved: async () => subject.observed, complete: async () => subject.complete() }
 }
