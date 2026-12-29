@@ -59,7 +59,7 @@ function testYjs() {
     }
   })
 
-  test('yjs: a page that never joined sees the carets, and shows one from when it joins until it leaves', async () => {
+  test('yjs: a page that never joined sees the carets, also of one who joined again, and shows one from when it joins until it leaves', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-watch')
     await autoRetry(async () => {

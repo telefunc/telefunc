@@ -103,13 +103,16 @@ function follow(doc: PageDoc, awareness: Awareness): () => void {
   return end
 }
 
-/** The carets of others by Yjs client, of which the first participant to use an ID has it. */
+/** The carets of others by Yjs client. Of two participants with one ID, as when a page lost its server and joined
+ *  again, it is the one who joined last. */
 function shownIn(room: RoomSnapshotView, doc: PageDoc): Map<number, Shown> {
-  const metas = new Map(room.participants.map(({ id, meta }) => [id, meta]))
   const shown = new Map<number, Shown>()
-  for (const [me, clientID, state] of doc._carets.others.values()) {
-    if (state === null || !metas.has(me) || shown.has(clientID) || clientID === doc.clientID) continue
-    shown.set(clientID, { state, meta: metas.get(me) })
+  const participants = [...room.participants].sort((a, b) => a.joinedAt - b.joinedAt)
+  for (const { id, meta } of participants) {
+    const caret = doc._carets.others.get(id)
+    if (!caret) continue
+    const [, clientID, state] = caret
+    if (state !== null && clientID !== doc.clientID) shown.set(clientID, { state, meta })
   }
   return shown
 }

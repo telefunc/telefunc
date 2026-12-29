@@ -144,7 +144,8 @@ function YjsDemo() {
     }
   }
 
-  /** Watches Alice without joining, then joins as Bob and leaves again. */
+  /** Watches Alice without joining, then joins as Bob and leaves again. Then Alice joins once more, as a page does
+   *  that lost its server. */
   async function runWatch() {
     setResult('')
     const guid = `yjs-watch-${crypto.randomUUID()}`
@@ -161,6 +162,9 @@ function YjsDemo() {
       const stillWatching = peerNames(watching)
       await bob.leave()
       await waitFor(() => peerNames(alice.awareness).length === 0)
+      const aliceAgain = await room.join({ meta: { name: 'Alice' } })
+      alice.doc.awareness(aliceAgain).setLocalStateField('caret', 3)
+      await waitFor(() => peerNames(watching).includes('Alice at 3'))
       setResult(JSON.stringify({ countWatched, stillWatching, done: true }))
     } finally {
       await close(alice)
