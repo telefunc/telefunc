@@ -1,7 +1,6 @@
 export { RoomPlane }
 
 import {
-  assertDriverOrdering,
   BackendCall,
   SharedSubscriptions,
   type BackendListener,
@@ -12,7 +11,7 @@ import type { RoomDriver, RoomSubscriptionSource } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
-import { RoomStore, type RoomReads } from './RoomStore.js'
+import { RoomStore, roomReads } from './RoomStore.js'
 
 type RoomPlaneOptions = { driver: RoomDriver }
 
@@ -37,28 +36,7 @@ class RoomPlane {
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
-    const reads: RoomReads = {
-      readHead: (roomId) => driver.readHead(roomId),
-      readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
-      readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
-      readCellPages: (roomId, inc, prefix, beside) => driver.readCellPages(roomId, inc, prefix, beside),
-      listRetained: (roomId, inc, of) => driver.listRetained(roomId, inc, of),
-      directoryGet: (roomId) => driver.directoryGet(roomId),
-      directoryList: (prefix, cursor) => driver.directoryList(prefix, cursor),
-      directoryDue: () => driver.directoryDue(),
-      readLaneOrder: async (roomId, inc, lane) => {
-        const order = await driver.readLaneOrder(roomId, inc, lane)
-        if (order !== null)
-          assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
-        return order
-      },
-      readRetained: async (roomId, inc, lane) => {
-        const retained = await driver.readRetained(roomId, inc, lane)
-        if (retained !== null) assertDriverOrdering(retained)
-        return retained
-      },
-    }
-    this.direct = new RoomStore(driver, reads)
+    this.direct = new RoomStore(driver, roomReads(driver))
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 

@@ -77,6 +77,8 @@ type CloudflarePlaneKit = {
   getNamespace: () => TelefuncExtensionNamespace
   /** The bucket of a call that has no session's bucket to go by: the `locationFallback` option. */
   locationFallback: string
+  /** Links for one call outside a session, which closes them. */
+  openLinks: () => CloudflareLinks & Pick<Links, 'close'>
 }
 
 /** The Broadcast member of a session Durable Object, as an extension's

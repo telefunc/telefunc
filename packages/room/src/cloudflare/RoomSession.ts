@@ -1,4 +1,4 @@
-export { currentRoomSession }
+export { currentRoomSession, RoomCalls }
 
 import {
   type BackendReceiver,
@@ -33,12 +33,62 @@ function currentRoomSession(): RoomSession | null {
   return new RoomSession(member)
 }
 
+/** Calls to rooms' authorities over `links`. */
+class RoomCalls {
+  private readonly links: CloudflareMember['links']
+  private readonly bucket: string | null
+
+  constructor({ links, bucket }: Pick<CloudflareMember, 'links' | 'bucket'>) {
+    this.links = links
+    this.bucket = bucket
+  }
+
+  /** Calls and commits to one room keep their order. */
+  callAuthority<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
+    const target = this.authorityTarget(roomId)
+    const viewed = viewedInvoke(roomAuthorityStub, invoke)
+    return this.links.call(target, viewed, { opensLink: true, ...options })
+  }
+
+  async commitLane(
+    args: Parameters<CloudflareRoomAuthorityStub['commitLane']>,
+  ): Promise<CommitWire | DroppedCommit | ReplacedCommit> {
+    const [commit, payload, opts] = args
+    const { lane } = commit
+    const { links } = this
+    const target = this.authorityTarget(commit.roomId)
+    const options: CallOptions = {
+      bytes: payload.byteLength,
+      opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
+    }
+    let id: MessageId | undefined
+    if (isMessageLane(lane) && !isLossyCommit(lane, opts)) {
+      id = links.nextMessageId()
+      options.outlastsOutage = true
+    }
+    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(commit, payload, opts, id)
+    const { slot, barrier } = laneSlot(commit.inc, lane, opts)
+    if (slot === undefined) return links.call(target, invoke, { ...options, barrier })
+    const outcome = await links.call(target, invoke, { ...options, slot })
+    if (outcome.kind === 'dropped') return outcome
+    const { answer } = outcome
+    if (outcome.kind === 'sent' || answer.kind !== 'accepted') return answer
+    return { kind: 'replaced', seq: answer.seq, timestamp: answer.timestamp }
+  }
+
+  protected authorityTarget(roomId: string) {
+    assert(this.bucket !== null, 'A Room call from a session requires its bucket')
+    return roomAuthorityTarget(roomId, this.bucket)
+  }
+}
+
 /** What a session DO does with room authorities: it takes their lanes, joins with an
  *  inbox, and calls them. */
-class RoomSession {
+class RoomSession extends RoomCalls {
   private readonly member: CloudflareMember
 
   constructor(member: CloudflareMember) {
+    super(member)
     this.member = member
   }
 
@@ -82,45 +132,6 @@ class RoomSession {
 
   private connectionTo(roomId: string) {
     return this.member.connectionTo(this.authorityTarget(roomId), ROOM_CLOUDFLARE_EXTENSION)
-  }
-
-  /** Authority calls share the session's order to this room. */
-  callAuthority<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
-    const target = this.authorityTarget(roomId)
-    const viewed = viewedInvoke(roomAuthorityStub, invoke)
-    return this.member.links.call(target, viewed, { opensLink: true, ...options })
-  }
-
-  async commitLane(
-    args: Parameters<CloudflareRoomAuthorityStub['commitLane']>,
-  ): Promise<CommitWire | DroppedCommit | ReplacedCommit> {
-    const [commit, payload, opts] = args
-    const { lane } = commit
-    const { links } = this.member
-    const target = this.authorityTarget(commit.roomId)
-    const options: CallOptions = {
-      bytes: payload.byteLength,
-      opensLink: lane.kind !== 'control' && lane.kind !== 'inbox',
-    }
-    let id: MessageId | undefined
-    if (isMessageLane(lane) && !isLossyCommit(lane, opts)) {
-      id = links.nextMessageId()
-      options.outlastsOutage = true
-    }
-    const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(commit, payload, opts, id)
-    const { slot, barrier } = laneSlot(commit.inc, lane, opts)
-    if (slot === undefined) return links.call(target, invoke, { ...options, barrier })
-    const outcome = await links.call(target, invoke, { ...options, slot })
-    if (outcome.kind === 'dropped') return outcome
-    const { answer } = outcome
-    if (outcome.kind === 'sent' || answer.kind !== 'accepted') return answer
-    return { kind: 'replaced', seq: answer.seq, timestamp: answer.timestamp }
-  }
-
-  private authorityTarget(roomId: string) {
-    const { bucket } = this.member
-    assert(bucket !== null, 'A Room call from a session requires its bucket')
-    return roomAuthorityTarget(roomId, bucket)
   }
 }
 

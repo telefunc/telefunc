@@ -453,6 +453,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  of the calls. Where the store can be away for a moment, a step that didn't run for it runs
    *  again once it is back, as the commit then does. */
   sendAfterStep?<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent>
+  /** For a backend without `sendAfterStep()` whose calls keep their order: itself as a message's
+   *  step calls it, where each call that finds the store away waits for it and goes again. */
+  readonly forSteps?: RoomDriver
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open, keeping it only as a copy: it writes nothing, keeps no order between
    *  senders, and may lose it: the `seq` its subscribers get tells neither a loss

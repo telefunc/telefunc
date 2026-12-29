@@ -151,7 +151,8 @@ class CloudflareBroadcast implements BroadcastDriver {
 
   /** The planes of the Cloudflare extensions registered so far. */
   get planes(): PlaneServer[] {
-    return getCloudflareExtensionPlanes({ getNamespace: this.getNamespace, locationFallback: this.locationFallback })
+    const { getNamespace, locationFallback } = this
+    return getCloudflareExtensionPlanes({ getNamespace, locationFallback, openLinks: () => this.links() })
   }
 
   hostKey(): string {
