@@ -93,12 +93,17 @@ class ConnectedPage {
 
   /** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
   private apply(message: Uint8Array): void {
-    const ofOtherServers = takeWaiting(this.doc)
+    const { store } = this.doc
+    const { pendingStructs, pendingDs } = store
+    store.pendingStructs = null
+    store.pendingDs = null
     try {
       applyEdit(this.doc, message, { origin: this })
     } finally {
-      takeWaiting(this.doc)
-      for (const edit of ofOtherServers) Y.applyUpdateV2(this.doc, edit, Servers)
+      store.pendingStructs = null
+      store.pendingDs = null
+      if (pendingStructs) Y.applyUpdateV2(this.doc, pendingStructs.update, Servers)
+      if (pendingDs) Y.applyUpdateV2(this.doc, pendingDs, Servers)
     }
   }
 
@@ -153,12 +158,4 @@ class ConnectedPage {
       if (!this.channel.isClosed) this.channel.abort(SERVER_FELL_BEHIND)
     }
   }
-}
-
-/** Removes and returns the edits that Yjs holds back because one they build on hasn't arrived. */
-function takeWaiting({ store }: Y.Doc): Uint8Array[] {
-  const { pendingStructs, pendingDs } = store
-  store.pendingStructs = null
-  store.pendingDs = null
-  return [pendingStructs?.update, pendingDs].filter((edit) => edit != null)
 }

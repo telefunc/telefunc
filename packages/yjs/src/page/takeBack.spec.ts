@@ -369,7 +369,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
   const serverChannel = {
     isClosed: false,
     async sendBinary(message: Uint8Array) {
-      if (channel.isConnected) await toPage.send(message)
+      if (channel.isConnected) toPage.queue.push(message)
     },
     listenBinary: (listener: Listener) => toServer.listen(listener),
     abort() {},
@@ -388,7 +388,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
     sendBinary(message: Uint8Array) {
       if (this.isClosed) throw new Error('Closed')
       this._assertFits(message)
-      if (this.isConnected) void toServer.send(message)
+      if (this.isConnected) toServer.queue.push(message)
       return Promise.resolve()
     },
   }
@@ -428,10 +428,6 @@ class Direction {
   listen(listener: Listener) {
     this.listener = listener
     return Object.assign(() => {}, { opened: Promise.resolve() })
-  }
-
-  async send(message: Uint8Array): Promise<void> {
-    this.queue.push(message)
   }
 
   async deliver(): Promise<void> {
