@@ -9,13 +9,6 @@ import type { ClientChannel } from '../../../../../wire-protocol/channel/channel
 import type { BroadcastChannel } from '../../../../../wire-protocol/channel/server/ServerBroadcast.js'
 import type { TELEFUNC_SHIELDS } from './shieldKey.js'
 
-/** Packages add their types: `declare global { namespace Telefunc { interface ShieldTypeMap { foo: Foo } } }` */
-declare global {
-  namespace Telefunc {
-    interface ShieldTypeMap {}
-  }
-}
-
 /** The types that the server knows by name. All others are checked by their structure. */
 export type NamedTypes = Telefunc.ShieldTypeMap & {
   date: Date

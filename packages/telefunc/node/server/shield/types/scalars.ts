@@ -1,4 +1,4 @@
-export { ScalarType, ConstType, TemplateType, UnreadableType, scalars, getScalar, addPackageType }
+export { ScalarType, ConstType, TemplateType, UnreadableType, scalars, getScalar, packageTypes }
 export type { Constant }
 
 import { assert } from '../../../../utils/assert.js'
@@ -93,11 +93,6 @@ function isFromTelefunc(value: unknown): boolean {
 // Global, as a package can load another copy of this file than the one that checks. A copy recognizes only its own
 // types, so it makes them itself.
 const { packageTypes } = getGlobalObject('shield/types/scalars.ts', { packageTypes: new Map<string, Fits>() })
-
-/** Adds a package's type, by the name it has in `Telefunc.ShieldTypeMap`. */
-function addPackageType(name: string, fits: Fits): void {
-  packageTypes.set(name, fits)
-}
 
 function getScalar(name: string): ScalarType {
   if (isBuiltin(name)) return scalars[name]

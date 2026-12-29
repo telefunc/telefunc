@@ -12,7 +12,7 @@ import { checkCall, checkReturnedCall, getResultShield } from '../../../server/s
 import { LaterCheck } from '../../../server/shield/LaterCheck.js'
 import { ShieldRefusal } from '../../../server/shield/ShieldRefusal.js'
 import { findLiveTypes } from '../../../server/shield/types/findLiveTypes.js'
-import { addPackageType } from '../../../server/shield/types/scalars.js'
+import { addPackageType } from '../../../server/shield/builtin.js'
 import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
 import { useProgram } from './compiler/Compiler.js'
 import { NamedTypes } from './compiler/NamedTypes.js'

@@ -18,6 +18,6 @@ type TelefuncServerExtension = {
   responseTypes?: ReplacerType<TypeContract, ServerReplacerContext>[]
   /** Custom reviver types for client→server deserialization (appended after built-in types). */
   requestTypes?: ReviverType<TypeContract, ServerReviverContext>[]
-  /** Tells whether a value is of a type that the package declares in `Telefunc.ShieldTypeMap`, by its name there. */
+  /** Registers a check for each type in the package's `Telefunc.ShieldTypeMap`, also available as `shield.type[name]`. */
   shieldTypes?: Record<string, (input: unknown) => boolean>
 }

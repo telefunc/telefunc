@@ -1,8 +1,9 @@
-export { builtin, BuiltinShield }
+export { builtin, BuiltinShield, addPackageType }
 
 import pc from '@brillout/picocolors'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPlainObject } from '../../../utils/isPlainObject.js'
+import { setOwnProperty } from '../../../utils/setOwnProperty.js'
 import { assertSchema, isStandardSchema } from './schema/assertSchema.js'
 import type { OptionalUndefined, StandardSchemaV1 } from './schema/StandardSchema.js'
 import { CollectionType } from './types/CollectionType.js'
@@ -10,7 +11,7 @@ import { ListType } from './types/ListType.js'
 import { ObjectType } from './types/ObjectType.js'
 import { dropUndeclared, readValue } from './types/readValue.js'
 import { Mismatch } from './types/Mismatch.js'
-import { ConstType, scalars, type Constant } from './types/scalars.js'
+import { ConstType, packageTypes, ScalarType, scalars, type Constant } from './types/scalars.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
 
@@ -42,7 +43,7 @@ type Unwrap<T> = T extends BuiltinShield<infer Value>
       ? OptionalUndefined<{ -readonly [K in keyof T]: Unwrap<T[K]> }>
       : never
 
-const builtin = {
+const core = {
   string: new BuiltinShield<string>(scalars.string),
   number: new BuiltinShield<number>(scalars.number),
   boolean: new BuiltinShield<boolean>(scalars.boolean),
@@ -90,6 +91,21 @@ const builtin = {
   nullable: <T extends BuiltinArg>(type: T) => {
     return new BuiltinShield<Unwrap<T> | null>(orElse('nullable', type, scalars.null))
   },
+}
+
+/** Packages add their types: `declare global { namespace Telefunc { interface ShieldTypeMap { foo: Foo } } }` */
+declare global {
+  namespace Telefunc {
+    interface ShieldTypeMap {}
+  }
+}
+
+type PackageShields = { [K in keyof Telefunc.ShieldTypeMap]: BuiltinShield<Telefunc.ShieldTypeMap[K]> }
+const builtin: typeof core & PackageShields = core
+
+function addPackageType(name: string, fits: Type['fits']): void {
+  packageTypes.set(name, fits)
+  setOwnProperty(builtin, name, new BuiltinShield(new ScalarType(name, fits)))
 }
 
 function orElse(combinator: string, arg: BuiltinArg, other: Type): UnionType {
