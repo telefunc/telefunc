@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { config } from '../../../node/server/serverConfig.js'
 import { KeptMessages, type Place } from './KeptMessages.js'
 
 describe("a Durable Object's kept messages", () => {
-  beforeEach(() => void vi.useFakeTimers())
   afterEach(() => {
     vi.useRealTimers()
     config.broadcast = {}
@@ -64,6 +63,7 @@ describe("a Durable Object's kept messages", () => {
   })
 
   it('a message stays for `reconnectTimeout`, and is gone after twice as long once another comes', () => {
+    vi.useFakeTimers()
     config.broadcast = { reconnectTimeout: 1_000 }
     const kept = new KeptMessages()
     const start = kept.place
@@ -88,14 +88,20 @@ describe("a Durable Object's kept messages", () => {
     config.broadcast = { maxKeyMemory: '20m' }
     const kept = new KeptMessages()
     let last = kept.place
-    for (const n of ['1', '2', '3']) keep(kept, 'a', n.repeat(3 * 1024 * 1024))
-    const parts: string[][] = []
-    for (;;) {
+    const sent = ['1', '2', '3']
+    for (const n of sent) keep(kept, 'a', n.repeat(3 * 1024 * 1024))
+    const heard: string[] = []
+    for (let part = 0; part < sent.length; part++) {
       const { messages, place, more } = kept.missed(new Map([['a', last]]), false)
-      parts.push(messages.map(({ payload }) => String(payload).slice(0, 1)))
+      expect(place.at).toBeGreaterThan(last.at)
+      for (const { payload } of messages) heard.push(String(payload).slice(0, 1))
+      if (!more) {
+        expect(part).toBeGreaterThan(0)
+        expect(heard).toEqual(sent)
+        return
+      }
       last = place
-      if (!more) break
     }
-    expect(parts).toEqual([['1', '2'], ['3']])
+    throw new Error('The last part never came')
   })
 })

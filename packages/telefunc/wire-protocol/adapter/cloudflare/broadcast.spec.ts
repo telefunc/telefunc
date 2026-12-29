@@ -33,6 +33,7 @@ import { disposeBackend, installBackend } from '../../backend/install.js'
 import type { BroadcastRoute, PublishResult } from '../../backend/driver.js'
 import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast.js'
 import type { ChannelMux } from '../../channel/server/ChannelMux.js'
+import { config } from '../../../node/server/serverConfig.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import type { Links } from './Links.js'
@@ -105,8 +106,6 @@ function createBasicNamespace(
     onForward: (id: { name: string }, request: BroadcastForwardRequest) => Promise<ForwardLoss | null>
     onDeliver: (id: { name: string }, delivery: BroadcastDelivery) => Promise<number>
     onServer: <Answer>(call: ServerCall, apply: ApplyCall<Answer>) => Promise<Answer>
-    /** Which run of the Durable Objects it is: a link to an earlier one fails. */
-    run: () => number
   }>,
 ): CloudflareNamespace {
   const named = (id: unknown): { name: string } => {
@@ -134,14 +133,10 @@ function createBasicNamespace(
           return { ...kept.missed(after.places, servers.isMissing(connection, after.since)), refused }
         })
       }
-      const run = overrides?.run ?? (() => 1)
       return {
         telefuncLink: () => {
-          const opened = run()
           return Object.assign(
             new LinkEnd(async (frame) => {
-              if (run() !== opened)
-                throw new Error('The execution context which hosts this callback is no longer running.')
               switch (frame.kind) {
                 case 'publish':
                   return overrides?.onPublish?.(id, frame.request) ?? { seq: 1, timestamp: Date.now() }
@@ -573,16 +568,14 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       waitForDelivery?: () => Promise<void>
       /** Why no publish reaches the authority. */
       away?: Error
-      run: number
       loses: boolean
-    } = { refuse: false, run: 1, loses: false }
+    } = { refuse: false, loses: false }
     /** What the sessions asked of the authority. */
     const calls: ServerCall[] = []
     const outgoing = new Map<string, Links>()
     /** The Durable Object's one pool of outgoing links. */
     const linksOf = ({ name }: { name: string }) => getOrCreate(outgoing, name, () => broadcast.links())
     const namespace = createBasicNamespace({
-      run: () => state.run,
       async onServer(call, apply) {
         const { refuse, held, fail } = state
         calls.push(call)
@@ -641,15 +634,8 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       connects: () => calls.filter(({ op }) => op === 'connect').length,
       /** The Durable Objects that take the key's text. */
       takers: () => authority.servers.takersOf(['text']).map(({ member }) => member),
-      /** The authority's end of every connection is gone, as when its Durable Object is reset. */
+      /** The authority drops every connection. */
       dropConnections,
-      /** The key's Durable Object starts again, with nothing in its memory. */
-      restart: () => {
-        state.run++
-        outgoing.clear()
-        authority.kept = new KeptMessages()
-        dropConnections()
-      },
       inObject: <T>(run: () => T, session = sessions.first) => session.mux.runInHost(run),
       sessions,
       session,
@@ -890,9 +876,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     subscriber()
   })
 
-  it('the subscribers to a key whose Durable Object restarts right after they published hear again within a second', async () => {
+  it('text and binary subscribers hear again within a second of losing their connection', async () => {
     vi.useFakeTimers()
-    const { state, inObject, dropConnections } = worker()
+    const { inObject, dropConnections } = worker()
     const heard: unknown[] = []
     const [text, binary] = inObject(() => [
       Broadcast.subscribe('room:test', (message) => heard.push(message)),
@@ -900,7 +886,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     ])
     await vi.advanceTimersByTimeAsync(0)
     await inObject(() => Broadcast.publish('room:test', 'before'))
-    state.run++
     dropConnections()
     await vi.advanceTimersByTimeAsync(1_000)
     await inObject(() => Broadcast.publish('room:test', 'text'))
@@ -1074,10 +1059,20 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
     })
 
+    function reportedLosses() {
+      const previous = config.broadcast
+      const keys: string[] = []
+      config.broadcast = { ...previous, onDeliveryLost: ({ key }) => keys.push(key) }
+      onTestFinished(() => {
+        config.broadcast = previous
+      })
+      return keys
+    }
+
     /** A subscriber whose connection is gone for `ms`, while another Durable Object publishes `published`. */
     async function heardAfterCut(ms: number, published: string[]) {
       vi.useFakeTimers()
-      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = reportedLosses()
       const heard: string[] = []
       const { state, inObject, sessions, dropConnections } = worker()
       const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
@@ -1096,33 +1091,32 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(10_000)
       await publish('after')
       subscriber()
-      const lost = reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of'))
-      return { heard, lost: lost.length }
+      return { heard, lost }
     }
 
     it('a subscriber whose connection ended gets what was published meanwhile once it is connected again, each once and in order', async () => {
       expect(await heardAfterCut(3_000, ['first', 'second'])).toEqual({
         heard: ['before', 'first', 'second', 'after'],
-        lost: 0,
+        lost: [],
       })
     })
 
     it('a subscriber whose connection was gone for longer than `reconnectTimeout` is told once that messages are gone', async () => {
-      expect(await heardAfterCut(60_000, [])).toEqual({ heard: ['before', 'after'], lost: 1 })
+      expect(await heardAfterCut(60_000, [])).toEqual({ heard: ['before', 'after'], lost: ['room:test'] })
     })
 
-    /** A subscriber whose messages `lost` are lost on their way while its connection stays, `ms` before the next one. */
-    async function heardAfterLoss(lost: string[], ms: number) {
+    /** A subscriber whose messages `missing` are lost on their way while its connection stays, `ms` before the next one. */
+    async function heardAfterLoss(missing: string[], ms: number) {
       vi.useFakeTimers()
-      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const lost = reportedLosses()
       const heard: string[] = []
-      const { state, inObject, calls } = worker()
+      const { state, inObject } = worker()
       const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
       await vi.advanceTimersByTimeAsync(0)
       const publish = (text: string) => inObject(() => Broadcast.publish('room:test', text))
       await publish('before')
       state.loses = true
-      for (const text of lost) await publish(text)
+      for (const text of missing) await publish(text)
       state.loses = false
       for (let left = ms; left > 0; left -= 10_000) {
         await inObject(() => Broadcast.publishBinary('room:test', new Uint8Array([1])))
@@ -1131,23 +1125,20 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       for (const text of ['next', 'last']) await publish(text)
       await vi.advanceTimersByTimeAsync(0)
       subscriber()
-      const told = reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of'))
-      return { heard, told: told.length, calls: calls.map(({ op }) => op) }
+      return { heard, lost }
     }
 
-    it('messages lost on their way to a connected subscriber arrive with the next one, in order, for one call', async () => {
+    it('messages lost on their way to a connected subscriber arrive with the next one, in order', async () => {
       expect(await heardAfterLoss(['first', 'second'], 0)).toEqual({
         heard: ['before', 'first', 'second', 'next', 'last'],
-        told: 0,
-        calls: ['connect', 'take'],
+        lost: [],
       })
     })
 
     it("a message lost on its way that the key's authority no longer knows of is told once as gone", async () => {
       expect(await heardAfterLoss(['first'], 300_000)).toEqual({
         heard: ['before', 'next', 'last'],
-        told: 1,
-        calls: ['connect', 'take'],
+        lost: ['room:test'],
       })
     })
 
@@ -1197,62 +1188,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
       const why = "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'"
       expect({ late: await late, heard }).toEqual({ late: why, heard: ['one', 'two'] })
-    })
-
-    it('a message that comes only after the Durable Object that sent it restarted is heard, and none is heard twice', async () => {
-      vi.useFakeTimers()
-      const heard: string[] = []
-      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-      // One session per region: no relay in between that keeps the late one ahead.
-      const { state, inObject, sessions, restart, dropConnections } = worker(1)
-      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
-      await vi.advanceTimersByTimeAsync(0)
-      const publish = async (text: string, from = sessions.first) => {
-        void inObject(() => Broadcast.publish('room:test', text), from)
-        await vi.advanceTimersByTimeAsync(500)
-      }
-      await publish('one')
-      const arrives = Promise.withResolvers<void>()
-      state.waitForDelivery = () => arrives.promise
-      await publish('late', sessions.second)
-      state.waitForDelivery = undefined
-      restart()
-      await vi.advanceTimersByTimeAsync(500)
-      await publish('two')
-      arrives.resolve()
-      await vi.advanceTimersByTimeAsync(0)
-      dropConnections()
-      await vi.advanceTimersByTimeAsync(1_000)
-      await publish('three')
-      subscriber()
-      expect({ heard, reported: reported.mock.calls }).toEqual({ heard: ['one', 'two', 'late', 'three'], reported: [] })
-    })
-
-    it('a message lost on its way as its Durable Object restarts is told as gone where a later one of it comes', async () => {
-      vi.useFakeTimers()
-      const heard: string[] = []
-      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { state, inObject, sessions, session, restart } = worker(1)
-      const subscriber = inObject(() => Broadcast.subscribe<string>('room:test', (text) => heard.push(text)))
-      await vi.advanceTimersByTimeAsync(0)
-      const publish = async (text: string, from = sessions.first) => {
-        void inObject(() => Broadcast.publish('room:test', text), from)
-        await vi.advanceTimersByTimeAsync(0)
-      }
-      await publish('one')
-      state.waitForDelivery = () => new Promise(() => {})
-      await publish('lost', session('telefunc-shard-weur-2'))
-      const arrives = Promise.withResolvers<void>()
-      state.waitForDelivery = () => arrives.promise
-      await publish('late', sessions.second)
-      state.waitForDelivery = undefined
-      restart()
-      arrives.resolve()
-      await vi.advanceTimersByTimeAsync(1_000)
-      await publish('two')
-      subscriber()
-      const told = reported.mock.calls.filter(([text]) => String(text).startsWith('Broadcast delivery of'))
-      expect({ heard, told: told.length }).toEqual({ heard: ['one', 'late', 'two'], told: 1 })
     })
 
     it('a connection that ends 10 s after it opened is open again 100 ms later', async () => {

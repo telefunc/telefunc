@@ -504,7 +504,7 @@ function testRefusedPresence() {
 }
 
 function testEndedConnection() {
-  async function subscribe() {
+  async function restart(cut: 'empty' | 'before' | 'during') {
     await page.goto(getServerUrl() + '/ended-connection')
     await autoRetry(async () => {
       expect(await page.locator('#hydrated').count()).toBe(1)
@@ -513,31 +513,33 @@ function testEndedConnection() {
     await page.click('#subscribe')
     await autoRetry(async () => expect(await state()).deep.equal({ received: [], reported: [] }))
     const key = await page.locator('#ended-connection-key').innerText()
-    const read = async () => {
+    const response = await fetch(`${getServerUrl()}/__reset-key?key=${key}&cut=${cut}`)
+    expect(response.status).toBe(200)
+    expect(await jsonOf(response)).toBe(true)
+    return async () => {
       await page.click('#read')
       return await state()
     }
-    return { url: `${getServerUrl()}/__reset-key?key=${key}`, read }
   }
 
-  test("Broadcast: a session gets what was published while a key's Durable Object restarted, in order, and is told of no loss", async () => {
-    const { url, read } = await subscribe()
-    expect((await fetch(url)).status).toBe(204)
+  test('Broadcast: a subscriber that missed nothing before a restart gets the next messages in order', async () => {
+    const read = await restart('empty')
     await page.click('#publish')
     await autoRetry(async () => {
       expect(await read()).deep.equal({ received: ['meanwhile', 'after'], reported: [] })
     })
   })
 
-  test('Broadcast: a delivery fails after the connection breaks and the key restarts before the subscriber returns', async () => {
-    const { url, read } = await subscribe()
-    expect((await fetch(`${url}&cut=during`)).status).toBe(204)
-    await autoRetry(async () => {
-      const state = await read()
-      expect(fieldOf(state, 'received')).deep.equal([])
-      expect(listOf(fieldOf(state, 'reported')).length).toBe(1)
+  for (const cut of ['before', 'during'] as const) {
+    test(`Broadcast: a cut ${cut} delivery followed by a restart reports one loss`, async () => {
+      const read = await restart(cut)
+      await autoRetry(async () => {
+        const state = await read()
+        expect(fieldOf(state, 'received')).deep.equal([])
+        expect(listOf(fieldOf(state, 'reported')).length).toBe(1)
+      })
     })
-  })
+  }
 }
 
 function testRefusedDelivery() {
@@ -749,9 +751,12 @@ function testRoomOrderAcrossSessions() {
 
 function testRestartWhilePublishing() {
   test("Room and Broadcast: what a page publishes as the room's and the key's Durable Object restart reaches each session once, in order, and no publish fails", async () => {
-    const pages = await openSessions(crypto.randomUUID(), ['restart', 'listens'])
+    const id = crypto.randomUUID()
+    const pages = await openSessions(id, ['restart', 'listens'])
     for (const page of pages) expect(await clickRoomCard(page, 'order-subscribe')).toBe('subscribed')
     expect(await clickRoomCard(present(pages[0], 'the page that publishes'), 'order-publish')).toBe('published')
+    const restarted = await fetch(`${getServerUrl()}/__restarted?id=${id}`)
+    expect(await jsonOf(restarted)).deep.equal({ room: true, key: true })
     const messages = Array.from({ length: 30 }, (_, i) => `restart:${i + 1}`)
     for (const page of pages) {
       await autoRetry(async () => {

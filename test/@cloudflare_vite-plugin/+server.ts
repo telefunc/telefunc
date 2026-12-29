@@ -27,6 +27,7 @@ config.channel = {
 // `wrangler.jsonc`'s `main: "vike:server"` re-exports everything from this file,
 // so these reach Cloudflare intact.
 export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject) {
+  private readonly run = crypto.randomUUID()
   private region: string | null = null
   override async fetch(request: Request) {
     const { name } = this.ctx.id
@@ -54,19 +55,18 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     })(async (frame) => {
       await effectOf(frame)?.()
       const answering = link.take([frame])
-      this.resetOnce(frame)
+      if (isRestart(frame)) this.resetOnce()
       const [answer] = await answering
       if (answer.ok) return answer.value
       throw answer.error.error
     })
   }
 
-  /** Test-only: the object resets as it took the 15th message of the page named `restart`, before it answers it or
-   *  any before it. */
-  private resetOnce(frame: Frame): void {
+  /** A retry of the same publish must reach the next run. */
+  private resetOnce(): void {
     const object = this.ctx.id.toString()
-    if (!isRestart(frame) || resetObjects.has(object)) return
-    resetObjects.add(object)
+    if (resetObjects.has(object)) return
+    resetObjects.set(object, this.run)
     this.ctx.abort('Test: the object was reset')
   }
 
@@ -119,7 +119,11 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       const [socket] = this.ctx.getWebSockets()
       return this.webSocketError(present(socket, 'the subscriber'))
     }
-    if (name === 'test:reset') this.ctx.abort('Test: the object was reset')
+    if (name === 'test:reset') return this.resetOnce()
+    if (name === 'test:restarted') {
+      const before = resetObjects.get(this.ctx.id.toString())
+      return before !== undefined && before !== this.run
+    }
     const room = name === 'room-directory' ? args[0] : null
     const object = this.ctx.id.name ?? null
     const inbox = method === 'take' && JSON.stringify(args[1]).includes('inbox:')
@@ -187,7 +191,7 @@ async function withClockAhead<T>(ms: number, work: () => Promise<T>): Promise<T>
 }
 const refusedConnections = new Set<string>()
 const refusedDeliveries = new Set<string>()
-const resetObjects = new Set<string>()
+const resetObjects = new Map<string, string>()
 let roomCalls: { object: string | null; method: string; room: unknown }[] | null = null
 
 // Test-only: the Room deliveries of the message `/__region-trace` names, as the regions test counts them.
@@ -276,22 +280,38 @@ app.all('/__room-call-from-worker', async (c) => {
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
   return c.body(null, 204)
 })
-function keyAuthority(key: string) {
+
+function authority(name: string) {
   const namespace = exports.TelefuncDurableObject
-  return namespace.get(namespace.idFromName(`telefunc:broadcast:authority:${key}`))
+  return namespace.get(namespace.idFromName(name))
 }
+
+function keyAuthority(key: string) {
+  return authority(`telefunc:broadcast:authority:${key}`)
+}
+
+app.get('/__restarted', async (c) => {
+  const name = `order:${present(c.req.query('id'), 'an id')}`
+  const room = authority(`__telefunc_room__:${name}`)
+  return c.json({
+    room: await room.telefuncDurableObjectCall('test:restarted', '', []),
+    key: await keyAuthority(name).telefuncDurableObjectCall('test:restarted', '', []),
+  })
+})
 
 app.all('/__reset-key', async (c) => {
   const key = present(c.req.query('key'), 'a key')
   const cut = c.req.query('cut')
   if (cut === 'during') await Broadcast.publish(key, 'in flight')
+  else await keyAuthority(key).telefuncDurableObjectCall('test:cut', '', [])
+  if (cut === 'before') await Broadcast.publish(key, 'missed')
   try {
     await keyAuthority(key).telefuncDurableObjectCall('test:reset', '', [])
   } catch {
     // Its reset fails the call.
   }
-  if (!cut) await Broadcast.publish(key, 'meanwhile')
-  return c.body(null, 204)
+  if (cut === 'empty') await Broadcast.publish(key, 'meanwhile')
+  return c.json(await keyAuthority(key).telefuncDurableObjectCall('test:restarted', '', []))
 })
 // Test-only: the run the backlog page asked for, as its telefunction recorded it; a POST says the page is stalled.
 app.all('/backlog-run', async (c) => {
