@@ -13,7 +13,7 @@ import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { runAfterHook } from './RoomWrites.js'
 import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
-import { evictMember, joinMember } from './store/members.js'
+import { evictMember, joinMember, type Removed } from './store/members.js'
 import { reapAndResolveIdentity } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
@@ -207,22 +207,21 @@ class Admissions {
       let cause: LeaveCause
       if (lost) cause = { type: 'disconnected' }
       else cause = { type: 'left' }
-      await this.evictOrLater(id, cause)
+      await this.evictOrLater({ id, meta: this.model.metaOf(id) }, cause)
       this.underWay.delete(id)
       this.model.applyLeave(id, cause)
       throw error
     }
   }
 
-  /** Evicts member `id`; where that fails, the failure is reported and the
+  /** Evicts `member`; where that fails, the failure is reported and the
    *  heartbeat evicts it again. */
-  async evictOrLater(id: string, cause: LeaveCause): Promise<void> {
-    const member = { id, meta: this.model.metaOf(id) }
+  async evictOrLater(member: Removed, cause: LeaveCause): Promise<void> {
     try {
       await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     } catch (error) {
       reportRoomError(error)
-      this.replicaLease.evictLater(id)
+      this.replicaLease.evictLater(member.id)
     }
   }
 }
