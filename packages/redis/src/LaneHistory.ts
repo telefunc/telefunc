@@ -2,9 +2,8 @@ export { LaneHistory }
 export type { LaneFrame, LaneRoute }
 
 import type { OrderingInfo } from 'telefunc/__internal'
-import { unrefTimer } from 'telefunc/__internal'
+import { HeardSenders, unrefTimer } from 'telefunc/__internal'
 import { assert } from './assert.js'
-import { HeardSenders } from './HeardSenders.js'
 import { isSameId, nameOf, NO_MESSAGE, type MessageId } from './messageId.js'
 import type { LaneStart } from './orderRecord.js'
 
