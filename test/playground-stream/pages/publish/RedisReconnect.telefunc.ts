@@ -318,10 +318,10 @@ async function onRedisChannelDenied() {
 async function onPublishAcrossSeqBoundary() {
   if (!redis) throw new Error('The playground runs without Redis')
   const key = `room:seq-boundary:${crypto.randomUUID()}`
-  // The transport's order record for the key, under its default prefix and the client's database: its seq, then each
-  // kind's count, last publish's id and last reliable publish's count, none yet (zero).
+  // The transport's order record for the key, under its default prefix and the client's database: its seq, then what
+  // it says of each kind, none published yet (zero).
   const orderKey = `tf:${redis.options.db ?? 0}:seq:{${encodeURIComponent(key)}}`
-  const record = Buffer.alloc(56)
+  const record = Buffer.alloc(88)
   record.writeDoubleLE(2 ** 32 - 2, 0)
   await redis.set(orderKey, record)
   const received: { text: string; seq: number }[] = []
