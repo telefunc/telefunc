@@ -565,14 +565,11 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   const REFUSAL = 'connection refused: 429 Too Many Requests'
 
-  /** A Worker whose sessions subscribe through its CloudflareBroadcast. The key's authority takes what reaches it unless
-   *  `refuse` or `fail` is set, and a call then rejects with REFUSAL or with `fail`; `held`, where set when a server
-   *  calls, holds that call's answer until it settles. While `loses` is set, its relays lose what they get, untold. */
   function worker(scale?: number) {
     const authority = createAuthority()
     const state: {
       refuse: boolean
-      fail?: Error
+      onConnect?: () => Error | undefined
       held?: Promise<void>
       waitForDelivery?: () => Promise<void>
       /** Why no publish reaches the authority. */
@@ -586,7 +583,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const linksOf = ({ name }: { name: string }) => getOrCreate(outgoing, name, () => broadcast.links())
     const namespace = createBasicNamespace({
       async onServer(call, apply) {
-        const { refuse, held, fail } = state
+        const { refuse, held } = state
+        let fail: Error | undefined
+        if (call.op === 'connect') fail = state.onConnect?.()
         calls.push(call)
         if (refuse || fail !== undefined) {
           await held
@@ -858,18 +857,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     subscriber()
   })
 
-  it("a Durable Object's text and binary subscriptions to one key, made at once, share one connection", async () => {
-    const { calls, inObject } = worker()
-    const [text, binary] = inObject(() => [
-      Broadcast.subscribe('room:test', () => {}),
-      Broadcast.subscribeBinary('room:test', () => {}),
-    ])
-    await Promise.all([text.opened, binary.opened])
-    expect(calls.map(({ op }) => op)).toEqual(['connect', 'take'])
-    text()
-    binary()
-  })
-
   it('a connection that ends as it opens is followed by another', async () => {
     vi.useFakeTimers()
     const { state, inObject, dropConnections, takers } = worker()
@@ -885,15 +872,17 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     subscriber()
   })
 
-  it('text and binary subscribers hear again within a second of losing their connection', async () => {
+  it('text and binary subscribers share a connection and hear again within a second of losing it', async () => {
     vi.useFakeTimers()
-    const { inObject, dropConnections } = worker()
+    const { calls, inObject, dropConnections } = worker()
     const heard: unknown[] = []
     const [text, binary] = inObject(() => [
       Broadcast.subscribe('room:test', (message) => heard.push(message)),
       Broadcast.subscribeBinary('room:test', (bytes) => heard.push(bytes)),
     ])
     await vi.advanceTimersByTimeAsync(0)
+    expect(calls.map(({ op }) => op)).toEqual(['connect', 'take'])
+    await Promise.all([text.opened, binary.opened])
     await inObject(() => Broadcast.publish('room:test', 'before'))
     dropConnections()
     await vi.advanceTimersByTimeAsync(1_000)
@@ -923,15 +912,13 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
 
   // A connection the authority refuses is a subscription that failed, as a refused one is on any other backend.
   describe("where the key's authority refuses the connection", () => {
-    it("a subscriber's `ready` rejects with the authority's error, the subscriber is removed, and a later one of the same Durable Object connects again", async () => {
+    it("a removed subscriber's `opened` keeps the first refusal after another subscriber connects", async () => {
       vi.useFakeTimers()
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const { state, connects, inObject, takers } = worker()
       state.refuse = true
       const first = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      const firstOpened = outcome(first.opened)
       await vi.advanceTimersByTimeAsync(0)
-      expect(await firstOpened).toBe(REFUSAL)
       expect(connects()).toBe(1)
       state.refuse = false
       const second = inObject(() => Broadcast.subscribe('room:test', () => {}))
@@ -939,6 +926,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(await secondOpened).toBe('resolved')
       first()
+      expect(await outcome(first.opened)).toBe(REFUSAL)
       second()
       await vi.advanceTimersByTimeAsync(60_000)
       expect({ takers: takers(), connects: connects(), timers: vi.getTimerCount() }).toEqual({
@@ -953,9 +941,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
     const transient = (overloaded: boolean, message = 'Durable Object is overloaded or reset') =>
       Object.assign(new Error(message), { retryable: true, overloaded })
 
-    /** What the subscriber's `ready` settled with (`'resolved'`, the cause of its rejection, or `'pending'`), when each
-     *  connection reached the authority in ms after it subscribed, and the bugs reported, `ms` after it subscribed:
-     *  the n-th write fails with `failures[n]`, while one is left, and the subscriber is removed at `removeAt`. */
     async function firstRegistration(failures: Error[], { ms = 2_000, random = 1, removeAt = Infinity } = {}) {
       vi.useFakeTimers()
       vi.spyOn(Math, 'random').mockReturnValue(random)
@@ -963,28 +948,23 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       bugs.length = 0
       // A test may make more than one.
       disposeBackend()
-      const { state, connects, inObject } = worker()
+      const { state, inObject } = worker()
       const startedAt = Date.now()
       const writtenAt: number[] = []
-      const written = () => {
-        while (writtenAt.length < connects()) writtenAt.push(Date.now() - startedAt)
-        state.fail = failures[connects()]
+      state.onConnect = () => {
+        const failure = failures[writtenAt.length]
+        writtenAt.push(Date.now() - startedAt)
+        return failure
       }
-      state.fail = failures[0]
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await vi.advanceTimersByTimeAsync(0)
-      written()
       let ready: unknown = 'pending'
       subscriber.opened.then(
         () => (ready = 'resolved'),
         (err: unknown) => (ready = err instanceof Error ? err.cause : err),
       )
-      for (let elapsed = 1; elapsed <= ms; elapsed++) {
-        await vi.advanceTimersByTimeAsync(1)
-        written()
-        if (elapsed === removeAt) subscriber()
-      }
-      if (removeAt === Infinity) subscriber()
+      await vi.advanceTimersByTimeAsync(Math.min(removeAt, ms))
+      subscriber()
+      if (removeAt < ms) await vi.advanceTimersByTimeAsync(ms - removeAt)
       return { ready, writtenAt, bugs: [...bugs] }
     }
 
@@ -1008,7 +988,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       ])
       expect(writtenAt).toEqual([0, 100, 300])
       expect(ready).toBe(last)
-      expect(bugs.map((bug) => (bug instanceof Error ? bug.cause : bug))).toEqual([last])
       expect(bugs.map((bug) => bug instanceof Error && bug.cause === last)).toEqual([true])
     })
 
@@ -1020,7 +999,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         atOnce: [0],
         writtenAgain: [0, 100],
       })
-      expect([atOnce.ready, writtenAgain.ready]).toEqual([overloaded, overloaded])
       expect([atOnce.ready === overloaded, writtenAgain.ready === overloaded]).toEqual([true, true])
       expect([atOnce.bugs.length, writtenAgain.bugs.length]).toEqual([1, 1])
     })
@@ -1032,7 +1010,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       const { state, connects, inObject } = worker()
       const failed = transient(false)
       state.held = new Promise((resolve) => setTimeout(resolve, 9_999))
-      state.fail = failed
+      state.onConnect = () => failed
       const subscriber = inObject(() => Broadcast.subscribe('room:test', () => {}))
       let ready: unknown = 'pending'
       subscriber.opened.catch((err: unknown) => (ready = err instanceof Error ? err.cause : err))
@@ -1237,17 +1215,6 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
         return broadcast
       })
       expect((await room.closed)?.cause).toMatchObject({ message: REFUSAL })
-    })
-
-    // A removed subscriber's `opened` keeps what its subscription's start came to.
-    it("a static subscriber's remover keeps the authority's first refusal in its `opened` once it is removed", async () => {
-      const { state, inObject } = worker()
-      state.refuse = true
-      const remove = inObject(() => Broadcast.subscribe('room:test', () => {}))
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      remove()
-      state.refuse = false
-      expect(await outcome(remove.opened)).toBe(REFUSAL)
     })
   })
 

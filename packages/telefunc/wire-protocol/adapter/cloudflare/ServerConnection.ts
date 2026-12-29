@@ -113,11 +113,10 @@ class ServerConnection {
     this.options = options
   }
 
-  subscribe({ scope, route, receiver, takenByOperation = false, onGap }: Subscription): ScopeAttempt {
-    const receive = (taking: ScopeReceiver) => this.options.receive(route, taking)
-    const attempt = new ScopeAttempt({ connection: this, scope, receiver, receive, takenByOperation, onGap })
-    this.attempts.set(scope, attempt)
-    if (!takenByOperation) this.take(attempt)
+  subscribe(subscription: Subscription): ScopeAttempt {
+    const attempt = new ScopeAttempt(this, subscription, this.options.receive)
+    this.attempts.set(attempt.scope, attempt)
+    if (!attempt.takenByOperation) this.take(attempt)
     return attempt
   }
 
@@ -223,10 +222,9 @@ class ServerConnection {
   }
 
   /** Opens it with the first scope wanted that is new, and takes the others once it is open. */
-  private open(): Opened {
+  private open(wanted = this.wanted()): Opened {
     clearTimeout(this.reopenTimer)
     const { links, target, extension, newName, connect } = this.options
-    const wanted = this.wanted()
     const first = wanted.find(({ last }) => last === null)
     const scopes = wanted.map(({ scope }) => scope)
     const name = newName()
@@ -283,12 +281,13 @@ class ServerConnection {
   private refused(opened: Opened, scope: string): void {
     if (this.current !== opened) return
     this.current = null
-    this.attempts.get(scope)?.ended()
+    this.attempts.get(scope)?.stop()
     this.reopen()
   }
 
   private reopen(): void {
-    if (this.wanted().length > 0) this.open()
+    const wanted = this.wanted()
+    if (wanted.length > 0) this.open(wanted)
   }
 
   private async takeScopes(opened: Opened, scopes: string[]): Promise<void> {
@@ -307,7 +306,7 @@ class ServerConnection {
     } while (answer.more)
     for (const scope of answer.refused) {
       opened.asked.delete(scope)
-      this.attempts.get(scope)?.ended()
+      this.attempts.get(scope)?.stop()
     }
     this.took(opened, scopes, answer.place)
   }
@@ -382,16 +381,6 @@ class ServerConnection {
   }
 }
 
-type ScopeAttemptOptions = {
-  connection: ServerConnection
-  scope: string
-  receiver: BackendReceiver
-  /** Passes the scope's messages to `taking`, until the function returned is called. */
-  receive: (taking: ScopeReceiver) => () => void
-  takenByOperation: boolean
-  onGap?: () => void
-}
-
 /** A subscription to what an object sends on a scope: ready while the scope is taken on
  *  this server's connection to the object, and it got what it missed before. */
 class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
@@ -412,15 +401,17 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   /** What came while it wasn't back: it waits for what was missed before it. */
   private early: { message: ScopeMessage; bytes: number }[] = []
   private readonly memory = new MemoryAccount()
-  private readonly options: ScopeAttemptOptions
   private readonly stopReceiving: () => void
 
-  constructor(options: ScopeAttemptOptions) {
+  constructor(
+    private readonly connection: ServerConnection,
+    private readonly subscription: Subscription,
+    receive: ServerConnectionOptions['receive'],
+  ) {
     super()
-    this.options = options
-    this.scope = options.scope
-    this.takenByOperation = options.takenByOperation
-    this.stopReceiving = options.receive(this)
+    this.scope = subscription.scope
+    this.takenByOperation = subscription.takenByOperation ?? false
+    this.stopReceiving = receive(subscription.route, this)
   }
 
   /** What comes after one it missed waits until it has that one. */
@@ -428,7 +419,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     if (this.state() === 'ready') this.missing = this.missedBefore(message)
     if (this.missing !== null && this.state() === 'ready') {
       this.cut()
-      this.options.connection.missedBy(this)
+      this.connection.missedBy(this)
     }
     if (this.state() !== 'away' && this.state() !== 'gapped') return this.pass(message)
     const bytes = channelMemory.heldFrameBytes(payloadBytes(message.payload))
@@ -458,7 +449,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     }
     // A receiver's bug is no lost message, and those after it still arrive.
     try {
-      this.options.receiver.deliver(payload, info)
+      this.subscription.receiver.deliver(payload, info)
     } catch (error) {
       console.error(error)
     }
@@ -537,13 +528,8 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   /** Messages it missed are gone, which it tells once per absence. */
   gap(): void {
     if (this.state() === 'gapped') return
-    this.options.onGap?.()
+    this.subscription.onGap?.()
     this.transition('gapped')
-  }
-
-  /** The object refused the scope: nothing more comes on it. */
-  ended(): void {
-    this.stop()
   }
 
   /** The connection didn't open in time: one that never took its scope ends with why. */
@@ -555,12 +541,12 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     this.stop()
   }
 
-  private stop(reason?: unknown): void {
+  stop(reason?: unknown): void {
     this.transition('closed', reason)
     this.early = []
     this.memory.release()
     this.stopReceiving()
-    this.options.connection.unwanted(this)
+    this.connection.unwanted(this)
   }
 }
 

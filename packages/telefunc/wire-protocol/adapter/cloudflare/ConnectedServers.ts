@@ -69,9 +69,8 @@ class ConnectedServers {
   /** By scope, the servers that take it, by that id, and the last kept message that went out
    *  on it since (`Place.at`). */
   private readonly takers = new Map<string, { placements: Map<string, MemberPlacement>; lastAt: number }>()
-  /** By that id, the scopes of the servers whose connection broke, until they are back or given up, and whether
-   *  it is marked that they missed a message. */
-  private readonly cutOff = new Map<string, { scopes: ReadonlySet<string>; marked: boolean }>()
+  /** A disconnected session's scopes until its first miss or the end of its wait. */
+  private readonly cutOff = new Map<string, Connected['scopes']>()
   private readonly marks: MissedMarks
 
   constructor(host: ServerSocketHost, owner: ServersOwner) {
@@ -199,7 +198,7 @@ class ConnectedServers {
    *  went out since a server took it. It is marked who doesn't get it. */
   follow(scopes: readonly string[], at: number): number[] {
     this.marks.messageSent()
-    for (const [session, { scopes: taken }] of this.cutOff) {
+    for (const [session, taken] of this.cutOff) {
       const missing = scopes.some((scope) => taken.has(scope) && !this.takers.get(scope)?.placements.has(session))
       if (missing) this.markMissed(session)
     }
@@ -233,14 +232,11 @@ class ConnectedServers {
   }
 
   private cut({ connection, scopes }: Connected): void {
-    this.cutOff.set(sessionOf(connection), { scopes: new Set(scopes.keys()), marked: false })
+    this.cutOff.set(sessionOf(connection), scopes)
   }
 
   private markMissed(session: string): void {
-    const cutOff = this.cutOff.get(session)
-    if (cutOff === undefined || cutOff.marked) return
-    cutOff.marked = true
-    this.marks.missedBy(session)
+    if (this.cutOff.delete(session)) this.marks.missedBy(session)
   }
 
   private connected(connection: string): Connected | undefined {

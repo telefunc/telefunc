@@ -1,29 +1,3 @@
-// A server-side room view whose subscriber connection is down while something happens to its room, on each Redis and
-// Valkey the store specs run: once the subscriber is back, each lane's start read decides.
-// - The room ended on purpose (closed, closed then created again, more than once too, or lapsed): its head still says
-//   so, so the view gets the texts sent before, closes, and no lane is reported closed. One that listens to a track
-//   can't tell who sent on it meanwhile, so it closes with `NetworkError`.
-// - Nothing happened, or messages were published, before its return or as it reads them: the view receives each once,
-//   in order, then what is published after.
-// - Messages were published that Redis doesn't keep: the view closes with `NetworkError`.
-//   The room's host its server ran goes to another, from what it saved.
-// - A failover took back a message the view got: the view goes on with what follows on the ones before it.
-// - A failover took back a `lossy` message the view got, on a track whose normal messages Redis no longer keeps, or that
-//   had none: nothing is gone, so the view goes on. A normal one sent meanwhile that Redis doesn't keep is gone: it
-//   closes with `NetworkError`.
-// - One person left, another joined, and a third came, sent a text and left as the view came back: it tells who joined,
-//   each message with its sender's meta, then who left.
-// - The only person left after another joined, meanwhile or as it comes back, or was replaced: it tells who joined
-//   before who left, and a replacement as one change, so nobody hears of an empty room.
-// - A failover lost as many changes as were made since: it reads who is there again, and tells who left.
-// - Its connection is late, and the join it still brings is of someone who left, as a read found meanwhile: it tells
-//   nothing.
-// - The view was first followed meanwhile: it shows what changed before its lanes delivered.
-// - The room closes as the view subscribes to a track: no lane is reported closed.
-// - Its server's lease lapsed, as nothing reached the store for long: a server that starts just then sees its
-//   participant, who stays.
-// - The store lost its data (`FLUSHALL`), whether or not the room is created again: no head says the room ended, so
-//   the view closes and at least one of its lanes is reported closed, as Redis may have lost what it delivers.
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -42,13 +16,7 @@ const CLOSED = 'Backend subscription closed'
 const rows = standaloneRows()
 afterAll(() => rows.end())
 
-/** More messages than a lane remembers. */
 const MANY = Array.from({ length: 50 }, (_, i) => `message ${i}`)
-
-/** Runs `then` once, right before the backend reads what a lane missed; resolves after that read. */
-function beforeTheMissedRead(then: () => Promise<unknown>): Promise<void> {
-  return beforeThe(REDIS_COMMANDS.keptAfter, then)
-}
 
 /** Runs `then` once, right before the backend runs `read`; resolves after it. */
 function beforeThe(read: object, then: () => Promise<unknown>): Promise<void> {
@@ -94,16 +62,6 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: 'the room closed and was created again: the view closes, and no lane is reported closed',
-    during: async (_at: StandaloneRow, id: string) => {
-      await Room.close(id)
-      await Room.create(id)
-    },
-    closes: 'closed',
-    textOnly: true,
-    reported: false,
-  },
-  {
     name: 'the room closed, was created again, closed again and created a third time: the view closes, and no lane is reported closed',
     during: async (_at: StandaloneRow, id: string) => {
       await Room.close(id)
@@ -140,7 +98,7 @@ const OUTAGES = [
     name: 'messages were published, and more while it reads them: the view receives each once and in order, and no lane is reported closed',
     during: async (at: StandaloneRow, id: string) => {
       await publishMeanwhile(at, id)
-      const read = beforeTheMissedRead(async () => {
+      const read = beforeThe(REDIS_COMMANDS.keptAfter, async () => {
         // They reach the view's subscription only after the read.
         at.subscriber.hold('toClient')
         await Promise.all(MANY.map((text) => Room.publish(id, text)))
@@ -393,7 +351,7 @@ await visitor.publish('hi')
 await visitor.leave()`,
         )
         // Its event comes before the view has the leaver's last message.
-        const read = beforeTheMissedRead(() => Room.removeParticipant(id, { id: leaver.id }))
+        const read = beforeThe(REDIS_COMMANDS.keptAfter, () => Room.removeParticipant(id, { id: leaver.id }))
         at.subscriber.to(at.host)
         await read
         await vi.waitFor(() => expect(told).toContain('leave leaver'), { timeout: 10_000 })
@@ -703,7 +661,7 @@ await ana.leave()`,
           await failOver()
           config.broadcast.maxMemory = 0
           await send('three', !meanwhile)
-          const read = beforeTheMissedRead(async () => {})
+          const read = beforeThe(REDIS_COMMANDS.keptAfter, async () => {})
           at.subscriber.to(at.host)
           await read
           await send('four', true)

@@ -151,7 +151,7 @@ class WaitingSends {
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
     line.sends.splice(before + 1, 0, waiting)
     if (failure !== null) this.foundAway(line, failure)
-    else if (line.outage !== null && !waiting.outlastsOutage) this.giveUp(line, waiting, line.outage)
+    else if (line.outage !== null && !waiting.send.outlastsOutage) this.giveUp(line, waiting, line.outage)
     if (known !== undefined) return
     this.lines.set(queue, line)
     void this.serve(line)
@@ -269,7 +269,7 @@ class WaitingSends {
       if (this.hold(waiting)) behind.push(waiting)
       return
     }
-    if (waiting.turn === 'free' || !isCluster(this.connection.client)) return void this.goAgain(waiting)
+    if (waiting.send.turn === 'free' || !isCluster(this.connection.client)) return void this.goAgain(waiting)
     void this.takeTurns(queue, waiting)
   }
 
@@ -291,11 +291,11 @@ class WaitingSends {
   /** Those of `going` that found Redis away. */
   private async goTogether(going: Waiting[]): Promise<Waiting[]> {
     const [first] = going
-    if (first?.turn === 'free') {
+    if (first?.send.turn === 'free') {
       void this.goAgain(first)
       return []
     }
-    if (first?.turn === 'alone') {
+    if (first?.send.turn === 'alone') {
       await first.go(this.connection)
     } else {
       const together = new Package(this.connection)
@@ -308,7 +308,8 @@ class WaitingSends {
   /** Settles the sends that Redis keeps; the others can go. False where Redis is away again. */
   private async settleUnanswered(line: Line): Promise<boolean> {
     for (;;) {
-      const lane = line.sends.find(({ mayBeKept }) => mayBeKept)?.kept?.lane()
+      const waiting = line.sends.find(({ mayBeKept }) => mayBeKept)
+      const lane = waiting?.send.kept?.lane()
       if (lane === undefined) return true
       try {
         await this.lookUp(line, lane)
@@ -325,9 +326,10 @@ class WaitingSends {
     const sends = new Map<string, Waiting>()
     const ids: Buffer[] = []
     for (const waiting of line.sends) {
-      if (!waiting.mayBeKept || waiting.kept?.lane().kind !== lane.kind) continue
-      assert(waiting.message !== null)
-      const [first, later] = waiting.message.keptIds()
+      const { kept, message } = waiting.send
+      if (!waiting.mayBeKept || kept?.lane().kind !== lane.kind) continue
+      assert(message !== null)
+      const [first, later] = message.keptIds()
       sends.set(nameOf(decodeMessageId(first, 0)), waiting)
       ids.push(first, later)
     }
@@ -350,7 +352,7 @@ class WaitingSends {
       console.error(failure)
     }
     if (line.outage === null) {
-      for (const waiting of [...line.sends]) if (!waiting.outlastsOutage) this.giveUp(line, waiting, failure)
+      for (const waiting of [...line.sends]) if (!waiting.send.outlastsOutage) this.giveUp(line, waiting, failure)
     }
     line.outage = failure
     line.away ??= new Outage()
@@ -379,10 +381,6 @@ class WaitingSend<Result> {
   readonly madeAt: number
   readonly place: SendPlace
   readonly bytes: number
-  readonly outlastsOutage: boolean
-  readonly turn: Send<unknown>['turn']
-  readonly message: OutgoingMessage | null
-  readonly kept: KeptMessage<unknown> | null
   /** Why its last try got nowhere. */
   failure: BackendError | null = null
   /** Its last try may have run, and nobody looked yet. */
@@ -390,19 +388,16 @@ class WaitingSend<Result> {
   /** Why the first try that may have run got no answer. */
   private unanswered: BackendError | null = null
   readonly answer: Promise<Result>
-  private readonly send: Send<Result>
   private readonly settled = createDeferred<Result>()
 
-  constructor(send: Send<Result>, { number, madeAt, failure }: SendMade) {
-    this.send = send
+  constructor(
+    readonly send: Send<Result>,
+    { number, madeAt, failure }: SendMade,
+  ) {
     this.number = number
     this.madeAt = madeAt
     this.place = send.place()
     this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
-    this.outlastsOutage = send.outlastsOutage
-    this.turn = send.turn
-    this.message = send.message
-    this.kept = send.kept
     this.answer = this.settled.promise
     if (failure !== null) this.failed(failure)
   }
@@ -450,7 +445,7 @@ function sizeOfNext(sends: readonly Waiting[]): number {
   let bytes = 0
   const end = sends.findIndex((waiting) => {
     bytes += waiting.bytes
-    return waiting.turn !== 'package' || bytes > PACKAGE_MAX_BYTES
+    return waiting.send.turn !== 'package' || bytes > PACKAGE_MAX_BYTES
   })
   if (end === -1) return sends.length
   return Math.max(end, 1)

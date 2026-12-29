@@ -1,7 +1,3 @@
-// What becomes of a `Broadcast.publish()` whose connection to a Cluster drops, on a Cluster of Redis and Valkey, a
-// primary and its replica, through an app client as the Redis page sets it up, as a user of `+@all`: what a call that
-// races a promotion meets when the promotion ends its connection. Dropped before the publish is sent, or while it waits
-// at the primary, which holds every write (`CLIENT PAUSE ... WRITE`), it goes out once the Cluster is back, once.
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
 import { clusterBackend, listed, type Nodes } from '../../test/cluster.js'

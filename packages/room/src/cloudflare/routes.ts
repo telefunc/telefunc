@@ -23,8 +23,8 @@ function incarnationOf(scope: string): string {
 
 /** The Broadcast route a session's subscription to a lane takes the lane's frames on; an
  *  incarnation id is unique, so it names the lane across rooms. */
-function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
-  return { key: ROOM_CLOUDFLARE_PREFIX + routeScope(inc, laneKey), kind: 'binary' }
+function laneRoute(scope: string): BroadcastRoute<'binary'> {
+  return { key: ROOM_CLOUDFLARE_PREFIX + scope, kind: 'binary' }
 }
 
 /** The commits of a binary lane or a part's keep their order on the links: only a
@@ -34,7 +34,8 @@ type LaneSlot = { slot?: string; barrier?: string }
 
 function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
   if (lane.kind !== 'binary' && lane.kind !== 'part') return {}
-  const key = laneRoute(inc, encodeLaneKey(lane)).key
+  const scope = routeScope(inc, encodeLaneKey(lane))
+  const key = laneRoute(scope).key
   if (isLossyCommit(lane, opts)) return { slot: key }
   return { barrier: key }
 }

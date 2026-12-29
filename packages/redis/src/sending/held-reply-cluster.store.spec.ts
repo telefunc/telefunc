@@ -1,59 +1,22 @@
-// What a publish and a subscription are told when a Cluster's primary holds the reply, on a Cluster of Redis and
-// Valkey, a primary and its replica, through an app Cluster whose nodes' `commandTimeout` is 400 ms. The primary holds
-// every write and script (`CLIENT PAUSE ... WRITE`) for 2 s. - A publish is answered once the primary answers, and went
-// out once, also one that waited for a new connection to a primary that answers nobody. - One the Cluster refuses for a
-// moment goes out before the next one. - A subscription whose start read the primary holds reads it again, and is ready
-// once the primary answers.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Broadcast, ChannelOverflowError, config } from 'telefunc'
-import { reaches } from '../../test/acl.js'
-import { appCluster, listed, startCluster, type Forwarder, type Nodes } from '../../test/cluster.js'
-import { forwarder, removeStores, runs, STORES, type Store } from '../../test/stores.js'
-import { installRedis } from '../index.js'
+import { clusterBackend } from '../../test/cluster.js'
+import { runs, STORES, type Store } from '../../test/stores.js'
 import { isCluster } from '../connection/ioredis.js'
 import { RedisConnection } from '../connection/RedisConnection.js'
 
 const PAUSE_MS = 2_000
 const HELD = "didn't answer a command of Telefunc's Redis backend within 400 ms"
 
-let app: Cluster | undefined
-let via: Forwarder[] | undefined
-afterAll(() => {
-  app?.disconnect()
-  for (const proxy of via ?? []) proxy.close()
-})
+const backend = clusterBackend()
+afterAll(() => backend.end())
 
 const LOGIN = { username: 'telefunc', password: 'pw' }
 
-/** A new Cluster of the row's, whose nodes have a user of `+@all`, which the backend reaches on an app Cluster of the
- *  user `login` whose nodes' deadline is 400 ms. */
-async function reached(store: Store, login: Partial<typeof LOGIN> = LOGIN): Promise<Nodes> {
-  const proxies = (via ??= [await forwarder(), await forwarder()])
-  app?.disconnect()
-  removeStores()
-  const nodes = await startCluster(store, proxies)
-  for (const { admin } of listed(nodes)) {
-    await admin.call('ACL', 'SETUSER', 'telefunc', 'on', '>pw', '~*', '&*', '+@all')
-  }
-  app = appCluster(proxies, listed(nodes), {
-    redisOptions: { ...login, commandTimeout: 400 },
-  })
-  installRedis(app)
-  await reaches(`the ${store.name} Cluster`)
-  return nodes
-}
-
-function told(error: unknown) {
-  if (!(error instanceof Error)) return { value: typeof error }
-  return {
-    name: error.name,
-    code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
-    held: error.message.includes(HELD),
-  }
+function reached(store: Store, login: Partial<typeof LOGIN> = LOGIN) {
+  return backend.reached(store, { redisOptions: { ...login, commandTimeout: 400 } })
 }
 
 describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primary holds", () => {
@@ -177,8 +140,9 @@ describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primar
       }
 
       // The start read sets the key's mark where none is, so it may have run.
-      expect(reports.map(told)).toEqual([
-        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
+      expect(reports[0]).toBeInstanceOf(Error)
+      expect(reports).toMatchObject([
+        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', message: expect.stringContaining(HELD) },
       ])
     }, 120_000)
   }
