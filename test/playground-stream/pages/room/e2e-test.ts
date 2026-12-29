@@ -1507,17 +1507,19 @@ function testRoom(lane: LaneView) {
       })
     },
   )
-  test('room: React reads a room through useSyncExternalStore with its methods as they are; a member returned with a closed room has left', async () => {
+  test('room: React reads a room through useSyncExternalStore with its methods as they are, connected from the start; a member returned with a closed room has left', async () => {
     await navigate(`${getServerUrl()}/room`)
     await page.click('#test-room-proxy')
     await autoRetry(async () => {
       const r = await getResult<{
         sameMethods: boolean
+        connected: boolean[]
         detachedCount: number
         causes: string[]
         closedIsClosed: boolean
       }>('#room-result')
       expect(r.sameMethods).toBe(true)
+      expect(r.connected).deep.equal([true, true, true])
       expect(r.detachedCount).greaterThanOrEqual(1)
       expect(r.causes).deep.equal(['null'])
       expect(r.closedIsClosed).toBe(true)

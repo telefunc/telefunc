@@ -511,7 +511,7 @@ Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `
 
 The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason), or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`.
 
-Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (<Link href="/channel#reconnection">show it in React</Link>; on the server, `true` until the room closes).
+Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (`false` while Telefunc reconnects, and once the room closed: <Link href="/channel#reconnection">show it in React</Link>).
 
 > The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
 

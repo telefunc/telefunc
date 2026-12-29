@@ -321,8 +321,8 @@ type Room<
   readonly count: number
   readonly isEmpty: boolean
   readonly isClosed: boolean
-  /** Whether the page reaches the room: false until its connection opens, while it is lost,
-   *  and once the room closed. On a server, true until the room closes. */
+  /** False while Telefunc reconnects, and once the room closed. On a server, true until the
+   *  room closes. */
   readonly isConnected: boolean
 
   /** Join the room, optionally with your participant `meta`. Returns your
@@ -415,7 +415,7 @@ interface LocalParticipant<
   /** Whether the messages you publish are delivered back to the room
    *  object on your side. Set at `join()`. */
   readonly selfDelivery: boolean
-  /** False while the page holding you can't reach the room, and once you left. */
+  /** False while Telefunc reconnects the page holding you, and once you left. */
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */

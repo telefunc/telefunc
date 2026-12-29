@@ -2781,7 +2781,6 @@ function Room() {
         const me = await withContext(onJoinAsServer, { channel: { connectionKey: 'me' } })(roomId, 'Me')
         const leaves: Array<Error | null> = []
         me.onLeave((err) => leaves.push(err))
-        await pollUntil(() => ({ done: me.isConnected }))
         await onKick(roomId, me.id, { note: { x: 1 } })
         await pollUntil(() => ({ done: room.isClosed && leaves.length === 1 }))
         // Added late, each gets the same error at once.
@@ -3168,13 +3167,17 @@ function Room() {
 
       {scenario('proxy', 'Room methods as React reads them', 'Stable and detached methods', async () => {
         const [roomId, room] = await createRoom('proxy')
+        // Read before either's channel opened.
+        const connected = [room.isConnected, room.snapshot().isConnected]
         const sameMethods = room.onChange === room.onChange && room.snapshot === room.snapshot
         const { join, snapshot } = room
         await join({ meta: { name: 'Detached' } })
         await pollUntil(() => ({ done: snapshot().count === 1 }))
         setLiveRoom(room)
         // A GC pass would close Bob's channel, and Bob leaving with it takes the live count the test reads from 2 to 1.
-        keepReachable(await onJoinAsServer(roomId, 'Bob'))
+        const bob = await onJoinAsServer(roomId, 'Bob')
+        connected.push(bob.isConnected)
+        keepReachable(bob)
 
         const closed = await onCloseRoomWithMember(`e2e-proxy-closed:${crypto.randomUUID()}`)
         const causes: string[] = []
@@ -3182,6 +3185,7 @@ function Room() {
         setResult(
           JSON.stringify({
             sameMethods,
+            connected,
             detachedCount: snapshot().count,
             causes,
             closedIsClosed: closed.room.isClosed,

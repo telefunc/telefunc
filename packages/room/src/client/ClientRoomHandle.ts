@@ -109,21 +109,20 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     // or to its member, binary per its pairs.
     end._subscribeLocal('text', (envelope, info) => this.onEnvelope(envelope, info))
     end._subscribeLocal('binary', (framed, info) => this.onBinaryFrame(framed, info))
-    const { model } = this.mirror
-    model.setConnected(end.isConnected)
-    // Runs before the end's other callbacks, so each shows the room's connection as it is.
-    end.onChange(() => model.setConnected(end.isConnected))
     // Wire death; a server `Room.close()` arrives before it, as the `closed` event.
     const removeRoom = addRoom(this)
     end.onClose((err) => {
       removeRoom()
       this.applyClosed(channelEndCause(err))
     })
+    const { model } = this.mirror
     end.onDisconnect(() => {
+      model.setConnected(false)
       this.state.disconnected()
       for (const local of this.localParticipants.values()) local._onDisconnected()
     })
     end.onReconnect(() => {
+      model.setConnected(true)
       this.state.reconnected()
       for (const local of this.localParticipants.values()) local._onReconnected()
     })

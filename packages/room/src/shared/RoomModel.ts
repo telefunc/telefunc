@@ -140,7 +140,7 @@ class RoomModel {
   private _rosterKnown: boolean
   /** How the room closed for this model; `null` while it is open. */
   private _closedCause: LeaveCause | null = null
-  /** Whether this side reaches the room: a page while its connection is up, a server always. */
+  /** False while a page reconnects. */
   private reachesRoom = true
   private seedCount = 0
 
@@ -174,7 +174,7 @@ class RoomModel {
   }
 
   setConnected(connected: boolean): void {
-    if (this.closed || connected === this.reachesRoom) return
+    if (this.closed) return
     this.reachesRoom = connected
     this.bumpState()
   }
