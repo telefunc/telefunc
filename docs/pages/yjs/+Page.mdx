@@ -77,7 +77,7 @@ Your server runs `save` about two seconds after an edit and when the last user l
 
 ## Show carets and pointers
 
-Join the room, and `doc.awareness(me)` is the document's Yjs `Awareness`, which editors use to show carets: everyone's, and yours under the name in your `meta`. `doc.awareness()` shows you the others' without joining. Both need `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>.
+Join the room, and `doc.awareness(me)` is the document's Yjs `Awareness`, which editors use to show carets: everyone's, and yours under the name in your `meta`. `doc.awareness()` shows you the others' without joining. `doc.awareness(me)` needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>.
 
 ```ts
 // Editor.ts
@@ -147,7 +147,7 @@ export function RichEditor({ docId }: { docId: string }) {
       extensions: [
         StarterKit.configure({ undoRedo: false }),
         Collaboration.configure({ document: doc }),
-        CollaborationCaret.configure({ provider: { awareness }, user: me?.meta }),
+        CollaborationCaret.configure({ provider: { awareness } }),
       ],
     },
     [awareness],
