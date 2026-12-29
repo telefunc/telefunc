@@ -129,13 +129,17 @@ function leaveRecord(id: string, cause: WireLeaveCause, hidden: boolean): Uint8A
   return encodeRoomRecord(leave)
 }
 
-/** The departing records `members`' removal stores, as their size goes: each holds more
- *  than the leave event committed with it. */
+/** The leave events `members`' removal commits and the departing records it stores, as
+ *  their size goes. */
 function leaveCommits(members: readonly MemberSnapshot[], cause: LeaveCause): SizedCommit[] {
   const wire = leaveCauseToWire(cause)
-  return members.map((member) => {
+  return members.flatMap((member) => {
+    const leave = leaveRecord(member.id, wire, member.hidden === true)
     const departure: Departure = { cause: wire, join: joinOf(member) }
-    return { lane: OPERATION_COMMIT_LANE, payload: encodeRoomRecord(departure), kept: 'stored' }
+    return [
+      { lane: OPERATION_COMMIT_LANE, payload: leave, kept: 'delivered' },
+      { lane: OPERATION_COMMIT_LANE, payload: encodeRoomRecord(departure), kept: 'cell' },
+    ]
   })
 }
 

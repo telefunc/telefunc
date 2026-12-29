@@ -29,6 +29,7 @@ import type {
   CellsRead,
   CheckIn,
   CheckedIn,
+  CommitKept,
   CommitOptions,
   ExpiringCellsRead,
   CommitTarget,
@@ -365,9 +366,10 @@ class RedisRoomDriver implements RoomDriver {
   }
 
   /** A delivered payload is published, and a stored one is also committed,
-   *  so both meet the commit's rule: a stored one is kept in a value of its
-   *  own, which Redis takes far larger. */
-  assertCommittable(lane: LaneId, payload: Uint8Array): void {
+   *  so both meet the commit's rule: a value of its own, as a cell is, Redis
+   *  takes far larger. */
+  assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void {
+    if (kept === 'cell') return
     assertCommittable({ lane, payload, kit: this.kit })
   }
 
