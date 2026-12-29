@@ -3,6 +3,7 @@ export { RoomReplica }
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
+import { encodeLaneKey } from '../backend/laneKey.js'
 import { getRoomPlane } from '../backend/plane.js'
 import type { LaneId, RetainedOf } from '../backend/contract.js'
 import { NetworkError } from 'telefunc'
@@ -623,13 +624,24 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     info: OrderingInfo,
     lane: LaneSubscription,
   ): void {
-    let bytes: number
-    if (delivery.kind === 'binary') bytes = heldWeight(delivery.framed)
-    else bytes = heldTextWeight(delivery.text)
     const deliver = () => this.laneDelivered(delivery, info, lane)
-    const message = { time: info.timestamp, from: senderOf(delivery), deliver }
-    // With no memory left for it, it is gone.
-    if (!missed.hold(bytes, lane, message)) this.disconnect()
+    const time = info.timestamp
+    let bytes: number
+    let key: string
+    let from: string | null
+    if (delivery.kind === 'binary') {
+      // A subscription can carry many lanes, and a lane can switch subscriptions.
+      const frame = decodeBinaryFrame(delivery.framed)
+      assert(frame)
+      from = frame.from
+      key = encodeLaneKey({ kind: 'binary', member: from, track: frame.track })
+      bytes = heldWeight(delivery.framed)
+    } else {
+      from = senderOf(delivery)
+      key = encodeLaneKey(lane.address)
+      bytes = heldTextWeight(delivery.text)
+    }
+    if (!missed.hold(bytes, key, { time, from, deliver })) this.disconnect()
   }
 
   private releaseMissed(replacements?: Replacements): void {
@@ -875,12 +887,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 }
 
 /** Who sent a message, null for the reply to a private one. */
-function senderOf(delivery: LaneDelivery): string | null {
-  if (delivery.kind === 'binary') {
-    const frame = decodeBinaryFrame(delivery.framed)
-    assert(frame)
-    return frame.from
-  }
+function senderOf(delivery: Exclude<LaneDelivery, { kind: 'binary' }>): string | null {
   if (delivery.kind === 'semantic') return decodeDataEnvelope(delivery.text).from
   const envelope = decodeInboxEnvelope(delivery.text)
   if (envelope.__r === 'dm') return envelope.from

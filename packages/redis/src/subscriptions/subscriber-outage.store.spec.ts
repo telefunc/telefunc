@@ -207,6 +207,13 @@ await replacement.publish('hello')`,
     present: ['Ana again'],
   },
   {
+    name: 'another person replaced the only one and sent a text on the same track',
+    change: `const replacement = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name: 'Ana again' } })
+await replacement.publish('hello', { track: 'notes' })`,
+    told: ['last from Ana', 'leave Ana', 'join Ana again', 'hello from Ana again'],
+    present: ['Ana again'],
+  },
+  {
     name: 'another person replaced the only one, and was replaced twice, each but the first sending a text',
     change: `for (const name of ['Ana 2', 'Ana 3', 'Ana 4']) {
   const ana = await Room.join(id, { identity: 'ana', unique: 'replace', meta: { name } })
