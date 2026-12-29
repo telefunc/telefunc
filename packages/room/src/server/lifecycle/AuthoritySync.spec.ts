@@ -23,6 +23,7 @@ function replicaParts(incarnation: RoomIncarnation, seed: [] | null, applyContro
     laneEvent() {},
     applyControl,
     heldSenders: () => null,
+    needsRosterRead: () => false,
     deliverMissed: () => true,
   }
   const model = new RoomModel({ roomId: incarnation.id, meta: [], seed, metaSeq: 0, owner })

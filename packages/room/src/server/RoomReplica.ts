@@ -20,6 +20,7 @@ import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
 import {
   RoomModel,
+  type MembershipEvent,
   type Replacement,
   type Replacements,
   type RoomSeed,
@@ -436,14 +437,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       case 'join': {
         const { replaces = [] } = event
         const join = { member: joinedMember(event), replaces, seq: lane?.seq }
-        if (this.missed === null || replaces.length === 0) this.applyJoin(join)
-        else this.missed.replacements.set(event.id, join)
+        const ownJoin = lane === undefined && replaces.length === 0
+        if (ownJoin || !this.leftToRosterRead({ kind: 'join', ...join })) this.applyJoin(join)
         return
       }
       case 'leave':
         this.applyLeave(event.id, leaveCauseFromWire(event))
         return
       case 'p-meta':
+        if (lane !== undefined && this.leftToRosterRead({ kind: 'meta', id: event.id, update: event })) return
         if (this.model.applyParticipantMeta(event.id, event)) relay()
         return
       case 'update':
@@ -473,11 +475,18 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.lanePlan.memberChanged(member.id)
   }
 
-  /** A leave, as its event says or a write of this server's. While what the lanes missed waits, it
-   *  waits too, until the member's messages are out. */
+  /** A leave, as its event says or a write of this server's. */
   applyLeave(id: string, cause: LeaveCause): void {
-    if (this.missed === null) this.model.applyLeave(id, cause)
-    else this.missed.leaves.push({ id, cause })
+    if (!this.leftToRosterRead({ kind: 'leave', id, cause })) this.model.applyLeave(id, cause)
+  }
+
+  /** While what the lanes missed waits, only a roster read tells who came and went: what happened
+   *  before the lanes were back is known from it alone, and it may show this event already. */
+  private leftToRosterRead(event: MembershipEvent): boolean {
+    if (this.missed === null) return false
+    this.missed.needsRosterRead = true
+    this.model.leaveToRosterRead(event)
+    return true
   }
 
   /** A stamp newer than the sender's meta here is the update this view missed so far: it
@@ -591,32 +600,23 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     info: OrderingInfo,
   ): void {
     let bytes: number
-    let from: string | null = null
-    if (delivery.kind === 'binary') {
-      bytes = heldWeight(delivery.framed)
-      const frame = decodeBinaryFrame(delivery.framed)
-      assert(frame)
-      from = frame.from
-    } else {
-      bytes = heldTextWeight(delivery.text)
-      if (delivery.kind === 'semantic') from = decodeDataEnvelope(delivery.text).from
-    }
+    if (delivery.kind === 'binary') bytes = heldWeight(delivery.framed)
+    else bytes = heldTextWeight(delivery.text)
+    const deliver = () => this.laneDelivered(delivery, info)
     // With no memory left for it, it is gone.
-    if (!missed.hold(bytes, from, () => this.laneDelivered(delivery, info))) this.disconnect()
+    if (!missed.hold(bytes, { time: info.timestamp, from: senderOf(delivery), deliver })) this.disconnect()
   }
 
   private releaseMissed(replacements: Replacements = new Map()): void {
     const { missed } = this
     if (missed === null) return
     this.missed = null
-    for (const [id, replacement] of replacements) missed.replacements.set(id, replacement)
     // A listener made as someone joined holds their messages, which a leave would drop.
-    missed.deliver((replacement) => {
+    missed.deliver(replacements, (replacement) => {
       this.flushReplays()
       this.applyJoin(replacement)
     })
     this.flushReplays()
-    for (const { id, cause } of missed.leaves) this.applyLeave(id, cause)
   }
 
   private flushReplays(): void {
@@ -634,6 +634,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** `AuthoritySyncOwner` */
   heldSenders(): ReadonlySet<string> | null {
     return this.missed?.senders ?? null
+  }
+
+  /** `AuthoritySyncOwner` */
+  needsRosterRead(): boolean {
+    return this.missed?.needsRosterRead ?? false
   }
 
   /** `LanePlanOwner`: the first roster read, a hold on what the lanes bring, a
@@ -820,6 +825,19 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.presenceExchange.close()
     void this.lanePlan.replan()
   }
+}
+
+/** Who sent a message, null for the reply to a private one. */
+function senderOf(delivery: LaneDelivery): string | null {
+  if (delivery.kind === 'binary') {
+    const frame = decodeBinaryFrame(delivery.framed)
+    assert(frame)
+    return frame.from
+  }
+  if (delivery.kind === 'semantic') return decodeDataEnvelope(delivery.text).from
+  const envelope = decodeInboxEnvelope(delivery.text)
+  if (envelope.__r === 'dm') return envelope.from
+  return null
 }
 
 function messagesLostError(): NetworkError {

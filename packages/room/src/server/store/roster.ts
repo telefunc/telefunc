@@ -2,9 +2,8 @@ export { reapAndReadRoster, readDepartures, reapAndReadMembersById, reapAndCount
 
 import { assert } from '../../utils/assert.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
-import type { RosterRead } from '../../shared/RoomModel.js'
+import type { Departure } from '../../shared/RoomModel.js'
 import type { RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause } from '../../shared/leaveCause.js'
 import type { ParticipantMeta } from '../../types.js'
 import { memberMetaOf, readMembersMetaCells, type MemberMetaCells } from './meta.js'
 import { readOpenCells, readPrefix, readPrefixAt, type Kept } from './cellStore.js'
@@ -68,27 +67,26 @@ async function readRoster(store: RoomStore, room: RoomIncarnation): Promise<Rost
   }
 }
 
-/** Why each of `ids` left and whether another's join replaced it (`departing`), and who they
- *  were (`departed`), for those whose departing record the backend hasn't expired yet. Read
+/** The departure of each of `ids` whose departing record the backend hasn't expired yet. Read
  *  after the members, a leave committing in between has its record. */
 async function readDepartures(
   store: RoomStore,
   room: RoomIncarnation,
   ids: readonly string[],
-): Promise<Required<Pick<RosterRead, 'departing' | 'departed'>>> {
-  const departing = new Map<string, { cause: LeaveCause; replaced: boolean }>()
-  const departed: MemberSnapshot[] = []
-  if (ids.length === 0) return { departing, departed }
+): Promise<Map<string, Departure>> {
+  const departing = new Map<string, Departure>()
+  if (ids.length === 0) return departing
   const read = await store.reads.readExpiringCells(room.id, room.inc, ids.map(departingCellKey))
   if (read.kind === 'stale-incarnation') throw roomClosedError(room.id)
   for (const id of ids) {
     const raw = read.cells.get(departingCellKey(id))
     if (raw === undefined) continue
     const { cause, replaced, join } = departureOf(raw)
-    departing.set(id, { cause: leaveCauseFromWire(cause), replaced: replaced === true })
-    if (join !== undefined) departed.push(joinedMember(join))
+    const departure: Departure = { cause: leaveCauseFromWire(cause), replaced: replaced === true }
+    if (join !== undefined) departure.member = joinedMember(join)
+    departing.set(id, departure)
   }
-  return { departing, departed }
+  return departing
 }
 
 function* memberRecords(cells: ReadonlyMap<string, Uint8Array>): Generator<readonly [string, Uint8Array]> {

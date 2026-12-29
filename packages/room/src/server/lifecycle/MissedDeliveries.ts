@@ -2,40 +2,44 @@ export { MissedDeliveries }
 
 import { MemoryAccount } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import type { Replacement } from '../../shared/RoomModel.js'
-import type { LeaveCause } from '../../shared/leaveCause.js'
+import type { Replacement, Replacements } from '../../shared/RoomModel.js'
 assertIsNotBrowser()
 
-/** What a view's lanes bring from the first that dropped on, until a roster read says who joined:
- *  the read after the cut, or where it fails the heartbeat's next. The messages go out in their
- *  order, each replacement before the first of the member that joined, and who left last. */
+/** A message with the time at which the store took it, and who sent it. */
+type MissedMessage = { time: number; from: string | null; deliver: () => void }
+
+/** What a view's lanes bring from the first that dropped on, until a roster read says who came
+ *  and went: the read after the cut, or where it fails the heartbeat's next. */
 class MissedDeliveries {
   /** Who sent the messages held. */
   readonly senders = new Set<string>()
-  /** By the member that joined. */
-  readonly replacements = new Map<string, Replacement>()
-  readonly leaves: { id: string; cause: LeaveCause }[] = []
+  /** Whether an event of who is in the room came, which only a roster read tells. */
+  needsRosterRead = false
   private readonly memory = new MemoryAccount()
-  private readonly messages: { from: string | null; deliver: () => void }[] = []
+  private readonly messages: MissedMessage[] = []
 
   /** False where the process has no memory left for it. */
-  hold(bytes: number, from: string | null, deliver: () => void): boolean {
+  hold(bytes: number, message: MissedMessage): boolean {
     if (!this.memory.tryHold(bytes)) return false
-    if (from !== null) this.senders.add(from)
-    this.messages.push({ from, deliver })
+    if (message.from !== null) this.senders.add(message.from)
+    this.messages.push(message)
     return true
   }
 
-  deliver(replace: (replacement: Replacement) => void): void {
+  /** All lanes' messages in the order the store took them. When someone was replaced isn't
+   *  known: `replace` tells it before the first message of who joined. */
+  deliver(replacements: Replacements, replace: (replacement: Replacement) => void): void {
     this.memory.release()
-    const untold = new Map<string | null, Replacement>(this.replacements)
+    const untold = new Map<string | null, Replacement>(replacements)
+    // Who was replaced sent before who joined, also within a millisecond.
+    const joined = new Set(untold.keys())
+    this.messages.sort((a, b) => a.time - b.time || Number(joined.has(a.from)) - Number(joined.has(b.from)))
     for (const { from, deliver } of this.messages) {
       const replacement = untold.get(from)
       untold.delete(from)
       if (replacement !== undefined) replace(replacement)
       deliver()
     }
-    for (const replacement of untold.values()) replace(replacement)
   }
 
   drop(): void {
