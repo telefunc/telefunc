@@ -98,10 +98,11 @@ class RoomHeartbeat {
     const work: Promise<unknown>[] = [
       this.hosting.maintain(),
       this.authority.checkMeta(check.metaSeq),
-      this.authority.checkCoverage(check.controlSeq, before),
       getRoomPlane().call((store) => reapLeases(store, this.incarnation, check.lapsed)),
     ]
     if (opts?.beat) work.push(maintainHold(this.incarnation, check))
+    // Beside the beats, which renew the lease: the roster read it may wait for can outlast several.
+    void this.authority.checkCoverage(check.controlSeq, before).catch(reportRoomError)
     await allSettledOrThrow(work)
   }
 }

@@ -265,7 +265,7 @@ class RoomRemotes {
 
   /** `stop` removes a listener: it holds the room open until it runs, as the stop of
    *  a listener added on the room does. */
-  private holding(stop: () => void): () => void {
+  holding(stop: () => void): () => void {
     if (this.room) tetherTo(stop, this.room)
     return stop
   }
