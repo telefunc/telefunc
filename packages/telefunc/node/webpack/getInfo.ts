@@ -9,6 +9,7 @@ import type { Loader } from './types.js'
 const extensionsByRoot = new Map<string, Extensions>()
 
 function getInfo(loader: Loader) {
+  const { isServerSide, shield } = loader.getOptions?.() ?? {}
   if ('_compiler' in loader) {
     const { name, context } = loader._compiler
     assert(typeof context === 'string')
@@ -17,11 +18,9 @@ function getInfo(loader: Loader) {
     if (loader.resource.includes('.telefunc.')) assert(name === 'client' || name === 'server')
     const root = toPosixPath(context)
     const extensions = getOrCreate(extensionsByRoot, root, () => getExtensions(root))
-    return { root, isServerSide: name === 'server', extensions }
+    return { root, isServerSide: name === 'server', shield, extensions }
   }
 
-  // Turbopack runs its loaders in other processes than `next.config.ts`
-  const { isServerSide, shield } = loader.getOptions()
   assert(typeof isServerSide === 'boolean')
   const root = toPosixPath(loader.rootContext)
   return { root, isServerSide, shield, extensions: getExtensions(root) }
