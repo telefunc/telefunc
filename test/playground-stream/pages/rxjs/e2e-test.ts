@@ -222,6 +222,7 @@ function testRxjs(lane: LaneView) {
       const result = await getResult('#rxjs-result')
       expect(result.received).toContain('before-error')
       expect(result.error).toContain('Internal error')
+      expect(result.lateEnd).toContain('Internal error')
     })
   })
 

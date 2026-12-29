@@ -317,6 +317,14 @@ function RxJSDemo() {
         id="test-subject-server-error"
         onClick={async () => {
           setResult('')
+          // It stops listening while the error is on its way, and listens again later
+          const listenedOnce = await onSubjectServerError()
+          await firstValueFrom(listenedOnce)
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          const lateEnd = await new Promise((resolve) => {
+            listenedOnce.subscribe({ error: (err) => resolve(String(err)), complete: () => resolve('completed') })
+          })
+
           const subject = await onSubjectServerError()
           const received: string[] = []
           subject.subscribe({
@@ -324,7 +332,7 @@ function RxJSDemo() {
               received.push(v)
             },
             error(err) {
-              setResult(JSON.stringify({ received, error: String(err?.message ?? err) }))
+              setResult(JSON.stringify({ received, error: String(err?.message ?? err), lateEnd }))
             },
           })
         }}

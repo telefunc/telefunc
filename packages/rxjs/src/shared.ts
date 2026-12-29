@@ -79,12 +79,9 @@ function joinSubject(subject: Subject<unknown>, channel: SubjectChannel, validat
       }
       console.error('[telefunc:rxjs] Subject error:', err)
       channel.send({ t: MSG.ERROR })
-      void channel.close()
     },
     complete() {
-      if (channel.isClosed) return
-      channel.send({ t: MSG.COMPLETE })
-      void channel.close()
+      if (!channel.isClosed) channel.send({ t: MSG.COMPLETE })
     },
   }
 
@@ -154,7 +151,8 @@ function wireProxySubject(channel: SubjectChannel, validators?: ShieldValidators
   const subject = new Subject<unknown>()
   const { sender, receive } = joinSubject(subject, channel, validators)
   // The first subscriber, so what the app's subscribers emit in turn is sent after the value they got.
-  subject.subscribe(sender)
+  const sending = subject.subscribe(sender)
+  sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
 
   let subscriberCount = 0
   let listening = Subscription.EMPTY

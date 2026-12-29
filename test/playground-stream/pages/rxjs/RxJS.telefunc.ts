@@ -148,12 +148,12 @@ async function onObservableServerError() {
   })
 }
 
-// Server returns a Subject, emits one value, then errors it.
+// Server returns a Subject, emits one value and errors it at once.
 async function onSubjectServerError() {
   const subject = new Subject<string>()
   onceSubscribed(subject, () => {
     subject.next('before-error')
-    setTimeout(() => subject.error(new Error('server-side-error')), 300)
+    subject.error(new Error('server-side-error'))
   })
   return subject
 }
