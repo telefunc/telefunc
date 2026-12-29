@@ -27,16 +27,20 @@ type Entry =
 
 /** The types of a file. Each is made when a value first reaches it, as most calls need few of a large library's. */
 class TypeTable {
-  private entries: readonly Entry[] | undefined
+  private readonly entries: readonly Entry[]
   private readonly types = new Map<number, Type>()
 
-  constructor(private readonly json: string) {}
+  constructor(json: string) {
+    this.entries = JSON.parse(json)
+  }
 
   get(ref: Ref): Type {
     if (typeof ref === 'string') return getScalar(ref)
     const known = this.types.get(ref)
     if (known) return known
-    const type = this.make(this.getEntry(ref))
+    const entry = this.entries[ref]
+    assert(entry)
+    const type = this.make(entry)
     this.types.set(ref, type)
     return type
   }
@@ -46,13 +50,6 @@ class TypeTable {
     const type = this.get(ref)
     assert(type instanceof ShieldedType)
     return type
-  }
-
-  private getEntry(place: number): Entry {
-    this.entries ??= JSON.parse(this.json) as Entry[]
-    const entry = this.entries[place]
-    assert(entry)
-    return entry
   }
 
   private make(entry: Entry): Type {
