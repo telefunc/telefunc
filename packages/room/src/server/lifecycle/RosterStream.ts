@@ -66,12 +66,12 @@ class RosterStream {
   }
 
   /** Reconciles with a roster read in `ROOM_PLAN_SLICE_MS` slices, replaying
-   *  `events`, which grow until it ends; false if the room closed first. Every client
-   *  gets a roster that corrected a drift. */
-  async reconcile(roster: RosterRead, events: readonly MembershipEvent[]): Promise<boolean> {
+   *  `events`, which grow until it ends; false if the room closed first. `joined` runs
+   *  between who joined and who left. Every client gets a roster that corrected a drift. */
+  async reconcile(roster: RosterRead, events: readonly MembershipEvent[], joined: () => boolean): Promise<boolean> {
     this.reconciling = this.model.rosterKnown
     try {
-      const drifted = await this.model.reconcileRoster(roster, events)
+      const drifted = await this.model.reconcileRoster(roster, events, joined)
       if (drifted === null) return false
       if (drifted && this.clients.size > 0) {
         void this.stream([...this.clients]).catch(reportRoomError)

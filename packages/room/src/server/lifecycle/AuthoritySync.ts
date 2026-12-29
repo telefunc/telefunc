@@ -327,9 +327,8 @@ class AuthoritySync {
         readDepartures(store, this.incarnation, unlisted),
         this.deliveryBehind(),
       ])
-      if (this.model.closed || !(await this.roster.reconcile({ ...roster, ...departures, behind, joined }, events))) {
-        return
-      }
+      if (this.model.closed) return
+      if (!(await this.roster.reconcile({ ...roster, ...departures, behind }, events, joined))) return
       this.lanePlan.rosterReconciled()
       // A view still behind is covered by the frames in flight, or else by
       // the next heartbeat's read; one with a lane cut by the read once it is back.

@@ -29,16 +29,14 @@ type MembershipEvent =
 /** A roster as read: its members; why each member that left recently left (a server reads
  *  its departing records); `leaving`, the members a server's read left out as their lease
  *  can't host, whose removal is under way; `behind` while this side's delivery hadn't
- *  reached what the read covers: a leave event may still be on its way; `departed`, who
- *  joined and left unseen after sending what this side holds; and `joined`, run once who
- *  joined is in, which answers whether who left goes. */
+ *  reached what the read covers: a leave event may still be on its way; and `departed`, who
+ *  joined and left unseen after sending what this side holds. */
 type RosterRead = {
   members: MemberSnapshot[]
   departing?: ReadonlyMap<string, LeaveCause>
   leaving?: ReadonlySet<string>
   behind?: boolean
   departed?: readonly MemberSnapshot[]
-  joined?: () => boolean
 }
 
 type MemberEntry = {
@@ -491,8 +489,12 @@ class RoomModel {
   /** The first roster loads silently; later ones narrate the drift they correct as
    *  events. Runs `reconcilingRoster` a `ROOM_PLAN_SLICE_MS` slice per turn; null
    *  if the room closed between slices. */
-  async reconcileRoster(roster: RosterRead, events: readonly MembershipEvent[]): Promise<boolean | null> {
-    const steps = this.reconcilingRoster(roster, events)
+  async reconcileRoster(
+    roster: RosterRead,
+    events: readonly MembershipEvent[],
+    joined?: () => boolean,
+  ): Promise<boolean | null> {
+    const steps = this.reconcilingRoster(roster, events, joined)
     const slice = new Slice()
     let step = steps.next()
     for (; step.done !== true; step = steps.next()) {
@@ -505,8 +507,13 @@ class RoomModel {
 
   /** Reconciles with a roster read a member per step, the membership `events` since the
    *  read began, which may grow between steps, replayed onto it first, so no step undoes
-   *  one. Returns whether a drift was narrated. */
-  private *reconcilingRoster(roster: RosterRead, events: readonly MembershipEvent[]): Generator<void, boolean> {
+   *  one. `joined` runs once who joined is in, and answers whether who left goes. Returns
+   *  whether a drift was narrated. */
+  private *reconcilingRoster(
+    roster: RosterRead,
+    events: readonly MembershipEvent[],
+    joined: () => boolean = () => true,
+  ): Generator<void, boolean> {
     const listed = new Map<string, MemberSnapshot>()
     for (const member of roster.members) {
       listed.set(member.id, member)
@@ -540,7 +547,7 @@ class RoomModel {
       this._rosterKnown = true
       this.bumpState()
     }
-    if (roster.joined?.() === false) return narrate && narratedDrift
+    if (!joined()) return narrate && narratedDrift
     for (const id of [...this.members.keys()]) {
       if (this.members.has(id) && !listed.has(id)) {
         // No leave event reached this model: its departing record says why it left.
