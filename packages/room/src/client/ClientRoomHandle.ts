@@ -34,7 +34,8 @@ import { ClientParticipant, reportClientCallbackError, type PageLink } from './C
 import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { addRoom, heldPresenceChanged, holdMember, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
-import type { JoinOptions, LeaveCause, Sender, UniqueJoinOptions } from '../types.js'
+import { channelEndCause, type LeaveCause } from '../shared/leaveCause.js'
+import type { JoinOptions, Sender, UniqueJoinOptions } from '../types.js'
 
 /** What a room's stub relays to its client on the text lane. */
 type ClientRoomEvent =
@@ -114,9 +115,9 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     end.onChange(() => model.setConnected(end.isConnected))
     // Wire death; a server `Room.close()` arrives before it, as the `closed` event.
     const removeRoom = addRoom(this)
-    end.onClose(() => {
+    end.onClose((err) => {
       removeRoom()
-      this.applyClosed({ type: 'disconnected' })
+      this.applyClosed(channelEndCause(err))
     })
     end.onDisconnect(() => {
       this.state.disconnected()

@@ -180,7 +180,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
       rewound: () => this.notify({ __r: 'rewound' }),
     })
 
-    const unlistenLeave = participant.onLeave((cause) => {
+    const unlistenLeave = participant._onLeaveCause((cause) => {
       this.left = true
       this.presenceTick.stop()
       this.room.replica.pageEndChanged(this, participant.id)

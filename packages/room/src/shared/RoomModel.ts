@@ -6,7 +6,7 @@ import { assert } from '../utils/assert.js'
 import { Slice } from './Slice.js'
 import { RoomMetaState } from './RoomMetaState.js'
 import { MemberMeta, sameValue, wholeUpdate, type MetaRewinds } from './MemberMeta.js'
-import { ownLeaveCause, senderSnapshot, unknownLeaveCause } from './arguments.js'
+import { senderSnapshot } from './arguments.js'
 import { fieldValue, ownFieldValue } from './participantFields.js'
 import type {
   MemberMetaUpdate,
@@ -16,7 +16,8 @@ import type {
   SenderStamp,
   WholeMemberUpdate,
 } from './protocol.js'
-import type { LeaveCause, ParticipantMeta, RoomMeta, Sender } from '../types.js'
+import { unknownLeaveCause, type LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta, RoomMeta, Sender } from '../types.js'
 import type { RoomState } from './RoomState.js'
 
 /** A membership event as this model got it, whether it applied it or not. */
@@ -63,7 +64,7 @@ type SenderClaim = { from: string } & Partial<Omit<SenderStamp, 'fromMeta'>> & {
 
 const NO_FIELDS: Readonly<Record<string, unknown>> = Object.freeze({})
 /** A member's leave when its room closed, and how a room closes by default. */
-const CLOSED: LeaveCause = ownLeaveCause({ type: 'closed' })
+const CLOSED: LeaveCause = { type: 'closed' }
 
 /** How the members a close takes leave: as the room closed, but a page's
  *  room that closed because its participant was removed takes the others
@@ -369,7 +370,7 @@ class RoomModel {
   applyLeave(id: string, cause: LeaveCause): void {
     this.recording?.push({ kind: 'leave', id })
     const entry = this.members.get(id)
-    if (entry) this.removeEntry(entry, ownLeaveCause(cause))
+    if (entry) this.removeEntry(entry, cause)
     this.owner.onMemberLeft(id, cause, entry?.hidden ?? null)
   }
 
@@ -437,7 +438,6 @@ class RoomModel {
    *  Room-level `onLeave`/`onEmpty` intentionally don't fire: `onClose` is the signal. */
   applyClosed(cause: LeaveCause = CLOSED): boolean {
     if (this.closed) return false
-    cause = ownLeaveCause(cause)
     this._closedCause = cause
     const departed = [...this.members.values()]
     const departure = departureCause(cause)

@@ -272,11 +272,12 @@ export async function onRemove(roomId: string, participantId: string) {
 // Lobby.js
 // Environment: client
 
+import { Abort } from 'telefunc/client'
 import { onRemove } from './Moderation.telefunc'
 
 // Removed participant
-me.onLeave((cause) => {
-  if (cause.type === 'removed') showBanner(cause.reason)
+me.onLeave((err) => {
+  if (err instanceof Abort) showBanner(err.abortValue)
 })
 
 // Moderator
@@ -285,7 +286,7 @@ async function removeParticipant(target) {
 }
 ```
 
-Pass `{ identity, reason }` to remove all of a user's participants. Their `me.onLeave()` receives `{ type: 'removed', reason }`. To keep a user out, check access before returning a room from any telefunction.
+Pass `{ identity, reason }` to remove all of a user's participants. Their `me.onLeave()` gets an `Abort` with the `reason` as its `abortValue`. To keep a user out, check access before returning a room from any telefunction.
 
 ## Run a game loop or a bot on the server
 
@@ -498,17 +499,17 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | `getParticipants()` | The participants. |
 | `getParticipant(id)` | One participant, or `null`. |
 | `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
-| `onJoin(cb)` / `onLeave(cb)` | Someone joined / left. |
+| `onJoin(cb)` / `onLeave(cb)` | Someone joined / left: `cb(participant)` / `cb(participant, err)`. |
 | `subscribe(cb, { track? }?)` | Receive messages sent without a track or on the selected track. |
 | `subscribeBinary(cb, { track? }?)` | Receive `Uint8Array` frames from all tracks or the selected track. |
 | `messages({ signal? }?)` | Read default-track messages and all binary frames with `for await`. Each item has `{ type, data, info }`. |
 | `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | The page's connection to the room dropped / is back. |
-| `onClose(cb)` | Call `cb(cause)` when the room closes or the page's view ends. |
+| `onClose(cb)` | Call `cb(err)` when the room closes or the page's view ends. |
 
 Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
 
-The `onClose()` callback receives `cause.type` of `'closed'` when the room closes. On a page, it can also be `'removed'` if its last participant is removed or `'disconnected'` if its connection ends.
+The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason), or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`.
 
 Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (<Link href="/channel#reconnection">show it in React</Link>; on the server, `true` until the room closes).
 
@@ -526,7 +527,7 @@ Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (<Link h
 | `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
 | `leave()` | Leave the room. |
-| `onLeave(cb)` | Call `cb(cause)` when you leave. The type is `'left'`, `'removed'`, `'closed'`, `'disconnected'`, or `'unknown'` (reason unavailable). |
+| `onLeave(cb)` | Call `cb(err)` when you leave, <Link href="#room">as `room.onClose()` gets it</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
 
 Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
@@ -537,7 +538,7 @@ Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`,
 |---|---|
 | `subscribe(cb, { track? }?)` | Receive this participant's messages sent without a track or on the selected track. |
 | `subscribeBinary(cb, { track? }?)` | Receive this participant's frames from all tracks or the selected track. |
-| `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / this participant left. |
+| `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / this participant left: `cb(err)`. |
 | `onPresence(cb)` | Receive this participant's state or `null`, then updates until they leave. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
 

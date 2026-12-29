@@ -41,10 +41,11 @@ export type {
   WireLeaveCause,
 }
 
-import { ownLeaveCause, removedCause } from './arguments.js'
+import { removedCause } from './leaveCause.js'
 import type { TrackKey } from './binary.js'
 import type { SetChange } from '../utils/sets.js'
-import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta } from '../types.js'
 import type { RoomErrorCode } from './RoomError.js'
 
 type MemberSnapshot = {
@@ -358,7 +359,7 @@ function dmNotice(msg: InboxMessage): Extract<ReliableStubNotice, { __r: 'dm' }>
 
 function leaveCauseFromWire(event: WireLeaveCause): LeaveCause {
   if (event.cause === 'removed') return removedCause(event.reason)
-  return ownLeaveCause({ type: event.cause ?? 'left' })
+  return { type: event.cause ?? 'left' }
 }
 
 function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {

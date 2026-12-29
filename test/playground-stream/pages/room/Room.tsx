@@ -2,6 +2,7 @@ export { Room }
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { abort, close, withContext } from 'telefunc/client'
+import { endOf } from '../endOf'
 import { keepReachable } from '../keepReachable'
 import {
   byteAt,
@@ -265,7 +266,7 @@ const cam = (watchers: string[], watcherCount: number): NamedDemand => ({ track:
 /** Joins through a room the page doesn't keep, and lets go of the member too, without leaving. */
 async function joinAndLetGo(roomId: string, leaves: string[]): Promise<void> {
   const me = await (await onGetRoom(roomId)).join({ meta: { name: 'Dropped' } })
-  me.onLeave((cause) => leaves.push(cause.type))
+  me.onLeave((err) => leaves.push(endOf(err)))
 }
 
 /** Joins the room named in the URL as `Mallory`, then sends what no client library sends, as a hostile page can. */
@@ -424,7 +425,7 @@ function Room() {
     view.onClose(() => (closed = true))
     const me = await view.join({ meta: { name: 'Me' } })
     let myCause: unknown = null
-    me.onLeave((cause) => (myCause = cause))
+    me.onLeave((err) => (myCause = endOf(err)))
     await onRoomTracks(roomId, heavy)
     await pollUntil(() => ({ done: text.some(({ data }) => data === 'before') }))
     setResult(JSON.stringify({ roomId }))
@@ -1229,8 +1230,8 @@ function Room() {
         'Leave with acknowledged DMs pending, and a tab that closes',
         async () => {
           const [roomId, room] = await createRoom('leave-causes')
-          const causes: Array<{ name: unknown; type: string }> = []
-          room.onLeave((member, cause) => causes.push({ name: member.meta.name, type: cause.type }))
+          const causes: Array<{ name: unknown; end: string }> = []
+          room.onLeave((member, err) => causes.push({ name: member.meta.name, end: endOf(err) }))
           const a = await room.join({ meta: { name: 'A' } })
           const b = await room.join({ meta: { name: 'B' } })
           const c = await room.join({ meta: { name: 'C' } })
@@ -1272,7 +1273,7 @@ function Room() {
           member.onChange(() => events.push(`change:${member.meta.status ?? 'here'}:${member.isConnected}`))
           member.onDisconnect(() => events.push(`disconnect:${member.isConnected}`))
           member.onReconnect(() => events.push(`reconnect:${member.isConnected}`))
-          member.onLeave((cause) => events.push(`leave:${cause.type}`))
+          member.onLeave((err) => events.push(`leave:${endOf(err)}`))
         })
         const closerConnected = () =>
           room.snapshot().participants.find((member) => member.meta.name === 'Closer')?.isConnected ?? null
@@ -1359,8 +1360,8 @@ function Room() {
           )
         })
         const me = await room.join({ meta: { name: 'Witness' } })
-        room.onLeave((member, cause) => {
-          events.push(`leave:${member.meta.name}:${cause.type}`)
+        room.onLeave((member, err) => {
+          events.push(`leave:${member.meta.name}:${endOf(err)}`)
           void me.publish(`bye ${member.meta.name}`)
         })
         // The test joins `Mallory` from another tab, which then sends a malformed request, publish or DM reply.
@@ -1499,7 +1500,7 @@ function Room() {
         const room = await onOpenSlowJoinRoom(roomId)
         const events: string[] = []
         room.onJoin((member) => events.push(`join:${member.meta.name}`))
-        room.onLeave((member, cause) => events.push(`leave:${member.meta.name}:${cause.type}`))
+        room.onLeave((member, err) => events.push(`leave:${member.meta.name}:${endOf(err)}`))
 
         // The test joins `Closer` slowly from another tab and closes the tab during the wait.
         // On SSE the server holds the closed tab for reconnectTimeout (60 s), so `Closer` may join, then leave.
@@ -1576,14 +1577,14 @@ function Room() {
           const [closedId, closed] = await createRoom('close-closed')
           const member = await closed.join({ meta: { name: 'Member' } })
           let atLeave: { cause: string; isClosed: boolean; count: number } | null = null
-          member.onLeave((cause) => (atLeave = { cause: cause.type, isClosed: closed.isClosed, count: closed.count }))
+          member.onLeave((err) => (atLeave = { cause: endOf(err), isClosed: closed.isClosed, count: closed.count }))
           const unsubscribe = closed.subscribe(() => {})
           let unsubscribeInOnClose: string | null = null
           let closeCause: unknown = null
           const snapshots: boolean[] = []
           closed.onChange(() => snapshots.push(closed.snapshot().isClosed))
-          closed.onClose((cause) => {
-            closeCause = cause
+          closed.onClose((err) => {
+            closeCause = endOf(err)
             try {
               unsubscribe()
               unsubscribeInOnClose = 'returned'
@@ -1594,7 +1595,7 @@ function Room() {
           const close = await outcome(onCloseRoom(closedId))
           await pollUntil(() => ({ done: closed.isClosed }))
           let lateOnClose: unknown = null
-          closed.onClose((cause) => (lateOnClose = cause))
+          closed.onClose((err) => (lateOnClose = endOf(err)))
           // An onChange and a subscribe added after the close hold no abort listener on their signal.
           const { signal } = new AbortController()
           let lateAbortListeners = 0
@@ -1994,9 +1995,9 @@ function Room() {
           let kicked = false
           let kickCause: unknown = null
           let closed = false
-          me.onLeave((cause) => {
+          me.onLeave((err) => {
             kicked = true
-            kickCause = cause
+            kickCause = endOf(err)
           })
           lobby.onClose(() => (closed = true))
 
@@ -2256,7 +2257,7 @@ function Room() {
         // The page keeps only `me`, not the room it joined through.
         const me = await (await onGetRoom(roomId)).join({ meta: { name: 'Kept' } })
         let left: string | null = null
-        me.onLeave((cause) => (left = cause.type))
+        me.onLeave((err) => (left = endOf(err)))
         const { promise: checked, resolve } = Promise.withResolvers<void>()
         checkKeptMember = resolve
         setResult(JSON.stringify({ roomId }))
@@ -2302,7 +2303,7 @@ function Room() {
           await leaver.leave()
           const stays = await (await onGetRoom(closed)).join({ meta: { name: 'Stays' } })
           const closedLeaves: string[] = []
-          stays.onLeave((cause) => closedLeaves.push(cause.type))
+          stays.onLeave((err) => closedLeaves.push(endOf(err)))
           await onCloseRoom(closed)
           const rejected = await (await onOpenGuardedRoom(guarded)).join({ meta: { name: 'Banned' } }).then(
             () => 'joined',
@@ -2775,26 +2776,24 @@ function Room() {
       {scenario('self-removed', null, 'Remove me, which came from a call on another connection', async () => {
         const roomId = await createRoomId('self-removed')
         const room = await onGetRoom(roomId)
-        /** Writes into the reason it got, which no other listener's shows. */
-        const write = (cause: unknown) => {
-          const note = fieldOf(fieldOf(cause, 'reason'), 'note')
-          if (typeof note === 'object' && note !== null) Object.assign(note, { x: 9 })
-        }
-        const closes: unknown[] = []
-        room.onClose(write)
-        room.onClose((cause) => closes.push(cause))
+        const closes: Array<Error | null> = []
+        room.onClose((err) => closes.push(err))
         const me = await withContext(onJoinAsServer, { channel: { connectionKey: 'me' } })(roomId, 'Me')
-        const leaves: unknown[] = []
-        me.onLeave(write)
-        me.onLeave((cause) => leaves.push(cause))
+        const leaves: Array<Error | null> = []
+        me.onLeave((err) => leaves.push(err))
         await pollUntil(() => ({ done: me.isConnected }))
         await onKick(roomId, me.id, { note: { x: 1 } })
         await pollUntil(() => ({ done: room.isClosed && leaves.length === 1 }))
-        // Added late, each gets the cause at once.
-        room.onClose((cause) => closes.push(cause))
-        me.onLeave((cause) => leaves.push(cause))
+        // Added late, each gets the same error at once.
+        room.onClose((err) => closes.push(err))
+        me.onLeave((err) => leaves.push(err))
         await pollUntil(() => ({
-          result: { leaves, closes, isClosed: room.isClosed },
+          result: {
+            leaves: leaves.map(endOf),
+            closes: closes.map(endOf),
+            isOneError: leaves[0] === leaves[1] && closes[0] === closes[1],
+            isClosed: room.isClosed,
+          },
           done: leaves.length === 2 && closes.length === 2,
         }))
       })}
@@ -2860,9 +2859,9 @@ function Room() {
             closeCause: null,
           }
           room.subscribe((data) => seen.text.push(data))
-          room.onClose((cause) => {
+          room.onClose((err) => {
             seen.closes++
-            seen.closeCause = cause
+            seen.closeCause = endOf(err)
           })
           return () => ({ ...seen, isClosed: room.isClosed })
         }
@@ -2874,7 +2873,7 @@ function Room() {
           seen: ReturnType<typeof watch>,
         ) => {
           let myCause: unknown = null
-          me.onLeave((cause) => (myCause = cause))
+          me.onLeave((err) => (myCause = endOf(err)))
           await onRoomBurst(roomId, 1, 0)
           await pollUntil(() => ({ done: seen().text.length === 1 }))
           await onKick(roomId, me.id)
@@ -2896,7 +2895,7 @@ function Room() {
         alone.onJoin((member) => {
           if (member.meta.name !== 'Pub') return
           pubJoined = true
-          member.onLeave((cause) => (pubCause = cause))
+          member.onLeave((err) => (pubCause = endOf(err)))
         })
         await onPublishOnServer(aloneId)
         await pollUntil(() => ({ done: pubJoined }))
@@ -2971,8 +2970,8 @@ function Room() {
           seen.closes++
           show()
         })
-        me.onLeave((cause) => {
-          seen.cause = cause
+        me.onLeave((err) => {
+          seen.cause = endOf(err)
           show()
         })
         setResult(JSON.stringify({ ready: true }))
@@ -2986,9 +2985,9 @@ function Room() {
         })
 
         const multi = await onJoinAsServer(roomId, 'Multi')
-        let cause: { type: string; reason?: unknown } | null = null
-        multi.onLeave((c) => {
-          cause = c
+        let cause: string | null = null
+        multi.onLeave((err) => {
+          cause = endOf(err)
         })
         await pollUntil(() => ({ done: observer.count >= 1 }))
 
@@ -3123,7 +3122,7 @@ function Room() {
         const memberEvents: string[] = []
         const bot = present(handed.member, 'the handed member')
         bot.onChange(() => memberEvents.push(`change:${bot.meta.name}`))
-        bot.onLeave((cause) => memberEvents.push(`leave:${cause.type}`))
+        bot.onLeave((err) => memberEvents.push(`leave:${endOf(err)}`))
         const counts = [view.count, handed.room.count]
 
         await onHiddenSetMeta(roomId, 'Bot2')
@@ -3151,7 +3150,7 @@ function Room() {
         const { room, members } = await onReturnDeparted(await createRoomId('departed-returned'))
         const causes = members.map((member) => {
           let cause: string | null = null
-          present(member, 'a returned member').onLeave(({ type }) => (cause = type))
+          present(member, 'a returned member').onLeave((err) => (cause = endOf(err)))
           return cause
         })
         const { participants, count } = room.snapshot()
@@ -3178,8 +3177,8 @@ function Room() {
         keepReachable(await onJoinAsServer(roomId, 'Bob'))
 
         const closed = await onCloseRoomWithMember(`e2e-proxy-closed:${crypto.randomUUID()}`)
-        const causes: unknown[] = []
-        present(closed.member, "the closed room's member").onLeave((cause) => causes.push(cause))
+        const causes: string[] = []
+        present(closed.member, "the closed room's member").onLeave((err) => causes.push(endOf(err)))
         setResult(
           JSON.stringify({
             sameMethods,
@@ -3292,11 +3291,11 @@ function Room() {
         const leaves: string[] = []
         let closed = false
         view.subscribe((data) => messages.push(textOf(data)))
-        view.onLeave((member, cause) => leaves.push(`${member.meta.name}:${cause.type}`))
+        view.onLeave((member, err) => leaves.push(`${member.meta.name}:${endOf(err)}`))
         view.onClose(() => (closed = true))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await onRoomWhileAway(roomId, me.id)
         await pollUntil(() => ({ done: view.count === 3 }))
         setResult(JSON.stringify({ roomId }))
@@ -3341,7 +3340,7 @@ function Room() {
         view.onClose(() => (closed = true))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await onRoomOverflow(roomId)
         await pollUntil(() => ({ done: seen.includes('before') }))
         setResult(JSON.stringify({ roomId }))
@@ -3356,7 +3355,7 @@ function Room() {
         const got: string[] = []
         me.listen((data) => got.push(textOf(data).trim()))
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await onParticipantOverflow(roomId, me.id)
         await pollUntil(() => ({ done: got.includes('before') }))
         setResult(JSON.stringify({ roomId }))
@@ -3405,10 +3404,10 @@ function Room() {
       {scenario('meta-flood', null, 'Connected, behind on room events alone', async () => {
         const [roomId, view] = await createRoom('meta-flood')
         let closeCause: unknown = null
-        view.onClose((cause) => (closeCause = cause))
+        view.onClose((err) => (closeCause = endOf(err)))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await onRoomMetaFlood(roomId)
         await pollUntil(() => ({ done: closeCause !== null && myCause !== null }), 150)
         setResult(JSON.stringify({ closeCause, myCause }))
@@ -3423,7 +3422,7 @@ function Room() {
         view.onClose(() => (closed = true))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         const refused = await me.setMeta({ name: 'Me', blob: 'x'.repeat(3 * 1024 * 1024) }).then(
           () => null,
           (err: Error) => err.name,
@@ -3444,7 +3443,7 @@ function Room() {
         view.onClose(() => (closed = true))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await me.publish('before')
         await pollUntil(() => ({ done: received.includes('before') }))
         let receipt: string | null = null
@@ -3472,7 +3471,7 @@ function Room() {
         view.onClose(() => (closed = true))
         const me = await view.join({ meta: { name: 'Me' } })
         let myCause: unknown = null
-        me.onLeave((cause) => (myCause = cause))
+        me.onLeave((err) => (myCause = endOf(err)))
         await onRoomTextCursor(roomId)
         await pollUntil(() => ({ done: cursor.length > 0 }))
         setResult(JSON.stringify({ roomId }))
@@ -3621,7 +3620,7 @@ function Room() {
 
         const [leaveRoomId, leaveView] = await createRoom('hiccup-leave')
         const leaves: string[] = []
-        leaveView.onLeave((member, cause) => leaves.push(`${member.meta.name}:${cause.type}`))
+        leaveView.onLeave((member, err) => leaves.push(`${member.meta.name}:${endOf(err)}`))
         const me = await leaveView.join({ meta: { name: 'Me' } })
         await onFailBackend({ op: 'runOperation', roomId: leaveRoomId, key: 'leave' })
         const firstLeave = await settle(me.leave())
@@ -3638,7 +3637,7 @@ function Room() {
 
         const [lostRoomId, lostView] = await createRoom('hiccup-lost-leave')
         const lostLeaves: string[] = []
-        lostView.onLeave((member, cause) => lostLeaves.push(`${member.meta.name}:${cause.type}`))
+        lostView.onLeave((member, err) => lostLeaves.push(`${member.meta.name}:${endOf(err)}`))
         const leaver = await lostView.join({ meta: { name: 'Leaver' } })
         // The leave commits, but its event never reaches this server, and its reply is lost.
         await onFailBackend({ op: 'deliver', roomId: lostRoomId, key: 'control' })
@@ -3684,7 +3683,7 @@ function Room() {
         const [roomId, room] = await createRoom('hiccup-departed')
         const events: string[] = []
         room.onJoin((member) => events.push(`join:${member.meta.name}`))
-        room.onLeave((member, cause) => events.push(`leave:${member.meta.name}:${cause.type}`))
+        room.onLeave((member, err) => events.push(`leave:${member.meta.name}:${endOf(err)}`))
         // The test joins `Mallory` from another tab, whose malformed request then drops its connection.
         await onFailBackend({ op: 'runOperation', roomId, key: 'leave' })
         await pollUntil(() => ({ result: { roomId, events }, done: events.length === 2 }), 150)
@@ -3761,7 +3760,7 @@ function Room() {
       {scenario('away-join', 'Joining while offline', 'Another member leaves meanwhile', async () => {
         const [roomId, view] = await createRoom('away-join')
         const leaves: unknown[] = []
-        view.onLeave((member, cause) => leaves.push([member.meta.name, cause]))
+        view.onLeave((member, err) => leaves.push([member.meta.name, endOf(err)]))
         await onRoomLeaveWhileJoining(roomId)
         await pollUntil(() => ({ done: view.count === 1 }))
         const { promise: joinStarted, resolve } = Promise.withResolvers<void>()

@@ -12,7 +12,7 @@ import {
   type WireLeaveCause,
 } from '../../shared/protocol.js'
 import type { HoldConfig, RoomMemberRecord, RoomIncarnation } from '../common/protocol.js'
-import type { LeaveCause } from '../../types.js'
+import type { LeaveCause } from '../../shared/leaveCause.js'
 import { assert } from '../../utils/assert.js'
 import { memberMetaMutations } from './meta.js'
 import { runOperation, settledOperation } from './operations.js'

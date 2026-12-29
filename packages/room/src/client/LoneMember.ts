@@ -21,7 +21,8 @@ import { RoomMirror } from './RoomMirror.js'
 import { PresenceWant } from './PresenceWant.js'
 import { heldPresenceChanged, holdMember, ownMember, roomsOf } from './page.js'
 import { assertUsage } from '../utils/assert.js'
-import type { LeaveCause, Sender } from '../types.js'
+import { channelEndCause, type LeaveCause } from '../shared/leaveCause.js'
+import type { Sender } from '../types.js'
 
 /** A participant stub's channel: it relays the stub's notices, and takes no
  *  text publish (one goes as a request). */
@@ -72,7 +73,7 @@ class LoneMember implements PageLink, RoomStateOwner {
     }
 
     end._subscribeLocal('text', (notice) => this.onNotice(notice))
-    end.onClose(() => this.left({ type: 'disconnected' }))
+    end.onClose((err) => this.left(channelEndCause(err)))
     // Held from its channel's open: before it, the channel reads disconnected.
     end.onOpen(() => holdMember(participant))
     end.onDisconnect(() => participant._onDisconnected())

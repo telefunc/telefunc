@@ -21,9 +21,7 @@ import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
-  ownLeaveCause,
   ownDelivered,
-  ownDeliveredCause,
   ownMetaArgument,
   ownMetadata,
   recipientId,
@@ -43,9 +41,9 @@ import type {
   ParticipantSeed,
   TrackWatch,
 } from './protocol.js'
+import { leaveError, type LeaveCause } from './leaveCause.js'
 import type {
   BinaryPublishOptions,
-  LeaveCause,
   LocalParticipant,
   ParticipantMeta,
   PresenceState,
@@ -621,17 +619,20 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     fireAll(this.reconnectListeners, [], this.reportError)
   }
 
-  onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
-    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, this.reportError)
-    return this.register((this.leaveListeners ??= new Listeners()), taking, options)
+  onLeave(callback: (err: Error | null) => void, options?: ListenerOptions): () => void {
+    return this._onLeaveCause((cause) => callback(leaveError(cause)), options)
+  }
+
+  /** @internal As `onLeave()`, with the cause itself, which the wire carries. */
+  _onLeaveCause(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
+    if (this.leftCause) return replayToLateListener(callback, [this.leftCause], options, this.reportError)
+    return this.register((this.leaveListeners ??= new Listeners()), callback, options)
   }
 
   /** @internal */
   _onLeft(cause: LeaveCause): void {
     if (this.leftCause) return
-    const ownedCause = ownLeaveCause(cause)
-    this.leftCause = ownedCause
+    this.leftCause = cause
     this._presence = null
     this.releaseDemand()
     // Held ack DMs will never be handled now, so fail their senders instead of hanging them.
@@ -641,7 +642,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
     // Its `onChange()` listeners see it left before they go.
     this.tellChanged()
-    fireAll(this.leaveListeners, [ownedCause], this.reportError)
+    fireAll(this.leaveListeners, [cause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }
 

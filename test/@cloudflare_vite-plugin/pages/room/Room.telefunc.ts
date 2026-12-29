@@ -32,7 +32,7 @@ export {
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, RoomError, type LeaveCause } from '@telefunc/room'
+import { Room, RoomError } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -184,7 +184,7 @@ async function onCloseHeld(id: string) {
 async function onSubscribeHeld(id: string) {
   bugs = []
   const room = entryOf(heldViews, id)
-  const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   room.subscribe(() => {})
   room.subscribeBinary(() => {}, { track: 'cam' })

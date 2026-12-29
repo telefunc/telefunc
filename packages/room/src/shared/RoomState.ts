@@ -28,7 +28,8 @@ import { assertKnownOptions, senderSnapshot } from './arguments.js'
 import { toggle } from '../utils/sets.js'
 import { RoomView, RoomRemotes } from './RoomView.js'
 import type { MemberWants, RoomDataEvent } from './protocol.js'
-import type { BinaryFrameInfo, LeaveCause } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { BinaryFrameInfo } from '../types.js'
 
 type TrackListenerOptions = ListenerOptions & { track?: string }
 type TrackInfo = ChannelPublishInfo & BinaryFrameInfo & { kind: 'track' }
