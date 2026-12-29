@@ -1,53 +1,40 @@
 import { Link } from '@brillout/docpress'
 
-Anyone who finds your site can call your functions, even without opening your page. So each function decides who may use it. In this chapter, people can create to-dos and delete their own.
+Anyone can call your functions, even without opening your page. Give each to-do an owner and let people see and change only their own.
 
-From here on, the to-dos are in a database, which the examples call `db`. They use [Prisma 8](https://www.prisma.io/docs/orm), and any other library works the same way.
+## Store the to-dos
 
-## Check who's calling
+For the app from <Link href="/start" />, use [Prisma 8](https://www.prisma.io/docs/orm) and Postgres. Start with an empty Postgres database. Set `DATABASE_URL` to its connection URL in each shell you use for the app.
 
-<Link href="/getContext">`getContext()`</Link> returns the `context` you passed to your server. <Link href="/Abort">`throw Abort()`</Link> refuses the call:
+Run these commands from the project root.
 
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
+```shell
+npm install @prisma/orm-postgres pg dotenv
+npm install --save-dev prisma @types/pg
+npx prisma orm init --target postgres --authoring psl --skip-install
+```
 
-import { Abort, getContext } from 'telefunc'
+In `src/prisma/contract.prisma`, keep the capabilities and replace the example models with this one.
 
-export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort() // [!code highlight]
-
-  await db.orm.public.Todo.create({ text, userId: user.id })
+```prisma
+model Todo {
+  id     Int     @id @default(autoincrement())
+  userId String
+  text   String
+  isDone Boolean @default(false)
 }
 ```
 
-Nothing below `throw Abort()` runs. A permission is an `if`, so you can use everything your app knows: a role, a team, a paid plan.
+Generate the types and create the table.
 
-## Check what they're asking for
-
-Being signed in isn't enough to delete a to-do. It also has to be yours:
-
-```ts ts-only
-// src/TodoList.telefunc.ts
-// Environment: server
-
-export async function onDeleteTodo(id: number) {
-  const { user } = getContext()
-  if (!user) throw Abort()
-
-  const todo = await db.orm.public.Todo.first({ id })
-  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
-
-  await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
-}
+```shell
+npx prisma contract emit
+npx prisma db init
 ```
-
-The browser chooses the `id`, so check it. The user comes from your server, so you can rely on it.
 
 ## Write the check once
 
-When several functions start with the same lines, move them into a function of their own:
+<Link href="/getContext">`getContext()`</Link> gives you the user you passed to `serve()`. If there's no user, <Link href="/Abort">`throw Abort()`</Link> stops the call.
 
 ```ts ts-only
 // src/getSignedInUser.ts
@@ -62,11 +49,14 @@ export function getSignedInUser() {
 }
 ```
 
+Replace `src/TodoList.telefunc.ts`. Both functions get the owner's ID from your server.
+
 ```ts ts-only
 // src/TodoList.telefunc.ts
 // Environment: server
 
 import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
 
 export async function onLoad() {
   const user = getSignedInUser()
@@ -75,18 +65,19 @@ export async function onLoad() {
 }
 
 export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
+  const user = getSignedInUser()
   await db.orm.public.Todo.create({ text, userId: user.id })
+  return onLoad() // [!code highlight]
 }
 ```
 
-In your form, call `await onNewTodo(text)` and then `setTodos(await onLoad())` to refresh the list.
+`onNewTodo()` calls `onLoad()` on the server and returns the updated list to your form. Run `npm run dev` and add a to-do. The list starts empty and survives a server restart.
 
 ## Send people to your login page
 
-The value you give to `Abort()` reaches the browser. One <Link href="/onAbort">`onAbort()`</Link> handles it for every call in your app:
+Add these lines above `createRoot(...)` in `src/main.tsx`. One <Link href="/onAbort">`onAbort()`</Link> handles `'signed-out'` for every call.
 
-```ts
+```ts ts-only
 // src/main.tsx
 // Environment: client
 
@@ -99,10 +90,20 @@ onAbort((err) => {
 })
 ```
 
+## Check what they're asking for
+
+For a delete button, the browser sends a to-do ID. Check the owner too. Add this to `src/TodoList.telefunc.ts`.
+
+```ts ts-only
+import { Abort } from 'telefunc'
+
+export async function onDeleteTodo(id: number) {
+  const user = getSignedInUser()
+  const todo = await db.orm.public.Todo.first({ id })
+  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
+
+  return await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
+}
+```
+
 Next, <Link href="/validation">check what people send</Link>.
-
-## See also
-
-- <Link href="/getContext" />
-- <Link href="/Abort" />
-- <Link href="/testing" />
