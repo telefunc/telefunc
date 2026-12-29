@@ -486,7 +486,7 @@ class RoomAuthority {
       }
       return committed
     })
-    for (const handoff of handoffs) void this.handOn(handoff)
+    for (const handoff of handoffs) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** An operation's transaction: a copy answered as kept, which it looks up before the
@@ -698,7 +698,7 @@ class RoomAuthority {
       listWithHead(sql, closed.head, now)
       return handoff
     })
-    if (handoff !== null) void this.handOn(handoff)
+    if (handoff !== null) this.ctx.waitUntil(this.handOn(handoff))
   }
 
   /** Storage only: a server learns at its next check-in that its incarnation went. The
