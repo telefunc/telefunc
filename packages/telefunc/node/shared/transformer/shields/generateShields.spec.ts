@@ -172,8 +172,7 @@ export const onAny = imported.wrap(async (a: string) => {})`,
     'Uint8Array & { length: 32 }',
     "RegExp & { flags: 'g' }",
     'Date & RegExp',
-    "Map<string, string> & Map<string, 'x'>",
-    "Set<string> & Set<'x'>",
+    'Set<string> & Set<number>',
     'string[] & { length: 2 }',
   ])('a type that says more than what the server checks: %s', async (type) => {
     write('narrowed.telefunc.ts', `export async function onCall(a: ${type}) {}`)

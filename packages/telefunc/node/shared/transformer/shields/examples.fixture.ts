@@ -325,6 +325,13 @@ export function onCall(a: Narrowed, b?: 'a' | (string & {}), c?: { at: string } 
     ],
   },
   {
+    name: 'an intersection of types of which one is the narrowest',
+    code: `type Files = { main: File | string } & { main: Blob }
+export function onCall(a: Files, b?: Set<string> & Set<'x'>) {}`,
+    accepted: ["{ main: new File([], 'a') }", "{ main: new File([], 'a') }, new Set(['x'] as const)"],
+    refused: ["{ main: 'a' }", '{ main: new Blob([]) }', "{ main: new File([], 'a') }, new Set(['y'])"],
+  },
+  {
     name: 'an intersection that no value fits',
     code: `type Event = { type: 'created'; id: number } | { type: 'deleted'; reason: string }
 export function onCall(a: Event & { type: 'created' }, b?: (Event & { type: 'other' })[]) {}`,

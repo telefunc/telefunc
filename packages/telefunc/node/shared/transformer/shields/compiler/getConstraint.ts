@@ -54,17 +54,29 @@ async function readIntersection(intersection: IntersectionType, program: Program
   if (!reduced.isIntersectionType()) return reduced
   const members = await reduced.getTypes()
   const areBases = await Promise.all(members.map((member) => isBase(member, program)))
-  const [base, ...otherBases] = members.filter((_, i) => areBases[i])
+  const bases = members.filter((_, i) => areBases[i])
+  const [base] = bases
   if (!base) return reduced
-  const others = members.filter((member) => member !== base)
-  const areBrands = await Promise.all(others.map((other) => isBrand(other, base, checker)))
-  if (otherBases.length === 0 && !areBrands.includes(false)) {
-    if (isPrimitive(base) || base.isTupleType()) return base
-    return reduced
+  if (bases.length === 1) {
+    const brands = members.filter((member) => member !== base)
+    const isBranded = await every(brands, (brand) => isBrand(brand, base, checker))
+    if (isBranded && (isPrimitive(base) || base.isTupleType())) return base
+    if (isBranded) return reduced
+  } else if (bases.length === members.length) {
+    const narrowest = await findNarrowest(bases, checker)
+    if (narrowest) return narrowest
   }
   // No text is a `Date` too
-  if (members.filter(isPrimitive).length === 1) return checker.getNeverType()
+  if (bases.filter(isPrimitive).length === 1) return checker.getNeverType()
   return 'can only be checked by TypeScript'
+}
+
+/** `File & Blob` is a `File`. */
+async function findNarrowest(types: readonly Type[], checker: Checker): Promise<Type | undefined> {
+  const areNarrowest = await Promise.all(
+    types.map((type) => every(types, (other) => checker.isTypeAssignableTo(type, other))),
+  )
+  return types[areNarrowest.indexOf(true)]
 }
 
 async function isBase(type: Type, { checker, namedTypes }: Program): Promise<boolean> {
@@ -98,4 +110,9 @@ function isPrimitive({ flags }: Type): boolean {
 async function some(types: readonly Type[], is: (type: Type) => Promise<boolean>): Promise<boolean> {
   const answers = await Promise.all(types.map(is))
   return answers.includes(true)
+}
+
+async function every(types: readonly Type[], is: (type: Type) => Promise<boolean>): Promise<boolean> {
+  const answers = await Promise.all(types.map(is))
+  return !answers.includes(false)
 }
