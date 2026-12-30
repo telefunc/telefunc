@@ -21,7 +21,7 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 
 The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
 
-A telefunction, or a function that it returns, takes arguments only with `shield()` or TypeScript types (see <Link href="#typescript-automatic" />). Otherwise, calls with arguments are refused.
+A telefunction, or a function that it returns, takes arguments only with `shield()` or TypeScript types (see <Link href="#typescript-automatic" />). Otherwise, a page can't call it with arguments.
 
 
 ## Built-in types
