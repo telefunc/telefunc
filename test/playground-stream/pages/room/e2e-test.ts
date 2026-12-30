@@ -1,4 +1,5 @@
 export {
+  ROOM_CHANNEL_CONFIG,
   testRoom,
   testRoomGuard,
   testRoomFailingBackend,
@@ -25,8 +26,9 @@ import { fieldOf, listOf, numberOf, present, textAt } from '../../../checked'
 import type { NamedDemand } from './demandNames'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
-/** On SSE the server waits out the 60 s reconnectTimeout for a closed tab. */
-const CLOSED_TAB_WAIT = { timeout: 90_000 }
+/** A closed tab leaves its room only after `reconnectTimeout`: long enough for a page whose connection a test cuts. */
+const ROOM_CHANNEL_CONFIG = { reconnectTimeout: 10_000 }
+const CLOSED_TAB_WAIT = { timeout: 40_000 }
 
 type ChatResult = {
   events: string[]

@@ -172,8 +172,8 @@ import { publishMine } from './publishMine'
 type PollResult = { done: boolean; result?: unknown }
 /** The members one room view joins, and the named tracks one member publishes on (docs/pages/room, Reference). */
 const ROOM_VIEW_LIMIT = 4096
-/** 80 s of polls: past the 60 s reconnectTimeout the server waits for a closed tab on SSE. */
-const CLOSED_TAB_POLLS = 400
+/** 40 s of polls: past the reconnectTimeout the server waits for a closed tab. */
+const CLOSED_TAB_POLLS = 200
 
 async function createRoomId(label: string): Promise<string> {
   const roomId = `e2e-${label}:${crypto.randomUUID()}`
@@ -1255,7 +1255,7 @@ function Room() {
           const senderLeft = await outcome(fromLeaving)
           const seconds = (performance.now() - start) / 1000
 
-          // The test joins `Closer` from another tab, then closes it; on SSE the server waits out reconnectTimeout (60 s).
+          // The test joins `Closer` from another tab, then closes it: the server waits out reconnectTimeout.
           await pollUntil(
             () => ({
               result: { roomId, recipientLeft, senderLeft, seconds, causes },
@@ -1505,7 +1505,7 @@ function Room() {
         room.onLeave((member, err) => events.push(`leave:${member.meta.name}:${endOf(err)}`))
 
         // The test joins `Closer` slowly from another tab and closes the tab during the wait.
-        // On SSE the server holds the closed tab for reconnectTimeout (60 s), so `Closer` may join, then leave.
+        // The server holds the closed tab for reconnectTimeout, so `Closer` may join, then leave.
         let settledAt: number | null = null
         await pollUntil(async () => {
           const joins = await onGetSlowJoins(roomId)
@@ -1681,7 +1681,7 @@ function Room() {
 
       {scenario('self-close-released', null, 'After the holding tab closed', async () => {
         const held = `${selfCloseBase}:held`
-        // On SSE the server holds the closed tab for reconnectTimeout (60 s).
+        // The server holds the closed tab for reconnectTimeout.
         await pollUntil(async () => {
           const heldOpen = await onIsOpen(held)
           return { result: { heldOpen }, done: !heldOpen }

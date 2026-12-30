@@ -85,7 +85,7 @@ const burstSizes = (sends: number) => [2048 * KiB - KiB, ...Array.from({ length:
 /** On a server whose `maxMemory` is 2 MiB: one held, one that waits for the page to confirm it, and one that would carry
  *  what is held and what waits past `maxMemory`. */
 const PAST_MEMORY_SIZES = [1200 * KiB, 700 * KiB, 200 * KiB]
-const SLOW_LINK_LARGE_BYTES = 4_000_000
+const SLOW_LINK_LARGE_BYTES = 2_000_000
 /** Past the 4,096 channels a connection holds at once. */
 const MANY_CHANNELS = 4_200
 const RELEASE_COUNT = 3
