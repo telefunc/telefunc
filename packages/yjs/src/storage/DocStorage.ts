@@ -110,7 +110,7 @@ class DocStorage {
   async stop(): Promise<void> {
     this.hurry()
     const timer = setTimeout(() => this.beginNoMore(), TIME_LIMIT_MS)
-    await this.running
+    await this.saved()
     clearTimeout(timer)
     this.beginNoMore()
   }

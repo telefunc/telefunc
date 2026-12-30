@@ -22,12 +22,13 @@ const { setTimeout: sleep } = await import('node:timers/promises')
 const app = new Redis({ host: process.argv[1] })
 const room = await Room.getOrCreate(id)
 let saves = 0
-const open = () =>
+const write = (bytes) => app.set('app:' + id, Buffer.from(bytes))
+const open = (save = write) =>
   Doc.open({
     room,
     name: 'text',
     load: () => app.getBuffer('app:' + id),
-    save: (bytes) => (saves++, app.set('app:' + id, Buffer.from(bytes))),
+    save: (bytes) => (saves++, save(bytes)),
   })`
 
 const OTHER_APP = `${OTHER_SERVER}
@@ -179,14 +180,12 @@ console.log(saves)`,
           String(admin.options.host),
           id,
           `${OTHER_SERVER}
-const save = app.set.bind(app)
-app.set = async (...args) => {
+const doc = await open(async (bytes) => {
   if (await app.exists('locked:' + id)) throw new Error('The database is locked')
-  return await save(...args)
-}
-const doc = await open()
+  await write(bytes)
+})
 const closed = new Promise((resolve) => doc.onClose(resolve))
-await save('opened:' + id, '')
+await app.set('opened:' + id, '')
 await closed
 await sleep(1_000)`,
         )
