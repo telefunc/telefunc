@@ -99,8 +99,9 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
     context: Context,
   ): {
     value: C['result']
-    /** Gives the page `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
-     *  `close` runs once the page dropped `value`, so `close`, `abort` and a channel's listeners must not hold it. */
+    /** Gives the app `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
+     *  `close` runs once the app dropped `value`: `close` and `abort` must never hold it, and a channel's listeners
+     *  only while the app uses it. */
     unwrapped?: true
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
