@@ -202,9 +202,9 @@ class SseTransport implements UpgradeSource {
     this.owner = owner
     // Browsers need HTTPS to stream a request body.
     const inBrowser = isBrowser() || 'importScripts' in globalThis
-    if (inBrowser && new URL(session.url, getHttpBaseUrl()).protocol === 'http:') {
-      this.streamRequest = { tag: 'failed' }
-    }
+    // A worker made from a Blob has no base URL: the app's own `fetch` completes the path.
+    const { protocol } = new URL(session.url, getHttpBaseUrl() ?? 'https://unknown')
+    if (inBrowser && protocol === 'http:') this.streamRequest = { tag: 'failed' }
   }
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming
