@@ -1,6 +1,6 @@
 export { CodeDrawer }
 
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { linesOf } from './utils/highlight'
 
 // The Telefunc code of this board at its shortest: without limits, moderation, drag and drop, or styling.
@@ -170,10 +170,12 @@ const FILES = [
 /** Minimalist high-level server and browser code running this board, side by side. */
 function CodeDrawer({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current
     if (!el) throw new Error('Missing dialog element.')
-    if (!el.open) el.showModal()
+    el.showModal()
+    // Gives the focus back
+    return () => el.close()
   }, [])
   return (
     <dialog

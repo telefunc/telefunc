@@ -2,7 +2,7 @@ export { worker as default }
 export type { Telefunctions }
 
 import { env } from 'cloudflare:workers'
-import { Abort, shield } from 'telefunc'
+import { Abort, config, shield } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
@@ -28,6 +28,9 @@ import { boards, starterTasks, tasks } from './schema'
 import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
 
 type Telefunctions = typeof telefunctions
+
+// Far more than a card needs
+config.maxPayloadSize = '64k'
 
 const db = () => liveDrizzle(drizzle(env.DB))
 

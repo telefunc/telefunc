@@ -1,6 +1,6 @@
 export { TaskModal, errorMessage }
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Abort } from 'telefunc/client'
 import {
   HTTP_URL,
@@ -73,11 +73,15 @@ function TaskModal({
     ),
   ]
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current
     if (!el) throw new Error('Missing dialog element.')
-    if (!el.open) el.showModal()
+    el.showModal()
+    // Gives the focus back
+    return () => el.close()
   }, [])
+
+  useEffect(() => doc?.onError(() => setError('That was too much text at once, so it was undone.')), [doc])
 
   async function run(action: () => Promise<void>) {
     setIsBusy(true)

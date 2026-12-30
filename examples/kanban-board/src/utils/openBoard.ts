@@ -16,9 +16,8 @@ async function openBoard(): Promise<string> {
 }
 
 function newBoard(): void {
-  remember('')
   const url = new URL(location.href)
-  url.searchParams.delete('board')
+  url.searchParams.set('board', '')
   location.assign(url)
 }
 
