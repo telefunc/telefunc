@@ -23,16 +23,15 @@ A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a
 // Environment: server
 
 export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
-  const room: GameRoom = await Room.getOrCreate(gameId, { departureTimeout: KEEP_MS, tail: true })
+  const room: GameRoom = await Room.getOrCreate(gameId)
   const host = await Room.host(room, Game.run) // [!code highlight]
   const isArtist = (id: string | null) => host.meta.phase === 'drawing' && host.meta.artist === id
   Room.allow(room, {
     publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success,
     presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
-    send: (_from, to, request) => to.id === host.id && Request.safeParse(request).success,
+    send: (from, to) => to.id === host.id,
   })
-  const identity = await playerId(visitorKey)
-  const me = await room.join({ identity, selfDelivery: false })
+  const me = await room.join({ identity: await playerId(visitorKey) })
   return { room, me, host }
 })
 ```
@@ -55,16 +54,13 @@ class Game {
   private constructor(room: GameRoom, host: GameHost) {
     this.room = room
     this.host = host
-    const saved = { ...NEW_GAME, ...host.meta }
-    this.state = { ...saved, players: [], ready: [] }
-    for (const player of saved.players) this.players.set(player.id, { ...player })
+    this.state = { ...NEW_GAME, ...host.meta }
     host.listen((message, { from }) => this.answer(from?.identity, message))
   }
 
   private async draw(artist: Player, word: string) {
-    this.word = word
-    this.tell(artist, { turn: this.state.turn, word })
-    await this.phase('drawing', DRAW_MS, { hint: hide(word, 0) })
+    await Room.send(this.room.id, { identity: artist.id }, { word })
+    await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint: hide(word, 0) })
   }
 }
 ```

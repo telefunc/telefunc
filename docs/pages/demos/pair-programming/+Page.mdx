@@ -22,20 +22,13 @@ One function on the server returns everything the page needs:
 // Environment: server
 
 openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
-  const id = roomId ?? nanoid()
-  const saved = env.SavedDoc.getByName(id)
-  if (!roomId) await saved.create()
-  const room: PeopleRoom = await Room.getOrCreate(id)
-  const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
-  const identity = await identityOf(visitorKey)
-  const others = () => {
-    const people = room.getParticipants().filter((person) => person.identity !== identity)
-    return people.map(({ meta }) => meta)
-  }
-  const me = await room.join({ identity, unique: 'replace', meta: await saved.seat(others(), name) })
+  const room: PeopleRoom = await Room.getOrCreate(roomId ?? nanoid())
   Room.allow(room, { presence: true })
+  const identity = await identityOf(visitorKey)
+  const meta = newMember(room.getParticipants().map((p) => p.meta), name)
+  const me = await room.join({ identity, unique: 'replace', meta })
+  const [doc, progress] = await Promise.all([openDoc(room, 'code'), openDoc(room, 'progress')])
   Doc.allow(doc, { edit: true }) // [!code highlight]
-  const by = () => ({ id: me.id, name: me.meta.name })
 
   return {
     room,
@@ -44,8 +37,9 @@ openRoom: shield(RoomToOpen, async ({ roomId, visitorKey, name }) => {
     progress,
     startRun: shield(ProblemId, Code, async (problemId, code) => {
       const startedAt = Date.now()
+      const by = { id: me.id, name: me.meta.name }
       const report: Report = { status: 'running', note: '', results: [], logs: [] }
-      runsOf(progress).set(problemId, { ...report, startedAt, by: by(), code })
+      runsOf(progress).set(problemId, { ...report, startedAt, by, code })
       return startedAt
     }),
   }

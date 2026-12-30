@@ -279,6 +279,7 @@
   font-size: 18px;
 }
 @media (width > 720px) {
+  /* The badge is wider than the arrows' column */
   .feature-soon .feature-text {
     margin-right: 5em;
   }
