@@ -1,7 +1,8 @@
 export { parseSqlite, splitSqlite }
 export type { Ast, Span, Parsed }
 
-import { loadParser } from '#sqlparser'
+import { initSync, parse_sql } from '#sqlparser'
+import { getWasm } from '#sqlparser-wasm'
 import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
 import { tokensOf } from './tokens.js'
@@ -18,6 +19,12 @@ type Parsed = { statements: Ast[]; offsetOf: (start: Span['start']) => number }
 
 /** What the parser reads in place of a piece of the text. */
 type Edit = { start: number; end: number; text: string }
+
+// SQLite drivers plan a statement synchronously, before it runs.
+function loadParser(): Parser {
+  initSync({ module: getWasm() })
+  return { parse_sql }
+}
 
 /** `text` as the parser reads it, or `null` when it can't. */
 function parseSqlite(text: string): Parsed | null {

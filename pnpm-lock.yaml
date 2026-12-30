@@ -336,13 +336,6 @@ importers:
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/live:
-    dependencies:
-      '@guanmingchiu/sqlparser-ts':
-        specifier: 0.63.0
-        version: 0.63.0
-      libpg-query:
-        specifier: 18.2.4
-        version: 18.2.4
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20260730.1
@@ -353,6 +346,9 @@ importers:
       '@electric-sql/pglite-socket':
         specifier: 0.2.19
         version: 0.2.19(@electric-sql/pglite-age@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pg_hashids@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pg_ivm@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pg_textsearch@0.0.18(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pg_uuidv7@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pgtap@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite-pgvector@0.0.17(@electric-sql/pglite@0.5.16))(@electric-sql/pglite@0.5.16)
+      '@guanmingchiu/sqlparser-ts':
+        specifier: 0.63.0
+        version: 0.63.0
       '@prisma/orm-family-sql':
         specifier: 8.0.1
         version: 8.0.1(@prisma/orm-framework@8.0.1(typescript@7.1.2))(@prisma/orm-toolchain@8.0.1(@prisma/cli-engine@0.12.5(@prisma/management-api-sdk@1.128.0))(@prisma/orm-framework@8.0.1(typescript@7.1.2))(typescript@7.1.2))(typescript@7.1.2)
@@ -392,6 +388,9 @@ importers:
       kysely:
         specifier: 0.29.8
         version: 0.29.8
+      libpg-query:
+        specifier: 18.2.4
+        version: 18.2.4
       pg:
         specifier: ^8.23.1
         version: 8.23.1
