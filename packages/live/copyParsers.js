@@ -39,17 +39,17 @@ function copyWasm(from, to, name) {
   const wasm = readFileSync(new URL(name, from))
   writeFileSync(new URL(name, to), wasm)
 
-  // Server bundlers follow a literal URL when they collect files for deployment.
+  // Node.js, and tools that collect the files of a deployment: they follow a literal URL.
   const url = `new URL('./${name}', import.meta.url)`
   writeLoader('wasm.js', "import { readFileSync } from 'node:fs'", `readFileSync(${url})`)
 
   // Workers receive a compiled module and can't compile bytes themselves.
   writeLoader('wasm.workerd.js', `import wasm from './${name}'`, 'wasm')
 
-  // Next.js with webpack turns the file URL into a browser URL.
+  // A bundler moves the code away from the file.
   const encoded = brotliCompressSync(wasm).toString('base64')
   writeLoader(
-    'wasm.webpack.js',
+    'wasm.bundled.js',
     "import { brotliDecompressSync } from 'node:zlib'",
     `brotliDecompressSync(Buffer.from('${encoded}', 'base64'))`,
   )

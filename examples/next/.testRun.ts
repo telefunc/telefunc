@@ -5,6 +5,8 @@ export { testRun }
 function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
   run(cmd, {
     serverIsReadyMessage: 'Ready in',
+    // `next dev` warns when the CI machine's disk is busy.
+    tolerateError: (log) => log.logText.includes('Slow filesystem detected'),
     /* Debug Next.js in GitHub Actions:
     debug: true,
     additionalTimeout: 240 * 1000,
