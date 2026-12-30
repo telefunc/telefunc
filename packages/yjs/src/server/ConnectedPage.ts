@@ -4,13 +4,12 @@ export type { ServerChannel }
 import type { ParticipantMeta } from '@telefunc/room'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
-import * as Y from 'yjs'
 import { CaretFeed } from '../carets/CaretFeed.js'
 import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
-import { applyEdit, isTakenBack, isWatch, readCarets, refusalMessage } from '../shared/pageMessages.js'
-import { askRule, type DocPermissions, type Rule } from './permissions.js'
-import { Servers } from './Servers.js'
+import { isTakenBack, isWatch, readCarets, refusalMessage } from '../shared/pageMessages.js'
+import type { ReceivedEdits } from './ReceivedEdits.js'
+import { askRule, type DocPermissions, type EditRule } from './permissions.js'
 
 type ServerChannel = ReturnType<ServerReplacerContext['createChannel']>
 
@@ -35,7 +34,7 @@ class ConnectedPage {
   carets?: CaretFeed
 
   constructor(
-    private readonly doc: Y.Doc,
+    private readonly edits: ReceivedEdits,
     readonly channel: Pick<ServerChannel, 'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'>,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
@@ -52,8 +51,8 @@ class ConnectedPage {
     if (this.takeCarets(message)) return
     const { edit } = this.permissions
     if (!edit) return
-    if (edit === true) return this.apply(message)
-    const applied = this.decided.then(() => this.applyAllowed(message, edit))
+    if (edit === true) return this.edits.apply(message, this)
+    const applied = this.decided.then(() => this.decide(message, edit))
     this.decided = applied.catch(() => {})
     return applied
   }
@@ -75,35 +74,15 @@ class ConnectedPage {
     return true
   }
 
-  private async applyAllowed(message: Uint8Array, edit: Rule): Promise<void> {
+  private async decide(message: Uint8Array, edit: EditRule): Promise<void> {
     if (isTakenBack(message)) {
       this.isTakingBack = false
       return
     }
     if (this.isTakingBack) return
-    const { isAllowed } = await askRule(edit)
-    if (isAllowed) {
-      this.apply(message)
-      return
-    }
+    if (await this.edits.applyIfAllowed(message, this, edit)) return
     this.isTakingBack = true
-    this.sendEdit(refusalMessage(this.doc))
-  }
-
-  /** An edit that builds on one the doc lacks is dropped: no event tells of it, and everyone would load it. */
-  private apply(message: Uint8Array): void {
-    const { store } = this.doc
-    const { pendingStructs, pendingDs } = store
-    store.pendingStructs = null
-    store.pendingDs = null
-    try {
-      applyEdit(this.doc, message, { origin: this })
-    } finally {
-      store.pendingStructs = null
-      store.pendingDs = null
-      if (pendingStructs) Y.applyUpdateV2(this.doc, pendingStructs.update, Servers)
-      if (pendingDs) Y.applyUpdateV2(this.doc, pendingDs, Servers)
-    }
+    this.sendEdit(refusalMessage(this.edits.doc))
   }
 
   sendEdit(message: Uint8Array): void {

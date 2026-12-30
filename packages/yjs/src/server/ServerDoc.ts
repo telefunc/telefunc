@@ -14,6 +14,7 @@ import { DocStorage } from '../storage/DocStorage.js'
 import { ConnectedPage, type ServerChannel } from './ConnectedPage.js'
 import type { Doc, DocHome } from './Doc.js'
 import { HeldDocs } from './HeldDocs.js'
+import { ReceivedEdits } from './ReceivedEdits.js'
 import type { DocPermissions } from './permissions.js'
 import { Servers } from './Servers.js'
 
@@ -31,6 +32,7 @@ const UNUSED_MS = 10_000
  *  hands. It sends them to the pages and to the other servers, once per tick. */
 class ServerDoc {
   private readonly doc = new Y.Doc()
+  private readonly receivedEdits = new ReceivedEdits(this.doc)
   /** Settles once the doc holds what is stored of it and what the other servers have. */
   readonly opening: Promise<void>
   private isOpening = true
@@ -199,7 +201,7 @@ class ServerDoc {
 
   /** Keeps the page in step with the doc and returns the largest edit the servers can share. */
   connect({ channel, page: id, held }: PageConnection, permissions: DocPermissions): number {
-    const page = new ConnectedPage(this.doc, channel, permissions, {
+    const page = new ConnectedPage(this.receivedEdits, channel, permissions, {
       onCaret: (caret) => {
         const [me, , state] = caret
         if (state === null || this.servers.allowsCaret(id, me)) this.carets.setAt(page, caret)
