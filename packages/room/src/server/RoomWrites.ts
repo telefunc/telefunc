@@ -1,7 +1,7 @@
 export { RoomWrites, runAfterHook }
 export type { FramedPublish, MemberActor }
 
-import type { ValueShield } from 'telefunc'
+import { Abort, type ValueShield } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { CommitOptions, CommitTarget, LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -9,6 +9,7 @@ import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import {
   type ChannelPublishAck,
+  type ServerBroadcastEnd,
   handleCallbackBug,
   createDeferred,
   isChannelOverflowError,
@@ -240,7 +241,7 @@ class RoomWrites {
   }
 
   /** Whether the room allows a presence a page sent for `from`. */
-  allowsPresence(from: string, presence: PresenceState): boolean {
+  allowsPresence(end: ServerBroadcastEnd, from: string, presence: PresenceState): boolean {
     const allowed = this.owner.permissions?.presence
     if (allowed === undefined) warnPresenceNotDeclared(this.owner.roomId)
     if (typeof allowed !== 'function') return allowed === true
@@ -253,8 +254,8 @@ class RoomWrites {
       assertAllowed(this.owner, 'presence', answer)
       return true
     } catch (err) {
-      // Reports a bug; `false` or an `Abort()` is the app refusing it
-      toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
+      if (err instanceof Abort) end._abortFromCallback(err)
+      else toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
       return false
     }
   }

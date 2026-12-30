@@ -9,18 +9,14 @@ const blobDownloadReplacer: StreamingReplacerType<BlobDownloadResponseContract, 
   prefix: SERIALIZER_PREFIX_BLOB_DOWNLOAD,
   detect: isBlobDownload,
   replace: (value, context) => {
-    const {
-      metadata: streamMetadata,
-      close,
-      abort,
-    } = context.sendStream(() => blobDownloadReplacer.createProducer(value))
+    const { metadata: streamMetadata, abort } = context.sendStream(() => blobDownloadReplacer.createProducer(value))
     const internal = getBlobDownloadInternal(value)
     const metadata = {
       ...streamMetadata,
       type: internal.type,
       ...(internal.size !== undefined && internal.size >= 0 ? { size: internal.size } : {}),
     }
-    return { metadata, close, abort }
+    return { metadata, close() {}, abort }
   },
   createProducer: (value) => createStreamProducer(getBlobDownloadInternal(value).stream),
 }

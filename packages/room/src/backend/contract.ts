@@ -54,9 +54,11 @@ export type {
   RoomSubscriptionSource,
 }
 
+import type { OrderedSends } from './OrderedSends.js'
+import type { PlannedOperations } from './PlannedOperations.js'
+import type { SignRounds } from './SignRounds.js'
 import type { reportLaneLost } from '../server/common/config.js'
 import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
-import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
@@ -83,8 +85,9 @@ type RoomPlaneKit = {
   DIRECTORY_PAGE_SIZE: number
   cellSelection: typeof cellSelection
   retainedSelection: typeof retainedSelection
-  recordOperation: typeof recordOperation
-  beforeOperation: typeof beforeOperation
+  OrderedSends: typeof OrderedSends
+  PlannedOperations: typeof PlannedOperations
+  SignRounds: typeof SignRounds
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
   isMessageLane: typeof isMessageLane
@@ -110,8 +113,7 @@ type EveryTrackLane = { kind: 'binary-all'; member: string }
  *  seq of its own (member, track) lane. */
 type EveryMemberLane = { kind: 'binary-track'; track: string }
 
-/** Subscribe-only: the presence its incarnation's servers relay, which no
- *  commit carries and nothing stores. */
+/** Subscribe-only: unordered presence relays, without commits or replay. */
 type PresenceLane = { kind: 'presence' }
 
 type RoomHead = {
@@ -441,10 +443,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult>
   /** Runs `operation`'s plan while `inc` is open, and applies the writes
    *  of the run it validates:
-   *  - The plan may run more than once. Redis runs it in this process, again after
-   *    a run read a cell it hadn't read yet, and again from the start when a cell
-   *    it read changed before the writes applied. Cloudflare and memory run it
-   *    once, where the room's state lives.
+   *  - The plan may run more than once. Redis and Postgres rerun it in this
+   *    process when it needs another cell or a cell changed before the writes
+   *    applied. Cloudflare and memory run it once, where the room's state lives.
    *  - In a run, a cell the executor hasn't read yet reads as absent.
    *  - `tx.cell()` reads the state the operation found, never the run's own writes.
    *  - Only the validated run's writes are applied, all at once; none if the plan throws.
@@ -478,9 +479,9 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *  step calls it, where each call that finds the store away waits for it and goes again. */
   readonly forSteps?: RoomDriver
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
-   *  open, keeping it only as a copy: it writes nothing, keeps no order between
-   *  senders, and may lose it: the `seq` its subscribers get tells neither a loss
-   *  nor an order. Rejects when it couldn't hand `payload` on: Room retries once,
+   *  open. Presence changes no Room state and creates no retained frame or replay
+   *  history. The transport may temporarily store a copy for live delivery.
+   *  Its `seq` tells neither a loss nor an order. If handoff fails, Room retries once,
    *  then waits for another change or request. */
   relay(roomId: string, inc: string, payload: Uint8Array): Promise<void>
   /** Throws the `ChannelOverflowError` the write of `payload` on `lane` that `kept` names

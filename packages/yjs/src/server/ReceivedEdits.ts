@@ -3,7 +3,7 @@ export { ReceivedEdits }
 import * as Y from 'yjs'
 import { applyEdit } from '../shared/pageMessages.js'
 import type { ConnectedPage } from './ConnectedPage.js'
-import { askRule, type EditRule } from './permissions.js'
+import { askRule, type Answer, type EditRule } from './permissions.js'
 import { Servers } from './Servers.js'
 
 /** Applies the edits of pages to the doc. An `edit` rule can read the doc with the edit first, in a copy. Copying a
@@ -24,8 +24,8 @@ class ReceivedEdits {
     applyPageEdit(this.doc, message, page)
   }
 
-  /** Whether `rule` allowed the edit, which is applied then. */
-  async applyIfAllowed(message: Uint8Array, page: ConnectedPage, rule: EditRule): Promise<boolean> {
+  /** What `rule` answered. The edit is applied if that's `true`. */
+  async applyIfAllowed(message: Uint8Array, page: ConnectedPage, rule: EditRule): Promise<Answer> {
     let after: Y.Doc | undefined
     let changesInCopy = 0
     const take = () => {
@@ -38,12 +38,12 @@ class ReceivedEdits {
         return after
       },
     }
-    const { isAllowed } = await askRule(() => rule(edit))
-    if (!isAllowed) return false
+    const answer = await askRule(() => rule(edit))
+    if (answer !== true) return answer
     // First, as the app can change the doc again in answer to the edit
     if (after && this.changes === changesInCopy) this.copy = after
     this.apply(message, page)
-    return true
+    return answer
   }
 
   /** With the edit in `message`. While one rule has the kept copy, another one gets a new one. */

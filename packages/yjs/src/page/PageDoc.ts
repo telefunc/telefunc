@@ -73,8 +73,8 @@ class PageDoc extends Y.Doc {
     return this.changeListeners.add(callback, options)
   }
 
-  /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or `leave()`, an `Abort` once the page may
-   *  not read it any longer, or a `NetworkError` if the connection is gone. After that one, call your telefunction again:
+  /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or `leave()`, an `Abort` if the call was aborted
+   *  or the page lost read access, or a `NetworkError` if disconnected. After that one, call your telefunction again:
    *  it returns this same doc, open again. An error after `leave()` says that your last edits may be lost. On a server, a
    *  `NetworkError` if it missed edits while disconnected. */
   readonly onClose = (callback: (err: Error | null) => void, options?: ListenerOptions): (() => void) => {

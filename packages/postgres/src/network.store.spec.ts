@@ -1,0 +1,143 @@
+import { docker } from '../test/setup.js'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterEach, describe, expect, inject, it, vi } from 'vitest'
+import postgres from 'postgres'
+import { config } from 'telefunc'
+import { forwarder } from '../../redis/test/forwarder.js'
+import { backend, pool, ready, stores } from '../test/stores.js'
+
+afterEach(() => {
+  config.broadcast = {}
+})
+
+for (const { host, version } of stores) {
+  describe(`Postgres ${version}`, () => {
+    for (const direction of ['toStore', 'toClient'] as const) {
+      it(`answers once when the connection drops with bytes held ${direction}`, async () => {
+        const proxy = await forwarder()
+        proxy.to(host, 5432)
+        const route = { key: crypto.randomUUID(), kind: 'text' } as const
+        const seen: number[] = []
+        const sender = backend(pool('127.0.0.1', proxy.port))
+        const receiver = backend(pool(host))
+        const sub = receiver.subscribe(route, { deliver: (_, info) => seen.push(info.seq) }, route.key)
+        try {
+          await ready(sub)
+          await sender.publish(route, 'first')
+          await vi.waitFor(() => expect(seen).toHaveLength(1))
+          proxy.hold(direction)
+          const answer = sender.publish(route, 'second')
+          await proxy.until(() => proxy.waiting(direction))
+          if (direction === 'toClient') await vi.waitFor(() => expect(seen).toHaveLength(2))
+          proxy.to('')
+          proxy.flow(direction)
+          await sleep(200)
+          proxy.to(host, 5432)
+          const second = await answer
+          const last = await sender.publish(route, 'last')
+          await vi.waitFor(() => expect(seen.slice(1)).toEqual([second.seq, last.seq]))
+        } finally {
+          await sub.unsubscribe()
+          proxy.close()
+        }
+      })
+    }
+
+    it('rejects a send left unanswered past the reconnect timeout with an uncertain outcome', async () => {
+      const proxy = await forwarder()
+      proxy.to(host, 5432)
+      const route = { key: crypto.randomUUID(), kind: 'text' } as const
+      const server = backend(pool('127.0.0.1', proxy.port))
+      try {
+        await server.publish(route, 'first')
+        config.broadcast = { reconnectTimeout: 200 }
+        proxy.hold('toClient')
+        const sent = server.publish(route, 'held')
+        await proxy.until(() => proxy.waiting('toClient'))
+        proxy.to('')
+        await expect(sent).rejects.toMatchObject({ outcome: 'may-have-run' })
+      } finally {
+        proxy.close()
+      }
+    })
+
+    it('refuses another format and a role without permission to create a schema', async () => {
+      const admin = pool(host)
+      await admin.query(
+        'drop schema if exists telefunc cascade; create schema telefunc; create table telefunc.other (id int)',
+      )
+      const route = { key: 'denied', kind: 'text' } as const
+      await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied', outcome: 'not-run' })
+      await admin.query('drop schema telefunc cascade; create role "OrderService" login password \'test\'')
+      await expect(backend(pool(host, 5432, 'OrderService')).publish(route, '')).rejects.toMatchObject({
+        code: 'denied',
+      })
+      await admin.query('create schema telefunc authorization "OrderService"')
+      const app = pool(host, 5432, 'OrderService')
+      await backend(app).publish(route, 'ok')
+      await backend(app).publish(route, 'again')
+      await admin.query('drop schema telefunc cascade')
+    })
+  })
+}
+
+it('releases waiting publishes when a Postgres.js listener stops answering', async () => {
+  const store = stores[0]
+  if (!store) throw new Error('No database')
+  const proxy = await forwarder()
+  proxy.to(store.host, 5432)
+  const app = postgres({ host: '127.0.0.1', port: proxy.port, user: 'postgres', password: 'test' })
+  const server = backend(app)
+  await app.end()
+  const route = { key: 'held', kind: 'text' } as const
+  async function stall() {
+    config.broadcast = { reconnectTimeout: 500 }
+    proxy.hold('toClient')
+    server.subscribe(route, { deliver() {} }, 'waiting')
+    await expect(server.publish(route, 'blocked')).rejects.toMatchObject({ outcome: 'not-run' })
+    proxy.flow('toClient')
+    config.broadcast = {}
+  }
+  try {
+    await stall()
+    const active = server.subscribe({ ...route, key: 'active' }, { deliver() {} }, 'active')
+    await ready(active)
+    await stall()
+    await vi.waitFor(() => expect(active.state()).toBe('ready'), 5000)
+    await server.publish(route, 'back')
+    await active.unsubscribe()
+  } finally {
+    proxy.close()
+  }
+}, 10_000)
+
+it('refuses a transaction pool that does not keep a listening session', async () => {
+  const store = stores.at(-1)
+  if (!store) throw new Error('No Postgres store')
+  const id = docker(
+    'run',
+    '-d',
+    '--label',
+    inject('postgresRun'),
+    '-e',
+    `DB_HOST=${store.host}`,
+    '-e',
+    'DB_NAME=postgres',
+    '-e',
+    'DB_USER=postgres',
+    '-e',
+    'DB_PASSWORD=test',
+    '-e',
+    'AUTH_TYPE=scram-sha-256',
+    '-e',
+    'POOL_MODE=transaction',
+    '-e',
+    'IGNORE_STARTUP_PARAMETERS=extra_float_digits,statement_timeout,options',
+    'edoburu/pgbouncer:latest',
+  )
+  const host = docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', id)
+  const app = pool(host)
+  await vi.waitFor(async () => expect((await app.query('select 1')).rowCount).toBe(1), 10_000)
+  const server = backend(app)
+  await expect(server.publish({ key: 'pool', kind: 'text' }, 'test')).rejects.toMatchObject({ code: 'denied' })
+})

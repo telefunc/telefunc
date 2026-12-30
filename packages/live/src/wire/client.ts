@@ -203,9 +203,9 @@ class ClientLive<T> implements Live<T> {
     callOnce(callbacks)
   }
 
-  /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
+  /** Only a lost channel needs a refetch. A server close or abort ends the live query. */
   private onChannelClose(err: Error | null, opened: boolean, listening: AbortSignal): void {
-    if (err instanceof Abort) {
+    if (err === null || err instanceof Abort) {
       void this.end(err, (channel) => channel.close())
       return
     }

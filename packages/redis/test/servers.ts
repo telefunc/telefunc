@@ -2,6 +2,7 @@
 // store's records the specs read or write.
 export {
   atAnotherServer,
+  atDocumentServer,
   joinedByAnotherServer,
   incarnationOf,
   hostingLease,
@@ -35,6 +36,11 @@ process.exit(0)
     cwd,
   })
   return stdout.trim().split('\n')
+}
+
+/** A document's server also has the app's own connection for its load and save callbacks. */
+function atDocumentServer(host: string, id: string, work: string) {
+  return atAnotherServer(host, id, `const app = new Redis({ host: process.argv[1] })\n${work}`)
 }
 
 /** A participant that another server joined to room `id` with `options` under its own lease, which it then left

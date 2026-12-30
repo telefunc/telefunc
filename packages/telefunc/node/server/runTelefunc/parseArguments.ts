@@ -54,7 +54,7 @@ function parseArguments(call: Call): ParsedArguments {
     const forget = gcRegistry.register(handedOut, close)
     requestContext.onClose(forget)
     requestContext.onCallFailed(close)
-    requestContext.responseAbort.onAbort(abort)
+    requestContext.responseAbort.track({ close, abort })
     shields.set(handedOut, shield)
     return handedOut
   }

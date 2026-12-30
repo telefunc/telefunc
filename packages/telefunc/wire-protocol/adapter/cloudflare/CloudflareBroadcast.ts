@@ -231,7 +231,8 @@ class CloudflareBroadcast implements BroadcastDriver {
   ): Promise<PublishResult> {
     const { key, kind, payload, id } = request
     const route = { key, kind }
-    const info = sequences.next(key, Date.now())
+    const info = sequences.next(key, Date.now(), { lastAwake: servers.last })
+    servers.remember(info)
     const lossy = isLossy(payload)
     const delivery: BroadcastDelivery = { routes: [route], payload, info, id }
     let mode: Forwarding['mode'] = 'settled'

@@ -11,8 +11,8 @@ export {
   renumberParams,
 }
 
-import { wasm } from '#libpg-query-wasm'
-import { loadModule, parseSync, scanSync } from 'libpg-query'
+import { getWasm } from '#libpg-query-wasm'
+import { loadModule, parseSync, scanSync } from '#libpg-query'
 import { fromClauseIn, parenthesizedIn, topLevelFromIn, type StatementToken } from '../../core/dialect.js'
 import type { Node } from '../../core/tree.js'
 import { assert } from '../../util/assert.js'
@@ -22,7 +22,7 @@ const ENCODER = new TextEncoder()
 const DECODER = new TextDecoder()
 
 function loadParser(): Promise<void> {
-  return processWide(`libpg-query ${import.meta.url}`, () => loadModule({ wasm }))
+  return processWide(`libpg-query ${import.meta.url}`, () => loadModule({ wasm: getWasm() }))
 }
 
 /** The statements of `text`, or `null` when Postgres's own parser rejects it (the database will report why). */

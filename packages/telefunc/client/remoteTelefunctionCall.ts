@@ -61,7 +61,7 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     result = startCall({ id, args, abort, options }, client)
   }
   setAbortController(result, abort.controller)
-  addAsyncGeneratorInterface(result, abort.controller)
+  addAsyncGeneratorInterface(result)
   return result
 }
 

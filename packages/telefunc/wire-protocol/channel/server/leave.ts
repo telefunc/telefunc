@@ -46,5 +46,7 @@ async function handleChannelLeaveRequest(
   } finally {
     clearTimeout(deadline)
     reader.letGo()
+    // Node lets go of a request at its body's end, and a proxy can send the requests of many pages on one connection.
+    readable?.resume()
   }
 }

@@ -549,7 +549,7 @@ class ServerBroadcastEnd extends ServerChannel {
       return this.sendAckRes(seq, err.message, ACK_STATUS.OVERFLOW)
     }
     if (isShieldValidationError(err)) {
-      return this.sendAckRes(seq, err.message, ACK_STATUS.SHIELD_ERROR)
+      return this.sendShieldError(seq, err.issues)
     }
     super.answerFailed(seq, err)
   }

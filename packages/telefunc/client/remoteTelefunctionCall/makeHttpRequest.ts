@@ -7,9 +7,9 @@ import { parseResponse } from '../../wire-protocol/values/client/response/parse.
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import type { LazyResponseTypes } from '../extensions.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
-import { throwAbortError, throwBugError } from './errors.js'
+import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
-import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
@@ -99,16 +99,13 @@ async function makeHttpRequest(callContext: {
     assert('abort' in parsed)
     throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, (parsed as { ret: unknown }).ret)
   } else if (statusCode === STATUS_CODE_INTERNAL_SERVER_ERROR) {
-    const errMsg = await getErrMsg(STATUS_BODY_INTERNAL_SERVER_ERROR, response, callContext)
-    throwBugError(errMsg)
+    const body = await response.text()
+    assertUsage(body === STATUS_BODY_INTERNAL_SERVER_ERROR, wrongInstallation({ method, callContext }))
+    throwBugError()
   } else if (statusCode === STATUS_CODE_SHIELD_VALIDATION_ERROR) {
-    const errMsg = await getErrMsg(
-      STATUS_BODY_SHIELD_VALIDATION_ERROR,
-      response,
-      callContext,
-      ' (if enabled: https://telefunc.com/log)',
-    )
-    throw new ShieldValidationError(errMsg)
+    const issues = parseShieldIssues(await response.text())
+    assertUsage(issues, wrongInstallation({ method, callContext }))
+    throw makeShieldError(issues)
   } else if (STATUS_CODES_SERVER_AWAY.has(statusCode)) {
     throw new ConnectionError()
   } else if (statusCode === STATUS_CODE_MALFORMED_REQUEST) {
@@ -174,13 +171,11 @@ function wrongInstallation({
   return msg.join('')
 }
 
-async function getErrMsg(
-  errMsg: typeof STATUS_BODY_INTERNAL_SERVER_ERROR | typeof STATUS_BODY_SHIELD_VALIDATION_ERROR,
-  response: Response,
-  callContext: { telefuncUrl: string },
-  errMsgAddendum: ' (if enabled: https://telefunc.com/log)' | '' = '',
-) {
-  const responseBody = await response.text()
-  assertUsage(responseBody === errMsg, wrongInstallation({ method, callContext }))
-  return `${errMsg} — see server logs${errMsgAddendum}` as const
+function parseShieldIssues(body: string): ShieldIssue[] | null {
+  if (body === STATUS_BODY_SHIELD_VALIDATION_ERROR) return []
+  try {
+    const { error, issues }: { error: string; issues: ShieldIssue[] } = JSON.parse(body)
+    if (error === STATUS_BODY_SHIELD_VALIDATION_ERROR) return issues
+  } catch {}
+  return null
 }

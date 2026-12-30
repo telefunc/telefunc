@@ -30,6 +30,7 @@ import type {
 import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
+import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
@@ -139,10 +140,10 @@ class ResponseValues {
 
   /** A replaced value's `abort` ends it with the response, but for a channel an earlier response carried: this
    *  response fails, and the channel stays with its page. */
-  onReplaced({ value, abort }: { value: unknown; abort: (abortError: AbortError) => void }): void {
+  onReplaced(lifetime: ValueLifetime, value: unknown): void {
     const channel = getResponseChannel(value)
     if (channel?._wasRegistered) this.carriesAnEarlierChannel = true
-    else this.run.requestContext.responseAbort.onAbort(abort)
+    else this.run.requestContext.responseAbort.track(lifetime)
   }
 
   /** The response, serialized as `text`: what it carries starts, unless it can't go. */
@@ -159,8 +160,8 @@ class ResponseValues {
         ].join(' '),
       )
     }
-    // Its page left while the telefunction ran: nobody gets this response.
-    if (requestContext.abortSignal.aborted) {
+    // The page left or the call already answered with an Abort.
+    if (requestContext.abortSignal.aborted || requestContext.responseAbort.aborted) {
       requestContext.responseAbort.abort()
       return { type: 'text', body: text }
     }
@@ -218,7 +219,7 @@ class ResponseValues {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
-      close() {},
+      close: () => producer.cancel(),
       abort: (abortError: AbortError) => {
         if (!this.started) producer.cancel(abortError)
       },
