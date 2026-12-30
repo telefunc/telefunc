@@ -26,7 +26,9 @@ With [Postgres.js](https://github.com/porsager/postgres), install `@telefunc/pos
 import postgres from 'postgres'
 import { installPostgres } from '@telefunc/postgres'
 
-const sql = postgres(process.env.DATABASE_URL)
+const url = process.env.DATABASE_URL
+if (!url) throw new Error('Set DATABASE_URL')
+const sql = postgres(url)
 installPostgres(sql)
 ```
 

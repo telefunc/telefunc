@@ -173,8 +173,10 @@ it('reports a gap before reopening when even the lane expired during the outage'
     await vi.waitFor(() => expect(sub.state()).toBe('away'))
     await backend(app).publish(route, 'missing')
     await sleep(30_000)
-    await app.query('update telefunc.lanes set forget_at = 0 where name = $1', [channel('broadcast', route.key)])
+    const lane = [channel('broadcast', route.key)]
+    await app.query('update telefunc.lanes set forget_at = 0 where name = $1', lane)
     await app.query('select telefunc.collect(100)')
+    expect((await app.query('select from telefunc.lanes where name = $1', lane)).rowCount).toBe(0)
     proxy.to(store.host, 5432)
     await vi.waitFor(() => expect(sub.state()).toBe('ready'), 5000)
     expect(seen).toEqual(['gap'])
