@@ -5,6 +5,12 @@ import { integerColumn, type SqlStore } from './sqlStorage.js'
 
 const BLOCK_SIZE = 65_536
 type Block = { mark: OrderingInfo; end: number }
+type NextOptions = {
+  undo?: (() => void)[]
+  blockSize?: number
+  /** The key's last ordering before this object slept, where it is known. */
+  lastAwake?: OrderingInfo
+}
 
 /** Reserves sequence numbers in SQLite and spends them in memory. Transactions can undo
  *  their in-memory changes. */
@@ -18,14 +24,10 @@ class SequenceBlocks {
     )
   }
 
-  next(
-    key: string,
-    now: number,
-    { undo, blockSize = BLOCK_SIZE }: { undo?: (() => void)[]; blockSize?: number } = {},
-  ): OrderingInfo {
+  next(key: string, now: number, { undo, blockSize = BLOCK_SIZE, lastAwake }: NextOptions = {}): OrderingInfo {
     const block = this.blocks.get(key)
     this.remember(key, block, undo)
-    const mark = nextOrdering(block?.mark ?? this.last(key), now)
+    const mark = nextOrdering(block?.mark ?? lastAwake ?? this.last(key), now)
     if (block === undefined || mark.seq > block.end) {
       const end = mark.seq + blockSize - 1
       this.sql.exec(
