@@ -72,7 +72,7 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/load.telefunc.ts' }),
     responseState: (_key, init) => init(),
     page: 'page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
     isRoot: false,
   }
   const serialized = {
@@ -469,6 +469,7 @@ async function roundTrip(
         ...id,
         abort,
         requestCloseHandlers: [],
+        usesChannels: false,
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
         callAgain: () => Promise.reject(new Error('Unexpected call again')),

@@ -92,8 +92,8 @@ class BackendCall {
 
 /** A write step that failed with a proof that it wrote nothing: a `not-run`
  *  `BackendError`, or a size refusal, which a store raises only before its step's first
- *  write. Redis refuses a commit's payload before it sends the commit, and a commit
- *  waiting for a new subscription before its turn. */
+ *  write. Redis refuses a commit's payload before it sends the commit, and a commit that
+ *  would wait past the memory limit before its turn. */
 function unwritten(error: unknown): boolean {
   return (error instanceof BackendError && error.outcome === 'not-run') || isChannelOverflowError(error)
 }

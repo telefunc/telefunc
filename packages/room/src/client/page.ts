@@ -1,8 +1,8 @@
 export {
-  ownMember,
   holdMember,
   letGoOfMember,
   holdsMember,
+  roomOfHeld,
   heldConnection,
   heldConnectionChanged,
   heldPresence,
@@ -24,9 +24,6 @@ function createGlobalObject() {
     /** The members the page holds, joined through any of its rooms or held
      *  through their own channel, by id. */
     heldMembers: new Map<string, ClientParticipant>(),
-    /** The subset of `heldMembers` whose channel has opened, so
-     *  `heldConnection` reads its `isConnected`. */
-    connectedMembers: new Set<string>(),
     /** The page's rooms, each showing a member the page holds as the
      *  page's own connection and presence. */
     rooms: new Set<WeakRef<ClientRoomHandle>>(),
@@ -40,19 +37,12 @@ declare module '../utils/getGlobalObject.js' {
     'client/page.ts': ReturnType<typeof createGlobalObject>
   }
 }
-const { heldMembers, connectedMembers, rooms, roomHolds } = getGlobalObject('client/page.ts', createGlobalObject)
-
-/** Registers `member` as owned by this page from creation, before its channel opens, so
- *  server snapshots never clobber its presence. */
-function ownMember(member: ClientParticipant): void {
-  heldMembers.set(member.id, member)
-}
+const { heldMembers, rooms, roomHolds } = getGlobalObject('client/page.ts', createGlobalObject)
 
 /** The page holds `member` from now on, until it leaves, and its rooms
  *  show the page's own connection to it. */
 function holdMember(member: ClientParticipant): void {
-  ownMember(member)
-  connectedMembers.add(member.id)
+  heldMembers.set(member.id, member)
   heldConnectionChanged(member.id, null)
 }
 
@@ -60,15 +50,18 @@ function holdMember(member: ClientParticipant): void {
 function letGoOfMember(member: ClientParticipant): void {
   if (heldMembers.get(member.id) !== member) return
   heldMembers.delete(member.id)
-  connectedMembers.delete(member.id)
 }
 
 function holdsMember(id: string): boolean {
   return heldMembers.has(id)
 }
 
+/** The room of participant `id`, while this page holds it. */
+function roomOfHeld(id: string): string | undefined {
+  return heldMembers.get(id)?._roomId
+}
+
 function heldConnection(id: string): boolean | null {
-  if (!connectedMembers.has(id)) return null
   return heldMembers.get(id)?.isConnected ?? null
 }
 

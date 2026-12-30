@@ -1,48 +1,68 @@
-import { config } from 'telefunc/client'
+import { Abort, config, NetworkError } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TelefuncClientExtension } from 'telefunc/client'
-import { createDecoder } from 'lib0/decoding'
 import * as Y from 'yjs'
-import { DOC_PREFIX } from './contracts.js'
-import type { DocContract } from './contracts.js'
-import { readMessage, updateMessage } from './syncMessages.js'
-import { whileHeld } from './whileHeld.js'
+import { keepLost, takeLost } from './page/lostDocs.js'
+import { PageDoc } from './page/PageDoc.js'
+import { PageEdits } from './page/PageEdits.js'
+import { DOC_PREFIX, SERVER_FELL_BEHIND } from './shared/contracts.js'
+import type { DocContract } from './shared/contracts.js'
+import { whileHeld } from './shared/whileHeld.js'
 
 const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
-  revive({ channelId, guid, update, maxFrameBytes }, context) {
-    const doc = new Y.Doc({ guid })
+  revive({ channelId, roomId, guid, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
-    Y.applyUpdate(doc, update, channel)
+    const lost = takeLost(guid, edits)
+    const pageEdits = lost ?? new PageEdits(new PageDoc(roomId, guid), channel, edits)
+    const { doc } = pageEdits
+    if (!lost || lost.reconnect(channel, edits, update)) {
+      Y.applyUpdate(doc, update, channel)
+      doc._open(channel)
+    } else {
+      channel.abort(SERVER_FELL_BEHIND)
+    }
 
-    doc.on('update', (update, origin) => {
-      if (origin === channel || channel.isClosed) return
-      try {
-        void channel.sendBinary(updateMessage(update))
-      } catch (err) {
-        // Too large to send: the page's later edits build on this one, so none would arrive
-        channel.abort()
-        throw err
-      }
-    })
     channel.listenBinary(
-      whileHeld(doc, (doc, message) => {
-        readMessage(doc, createDecoder(message), { origin: channel })
+      whileHeld(pageEdits, (pageEdits, message) => {
+        if (!pageEdits.doc._carets.receive(message)) pageEdits.receive(message)
       }),
     )
-    // How Yjs tells the page that nothing syncs the doc any longer
-    channel.onClose(whileHeld(doc, (doc) => doc.destroy()))
+    let isClosedByPage = false
+    channel.onClose(
+      whileHeld(pageEdits, (pageEdits, err) => {
+        if (isClosedByPage) err = null
+        connectionEnded(pageEdits, err)
+      }),
+    )
+    const destroy = whileHeld(doc, (doc) => doc.destroy())
 
     return {
       value: doc,
       // Yjs compares docs by identity, as in `new UndoManager(doc)`
       unwrapped: true,
       async close() {
+        isClosedByPage = true
+        // Its connection was lost: no call opens it again
+        if (channel.isClosed) destroy()
         await channel.close()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),
     }
   },
+}
+
+/** For good after a `close()` or an `Abort`, else until a telefunction returns the doc again. */
+function connectionEnded(pageEdits: PageEdits, err: Error | null): void {
+  const { doc } = pageEdits
+  if (err instanceof Abort && err.abortValue === SERVER_FELL_BEHIND) err = new NetworkError(SERVER_FELL_BEHIND, true)
+  if (!err || err instanceof Abort) {
+    doc._close(err)
+    return
+  }
+  keepLost(pageEdits)
+  // Else it didn't open: its edits are too large to send
+  if (!doc.isClosed) doc._lose(err)
 }
 
 config.extensions.push({

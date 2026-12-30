@@ -1,40 +1,22 @@
 export {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
-  MSG,
-  OBS_MSG,
-  wireSubject,
+  wireSourceSubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
   swallowedErrors,
-  markSwallowed,
+  end,
   isRxSubject,
 }
-export type {
-  ObservableMetadata,
-  SubjectMetadata,
-  ObservableContract,
-  SubjectContract,
-  SubjectMessage,
-  ObservableMessage,
-}
+export type { ObservableContract, SubjectContract, SubjectMessage, ObservableMessage }
 
 import type { TypeContract, ChannelBase, ValueShield } from 'telefunc'
 import { Abort } from 'telefunc/client'
-import { tetherTo, untether } from 'telefunc/__internal'
-import type { Subject, Subscriber } from 'rxjs'
-import { Observable, isObservable, type Subscription } from 'rxjs'
-import { isObject } from './isObject.js'
-import { assert } from './assert.js'
+import { Observable, Subject, type Subscription, isObservable, type Observer, type Subscriber } from 'rxjs'
 
-/** WeakSet of errors that `onUnhandledError` handlers may use to suppress
- *  telefunc-originated errors. Populated by markSwallowed() before any call
- *  to subject.error()/sub.error() in the wire layer. */
+/** Errors of Telefunc's own, which `onUnhandledError` handlers may use to suppress them. */
 const swallowedErrors = new WeakSet<object>()
-function markSwallowed(err: unknown) {
-  assert(isObject(err))
-  swallowedErrors.add(err)
-}
 
 const SERIALIZER_PREFIX_OBSERVABLE = '!TelefuncObservable:'
 const SERIALIZER_PREFIX_SUBJECT = '!TelefuncSubject:'
@@ -44,18 +26,9 @@ function isRxSubject(value: unknown): value is Subject<unknown> {
   return isObservable(value) && typeof (value as Subject<unknown>).next === 'function'
 }
 
-type ObservableMetadata = {
-  channelId: string
-}
-
-type SubjectMetadata = {
-  channelId: string
-}
-
-type ObservableContract = TypeContract<Observable<unknown>, Observable<unknown>, ObservableMetadata>
-type SubjectContract = TypeContract<Subject<unknown>, Subject<unknown>, SubjectMetadata>
-
-// === Subject protocol ===
+type Metadata = { channelId: string }
+type ObservableContract = TypeContract<Observable<unknown>, Observable<unknown>, Metadata>
+type SubjectContract = TypeContract<Subject<unknown>, Subject<unknown>, Metadata>
 
 const MSG = {
   SUBSCRIBE: 's',
@@ -72,297 +45,267 @@ type SubjectMessage =
   | { t: typeof MSG.ERROR }
   | { t: typeof MSG.COMPLETE }
 
-// === Observable protocol ===
+/** `id`: the subscription it is about, as each one of an Observable runs on its own. */
+type ObservableMessage = SubjectMessage & { id: number }
 
-const OBS_MSG = {
-  SUBSCRIBE: 's',
-  UNSUBSCRIBE: 'u',
-  NEXT: 'n',
-  ERROR: 'e',
-  COMPLETE: 'c',
-} as const
-
-type ObservableMessage =
-  | { t: typeof OBS_MSG.SUBSCRIBE; id: number }
-  | { t: typeof OBS_MSG.UNSUBSCRIBE; id: number }
-  | { t: typeof OBS_MSG.NEXT; id: number; v: unknown }
-  | { t: typeof OBS_MSG.ERROR; id: number }
-  | { t: typeof OBS_MSG.COMPLETE; id: number }
+type SubjectChannel = ChannelBase<SubjectMessage, SubjectMessage>
+type ObservableChannel = ChannelBase<ObservableMessage, ObservableMessage>
 
 // === Subject wiring ===
 
-/**
- * Wire a Subject to a channel. Symmetric — both sides use the same function.
- *
- * - Overrides `_subscribe` to send MSG.SUBSCRIBE/MSG.UNSUBSCRIBE when local
- *   code subscribes/unsubscribes.
- * - On MSG.SUBSCRIBE from remote: creates a real `subject.subscribe()` that
- *   forwards values to the channel.
- * - On MSG.NEXT/ERROR/COMPLETE from remote: calls `subject.next/error/complete`
- *   directly. The re-entrancy guard prevents the forwarding subscription from
- *   echoing back to the originating channel.
- * - On channel close: just unsubscribes. Does NOT error the Subject — that's
- *   the caller's responsibility (reviver/replacer) because only they know
- *   whether the Subject is safe to terminate (per-request vs potentially shared).
- */
-function wireSubject(
-  subject: Subject<unknown>,
-  channel: ChannelBase<SubjectMessage, SubjectMessage>,
-  /** Only on the server: the page trusts what the server sends. */
-  shield?: ValueShield,
-) {
-  let isProcessingRemote = false
-  /** From the call of `close()` on, nothing more comes in: neither a value nor a new subscription to forward to. */
-  const wire: WireState = { closing: false, remoteSub: null }
-  let localSubscriberCount = 0
+const NOTHING = Symbol('nothing')
 
-  const remoteSubscribe = () => {
-    if (wire.remoteSub) return
-    wire.remoteSub = subject.subscribe({
-      next(v) {
-        if (channel.isClosed || isProcessingRemote) return
-        channel.send({ t: MSG.NEXT, v })
-      },
-      error(err) {
-        if (channel.isClosed || isProcessingRemote) return
-        if (err instanceof Abort) {
-          channel.abort(err.abortValue, err.message)
-          return
-        }
-        console.error('[telefunc:rxjs] Subject error:', err)
-        channel.send({ t: MSG.ERROR })
+function joinSubject(channel: SubjectChannel, shield?: ValueShield) {
+  /** The other end's value until `sender` gets it: that one isn't sent back, but what the app answers is. */
+  let received: unknown = NOTHING
+
+  const sender: Observer<unknown> = {
+    next(v) {
+      if (Object.is(v, received)) {
+        received = NOTHING
+        return
+      }
+      if (!channel.isClosed) channel.send({ t: MSG.NEXT, v })
+    },
+    error(err) {
+      if (channel.isClosed) return
+      if (err instanceof Abort) {
+        channel.abort(err.abortValue, err.message)
+        return
+      }
+      console.error('[telefunc:rxjs] Subject error:', err)
+      channel.send({ t: MSG.ERROR })
+    },
+    complete() {
+      if (!channel.isClosed) channel.send({ t: MSG.COMPLETE })
+    },
+  }
+
+  const receive = (subject: Subject<unknown>, msg: SubjectMessage) => {
+    switch (msg.t) {
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (!read) break
+        received = read.value
+        subject.next(read.value)
+        received = NOTHING
+        break
+      }
+      // The channel closes first, so that `sender` doesn't send the end back.
+      case MSG.ERROR:
         void channel.close()
-      },
-      complete() {
-        if (channel.isClosed || isProcessingRemote) return
-        channel.send({ t: MSG.COMPLETE })
+        end(subject, new Error('Internal error — see logs'))
+        break
+      case MSG.COMPLETE:
         void channel.close()
-      },
-    })
-    untether(wire.remoteSub) // only the app's subscriptions hold the Subject
+        subject.complete()
+        break
+    }
   }
 
-  const remoteUnsubscribe = () => {
-    wire.remoteSub?.unsubscribe()
-    wire.remoteSub = null
-  }
+  return { sender, receive }
+}
 
-  const origInternalSubscribe = (subject as any)._subscribe.bind(subject)
-  ;(subject as any)._subscribe = function (subscriber: any) {
-    const subscription = origInternalSubscribe(subscriber)
-    if (subscription.closed) return subscription
-
-    tetherTo(subscriber, subject) // also one made through `pipe()`
-    localSubscriberCount++
-    if (localSubscriberCount === 1 && !channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
-
-    subscription.add(() => {
-      untether(subscriber) // the app may keep it
-      localSubscriberCount--
-      if (localSubscriberCount === 0 && !channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
-    })
-
-    return subscription
-  }
-
-  // If the Subject already has observers (subscribed before wiring), notify
-  // the remote so it creates a remoteSub and starts forwarding values.
-  if (subject.observed && !channel.isClosed) {
-    localSubscriberCount = 1
-    channel.send({ t: MSG.SUBSCRIBE })
+/** Other channels can share the app's `subject`, so a channel that closes doesn't end it. */
+function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, shield?: ValueShield) {
+  const { sender, receive } = joinSubject(channel, shield)
+  // Once the other end has used the Subject, it needs to hear how it ends even between subscriptions.
+  const ends = { error: sender.error, complete: sender.complete }
+  let subscription: Subscription | undefined
+  const observe = (observer: Partial<Observer<unknown>>) => {
+    if (channel.isClosed || subscription?.closed) return
+    subscription?.unsubscribe()
+    subscription = subject.subscribe(observer)
   }
 
   channel.listen((msg) => {
-    if (wire.closing && (msg.t === MSG.NEXT || msg.t === MSG.SUBSCRIBE)) return
-    isProcessingRemote = true
-    try {
-      switch (msg.t) {
-        case MSG.SUBSCRIBE:
-          remoteSubscribe()
-          break
-        case MSG.UNSUBSCRIBE:
-          remoteUnsubscribe()
-          break
-        case MSG.NEXT:
-          deliver(msg.v, subject, shield)
-          break
-        case MSG.ERROR: {
-          const err = new Error('Internal error — see logs')
-          markSwallowed(err)
-          subject.error(err)
-          void channel.close()
-          break
-        }
-        case MSG.COMPLETE:
-          subject.complete()
-          void channel.close()
-          break
-      }
-    } finally {
-      isProcessingRemote = false
+    if (msg.t === MSG.SUBSCRIBE) return observe(sender)
+    if (msg.t === MSG.UNSUBSCRIBE) {
+      observe(ends)
+      if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE })
+      return
     }
+    receive(subject, msg)
+    if (!subscription) observe(ends)
   })
+  channel.onClose(() => subscription?.unsubscribe())
 
-  channel.onClose(() => {
-    remoteUnsubscribe()
+  return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
+}
+
+// The channel holds its Subject only while the app listens, so one that the app lost can be collected.
+// A function of its own, as closures that see the Subject would hold it.
+function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown>>, shield?: ValueShield) {
+  const { sender, receive } = joinSubject(channel, shield)
+  /** `unanswered`: how often it stopped listening and the source hasn't confirmed it. */
+  const listener: { active?: Subject<unknown>; unanswered: number } = { unanswered: 0 }
+  channel.listen((msg) => {
+    if (msg.t === MSG.UNSUBSCRIBE) {
+      listener.unanswered--
+      return
+    }
+    // Until then, a value is one for a listener that is gone
+    if (msg.t === MSG.NEXT && (!listener.active || listener.unanswered > 0)) return
+    const subject = listener.active ?? idle.deref()
+    if (subject && !subject.closed) receive(subject, msg)
   })
+  channel.onClose((err) => {
+    const subject = idle.deref()
+    if (subject && !subject.closed) end(subject, err)
+  })
+  return { sender, listener }
+}
 
-  return wireLifetime(channel, wire)
+function reviveSubject(channel: SubjectChannel, shield?: ValueShield) {
+  const subject = new Subject<unknown>()
+  const { sender, listener } = listenForSubject(channel, new WeakRef(subject), shield)
+  // The first subscriber, so what the app's subscribers emit in turn is sent after the value they got.
+  const sending = subject.subscribe(sender)
+  sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
+
+  const stopListening = () => {
+    if (subject.observed || !listener.active) return
+    listener.active = undefined
+    if (channel.isClosed) return
+    listener.unanswered++
+    channel.send({ t: MSG.UNSUBSCRIBE })
+  }
+
+  const { subscribe, unsubscribe } = subject
+  Object.assign(subject, {
+    // `pipe()` and `asObservable()` subscribe through it too
+    subscribe(...args: Parameters<typeof subscribe>) {
+      const subscription = subscribe.apply(subject, args)
+      if (subscription.closed) return subscription
+      if (!listener.active) {
+        listener.active = subject
+        if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE })
+      }
+      // A React effect that runs again subscribes anew in the same turn: it goes on listening
+      subscription.add(() => void setTimeout(stopListening))
+      return subscription
+    },
+    unsubscribe() {
+      unsubscribe.call(subject)
+      void channel.close()
+      stopListening()
+    },
+  })
+  Object.defineProperty(subject, 'observed', { get: observed })
+
+  return { value: subject, unwrapped: true, ...channelEnds(channel) } as const
+}
+
+/** RxJS's own getter counts `sender` too. */
+function observed(this: Subject<unknown>) {
+  return this.observers?.length > 1
 }
 
 // === Observable wiring ===
 
-/**
- * Wire the SOURCE Observable (replacer side — owns the original Observable).
- *
- * Listens for multiplexed subscription requests. Each OBS_MSG.SUBSCRIBE
- * creates a fresh observable.subscribe() — matching rxjs per-subscription semantics.
- */
-function wireSourceObservable(
-  observable: Observable<unknown>,
-  channel: ChannelBase<ObservableMessage, ObservableMessage>,
-) {
+function wireSourceObservable(observable: Observable<unknown>, channel: ObservableChannel) {
   const subscriptions = new Map<number, Subscription>()
-  /** From the call of `close()` on, no value goes and no subscription starts. */
-  const wire: WireState = { closing: false }
-
-  const unsubAll = () => {
-    for (const sub of subscriptions.values()) sub.unsubscribe()
-    subscriptions.clear()
-  }
 
   channel.listen((msg) => {
+    const { id } = msg
     switch (msg.t) {
-      case OBS_MSG.SUBSCRIBE: {
-        if (wire.closing) break
-        const id = msg.id
-        const sub = observable.subscribe({
+      case MSG.SUBSCRIBE: {
+        // A forged page can repeat an id: the subscription it replaced would never end
+        if (channel.isClosed || subscriptions.has(id)) break
+        const subscription = observable.subscribe({
           next(v) {
-            if (channel.isClosed) return
-            channel.send({ t: OBS_MSG.NEXT, id, v })
+            if (!channel.isClosed) channel.send({ t: MSG.NEXT, id, v })
           },
-          error(v) {
-            subscriptions.delete(id)
+          error(err) {
             if (channel.isClosed) return
-            if (v instanceof Abort) {
-              channel.abort(v.abortValue, v.message)
+            if (err instanceof Abort) {
+              channel.abort(err.abortValue, err.message)
               return
             }
-            console.error('[telefunc:rxjs] Observable error:', v)
-            channel.send({ t: OBS_MSG.ERROR, id })
+            console.error('[telefunc:rxjs] Observable error:', err)
+            channel.send({ t: MSG.ERROR, id })
           },
           complete() {
-            subscriptions.delete(id)
-            if (channel.isClosed) return
-            channel.send({ t: OBS_MSG.COMPLETE, id })
+            if (!channel.isClosed) channel.send({ t: MSG.COMPLETE, id })
           },
         })
-        subscriptions.set(id, sub)
+        subscriptions.set(id, subscription)
+        subscription.add(() => subscriptions.delete(id)) // at once if it ended already
         break
       }
-      case OBS_MSG.UNSUBSCRIBE:
-        subscriptions.get(msg.id)?.unsubscribe()
-        subscriptions.delete(msg.id)
+      case MSG.UNSUBSCRIBE:
+        subscriptions.get(id)?.unsubscribe()
         break
     }
   })
-
   channel.onClose(() => {
-    unsubAll()
+    for (const subscription of subscriptions.values()) subscription.unsubscribe()
   })
 
-  return wireLifetime(channel, wire)
+  return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-/**
- * Wire the PROXY Observable (reviver side — reconstructs an Observable from a channel).
- *
- * Each subscribe() sends OBS_MSG.SUBSCRIBE with a unique id, triggering a fresh
- * server-side subscription. Messages are routed by id.
- */
-function wireProxyObservable(
-  channel: ChannelBase<ObservableMessage, ObservableMessage>,
-  /** Only on the server: the page trusts what the server sends. */
-  shield?: ValueShield,
-) {
-  const subscribers = new Map<number, Subscriber<unknown>>()
+function reviveObservable(channel: ObservableChannel, shield?: ValueShield) {
+  /** Each with its Observable, which can't be collected, closing the channel, while somebody listens to it. */
+  const listening = new Map<number, { subscriber: Subscriber<unknown>; observable: Observable<unknown> }>()
   let nextId = 0
-  /** From the call of `close()` on, a value that comes is dropped; an end, and the close's own, still reach each
-   *  subscriber. */
-  const wire: WireState = { closing: false }
 
   channel.listen((msg) => {
-    const sub = subscribers.get(msg.id)
-    if (!sub) return
-    if (wire.closing && msg.t === OBS_MSG.NEXT) return
+    const subscriber = listening.get(msg.id)?.subscriber
+    if (!subscriber) return
     switch (msg.t) {
-      case OBS_MSG.NEXT:
-        deliver(msg.v, sub, shield)
-        break
-      case OBS_MSG.ERROR: {
-        const err = new Error('Internal error — see logs')
-        markSwallowed(err)
-        sub.error(err)
-        subscribers.delete(msg.id)
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (read) subscriber.next(read.value)
         break
       }
-      case OBS_MSG.COMPLETE:
-        sub.complete()
-        subscribers.delete(msg.id)
+      case MSG.ERROR:
+        end(subscriber, new Error('Internal error — see logs'))
+        break
+      case MSG.COMPLETE:
+        subscriber.complete()
         break
     }
   })
 
-  channel.onClose((err) => {
-    if (subscribers.size === 0) return
-    for (const sub of subscribers.values()) {
-      if (err) {
-        markSwallowed(err)
-        sub.error(err)
-      } else {
-        sub.complete()
-      }
-    }
-    subscribers.clear()
-  })
-
-  const observable = new Observable<unknown>((subscriber) => {
+  // Not an arrow function: one that named the Observable would keep it, as the channel's listener shares its scope.
+  const value = new Observable<unknown>(function (subscriber) {
     const id = nextId++
-    subscribers.set(id, subscriber)
-    if (!channel.isClosed) channel.send({ t: OBS_MSG.SUBSCRIBE, id })
-    const stop = () => {
-      untether(subscriber) // the app may keep it
-      subscribers.delete(id)
-      if (!channel.isClosed) channel.send({ t: OBS_MSG.UNSUBSCRIBE, id })
+    listening.set(id, { subscriber, observable: this })
+    if (!channel.isClosed) channel.send({ t: MSG.SUBSCRIBE, id })
+    const unlisten = channel.onClose((err) => end(subscriber, err)) // at once if it's closed already
+    return () => {
+      listening.delete(id)
+      unlisten()
+      if (!channel.isClosed) channel.send({ t: MSG.UNSUBSCRIBE, id })
     }
-    tetherTo(stop, observable) // also one made through `pipe()`
-    return stop
   })
 
-  return { observable, ...wireLifetime(channel, wire) }
+  return { value, unwrapped: true, ...channelEnds(channel) } as const
 }
 
-type WireState = {
-  closing: boolean
-  /** A Subject's subscription that forwards its values to the remote side. */
-  remoteSub?: Subscription | null
+/** Null where the page sent a value of the wrong type, which is logged: an error would end the subscription. */
+function readNext(value: unknown, shield: ValueShield | undefined): { value: unknown } | null {
+  if (!shield) return { value }
+  return shield.read('next', value)
+}
+
+function end(observer: Observer<unknown>, err: Error | null) {
+  if (err) {
+    swallowedErrors.add(err)
+    observer.error(err)
+  } else {
+    observer.complete()
+  }
 }
 
 // Out of the wired value's scope: the GC registry holds `close()` until the value is collected, which a `close()` that
 // kept the value would prevent.
-/** A value of the wrong type is dropped and logged: an error would end the subscription, for others too. */
-function deliver(value: unknown, to: Subject<unknown> | Subscriber<unknown>, shield: ValueShield | undefined): void {
-  if (!shield) return to.next(value)
-  const read = shield.read('next', value)
-  if (read) to.next(read.value)
-}
-
-function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
+function channelEnds(channel: SubjectChannel | ObservableChannel) {
   return {
     async close() {
-      wire.closing = true
-      wire.remoteSub?.unsubscribe()
-      wire.remoteSub = null
       await channel.close()
     },
     abort(abortError: { abortValue: unknown }) {

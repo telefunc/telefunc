@@ -2,6 +2,7 @@ export {
   metaAfter,
   readRoomMeta,
   readRoomMetaSeq,
+  roomMetaSeqOf,
   writeRoomMeta,
   dropReplacedMetaGenerations,
   memberMetaMutations,
@@ -30,6 +31,7 @@ import type { MemberMetaUpdate, RoomCtrlEnvelope, RoomMetaEntry, RoomMetaUpdate 
 import type { RoomConfigRecord, RoomMemberRecord, RoomIncarnation, RoomIncarnationId } from '../common/protocol.js'
 import type { ParticipantMeta, RoomMeta } from '../../types.js'
 import {
+  holdsClaims,
   MEMBER_META_CELL_PREFIX,
   META_CELL_PREFIX,
   META_DROP_CELL_PREFIX,
@@ -249,7 +251,12 @@ async function readMetaWhole(store: RoomStore, roomId: string, inc: string): Pro
 async function readRoomMetaSeq(store: RoomStore, roomId: string, inc: string): Promise<number | null> {
   const read = await store.reads.readCells(roomId, inc, { keys: [META_SEQ_CELL_KEY] })
   if (read.kind === 'stale-incarnation') return null
-  const seq = read.cells.get(META_SEQ_CELL_KEY)
+  return roomMetaSeqOf(read.cells)
+}
+
+/** How many writes the stored meta reflects, by its counter among `cells`. */
+function roomMetaSeqOf(cells: ReadonlyMap<string, Uint8Array>): number {
+  const seq = cells.get(META_SEQ_CELL_KEY)
   if (seq === undefined) return 0
   return decodeCellCounter(seq).value
 }
@@ -327,8 +334,8 @@ async function writeRoomMeta(
 /** Each generation a replace marked, a page per exchange and a `ROOM_PLAN_SLICE_MS`
  *  slice per turn, its mark going with its last page, and the pending flag with the last
  *  mark's, at the version read with the marks. A marked generation stopped being
- *  `meta:gen` in the exchange that marked it, so whoever finishes a mark, a meta write
- *  or the heartbeat, drops no live key. */
+ *  `meta:gen` in the exchange that marked it, so whichever meta write finishes a mark
+ *  drops no live key. */
 async function dropReplacedMetaGenerations(store: RoomStore, room: RoomIncarnationId): Promise<void> {
   // A page read that fails after a page's delete fails the drop as the delete may have.
   const read = await store.reads.readCells(room.id, room.inc, { prefix: META_DROP_CELL_PREFIX })
@@ -379,7 +386,12 @@ function memberMetaMutations(id: string, meta: ParticipantMeta): CellMutation[] 
   return metaEntriesAt(meta, 0).map((entry) => metaKeyMutation(prefix, entry))
 }
 
-type SetMemberMetaArgs = { id: string; write: MemberMetaWrite }
+type SetMemberMetaArgs = {
+  id: string
+  write: MemberMetaWrite
+  /** The claims the write requires (`RoomWrites.claims`). */
+  claims: string[]
+}
 type MemberMetaWritten = {
   update: MemberMetaUpdate
   event: Extract<RoomCtrlEnvelope, { __r: 'p-meta' }>
@@ -391,11 +403,11 @@ type MemberMetaWritten = {
  *  leave with. New keys are placed at the write's own `metaSeq`. */
 const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberMetaWritten | 'gone'> = {
   name: 'setMemberMeta',
-  plan(tx, { id, write }) {
+  plan(tx, { id, write, claims }) {
     const { kind, attrs } = metaWriteOf(write)
     const memberKey = memberCellKey(id)
     const raw = tx.cell(memberKey)
-    if (raw === undefined) return 'gone'
+    if (raw === undefined || !holdsClaims(tx, claims)) return 'gone'
     const record = memberRecordOf(raw)
     const seq = record.metaSeq + 1
     let gen = record.metaGen
@@ -429,11 +441,10 @@ const SET_MEMBER_META: RoomOperation<'setMemberMeta', SetMemberMetaArgs, MemberM
 async function setMemberMeta(
   store: RoomStore,
   room: RoomIncarnation,
-  id: string,
-  write: MemberMetaWrite,
+  args: SetMemberMetaArgs,
 ): Promise<MemberMetaWritten> {
-  const { value } = await runOperation(store, room, SET_MEMBER_META, { id, write })
-  if (value === 'gone') throw participantGoneError(id)
+  const { value } = await runOperation(store, room, SET_MEMBER_META, args)
+  if (value === 'gone') throw participantGoneError(args.id)
   return value
 }
 

@@ -17,11 +17,13 @@ import {
   onSharedSubjectOneErrors,
   onSubjectNoHandler,
   onSubjectPageLeaves,
+  onSubjectObserved,
+  onEditHistory,
   onShieldSubjectArg,
   onShieldSubjectReturn,
   onShieldObservableArg,
 } from './RxJS.telefunc'
-import { Subject as RxSubject, Observable as RxObservable } from 'rxjs'
+import { Subject as RxSubject, Observable as RxObservable, firstValueFrom } from 'rxjs'
 import { close } from 'telefunc/client'
 
 function RxJSDemo() {
@@ -179,10 +181,9 @@ function RxJSDemo() {
           subject.subscribe((v) => {
             received.push(v)
             setResult(JSON.stringify({ received: [...received] }))
+            if (v === 'ping') subject.next('pong')
           })
-          // Delay: both sides need the MSG.SUBSCRIBE roundtrip to complete
-          // before values flow bidirectionally.
-          setTimeout(() => subject.next('ping'), 200)
+          subject.next('ping')
         }}
       >
         Subject echo
@@ -317,6 +318,19 @@ function RxJSDemo() {
         id="test-subject-server-error"
         onClick={async () => {
           setResult('')
+          // It stops listening while the error is on its way, and listens again later
+          const listenedOnce = await onSubjectServerError()
+          await firstValueFrom(listenedOnce)
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          const late: string[] = []
+          listenedOnce.complete()
+          listenedOnce.subscribe({
+            next: (value) => late.push(value),
+            error: (err) => late.push(String(err)),
+            complete: () => late.push('completed'),
+          })
+          listenedOnce.next('extra edit')
+
           const subject = await onSubjectServerError()
           const received: string[] = []
           subject.subscribe({
@@ -324,7 +338,7 @@ function RxJSDemo() {
               received.push(v)
             },
             error(err) {
-              setResult(JSON.stringify({ received, error: String(err?.message ?? err) }))
+              setResult(JSON.stringify({ received, error: String(err?.message ?? err), late }))
             },
           })
         }}
@@ -404,18 +418,15 @@ function RxJSDemo() {
           setResult('')
           const subject = await onSubjectNoHandler()
           const received: string[] = []
-          // Sent until the server errors the subject: the page's subject sends nothing before the server's subscription
-          // reached it.
-          const sending = setInterval(() => subject.next('hello-from-client'), 100)
           subject.subscribe({
             next(v) {
               received.push(v)
             },
             error(err) {
-              clearInterval(sending)
               setResult(JSON.stringify({ received, error: String(err?.message ?? err) }))
             },
           })
+          subject.next('hello-from-client')
         }}
       >
         Subject no-handler (server survives)
@@ -433,6 +444,41 @@ function RxJSDemo() {
         }}
       >
         Subject whose page leaves
+      </button>
+
+      {/* Subject: the server completes it between subscriptions */}
+      <button
+        id="test-subject-unsubscribe"
+        onClick={async () => {
+          setResult('')
+          const history = await onEditHistory()
+          const edits: number[] = []
+          // React Strict Mode runs the effect, its cleanup and the effect again in the same turn.
+          history.subscribe().unsubscribe()
+          history.subscribe((edit) => edits.push(edit))
+
+          const returned = await onSubjectObserved()
+          await firstValueFrom(returned.subject)
+          await returned.complete()
+          const late = firstValueFrom(returned.subject, { defaultValue: 'completed' })
+          returned.subject.next('extra edit')
+          await close(returned)
+
+          const open = await onSubject()
+          let completed = false
+          open.subscribe({ complete: () => (completed = true) })
+          await close(open)
+
+          const thrownAway = await onSubjectObserved()
+          await firstValueFrom(thrownAway.subject)
+          await new Promise((resolve) => thrownAway.subject.subscribe(resolve))
+          thrownAway.subject.unsubscribe()
+          const observedAfterThrownAway = await thrownAway.isObserved()
+          await close(history)
+          setResult(JSON.stringify({ edits, late: await late, completed, observedAfterThrownAway }))
+        }}
+      >
+        Subject unsubscribe, close(), then thrown away
       </button>
 
       {/* Shield: all three data-flow paths (Subject arg, Subject return, Observable arg) */}

@@ -28,6 +28,7 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
@@ -42,7 +43,7 @@ type StreamReadableWeb = ReadableStream
 /** The HTTP Response of a telefunction remote call HTTP Request */
 type HttpResponse = {
   /** HTTP Response Status Code */
-  statusCode: 200 | 400 | 403 | 409 | 422 | 500
+  statusCode: 200 | 400 | 403 | 409 | 413 | 422 | 500
   /** HTTP Response Body (only for non-streaming responses, throws for streaming — use `pipe()` or `getReadableWebStream()` instead) */
   body: string
   /** HTTP Response Headers */
@@ -81,6 +82,8 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
   err?: unknown
 }
 
@@ -277,7 +280,8 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return response
+  if (!requestContext.uploadOver) return response
+  return { ...response, uploadOver: requestContext.uploadOver }
 }
 
 function getErrorResponse(err: unknown): HttpResponseParts {
@@ -330,8 +334,12 @@ async function runTelefunc_(
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
-      const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
-      return { ...malformedRequest, contentType }
+      const { refusal } = parsed
+      if (refusal?.kind === 'tooLarge') {
+        return { statusCode: STATUS_CODE_TOO_LARGE, body: refusal.body, contentType: 'text/plain', headers: [] }
+      }
+      if (refusal) return { ...malformedRequest, contentType: refusalContentType(refusal) }
+      return { ...malformedRequest }
     }
     if (parsed.isChannelRequest) {
       return parsed.channelResponse

@@ -2,7 +2,7 @@ export { handleSseChannelRequest }
 
 import type { Readable } from 'node:stream'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { getServerConfig } from '../../../node/server/serverConfig.js'
+import { getMaxFrameBytes, getServerConfig } from '../../../node/server/serverConfig.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } from '../../constants.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
@@ -308,7 +308,7 @@ class SseServerTransport {
    *  rest of the body. */
   private async nextFrame(wire: SseWire, reader: FrameReader): Promise<Uint8Array<ArrayBuffer> | null> {
     try {
-      return await reader.readFrame(this.mux.maxFrameBytes, HEADER)
+      return await reader.readFrame(getMaxFrameBytes(), HEADER)
     } catch (err) {
       if (!(err instanceof StreamTruncatedError) || !wire.closed) throw err
       await reader.discardRest('server')

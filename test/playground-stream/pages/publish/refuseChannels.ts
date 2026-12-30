@@ -2,7 +2,7 @@ export { refuseChannels, allowEveryChannel }
 
 import { Broadcast } from 'telefunc'
 import type { Redis } from 'ioredis'
-import { broadcastChannel } from '../../../../packages/redis/dist/keys.js'
+import { broadcastChannel } from '../../../../packages/redis/dist/commands/keys.js'
 import { redis } from '../../redis'
 
 /** Leaves the keys that start with `!` out of this server's channel permissions, until `allowEveryChannel()`, and

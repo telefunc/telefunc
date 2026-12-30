@@ -2,7 +2,7 @@ export { getRoomPlane, ROOM_PLANE }
 
 import { backendPlane, planeKey, type PlaneDefinition } from 'telefunc/__internal'
 import { reportLaneLost } from '../server/common/config.js'
-import { publishedBytes } from '../server/lanes/lanes.js'
+import { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import type { RoomDriver, RoomPlaneKey, RoomPlaneKit } from './contract.js'
 import { CELL_PAGE_SIZE, DIRECTORY_PAGE_SIZE, cellSelection, retainedSelection } from './contract.js'
 import { decodeLaneKey, encodeLaneKey, everyMemberLaneKey, everyTrackLaneKey } from './laneKey.js'
@@ -27,6 +27,7 @@ const kit: RoomPlaneKit = {
   beforeOperation,
   OPERATION_COMMIT_LANE,
   reportLaneLost,
+  isMessageLane,
   publishedBytes,
 }
 

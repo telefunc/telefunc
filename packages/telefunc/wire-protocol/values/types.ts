@@ -96,8 +96,9 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
     context: Context,
   ): {
     value: C['result']
-    /** Gives the page `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
-     *  `close` runs once the page dropped `value`, so `close`, `abort` and a channel's listeners must not hold it. */
+    /** Gives the app `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
+     *  `close` runs once the app dropped `value`: `close` and `abort` must never hold it, and a channel's listeners
+     *  only while the app uses it. */
     unwrapped?: true
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
@@ -204,9 +205,9 @@ type ServerReplacerContext = {
    *  tab and `telefuncUrl`. A request that names no session is a page of its own.
    *  Opaque: compare it, and nothing else. */
   readonly page: string
-  /** The largest WebSocket message the runtime accepts, where it caps them (Cloudflare);
-   *  a channel's metadata tells the page. */
-  maxFrameBytes: number | undefined
+  /** The largest message frame the server accepts from the page: `config.maxPayloadSize`, or the runtime's limit where
+   *  it is less. A channel's metadata tells the page. */
+  maxFrameBytes: number
   /** Whether the value is the one the telefunction returned, not a value inside it. */
   readonly isRoot: boolean
 }

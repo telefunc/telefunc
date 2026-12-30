@@ -19,9 +19,10 @@ import { ClientParticipant, reportClientCallbackError, type PageLink } from './C
 import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { RoomMirror } from './RoomMirror.js'
 import { PresenceWant } from './PresenceWant.js'
-import { heldPresenceChanged, holdMember, ownMember, roomsOf } from './page.js'
+import { heldPresenceChanged, holdMember, roomsOf } from './page.js'
 import { assertUsage } from '../utils/assert.js'
-import type { LeaveCause, Sender } from '../types.js'
+import { channelEndCause, type LeaveCause } from '../shared/leaveCause.js'
+import type { Sender } from '../types.js'
 
 /** A participant stub's channel: it relays the stub's notices, and takes no
  *  text publish (one goes as a request). */
@@ -31,8 +32,8 @@ type LoneMemberOptions = { end: LoneMemberChannel; metadata: ParticipantStubMeta
 /** A server's `LocalParticipant` that a telefunction returned alone: the page's
  *  participant, on a channel of its own to the participant's stub, and the room it lists
  *  its watchers by. That room has the roster and its events the stub sends once someone
- *  receives one of the participant's tracks or it listens to everyone's presence, and the
- *  presence it listens to; it knows nobody before. */
+ *  receives one of the participant's tracks, and the presence of those of them it
+ *  listens to; it knows nobody before. */
 class LoneMember implements PageLink, RoomStateOwner {
   readonly participant: ClientParticipant
   readonly remotes: RoomRemotes
@@ -66,21 +67,25 @@ class LoneMember implements PageLink, RoomStateOwner {
     const rewinds = model.metaRewinds
     this.participant = new ClientParticipant({ link: this, participant: metadata, rewinds })
     const { participant } = this
-    ownMember(participant)
+    holdMember(participant)
     if (participant._presenceSerialized !== null) {
       heldPresenceChanged(metadata.roomId, participant.id, participant._presenceSerialized)
     }
 
     end._subscribeLocal('text', (notice) => this.onNotice(notice))
-    end.onClose(() => this.left({ type: 'disconnected' }))
-    // Held from its channel's open: before it, the channel reads disconnected.
-    end.onOpen(() => holdMember(participant))
-    end.onDisconnect(() => participant._onDisconnected())
-    end.onReconnect(() => participant._onReconnected())
+    end.onClose((err) => this.left(channelEndCause(err)))
+    end.onDisconnect(() => {
+      model.setConnected(false)
+      participant._onDisconnected()
+    })
+    end.onReconnect(() => {
+      model.setConnected(true)
+      participant._onReconnected()
+    })
   }
 
   get isConnected(): boolean {
-    return this.end.isConnected
+    return this.mirror.model.connected
   }
 
   /** Its stub takes a text publish as a request. */
@@ -129,7 +134,7 @@ class LoneMember implements PageLink, RoomStateOwner {
     this.end.send(declaration, { lossy: true })
   }
 
-  /** To its own presence listeners, and to the page's rooms of its room. */
+  /** Where it is itself among the people receiving its tracks, and in the page's rooms of its room. */
   private showOwnPresence(presence: string | null): void {
     const { model } = this.mirror
     model.setPresence(this.participant.id, presence)

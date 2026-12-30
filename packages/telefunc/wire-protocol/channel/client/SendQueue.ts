@@ -1,4 +1,4 @@
-export { SendQueue }
+export { SendQueue, overLimit }
 export type { FrameAt, WireSends }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
@@ -26,6 +26,11 @@ type FrameAt = (record: ChannelRecord, seq: number) => Uint8Array<ArrayBuffer>
 /** What the wire takes of the channels' new frames: all of them; while a RECONCILE is out, those of the channels it
  *  has (`live`); or none. */
 type WireSends = 'all' | 'live' | 'none'
+
+/** What a page's error says of a frame larger than the server accepts. */
+function overLimit(bytes: number, maxFrameBytes: number): string {
+  return `${bytes} bytes encoded, the server accepts ${maxFrameBytes} at most (config.maxPayloadSize), see https://telefunc.com/maxPayloadSize`
+}
 
 /** Queues frames until reconciliation and transport capacity allow them to be sent in order. */
 class SendQueue {
@@ -114,10 +119,7 @@ class SendQueue {
    *  held before it takes a seq. */
   assertFits(channel: MuxChannel, bytes: number): void {
     const maxFrameBytes = this.maxFrameBytesOf(channel)
-    assertUsage(
-      bytes <= maxFrameBytes,
-      `Channel message too large: ${bytes} bytes encoded, the server accepts ${maxFrameBytes} at most`,
-    )
+    assertUsage(bytes <= maxFrameBytes, `Channel message too large: ${overLimit(bytes, maxFrameBytes)}`)
   }
 
   /** The path `channel`'s lossy values take: null while they can't go on a wire now, for want of one, while sends are

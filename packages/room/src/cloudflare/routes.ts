@@ -1,52 +1,41 @@
-export { isLossyCommit, laneRoute, laneSlot, routeLease, routeScope, incarnationScopes, encodeRelays, decodeRelays }
-export type { RouteInstallation }
+export { isLossyCommit, laneRoute, laneSlot, routeScope, incarnationOf, encodeRelays, decodeRelays }
 
 import type { BroadcastRoute } from 'telefunc/__internal'
 import { ROOM_CLOUDFLARE_PREFIX } from '../server/common/constants.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import type { CommitOptions, LaneId } from '../backend/contract.js'
+import { assert } from '../utils/assert.js'
 
-// A session's subscription to a lane is its lease on the lane's scope at the room's
-// authority (core's `leases.ts`), held by its session DO. Scopes are an incarnation's, so
-// a recreated room fences off surviving old subscriptions.
-
-type RouteInstallation = {
-  roomId: string
-  inc: string
-  laneKey: string
-  sessionDoId: string
-  leaseId: string
-  /** The bucket its session DO was placed in, where Broadcast delivers the lane's frames. */
-  bucket: string
-}
+// A session's subscription to a lane is a scope it takes on its connection to the room's
+// authority (core's `ServerConnection.ts`). Scopes are an incarnation's, so a recreated
+// room's lanes are never an earlier one's.
 
 function routeScope(inc: string, laneKey: string): string {
   return JSON.stringify([inc, laneKey])
 }
 
-/** What every scope of `inc` starts with. */
-function incarnationScopes(inc: string): string {
-  return JSON.stringify([inc, '']).slice(0, -'""]'.length)
-}
-
-function routeLease({ inc, laneKey, sessionDoId, leaseId, bucket }: RouteInstallation) {
-  return { scope: routeScope(inc, laneKey), holder: sessionDoId, lease: leaseId, bucket }
+/** The incarnation a scope is of. */
+function incarnationOf(scope: string): string {
+  const [inc]: unknown[] = JSON.parse(scope)
+  assert(typeof inc === 'string')
+  return inc
 }
 
 /** The Broadcast route a session's subscription to a lane takes the lane's frames on; an
  *  incarnation id is unique, so it names the lane across rooms. */
-function laneRoute(inc: string, laneKey: string): BroadcastRoute<'binary'> {
-  return { key: ROOM_CLOUDFLARE_PREFIX + routeScope(inc, laneKey), kind: 'binary' }
+function laneRoute(scope: string): BroadcastRoute<'binary'> {
+  return { key: ROOM_CLOUDFLARE_PREFIX + scope, kind: 'binary' }
 }
 
-/** A binary lane's commits keep their order on the links: only a non-retained lossy one
- *  is its lane's `slot`, which can replace an older one; any other is its `barrier`,
- *  which passes none. */
+/** The commits of a binary lane or a part's keep their order on the links: only a
+ *  non-retained lossy binary one is its lane's `slot`, which can replace an older one; any
+ *  other is its `barrier`, which passes none. */
 type LaneSlot = { slot?: string; barrier?: string }
 
 function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
-  if (lane.kind !== 'binary') return {}
-  const key = laneRoute(inc, encodeLaneKey(lane)).key
+  if (lane.kind !== 'binary' && lane.kind !== 'part') return {}
+  const scope = routeScope(inc, encodeLaneKey(lane))
+  const key = laneRoute(scope).key
   if (isLossyCommit(lane, opts)) return { slot: key }
   return { barrier: key }
 }
