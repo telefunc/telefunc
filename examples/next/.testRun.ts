@@ -14,7 +14,7 @@ function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
 
   // The first request: no page has loaded the telefunction's file yet
   test('Telefunction call before any page', async () => {
-    const response = await fetch(`${getServerUrl()}/api/telefunc`, {
+    const response = await fetch(`${getServerUrl()}/_telefunc`, {
       method: 'POST',
       headers: { 'x-telefunc-request': 'txt' },
       body: JSON.stringify({
