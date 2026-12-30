@@ -71,7 +71,7 @@ const app = new Hono()
 const telefunc = new Telefunc({ telefunctions, client: api })
 
 app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw)
+  const user = await getUser(c.req.raw.headers)
   return provideTelefuncContext({ user }, next)
 })
 

@@ -22,7 +22,7 @@ export default withTelefunc({
 ```
 
 ```ts ts-only
-// app/%5Ftelefunc/route.ts
+// app/api/telefunc/route.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
@@ -37,7 +37,7 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-`%5F` is how Next.js wants an underscore at the start of a folder name. Use Next.js 16.4 or later, or webpack with an earlier version.
+This is for Next.js 16.4 or later. With an earlier version, use webpack.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -212,6 +212,41 @@ export default [telefuncMiddleware]
 ```
 
 This is for Solid 2. SolidStart takes the same middleware, wrapped in its `createMiddleware()`.
+:::
+
+:::Choice{id="Astro"}
+```js
+// astro.config.mjs
+
+import node from '@astrojs/node'
+import react from '@astrojs/react'
+import { defineConfig } from 'astro/config'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+
+export default defineConfig({
+  output: 'server',
+  adapter: node({ mode: 'standalone' }),
+  integrations: [react()],
+  vite: { plugins: [telefunc()] }, // [!code ++]
+})
+```
+
+```ts
+// src/middleware.ts
+// Environment: server
+
+import { defineMiddleware } from 'astro:middleware'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export const onRequest = defineMiddleware(async ({ request }, next) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+})
+```
+
+Show the component you write in step 3 with `client:load`, so that it runs in the browser: `<TodoList client:load />`.
 :::
 
 :::Choice{id="Vike"}

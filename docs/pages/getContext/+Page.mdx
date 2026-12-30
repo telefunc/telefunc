@@ -75,7 +75,7 @@ export async function onOpenAuction(auctionId: string) {
 }
 ```
 
-It's a normal end. What you already sent still arrives, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed.
+It's a normal end. What you already sent still arrives, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed. Await it only after the telefunction returned, for example in a callback as above.
 
 Other pages stay connected. To close a room for everyone, use <Link href="/room-methods">`Room.close()`</Link>.
 

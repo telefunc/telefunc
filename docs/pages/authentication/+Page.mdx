@@ -4,7 +4,7 @@ Anyone can call your functions, so they need to know who's calling. Your server 
 
 ## 1. Find the user
 
-Write a function that reads the user from the request. For now, it returns a test user:
+Write a function that finds the user in the headers of a request. For now, it returns a test user:
 
 ```ts ts-only
 // auth.ts
@@ -12,7 +12,7 @@ Write a function that reads the user from the request. For now, it returns a tes
 
 type User = { id: string; name: string }
 
-export async function getUser(_request: Request): Promise<User | null> {
+export async function getUser(_headers: Headers): Promise<User | null> {
   return { id: '1', name: 'Test user' }
 }
 
@@ -29,7 +29,7 @@ declare global {
 Later, ask your auth library there. With [Better Auth](https://better-auth.com), for example:
 
 ```ts ts-only
-const session = await auth.api.getSession({ headers: request.headers })
+const session = await auth.api.getSession({ headers })
 return session?.user ?? null
 ```
 
@@ -39,16 +39,16 @@ return session?.user ?? null
 
 :::Choice{id="Next.js"}
 ```ts ts-only
-// app/%5Ftelefunc/route.ts
+// app/api/telefunc/route.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import { getUser } from '../../auth' // [!code ++]
+import { getUser } from '../../../auth' // [!code ++]
 
 const telefunc = new Telefunc()
 
 async function handler(request: Request) {
-  const context = { user: await getUser(request) } // [!code ++]
+  const context = { user: await getUser(request.headers) } // [!code ++]
   const response = await telefunc.serve({ request, context }) // [!code highlight]
   return response ?? new Response('Not found', { status: 404 })
 }
@@ -56,7 +56,23 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-A Server Component can call your functions too. It has no `request`, so <Link href="/provideTelefuncContext">give it the user there</Link>.
+When a Server Component calls your functions, hand it the user there:
+
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { headers } from 'next/headers'
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../auth'
+import { onLoad } from './TodoList.telefunc'
+
+export default async function Page() {
+  const user = await getUser(await headers())
+  const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
+  return <ul>{todos.map((todo, i) => <li key={i}>{todo}</li>)}</ul>
+}
+```
 :::
 
 :::Choice{id="TanStack Start"}
@@ -72,7 +88,7 @@ import { getUser } from './auth' // [!code ++]
 const telefunc = new Telefunc()
 
 const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
-  const user = await getUser(request) // [!code ++]
+  const user = await getUser(request.headers) // [!code ++]
   return provideTelefuncContext({ user }, async () => { // [!code ++]
     const response = await telefunc.serve({ request })
     return response ?? next()
@@ -98,7 +114,7 @@ import { getUser } from './auth'
 
 export const middleware: Route.MiddlewareFunction[] = [
   async ({ request }, next) => {
-    const user = await getUser(request)
+    const user = await getUser(request.headers)
     return provideTelefuncContext({ user }, next) // [!code highlight]
   },
 ]
@@ -122,7 +138,7 @@ import { getUser } from './auth' // [!code ++]
 const telefunc = new Telefunc()
 
 export const handle: Handle = async ({ event, resolve }) => {
-  const user = await getUser(event.request) // [!code ++]
+  const user = await getUser(event.request.headers) // [!code ++]
   return provideTelefuncContext({ user }, async () => { // [!code ++]
     const response = await telefunc.serve({ request: event.request })
     return response ?? resolve(event)
@@ -135,22 +151,22 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 :::Choice{id="Nuxt"}
 ```ts
-// server/routes/_telefunc.ts
+// server/plugins/telefunc.ts
 // Environment: server
 
-import { Telefunc } from 'telefunc/node'
-import { getUser } from '../auth' // [!code ++]
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../auth'
 
-const telefunc = new Telefunc()
-
-export default defineEventHandler(async (event) => {
-  const request = toWebRequest(event)
-  const context = { user: await getUser(request) } // [!code ++]
-  return telefunc.serve({ request, context }) // [!code highlight]
+export default defineNitroPlugin(({ h3App }) => {
+  const { handler } = h3App
+  h3App.handler = async (event) => {
+    const user = await getUser(event.headers)
+    return provideTelefuncContext({ user }, () => handler(event)) // [!code highlight]
+  }
 })
 ```
 
-`useAsyncData()` can call your functions while the server renders a page. <Link href="/provideTelefuncContext">Give it the user there</Link>.
+`useAsyncData()` can call the same functions while the server renders a page, and they get the same user.
 :::
 
 :::Choice{id="Solid"}
@@ -166,7 +182,7 @@ import { getUser } from './auth' // [!code ++]
 const telefunc = new Telefunc()
 
 const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
-  const user = await getUser(request) // [!code ++]
+  const user = await getUser(request.headers) // [!code ++]
   return provideTelefuncContext({ user }, async () => { // [!code ++]
     const response = await telefunc.serve({ request })
     return response ?? next()
@@ -177,6 +193,30 @@ export default [telefuncMiddleware]
 ```
 
 Your components can call the same functions while the server renders them, and they get the same user.
+:::
+
+:::Choice{id="Astro"}
+```ts
+// src/middleware.ts
+// Environment: server
+
+import { defineMiddleware } from 'astro:middleware'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export const onRequest = defineMiddleware(async ({ request }, next) => {
+  const user = await getUser(request.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+})
+```
+
+Your `.astro` pages can call the same functions, and they get the same user.
 :::
 
 :::Choice{id="Vike"}
@@ -190,7 +230,7 @@ import { provideTelefuncContext } from 'telefunc'
 import { getUser } from './auth'
 
 app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw)
+  const user = await getUser(c.req.raw.headers)
   return provideTelefuncContext({ user }, next) // [!code highlight]
 })
 ```
@@ -199,16 +239,20 @@ app.use('*', async (c, next) => {
 :::
 
 :::Choice{id="Angular"}
-Angular's server uses Express, so `getUser()` gets Express's `req`:
-
 ```ts ts-only
 // src/server.ts
 // Environment: server
 
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { getUser } from './auth' // [!code ++]
+
 app.use(async (req, res, next) => {
-  const context = { user: await getUser(req) } // [!code ++]
-  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
-  if (!isHandled) next()
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
+  const user = await getUser(headers) // [!code ++]
+  await provideTelefuncContext({ user }, async () => { // [!code ++]
+    const isHandled = await telefunc.serve({ req, res })
+    if (!isHandled) next()
+  }) // [!code ++]
 })
 ```
 :::
@@ -225,7 +269,7 @@ const telefunc = new Telefunc()
 
 export default {
   async fetch(request: Request) {
-    const context = { user: await getUser(request) } // [!code ++]
+    const context = { user: await getUser(request.headers) } // [!code ++]
     return telefunc.serve({ request, context }) // [!code highlight]
   },
 }

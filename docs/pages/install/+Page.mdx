@@ -208,7 +208,7 @@ Pass what your server knows about the request as `context`:
 // server/index.ts
 // Environment: server
 
-const context = { user: await getUser(c.req.raw) } // [!code highlight]
+const context = { user: await getUser(c.req.raw.headers) } // [!code highlight]
 const response = await telefunc.serve({ request: c.req.raw, context })
 ```
 

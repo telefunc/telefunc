@@ -14,7 +14,7 @@ const telefunc = new Telefunc()
 const response = await telefunc.serve({
   request,
   // What getContext() returns
-  context: { user: await getUser(request) }
+  context: { user: await getUser(request.headers) }
 })
 ```
 
