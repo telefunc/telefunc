@@ -20,15 +20,15 @@ function getExportList(src: string, filePath: string): ExportList {
     if (statement.type === 'ExportDefaultDeclaration') return getDefaultExport(statement.declaration)
     if (statement.type !== 'ExportNamedDeclaration' && statement.type !== 'ExportAllDeclaration') return []
     if (statement.exportKind === 'type') return []
-    if (statement.type === 'ExportNamedDeclaration' && !statement.source) return getNamedExports(statement)
-    // A re-export creates no local binding for the generated code to reference.
     const text = src.slice(statement.start, statement.end)
+    // A re-export creates no local binding for the generated code to reference.
     assertUsage(
-      false,
+      statement.type === 'ExportNamedDeclaration' && !statement.source,
       `The telefunc file ${filePath} contains \`${text}\` which isn't supported — ` +
         'define telefunctions in the .telefunc file itself instead of re-exporting them. ' +
         'If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462',
     )
+    return getNamedExports(statement)
   })
 }
 
