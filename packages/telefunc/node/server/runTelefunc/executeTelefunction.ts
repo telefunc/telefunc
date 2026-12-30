@@ -6,6 +6,7 @@ import { restoreContext } from '../context/context.js'
 import type { Context } from '../context/context.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { assertUsage } from '../../../utils/assert.js'
+import { objectAssign } from '../../../utils/objectAssign.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { serializeTelefunctionResult } from './serializeTelefunctionResult.js'
@@ -31,13 +32,21 @@ async function executeTelefunction(call: Call) {
   const running = run(call)
   try {
     const telefunctionReturn = await Promise.race([running, responseAbort.errorPromise])
-    return { telefunctionReturn, telefunctionAborted: false }
+    // An abort() can come between the telefunction's return and here
+    if (responseAbort.aborted) await responseAbort.errorPromise
+    return answer(call, { telefunctionReturn, telefunctionAborted: false })
   } catch (err) {
     if (!(err instanceof Abort)) throw err
     if (responseAbort.aborted) void endLate(running, call)
     responseAbort.abort(err.abortValue)
-    return { telefunctionReturn: err.abortValue, telefunctionAborted: true }
+    return answer(call, { telefunctionReturn: err.abortValue, telefunctionAborted: true })
   }
+}
+
+function answer(call: Call, end: { telefunctionReturn: unknown; telefunctionAborted: boolean }) {
+  objectAssign(call, end)
+  const result = serializeTelefunctionResult(call)
+  return { result, telefunctionAborted: end.telefunctionAborted }
 }
 
 /** The page has its Abort already: releases what the telefunction still returns, and reports its error. */

@@ -11,7 +11,6 @@ import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
-import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
 import { restoreContext, type Context } from './context/context.js'
@@ -374,33 +373,22 @@ async function runTelefunc_(
   if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
 
   objectAssign(runContext, { useNodeStream: readable !== undefined })
-  const { telefunctionReturn, telefunctionAborted } = await executeTelefunction(runContext)
-  objectAssign(runContext, { telefunctionReturn, telefunctionAborted })
+  const { result, telefunctionAborted } = await executeTelefunction(runContext)
+  const statusCode = telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS
 
-  {
-    const result = serializeTelefunctionResult(runContext)
-
-    if (result.type === 'streaming') {
-      const contentType =
-        result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
-      return {
-        statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-        contentType,
-        headers: [
-          ['Cache-Control', 'no-cache, no-transform'],
-          ['X-Accel-Buffering', 'no'],
-        ],
-        body: result.body,
-      }
+  if (result.type === 'streaming') {
+    const contentType =
+      result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
+    return {
+      statusCode,
+      contentType,
+      headers: [
+        ['Cache-Control', 'no-cache, no-transform'],
+        ['X-Accel-Buffering', 'no'],
+      ],
+      body: result.body,
     }
-
-    objectAssign(runContext, { httpResponseBody: result.body })
   }
 
-  return {
-    statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-    contentType: 'text/plain',
-    headers: [],
-    body: runContext.httpResponseBody,
-  }
+  return { statusCode, contentType: 'text/plain', headers: [], body: result.body }
 }
