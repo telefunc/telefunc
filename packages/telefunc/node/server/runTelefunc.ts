@@ -373,19 +373,9 @@ async function runTelefunc_(
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
   if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
 
-  {
-    const { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError } =
-      await executeTelefunction(runContext)
-    objectAssign(runContext, {
-      telefunctionReturn,
-      useNodeStream: readable !== undefined,
-      telefunctionHasErrored,
-      telefunctionAborted,
-      telefunctionTopLevelError,
-    })
-  }
-
-  if (runContext.telefunctionHasErrored) throw runContext.telefunctionTopLevelError
+  objectAssign(runContext, { useNodeStream: readable !== undefined })
+  const { telefunctionReturn, telefunctionAborted } = await executeTelefunction(runContext)
+  objectAssign(runContext, { telefunctionReturn, telefunctionAborted })
 
   {
     const result = serializeTelefunctionResult(runContext)

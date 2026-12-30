@@ -30,6 +30,8 @@ import type {
 import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
+import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
+import { isAsyncGenerator, isPendingCall } from '../../../utils/isAsyncGenerator.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
@@ -130,7 +132,7 @@ class ResponseValues {
       get page() {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
-      sendStream: (createProducer, options) => this.sendStream(createProducer, options),
+      sendStream: (createProducer, options) => this.sendStream(value, createProducer, options),
       shield: this.shieldOf(value),
       maxFrameBytes: this.maxFrameBytes,
       isRoot: value === this.run.telefunctionReturn,
@@ -139,10 +141,10 @@ class ResponseValues {
 
   /** A replaced value's `abort` ends it with the response, but for a channel an earlier response carried: this
    *  response fails, and the channel stays with its page. */
-  onReplaced({ value, abort }: { value: unknown; abort: (abortError: AbortError) => void }): void {
+  onReplaced(lifetime: ValueLifetime, value: unknown): void {
     const channel = getResponseChannel(value)
     if (channel?._wasRegistered) this.carriesAnEarlierChannel = true
-    else this.run.requestContext.responseAbort.onAbort(abort)
+    else this.run.requestContext.responseAbort.track(lifetime)
   }
 
   /** The response, serialized as `text`: what it carries starts, unless it can't go. */
@@ -159,8 +161,8 @@ class ResponseValues {
         ].join(' '),
       )
     }
-    // Its page left while the telefunction ran: nobody gets this response.
-    if (requestContext.abortSignal.aborted) {
+    // The page left or the call already answered with an Abort.
+    if (requestContext.abortSignal.aborted || requestContext.responseAbort.aborted) {
       requestContext.responseAbort.abort()
       return { type: 'text', body: text }
     }
@@ -214,11 +216,13 @@ class ResponseValues {
     return getOrCreate(this.states, key, init) as T
   }
 
-  private sendStream(createProducer: () => StreamingProducer, options?: { eager: true }) {
+  private sendStream(value: unknown, createProducer: () => StreamingProducer, options?: { eager: true }) {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
-      close() {},
+      close() {
+        if (value instanceof ReadableStream || isAsyncGenerator(value) || isPendingCall(value)) producer.cancel()
+      },
       abort: (abortError: AbortError) => {
         if (!this.started) producer.cancel(abortError)
       },

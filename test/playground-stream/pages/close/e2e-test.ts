@@ -18,6 +18,14 @@ function carriesCommitted(message: Buffer): boolean {
 }
 
 function testClose(lane: LaneView) {
+  test('close: the server ends an idle generator normally', async () => {
+    await navigate(`${getServerUrl()}/close`)
+    await page.click('#test-server-close')
+    await autoRetry(async () => {
+      expect((await getResult('#close-result')).values).deep.equal(['snapshot'])
+    })
+  })
+
   const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
     // Only a channel wakes a generator the server never learns the page left.

@@ -34,8 +34,7 @@ function createPromiseProducer(value: Promise<unknown>): StreamingProducer {
       if (!isPendingCall(value) || !isAsyncGenerator(result)) {
         return { done: false, value: textEncoder.encode(stringify(result)) }
       }
-      if (isCancelled) return { done: true, value: undefined }
-      generator = asyncGeneratorReplacer.createProducer(result)
+      if (!isCancelled) generator = asyncGeneratorReplacer.createProducer(result)
       // An empty chunk, which no value serializes to, tells the page that the generator's chunks follow
       return { done: false, value: new Uint8Array(0) }
     },
