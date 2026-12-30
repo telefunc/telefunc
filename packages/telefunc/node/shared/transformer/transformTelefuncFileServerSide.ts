@@ -5,27 +5,31 @@ import type { ExportDefaultDeclaration, ImportDeclaration, Program } from 'oxc-p
 import { getExportList, getNames } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
 import { generateShields } from './shields/generateShields.js'
-import { isShieldEnabled } from '../../server/serverConfig.js'
+import { isShieldEnabled, type config } from '../../server/serverConfig.js'
 import { getMagicString } from '../getMagicString.js'
 import { parseModule } from '../parseModule.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
-import { getExtensions } from '../extensionImports.js'
+import { getExtensions, type Extensions } from '../extensionImports.js'
 
 const DEFAULT_NAME = '__telefunc_default'
 
-/** Exports each telefunction with its check. When the host tracks dependencies, tell it which files contributed types. */
-async function transformTelefuncFileServerSide(
-  src: string,
-  id: string,
-  appRootDir: string,
-  isDev: boolean,
-  addDependencies?: (files: string[]) => void,
-) {
-  const telefuncFilePath = toFileKey(id, appRootDir)
+type ServerOptions = {
+  root: string
+  isDev: boolean
+  shield?: typeof config.shield
+  extensions?: Extensions
+  /** Tell the bundler which other files to watch or include in its cache key. */
+  addDependencies?: (files: string[]) => void
+}
+
+/** Exports each telefunction with its check. */
+async function transformTelefuncFileServerSide(src: string, id: string, options: ServerOptions) {
+  const { root, isDev, shield, extensions, addDependencies } = options
+  const telefuncFilePath = toFileKey(id, root)
   let types
-  if (!isShieldEnabled(isDev)) types = false
+  if (!isShieldEnabled(isDev, shield)) types = false
   else if (isTypeScriptFile(id)) {
-    const app = { root: appRootDir, extensions: getExtensions(appRootDir).server }
+    const app = { root, extensions: (extensions ?? getExtensions(root)).server }
     types = await generateShields({ telefuncFile: id, app, addDependencies })
   }
 
@@ -34,7 +38,7 @@ async function transformTelefuncFileServerSide(
   const { magicString, getMagicStringResult } = getMagicString(src, id)
   makeAssignable(body, new Set(exports.map(({ localName }) => localName)), magicString)
   // At the end, it moves no line of the app. The app's calls run after it, those within the file too.
-  const telefuncFile = JSON.stringify({ telefuncFilePath, appRootDir, types })
+  const telefuncFile = JSON.stringify({ telefuncFilePath, appRootDir: root, types })
   magicString.append('\nimport { __decorateTelefunction } from "telefunc";')
   magicString.append(`const __telefunc = __decorateTelefunction(${telefuncFile});`)
   for (const { exportName, localName } of exports) {

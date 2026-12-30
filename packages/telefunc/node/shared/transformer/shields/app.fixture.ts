@@ -36,7 +36,7 @@ async function generate(file: string, dependencies: string[] = []) {
   const id = path.posix.join(app.root, file)
   const src = fs.readFileSync(id, 'utf8')
   const add = (files: string[]) => dependencies.push(...files)
-  const result = await transformTelefuncFileServerSide(src, id, app.root, true, add)
+  const result = await transformTelefuncFileServerSide(src, id, { root: app.root, isDev: true, addDependencies: add })
   assert(result)
   return result.code
 }

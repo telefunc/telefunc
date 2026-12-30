@@ -1,43 +1,41 @@
 import path from 'node:path'
-import { toPosixPath } from '../../utils/path.js'
 import { assert } from '../../utils/assert.js'
+import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
+import { toPosixPath } from '../../utils/path.js'
+import { addExtensionImports } from '../shared/addExtensionImports.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
 import { transformTelefuncFileServerSide } from '../shared/transformer/transformTelefuncFileServerSide.js'
-import { addExtensionImports, getExtensions, type Extensions } from '../shared/extensionImports.js'
-import type { Loader, SourceMap } from './types.js'
 import { getInfo } from './getInfo.js'
+import type { Loader, SourceMap } from './types.js'
 
-// Computed once per root, lazily on first use, then reused.
-const extensionsByRoot = new Map<string, Extensions>()
-
-/** An error goes to webpack through the callback: it waits for that one, also if the loader throws. */
+/** After async(), both bundlers wait for the callback, even when the transform fails. */
 export default function (this: Loader, input: string, inputMap?: SourceMap): void {
   const callback = this.async()
   transform(this, input, inputMap).then(({ code, map }) => callback(null, code, map), callback)
 }
 
-type Transformed = { code: string; map?: SourceMap }
+async function transform(loader: Loader, code: string, map?: SourceMap) {
+  const { root, isServerSide, extensions, shield } = getInfo(loader)
+  const id = toPosixPath(loader.resource)
+  // The extensions are the app's `@telefunc/*` dependencies
+  loader.addDependency(path.join(root, 'package.json'))
 
-async function transform(loader: Loader, input: string, inputMap: SourceMap | undefined): Promise<Transformed> {
-  const { id, root, isClientSide, isServerSide, isDev } = getInfo(loader)
-  const posixId = toPosixPath(id)
-  const isTelefuncFile = posixId.includes('.telefunc.')
-  const posixRoot = toPosixPath(root)
-  const extensions = extensionsByRoot.get(posixRoot) ?? getExtensions(posixRoot)
-  extensionsByRoot.set(posixRoot, extensions)
-
-  let res: Transformed | undefined = { code: input, map: inputMap }
-  if (isTelefuncFile) {
-    // Refuse an unknown compiler name rather than risk emitting server code into a browser bundle
-    assert(isClientSide || isServerSide)
+  const isTelefuncFile = isTelefuncFilePath(id)
+  if (isTelefuncFile && isServerSide) {
+    const isDev = loader.mode === 'development'
     const addDependencies = (files: string[]) => {
       for (const file of files) loader.addDependency(path.normalize(file))
     }
-    if (isClientSide) res = await transformTelefuncFileClientSide(input, posixId, posixRoot)
-    else res = await transformTelefuncFileServerSide(input, posixId, posixRoot, isDev, addDependencies)
-    assert(res)
+    const result = await transformTelefuncFileServerSide(code, id, { root, isDev, shield, extensions, addDependencies })
+    assert(result)
+    code = result.code
+    map = result.map
+  } else if (isTelefuncFile) {
+    // Rollup's empty map breaks webpack's source maps, and Turbopack's of the module that imports this one
+    code = transformTelefuncFileClientSide(code, id, root).code
+    map = undefined
   }
-  // The extension imports go on the first line of code, so the source map's lines stay valid
-  const withExtensions = await addExtensionImports(res.code, posixId, extensions, isServerSide)
-  return { code: withExtensions?.code ?? res.code, map: res.map }
+  // The extension imports go after the code, so the source map stays valid
+  const withExtensions = addExtensionImports(code, id, extensions, isServerSide)
+  return { code: withExtensions?.code ?? code, map }
 }

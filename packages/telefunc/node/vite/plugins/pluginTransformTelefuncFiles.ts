@@ -29,14 +29,15 @@ function pluginTransformTelefuncFiles(): Plugin[] {
         filter: {
           id: '**/*.telefunc.*',
         },
-        async handler(code, id, options) {
+        handler(code, id, options) {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
-          if (isClientSide) return await transformTelefuncFileClientSide(code, id, root)
-          if (!this.meta.watchMode) return await transformTelefuncFileServerSide(code, id, root, isDev)
-          return await transformTelefuncFileServerSide(code, id, root, isDev, (files) => {
+          if (isClientSide) return transformTelefuncFileClientSide(code, id, root)
+          if (!this.meta.watchMode) return transformTelefuncFileServerSide(code, id, { root, isDev })
+          const addDependencies = (files: string[]) => {
             for (const file of files) this.addWatchFile(file)
-          })
+          }
+          return transformTelefuncFileServerSide(code, id, { root, isDev, addDependencies })
         },
       },
       // The end of a build, or of the development server

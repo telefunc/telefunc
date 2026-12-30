@@ -1,4 +1,5 @@
 export { scriptFileExtensionList }
+export { javaScriptFileExtensionList }
 export { javaScriptFileExtensionPattern }
 
 // We can't use a RegExp:

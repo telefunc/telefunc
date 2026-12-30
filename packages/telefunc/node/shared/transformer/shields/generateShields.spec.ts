@@ -355,7 +355,8 @@ export async function onCopy() { return save('a') }`
     write(file, src)
     onTestFinished(() => void (config.shield = true))
     config.shield = setting
-    const transformed = await transformTelefuncFileServerSide(src, path.posix.join(app.root, file), app.root, isDev)
+    const id = path.posix.join(app.root, file)
+    const transformed = await transformTelefuncFileServerSide(src, id, { root: app.root, isDev })
     config.shield = true
     assert(transformed)
     const { onSave, onCopy } = await importCode(transformed.code)

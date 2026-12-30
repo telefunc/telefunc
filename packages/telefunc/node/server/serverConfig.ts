@@ -397,8 +397,7 @@ function getServerConfig(): ConfigResolved {
 }
 
 /** Read on each call because the server can set `config.shield` after loading a telefunc file. */
-function isShieldEnabled(isDev = !isProduction()): boolean {
-  const { shield = true } = configState
+function isShieldEnabled(isDev = !isProduction(), shield = configState.shield ?? true): boolean {
   if (typeof shield === 'boolean') return shield
   if (isDev) return shield.dev ?? true
   return shield.prod ?? true

@@ -16,7 +16,6 @@
     "@brillout/picocolors": "^1.0.28",
     "@brillout/vite-plugin-server-entry": "^0.7.25",
     "crossws": "^0.4.17",
-    "es-module-lexer": "^1.7.0",
     "magic-string": "^0.30.17",
     "oxc-parser": "^0.163.0",
     "typescript": "^7.1.2"
@@ -115,6 +114,11 @@
     }
   },
   "type": "module",
+  "sideEffects": [
+    "./dist/node/server/index.js",
+    "./dist/client/server.js",
+    "./dist/client/poisen-pills/**"
+  ],
   "devDependencies": {
     "@babel/core": "7.29.0",
     "@babel/parser": "7.29.0",
@@ -126,7 +130,7 @@
     "@types/node": "^24.0.4",
     "@types/react": "^19.2.14",
     "hono": "^4.10.4",
-    "next": "^15.3.4",
+    "next": "^16.5.3",
     "react": "^19.2.4",
     "react-streaming": "^0.4.17",
     "vite": "^8.0.16"
