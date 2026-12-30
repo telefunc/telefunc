@@ -35,6 +35,7 @@ type Source = {
 // Last delivered, last reliable, and the end of replay on this connection, in lane sequence numbers.
 type LaneCursor = { seq: number; reliable: number; replay: number; rewound?: true }
 type Start = { id: string; channels: string[]; seq: number; reliable: Record<string, number> }
+type Starts = { lanes: Start[]; rooms: Record<string, string> | null }
 type Lane = { id: string; channels: string[]; seq: number; reliable: number; kind: Kind }
 type Message = OrderingInfo & {
   id: string
@@ -69,6 +70,10 @@ class Attempt extends DriverAttempt {
     else void markHandled(this.started.promise)
   }
 
+  isStarting(): boolean {
+    return this.state() === 'establishing'
+  }
+
   ready(): void {
     if (this.ending) return this.end()
     this.transition('ready')
@@ -80,6 +85,20 @@ class Attempt extends DriverAttempt {
     this.failDeliveries()
     this.deadline = performance.now() + Math.max(MIN_HISTORY, getBroadcastConfig().reconnectTimeout)
     this.transition('away')
+  }
+
+  /** Drops the lanes the database no longer has, and ends with its room. */
+  compare(lanes: ReadonlySet<string>, rooms: Starts['rooms']): void {
+    const { endChannel, wildcard } = this.source
+    if (endChannel) {
+      const room = rooms?.[endChannel]
+      this.ending ||= !room || (room !== 'open' && this.isStarting())
+    }
+    for (const id of this.marks.keys()) {
+      if (!lanes.has(id)) this.marks.delete(id)
+    }
+    const expired = this.state() === 'away' && performance.now() >= this.deadline
+    if (expired && (wildcard || !this.marks.size)) this.gap()
   }
 
   private failDeliveries(): void {
@@ -112,7 +131,7 @@ class Attempt extends DriverAttempt {
 
 class Subscriptions {
   private readonly byChannel = new Map<string, Set<Attempt>>()
-  private readonly listening = new Set<string>()
+  private listening = new Set<string>()
   private dirty = new Map<string, Set<string>>()
   private syncing = false
   private changed = false
@@ -168,9 +187,7 @@ class Subscriptions {
   ): Promise<T> {
     const token = crypto.randomUUID()
     // A queued send waits for subscriptions that are still starting.
-    const attempts = [...this.on([route])].filter(
-      (attempt) => attempt.state() === 'ready' || attempt.state() === 'establishing',
-    )
+    const attempts = [...this.on([route])].filter((attempt) => attempt.state() === 'ready' || attempt.isStarting())
     async function wait() {
       const deliveries = attempts.map((attempt) => {
         const delivery = createDeferred()
@@ -194,7 +211,7 @@ class Subscriptions {
   async beforeSend(channels: Iterable<string>): Promise<void> {
     const pending = []
     for (const attempt of this.on(channels)) {
-      if (attempt.state() === 'establishing') pending.push(attempt.started.promise)
+      if (attempt.isStarting()) pending.push(attempt.started.promise)
     }
     await Promise.all(pending)
   }
@@ -238,7 +255,7 @@ class Subscriptions {
         }
         outage ??= new Outage()
         for (const attempt of this.on()) {
-          if (attempt.state() === 'establishing' && performance.now() >= attempt.deadline) attempt.end(error)
+          if (attempt.isStarting() && performance.now() >= attempt.deadline) attempt.end(error)
         }
         this.changed = true
         if (this.byChannel.size) await sleep(outage.nextDelay())
@@ -250,51 +267,47 @@ class Subscriptions {
   private async update(): Promise<void> {
     const session = await this.connection.listen()
     const generation = this.generation
-    const pending = [...this.on()].filter((a) => a.ending || a.state() !== 'ready')
-    let deadline = Infinity
-    for (const attempt of pending) {
-      if (attempt.state() === 'establishing') deadline = Math.min(deadline, attempt.deadline)
-    }
-    if (!getBroadcastConfig().reconnectTimeout) deadline = Infinity
+    const pending = new Set([...this.on()].filter((attempt) => attempt.ending || attempt.state() !== 'ready'))
+    const deadline = this.startDeadline(pending)
     await this.changeChannels(session, deadline)
-    if (this.generation !== generation || !pending.length) return
+    if (this.generation !== generation || !pending.size) return
+    // Keep an end that arrives during the read.
     for (const attempt of pending) attempt.ending = false
-    const names = pending.map((a) => a.source.channel)
-    const ends = pending.map((a) => a.source.endChannel).filter(Boolean)
-    const result = await session.query<{ lanes: Start[]; rooms: Record<string, string> | null }>(
-      starts,
-      [JSON.stringify(names), JSON.stringify(ends)],
-      deadline,
-    )
+    const { lanes, rooms } = await this.readStarts(session, pending, deadline)
     if (this.generation !== generation) return
-    const current = new Set(result.lanes.map((lane) => lane.id))
-    const updating = new Set(pending)
-    for (const attempt of pending) {
-      const end = attempt.source.endChannel
-      const state = end && result.rooms?.[end]
-      attempt.ending ||= !!end && (!state || (state !== 'open' && attempt.state() === 'establishing'))
-      for (const id of attempt.marks.keys()) if (!current.has(id)) attempt.marks.delete(id)
-      if (
-        attempt.state() === 'away' &&
-        performance.now() >= attempt.deadline &&
-        (!attempt.marks.size || attempt.source.wildcard)
-      ) {
-        attempt.gap()
-      }
-    }
-    for (const lane of result.lanes) {
+    const current = new Set(lanes.map((lane) => lane.id))
+    for (const attempt of pending) attempt.compare(current, rooms)
+    for (const lane of lanes) {
       for (const attempt of this.on(lane.channels)) {
-        if (updating.has(attempt)) this.start(attempt, lane)
+        if (pending.has(attempt)) this.start(attempt, lane)
       }
     }
     for (const attempt of pending) {
-      if (attempt.state() !== 'establishing') continue
-      updating.delete(attempt)
+      if (!attempt.isStarting()) continue
+      pending.delete(attempt)
       attempt.ready()
     }
     if (this.dirty.size) await this.drain(generation)
     if (this.generation !== generation) return
-    for (const attempt of updating) if (attempt.state() !== 'ready' || attempt.ending) attempt.ready()
+    for (const attempt of pending) {
+      if (attempt.state() !== 'ready' || attempt.ending) attempt.ready()
+    }
+  }
+
+  private startDeadline(attempts: Iterable<Attempt>): number {
+    if (!getBroadcastConfig().reconnectTimeout) return Infinity
+    let deadline = Infinity
+    for (const attempt of attempts) {
+      if (attempt.isStarting()) deadline = Math.min(deadline, attempt.deadline)
+    }
+    return deadline
+  }
+
+  private readStarts(session: Session, attempts: ReadonlySet<Attempt>, deadline: number): Promise<Starts> {
+    const sources = Array.from(attempts, (attempt) => attempt.source)
+    const names = sources.map((source) => source.channel)
+    const ends = sources.map((source) => source.endChannel).filter(Boolean)
+    return session.query<Starts>(starts, [JSON.stringify(names), JSON.stringify(ends)], deadline)
   }
 
   private async changeChannels(session: Session, deadline: number): Promise<void> {
@@ -302,17 +315,17 @@ class Subscriptions {
     for (const { source } of this.on()) {
       if (source.endChannel) routes.add(source.endChannel)
     }
-    const commands = []
-    for (const route of this.listening) if (!routes.has(route)) commands.push(`unlisten ${route}`)
-    for (const route of routes) if (!this.listening.has(route)) commands.push(`listen ${route}`)
-    this.listening.clear()
-    for (const route of routes) this.listening.add(route)
+    const commands = [
+      ...Array.from(this.listening.difference(routes), (route) => `unlisten ${route}`),
+      ...Array.from(routes.difference(this.listening), (route) => `listen ${route}`),
+    ]
+    this.listening = routes
     if (commands.length) await session.execute(commands.join(';'), [], deadline)
   }
 
   private start(attempt: Attempt, lane: Start): void {
     const { channel, kind } = attempt.source
-    if (attempt.state() === 'establishing') {
+    if (attempt.isStarting()) {
       // A wildcard can replace a track as soon as it is ready.
       for (const prior of this.on(lane.channels)) {
         if (prior.holder !== attempt.holder || prior.state() !== 'ready' || prior.source.kind !== kind) continue
@@ -352,7 +365,7 @@ class Subscriptions {
     const requests = new Map<string, { id: string; kind: Kind; route: string; after_seq: number; replay: number }>()
     for (const [id, channels] of dirty) {
       for (const attempt of this.on(channels)) {
-        if (attempt.state() === 'establishing') continue
+        if (attempt.isStarting()) continue
         const { kind } = attempt.source
         const key = id + kind
         const mark = attempt.marks.get(id)
@@ -370,7 +383,7 @@ class Subscriptions {
     const matches = new Map<string, Attempt[]>()
     for (const lane of page.lanes) {
       const attempts = [...this.on(lane.channels)].filter(
-        (a) => a.source.kind === lane.kind && a.state() !== 'establishing',
+        (attempt) => attempt.source.kind === lane.kind && !attempt.isStarting(),
       )
       matches.set(lane.id + lane.kind, attempts)
     }
