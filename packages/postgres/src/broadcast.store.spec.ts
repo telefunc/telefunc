@@ -119,16 +119,17 @@ for (const { host, version } of stores) {
         await sender.publish(route, 'early')
         proxy.to(host, 5432)
         await vi.waitFor(() => expect(got).toEqual(['away', 'early', 'ready']), 5000)
-        proxy.to('')
-        await vi.waitFor(() => expect(sub.state()).toBe('away'))
+        proxy.hold('toStore')
         const missing = await sender.publish(route, 'missing')
+        await proxy.until(() => proxy.waiting('toStore'))
         await app.query(
           'delete from telefunc.messages where lane = (select id from telefunc.lanes where name = $1) and seq = $2',
           [channel('broadcast', key), missing.seq],
         )
+        await sender.publish(route, '\nnewer')
         await sender.publish(route, 'late')
-        proxy.to(host, 5432)
-        await vi.waitFor(() => expect(got.slice(3)).toEqual(['away', 'gap', 'gapped', 'late', 'ready']), 5000)
+        proxy.flow('toStore')
+        await vi.waitFor(() => expect(got.slice(3)).toEqual(['gap', 'gapped', '\nnewer', 'late', 'ready']))
         await sub.unsubscribe()
       } finally {
         proxy.close()

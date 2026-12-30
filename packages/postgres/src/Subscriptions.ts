@@ -34,7 +34,14 @@ type Source = {
 type Mark = { seq: number; reliable: number; replay: number; rewound?: true }
 type Start = { id: string; channels: string[]; seq: number; reliable: Record<string, number> }
 type Lane = { id: string; channels: string[]; seq: number; reliable: number; kind: Kind }
-type Message = OrderingInfo & { id: string; kind: Kind; previous: number | null; token: string | null; payload: string }
+type Message = OrderingInfo & {
+  id: string
+  kind: Kind
+  previous: number
+  lossy: boolean
+  token: string | null
+  payload: string
+}
 type Page = { lanes: Lane[]; messages: Message[]; more: boolean }
 
 class Attempt extends DriverAttempt {
@@ -345,10 +352,9 @@ class Subscriptions {
     for (const attempt of attempts) {
       const mark = attempt.marks.get(frame.id) ?? { seq: 0, reliable: 0, replay: 0 }
       if (attempt.state() === 'closed' || mark.seq >= frame.seq) continue
-      if (frame.previous !== null) {
-        if (mark.reliable !== frame.previous) attempt.gap()
-        mark.reliable = frame.seq
-      }
+      if (mark.reliable !== frame.previous) attempt.gap()
+      mark.reliable = frame.seq
+      if (frame.lossy) mark.reliable = frame.previous
       mark.seq = frame.seq
       attempt.marks.set(frame.id, mark)
       if (frame.token) {

@@ -27,7 +27,8 @@ create unlogged table telefunc.messages (
   seq bigint not null,
   kind text not null,
   sent_at bigint not null,
-  previous bigint,
+  previous bigint not null,
+  lossy boolean not null,
   token uuid,
   payload bytea not null,
   replay_until bigint not null,
@@ -121,8 +122,8 @@ begin
   ), written as (
     insert into telefunc.messages
       select id, seq, kind, sent_at,
-        case when not lossy then coalesce(max(seq) filter (where not lossy) over
-          (partition by id, kind order by seq rows between unbounded preceding and 1 preceding), previous) end,
+        coalesce(max(seq) filter (where not lossy) over
+          (partition by id, kind order by seq rows between unbounded preceding and 1 preceding), previous), lossy,
         (f->>'token')::uuid, decode(f->>'payload', 'base64'), sent_at + keep, sent_at + greatest(10000, keep)
       from numbered where id is not null
   ), last_in_lane as (
@@ -252,7 +253,7 @@ select json_build_object(
   'more', (select count(*) from candidates) > (select count(*) from page),
   'messages', array(
     select json_build_object('id', m.lane::text, 'seq', m.seq, 'kind', m.kind, 'timestamp', m.sent_at,
-      'previous', m.previous, 'token', m.token, 'payload', encode(m.payload, 'base64'))
+      'previous', m.previous, 'lossy', m.lossy, 'token', m.token, 'payload', encode(m.payload, 'base64'))
     from page join telefunc.messages m using (lane, seq) order by m.seq, m.lane
   )
 ) as value`
