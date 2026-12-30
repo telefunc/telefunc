@@ -8,7 +8,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
-import { eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
+import { and, eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import {
@@ -94,7 +94,10 @@ const telefunctions = {
       room: await openRoom(boardId),
       name: id,
       load: () => loadTaskDoc(db(), id),
-      save: (bytes) => saveTaskDoc(db(), id, bytes),
+      save: async (bytes) => {
+        await saveTaskDoc(db(), id, bytes)
+        await keepBoard(boardId)
+      },
     })
     Doc.allow(doc, { edit: true })
     return doc
@@ -103,39 +106,44 @@ const telefunctions = {
   createTask: shield(
     { boardId, id: z.string().regex(/^[0-9a-f]{32}$/), task },
     async ({ boardId, id, task: input }) => {
-      assertCanWrite()
+      await assertBoardWritable(boardId)
       assertClean(input.title, input.description, input.assignee, ...input.tags)
-      if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
       await insertTask(db(), boardId, id, input)
     },
   ),
 
-  editTask: shield({ id: z.string().max(64), task: taskEdit }, async ({ id, task: input }) => {
-    assertCanWrite()
+  editTask: shield({ boardId, id: z.string().max(64), task: taskEdit }, async ({ boardId, id, task: input }) => {
+    await assertBoardWritable(boardId)
     assertClean(input.assignee ?? '', ...(input.tags ?? []))
-    const edited = await db().update(tasks).set(input).where(eq(tasks.id, id)).returning({ id: tasks.id })
+    const edited = await db()
+      .update(tasks)
+      .set(input)
+      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+      .returning({ id: tasks.id })
     if (edited.length === 0) throw Abort('This task was deleted or reset.')
   }),
 
   moveTask: shield(
-    { id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
-    async ({ id, status, position }) => {
-      assertCanWrite()
-      await db().update(tasks).set({ status, position }).where(eq(tasks.id, id))
+    { boardId, id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
+    async ({ boardId, id, status, position }) => {
+      await assertBoardWritable(boardId)
+      await db()
+        .update(tasks)
+        .set({ status, position })
+        .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
     },
   ),
 
-  deleteTask: shield(z.string().max(64), async (id) => {
-    assertCanWrite()
-    const boardId = await boardOf(id)
-    if (!boardId) return
+  deleteTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
+    await assertBoardWritable(boardId)
     await closeTaskDocs(boardId, [id])
-    await db().delete(tasks).where(eq(tasks.id, id))
+    await db()
+      .delete(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
   }),
 
   resetBoard: shield(boardId, async (boardId) => {
-    assertCanWrite()
-    if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
+    await assertBoardWritable(boardId)
     const old = await db().select({ id: tasks.id }).from(tasks).where(eq(tasks.boardId, boardId))
     await closeTaskDocs(
       boardId,
@@ -156,6 +164,12 @@ function openRoom(boardId: string) {
 async function boardOf(taskId: string): Promise<string | undefined> {
   const [task] = await db().select({ boardId: tasks.boardId }).from(tasks).where(eq(tasks.id, taskId))
   return task?.boardId
+}
+
+/** Counts the write, and keeps the board for another day. */
+async function assertBoardWritable(boardId: string): Promise<void> {
+  assertCanWrite()
+  if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
 }
 
 /** Keeps the board for another day. False if there is no such board, or no longer. */

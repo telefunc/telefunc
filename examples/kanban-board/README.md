@@ -6,7 +6,7 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
 - **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs.
 
-Everyone who opens the app gets a board of their own, and shares it with its link. On Cloudflare, an hourly cron trigger deletes the boards that nobody opened, reset or added a task to for a day.
+Everyone who opens the app gets a board of their own, and shares it with its link. On Cloudflare, an hourly cron trigger deletes the boards that nobody opened or changed for a day.
 
 ## How the code is organized
 
@@ -17,7 +17,7 @@ Everyone who opens the app gets a board of their own, and shares it with its lin
 | [`src/Presence.tsx`](src/Presence.tsx) | Room join, online avatar stack, remote cursors interpolated at display refresh rate, drag previews, and active-editor badges. |
 | [`src/Board.tsx`](src/Board.tsx), [`src/TaskModal.tsx`](src/TaskModal.tsx), [`src/TaskCard.tsx`](src/TaskCard.tsx), [`src/RichTextField.tsx`](src/RichTextField.tsx), [`src/CodeDrawer.tsx`](src/CodeDrawer.tsx) | React board, collaborative TipTap issue editor modal, card, and in-app code viewer. |
 | [`src/schema.ts`](src/schema.ts), [`src/board.ts`](src/board.ts) | Drizzle D1 schema, starter roadmap, and shared types. |
-| [`src/utils/`](src/utils/) | Focused one-per-file hooks and helpers: `useTaskSession.ts`, `useBoardDnd.ts`, `useFlipCards.ts`, `cursorAt.ts`, `taskDoc.ts`, `taskStore.ts`, `guardrails.ts`, and `highlight.ts`. |
+| [`src/utils/`](src/utils/) | Focused one-per-file hooks and helpers: `useTaskSession.ts`, `useBoardDnd.ts`, `useFlipCards.ts`, `cursorAt.ts`, `taskDoc.ts`, `taskStore.ts`, `openBoard.ts`, `guardrails.ts`, and `highlight.ts`. |
 
 ## Run it locally
 

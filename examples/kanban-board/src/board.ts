@@ -20,7 +20,7 @@ export type { Status, Priority, Task, TaskInput, TaskEditInput, Cursor, BoardPre
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
-/** Counted from when someone last opened the board, added a task or reset it */
+/** Counted from when someone last opened or changed the board */
 const BOARD_KEPT_MS = 24 * 60 * 60 * 1000
 const MAX_TAGS = 5
 const LIMITS = { title: 80, description: 500, assignee: 40, url: 200, tag: 20 } as const

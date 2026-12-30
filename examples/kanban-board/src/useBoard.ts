@@ -76,7 +76,7 @@ function useBoard(boardId: string) {
     editTask: ({ id }: Task, task: TaskEditInput) =>
       optimistic(
         (list) => list.map((t) => (t.id === id ? { ...t, ...task } : t)),
-        () => api.editTask({ id, task }),
+        () => api.editTask({ boardId, id, task }),
       ),
     moveTask: ({ id }: Task, status: Status, position: number) =>
       optimistic(
@@ -84,12 +84,12 @@ function useBoard(boardId: string) {
           list
             .map((t) => (t.id === id ? { ...t, status, position } : t))
             .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
-        () => api.moveTask({ id, status, position }),
+        () => api.moveTask({ boardId, id, status, position }),
       ),
     deleteTask: ({ id }: Task) =>
       optimistic(
         (list) => list.filter((t) => t.id !== id),
-        () => api.deleteTask(id),
+        () => api.deleteTask({ boardId, id }),
       ),
     resetBoard: () =>
       optimistic(
