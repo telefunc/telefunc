@@ -19,6 +19,7 @@ import {
   rewindRedis,
   snapshotRedis,
 } from '../../backendControl'
+import type { LaneView } from '../../lane'
 import { killInstance, restartRedis, startInstance } from '../../docker'
 
 type Instance = 'a' | 'b' | 'c' | 'd'
@@ -216,11 +217,14 @@ function testRedisOutages() {
   })
 }
 
-function testAcrossServers() {
+function testAcrossServers({ redis }: LaneView) {
   test("broadcast: UTF-8 text and binary frames reach another server in order, with the publisher's receipts", async () => {
     const key = newId('kinds')
     try {
-      await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
+      await retry(30_000, async () => {
+        const subscribed = await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
+        expect(subscribed).deep.equal({ ok: true, instance: 'B' })
+      })
       const start = performance.now()
       const text = 'Zażółć 😀'
       const receipts = [
@@ -236,13 +240,15 @@ function testAcrossServers() {
           }),
         )
       }
+      for (const receipt of receipts) expect(receipt).deep.include({ ok: true, instance: 'A' })
       await retry(10_000, async () => {
         const result = await request('b', { path: '/api/broadcast-cross-instance/received', key })
+        expect(result).deep.include({ ok: true, instance: 'B' })
         expect(result.received).deep.equal([text, ...[1, 2, 3, 4, 5].map((n) => `binary:${n}`)])
         expect(result.ordering).deep.equal(receipts.map(({ seq, timestamp }) => ({ seq, timestamp })))
       })
-      // A frame held for a missing predecessor waits one second.
-      expect(performance.now() - start).lessThan(800)
+      // Redis waits one second for a missing predecessor.
+      if (redis) expect(performance.now() - start).lessThan(800)
     } finally {
       await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
@@ -298,8 +304,8 @@ function testAcrossServers() {
   })
 }
 
-function testRedisAcrossServers() {
-  testAcrossServers()
+function testRedisAcrossServers(lane: LaneView) {
+  testAcrossServers(lane)
 
   test('room: 1,000 members joining at once through four servers all get in, and every server counts them', async () => {
     const roomId = newId('redis-joins')
