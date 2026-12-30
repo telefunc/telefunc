@@ -68,8 +68,19 @@ const config: Config = {
 
   choices: {
     frameworks: {
-      choices: ['Next.js', 'TanStack Start', 'React Router', 'SvelteKit', 'Nuxt', 'Solid', 'Astro', 'Vike', 'Angular', 'Vite'],
-      default: 'Next.js',
+      choices: [
+        'Nuxt',
+        'Solid',
+        'Vike',
+        'TanStack Start',
+        'SvelteKit',
+        'Astro',
+        'React Router',
+        'Next.js',
+        'Angular',
+        'Vite',
+      ],
+      default: 'Nuxt',
     },
     runtime: {
       choices: [
