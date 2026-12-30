@@ -1,4 +1,4 @@
-export { openPart, closeParts, roomIncarnationOf }
+export { openPart, closePart, roomIncarnationOf }
 
 // What a package built on Room keeps in a room beside its people (`RoomPart`).
 
@@ -11,26 +11,21 @@ import type { PartOwner, RoomPart } from './lifecycle/RoomPart.js'
 import { openConfig } from './lanes/lanes.js'
 import { RoomReplica } from './RoomReplica.js'
 import { ServerRoom } from './room.js'
-import { eachInFlight } from './store/inFlight.js'
-import { closePart, hostedParts } from './store/part.js'
+import * as store from './store/part.js'
 assertIsNotBrowser()
 
 function openPart(room: unknown, name: string, owner: PartOwner): Promise<RoomPart | null> {
   return replicaOf(room).openPart(name, owner)
 }
 
-/** Closes the parts `names` of the room `id`, or all that servers have open. Without that room, none is. */
-async function closeParts(id: string, names?: string[]): Promise<void> {
+/** Closes the part `name` of the room `id`. Without that room, nobody has it open. */
+async function closePart(id: string, name: string): Promise<void> {
   const { direct } = getRoomPlane()
   const config = openConfig(await direct.reads.readHead(id))
   if (config === null) return
-  const room = { id, inc: config.inc }
   try {
-    names ??= await hostedParts(direct, room)
-    await eachInFlight(names, async (name) => {
-      await RoomReplica.of(room.inc)?.handInPart(name)
-      await closePart(direct, room, name)
-    })
+    await RoomReplica.of(config.inc)?.handInParts(name)
+    await store.closePart(direct, { id, inc: config.inc }, name)
   } catch (error) {
     // A room that closed took its parts with it
     if (!isRoomError(error)) throw error

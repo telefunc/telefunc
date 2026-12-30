@@ -47,9 +47,9 @@ import {
   encodeRoomRecord,
   type LaneCommit,
 } from './lanes/lanes.js'
-import { closeParts } from './parts.js'
 import { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
+import { closePart, readOpenParts } from './store/part.js'
 import {
   dropReplacedMetaGenerations,
   readRoomMeta,
@@ -295,9 +295,33 @@ async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
 
 async function closeRoom(id: string): Promise<void> {
   assertRoomId(id)
-  await closeParts(id)
-  const closed = await getRoomPlane().call((store) => closeIncarnation(store, id))
+  const head = await getRoomPlane().direct.reads.readHead(id)
+  if (head === null) return
+  const closed = await closeWithParts({ id, inc: configFromHead(head).inc })
   if (closed !== null) cancelClose(id, closed)
+}
+
+/** Closes each part of the room, then the room, unless a server came to host a part meanwhile: that one closes too.
+ *  Returns what `closeIncarnation()` does. */
+async function closeWithParts(room: RoomIncarnationId): Promise<string | null> {
+  const plane = getRoomPlane()
+  const { id, inc } = room
+  try {
+    for (;;) {
+      await RoomReplica.of(inc)?.handInParts()
+      const { names, unchanged } = await readOpenParts(plane.direct, room)
+      if (names.length > 0) {
+        await eachInFlight(names, (name) => closePart(plane.direct, room, name))
+        continue
+      }
+      const closed = await plane.call((store) => closeIncarnation(store, id, { inc, cells: [unchanged] }))
+      if (closed !== null) return closed
+    }
+  } catch (error) {
+    if (!isRoomError(error)) throw error
+    // Another call is closing it, or did
+    return await plane.call((store) => closeIncarnation(store, id, { inc }))
+  }
 }
 
 /** Its reads and writes, a reap of a lapsed lease among them, are steps of the call

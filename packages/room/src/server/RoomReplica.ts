@@ -336,8 +336,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return part
   }
 
-  /** Resolves once the part's host has what this server made of it. */
-  async handInPart(name: string): Promise<void> {
+  /** `RoomParts.handIn()` */
+  async handInParts(name?: string): Promise<void> {
     await this.parts.handIn(name)
   }
 

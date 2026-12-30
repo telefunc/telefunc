@@ -7,7 +7,7 @@ export {
   releasePartsOf,
   releasesOf,
   readPart,
-  hostedParts,
+  readOpenParts,
   closePart,
   partRecordIn,
 }
@@ -16,14 +16,14 @@ export {
 // servers share, so a close waits for it, and for a while where the host stopped without a
 // word: until then the record says `closing`, and nobody hosts or opens the part.
 
-import type { OperationTx, RoomOperation } from '../../backend/contract.js'
+import type { CellExpectation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { HostHolder, PartRecord } from '../../shared/protocol.js'
 import { fieldsOf, partRecordOf } from '../../shared/readers.js'
 import { PART_CLOSING_MS } from '../common/constants.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
-import { PART_CELL_PREFIX, partCellKey, partNameOf } from './cells.js'
+import { PARTS_CELL_KEY, PART_CELL_PREFIX, partCellKey, partNameOf } from './cells.js'
 import { readOpenCells, readPrefix } from './cellStore.js'
 import { eachInFlight } from './inFlight.js'
 import { runOperation } from './operations.js'
@@ -62,6 +62,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     const isHosted = holder !== null && closing === undefined
     if (isHosted && holder.claim !== gone && holder.lease !== lease.id) return record
     for (const mutation of leaseWrites) tx.write(mutation)
+    tx.write({ key: PARTS_CELL_KEY, bytes: new Uint8Array() })
     const taker: HostHolder = { claim, lease: lease.id }
     if (server !== null) taker.server = server
     // A failover may have lost closes that the taker knows of
@@ -150,14 +151,27 @@ function releasesOf(cells: ReadonlyMap<string, Uint8Array>, leases: readonly str
   return releases
 }
 
-/** The names of the parts that a server hosts. */
-async function hostedParts(store: RoomStore, room: RoomIncarnationId): Promise<string[]> {
-  const parts = await readPrefix(store, room, PART_CELL_PREFIX)
+/** `unchanged` holds in the store until a server comes to host another part. */
+type OpenParts = { names: string[]; unchanged: CellExpectation }
+
+/** The parts that a server hosts, or may still save. */
+async function readOpenParts(store: RoomStore, room: RoomIncarnationId): Promise<OpenParts> {
+  const { versions, now } = await readOpenCells(store, room, [PARTS_CELL_KEY])
+  const version = versions.get(PARTS_CELL_KEY) ?? null
   const names: string[] = []
-  for (const [key, raw] of parts) {
-    if (partRecordIn(raw)?.holder) names.push(partNameOf(key))
+  const unchanged = { key: PARTS_CELL_KEY, version }
+  if (version === null) return { names, unchanged }
+  for (const [key, raw] of await readPrefix(store, room, PART_CELL_PREFIX)) {
+    const record = partRecordIn(raw)
+    if (record !== null && isOpen(record, now)) names.push(partNameOf(key))
   }
-  return names
+  return { names, unchanged }
+}
+
+/** A host that let a close lapse is gone. */
+function isOpen({ holder, closing }: PartRecord, now: number): boolean {
+  if (closing !== undefined) return closing > now
+  return holder !== null
 }
 
 /** `now` is the authority's time. */

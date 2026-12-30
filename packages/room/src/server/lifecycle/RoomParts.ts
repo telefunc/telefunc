@@ -45,8 +45,10 @@ class RoomParts {
     this.open.get(name)?.told(record)
   }
 
-  async handIn(name: string): Promise<void> {
-    await this.open.get(name)?.handIn()
+  /** Resolves once the host of the part `name`, or of each part open here, has what this server made of it. */
+  async handIn(name?: string): Promise<void> {
+    const parts = [...this.open.values()].filter((part) => name === undefined || part.name === name)
+    await Promise.all(parts.map((part) => part.handIn()))
   }
 
   memberLeft(id: string): void {

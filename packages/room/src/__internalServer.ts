@@ -25,5 +25,5 @@ async function openPart(room: unknown, name: string, owner: PartOwner): Promise<
  *  or the close deadline to pass. Previous hosts may still be saving when it resolves. */
 async function closePart(room: RoomOrId, name: string): Promise<void> {
   const server = await loadRoomServer()
-  await server.closeParts(roomIdOf(room), [name])
+  await server.closePart(roomIdOf(room), name)
 }

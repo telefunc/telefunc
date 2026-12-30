@@ -1,5 +1,6 @@
 // A doc of `@telefunc/yjs` between servers, on Redis and Valkey: one server at a time saves it, and none once it is
 // closed.
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -65,6 +66,11 @@ async function storedText(admin: Redis, id: string): Promise<string | null> {
   return doc.getText().toString()
 }
 
+const CLOSES = [
+  ['Doc.close()', (id: string) => Doc.close({ room: id, name: 'text' })],
+  ['Room.close()', (id: string) => Room.close(id)],
+] as const
+
 describe.runIf(runs)('a doc that two servers have open', () => {
   for (const [i, store] of STORES.entries()) {
     it(`${store.name}: is saved by one of them, with the edits of both`, async () => {
@@ -117,10 +123,7 @@ await holds('milk')`,
       expect({ savesBefore, saves: saved.times }).toEqual({ savesBefore: 0, saves: 1 })
     }, 60_000)
 
-    it.each([
-      ['Doc.close()', (id: string) => Doc.close({ room: id, name: 'text' })],
-      ['Room.close()', (id: string) => Room.close(id)],
-    ])(
+    it.each(CLOSES)(
       `${store.name}: %s saves the last edit and nothing after that, so the app can delete it`,
       async (how, closeDoc) => {
         const admin = await reached(store)
@@ -151,21 +154,51 @@ console.log(saves)`,
       60_000,
     )
 
-    it(`${store.name}: saves as it closes what was just typed in a doc kept after the last page left`, async () => {
+    it.each(CLOSES)(
+      `${store.name}: %s saves what was just typed in a doc kept after the last page left`,
+      async (how, closeDoc) => {
+        const admin = await reached(store)
+        const id = `doc-kept-${i}-${how}`
+        const { doc, saved, text } = await openHere(admin, id)
+        const page = await atPage(doc)
+        text.insert(0, 'milk')
+        await close(page)
+        await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
+        saved.nextFails = true
+        text.insert(0, 'more ')
+        await closeDoc(id)
+        const closed = await storedText(admin, id)
+        admin.disconnect()
+
+        expect(closed).toBe('more milk')
+      },
+      60_000,
+    )
+
+    it(`${store.name}: Room.close() saves a doc that is opened while another one is still being saved`, async () => {
       const admin = await reached(store)
-      const id = `doc-kept-${i}`
-      const { doc, saved, text } = await openHere(admin, id)
-      const page = await atPage(doc)
+      const id = `doc-late-${i}`
+      const { promise: saveEnds, resolve: endSave } = Promise.withResolvers<void>()
+      const { saved, text } = await openHere(admin, id, saveEnds)
       text.insert(0, 'milk')
-      await close(page)
-      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
-      saved.nextFails = true
-      text.insert(0, 'more ')
-      await Doc.close({ room: id, name: 'text' })
-      const closed = await storedText(admin, id)
+      await vi.waitFor(() => expect(saved.times).toBe(1), 10_000)
+      const closing = Room.close(id)
+      let isLateSaved = false
+      const late = await Doc.open({
+        room: await Room.getOrCreate(id),
+        name: 'late',
+        load: () => null,
+        async save() {
+          await sleep(200)
+          isLateSaved = true
+        },
+      })
+      late.getText().insert(0, 'eggs')
+      endSave()
+      await closing
       admin.disconnect()
 
-      expect(closed).toBe('more milk')
+      expect(isLateSaved).toBe(true)
     }, 60_000)
 
     it(`${store.name}: an edit in a doc kept after the last page left stays out of its replacement`, async () => {

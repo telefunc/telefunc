@@ -60,7 +60,7 @@ class ServerDoc {
 
   private async handIn(): Promise<void> {
     // An edit in a doc that the app kept waits for it
-    await this.opening
+    await this.opening.catch(() => {})
     this.flush()
     const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
