@@ -44,7 +44,6 @@ On the page, use the document like any Yjs `Y.Doc`. Open the page in two tabs an
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string, button: HTMLButtonElement) {
@@ -62,12 +61,12 @@ export async function mountEditor(docId: string, button: HTMLButtonElement) {
   return () => {
     button.onclick = null
     text.unobserve(showText)
-    void close(doc)
+    void doc.leave()
   }
 }
 ```
 
-Call the returned function when the user leaves. <Link href="/close">`close(doc)`</Link> sends the last edits and closes the document on that page.
+Call the returned function when the user leaves. `doc.leave()` sends the last edits and closes the document on that page. Everyone else keeps it open.
 
 ## Save a document
 
@@ -168,7 +167,7 @@ queryClient.getQueryCache().subscribe(({ type, query }) => {
 
 People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. If the connection ends for good, for example after a server restart, `doc.isClosed` becomes `true` and **Reconnect** calls `refetch()` to get the same document with the offline edits and a new `me`.
 
-`doc.onClose()` receives a `NetworkError` for a lost connection, an `Abort` if the user lost read access, or `null` after `Doc.close()` or `close(doc)`.
+`doc.onClose()` receives a `NetworkError` for a lost connection, an `Abort` if the user lost read access, or `null` after `Doc.close()` or `doc.leave()`.
 
 ## Decide who may read and edit
 

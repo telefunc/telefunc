@@ -35,9 +35,9 @@ export async function onGreet({ name }: { name: string }) {
 }
 ```
 
-A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`. The <Link href="/config#log">server log</Link> tells you which argument failed. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
+A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`, whether it comes from a page or from your own server code. The <Link href="/config#log">server log</Link> tells you which argument failed. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
 
-The generated checks refuse undeclared fields, non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
+The generated checks leave out fields that the type doesn't declare, and refuse non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
 
 <Link href="/install#without-transformer">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise the function accepts no arguments.
 
