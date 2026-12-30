@@ -10,10 +10,15 @@ export {
   uniqueCellKey,
   HOLDS_CELL_KEY,
   JOINS_CELL_KEY,
+  HOLD_CELL_KEYS,
   LEASE_CELL_PREFIX,
   leaseCellKey,
-  leaseClaimCellKey,
+  endedLeaseCellKey,
   hostedMembers,
+  HOST_CELL_KEY,
+  hostClaimCellKey,
+  claimOfCellKey,
+  holdsClaims,
   leaseMemberCellPrefix,
   leaseMemberCellKey,
   lastIdOfCellKey,
@@ -37,7 +42,7 @@ export {
   dmReplyCellKey,
 }
 
-import type { CellsBeside, RequiredCells } from '../../backend/contract.js'
+import type { CellsBeside, OperationTx, RequiredCells } from '../../backend/contract.js'
 import { assert } from '../../utils/assert.js'
 
 // Cell keys: drivers scope cells by (room, incarnation), so a key names
@@ -51,13 +56,14 @@ function memberIdOfCellKey(key: string): string {
 }
 /** The id of the lease a member joined under, as text: written and removed with its
  *  record, so a read of the record reads its lease beside it, by
- *  `MEMBER_LEASE_BESIDE`. */
+ *  `MEMBER_LEASE_BESIDE`. The room's host has the lease that runs it, and none while
+ *  nobody does. */
 const MEMBER_LEASE_CELL_PREFIX = 'ml:'
 function memberLeaseCellKey(memberId: string): string {
   return MEMBER_LEASE_CELL_PREFIX + memberId
 }
-/** A member that left, with its cause: an expiring cell its leave writes, which the backend deletes
- *  `ROOM_DEPARTING_RECORD_MS` later. A view that missed the leave event ends the member with it. */
+/** A member that left, with its cause: an expiring cell its leave writes (`departingRecordMs()`).
+ *  A view that missed the leave event ends the member with it. */
 const DEPARTING_CELL_PREFIX = 'departing:'
 function departingCellKey(memberId: string): string {
   return DEPARTING_CELL_PREFIX + memberId
@@ -78,29 +84,46 @@ function uniqueCellKey(identity: string): string {
  *  adds or removes a hold, and its joins. */
 const HOLDS_CELL_KEY = 'holds'
 const JOINS_CELL_KEY = 'joins'
+const HOLD_CELL_KEYS = [HOLDS_CELL_KEY, JOINS_CELL_KEY]
 /** One per server hosting a member or a page's view in the room: its lease (see
- *  `lease.ts`), a cell that lapses unless the server renews it. Once a reap claims
- *  it, its claim is a cell of its own, which names the reaping server and lapses
- *  unless that server renews it, and the lease's cell is gone. Lease ids hold no
- *  `:`, so no lease's key is a claim's. */
+ *  `lease.ts`), a cell that lapses unless the server renews it, and hosts while it is
+ *  there. */
 const LEASE_CELL_PREFIX = 'session:'
 function leaseCellKey(lease: string): string {
   return LEASE_CELL_PREFIX + lease
 }
-function leaseClaimCellKey(lease: string): string {
-  return `${LEASE_CELL_PREFIX}claim:${lease}`
+/** In place of its lease's cell once that ended, lapsed from the start, until what the
+ *  lease hosted is removed. */
+function endedLeaseCellKey(lease: string): string {
+  return `${LEASE_CELL_PREFIX}ended:${lease}`
 }
-/** Beside each member's record, the cell of the lease it joined under, which
- *  a read gives only while it is live. */
+/** Beside each member's record, the cell of the lease it joined under. */
 const MEMBER_LEASE_BESIDE: CellsBeside = {
   of: MEMBER_CELL_PREFIX,
   reference: MEMBER_LEASE_CELL_PREFIX,
   target: LEASE_CELL_PREFIX,
 }
-/** What a commit to or from `ids` requires: each member there, on a lease that can
- *  host it, unclaimed and not lapsed. */
-function hostedMembers(...ids: string[]): RequiredCells {
-  return { keys: ids.map(memberCellKey), beside: MEMBER_LEASE_BESIDE }
+/** What a commit to or from `ids` requires: each member there, with the lease that
+ *  hosts it, and each of `claims` held. */
+function hostedMembers(ids: string[], claims: string[] = []): RequiredCells {
+  const keys = [...ids.map(memberCellKey), ...claims.map(hostClaimCellKey)]
+  return { keys, beside: MEMBER_LEASE_BESIDE }
+}
+/** Who runs the room's host (`host.ts`), there from its first run on. */
+const HOST_CELL_KEY = 'host'
+/** There while the run of the host that holds `claim` goes on: each write of that run
+ *  requires it, so the store refuses what a former run still sends. */
+const HOST_CLAIM_CELL_PREFIX = 'host:'
+function hostClaimCellKey(claim: string): string {
+  return HOST_CLAIM_CELL_PREFIX + claim
+}
+function claimOfCellKey(key: string): string | null {
+  if (!key.startsWith(HOST_CLAIM_CELL_PREFIX)) return null
+  return key.slice(HOST_CLAIM_CELL_PREFIX.length)
+}
+/** Whether the host's runs of `claims` go on, as an operation finds it. */
+function holdsClaims(tx: OperationTx, claims: string[]): boolean {
+  return claims.every((claim) => tx.cell(hostClaimCellKey(claim)) !== undefined)
 }
 /** A member's mark under its lease, written and removed with its record,
  *  so the lease's cleaner finds it. */
@@ -176,8 +199,8 @@ function dmReplyCellKey(senderId: string, ackId: string): string {
   return dmReplyCellPrefix(senderId) + ackId
 }
 
-/** The id a cell's key ends with, which holds no `:`: the lease of a lease's or a claim's
- *  key, the member of its mark under a lease, or the `ackId` of a stored reply's. */
+/** The id a cell's key ends with, which holds no `:`: the lease of a lease's key, the
+ *  member of its mark under a lease, or the `ackId` of a stored reply's. */
 function lastIdOfCellKey(cellKey: string): string {
   return cellKey.slice(cellKey.lastIndexOf(':') + 1)
 }

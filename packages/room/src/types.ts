@@ -27,7 +27,6 @@ export type {
   AfterSendHook,
   AfterJoinHook,
   RoomSendReceipt,
-  LeaveCause,
   ParticipantRef,
   BinaryFrameInfo,
   BinaryPublishOptions,
@@ -158,16 +157,6 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
   onAfterSend?: AfterSendHook<P>
 }
 
-/** Why a participant left. One a roster no longer lists left with the cause its departing
- *  record keeps, or `unknown` once that record expired. */
-type LeaveCause =
-  | { readonly type: 'left' }
-  | { readonly type: 'removed'; readonly reason?: unknown }
-  | { readonly type: 'closed' }
-  | { readonly type: 'disconnected' }
-  /** It left while this side didn't follow the room, and its cause is no longer kept. */
-  | { readonly type: 'unknown' }
-
 /** One membership by id, or all memberships of an app identity. */
 type ParticipantRef = { id: string } | { identity: string }
 
@@ -231,6 +220,7 @@ type RoomSnapshotView<
   readonly meta: ReadonlyMeta<M>
   readonly count: number
   readonly isClosed: boolean
+  readonly isConnected: boolean
   /** Each participant as of the snapshot: its methods, and its fields as
    *  they were. A participant that changed since the last snapshot is a
    *  new object, every other one the same. */
@@ -295,8 +285,8 @@ type BinaryPublishOptions = {
   /** A newer frame replaces one no connection has taken yet, so a page that can't
    *  keep up skips to the newest and the track's `info.seq` jumps over what it
    *  skipped. Without it, a page gets the frame, after the lossy ones published on
-   *  its track before it, or leaves the room (`'disconnected'`) where the server
-   *  can't hold them. Default: `false`. */
+   *  its track before it, or leaves the room (`ChannelOverflowError`) where the
+   *  server can't hold them. Default: `false`. */
   lossy?: boolean
 }
 
@@ -331,6 +321,9 @@ type Room<
   readonly count: number
   readonly isEmpty: boolean
   readonly isClosed: boolean
+  /** False while Telefunc reconnects, and once the room closed. On a server, true until the
+   *  room closes. */
+  readonly isConnected: boolean
 
   /** Join the room, optionally with your participant `meta`. Returns your
    *  own participant handle. */
@@ -368,23 +361,32 @@ type Room<
 
   /** A participant joined. */
   onJoin(callback: (member: RemoteParticipant<P, Pub, Pres>) => void, options?: { signal?: AbortSignal }): () => void
-  /** A participant left, and why. */
+  /** A participant left: with `null` where they left or the room closed, `Abort` where your
+   *  server removed them (`err.abortValue` is the `reason`) or your page aborted the call,
+   *  `NetworkError` where their page's connection is gone, or `RoomError` where why they left is
+   *  no longer known. */
   onLeave(
-    callback: (member: RemoteParticipant<P, Pub, Pres>, cause: LeaveCause) => void,
+    callback: (member: RemoteParticipant<P, Pub, Pres>, err: Error | null) => void,
     options?: { signal?: AbortSignal },
   ): () => void
   /** The last participant left. */
   onEmpty(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The room closed. `cause.type` says how: `'closed'` (`Room.close()`, or the room
-   *  ended by itself), or on the client `'removed'` (the page's last participant of the
-   *  room was removed, with the removal's `reason`; the others it held leave as
-   *  `'closed'`) or `'disconnected'` (the connection is gone, or the room sent it more
-   *  that it can't miss than the server holds for it). */
-  onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** The room closed: with `null` where `Room.close()` closed it or it ended by itself, or
+   *  with `NetworkError` where the server lost messages of the room. On a page, also with
+   *  `Abort` where the page's last participant of the room was removed (`err.abortValue` is
+   *  the `reason`; the others leave with `null`) or the page aborted the call, or with the
+   *  error the page's connection ended with: `NetworkError`, or `ChannelOverflowError` where
+   *  the page fell behind what the server holds for it. */
+  onClose(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
+
+  /** The page can't reach the room; it reconnects by itself. Never on a server. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The page reaches the room again. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
 
   /** Anything `snapshot()` shows changed: someone joined or left, a
    *  participant's `meta`, connection or a field a package adds, the room's
-   *  `meta`, or the room closed. Gets the new `snapshot()`. */
+   *  `meta` or connection, or the room closed. Gets the new `snapshot()`. */
   onChange(
     callback: (snapshot: RoomSnapshotView<M, P, Pub, Pres>) => void,
     options?: { signal?: AbortSignal },
@@ -415,7 +417,7 @@ interface LocalParticipant<
   /** Whether the messages you publish are delivered back to the room
    *  object on your side. Set at `join()`. */
   readonly selfDelivery: boolean
-  /** False while the page holding you can't reach the room. */
+  /** False while Telefunc reconnects the page holding you, and once you left. */
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */
@@ -457,11 +459,12 @@ interface LocalParticipant<
   updatePresence(presence: PresenceUpdate<Pres>): void
 
   leave(): Promise<void>
-  /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the
-   *  kick's `reason`, which is `'replaced'` for a join with `unique: 'replace'`),
-   *  `'closed'` (the room), `'disconnected'` (the connection died, or the server couldn't
-   *  hold what it had to send you). */
-  onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** You left: with `null` where you left or the room closed, `Abort` where your server removed
+   *  you (`err.abortValue` is the `reason`, or `'replaced'` for a join with
+   *  `unique: 'replace'`) or your page aborted the call, or the error the page's connection
+   *  ended with: `NetworkError`, or `ChannelOverflowError` where the page fell behind what the
+   *  server holds for it. */
+  onLeave(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you can't reach the room; the room keeps you meanwhile. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
@@ -510,7 +513,7 @@ interface RemoteParticipant<
   readonly identity: string | null
   /** Unix epoch milliseconds. */
   readonly joinedAt: number
-  /** False while the member's page can't be reached and the room waits for it. */
+  /** False while the member's page can't be reached and the room waits for it, and once they left. */
   readonly isConnected: boolean
 
   /** Receive this member's messages on `track`. Returns an unsubscribe function. */
@@ -538,10 +541,10 @@ interface RemoteParticipant<
   /** Receive this member's state or `null`, then updates until they
    *  leave (`onLeave()` tells when). */
   onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
-  /** This member left the room. `cause` as on `Room`'s `onLeave`. */
-  onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** This member left the room. `err` as on `Room`'s `onLeave`. */
+  onLeave(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page can't be reached. The room keeps it until it's back,
-   *  or it leaves with `'disconnected'`. */
+   *  or it leaves with `NetworkError`. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page is back. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void

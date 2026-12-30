@@ -69,7 +69,7 @@ function testWire(lane: LaneView) {
       await autoRetry(async () => {
         expect(await page.evaluate(() => window.burstReceived)).greaterThanOrEqual(1)
       })
-      test('channel: each end is connected from onOpen until onClose, sees onDisconnect when the connection drops, and onReconnect once the page is back', async () => {
+      test('channel: each end is connected from onOpen until onClose, sees onDisconnect when the connection drops, and onReconnect once the page is back, each after onChange', async () => {
         await navigate(`${getServerUrl()}/channel`)
         await page.click('#wire-connection')
         const events = async () => {
@@ -77,25 +77,26 @@ function testWire(lane: LaneView) {
           const server = (await serverState())[`wireConnection_${connection?.channelId}`]
           return { page: connection?.events, server: server && JSON.parse(server) }
         }
+        const opened = ['start:false', 'change:false:true', 'open:true']
         await autoRetry(async () => {
-          const seen = ['start:false', 'open:true']
-          expect(await events()).deep.equal({ page: seen, server: seen })
+          expect(await events()).deep.equal({ page: opened, server: opened })
         })
         await page.context().setOffline(true)
         await cutWire()
+        const dropped = [...opened, 'change:false:false', 'disconnect:false']
         await autoRetry(async () => {
-          const seen = ['start:false', 'open:true', 'disconnect:false']
-          expect(await events()).deep.equal({ page: seen, server: seen })
+          expect(await events()).deep.equal({ page: dropped, server: dropped })
         })
         await page.context().setOffline(false)
+        const back = [...dropped, 'change:false:true', 'reconnect:true']
         await autoRetry(async () => {
-          const seen = ['start:false', 'open:true', 'disconnect:false', 'reconnect:true']
-          expect(await events()).deep.equal({ page: seen, server: seen })
+          expect(await events()).deep.equal({ page: back, server: back })
         })
         await page.click('#wire-connection-close')
+        // `isClosed` changes as the close begins, and `isConnected` as it ends.
+        const closed = [...back, 'change:true:true', 'change:true:false', 'close:false']
         await autoRetry(async () => {
-          const seen = ['start:false', 'open:true', 'disconnect:false', 'reconnect:true', 'close:false']
-          expect(await events()).deep.equal({ page: seen, server: seen })
+          expect(await events()).deep.equal({ page: closed, server: closed })
         })
       })
 
@@ -252,8 +253,8 @@ function testWire(lane: LaneView) {
               page: connection.events,
               server: JSON.parse(present(server, "the server's connection events")),
             }).deep.equal({
-              page: ['start:false', 'open:true'],
-              server: ['start:false', 'open:true'],
+              page: ['start:false', 'change:false:true', 'open:true'],
+              server: ['start:false', 'change:false:true', 'open:true'],
             })
           } finally {
             page.off('requestfailed', onRequestFailed)

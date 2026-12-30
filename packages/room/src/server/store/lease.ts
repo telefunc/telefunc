@@ -1,64 +1,35 @@
-export {
-  HOLD_VIEWS,
-  REMOVE_VIEW,
-  RENEW_LEASE,
-  CLAIM_LEASE,
-  RENEW_CLAIM,
-  REMOVE_LEASE,
-  holdViews,
-  removeView,
-  renewLease,
-  reapLapsedLeases,
-  reapLeases,
-}
+export { HOLD_VIEWS, REMOVE_VIEW, END_LEASE, REMOVE_LEASE, DROP_LEASE, holdViews, removeView, reapLeases }
 
 // A server's lease in one room incarnation, on the store's clock: the members it joined
-// and the pages' views it holds name it, its server renews it, and once it lapses one
-// other server claims it and removes them. The lease is a cell that lapses
-// `ROOM_LEASE_TTL_MS` after its last write, and the claim one that lapses
-// `ROOM_CLOSE_LEASE_MS` after its last write: the store keeps both deadlines on its own
-// clock, and its reads and commits judge them.
+// and the pages' views it holds name it, and its server renews it. An outage of the store
+// keeps every server from renewing, so whoever finds a lease lapsed first gives it a last
+// call, which its server, if it lives, answers with its next check-in or write. Once that
+// lapsed too, any server ends the lease, removes what it hosted, then the ended lease.
+// Several may do so at once, as each step finds what another did, and one that stops
+// halfway leaves the ended lease to the next.
 
+import { hostLocal } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
-import type { CellMutation, OperationTx, RoomOperation } from '../../backend/contract.js'
+import type { RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
-import { ROOM_CLOSE_LEASE_MS } from '../common/constants.js'
 import { afterHoldChange, holdDelta } from '../lifecycle/hold.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
 import {
-  LEASE_CELL_PREFIX,
-  leaseCellKey,
-  leaseClaimCellKey,
+  endedLeaseCellKey,
+  HOST_CELL_KEY,
   lastIdOfCellKey,
+  leaseCellKey,
   leaseMemberCellPrefix,
   leaseViewCellPrefix,
   viewCellKey,
 } from './cells.js'
-import { readPrefix, readPrefixAt, type CellsAt } from './cellStore.js'
-import { eachInFlight, failingAfter } from './inFlight.js'
+import { readPrefix } from './cellStore.js'
+import { endHolder, hostRecordIn } from './host.js'
+import { eachInFlight } from './inFlight.js'
 import { evictMember } from './members.js'
 import { runOperation } from './operations.js'
-import { leaseMutation, leaseHosting, runHosted, type RoomLease, type LeaseState } from './RoomLease.js'
+import { isLastCall, lastCallMutation, leaseHosting, runHosted, type LeaseState, type RoomLease } from './RoomLease.js'
 assertIsNotBrowser()
-
-const claimEncoder = new TextEncoder()
-const claimDecoder = new TextDecoder()
-
-/** `cleaner`'s claim on lease `id`, a lease on the reap's work as long as a close's,
- *  which the reap renews while it runs. */
-function claimMutation(id: string, cleaner: string): CellMutation {
-  return {
-    key: leaseClaimCellKey(id),
-    bytes: claimEncoder.encode(cleaner),
-    lapsesInMs: ROOM_CLOSE_LEASE_MS,
-  }
-}
-
-/** Whether the claim on lease `id` names `cleaner`. */
-function claimedBy(tx: OperationTx, id: string, cleaner: string): boolean {
-  const raw = tx.cell(leaseClaimCellKey(id))
-  return raw !== undefined && claimDecoder.decode(raw) === cleaner
-}
 
 type HoldViewsArgs = { lease: LeaseState; ids: string[]; hold: HoldConfig }
 
@@ -97,51 +68,48 @@ const REMOVE_VIEW: RoomOperation<
   },
 }
 
-/** Renews a lease; false once it was lost. */
-const RENEW_LEASE: RoomOperation<'renewLease', { id: string }, boolean> = {
-  name: 'renewLease',
-  plan(tx, { id }) {
-    if (tx.cell(leaseCellKey(id)) === undefined) return false
-    tx.write(leaseMutation(id))
+/** Ends a lease whose last call lapsed: its server can't renew it, and hosts nothing more
+ *  under it, the room's host (`host`, its member id) included. A lease that lapsed without
+ *  one gets its last call. True once it is ended. */
+const END_LEASE: RoomOperation<'endLease', { id: string; host: string }, boolean> = {
+  name: 'endLease',
+  plan(tx, { id, host }) {
+    const key = leaseCellKey(id)
+    const raw = tx.cell(key)
+    // With the lease, as a plan that reads on asks the store once more.
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
+    if (raw === undefined) return true
+    if (!tx.lapsed(key)) return false
+    if (!isLastCall(raw)) {
+      tx.write(lastCallMutation(id))
+      return false
+    }
+    tx.write({ key, bytes: null })
+    tx.write({ key: endedLeaseCellKey(id), bytes: new Uint8Array(), lapsesInMs: -1 })
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
     return true
   },
 }
 
-type LeaseCleanArgs = { lease: string; cleaner: string }
-
-/** Moves lease `lease`, lapsed, to `cleaner`'s claim, or gives `cleaner` a claim
- *  that lapsed; false once neither had. */
-const CLAIM_LEASE: RoomOperation<'claimLease', LeaseCleanArgs, boolean> = {
-  name: 'claimLease',
-  plan(tx, { lease, cleaner }) {
-    const key = leaseCellKey(lease)
-    const claim = leaseClaimCellKey(lease)
-    const leased = tx.cell(key) !== undefined
-    let claimable: boolean
-    if (leased) claimable = tx.lapsed(key)
-    else claimable = tx.cell(claim) !== undefined && tx.lapsed(claim)
-    if (!claimable) return false
-    if (leased) tx.write({ key, bytes: null })
-    tx.write(claimMutation(lease, cleaner))
-    return true
-  },
-}
-
-/** Writes `cleaner`'s claim again; false where the claim doesn't name `cleaner`. */
-const RENEW_CLAIM: RoomOperation<'renewClaim', LeaseCleanArgs, boolean> = {
-  name: 'renewClaim',
-  plan(tx, { lease, cleaner }) {
-    if (!claimedBy(tx, lease, cleaner)) return false
-    tx.write(claimMutation(lease, cleaner))
-    return true
-  },
-}
-
-/** Removes the claim on lease `lease` while it names `cleaner`. */
-const REMOVE_LEASE: RoomOperation<'removeLease', LeaseCleanArgs, void> = {
+/** Removes an ended lease. */
+const REMOVE_LEASE: RoomOperation<'removeLease', { id: string }, void> = {
   name: 'removeLease',
-  plan(tx, { lease, cleaner }) {
-    if (claimedBy(tx, lease, cleaner)) tx.write({ key: leaseClaimCellKey(lease), bytes: null })
+  plan(tx, { id }) {
+    const key = endedLeaseCellKey(id)
+    if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
+  },
+}
+
+/** Removes the lease of a server that is gone, ended or not, with what it hosted, the room's
+ *  host (`host`, its member id) included. */
+const DROP_LEASE: RoomOperation<'dropLease', { id: string; host: string }, void> = {
+  name: 'dropLease',
+  plan(tx, { id, host }) {
+    const record = hostRecordIn(tx.cell(HOST_CELL_KEY))
+    if (record?.holder?.lease === id) endHolder(tx, host, record)
+    for (const key of [leaseCellKey(id), endedLeaseCellKey(id)]) {
+      if (tx.cell(key) !== undefined) tx.write({ key, bytes: null })
+    }
   },
 }
 
@@ -163,100 +131,46 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
   if (removed) afterHoldChange(room, holdDelta(room.hold, -1).after(counters))
 }
 
-/** Renews the lease once a write created its cell; false once the lease was lost. */
-async function renewLease(store: RoomStore, room: RoomIncarnation, lease: RoomLease): Promise<boolean> {
-  if (!lease.created) return true
-  const id = lease.id
-  const { value: renewed } = await runOperation(store, room, RENEW_LEASE, { id })
-  if (!renewed) lease.lost(id)
-  return renewed
-}
+type Reap = { store: RoomStore; done: Promise<boolean> }
 
-/** Claims each lapsed lease and removes what it hosted: its members, each leaving
- *  `'disconnected'`, and its pages' views; then the lease. A claim lapses
- *  `ROOM_CLOSE_LEASE_MS` after it was last written, so a claimant that stops or fails
- *  leaves the rest to the next within that. */
-async function reapLapsedLeases(store: RoomStore, room: RoomIncarnation): Promise<void> {
-  await reapLeases(store, room, await readPrefixAt(store, room, LEASE_CELL_PREFIX))
-}
+const REAPS = Symbol.for('telefunc.room.reaps')
 
-/** False once none of the leases and claims read had lapsed. */
-async function reapLeases(store: RoomStore, room: RoomIncarnation, { lapsed }: CellsAt): Promise<boolean> {
+/** Given the lapsed leases of an answer, by their cells' keys: gives each its last call, or
+ *  ends it and removes what it hosted. Whether one is ended: only that changes who is in
+ *  the room. One reap of a room at a time in this server: whoever finds it under way waits
+ *  for it, and leaves a lease that lapsed since to the next check-in. */
+async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
   if (lapsed.size === 0) return false
-  const cleaner = crypto.randomUUID()
-  await eachInFlight(lapsed, async (key) => {
-    const claim = new LeaseClaim(store, room, { lease: lastIdOfCellKey(key), cleaner })
-    await claim.reap()
-  })
-  return true
+  const reaps = hostLocal(REAPS, () => new Map<string, Reap>())
+  const underWay = reaps.get(room.inc)
+  if (underWay !== undefined) return await store.join(underWay.store, underWay.done)
+  const done = reap(store, room, Array.from(lapsed, lastIdOfCellKey))
+  reaps.set(room.inc, { store, done })
+  try {
+    return await done
+  } finally {
+    reaps.delete(room.inc)
+  }
 }
 
-/** A reap's claim on a lapsed lease. Before each removal the reap starts, once
- *  half the claim's length passed since it was last written, by this server's
- *  clock, the claim is written again; once that answers that another reap holds
- *  it, the reap starts no more removals. */
-class LeaseClaim {
-  private readonly _store: RoomStore
-  private readonly _room: RoomIncarnation
-  private readonly _args: LeaseCleanArgs
-  /** Taken before the write is sent, so the claim lapses no sooner than
-   *  `ROOM_CLOSE_LEASE_MS` after it. */
-  private _writtenAt = performance.now()
-  /** The renewal under way, or the last one's answer once it was false or failed. */
-  private _renewal: Promise<boolean> | null = null
-
-  constructor(store: RoomStore, room: RoomIncarnation, args: LeaseCleanArgs) {
-    this._store = store
-    this._room = room
-    this._args = args
-  }
-
-  /** Claims the lease, removes what it hosted, then the claim. */
-  async reap(): Promise<void> {
-    const { value: claimed } = await runOperation(this._store, this._room, CLAIM_LEASE, this._args)
-    if (!claimed) return
-    // A failed eviction is told at once, and the store refuses the removals the
-    // views would still hand over; a failed removal is told once the evictions,
-    // which wait for each leave's handoff, settled.
-    const evicting = this.evictMembers()
-    await Promise.all([evicting, failingAfter(evicting, this.removeViews())])
-    if (await this.held()) await runOperation(this._store, this._room, REMOVE_LEASE, this._args)
-  }
-
-  private async evictMembers(): Promise<void> {
-    await this.eachHeld(leaseMemberCellPrefix(this._args.lease), (key) =>
-      evictMember(this._store, this._room, lastIdOfCellKey(key), { type: 'disconnected' }),
-    )
-  }
-
-  private async removeViews(): Promise<void> {
-    await this.eachHeld(leaseViewCellPrefix(this._args.lease), (key) => removeView(this._store, this._room, key))
-  }
-
-  /** Runs `remove` on the key of each cell under `prefix`, while the reap holds the claim. */
-  private async eachHeld(prefix: string, remove: (key: string) => Promise<void>): Promise<void> {
-    const cells = await readPrefix(this._store, this._room, prefix)
-    await eachInFlight(cells.keys(), async (key) => {
-      if (await this.held()) await remove(key)
-    })
-  }
-
-  /** Whether the reap still holds the claim, written again first once half its length passed. */
-  private async held(): Promise<boolean> {
-    if (this._renewal === null && performance.now() - this._writtenAt < ROOM_CLOSE_LEASE_MS / 2) {
-      return true
+/** What the leases hosted goes in one list, so many leases keep no more calls in flight
+ *  than one. The leases go last: while they are there, a check-in finds what a reap that
+ *  failed left. */
+async function reap(store: RoomStore, room: RoomIncarnation, lapsed: string[]): Promise<boolean> {
+  const ended: string[] = []
+  await eachInFlight(lapsed, async (id) => {
+    if ((await runOperation(store, room, END_LEASE, { id, host: room.inc })).value) ended.push(id)
+  })
+  const removals: (() => Promise<void>)[] = []
+  await eachInFlight(ended, async (id) => {
+    const members = await readPrefix(store, room, leaseMemberCellPrefix(id))
+    for (const key of members.keys()) {
+      removals.push(() => evictMember(store, room, { id: lastIdOfCellKey(key) }, { type: 'disconnected' }))
     }
-    this._renewal ??= this.renew()
-    return await this._renewal
-  }
-
-  private async renew(): Promise<boolean> {
-    const writtenAt = performance.now()
-    const { value: renewed } = await runOperation(this._store, this._room, RENEW_CLAIM, this._args)
-    if (renewed) {
-      this._writtenAt = writtenAt
-      this._renewal = null
-    }
-    return renewed
-  }
+    const views = await readPrefix(store, room, leaseViewCellPrefix(id))
+    for (const key of views.keys()) removals.push(() => removeView(store, room, key))
+  })
+  await eachInFlight(removals, (remove) => remove())
+  await eachInFlight(ended, (id) => runOperation(store, room, REMOVE_LEASE, { id }))
+  return ended.length > 0
 }

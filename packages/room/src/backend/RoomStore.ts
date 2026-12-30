@@ -1,10 +1,12 @@
-export { RoomStore }
+export { RoomStore, roomReads }
 export type { RoomReads }
 
 import { assertDriverOrdering, type BackendCall } from 'telefunc/__internal'
 import type {
   CellsExchange,
   CellsExchangeResult,
+  CheckIn,
+  CheckedIn,
   CommitOptions,
   CommitResult,
   CommitTarget,
@@ -13,6 +15,7 @@ import type {
   HeadNext,
   CommitKept,
   LaneId,
+  SteppedMessage,
   JoinOperationOptions,
   OperationArgs,
   OperationName,
@@ -38,6 +41,35 @@ type RoomReads = Pick<
   | 'readLaneOrder'
   | 'readRetained'
 >
+
+/** A `SteppedMessage`, whose step goes through the store it is given. */
+type MessageAfterStep<Done, Sent> = Omit<SteppedMessage<Done, Sent>, 'step'> & {
+  step: (store: RoomStore) => Promise<Done>
+}
+
+function roomReads(driver: RoomDriver): RoomReads {
+  return {
+    readHead: (roomId) => driver.readHead(roomId),
+    readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
+    readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
+    readCellPages: (roomId, inc, prefix, beside) => driver.readCellPages(roomId, inc, prefix, beside),
+    listRetained: (roomId, inc, of) => driver.listRetained(roomId, inc, of),
+    directoryGet: (roomId) => driver.directoryGet(roomId),
+    directoryList: (prefix, cursor) => driver.directoryList(prefix, cursor),
+    directoryDue: () => driver.directoryDue(),
+    readLaneOrder: async (roomId, inc, lane) => {
+      const order = await driver.readLaneOrder(roomId, inc, lane)
+      if (order !== null)
+        assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
+      return order
+    },
+    readRetained: async (roomId, inc, lane) => {
+      const retained = await driver.readRetained(roomId, inc, lane)
+      if (retained !== null) assertDriverOrdering(retained)
+      return retained
+    },
+  }
+}
 
 /** The store a Room server step reaches: the driver's writes, with the head writes and
  *  the orderings checked, and its reads. A public call's store (`RoomPlane.call`)
@@ -65,12 +97,27 @@ class RoomStore {
     return this.write(() => this.driver.compareExchangeCells(roomId, inc, exchange))
   }
 
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
+    return this.write(() => this.driver.checkIn(roomId, inc, request))
+  }
+
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
     return this.write(async () => {
       const result = await this.driver.commitLane(target, payload, opts)
       if (result.kind === 'accepted') assertDriverOrdering(result)
       return result
     })
+  }
+
+  /** `RoomDriver.sendAfterStep()`: what it writes counts by itself. */
+  async sendAfterStep<Done, Sent>(roomId: string, message: MessageAfterStep<Done, Sent>): Promise<Sent> {
+    const { bytes, step, send } = message
+    if (this.driver.sendAfterStep !== undefined) {
+      return await this.driver.sendAfterStep(roomId, { bytes, step: () => step(this), send })
+    }
+    const { forSteps } = this.driver
+    if (forSteps === undefined) return await send(await step(this))
+    return await send(await step(new RoomStore(forSteps, roomReads(forSteps), this.account)))
   }
 
   /** The commit's size rule, asked before the call writes anything else: it writes
