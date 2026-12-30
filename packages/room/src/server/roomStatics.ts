@@ -49,7 +49,7 @@ import {
 } from './lanes/lanes.js'
 import { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
-import { closePart, readOpenParts } from './store/part.js'
+import { closePart, readOpenParts, savePart } from './store/part.js'
 import {
   dropReplacedMetaGenerations,
   readRoomMeta,
@@ -302,7 +302,7 @@ async function closeRoom(id: string): Promise<void> {
 }
 
 /** Closes each part of the room, then the room, unless a server came to host a part meanwhile: that one closes too.
- *  Returns what `closeIncarnation()` does. */
+ *  Closes nothing where a part can't be saved: it throws then. Returns what `closeIncarnation()` does. */
 async function closeWithParts(room: RoomIncarnationId): Promise<string | null> {
   const plane = getRoomPlane()
   const { id, inc } = room
@@ -311,6 +311,7 @@ async function closeWithParts(room: RoomIncarnationId): Promise<string | null> {
       await RoomReplica.of(inc)?.handInParts()
       const { names, unchanged } = await readOpenParts(plane.direct, room)
       if (names.length > 0) {
+        await eachInFlight(names, (name) => savePart(plane.direct, room, name))
         await eachInFlight(names, (name) => closePart(plane.direct, room, name))
         continue
       }

@@ -1,6 +1,8 @@
 export {
   TAKE_PART,
   RELEASE_PART,
+  ASK_PART,
+  ANSWER_PART,
   CLOSE_PART,
   takePart,
   releasePart,
@@ -8,19 +10,22 @@ export {
   releasesOf,
   readPart,
   readOpenParts,
+  savePart,
+  answerPart,
   closePart,
   partRecordIn,
 }
 
 // Who hosts each part of a room (`RoomPart`), one record per name. Its host saves what the
-// servers share, so a close waits for it, and for a while where the host stopped without a
-// word: until then the record says `closing`, and nobody hosts or opens the part.
+// servers share, so a close asks it to save first, and closes nothing where it can't. Then it
+// waits for the host to leave, and for a while where the host stopped without a word: until
+// then the record says `closing`, and nobody hosts or opens the part.
 
 import type { CellExpectation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import type { HostHolder, PartRecord } from '../../shared/protocol.js'
 import { fieldsOf, partRecordOf } from '../../shared/readers.js'
-import { PART_CLOSING_MS } from '../common/constants.js'
+import { PART_ANSWER_MS, PART_CLOSING_MS } from '../common/constants.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
 import { PARTS_CELL_KEY, PART_CELL_PREFIX, partCellKey, partNameOf } from './cells.js'
@@ -56,7 +61,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
     const record = partRecordIn(tx.cell(partCellKey(name))) ?? NEVER_HOSTED
-    const { holder, closing } = record
+    const { holder, closing, asked } = record
     if (closes !== null && closes < record.closes) return record
     if (closing !== undefined && closing > tx.now) return record
     const isHosted = holder !== null && closing === undefined
@@ -68,7 +73,9 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     // A failover may have lost closes that the taker knows of
     const closed = Math.max(record.closes, closes ?? 0)
     const turn = Math.max(record.turn, closed) + 1
-    return partChanged(tx, name, { turn, closes: closed, holder: taker })
+    const taken: PartRecord = { turn, closes: closed, holder: taker }
+    if (asked) taken.asked = asked
+    return partChanged(tx, name, taken)
   },
 }
 
@@ -89,6 +96,37 @@ const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | n
     const released: PartRecord = { turn, closes, holder: null }
     if (isGone && closing !== undefined) released.closing = closing
     return partChanged(tx, name, released)
+  },
+}
+
+/** Asks the part's host, if there is one, to save; the part's record then. */
+const ASK_PART: RoomOperation<'askPart', { name: string }, PartRecord | null> = {
+  name: 'askPart',
+  plan(tx, { name }) {
+    const record = partRecordIn(tx.cell(partCellKey(name)))
+    if (record === null || record.holder === null || record.closing !== undefined || record.asked) return record
+    const { turn, closes, holder } = record
+    return partChanged(tx, name, { turn: turn + 1, closes, holder, asked: true })
+  },
+}
+
+type AnswerPartArgs = {
+  name: string
+  claim: string
+  /** Why the host can't save, null once it did. */
+  refused: string | null
+}
+
+/** The part's record once the host `claim` answered `ASK_PART`. */
+const ANSWER_PART: RoomOperation<'answerPart', AnswerPartArgs, PartRecord | null> = {
+  name: 'answerPart',
+  plan(tx, { name, claim, refused }) {
+    const record = partRecordIn(tx.cell(partCellKey(name)))
+    if (record?.holder?.claim !== claim || !record.asked) return record
+    const { turn, closes, holder } = record
+    const answered: PartRecord = { turn: turn + 1, closes, holder }
+    if (refused !== null) answered.refused = refused
+    return partChanged(tx, name, answered)
   },
 }
 
@@ -129,6 +167,11 @@ async function releasePart(
   args: ReleasePartArgs,
 ): Promise<PartRecord | null> {
   const { value } = await runOperation(store, room, RELEASE_PART, args)
+  return value
+}
+
+async function answerPart(store: RoomStore, room: RoomIncarnationId, args: AnswerPartArgs): Promise<PartRecord | null> {
+  const { value } = await runOperation(store, room, ANSWER_PART, args)
   return value
 }
 
@@ -184,6 +227,21 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 }
 
 const ASK_AGAIN_MS = 100
+
+/** Resolves once the part's host has saved what the servers share, and throws where it can't.
+ *  A host that doesn't answer is gone. */
+async function savePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
+  const { value } = await runOperation(store, room, ASK_PART, { name })
+  const until = Date.now() + PART_ANSWER_MS
+  let record = value
+  while (record?.asked && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+    const read = await readPart(store, room, name)
+    record = read.record
+  }
+  if (record?.refused === undefined) return
+  throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+}
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {

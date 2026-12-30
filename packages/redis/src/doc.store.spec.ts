@@ -37,9 +37,9 @@ const holds = async (word) => {
   while (!text.toString().includes(word)) await sleep(10)
 }`
 
-/** The doc on this server, and how often this server tried to save it, each time once `mayEnd` resolves. */
-async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
-  const saved = { times: 0, nextFails: false }
+/** The doc on this server, and how often this server tried to save it, each time once `whileSaving` ran. */
+async function openHere(admin: Redis, id: string, whileSaving = async () => {}) {
+  const saved = { times: 0 }
   const room = await Room.getOrCreate(id)
   const doc = await Doc.open({
     room,
@@ -47,11 +47,7 @@ async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
     load: () => admin.getBuffer(`app:${id}`),
     async save(bytes) {
       saved.times++
-      await mayEnd
-      if (saved.nextFails) {
-        saved.nextFails = false
-        throw new Error('The database is locked')
-      }
+      await whileSaving()
       await admin.set(`app:${id}`, Buffer.from(bytes))
     },
   })
@@ -159,12 +155,11 @@ console.log(saves)`,
       async (how, closeDoc) => {
         const admin = await reached(store)
         const id = `doc-kept-${i}-${how}`
-        const { doc, saved, text } = await openHere(admin, id)
+        const { doc, text } = await openHere(admin, id)
         const page = await atPage(doc)
         text.insert(0, 'milk')
         await close(page)
         await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
-        saved.nextFails = true
         text.insert(0, 'more ')
         await closeDoc(id)
         const closed = await storedText(admin, id)
@@ -175,11 +170,70 @@ console.log(saves)`,
       60_000,
     )
 
+    it.each(CLOSES)(
+      `${store.name}: %s throws and leaves everything open where another server can't save the last edit`,
+      async (how, closeDoc) => {
+        const admin = await reached(store)
+        const id = `doc-unsaved-${i}-${how}`
+        const elsewhere = atAnotherServer(
+          String(admin.options.host),
+          id,
+          `${OTHER_SERVER}
+const save = app.set.bind(app)
+app.set = async (...args) => {
+  if (await app.exists('locked:' + id)) throw new Error('The database is locked')
+  return await save(...args)
+}
+const doc = await open()
+const closed = new Promise((resolve) => doc.onClose(resolve))
+await save('opened:' + id, '')
+await closed
+await sleep(1_000)`,
+        )
+        await vi.waitFor(async () => expect(await admin.exists(`opened:${id}`)).toBe(1), 10_000)
+        const { doc, text } = await openHere(admin, id)
+        const idle = await Doc.open({ room: await Room.getOrCreate(id), name: 'idle' })
+        await admin.set(`locked:${id}`, '')
+        text.insert(0, 'milk')
+        await expect(closeDoc(id)).rejects.toThrow('The database is locked')
+        const areOpen = !doc.isClosed && !idle.isClosed
+        await admin.del(`locked:${id}`)
+        await closeDoc(id)
+        await elsewhere
+        const stored = await storedText(admin, id)
+        admin.disconnect()
+
+        expect({ areOpen, isClosed: doc.isClosed, stored }).toEqual({ areOpen: true, isClosed: true, stored: 'milk' })
+      },
+      60_000,
+    )
+
+    it(`${store.name}: Room.close() closes a room while a doc in which nobody typed can't be loaded`, async () => {
+      const admin = await reached(store)
+      const id = `doc-unread-${i}`
+      const opening = Doc.open({
+        room: await Room.getOrCreate(id),
+        name: 'text',
+        async load() {
+          await sleep(1_000)
+          throw new Error('The database is locked')
+        },
+        save() {},
+      })
+      const opened = expect(opening).rejects.toThrow()
+      await Room.close(id)
+      const room = await Room.get(id)
+      await opened
+      admin.disconnect()
+
+      expect(room).toBe(null)
+    }, 60_000)
+
     it(`${store.name}: Room.close() saves a doc that is opened while another one is still being saved`, async () => {
       const admin = await reached(store)
       const id = `doc-late-${i}`
       const { promise: saveEnds, resolve: endSave } = Promise.withResolvers<void>()
-      const { saved, text } = await openHere(admin, id, saveEnds)
+      const { saved, text } = await openHere(admin, id, () => saveEnds)
       text.insert(0, 'milk')
       await vi.waitFor(() => expect(saved.times).toBe(1), 10_000)
       const closing = Room.close(id)
@@ -237,9 +291,11 @@ await app.set('answered:' + id, '')
 await told('saved:')`,
       )
       const { promise: saveEnds, resolve: endSave } = Promise.withResolvers<void>()
-      const { doc, saved, text } = await openHere(admin, id, saveEnds)
+      const { doc, saved, text } = await openHere(admin, id, async () => {
+        if (saved.times === 2) await saveEnds
+        else if (saved.times === 1) text.insert(0, 'more ')
+      })
       text.insert(0, 'milk ')
-      await vi.waitFor(() => expect(saved.times).toBe(1), 10_000)
       const destroyed = new Promise((resolve) => doc.on('destroy', resolve))
       let isClosed = false
       const closing = Doc.close({ room: id, name: 'text' }).then(() => (isClosed = true))
@@ -252,7 +308,7 @@ await told('saved:')`,
       await closing
       const again = await openHere(admin, id)
       again.text.insert(0, 'eggs ')
-      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs milk '), 10_000)
+      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs more milk '), 10_000)
       await admin.set(`saved:${id}`, '')
       const answers = await elsewhere
       admin.disconnect()

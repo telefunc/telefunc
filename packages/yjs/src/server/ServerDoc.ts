@@ -34,6 +34,8 @@ class ServerDoc {
   /** Settles once the doc holds what is stored of it and what the other servers have. */
   readonly opening: Promise<void>
   private isOpening = true
+  /** Resolves once this copy has the edits made while it opened, in docs that the app kept. */
+  private keptEdit: Promise<unknown> | null = null
   private readonly pages = new Set<ConnectedPage>()
   private readonly heldDocs = new HeldDocs()
   private edits: Edit[] = []
@@ -59,12 +61,18 @@ class ServerDoc {
   }
 
   private async handIn(): Promise<void> {
-    // An edit in a doc that the app kept waits for it
-    await this.opening
+    await this.keptEdit
     this.flush()
     const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
     await servers.agree().catch(handleCallbackBug)
+  }
+
+  /** Before the doc closes: throws where it can't be saved. */
+  private async save(): Promise<void> {
+    await this.keptEdit
+    this.flush()
+    await this.storage?.trySave()
   }
 
   private constructor(
@@ -76,6 +84,7 @@ class ServerDoc {
       onSaveAgain: () => this.storage?.changed(),
       onCarets: () => this.tick.due(),
       handIn: () => this.handIn(),
+      save: () => this.save(),
       onEnd: (cause) => void this.endAs(cause),
     })
     if (home.store) {
@@ -118,8 +127,12 @@ class ServerDoc {
   }
 
   edit(held: Doc, update: Uint8Array): void {
-    if (this.isOpening) void this.opening.then(() => this.include(held)).catch(handleCallbackBug)
-    else this.include(held, update)
+    if (!this.isOpening) {
+      this.include(held, update)
+      return
+    }
+    this.keptEdit = this.opening.then(() => this.include(held))
+    this.keptEdit.catch(handleCallbackBug)
   }
 
   /** A doc the app kept after the last page left may have missed a close. */

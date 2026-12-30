@@ -45,11 +45,8 @@ class Doc extends PageDoc {
   }
 
   protected override async disconnect(): Promise<void> {
-    try {
-      await ServerDoc.handIn(this[HOME])
-    } finally {
-      if (!this.isClosed) this._close(null)
-    }
+    await ServerDoc.handIn(this[HOME])
+    if (!this.isClosed) this._close(null)
   }
 
   protected override report(error: unknown): void {
@@ -85,8 +82,9 @@ class Doc extends PageDoc {
     doc[PERMISSIONS] = { edit, read }
   }
 
-  /** Closes a doc for everyone who has it open, and saves what isn't saved yet. `room` is its room or the room's ID.
-   *  `save` doesn't run after it: await it before you delete what you stored. */
+  /** Saves what isn't saved yet, and closes a doc for everyone who has it open. Throws if it can't be saved: it stays open
+   *  then. `room` is its room or the room's ID. `save` doesn't run after it: await it before you delete what you
+   *  stored. */
   static async close({ room, name }: { room: RoomOrId; name: string }): Promise<void> {
     assertName(name)
     await closePart(room, name)

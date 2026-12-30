@@ -22,6 +22,8 @@ type Owner = {
   onCarets: () => void
   /** Resolves once the host has the edits made here. */
   handIn: () => Promise<void>
+  /** This server saves the doc, which is to close: throws where it can't. */
+  save: () => Promise<void>
   onEnd: (cause: PartEnd) => void
 }
 
@@ -241,6 +243,10 @@ class Servers implements PartOwner {
 
   handIn(): Promise<void> {
     return this.owner.handIn()
+  }
+
+  save(): Promise<void> {
+    return this.owner.save()
   }
 
   onEnd(cause: PartEnd): void {

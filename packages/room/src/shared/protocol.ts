@@ -144,8 +144,9 @@ type HostTurn = { turn: number; holder: HostHolder | null }
 type HostRecord = HostTurn & { joinedAt: number }
 /** A part of the room (`RoomPart`). `closes` counts how often it was closed, which counts
  *  as a turn too; until `closing`, by the authority's clock, its last host may still be
- *  saving, and nobody opens it. */
-type PartRecord = HostTurn & { closes: number; closing?: number }
+ *  saving, and nobody opens it. While `asked`, its host is to save before a close, which
+ *  drops it, or says in `refused` why it can't. */
+type PartRecord = HostTurn & { closes: number; closing?: number; asked?: true; refused?: string }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */
