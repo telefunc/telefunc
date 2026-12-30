@@ -2,7 +2,7 @@ import { Link, Tabs } from '@brillout/docpress'
 
 Call your telefunction while your server renders the page. The first HTML then holds your data, so your page never starts empty.
 
-<Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
+<Tabs choice={'frameworks'} hide={['Vite']} />
 
 :::Choice{id="Vike"}
 Add [`vike-react-query`](https://vike.dev/vike-react-query) once:
@@ -195,13 +195,51 @@ export default async function Page() {
 ```
 :::
 
+:::Choice{id="Angular"}
+Let Angular render your pages on each visit:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Server }, // [!code highlight]
+]
+```
+
+Then give your `resource()` an `id`, and the browser takes the data from the HTML:
+
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: server & client
+
+import { Component, resource } from '@angular/core'
+import { onLoad } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <ul>
+      @for (todo of todos.value(); track todo.id) {
+        <li>{{ todo.text }}</li>
+      }
+    </ul>
+  `,
+})
+export class TodoList {
+  todos = resource({ id: 'todos', loader: () => onLoad() }) // [!code highlight]
+}
+```
+:::
+
 To tell your functions who's signed in, see <Link href="/authentication#2-hand-it-to-your-functions" />.
 
 ## Live queries{#live-queries}
 
 Your server renders the result of a <Link href="/live">live query</Link> too, and your page shows every change from then on:
 
-<Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
+<Tabs choice={'frameworks'} hide={['Vite']} />
 
 :::Choice{id="Vike"}
 Wrap your function with `watch()`:
@@ -569,6 +607,58 @@ import TodoList from './TodoList'
 export default async function Page() {
   await connection() // Load at each request
   return <TodoList />
+}
+```
+:::
+
+:::Choice{id="Angular"}
+Add TanStack Query once:
+
+```shell
+npm install @tanstack/angular-query
+```
+
+```ts ts-only
+// src/app/app.config.ts
+
+import type { ApplicationConfig } from '@angular/core'
+import { provideClientHydration } from '@angular/platform-browser'
+import { provideTanStackQuery, QueryClient } from '@tanstack/angular-query' // [!code ++]
+
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideClientHydration(),
+    provideTanStackQuery(() => new QueryClient()), // [!code ++]
+  ],
+}
+```
+
+Then wrap your function with `watch()`:
+
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: server & client
+
+import { Component } from '@angular/core'
+import { injectQuery } from '@tanstack/angular-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <ul>
+      @for (todo of todos.data(); track todo.id) {
+        <li>{{ todo.text }}</li>
+      }
+    </ul>
+  `,
+})
+export class TodoList {
+  todos = injectQuery(() => ({
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+  }))
 }
 ```
 :::

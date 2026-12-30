@@ -103,7 +103,7 @@ const config: Config = {
       default: 'Node',
     },
     uiFrameworks: {
-      choices: ['React', 'Vue', 'Solid', 'Svelte'],
+      choices: ['React', 'Vue', 'Solid', 'Svelte', 'Angular'],
       default: 'React',
     },
     orms: {

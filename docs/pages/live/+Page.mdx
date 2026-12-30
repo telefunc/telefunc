@@ -262,7 +262,43 @@ onMount(() => {
 ```
 :::
 
-For Angular, see <Link href="/angular#live-data" />. If your server renders the list, see <Link href="/ssr#live-queries" />.
+:::Choice{#Angular}
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { afterNextRender, Component, DestroyRef, inject, signal } from '@angular/core'
+import { onLoad } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <ul>
+      @for (todo of todos(); track todo.id) {
+        <li>{{ todo.text }}</li>
+      }
+    </ul>
+  `,
+})
+export class TodoList {
+  todos = signal<{ id: number; text: string }[]>([])
+
+  constructor() {
+    const destroyRef = inject(DestroyRef)
+    afterNextRender(() => {
+      const loading = onLoad()
+      loading.then((live) => { // [!code highlight:4]
+        this.todos.set(live.data)
+        live.onChange(() => this.todos.set(live.data))
+      })
+      destroyRef.onDestroy(() => loading.then((live) => live.close()))
+    })
+  }
+}
+```
+:::
+
+If your server renders the list, see <Link href="/ssr#live-queries" />.
 
 ### With TanStack Query{#tanstack-query}
 
@@ -316,6 +352,18 @@ import { createQuery } from '@tanstack/svelte-query'
 import { watch } from '@telefunc/live/tanstack-query'
 
 const todos = createQuery(() => ({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+}))
+```
+:::
+
+:::Choice{#Angular}
+```ts ts-only
+import { injectQuery } from '@tanstack/angular-query'
+import { watch } from '@telefunc/live/tanstack-query'
+
+todos = injectQuery(() => ({
   queryKey: ['todos'],
   queryFn: watch(onLoad), // [!code highlight]
 }))

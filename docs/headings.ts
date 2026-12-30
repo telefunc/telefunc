@@ -261,11 +261,6 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Angular',
-    url: '/angular',
-  },
-  {
-    level: 2,
     title: 'NestJS',
     url: '/nestjs',
   },

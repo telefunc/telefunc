@@ -253,6 +253,52 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
+:::Choice{#Angular}
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { afterNextRender, Component, DestroyRef, inject, signal } from '@angular/core'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        @for (todo of todos(); track todo.id) {
+          <li>{{ todo.text }}</li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = signal<{ id: number; text: string }[]>([])
+
+  constructor() {
+    const destroyRef = inject(DestroyRef)
+    afterNextRender(() => {
+      const loading = onLoad()
+      loading.then((live) => { // [!code highlight:4]
+        this.todos.set(live.data)
+        live.onChange(() => this.todos.set(live.data))
+      })
+      destroyRef.onDestroy(() => loading.then((live) => live.close()))
+    })
+  }
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    await onNewTodo(text.value)
+    text.value = ''
+  }
+}
+```
+:::
+
 Open the list in two tabs. Add a to-do in one, and watch it appear in the other.
 
 If your app uses TanStack Query, `queryFn: watch(onLoad)` does all of this. See <Link href="/live#tanstack-query" />.

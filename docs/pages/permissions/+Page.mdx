@@ -183,4 +183,20 @@ async function remove(id: string) {
 ```
 :::
 
+:::Choice{#Angular}
+```ts ts-only
+async remove(id: string) {
+  this.todos.set(await onDeleteTodo(id)) // [!code highlight]
+}
+```
+
+```html
+@for (todo of todos.value(); track todo.id) {
+  <li>
+    {{ todo.text }} <button type="button" (click)="remove(todo.id)">Delete</button>
+  </li>
+}
+```
+:::
+
 Next, <Link href="/validation">check what people send</Link>.

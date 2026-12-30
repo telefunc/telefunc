@@ -136,6 +136,31 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
+:::Choice{#Angular}
+```ts ts-only
+import { signal } from '@angular/core'
+import { Text } from './Todo'
+
+message = signal('')
+
+async add(event: SubmitEvent, text: HTMLInputElement) {
+  event.preventDefault()
+  const result = Text.safeParse(text.value)
+  if (!result.success) {
+    this.message.set(result.error.issues[0].message) // [!code highlight]
+    return
+  }
+  this.todos.set(await onNewTodo(result.data))
+  text.value = ''
+  this.message.set('')
+}
+```
+
+```html
+<p role="status">{{ message() }}</p>
+```
+:::
+
 Add a to-do with nothing but spaces, and you see "Write something first."
 
 The server checks the text again, because a call can also come from somewhere else than your page.

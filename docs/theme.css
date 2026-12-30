@@ -276,9 +276,6 @@ html:root.dark {
   margin: 20px 0 24px;
   border: 0;
 }
-.choice-tabs__tab-list[data-choice-group='frameworks']:has([style*='none']) {
-  grid-template-columns: repeat(4, 1fr);
-}
 [data-choice-group='frameworks'] .choice-tabs__tab {
   bottom: 0;
   height: 44px;

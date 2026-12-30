@@ -9,8 +9,11 @@ const uiFrameworks: Record<string, string[]> = {
   Solid: ['Solid'],
   'TanStack Start': ['React'],
   SvelteKit: ['Svelte'],
+  Astro: ['React', 'Vue', 'Solid', 'Svelte'],
   'React Router': ['React'],
   'Next.js': ['React'],
+  Angular: ['Angular'],
+  Vite: ['React', 'Vue', 'Solid', 'Svelte'],
 }
 
 window.addEventListener('storage', ({ key }) => {

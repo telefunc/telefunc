@@ -38,7 +38,7 @@ const stack = [
       { name: 'Solid', href: '/start', icon: iconSolid },
       { name: 'Astro', href: '/start', icon: iconAstro },
       { name: 'Vike', href: '/start', icon: iconVike },
-      { name: 'Angular', href: '/angular', icon: iconAngular },
+      { name: 'Angular', href: '/start', icon: iconAngular },
       { name: 'Vite', href: '/start', icon: iconVite },
       { name: 'React Native', href: '/react-native', icon: iconReact },
       { name: 'Any other', href: '/start/object', icon: iconOther },

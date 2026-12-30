@@ -2,7 +2,9 @@ import { Link, Tabs } from '@brillout/docpress'
 import VikePage from './VikePage.mdx'
 import VitePage from './VitePage.mdx'
 
-Your components call functions that run on your server. You add Telefunc to your app once, and the rest of it stays as it is.
+You write a function in a `.telefunc.ts` file. Your component imports it and calls it, and it runs on your server. Telefunc makes the request for you, so you write no API route and no `fetch()`.
+
+You add Telefunc to your app once, and the rest of your app stays as it is.
 
 Coming from tRPC, or no plugin? <Link href="/start/object">Write your functions in one object</Link>.
 
@@ -316,7 +318,76 @@ This runs on Node.js, Bun and Deno. For Cloudflare, see <Link href="/stream/clou
 :::
 
 :::Choice{id="Angular"}
-Follow <Link href="/angular" /> instead of the steps below, because Angular builds your app with a compiler of its own. Then go on with <Link href="/authentication" />.
+```shell
+npm install telefunc @angular-devkit/architect
+```
+
+Use Telefunc's version of Angular's builders. They take the same options:
+
+```json
+// angular.json, in your project's `architect`
+
+"build": {
+  "builder": "telefunc/angular:build", // [!code highlight]
+},
+"serve": {
+  "builder": "telefunc/angular:serve", // [!code highlight]
+},
+"test": {
+  "builder": "telefunc/angular:test" // [!code highlight]
+}
+```
+
+No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the browser:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
+]
+```
+
+In your server, add this before the part that renders your pages:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+app.use(async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
+```
+
+With [Analog](https://analogjs.org), these two files are all you need:
+
+```ts ts-only
+// vite.config.ts
+
+plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
+```
+
+```ts ts-only
+// src/server/middleware/telefunc.ts
+// Environment: server
+
+import { defineEventHandler } from 'h3'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler(async ({ node: { req, res } }) => {
+  const isHandled = await telefunc.serve({ req, res })
+  return isHandled || undefined
+})
+```
 :::
 
 :::Choice{id="Vite"}
@@ -382,15 +453,15 @@ The array stands for your database.
 ## 3. Call it from your component
 
 :::Choice{id="Vike"}
-<Tabs choice={'uiFrameworks'} hide={['Svelte']} />
+<Tabs choice={'uiFrameworks'} hide={['Svelte', 'Angular']} />
 :::
 
 :::Choice{id="Astro"}
-<Tabs choice={'uiFrameworks'} />
+<Tabs choice={'uiFrameworks'} hide={['Angular']} />
 :::
 
 :::Choice{id="Vite"}
-<Tabs choice={'uiFrameworks'} />
+<Tabs choice={'uiFrameworks'} hide={['Angular']} />
 :::
 
 Import them like any other function:
@@ -527,6 +598,40 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
+:::Choice{#Angular}
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { Component, resource } from '@angular/core'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        @for (todo of todos.value(); track $index) {
+          <li>{{ todo }}</li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = resource({ loader: () => onLoad() }) // [!code highlight]
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    this.todos.set(await onNewTodo(text.value)) // [!code highlight]
+    text.value = ''
+  }
+}
+```
+:::
+
 `onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
 
 ## 4. Try it
@@ -624,6 +729,22 @@ export default function Page() {
 
 :::Choice{id="Vite"}
 <VitePage />
+:::
+
+:::Choice{id="Angular"}
+```ts ts-only
+// src/app/app.ts
+
+import { Component } from '@angular/core'
+import { TodoList } from './TodoList'
+
+@Component({
+  selector: 'app-root',
+  imports: [TodoList],
+  template: '<todo-list />',
+})
+export class App {}
+```
 :::
 
 Start your dev server and add a to-do. Then reload the page: it's still there, because the list is on the server.

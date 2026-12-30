@@ -8,6 +8,7 @@ type Target = HeadingsURL | `${HeadingsURL}#${string}`
 const redirects = {
   '/remix': '/start',
   '/next': '/start',
+  '/angular': '/start',
   '/server-integration': '/authentication',
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',

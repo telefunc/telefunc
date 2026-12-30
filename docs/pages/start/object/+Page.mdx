@@ -46,11 +46,11 @@ import type { Telefunctions } from './telefunctions'
 export const api = createClient<Telefunctions>()
 ```
 
-Save both files in the folder with your app's code: `src/`, `app/` in React Router and Nuxt, or the project's folder in Next.js and Vike.
+Save both files in the folder with your app's code: `src/`, `app/` in React Router and Nuxt, `src/app/` in Angular, or the project's folder in Next.js and Vike.
 
 ## 3. Serve them{#serve}
 
-<Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
+<Tabs choice={'frameworks'} hide={['Vite']} />
 
 :::Choice{id="Vike"}
 ```shell
@@ -318,6 +318,41 @@ export default async function Page() {
   const todos = await telefunctions.onLoad() // [!code highlight]
   return <p>{todos.length} to-dos</p>
 }
+```
+:::
+:::Choice{id="Angular"}
+No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the browser:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
+]
+```
+
+In your server, add this before the part that renders your pages:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { api } from './app/api' // [!code highlight:2]
+import { telefunctions } from './app/telefunctions'
+
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
+
+app.use(async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
 ```
 :::
 
@@ -604,6 +639,40 @@ async function add(event: SubmitEvent) {
     {/each}
   </ul>
 </form>
+```
+:::
+
+:::Choice{#Angular}
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { Component, resource } from '@angular/core'
+import { api } from './api' // [!code highlight]
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        @for (todo of todos.value(); track $index) {
+          <li>{{ todo }}</li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = resource({ loader: () => api.onLoad() })
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    this.todos.set(await api.onNewTodo(text.value)) // [!code highlight]
+    text.value = ''
+  }
+}
 ```
 :::
 

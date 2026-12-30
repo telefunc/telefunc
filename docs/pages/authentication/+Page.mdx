@@ -249,15 +249,20 @@ app.use('*', async (c, next) => {
 // src/server.ts
 // Environment: server
 
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
 import { getUser } from './auth' // [!code ++]
 
 app.use(async (req, res, next) => {
   const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
-  const context = { user: await getUser(headers) } // [!code ++]
-  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
-  if (!isHandled) next()
+  const user = await getUser(headers) // [!code ++]
+  await provideTelefuncContext({ user }, async () => { // [!code ++]
+    const isHandled = await telefunc.serve({ req, res })
+    if (!isHandled) next()
+  }) // [!code ++]
 })
 ```
+
+Your components can call the same functions while the server renders them, and they get the same user.
 :::
 
 :::Choice{id="Vite"}
@@ -300,10 +305,6 @@ export async function onNewTodo(text: string) {
   return onLoad() // [!code highlight]
 }
 ```
-
-:::Choice{id="Angular"}
-In Angular, these two functions are in `src/telefunctions.ts`.
-:::
 
 Reload your page: each to-do starts with "Test user". Your server says who it is, not the page, so nobody can pretend to be someone else.
 
