@@ -7,7 +7,7 @@ import { pluginDev } from './plugins/pluginDev.js'
 import { pluginRetrieveDevServer } from './plugins/pluginRetrieveDevServer.js'
 import { pluginDistPackageJsonFile } from './plugins/pluginDistPackageJsonFile.js'
 import { pluginBuildEntry } from './plugins/pluginBuildEntry.js'
-import { pluginNuxt } from './plugins/pluginNuxt.js'
+import { pluginNitro } from './plugins/pluginNitro.js'
 import { pluginPreview } from './plugins/pluginPreview.js'
 import { pluginVirtualFileEntry } from './plugins/pluginVirtualFileEntry.js'
 import { pluginBundledEntry } from './plugins/pluginBundledEntry.js'
@@ -34,7 +34,7 @@ function plugin(): any {
     ...pluginRetrieveDevServer(),
     ...pluginDistPackageJsonFile(),
     ...pluginBuildEntry(),
-    ...pluginNuxt(),
+    ...pluginNitro(),
     ...pluginServerSettings(),
     ...pluginPreview(),
     ...pluginReplaceConstantsNonRunnableDev(),
