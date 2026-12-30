@@ -1,4 +1,7 @@
 import { Link, Tabs } from '@brillout/docpress'
+import DrizzleSetup from './DrizzleSetup.mdx'
+import KyselySetup from './KyselySetup.mdx'
+import PrismaSetup from './PrismaSetup.mdx'
 
 End a database query with `.live()`, and every screen that shows it stays up to date. When your app writes to your database, Telefunc finds the screens whose rows changed, and they load again.
 
@@ -17,150 +20,17 @@ Do this once, where your app creates it:
 <Tabs choice={'orms'} />
 <Tabs choice={'databases'} />
 
-::::Choice{#Prisma}
-:::Choice{#Postgres}
-```ts ts-only
-// prisma/db.ts
-// Environment: server
-
-import postgres from '@prisma/orm-postgres/runtime'
-import { contractFromJson } from '@prisma/orm-postgres/static'
-import { livePrisma } from '@telefunc/live/prisma/postgres'
-import pg from 'pg'
-import type { Contract } from './contract.d.js'
-import contractJson from './contract.json' with { type: 'json' }
-
-const contract = contractFromJson<Contract>(contractJson)
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-
-export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
-```
-
-`prisma orm init` made this file for you. Create the `pg` pool yourself, and give it to `postgres()` and `livePrisma()`.
+:::Choice{#Prisma}
+<PrismaSetup />
 :::
 
-:::Choice{#SQLite}
-```ts ts-only
-// prisma/db.ts
-// Environment: server
-
-import sqlite from '@prisma/orm-sqlite/runtime'
-import { contractFromJson } from '@prisma/orm-sqlite/static'
-import { livePrisma } from '@telefunc/live/prisma/sqlite'
-import type { Contract } from './contract.d.js'
-import contractJson from './contract.json' with { type: 'json' }
-
-const contract = contractFromJson<Contract>(contractJson)
-const path = 'app.db'
-
-export const db = livePrisma(sqlite({ contract, path }), path) // [!code highlight]
-```
-
-Prisma's SQLite support is in early access.
+:::Choice{#Drizzle}
+<DrizzleSetup />
 :::
 
-:::Choice{id="Cloudflare D1"}
-Prisma 8 doesn't support D1 yet. Use Drizzle or Kysely.
+:::Choice{#Kysely}
+<KyselySetup />
 :::
-::::
-
-::::Choice{#Drizzle}
-:::Choice{#Postgres}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import pg from 'pg'
-
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-
-export const db = liveDrizzle(drizzle({ client: pool })) // [!code highlight]
-```
-:::
-
-:::Choice{#SQLite}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import Database from 'better-sqlite3'
-import { drizzle } from 'drizzle-orm/better-sqlite3'
-
-const database = new Database('app.db')
-
-export const db = liveDrizzle(drizzle({ client: database })) // [!code highlight]
-```
-:::
-
-:::Choice{id="Cloudflare D1"}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { drizzle } from 'drizzle-orm/d1'
-
-export const db = liveDrizzle(drizzle(env.DB)) // [!code highlight]
-```
-:::
-::::
-
-::::Choice{#Kysely}
-:::Choice{#Postgres}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { liveKysely } from '@telefunc/live/kysely/postgres'
-import { Kysely, PostgresDialect } from 'kysely'
-import pg from 'pg'
-import type { Database } from './types'
-
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-const kysely = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
-
-export const db = liveKysely(kysely, pool) // [!code highlight]
-```
-:::
-
-:::Choice{#SQLite}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { liveKysely } from '@telefunc/live/kysely/sqlite'
-import SQLite from 'better-sqlite3'
-import { Kysely, SqliteDialect } from 'kysely'
-import type { Database } from './types'
-
-const database = new SQLite('app.db')
-const kysely = new Kysely<Database>({ dialect: new SqliteDialect({ database }) })
-
-export const db = liveKysely(kysely, database) // [!code highlight]
-```
-:::
-
-:::Choice{id="Cloudflare D1"}
-```ts ts-only
-// db.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-import { liveKysely } from '@telefunc/live/kysely/sqlite'
-import { Kysely } from 'kysely'
-import { D1Dialect } from 'kysely-d1'
-import type { Database } from './types'
-
-const kysely = new Kysely<Database>({ dialect: new D1Dialect({ database: env.DB }) })
-
-export const db = liveKysely(kysely, env.DB) // [!code highlight]
-```
-:::
-::::
 
 ## 3. Return a live query
 

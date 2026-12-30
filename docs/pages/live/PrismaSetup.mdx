@@ -1,0 +1,44 @@
+:::Choice{#Postgres}
+```ts ts-only
+// prisma/db.ts
+// Environment: server
+
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { livePrisma } from '@telefunc/live/prisma/postgres'
+import pg from 'pg'
+import type { Contract } from './contract.d.js'
+import contractJson from './contract.json' with { type: 'json' }
+
+const contract = contractFromJson<Contract>(contractJson)
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+
+export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
+```
+
+`prisma orm init` made this file for you. Create the `pg` pool yourself, and give it to `postgres()` and `livePrisma()`.
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// prisma/db.ts
+// Environment: server
+
+import sqlite from '@prisma/orm-sqlite/runtime'
+import { contractFromJson } from '@prisma/orm-sqlite/static'
+import { livePrisma } from '@telefunc/live/prisma/sqlite'
+import type { Contract } from './contract.d.js'
+import contractJson from './contract.json' with { type: 'json' }
+
+const contract = contractFromJson<Contract>(contractJson)
+const path = 'app.db'
+
+export const db = livePrisma(sqlite({ contract, path }), path) // [!code highlight]
+```
+
+Prisma's SQLite support is in early access.
+:::
+
+:::Choice{id="Cloudflare D1"}
+Prisma 8 doesn't support D1 yet. Use Drizzle or Kysely.
+:::
