@@ -4,6 +4,7 @@ export type { CallKind }
 import type { Readable } from 'node:stream'
 import { markErrorClass } from '../../../shared/markErrorClass.js'
 import { STATUS_BODY_TOO_LARGE } from '../../../shared/constants.js'
+import { hasProp } from '../../../utils/hasProp.js'
 import { UploadBodyReader } from '../../../wire-protocol/values/server/request/UploadBodyReader.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
 import { textDecoder, textEncoder } from '../../../wire-protocol/wire/envelope.js'
@@ -71,9 +72,14 @@ async function readTextCall(call: CallRequest): Promise<CallBody> {
   try {
     return { metadata: await readText(call), registerFile: refuseFile }
   } catch (err) {
-    if (call.clientGone.aborted) throw new StreamTruncatedError('client', { cause: err })
+    if (call.clientGone.aborted || isLostOnDeno(err)) throw new StreamTruncatedError('client', { cause: err })
     throw err
   }
+}
+
+/** Deno fails the read of a body whose client left, without having aborted the request's signal. */
+function isLostOnDeno(err: unknown): boolean {
+  return hasProp(err, 'name') && err.name === 'BadResource'
 }
 
 async function readText(call: CallRequest): Promise<string> {
