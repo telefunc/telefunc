@@ -506,7 +506,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 
 Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
 
-The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason) or the call was aborted, or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`. When the server lost messages <Link href="/broadcast-config">while it was disconnected from Redis</Link>, or from the room's Durable Object on Cloudflare, `err` is a `NetworkError`: get the room again.
+The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason), or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`. When the call is aborted, `room.onClose()`, `me.onLeave()` and `participant.onLeave()` get the `Abort`. When the server lost messages <Link href="/broadcast-config">while it was disconnected from Redis</Link>, or from the room's Durable Object on Cloudflare, `err` is a `NetworkError`: get the room again.
 
 Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (`false` while Telefunc reconnects, and once the room closed: <Link href="/channel#reconnection">show it in React</Link>).
 

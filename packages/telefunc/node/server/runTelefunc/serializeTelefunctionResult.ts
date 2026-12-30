@@ -31,7 +31,6 @@ import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
 import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
-import { isAsyncGenerator, isPendingCall } from '../../../utils/isAsyncGenerator.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
@@ -132,7 +131,7 @@ class ResponseValues {
       get page() {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
-      sendStream: (createProducer, options) => this.sendStream(value, createProducer, options),
+      sendStream: (createProducer, options) => this.sendStream(createProducer, options),
       shield: this.shieldOf(value),
       maxFrameBytes: this.maxFrameBytes,
       isRoot: value === this.run.telefunctionReturn,
@@ -216,13 +215,11 @@ class ResponseValues {
     return getOrCreate(this.states, key, init) as T
   }
 
-  private sendStream(value: unknown, createProducer: () => StreamingProducer, options?: { eager: true }) {
+  private sendStream(createProducer: () => StreamingProducer, options?: { eager: true }) {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
-      close() {
-        if (value instanceof ReadableStream || isAsyncGenerator(value) || isPendingCall(value)) producer.cancel()
-      },
+      close: () => producer.cancel(),
       abort: (abortError: AbortError) => {
         if (!this.started) producer.cancel(abortError)
       },

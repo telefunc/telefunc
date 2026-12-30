@@ -1,5 +1,4 @@
 export { executeTelefunction, assertTelefunctionResult }
-export type { TelefunctionAnswer }
 
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
@@ -9,13 +8,10 @@ import type { RequestContext } from '../context/requestContext.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
-import { createDeferred } from '../../../utils/createDeferred.js'
 import { serializeTelefunctionResult } from './serializeTelefunctionResult.js'
 import type { StreamTransport } from '../../../wire-protocol/constants.js'
-import { validateTelefunctionError } from './validateTelefunctionError.js'
+import { handleTelefunctionBug, validateTelefunctionError } from './validateTelefunctionError.js'
 import type { ConfigResolved } from '../serverConfig.js'
-
-type TelefunctionAnswer = { telefunctionReturn: unknown; telefunctionAborted: boolean }
 
 type Call = {
   handler: Function
@@ -30,16 +26,31 @@ type Call = {
   serverConfig: ConfigResolved
 }
 
-function executeTelefunction(call: Call) {
+async function executeTelefunction(call: Call) {
   const { responseAbort } = call.requestContext
-  const answer = createDeferred<TelefunctionAnswer>()
-  responseAbort.answer = answer
-  void run(call).catch(answer.reject)
-  return answer.promise
+  const running = run(call)
+  try {
+    const telefunctionReturn = await Promise.race([running, responseAbort.errorPromise])
+    return { telefunctionReturn, telefunctionAborted: false }
+  } catch (err) {
+    if (!(err instanceof Abort)) throw err
+    if (responseAbort.aborted) void endLate(running, call)
+    responseAbort.abort(err.abortValue)
+    return { telefunctionReturn: err.abortValue, telefunctionAborted: true }
+  }
 }
 
-async function run(runContext: Call) {
-  const { responseAbort } = runContext.requestContext
+/** The page has its Abort already: releases what the telefunction still returns, and reports its error. */
+async function endLate(running: Promise<unknown>, call: Call): Promise<void> {
+  try {
+    const telefunctionReturn = await running
+    serializeTelefunctionResult({ ...call, telefunctionReturn, telefunctionAborted: false })
+  } catch (err) {
+    if (!(err instanceof Abort)) handleTelefunctionBug(err)
+  }
+}
+
+async function run(runContext: Call): Promise<unknown> {
   const { handler, telefunctionArgs, requestExtensions } = runContext
   const { extensions } = runContext.serverConfig
 
@@ -53,28 +64,17 @@ async function run(runContext: Call) {
     if (isPromise(result)) result = await result
   } catch (err) {
     validateTelefunctionError(err, runContext)
-    if (!(err instanceof Abort)) throw err
-    responseAbort.abort(err.abortValue)
-    return
+    throw err
   }
 
   for (const ext of extensions) {
-    if (responseAbort.aborted) break
     const hooks = ext.hooks
     const data = requestExtensions[ext.name]
     if (!hooks?.onTelefunctionResult || !data) continue
     const { onTelefunctionResult } = hooks
     result = await withContext(() => onTelefunctionResult.call(hooks, { result, data }))
   }
-
-  const answer = responseAbort.answer
-  if (!answer) {
-    // The page already has its Abort. Release anything the telefunction returned afterwards.
-    serializeTelefunctionResult({ ...runContext, telefunctionReturn: result, telefunctionAborted: false })
-    return
-  }
-  responseAbort.answer = undefined
-  answer.resolve({ telefunctionReturn: result, telefunctionAborted: false })
+  return result
 }
 
 function assertTelefunctionResult(result: unknown, id: TelefuncId): void {

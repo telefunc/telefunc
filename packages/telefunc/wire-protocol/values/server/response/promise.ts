@@ -13,7 +13,9 @@ const promiseReplacer: StreamingReplacerType<PromiseContract, ServerReplacerCont
   detect: (value): value is Promise<unknown> => isPromise(value),
   replace: (value, context) => {
     const { metadata, close, abort } = context.sendStream(() => createPromiseProducer(value))
-    return { metadata: isPendingCall(value) ? { ...metadata, call: true } : metadata, close, abort }
+    // It ends by itself
+    if (!isPendingCall(value)) return { metadata, close() {}, abort }
+    return { metadata: { ...metadata, call: true }, close, abort }
   },
   createProducer: createPromiseProducer,
 }

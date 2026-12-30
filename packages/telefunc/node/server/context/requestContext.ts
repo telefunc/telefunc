@@ -3,7 +3,6 @@ export { REQUEST_CONTEXT }
 export type { ResponseAbortSource }
 
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
-import type { TelefunctionAnswer } from '../runTelefunc/executeTelefunction.js'
 import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
 import { Abort } from '../Abort.js'
 import type { AbortError } from '../Abort.js'
@@ -146,8 +145,6 @@ class RequestContext {
 class ResponseAbortSource {
   private readonly values: ValueLifetime[] = []
   private abortError: AbortError | null = null
-  /** An abort can answer the call while the telefunction is still running. */
-  answer: Deferred<TelefunctionAnswer> | undefined
 
   constructor(private readonly requestContext: RequestContext) {}
 
@@ -166,8 +163,6 @@ class ResponseAbortSource {
     if (this.abortError !== null) return
     const abortError = Abort(abortValue)
     this.abortError = abortError
-    this.answer?.resolve({ telefunctionReturn: abortValue, telefunctionAborted: true })
-    this.answer = undefined
     for (const value of this.values) {
       try {
         value.abort(abortError)
