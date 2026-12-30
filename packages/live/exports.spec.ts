@@ -44,7 +44,7 @@ describe('@telefunc/live exports', () => {
       assert(entry.default)
       const reached = reachedFrom(entry.default)
       expect(reached.filter((file) => /sqlite|sqlparser|d1\.js/i.test(file))).toEqual([])
-      expect(reached).toContain('libpg-query')
+      expect(reached).toContain('dist/dialects/postgres/libpg-query.js')
     })
   }
   for (const [path, entry] of serverEntries.filter(([path]) => path.endsWith('/sqlite'))) {
