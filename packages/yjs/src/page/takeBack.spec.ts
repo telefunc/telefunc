@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { ConnectedPage } from '../server/ConnectedPage.js'
+import { ReceivedEdits } from '../server/ReceivedEdits.js'
 import { Servers } from '../server/Servers.js'
 import type { Edits } from '../shared/contracts.js'
 import { editMessage } from '../shared/pageMessages.js'
@@ -24,6 +25,11 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
     for (const { connection } of pages)
       if (connection.serverEnd !== origin) connection.serverEnd.sendEdit(editMessage(update))
   })
+  // The app can answer an edit with one of its own
+  const cards = server.getArray('cards')
+  cards.observe(() => {
+    if (cards.length > MAX_CARDS) cards.delete(0, 1)
+  })
 
   let made = 0
   while (made < EDITS) {
@@ -34,7 +40,7 @@ test.each(SEEDS)('edits that fail leave no trace: %i', async (seed) => {
       if (random() < 0.1) value = value.repeat(MAX_BYTES)
       edit(page, value, random)
     } else if (step < 0.4) {
-      server.getArray('cards').insert(0, [new Y.Text(`${made++} `)])
+      cards.insert(0, [new Y.Text(`${made++} `)])
     } else if (step < 0.65) {
       await page.connection.toServer.deliver()
     } else if (step < 0.92) {
@@ -311,8 +317,11 @@ test('an edit of a page that builds on one the server lacks is dropped', async (
 test('an edit of another server waits for the one of a page that it builds on', async () => {
   const server = new PageDoc('room', 'doc')
   const page = openPage(server)
+  page.doc.getMap('map').set('title', 'Shopping')
+  await exchange(page)
+  append(page.doc, 'milk')
   const other = new Y.Doc()
-  Y.applyUpdate(other, append(page.doc, 'milk'))
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(page.doc))
   Y.applyUpdate(server, append(other, ' and eggs'), Servers)
   await exchange(page)
   expect(server.getText('text').toString()).toBe('milk and eggs')
@@ -371,14 +380,29 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
     async sendBinary(message: Uint8Array) {
       if (channel.isConnected) toPage.queue.push(message)
     },
-    listenBinary: (listener: Listener) => toServer.listen(listener),
+    listenBinary: (listener: Listener) =>
+      toServer.listen(async (message) => {
+        applied = undefined
+        await listener(message)
+        if (edits === 'asked' && applied) expect(applied).toEqual(proposed)
+      }),
     abort() {},
     close: async () => null,
   }
-  const permissions = { applied: { edit: true }, asked: { edit: () => may.edit }, refused: {} }
+  // What the rule read, and what the doc then was
+  let proposed: unknown
+  let applied: unknown
+  const ask = ({ after }: { after: Y.Doc }) => {
+    proposed = contentOf(after)
+    return may.edit
+  }
+  const permissions = { applied: { edit: true }, asked: { edit: ask }, refused: {} }
   const noCarets = { onCaret() {}, onWatch() {}, metaOf: () => undefined }
-  const serverEnd = new ConnectedPage(server, serverChannel, permissions[edits], noCarets)
+  const serverEnd = new ConnectedPage(new ReceivedEdits(server), serverChannel, permissions[edits], noCarets)
   serverEnd.listen(Promise.resolve(true))
+  server.on('beforeObserverCalls', ({ origin }: Y.Transaction) => {
+    if (origin === serverEnd || origin === Servers) applied = contentOf(server)
+  })
   const channel = {
     isClosed: false,
     isConnected: true,
@@ -476,7 +500,7 @@ function tagsOf(card: Y.Map<unknown>): Y.Array<string> {
   return tags
 }
 
-function contentOf(doc: PageDoc): unknown {
+function contentOf(doc: Y.Doc): unknown {
   const cards = doc.getArray<Y.Text>('cards').map((card) => card.toDelta())
   return { text: doc.getText('text').toDelta(), map: doc.getMap('map').toJSON(), cards }
 }
