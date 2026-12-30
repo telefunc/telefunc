@@ -43,7 +43,7 @@ try {
 
 To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`</Link>.
 
-## Close what a page has open {#close-everything}
+## Close what a page has open{#close-everything}
 
 `Abort` works the same after the telefunction has returned. Throw it in a function you returned, in a channel's `listen()`, in a stream, or in a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link>, and everything the telefunction returned to that page closes:
 

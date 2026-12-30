@@ -19,7 +19,7 @@ export async function onLoad() {
 
 Your server provides the context for each request. See <Link href="/authentication" />.
 
-## Types {#typescript}
+## Types{#typescript}
 
 Declare the context once, and it's typed everywhere:
 
@@ -39,7 +39,7 @@ export {}
 
 For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
-## Where you can call it {#access}
+## Where you can call it{#access}
 
 Read the user in the telefunction or a helper it calls. If you return a function or register a listener, keep the user in a variable for it to use.
 

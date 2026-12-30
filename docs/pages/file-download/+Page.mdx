@@ -24,7 +24,7 @@ const invoice = await onCreateInvoice(orderId)
 window.open(URL.createObjectURL(invoice))
 ```
 
-## Return a large file {#passthrough}
+## Return a large file{#passthrough}
 
 Wrap a stream with `download()`. The bytes go from your storage to the browser without filling your server's memory:
 

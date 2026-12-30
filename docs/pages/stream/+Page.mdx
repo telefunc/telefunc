@@ -15,7 +15,7 @@ Send the part of an answer that's ready while the rest is still on its way.
 
 You can return several values together, for example `{ room, history, answer }`. Return a <Link href="/live#return-several-queries-as-one">live query</Link> on its own. Telefunc Stream is in beta, so an update can change its API.
 
-## Values one after the other {#async-generator}
+## Values one after the other{#async-generator}
 
 Write an `async function*`, and `yield` each value when you have it:
 
@@ -51,7 +51,7 @@ for await (const words of answer) {
 
 When the user stops the answer or leaves the page, `signal` stops the AI too.
 
-## Updates while a call runs {#callback}
+## Updates while a call runs{#callback}
 
 Pass a function as an argument. Your server calls it, and it runs in the browser:
 
@@ -79,7 +79,7 @@ const count = await onImport(file, (n) => setStatus(`Importing row ${n}`))
 setStatus(`Finished importing ${count} customers`)
 ```
 
-## Functions for the page {#returned-functions}
+## Functions for the page{#returned-functions}
 
 Return a function, and the browser can call it. Each call runs on your server, where the function still knows what you loaded for it:
 
@@ -115,7 +115,7 @@ You check the permission and load the quiz once, and the solution never reaches 
 
 A returned function like `answer()` can return plain data. To start a stream, open a channel or follow a live query, return it from the telefunction itself.
 
-## The fast part first {#multiple-promise}
+## The fast part first{#multiple-promise}
 
 Return a promise without awaiting it. The browser gets the rest at once, and the promise resolves when its value is there:
 
@@ -142,7 +142,7 @@ showTitle(name)
 showReport(await report)
 ```
 
-## Bytes {#readable-stream}
+## Bytes{#readable-stream}
 
 A [`ReadableStream`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream) goes in either direction, as an argument or as the return value:
 
@@ -167,13 +167,13 @@ const blob = await new Response(compressed).blob()
 
 To send files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
 
-## Clean up {#cleanup}
+## Clean up{#cleanup}
 
 Stop timers and subscriptions in <Link href="/onClose#context-onclose">`context.onClose()`</Link>.
 
 To close a stream from the browser before it's done, see <Link href="/close" />.
 
-## Permissions {#authorization}
+## Permissions{#authorization}
 
 Check them at the top of the function, as in <Link href="/permissions">any other telefunction</Link>:
 
@@ -192,7 +192,7 @@ export async function onTeamFeed(teamId: string, onMessage: (text: string) => vo
 
 The check runs when the stream opens. If someone can lose access while they're connected, check again before you send.
 
-## Errors {#error-handling}
+## Errors{#error-handling}
 
 An error during a stream arrives where you read it: in the `for await` loop, or at the promise you await.
 

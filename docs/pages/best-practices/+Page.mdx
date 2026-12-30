@@ -2,7 +2,7 @@ import { Link, Tabs } from '@brillout/docpress'
 
 An app with a hundred telefunctions stays easy to change when each one has a single job.
 
-## Write one function for each event {#naming-convention}
+## Write one function for each event{#naming-convention}
 
 A click, a form that's sent, a page that opens: each gets its own telefunction, named after what happened.
 
@@ -39,7 +39,7 @@ All `.telefunc.ts` files go inside your app's root directory, the one with its `
 
 A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
-## Use the same function for SSR {#ssr}
+## Use the same function for SSR{#ssr}
 
 If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and your framework passes the data to the browser:
 

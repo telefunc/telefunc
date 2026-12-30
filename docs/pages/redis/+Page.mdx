@@ -65,7 +65,7 @@ installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name
 
 Use Cluster or Sentinel if Redis should keep working when one of its servers fails.
 
-## A Redis user of its own {#a-redis-user-of-its-own}
+## A Redis user of its own{#a-redis-user-of-its-own}
 
 To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
 

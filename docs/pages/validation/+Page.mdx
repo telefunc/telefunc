@@ -4,7 +4,7 @@ Telefunc checks what the browser sends before your function runs. Your TypeScrip
 
 A type can't say "not empty" or "a valid email address". For rules like these, use a schema.
 
-## Check an argument with Zod {#add-rules-with-a-schema}
+## Check an argument with Zod{#add-rules-with-a-schema}
 
 ```shell
 npm install zod
@@ -39,7 +39,7 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 
 Your function only runs with a text that fits the schema. TypeScript knows that `text` is a string, and its spaces are already trimmed.
 
-## Show what's wrong in your form {#show-the-message-in-your-form}
+## Show what's wrong in your form{#show-the-message-in-your-form}
 
 Before you call the function, check the form with the same schema. Zod gives you a list of *issues*, each with the message you wrote in the schema.
 

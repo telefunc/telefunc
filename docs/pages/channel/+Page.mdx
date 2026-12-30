@@ -56,7 +56,7 @@ const board = await channel.send({ from: 'e2', to: 'e4' }, { ack: true })
 
 To wait on every `send()`, create it with `new Channel({ ack: true })`.
 
-### Types {#typescript}
+### Types{#typescript}
 
 Pass two function types: what the browser sends, and what your server sends. The argument is the message, and the return value is the answer (`void` if there's none):
 
@@ -78,7 +78,7 @@ export async function onPlay() {
 
 The browser gets the types from your function, and with the <Link href="/shield#typescript-automatic">Telefunc plugin</Link> your server checks what it sends against them.
 
-### Bytes {#binary-data}
+### Bytes{#binary-data}
 
 ```ts
 // Server
@@ -88,7 +88,7 @@ await channel.sendBinary(new Uint8Array([1, 2, 3]))
 channel.listenBinary((data) => console.log(data.byteLength))
 ```
 
-### Send a lot {#backpressure}
+### Send a lot{#backpressure}
 
 Await each `send()` in a loop. It resolves when the other side has room for more:
 
@@ -115,7 +115,7 @@ window.addEventListener('pointermove', ({ clientX, clientY }) => {
 
 Everyone who gets a `BroadcastChannel` with the same `key` can publish to it, and hears what the others publish.
 
-### Chat {#chat-example}
+### Chat{#chat-example}
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -202,7 +202,7 @@ const unsubscribe = Broadcast.subscribe('orders', (order) => printLabel(order))
 
 For bytes, there are `publishBinary()` and `subscribeBinary()`.
 
-### Only the newest {#lossy-broadcast}
+### Only the newest{#lossy-broadcast}
 
 `lossy: true` works here as well. Give each value a key of its own:
 
@@ -215,7 +215,7 @@ import { Broadcast } from 'telefunc'
 stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`, price, { lossy: true }))
 ```
 
-### What arrives {#delivery}
+### What arrives{#delivery}
 
 Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`, and `seq` grows with every message.
 
@@ -223,7 +223,7 @@ To load something and then follow it without missing a message in between, wait 
 
 With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects catches up on missed messages within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
 
-## When the connection drops {#reconnection}
+## When the connection drops{#reconnection}
 
 Telefunc reconnects automatically. Messages sent while offline arrive in order within the <Link href="/channel-config">time and memory limits</Link>. A `lossy` message can be skipped.
 
@@ -262,7 +262,7 @@ If the channel can't catch up, it closes with a `NetworkError`. Call your telefu
 
 After a normal `close()`, `onClose()` gets `null`.
 
-## `Channel` methods {#channel-methods}
+## `Channel` methods{#channel-methods}
 
 | Method | Description |
 |---|---|
@@ -288,7 +288,7 @@ After a normal `close()`, `onClose()` gets `null`.
 
 The two listen methods and all the `on…()` methods return a function that removes the callback. You can also pass `{ signal }` as the second argument to remove it on abort.
 
-## `BroadcastChannel` methods {#broadcastchannel-methods}
+## `BroadcastChannel` methods{#broadcastchannel-methods}
 
 | Method | Description |
 |---|---|
