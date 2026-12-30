@@ -1,6 +1,8 @@
 export { SseTransport }
 
 import { assert } from '../../../utils/assert.js'
+import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
+import { isBrowser } from '../../../utils/isBrowser.js'
 import { ProtocolViolationError, assertProtocol } from '../../wire/protocolViolation.js'
 import {
   CHANNEL_PING_INTERVAL_MS,
@@ -198,6 +200,11 @@ class SseTransport implements UpgradeSource {
     this.fetchImpl = fetchImpl
     this.userHeaders = userHeaders
     this.owner = owner
+    // Browsers need HTTPS to stream a request body.
+    const inBrowser = isBrowser() || 'importScripts' in globalThis
+    if (inBrowser && new URL(session.url, getHttpBaseUrl()).protocol === 'http:') {
+      this.streamRequest = { tag: 'failed' }
+    }
   }
 
   /** Ends the wire's uplink with `last`, behind everything it holds, at once: on the streaming
