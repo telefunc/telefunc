@@ -458,8 +458,6 @@ Every write that goes through the database you wrapped. Writes from a migration,
 
 With several servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
-With Nitro and Postgres, include the query parser in the server build. In `vite.config.ts`, change `nitro()` to `nitro({ traceDeps: ['libpg-query*'] })`.
-
 ### Cloudflare Workers
 
 Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> first, which exports `TelefuncDurableObject`. Then add your database to `cloudflare.config.ts`:
