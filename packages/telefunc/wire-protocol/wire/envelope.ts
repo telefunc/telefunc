@@ -16,13 +16,11 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
-  decodeTextChunks,
 }
 export type { SseRequestMetadata }
 
 import { assert } from '../../utils/assert.js'
 import { isObject } from '../../utils/isObject.js'
-import { utf8ByteLength } from '../../utils/utf8ByteLength.js'
 import { assertProtocol } from './protocolViolation.js'
 
 const textEncoderInstance = new TextEncoder()
@@ -30,25 +28,6 @@ const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
 const textDecoder = new TextDecoder()
-
-/** Null past `maxBytes`. */
-async function decodeTextChunks(chunks: AsyncIterable<unknown>, maxBytes: number): Promise<string | null> {
-  const decoder = new TextDecoder()
-  let text = ''
-  let bytes = 0
-  for await (const chunk of chunks) {
-    if (typeof chunk === 'string') {
-      bytes += utf8ByteLength(chunk)
-      // A string ends the preceding run of UTF-8 bytes.
-      text += decoder.decode() + chunk
-    } else if (chunk instanceof Uint8Array) {
-      bytes += chunk.byteLength
-      text += decoder.decode(chunk, { stream: true })
-    } else throw new TypeError('Received non-Uint8Array chunk')
-    if (bytes > maxBytes) return null
-  }
-  return text + decoder.decode()
-}
 
 const U32_SIZE = 4 // byte size of a uint32
 const EMPTY = new Uint8Array(0)

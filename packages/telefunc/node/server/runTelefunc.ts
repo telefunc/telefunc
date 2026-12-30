@@ -8,6 +8,7 @@ import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
@@ -287,6 +288,9 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 function getErrorResponse(err: unknown): HttpResponseParts {
   // Of its arguments, or of what it answered to a call of its function
   if (err instanceof ShieldRefusal) return { ...shieldValidationError }
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
   handleTelefunctionBug(err)
   return { ...serverError, err }
 }
@@ -334,18 +338,14 @@ async function runTelefunc_(
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
-      const { refusal } = parsed
-      if (refusal?.kind === 'tooLarge') {
-        return { statusCode: STATUS_CODE_TOO_LARGE, body: refusal.body, contentType: 'text/plain', headers: [] }
-      }
-      if (refusal) return { ...malformedRequest, contentType: refusalContentType(refusal) }
-      return { ...malformedRequest }
+      const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
+      return { ...malformedRequest, contentType }
     }
     if (parsed.isChannelRequest) {
       return parsed.channelResponse
     }
-    const { telefuncFilePath, telefunctionName, streamTransport, parseCall, wants } = parsed
-    objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseCall, wants })
+    const { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants } = parsed
+    objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants })
   }
 
   {
@@ -357,11 +357,11 @@ async function runTelefunc_(
   }
 
   {
-    const parsedCall = runContext.parseCall()
-    if (parsedCall.isMalformedRequest) {
+    const parsed = runContext.parseArguments()
+    if (parsed.isMalformedRequest) {
       return { ...malformedRequest }
     }
-    const { telefunctionArgs, shields, requestExtensions } = parsedCall
+    const { telefunctionArgs, shields, requestExtensions } = parsed
     objectAssign(runContext, { requestExtensions })
 
     const { telefunction, telefunctionName, telefuncFilePath } = runContext

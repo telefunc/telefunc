@@ -677,7 +677,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()
     try {
-      const resolved = parsed.parseCall()
+      const resolved = parsed.parseArguments()
       expect(resolved.isMalformedRequest).toBe(false)
       if (resolved.isMalformedRequest) throw new Error('expected a parsed call')
 
