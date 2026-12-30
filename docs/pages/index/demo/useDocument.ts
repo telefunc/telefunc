@@ -19,7 +19,7 @@ type Round = { yours: Step[]; teammates: Step[] }
 type Options = { text: string; rounds: Round[]; onEnd?: () => void }
 
 /** One text that two people write in. Each writes by themselves, until the visitor writes for them. */
-function useDocument(ref: RefObject<Element | null>, { text: startText, rounds, onEnd = () => {} }: Options) {
+function useDocument(ref: RefObject<HTMLElement | null>, { text: startText, rounds, onEnd = () => {} }: Options) {
   const { windows, send, getVisible } = useSync<Edit>()
   const documents = [getDocument(startText, getVisible(YOU)), getDocument(startText, getVisible(TEAMMATE))]
   const latest = useRef(documents)

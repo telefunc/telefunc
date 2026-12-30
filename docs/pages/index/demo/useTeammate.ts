@@ -21,12 +21,12 @@ type DemoProps = {
 type Act = () => Promise<'end' | void>
 
 type Options = {
-  /** Whether the teammate waits until the visitor's mouse rests */
+  /** Whether the teammate waits while the visitor uses the demo */
   isPolite?: boolean
 }
 
 /** Repeats what the teammate does, while the demo is on screen */
-function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void, { isPolite }: Options = {}) {
+function useTeammate(ref: RefObject<HTMLElement | null>, act: Act, onEnd: () => void, { isPolite }: Options = {}) {
   const isActive = useActive(ref)
   const latest = useRef({ act, onEnd })
   latest.current = { act, onEnd }
@@ -41,9 +41,13 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
     }
     const isWatching = () => Date.now() - lastTouched > IDLE_TIME
     const events = new AbortController()
-    for (const event of ['pointermove', 'pointerdown', 'keydown']) {
-      element.addEventListener(event, touch, { signal: events.signal })
+    // Not every move: the demo also plays while the mouse is over it, and a finger moves to scroll the page
+    const onPointerMove = ({ pointerType, buttons }: PointerEvent) => {
+      if (pointerType === 'mouse' && buttons > 0) touch()
     }
+    element.addEventListener('pointermove', onPointerMove, { signal: events.signal })
+    element.addEventListener('click', touch, { signal: events.signal })
+    element.addEventListener('keydown', touch, { signal: events.signal })
     const play = async () => {
       // What began before the demo left the screen ends first
       await running.current

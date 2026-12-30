@@ -36,10 +36,10 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
   const { isPressed, press } = usePress()
   const step = useRef(0)
   const isTakenOver = useRef(false)
+  const isYourMouseHere = useRef(false)
   const setCursor = [setYourCursor, setTeammateCursor]
   const act = async () => {
     if (isTour && step.current === TOUR_STEPS) {
-      setYourCursor(null)
       setTeammateCursor(getCursorOnCard(teammateBoard, cardId))
       await wait(800)
       await press()
@@ -47,8 +47,8 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
     }
     const { person, id, column } = script[step.current % script.length]
     step.current++
-    // Once the visitor moved a card, nobody else moves for them
-    if (person === YOU && isTakenOver.current) return
+    // Nobody else moves for the visitor while their mouse is here, or once they moved a card
+    if (person === YOU && (isYourMouseHere.current || isTakenOver.current)) return
     const board = getBoard(getVisible(person))
     if (find(board, id).column === column) return
     setCursor[person](getCursorOnCard(board, id))
@@ -82,7 +82,10 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
           void send(YOU, move)
         }}
         onOpen={onOpenCard}
-        onCursor={(cursor) => setTimeout(setYourCursor, LATENCY, cursor)}
+        onCursor={(cursor) => {
+          isYourMouseHere.current = cursor !== null
+          setTimeout(setYourCursor, LATENCY, cursor)
+        }}
         onDrag={(drag) => setTimeout(setYourDrag, LATENCY, drag)}
       />
       <BoardWindow

@@ -35,7 +35,9 @@ export type AppRouter = typeof appRouter
 
 export const telefunctions = {
   onLoadUser: shield(z.string(), async (id) => await findUser(id)),
-  onCreateUser: shield(z.object({ name: z.string() }), async ({ name }) => await createUser(name)),
+  onCreateUser: shield(z.object({ name: z.string() }), async (user) => {
+    return await createUser(user.name)
+  }),
 }
 
 export type Telefunctions = typeof telefunctions
