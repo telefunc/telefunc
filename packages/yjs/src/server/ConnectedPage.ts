@@ -24,9 +24,9 @@ type Owner = {
 class ConnectedPage {
   /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
   private isTakingBack = false
-  /** The messages that wait for the `read` rule. */
+  /** The messages that wait for the next run of the `read` rule. */
   private unsent: Uint8Array[] = []
-  private sending: Promise<void> | undefined
+  private sending: Promise<void> = Promise.resolve()
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
@@ -90,6 +90,7 @@ class ConnectedPage {
     if (answer !== false) throw answer
   }
 
+  /** Resolves once the message is on its way, or the page may read the doc no longer. */
   sendEdit(message: Uint8Array): Promise<void> | void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
@@ -98,19 +99,15 @@ class ConnectedPage {
       return
     }
     this.unsent.push(message)
-    this.sending ??= this.sendAllowed()
+    if (this.unsent.length === 1) this.sending = this.sending.then(() => this.sendAllowed())
     return this.sending
   }
 
   private async sendAllowed(): Promise<void> {
-    while (this.unsent.length > 0) {
-      // What arrives while the rule runs waits for its next run
-      const messages = this.unsent
-      this.unsent = []
-      if (!(await this.mayRead())) break
-      for (const message of messages) void this.deliver(message)
-    }
-    this.sending = undefined
+    const messages = this.unsent
+    this.unsent = []
+    if (!(await this.mayRead())) return
+    for (const message of messages) void this.deliver(message)
   }
 
   /** The doc closes on a page that may read it no longer. */
