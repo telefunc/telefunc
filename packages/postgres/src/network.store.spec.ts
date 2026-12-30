@@ -67,10 +67,14 @@ for (const { host, version } of stores) {
       )
       const route = { key: 'denied', kind: 'text' } as const
       await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied', outcome: 'not-run' })
-      await admin.query("drop schema telefunc cascade; create role app login password 'test'")
-      await expect(backend(pool(host, 5432, 'app')).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
-      await admin.query('create schema telefunc authorization app')
-      await backend(pool(host, 5432, 'app')).publish(route, 'ok')
+      await admin.query('drop schema telefunc cascade; create role "OrderService" login password \'test\'')
+      await expect(backend(pool(host, 5432, 'OrderService')).publish(route, '')).rejects.toMatchObject({
+        code: 'denied',
+      })
+      await admin.query('create schema telefunc authorization "OrderService"')
+      const app = pool(host, 5432, 'OrderService')
+      await backend(app).publish(route, 'ok')
+      await backend(app).publish(route, 'again')
       await admin.query('drop schema telefunc cascade')
     })
   })

@@ -199,7 +199,7 @@ begin
        obj_description('telefunc'::regnamespace, 'pg_namespace') is null then
       null;
     elsif not exists (
-      select from pg_namespace where nspname = 'telefunc' and nspowner = current_user::regrole
+      select from pg_namespace where nspname = 'telefunc' and pg_get_userbyid(nspowner) = current_user
         and obj_description(oid, 'pg_namespace') = 'telefunc 1'
     ) then raise sqlstate 'TF001';
     else return; end if;
