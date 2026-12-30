@@ -389,7 +389,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   takenByOperation: boolean
   /** Up to where it has what came on the scope: null until the scope was taken. */
   last: Place | null = null
-  /** The run `last` was of before its own: what still comes of it came late. */
+  /** The run before `last`'s, which ended: what still comes of it has no answer, so its sender sends it again. */
   private earlierRun: string | null = null
   /** Whether messages came while nobody wanted them, up to the next one. */
   private skipped = false
@@ -416,6 +416,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
 
   /** What comes after one it missed waits until it has that one. */
   deliver(message: ScopeMessage): void {
+    if (message.place?.run === this.earlierRun) return
     if (this.state() === 'ready') this.missing = this.missedBefore(message)
     if (this.missing !== null && this.state() === 'ready') {
       this.cut()
@@ -428,7 +429,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   }
 
   private missedBefore({ place, before = 0 }: ScopeMessage): Place | null {
-    if (place === undefined || place.run === this.earlierRun) return null
+    if (place === undefined) return null
     const { skipped, last } = this
     this.skipped = false
     const missed = { run: place.run, at: before }
@@ -438,7 +439,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
 
   /** Hands on a message it doesn't have yet. */
   pass({ payload, info, id, place }: ScopeMessage): void {
-    if (place !== undefined && place.run !== this.earlierRun) {
+    if (place !== undefined) {
       if (isUpTo(place, this.last)) return
       this.advance(place)
       if (this.missing?.run === place.run && this.missing.at === place.at) this.missing = null
@@ -455,8 +456,8 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     }
   }
 
-  /** What came late of a run before `place`'s was sent before all of that run. One that lacks a message
-   *  before it is dropped: no sender was told that either arrived, so both are sent again. */
+  /** What came of a run before `place`'s was sent before all of that run. One that lacks a message before
+   *  it is dropped: neither has an answer, so both are sent again. */
   passEarlierRuns({ run }: Place): void {
     if (this.missing?.run !== run) this.missing = null
     const early = this.early
