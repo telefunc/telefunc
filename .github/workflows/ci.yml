@@ -1,6 +1,11 @@
 name: CI
 on: [ push, pull_request ]
 
+# A new push to a branch ends the run of the push before. On main, every push is tested.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Docs quality gate
   docs-lint:
