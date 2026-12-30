@@ -264,8 +264,14 @@ class Game {
     const { shapes, lines, lastSeq } = this
     const { turn, artist } = this.state
     const missed: CatchUp = {
-      ...{ playerId: player.id, now: Date.now(), turn, shapes, lines, seq: lastSeq },
-      ...{ word: '', choices: [] },
+      playerId: player.id,
+      now: Date.now(),
+      turn,
+      shapes,
+      lines,
+      seq: lastSeq,
+      word: '',
+      choices: [],
     }
     if (this.knowsWord(player)) missed.word = this.word
     if (player.id === artist) missed.choices = this.choices
@@ -383,8 +389,8 @@ class Game {
     this.send(this.host.updateMeta(update))
   }
 
-  private line(type: Line['type'], { id, name }: Player, text = ''): Line {
-    return { type, turn: this.state.turn, playerId: id, name, text }
+  private line(type: Line['type'], player: Player, text = ''): Line {
+    return { type, turn: this.state.turn, playerId: player.id, name: player.name, text }
   }
 
   private say(line: Line): void {

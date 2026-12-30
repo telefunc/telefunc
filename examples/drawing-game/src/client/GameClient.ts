@@ -38,8 +38,14 @@ class GameClient {
   readonly sketch = new Sketch()
   pen: Pen | null = null
   private view: View = {
-    ...{ status: 'joining', playerId: '', state: null, away: new Set() },
-    ...{ secretTurn: 0, word: '', choices: [], lines: [] },
+    status: 'joining',
+    playerId: '',
+    state: null,
+    away: new Set(),
+    secretTurn: 0,
+    word: '',
+    choices: [],
+    lines: [],
   }
   private readonly listeners = new Set<() => void>()
   private readonly gameId: string

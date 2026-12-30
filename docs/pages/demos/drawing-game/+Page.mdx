@@ -12,7 +12,7 @@ A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a
 | What you see | What it is in the room |
 |---|---|
 | Lines that appear while they're drawn | Messages from the artist |
-| The word, which only the artist sees | A private message |
+| The word, for the artist and anyone who guesses it | A private message |
 | Players, scores and the clock | The host's data, `host.meta` |
 | The pen that moves over the drawing | The artist's presence |
 
@@ -23,20 +23,21 @@ A game is one <Link href="/room">room</Link>. One of your servers hosts it, as a
 // Environment: server
 
 export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) => {
-  const room = await Room.getOrCreate(gameId)
-  const host = await Room.host(room, runGame) // [!code highlight]
-  const isArtist = (id) => host.meta.phase === 'drawing' && host.meta.artist === id
+  const room: GameRoom = await Room.getOrCreate(gameId, { departureTimeout: KEEP_MS, tail: true })
+  const host = await Room.host(room, Game.run) // [!code highlight]
+  const isArtist = (id: string | null) => host.meta.phase === 'drawing' && host.meta.artist === id
   Room.allow(room, {
     publish: (from, message) => isArtist(from.identity) && Drawing.safeParse(message).success,
     presence: (from, pen) => isArtist(from.identity) && PenPosition.safeParse(pen).success,
-    send: (from, to) => to.id === host.id,
+    send: (_from, to, request) => to.id === host.id && Request.safeParse(request).success,
   })
-  const me = await room.join({ identity: await playerId(visitorKey) })
+  const identity = await playerId(visitorKey)
+  const me = await room.join({ identity, selfDelivery: false })
   return { room, me, host }
 })
 ```
 
-Only the artist can draw. A guess goes to the host in private, so nobody can read the word from the page.
+Only the artist can draw. The host checks each guess in private and sends the word to whoever got it right.
 
 ### Run the rules
 
@@ -44,18 +45,27 @@ Only the artist can draw. A guess goes to the host in private, so nobody can rea
 // src/server/game.ts
 // Environment: server
 
-function runGame(room, host) {
-  const game = new Game(host.meta)
+class Game {
+  static run(room: GameRoom, host: GameHost) {
+    const game = new Game(room, host)
+    void game.run()
+    return () => game.stop()
+  }
 
-  host.listen((guess, { from }) => {
-    if (guess === game.word) return game.addPoints(from)
-    host.publish({ line: guess })
-  })
-  game.onTurn(({ artist, endsAt }) => {
-    host.updateMeta({ phase: 'drawing', artist, endsAt })
-    Room.send(room.id, { identity: artist }, { word: game.word })
-  })
-  return () => game.stop()
+  private constructor(room: GameRoom, host: GameHost) {
+    this.room = room
+    this.host = host
+    const saved = { ...NEW_GAME, ...host.meta }
+    this.state = { ...saved, players: [], ready: [] }
+    for (const player of saved.players) this.players.set(player.id, { ...player })
+    host.listen((message, { from }) => this.answer(from?.identity, message))
+  }
+
+  private async draw(artist: Player, word: string) {
+    this.word = word
+    this.tell(artist, { turn: this.state.turn, word })
+    await this.phase('drawing', DRAW_MS, { hint: hide(word, 0) })
+  }
 }
 ```
 

@@ -15,9 +15,9 @@ export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) 
   const leaveSeat = takeSeat(address)
   if (!leaveSeat) throw Abort('busy')
   try {
-    const { room, me, host } = await joinGame(gameId, await playerId(visitorKey))
-    me.onLeave(leaveSeat)
-    return { room, me, host }
+    const game = await joinGame(gameId, await playerId(visitorKey))
+    game.me.onLeave(leaveSeat)
+    return game
   } catch (err) {
     leaveSeat()
     throw err
@@ -25,7 +25,8 @@ export const onJoinGame = shield(GameId, VisitorKey, async (gameId, visitorKey) 
 })
 
 async function joinGame(gameId: string, identity: string) {
-  const { room, host } = await openGame(gameId)
+  const room: GameRoom = await Room.getOrCreate(gameId, { departureTimeout: KEEP_MS, tail: true })
+  const host = await Room.host(room, Game.run)
   if (room.count >= LIMITS.players) throw Abort('full')
 
   const isArtist = (id: string | null) => host.meta.phase === 'drawing' && host.meta.artist === id
@@ -44,13 +45,6 @@ async function joinGame(gameId: string, identity: string) {
   })
   const me = await room.join({ identity, selfDelivery: false })
   return { room, me, host }
-}
-
-/** The room of the game and its host, which one server at a time runs. */
-async function openGame(gameId: string) {
-  const room: GameRoom = await Room.getOrCreate(gameId, { departureTimeout: KEEP_MS, tail: true })
-  const host = await Room.host(room, Game.run)
-  return { room, host }
 }
 
 /** The key stays between the page and the server, as whoever has it can play for this visitor. */

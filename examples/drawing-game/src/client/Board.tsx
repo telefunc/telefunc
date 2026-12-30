@@ -78,14 +78,12 @@ function useInk({ client, canvas, pen, isMine }: InkOptions) {
     const board = canvas.current
     const pencil = pen.current
     const ink = new Ink(board)
-    const redraw = () => {
-      ink.wipe()
-      ink.draw(sketch.shapes)
-    }
-    redraw()
+    ink.draw(sketch.shapes)
+    let pending = false
     sketch.onChange = (change) => {
-      if (change === 'replaced') redraw()
-      else if (isOwn.current) ink.draw(sketch.shapes)
+      if (change === 'replaced') ink.wipe()
+      pending = change === 'added' && !isOwn.current
+      if (!pending) ink.draw(sketch.shapes)
     }
 
     let before = performance.now()
@@ -93,8 +91,13 @@ function useInk({ client, canvas, pen, isMine }: InkOptions) {
     const follow = (now: number) => {
       const elapsed = Math.min(100, now - before)
       before = now
-      const remaining = ink.remaining(sketch.shapes)
-      ink.draw(sketch.shapes, elapsed * Math.max(SLOWEST, remaining / DELAY_MS))
+      let remaining = 0
+      if (pending) {
+        remaining = ink.remaining(sketch.shapes)
+        const step = elapsed * Math.max(SLOWEST, remaining / DELAY_MS)
+        ink.draw(sketch.shapes, step)
+        pending = remaining > step
+      }
       let target = ink.tip
       if (remaining <= 0 && client.pen) target = client.pen
       pencil.hidden = isOwn.current || !target || client.getView().state?.phase !== 'drawing'
