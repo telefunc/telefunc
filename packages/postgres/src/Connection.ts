@@ -26,7 +26,7 @@ function failure(error: unknown, writing = false): BackendError {
   }
   // Invalid authorization or database name.
   if (code.startsWith('28') || code === '3D000') return usageError('Check the Postgres database, user and password.')
-  if (code === '0A000') return usageError(DIRECT)
+  if (code === '0A000' || (code === '08P01' && !writing)) return usageError(DIRECT)
   const group = code.slice(0, 2)
   // Transaction rollback, insufficient resources, lock unavailable, cancellation or read-only transaction.
   if (['40', '53', '55'].includes(group) || code === '57014' || code === '25006') {

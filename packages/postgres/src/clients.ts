@@ -20,6 +20,9 @@ type Clients = {
 }
 
 const POOL_SIZE = 4
+// Each statement after an advisory lock must see the preceding writer's commit.
+const sessionOptions =
+  '-c default_transaction_isolation=read\\ committed -c search_path=pg_catalog,pg_temp -c standard_conforming_strings=on'
 
 function clients(app: AppClient): Clients {
   const message = 'Pass a pg.Pool or the sql client returned by postgres() to installPostgres().'
@@ -31,12 +34,21 @@ function clients(app: AppClient): Clients {
 
 function nodePostgres(app: Pool): Clients {
   const { Client, options } = app as pg.Pool & { Client: typeof pg.Client }
-  // pg hides the password from a spread.
+  // Resolve the URL first. pg hides the password from a spread.
+  const { host, port, user, database, password, ssl } = new Client(options)
   const settings = {
     ...options,
-    password: options.password,
+    connectionString: undefined,
     onConnect: undefined,
     types: undefined,
+    host,
+    port,
+    user,
+    database,
+    password,
+    ssl,
+    binary: false,
+    options: sessionOptions,
     application_name: 'telefunc',
     connectionTimeoutMillis: 5_000,
     query_timeout: 15_000,
@@ -44,7 +56,6 @@ function nodePostgres(app: Pool): Clients {
     max: POOL_SIZE,
     allowExitOnIdle: true,
   }
-  const { host, port, user, database } = new Client(options)
   return {
     key: JSON.stringify(['pg', host, port, user, database]),
     async open(hooks) {
@@ -73,7 +84,7 @@ function nodePostgres(app: Pool): Clients {
 }
 
 function postgresJs(options: object): Clients {
-  const { host, port, database, user, pass, ssl, connection, path } = options as postgres.ParsedOptions
+  const { host, port, database, user, pass, ssl, path } = options as postgres.ParsedOptions
   return {
     key: JSON.stringify(['postgres', host, port, user, database]),
     async open(hooks) {
@@ -92,7 +103,7 @@ function postgresJs(options: object): Clients {
         pass,
         ssl,
         path: path || undefined,
-        connection: { ...connection, application_name: 'telefunc', statement_timeout: 12_000 },
+        connection: { options: sessionOptions, application_name: 'telefunc', statement_timeout: 12_000 },
         max,
         idle_timeout: idle,
         connect_timeout: 5,

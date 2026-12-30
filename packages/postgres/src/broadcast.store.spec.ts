@@ -13,10 +13,17 @@ for (const { host, version } of stores) {
       await pool(host).query('drop schema if exists telefunc cascade')
       const proxy = await forwarder()
       proxy.to(host, 5432)
-      const app = new pg.Pool({ host: '127.0.0.1', port: proxy.port, user: 'postgres', password: 'test' })
+      const settings = {
+        user: 'postgres',
+        password: 'test',
+        binary: true,
+        options: '-c default_transaction_isolation=serializable',
+      }
+      const app = new pg.Pool({ ...settings, host: '127.0.0.1', port: proxy.port })
+      const remote = new pg.Pool({ ...settings, host })
       const reader = backend(app)
-      const writer = backend(pool(host))
-      await app.end()
+      const writer = backend(remote)
+      await Promise.all([app.end(), remote.end()])
       const key = "a'\\\0🐈"
       const text = { key, kind: 'text' } as const
       const binary = { key, kind: 'binary' } as const
@@ -28,11 +35,11 @@ for (const { host, version } of stores) {
         const bytes = new Uint8Array([0, 255])
         const first = reader.publish(binary, bytes)
         bytes.fill(1)
-        await Promise.all([writer.connection.listen(), ready(words), ready(data)])
+        const [receipt] = await Promise.all([first, writer.connection.listen(), ready(words), ready(data)])
         await vi.waitFor(() => expect(got).toEqual([new Uint8Array([0, 255])]))
         proxy.hold('toStore')
         const next = await writer.publish(text, 'one')
-        expect(next.seq).toBeGreaterThan((await first).seq)
+        expect(next.seq).toBeGreaterThan(receipt.seq)
         await proxy.until(() => proxy.waiting('toStore'))
         await writer.publish(binary, bytes)
         await writer.publish(text, 'three')

@@ -191,7 +191,6 @@ const schema = `
 do $install$
 begin
   perform pg_advisory_xact_lock(hashtextextended('telefunc.install', 0));
-  perform set_config('search_path', 'pg_catalog,pg_temp', true);
   if exists (select from pg_namespace where nspname = 'telefunc') then
     if not exists (select from pg_class where relnamespace = 'telefunc'::regnamespace) and
        not exists (select from pg_proc where pronamespace = 'telefunc'::regnamespace) and

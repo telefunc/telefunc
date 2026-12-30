@@ -101,7 +101,7 @@ it('refuses a transaction pool that does not keep a listening session', async ()
     '-e',
     'POOL_MODE=transaction',
     '-e',
-    'IGNORE_STARTUP_PARAMETERS=extra_float_digits,statement_timeout',
+    'IGNORE_STARTUP_PARAMETERS=extra_float_digits,statement_timeout,options',
     'edoburu/pgbouncer:latest',
   )
   const host = docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', id)
