@@ -4,44 +4,6 @@ Call your telefunction while your server renders the page. The first HTML then h
 
 <Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
 
-:::Choice{id="Nuxt"}
-```html
-<!-- app/TodoList.vue -->
-<!-- Environment: server & client -->
-
-<script setup lang="ts">
-import { onLoad } from './TodoList.telefunc'
-
-const { data: todos } = await useAsyncData('todos', () => onLoad())
-</script>
-
-<template>
-  <ul>
-    <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
-  </ul>
-</template>
-```
-:::
-
-:::Choice{id="Solid"}
-```tsx ts-only
-// src/TodoList.tsx
-// Environment: server & client
-
-import { createMemo, For } from 'solid-js'
-import { onLoad } from './TodoList.telefunc'
-
-export default function TodoList() {
-  const todos = createMemo(() => onLoad()) // [!code highlight]
-  return (
-    <ul>
-      <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
-    </ul>
-  )
-}
-```
-:::
-
 :::Choice{id="Vike"}
 Add [`vike-react-query`](https://vike.dev/vike-react-query) once:
 
@@ -76,6 +38,44 @@ export default function TodoList() {
     queryFn: () => onLoad(), // [!code highlight]
   })
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+```
+:::
+
+:::Choice{id="Nuxt"}
+```html
+<!-- app/TodoList.vue -->
+<!-- Environment: server & client -->
+
+<script setup lang="ts">
+import { onLoad } from './TodoList.telefunc'
+
+const { data: todos } = await useAsyncData('todos', () => onLoad())
+</script>
+
+<template>
+  <ul>
+    <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
+  </ul>
+</template>
+```
+:::
+
+:::Choice{id="Solid"}
+```tsx ts-only
+// src/TodoList.tsx
+// Environment: server & client
+
+import { createMemo, For } from 'solid-js'
+import { onLoad } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const todos = createMemo(() => onLoad()) // [!code highlight]
+  return (
+    <ul>
+      <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
+    </ul>
+  )
 }
 ```
 :::
@@ -203,6 +203,27 @@ Your server renders the result of a <Link href="/live">live query</Link> too, an
 
 <Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
 
+:::Choice{id="Vike"}
+Wrap your function with `watch()`:
+
+```tsx ts-only
+// TodoList.tsx
+// Environment: server & client
+
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const { data: todos } = useSuspenseQuery({
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+  })
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+```
+:::
+
 :::Choice{id="Nuxt"}
 Add TanStack Query once:
 
@@ -292,27 +313,6 @@ export default function TodoList() {
       <For each={todos.data}>{(todo) => <li>{todo.text}</li>}</For>
     </ul>
   )
-}
-```
-:::
-
-:::Choice{id="Vike"}
-Wrap your function with `watch()`:
-
-```tsx ts-only
-// TodoList.tsx
-// Environment: server & client
-
-import { useSuspenseQuery } from '@tanstack/react-query'
-import { watch } from '@telefunc/live/tanstack-query'
-import { onLoad } from './TodoList.telefunc'
-
-export default function TodoList() {
-  const { data: todos } = useSuspenseQuery({
-    queryKey: ['todos'],
-    queryFn: watch(onLoad), // [!code highlight]
-  })
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
 :::

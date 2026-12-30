@@ -69,9 +69,9 @@ const config: Config = {
   choices: {
     frameworks: {
       choices: [
+        'Vike',
         'Nuxt',
         'Solid',
-        'Vike',
         'TanStack Start',
         'SvelteKit',
         'Astro',
@@ -80,7 +80,7 @@ const config: Config = {
         'Angular',
         'Vite',
       ],
-      default: 'Nuxt',
+      default: 'Vike',
     },
     runtime: {
       choices: [
