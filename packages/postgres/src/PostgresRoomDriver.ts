@@ -40,7 +40,7 @@ import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
 import type { PostgresBackend } from './PostgresBackend.js'
 import { assertSize, MAX_BYTES } from './Sends.js'
 import { channel } from './Subscriptions.js'
-import { readCells } from './roomSchema.js'
+import { readKeys, readPrefix } from './roomSchema.js'
 
 type Head = Omit<RoomHead, 'config'> & { config: string }
 type Cell = { key: string; version: string; bytes: string; lapsed: boolean; beside: { target: string | null } | null }
@@ -165,7 +165,9 @@ class PostgresRoomDriver implements RoomDriver {
       expiring?: true
     },
   ): Promise<CellsRead> {
-    const result = await this.connection.query<{ now: number; cells: Cell[] } | null>(readCells, [
+    let statement = readPrefix
+    if (selection.keys) statement = readKeys
+    const result = await this.connection.query<{ now: number; cells: Cell[] } | null>(statement, [
       encodeURIComponent(roomId),
       inc,
       JSON.stringify(selection),

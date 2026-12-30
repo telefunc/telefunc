@@ -1,4 +1,4 @@
-export { roomTables, roomFunctions, readCells }
+export { roomTables, roomFunctions, readKeys, readPrefix }
 
 const roomTables = `
 create table telefunc.rooms (
@@ -21,6 +21,9 @@ create table telefunc.cells (
   digest text generated always as (md5(key)) stored,
   primary key (inc, digest, expiring)
 );
+create index on telefunc.cells (inc, lapses_at) where lapses_at is not null;
+-- A key can be too long for a btree entry. Break ties on the full key when reading a page.
+create index on telefunc.cells (inc, left(key, 64)) where not expiring;
 create index on telefunc.cells (expires_at) where expires_at is not null;
 
 create table telefunc.directory (
@@ -192,6 +195,9 @@ begin
   end if;
 end $$;`
 
+const requestedKeys = `digest = any(array(select md5(k) from jsonb_array_elements_text(request->'keys') k))
+      and key in (select jsonb_array_elements_text(request->'keys'))`
+
 const operations = `
 create function telefunc.apply(id text, scope text, plan jsonb) returns jsonb language plpgsql as $$
 declare
@@ -245,7 +251,7 @@ begin
   return jsonb_build_object(
     'kind', 'checked-in', 'kept', kept, 'head', head, 'now', moment,
     'cells', array(select json_build_array(key, encode(bytes, 'base64')) from telefunc.cells
-      where inc = scope and not expiring and key in (select jsonb_array_elements_text(request->'keys'))),
+      where inc = scope and not expiring and ${requestedKeys}),
     'lapsed', array(select key from telefunc.cells
       where inc = scope and lapses_at < moment and starts_with(key, request->>'lapsing')),
     'controlSeq', coalesce((select seq from telefunc.lanes
@@ -255,16 +261,26 @@ end $$;`
 
 const roomFunctions = [checks, mutations, heads, operations].join('\n')
 
-const readCells = `
-with request as (select telefunc.milliseconds() as moment, $3::text::jsonb as selection)
+const readKeys = readCells(`
+    where inc = $2 and expiring = (request ? 'expiring') and (not expiring or expires_at > moment)
+      and ${requestedKeys}`)
+
+const readPrefix = readCells(`
+    where inc = $2 and not expiring
+      and starts_with(left(key, 64), left(request->>'prefix', 64))
+      and starts_with(key, request->>'prefix')
+      and (request->>'after' is null or
+        (left(key, 64), key) > (left(request->>'after', 64), request->>'after'))
+    order by left(key, 64), key limit (request->>'limit')::int`)
+
+function readCells(filter: string) {
+  return `
+with clock as (select telefunc.milliseconds() as moment), input as (select $3::text::jsonb as request)
 select case when telefunc.head_at($1, moment)->>'currentInc' = $2 then
   json_build_object('now', moment, 'cells', array(
     select json_build_object('key', key, 'bytes', encode(bytes, 'base64'),
-      'version', version, 'lapsed', lapses_at < moment, 'beside', telefunc.beside(inc, key, selection->'beside'))
-    from telefunc.cells
-    where inc = $2 and expiring = (selection ? 'expiring') and (not expiring or expires_at > moment)
-      and (key in (select jsonb_array_elements_text(selection->'keys')) or starts_with(key, selection->>'prefix'))
-      and (selection->>'after' is null or key > selection->>'after')
-    order by key limit (selection->>'limit')::int
+      'version', version, 'lapsed', lapses_at < moment, 'beside', telefunc.beside(inc, key, request->'beside'))
+    from telefunc.cells${filter}
   ))
-end as value from request`
+end as value from clock, input`
+}
