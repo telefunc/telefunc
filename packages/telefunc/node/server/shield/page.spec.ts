@@ -95,6 +95,18 @@ it('a telefunction accepts the values that match its TypeScript type', async () 
   expect(differences).toEqual([])
 }, 60_000)
 
+it('gives the page the issues of a schema passed to shield()', async () => {
+  const page = await client<{ onSave(id: number, todo: unknown): Promise<void> }>(
+    'todo.telefunc.ts',
+    `import { shield } from '../node/server/shield.js'
+const t = shield.type
+export const onSave = shield(t.number, { tags: t.array(t.string) }, async () => {})`,
+  )
+  await expect(page.onSave(1, { tags: [false] })).rejects.toMatchObject({
+    issues: [{ argument: 1, path: ['tags', 0], message: 'Expected `string`, got `boolean`' }],
+  })
+})
+
 it('checks callback answers even when a schema handles an unknown type', async () => {
   const page = await client<{ onAsk(input: unknown): Promise<unknown> }>(
     'ask.telefunc.ts',

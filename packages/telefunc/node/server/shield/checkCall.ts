@@ -3,7 +3,7 @@ export { checkCall, acceptValidated }
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import type { Telefunction } from '../types.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
-import type { Validated } from './schema/validateArguments.js'
+import { schemaIssues, type Validated } from './schema/validateArguments.js'
 import { checkArguments, getTelefunctionType, telefunctionShields } from './telefunction.js'
 import { findShielded } from './types/findShielded.js'
 import type { ValueShield } from './ValueShield.js'
@@ -41,5 +41,5 @@ type Sent = { telefuncId: TelefuncId; subject: string; args: unknown[] }
 function acceptValidated({ value, issues }: Validated<unknown[]>, { telefuncId, subject, args }: Sent): unknown[] {
   if (!issues) return value
   logRefusal(telefuncId, { subject, value: args, issues })
-  throw new ShieldRefusal()
+  throw new ShieldRefusal(schemaIssues(issues))
 }

@@ -2,16 +2,16 @@ export { ShieldRefusal, logRefusal, formatIssues }
 
 import { STATUS_BODY_SHIELD_VALIDATION_ERROR } from '../../../shared/constants.js'
 import { markErrorClass } from '../../../shared/markErrorClass.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { type ShieldIssue, ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { getServerConfig } from '../serverConfig.js'
-import type { StandardSchemaV1 } from './schema/StandardSchema.js'
+import type { Issue } from './schema/validateArguments.js'
 
-/** A failed check ends the call. Only the server log includes the details. */
+/** Only issues from a schema passed to `shield()` reach the caller. */
 class ShieldRefusal extends ShieldValidationError {
-  constructor() {
-    super(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`)
+  constructor(issues?: ShieldIssue[]) {
+    super(`${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs`, issues)
   }
 }
 
@@ -21,7 +21,7 @@ type Refused = {
   /** What was refused: `the arguments` */
   subject: string
   value: unknown
-  issues: readonly StandardSchemaV1.Issue[]
+  issues: readonly Issue[]
 }
 
 function logRefusal(telefuncId: TelefuncId, { subject, value, issues }: Refused): void {
@@ -40,19 +40,16 @@ function isLogged(): boolean {
   return shieldErrors.dev
 }
 
-function formatIssues(issues: readonly StandardSchemaV1.Issue[]): string {
+function formatIssues(issues: readonly Issue[]): string {
   return issues.map(formatIssue).join('; ')
 }
 
 /** `0.todo.title: Expected ...` */
-function formatIssue({ message, path = [] }: StandardSchemaV1.Issue): string {
-  if (path.length === 0) return message
-  return `${path.map(formatKey).join('.')}: ${message}`
-}
-
-function formatKey(segment: PropertyKey | StandardSchemaV1.PathSegment): string {
-  if (typeof segment === 'object') return String(segment.key)
-  return String(segment)
+function formatIssue({ argument, message, path = [] }: Issue): string {
+  const keys = path.map(String)
+  if (argument !== undefined) keys.unshift(String(argument))
+  if (keys.length === 0) return message
+  return `${keys.join('.')}: ${message}`
 }
 
 function formatValue(value: unknown): string {
