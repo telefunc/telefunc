@@ -4,17 +4,17 @@ Keep your to-do list in sync across tabs. When you add a to-do in one tab, the o
 
 ## 1. Prepare your database
 
-This works with Prisma, Drizzle and Kysely. You need a database with a table for your to-dos.
+This works with Prisma, Drizzle and Kysely. You need a database with a table for your to-dos, each with a numeric `id`, the `userId` of its owner and a `text`.
 
 ```shell
 npm install @telefunc/live
 ```
 
-Then <Link href="/live#2-wrap-your-database">wrap your database</Link>. It's one line where your app creates it.
+Then <Link href="/live#2-wrap-your-database">wrap your database</Link>.
 
 ## 2. Make the list live
 
-In `TodoList.telefunc.ts`, read the to-dos from your database, and end the query with `.live()`:
+In `TodoList.telefunc.ts`, read the to-dos from your database, and end the query with `.live()`. `getSignedInUser()` comes from <Link href="/permissions" />, and `Text` from <Link href="/validation" />:
 
 <Tabs choice={'orms'} />
 
@@ -87,7 +87,7 @@ export const onNewTodo = shield(Text, async (text) => {
 ```
 :::
 
-`onNewTodo()` doesn't return the list anymore, because every open page gets it by itself.
+`onNewTodo()` only writes. Every open page then gets the new list by itself.
 
 ## 3. Watch it in the browser
 

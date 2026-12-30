@@ -88,13 +88,19 @@ Import it in a component that every page shows: `import './signedOut'`.
 
 ## Check what they're asking for
 
-To delete a to-do, the browser sends its ID. Check that the to-do is theirs:
+To delete a to-do, the browser sends its ID. So `onLoad()` returns the IDs too, and `onDeleteTodo()` checks that the to-do is theirs:
 
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
 import { Abort } from 'telefunc'
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  const mine = todos.filter((todo) => todo.userId === user.id)
+  return mine.map(({ id, text }) => ({ id, text })) // [!code highlight]
+}
 
 export async function onDeleteTodo(id: string) {
   const user = getSignedInUser()
@@ -104,5 +110,77 @@ export async function onDeleteTodo(id: string) {
   return onLoad()
 }
 ```
+
+Show a button next to each to-do:
+
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
+```tsx ts-only
+const [todos, setTodos] = useState<{ id: string; text: string }[]>([])
+
+async function remove(id: string) {
+  setTodos(await onDeleteTodo(id)) // [!code highlight]
+}
+
+{todos.map((todo) => (
+  <li key={todo.id}>
+    {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
+  </li>
+))}
+```
+:::
+
+:::Choice{#Vue}
+```ts ts-only
+const todos = ref<{ id: string; text: string }[]>([])
+
+async function remove(id: string) {
+  todos.value = await onDeleteTodo(id) // [!code highlight]
+}
+```
+
+```html
+<li v-for="todo in todos" :key="todo.id">
+  {{ todo.text }} <button type="button" @click="remove(todo.id)">Delete</button>
+</li>
+```
+:::
+
+:::Choice{#Solid}
+```tsx ts-only
+const [todos, setTodos] = createSignal<{ id: string; text: string }[]>([])
+
+async function remove(id: string) {
+  setTodos(await onDeleteTodo(id)) // [!code highlight]
+}
+
+<For each={todos()}>
+  {(todo) => (
+    <li>
+      {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
+    </li>
+  )}
+</For>
+```
+:::
+
+:::Choice{#Svelte}
+```ts ts-only
+let todos = $state<{ id: string; text: string }[]>([])
+
+async function remove(id: string) {
+  todos = await onDeleteTodo(id) // [!code highlight]
+}
+```
+
+```html
+{#each todos as todo (todo.id)}
+  <li>
+    {todo.text} <button type="button" onclick={() => remove(todo.id)}>Delete</button>
+  </li>
+{/each}
+```
+:::
 
 Next, <Link href="/validation">check what people send</Link>.

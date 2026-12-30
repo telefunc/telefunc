@@ -3,7 +3,7 @@ import DrizzleSetup from './DrizzleSetup.mdx'
 import KyselySetup from './KyselySetup.mdx'
 import PrismaSetup from './PrismaSetup.mdx'
 
-End a database query with `.live()`, and every screen that shows it stays up to date. When your app writes to your database, Telefunc finds the screens whose rows changed, and they load again.
+End a database query with `.live()`, and every screen that shows it stays up to date. When your app writes to your database, Telefunc finds the screens whose rows changed and runs their queries again.
 
 You keep your database and your ORM. There's no hosted service or paid tier.
 
@@ -33,6 +33,8 @@ Do this once, where your app creates it:
 :::
 
 ## 3. Return a live query
+
+The examples read a table of to-dos, each with a numeric `id`, the `userId` of its owner and a `text`. <Link href="/authentication" /> puts the `user` into `getContext()`.
 
 <Tabs choice={'orms'} />
 
@@ -107,7 +109,7 @@ export async function onNewTodo(text: string) {
 
 `onNewTodo()` writes as usual. Every page that shows the list then runs `onLoad()` again, with your permission check, so people only see their own to-dos.
 
-Return the live query itself, and only read in the function. To return several queries, <Link href="#return-several-queries-as-one">combine them with `derived()`</Link>.
+Return the live query itself. The function runs again on each change, so don't write in it. To return several queries, <Link href="#return-several-queries-as-one">combine them with `derived()`</Link>.
 
 One row, a count and raw SQL can be live too:
 
@@ -122,6 +124,8 @@ await db.orm.public.Todo.where({ isDone: false }).aggregate((todo) => ({ open: t
 
 :::Choice{#Drizzle}
 ```ts ts-only
+import { eq, sql } from 'drizzle-orm'
+
 await db.select().from(todos).where(eq(todos.id, id)).limit(1).live()
 await db.$count(todos, eq(todos.isDone, false)).live()
 await db.execute(sql`select * from todos`).live() // Postgres
@@ -131,6 +135,8 @@ await db.all(sql`select * from todos`).live() // Cloudflare D1
 
 :::Choice{#Kysely}
 ```ts ts-only
+import { sql } from 'kysely'
+
 await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
 await sql`select * from todos`.execute(db).live()
 ```
@@ -146,6 +152,8 @@ await sql`select * from todos`.execute(db).live()
 ```tsx ts-only
 // TodoList.tsx
 // Environment: client
+
+'use client' // Only in Next.js
 
 import { useEffect, useState } from 'react'
 import { close } from 'telefunc/client'
@@ -291,6 +299,10 @@ const { data: todos } = useQuery({
 :::
 
 :::Choice{#Solid}
+```shell
+npm install @tanstack/solid-query@rc # For Solid 2
+```
+
 ```ts ts-only
 import { useQuery } from '@tanstack/solid-query'
 import { watch } from '@telefunc/live/tanstack-query'
@@ -320,29 +332,76 @@ Pass arguments after the function: `watch(onLoadProject, projectId)`. In an infi
 
 Combine them with `derived()`. The browser loads the result again when any of them changes:
 
-```ts
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
 import { derived } from '@telefunc/live'
+import { Abort, getContext } from 'telefunc'
 import { db } from './prisma/db'
 
-export async function onGetTodoList() {
+export async function onLoadSidebar() {
   const { user } = getContext()
   if (!user) throw Abort()
-  const mine = db.orm.public.Todo.where({ userId: user.id })
-  const [open, done] = await Promise.all([
-    mine.where({ isDone: false }).all().live(),
-    mine.where({ isDone: true }).all().live(),
+  const [lists, todos] = await Promise.all([
+    db.orm.public.List.where({ userId: user.id }).all().live(),
+    db.orm.public.Todo.where({ userId: user.id }).all().live(),
   ])
-  return derived(() => ({ open: open.data, done: done.data }))
+  return derived(() => ({ lists: lists.data, todos: todos.data })) // [!code highlight]
 }
 ```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { eq } from 'drizzle-orm'
+import { Abort, getContext } from 'telefunc'
+import { db } from './db'
+import { lists, todos } from './schema'
+
+export async function onLoadSidebar() {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  const [myLists, myTodos] = await Promise.all([
+    db.select().from(lists).where(eq(lists.userId, user.id)).live(),
+    db.select().from(todos).where(eq(todos.userId, user.id)).live(),
+  ])
+  return derived(() => ({ lists: myLists.data, todos: myTodos.data })) // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { Abort, getContext } from 'telefunc'
+import { db } from './db'
+
+export async function onLoadSidebar() {
+  const { user } = getContext()
+  if (!user) throw Abort()
+  const [lists, todos] = await Promise.all([
+    db.selectFrom('lists').selectAll().where('userId', '=', user.id).execute().live(),
+    db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute().live(),
+  ])
+  return derived(() => ({ lists: lists.data, todos: todos.data })) // [!code highlight]
+}
+```
+:::
 
 ## Which writes it sees
 
-Every write that goes through the database you wrapped. A migration, `psql` or another app writes past it, so screens don't update for those.
+Every write that goes through the database you wrapped. Writes from a migration, `psql` or another app don't update the screens.
 
 ## Which databases it supports
 

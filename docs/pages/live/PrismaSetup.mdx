@@ -36,7 +36,7 @@ const path = 'app.db'
 export const db = livePrisma(sqlite({ contract, path }), path) // [!code highlight]
 ```
 
-Prisma's SQLite support is in early access.
+Prisma's SQLite support is in early access. There, your table is `db.orm.Todo`, and on Postgres it's `db.orm.public.Todo`.
 :::
 
 :::Choice{id="Cloudflare D1"}
