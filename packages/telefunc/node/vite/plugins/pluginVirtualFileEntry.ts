@@ -12,6 +12,19 @@ function pluginVirtualFileEntry(): Plugin[] {
   return [
     {
       name: 'telefunc:pluginVirtualFileEntry',
+      // A compiled chunk called page.telefunc.js would match the glob on the next build.
+      outputOptions: {
+        handler(options) {
+          const { chunkFileNames } = options
+          if (chunkFileNames === undefined) return
+          options.chunkFileNames = (chunk) => {
+            let pattern = chunkFileNames
+            if (typeof pattern === 'function') pattern = pattern(chunk)
+            if (chunk.name.endsWith('.telefunc')) return pattern.replace('[name].', '[name]-chunk.')
+            return pattern
+          }
+        },
+      },
       resolveId: {
         filter: {
           id: new RegExp(`^${escapeRegex(VIRTUAL_FILE_ENTRY_ID)}$`),
