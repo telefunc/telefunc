@@ -12,7 +12,7 @@ If you use Telefunc without a plugin, as with Angular or React Native, also <Lin
 
 ## Open a document together
 
-Give every document a row in your database. Then open it in a <Link href="/room">room</Link>, which connects the people who edit it:
+Give the document a row in your database, so that it lasts. Open it in a <Link href="/room">room</Link>, which connects the people who edit it:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -53,7 +53,7 @@ text.observe(() => console.log(text.toString()))
 text.insert(0, 'Hello ')
 ```
 
-Open the page in a second tab, and the first one prints the text with another `Hello`.
+Sign in as someone who can edit the document, and open the page in two tabs. The first one prints the text with another `Hello`.
 
 When the user leaves the document, call `doc.leave()`. It sends the last edits and closes the document on that page. Everyone else keeps it open.
 
@@ -65,7 +65,7 @@ In `load`, read from your primary database and return the bytes you stored, or `
 
 ## Choose your rooms and documents
 
-A room is about people: it knows who's here, and carries their chat messages and mouse pointers. A document is what they edit, and stays in your database. One room can hold many documents:
+A room is about people: it knows who's here, and carries their chat messages and mouse pointers. A document is what they edit. One room can hold many documents:
 
 ```text
 Room board:7            Ana and Ben, their chat and pointers
