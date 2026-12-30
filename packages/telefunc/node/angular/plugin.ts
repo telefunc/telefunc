@@ -20,6 +20,8 @@ const TELEFUNC_IMPORT = /\.telefunc(\.[cm]?[jt]sx?)?$/
 function telefunc(context: BuilderContext, isDev: boolean): Plugin {
   const root = toPosixPath(context.workspaceRoot)
   const extensions = getExtensions(root)
+  const browserFiles = new Set<string>()
+  const firstBrowserBuild = Promise.withResolvers<ReadonlySet<string>>()
   context.addTeardown(() => closeCompiler(root))
 
   async function setup(build: PluginBuild) {
@@ -31,8 +33,13 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
         options.external ??= []
         options.external.push('telefunc', '@telefunc/*')
       }
-      if (hasProp(options.entryPoints, 'server')) await addServerEntry(build, context, isDev)
+      if (hasProp(options.entryPoints, 'server')) {
+        await addServerEntry(build, context, isDev, firstBrowserBuild.promise)
+      }
     } else {
+      build.onStart(() => browserFiles.clear())
+      // Angular starts the initial builds together and rebuilds the browser first.
+      build.onEnd(() => firstBrowserBuild.resolve(browserFiles))
       build.onEnd(checkBrowserInputs)
     }
 
@@ -41,6 +48,7 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
       if (pluginData === 'telefunc') return
       const result = await build.resolve(path, { resolveDir, kind, pluginData: 'telefunc' })
       if (result.errors.length) return { errors: result.errors }
+      if (server === false) browserFiles.add(toPosixPath(result.path))
       return { path: result.path + '#telefunc', namespace: 'telefunc', pluginData: result.path }
     })
 
