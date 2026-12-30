@@ -22,7 +22,7 @@ function LiveDemo({ demo: key, action }: Props) {
           {action && <span>{demo.name}</span>}
           {!action && <DemoTabs current={demo.href} />}
           <a className="live-demo-open" href={demo.url} target="_blank" rel="noopener">
-            Open<span> in a new tab</span>
+            Open<span> your own in a new tab</span>
           </a>
         </div>
         <div className="live-demo-screen">

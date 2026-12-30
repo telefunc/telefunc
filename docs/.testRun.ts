@@ -16,8 +16,8 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   test('DOM', async () => {
     await page.goto(getServerUrl() + '/')
     // A card moved in one window also moves in the other
-    const card = page.locator('.window').first().getByRole('button', { name: 'Export invoices' })
-    const copy = page.locator('.window').last().getByRole('button', { name: 'Export invoices' })
+    const card = page.locator('.window').first().getByRole('button', { name: 'Pricing page' })
+    const copy = page.locator('.window').last().getByRole('button', { name: 'Pricing page' })
     await autoRetry(async () => {
       const text = await card.textContent({ timeout: 1000 })
       if (text?.includes('To do')) await card.press('ArrowRight', { timeout: 1000 })

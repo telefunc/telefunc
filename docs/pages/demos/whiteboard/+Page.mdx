@@ -55,7 +55,7 @@ The board loads when someone opens it, and is saved about two seconds after a ch
 
 ### Connect the editor
 
-Send what you draw, and show what arrives:
+Send what you draw, one message at a time, and show what arrives:
 
 ```ts ts-only
 // src/client/collaborate.ts
@@ -63,10 +63,20 @@ Send what you draw, and show what arrives:
 
 const { room, me, doc, draw } = await onOpenBoard({ boardId })
 const elements = doc.getMap('elements')
+const unsent = new Map()
+let isSending = false
 
 editor.onChange(async (scene) => {
-  const problem = await draw(changedElements(scene))
-  if (problem) editor.setToast({ message: problem })
+  for (const element of changedElements(scene)) unsent.set(element.id, element)
+  if (isSending) return
+  isSending = true
+  while (unsent.size > 0) {
+    const batch = [...unsent.values()]
+    unsent.clear()
+    const problem = await draw(batch)
+    if (problem) editor.setToast({ message: problem })
+  }
+  isSending = false
 })
 elements.observe(({ keysChanged }) => showElements(keysChanged))
 ```

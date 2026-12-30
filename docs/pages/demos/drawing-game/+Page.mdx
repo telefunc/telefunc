@@ -47,7 +47,7 @@ Only the artist can draw. The host checks each guess in private and sends the wo
 class Game {
   static run(room: GameRoom, host: GameHost) {
     const game = new Game(room, host)
-    void game.run()
+    void game.play()
     return () => game.stop()
   }
 

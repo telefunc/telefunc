@@ -90,6 +90,8 @@ installRedis(redis, { prefix: 'tf:' })
 
 While Redis is unreachable, reliable publishes and private messages wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped. To keep rooms across a Redis restart, enable persistence.
 
+A message holds up to 28 MiB. For more, send a link to the file.
+
 A send that waited too long rejects with a `BackendError`. Calls such as `Room.get()` fail right away:
 
 ```ts

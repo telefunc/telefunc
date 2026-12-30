@@ -69,7 +69,7 @@ const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
   map(e => ({ x: e.clientX, y: e.clientY }))
 )
 const { stop } = await onTrackClicks(clicks$)
-stopButton.onclick = stop
+stopButton.onclick = () => stop()
 ```
 
 ## Between browsers

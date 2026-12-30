@@ -35,6 +35,8 @@ src/
 └── SignUp.telefunc.ts
 ```
 
+All `.telefunc.ts` files go inside your app's root directory, the one with its `vite.config.ts` or `next.config.ts`. In a monorepo, that's the app's folder, not the repository's.
+
 A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
 ## Let your framework load the first data

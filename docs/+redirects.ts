@@ -27,7 +27,7 @@ const redirects = {
   '/shield-config': '/config#shield',
   '/log': '/config#log',
   '/disableNamingConvention': '/config#disablenamingconvention',
-  '/root': '/install#without-transformer',
+  '/root': '/best-practices#keep-it-next-to-its-component',
   '/telefuncFiles': '/install#without-transformer',
   '/vite-plugin': '/install#vite-plugin',
   '/webpack-plugin': '/install',

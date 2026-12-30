@@ -39,15 +39,15 @@ function ChatDemo({ example }: { example: ChatExample }) {
   }
 
   /** Types the text letter by letter, and sends it unless the visitor takes over */
-  const write = async (from: number, text: string, signal: AbortSignal) => {
+  const write = async (from: number, text: string, signal?: AbortSignal) => {
     const setDraft = [setYourDraft, setOtherDraft][from]
     for (let length = 1; length <= text.length; length++) {
       setDraft(text.slice(0, length))
       await wait(55)
-      if (signal.aborted) return
+      if (signal?.aborted) return
     }
     await wait(600)
-    if (signal.aborted) return
+    if (signal?.aborted) return
     setDraft('')
     post(from, text)
     playedCount.current++
@@ -87,7 +87,7 @@ function ChatDemo({ example }: { example: ChatExample }) {
     await wait(350)
     const reply = chat.replies[replyCount.current % chat.replies.length]
     replyCount.current++
-    await write(TEAMMATE, reply, new AbortController().signal)
+    await write(TEAMMATE, reply)
     isReplying.current = false
   }
 
