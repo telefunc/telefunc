@@ -1,0 +1,172 @@
+export { Connection, failure, transient }
+
+import { BackendError, createDeferred, raceTimeout, unrefTimer } from 'telefunc/__internal'
+import type { Clients, Session } from './clients.js'
+import { schema } from './schema.js'
+
+const DIRECT =
+  'Postgres notifications did not arrive. Pass a direct database address to installPostgres(). ' +
+  'Avoid transaction pooling, including Supabase port 6543 and Neon hosts with -pooler.'
+
+function refused(message: string): BackendError {
+  return new BackendError({ code: 'denied', outcome: 'not-run', message })
+}
+
+function failure(error: unknown, writing = false): BackendError {
+  if (error instanceof BackendError) return error
+  let code = ''
+  if (error instanceof Error && 'code' in error) code = String(error.code)
+  if (code === 'TF001') {
+    return refused(
+      'The telefunc schema has another format or owner. To remove its data, run DROP SCHEMA telefunc CASCADE.',
+    )
+  }
+  if (code === '42501') {
+    return refused(
+      'Telefunc needs its own schema. As the database owner, grant the app permission or create it for the app:\n' +
+        'GRANT CREATE ON DATABASE your_database TO your_role;\nCREATE SCHEMA telefunc AUTHORIZATION your_role;',
+    )
+  }
+  if (code.startsWith('28') || code === '3D000') return refused('Check the Postgres database, user and password.')
+  if (code === '0A000') return refused(DIRECT)
+  if (/^(40|53|55|57014|25006)/.test(code)) {
+    return new BackendError({ code: 'unavailable', outcome: 'not-run', message: 'Postgres is busy or read-only.' })
+  }
+  if (/^[0-9A-Z]{5}$/.test(code) && !/^(08|57P|EPIPE)/.test(code)) {
+    return new BackendError({ code: 'failed', outcome: 'not-run', message: `Postgres refused a statement (${code}).` })
+  }
+  let outcome: BackendError['outcome'] = 'not-run'
+  if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') outcome = 'may-have-run'
+  return new BackendError({ code: 'unreachable', outcome, message: "Telefunc can't reach Postgres." })
+}
+
+function transient(error: unknown): error is BackendError {
+  return error instanceof BackendError && (error.code === 'unreachable' || error.code === 'unavailable')
+}
+
+class Connection {
+  readonly server = crypto.randomUUID()
+  private pool?: Promise<Session>
+  private listener?: Session
+  private opening?: Promise<Session>
+  private alarm?: ReturnType<typeof setTimeout>
+  private idle?: ReturnType<typeof setTimeout>
+  private installed = false
+  notify = (_channel: string, _lane: string) => {}
+  disconnected = () => {}
+
+  constructor(private readonly clients: Clients) {}
+
+  async query<T>(statement: string, args: string[] = [], writing = false): Promise<T> {
+    if (!this.installed) await this.listen()
+    const pool = await this.commands()
+    try {
+      return await raceTimeout(pool.query<T>(statement, args), 15_000, () => {
+        throw failure(null, writing)
+      })
+    } catch (error) {
+      throw failure(error, writing)
+    }
+  }
+
+  private commands(): Promise<Session> {
+    return (this.pool ??= this.clients.open())
+  }
+
+  async listen(): Promise<Session> {
+    if (this.listener) return this.listener
+    this.opening ??= this.connect()
+    try {
+      return await this.opening
+    } catch (error) {
+      throw failure(error)
+    } finally {
+      this.opening = undefined
+    }
+  }
+
+  private async connect(): Promise<Session> {
+    const pool = await this.commands()
+    if (!this.installed) {
+      await pool.query(schema)
+      // A retry can distinguish a lost first request from a database crash that erased its answer.
+      await pool.query(
+        'insert into telefunc.senders values ($1, 0, null, telefunc.milliseconds() + 60000) on conflict do nothing',
+        [this.server],
+      )
+    }
+    const probe = 'tf_' + crypto.randomUUID().replaceAll('-', '')
+    const heard = createDeferred()
+    let ended = false
+    let session: Session | undefined
+    session = await this.clients.open({
+      notify: (channel, lane) => {
+        if (channel === probe) heard.resolve()
+        else if (session && this.listener === session) this.notify(channel, lane)
+      },
+      closed: () => {
+        ended = true
+        if (session && this.listener === session) this.disconnect()
+      },
+    })
+    try {
+      await session.query(`listen ${probe}`)
+      const pid = await session.query<number>('select pg_backend_pid() as value')
+      const other = await pool.query<number>('select pg_backend_pid() as value, pg_notify($1, $2)', [probe, ''])
+      if (pid === other) throw refused(DIRECT)
+      await raceTimeout(heard.promise, 2000, () => {
+        throw refused(DIRECT)
+      })
+      await session.query(`unlisten ${probe}`)
+      if (ended) throw failure(null)
+      this.listener = session
+      this.installed = true
+      this.collectLater()
+      this.release()
+      return session
+    } catch (error) {
+      await session.close()
+      throw error
+    }
+  }
+
+  hold(): void {
+    clearTimeout(this.idle)
+  }
+
+  release(): void {
+    this.hold()
+    this.idle = unrefTimer(setTimeout(() => this.disconnect(), 10_000))
+  }
+
+  disconnect(): void {
+    this.hold()
+    const session = this.listener
+    this.listener = undefined
+    if (!session) return
+    this.disconnected()
+    void session.close()
+  }
+
+  collectLater(delay = 10_000): void {
+    if (this.alarm) return
+    this.alarm = unrefTimer(setTimeout(() => void this.collect(), delay))
+  }
+
+  private async collect(): Promise<void> {
+    this.alarm = undefined
+    try {
+      const delay = await this.query<number | null>('select telefunc.collect(4096)::float8 as value')
+      if (delay !== null) this.collectLater(Math.max(100, Math.min(60_000, delay)))
+    } catch {
+      this.collectLater()
+    }
+  }
+
+  async close(): Promise<void> {
+    this.disconnected = () => {}
+    clearTimeout(this.alarm)
+    this.disconnect()
+    await (await this.pool)?.close()
+  }
+}
