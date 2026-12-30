@@ -5,7 +5,7 @@ import type { Priority, Status, Task } from './board'
 
 const boards = sqliteTable('boards', {
   id: text('id').primaryKey(),
-  openedAt: integer('opened_at').notNull(),
+  usedAt: integer('used_at').notNull(),
 })
 
 const tasks = sqliteTable('tasks', {

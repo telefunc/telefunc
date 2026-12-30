@@ -6,7 +6,7 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
 - **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs.
 
-Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after someone last opened it.
+Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after someone last opened it or added a task.
 
 ## How the code is organized
 

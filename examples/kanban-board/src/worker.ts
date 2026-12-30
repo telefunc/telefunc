@@ -56,10 +56,10 @@ const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
 const telefunctions = {
   // Everyone gets a board of their own, and shares it with its link.
   openBoard: shield(boardId.optional(), async (id) => {
-    if (id && (await openExisting(id))) return id
+    if (id && (await keepBoard(id))) return id
     assertCanWrite()
     const newId = crypto.randomUUID()
-    const board = { id: newId, openedAt: Date.now() }
+    const board = { id: newId, usedAt: Date.now() }
     await db().batch([db().insert(boards).values(board), ...insertStarterTasks(newId)])
     return newId
   }),
@@ -100,6 +100,7 @@ const telefunctions = {
   createTask: shield({ boardId, id: z.string().uuid(), task }, async ({ boardId, id, task: input }) => {
     assertCanWrite()
     assertClean(input.title, input.description, input.assignee, ...input.tags)
+    if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
     await insertTask(db(), boardId, id, input)
   }),
 
@@ -128,6 +129,7 @@ const telefunctions = {
 
   resetBoard: shield(boardId, async (boardId) => {
     assertCanWrite()
+    if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
     const old = await db().select({ id: tasks.id }).from(tasks).where(eq(tasks.boardId, boardId))
     await closeTaskDocs(
       boardId,
@@ -136,6 +138,8 @@ const telefunctions = {
     await db().batch([db().delete(tasks).where(eq(tasks.boardId, boardId)), ...insertStarterTasks(boardId)])
   }),
 }
+
+const BOARD_GONE = 'This board was deleted, as nobody used it for a day. Reload the page to get a new one.'
 
 const roomId = (boardId: string) => `kanban:${boardId}`
 
@@ -148,10 +152,10 @@ async function boardOf(taskId: string): Promise<string | undefined> {
   return task?.boardId
 }
 
-/** Notes that the board was opened. False if there is no such board, or no longer. */
-async function openExisting(boardId: string): Promise<boolean> {
-  const opened = await db().update(boards).set({ openedAt: Date.now() }).where(eq(boards.id, boardId)).returning()
-  return opened.length > 0
+/** Keeps the board for another day. False if there is no such board, or no longer. */
+async function keepBoard(boardId: string): Promise<boolean> {
+  const kept = await db().update(boards).set({ usedAt: Date.now() }).where(eq(boards.id, boardId)).returning()
+  return kept.length > 0
 }
 
 /** Closes the documents for everyone who has them open. */
@@ -172,11 +176,11 @@ function insertStarterTasks(boardId: string) {
   return inserts
 }
 
-/** Deletes the boards that nobody opened for a day. */
+/** Deletes the boards that nobody used for a day. */
 async function deleteOldBoards(): Promise<void> {
   const database = drizzle(env.DB)
   await database.batch([
-    database.delete(boards).where(lt(boards.openedAt, Date.now() - BOARD_KEPT_MS)),
+    database.delete(boards).where(lt(boards.usedAt, Date.now() - BOARD_KEPT_MS)),
     database.delete(tasks).where(notInArray(tasks.boardId, database.select({ id: boards.id }).from(boards))),
   ])
 }
