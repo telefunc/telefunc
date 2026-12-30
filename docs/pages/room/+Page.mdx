@@ -94,9 +94,8 @@ board.addEventListener('pointermove', ({ clientX, clientY }) => {
 })
 
 room.onPresence((people) => {
-  for (const { participant, state } of people) {
-    if (state.cursor && participant.id !== me.id) drawCursor(participant.meta.name, state.cursor)
-  }
+  const others = people.filter(({ participant }) => participant.id !== me.id)
+  drawCursors(others.map(({ participant, state }) => [participant.meta.name, state.cursor]))
 })
 ```
 
