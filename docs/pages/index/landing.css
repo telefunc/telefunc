@@ -287,6 +287,11 @@
 .feature-text {
   font-size: 18px;
 }
+@media (width > 720px) {
+  .feature-soon .feature-text {
+    margin-right: 5em;
+  }
+}
 .feature-soon strong {
   color: var(--dp-color-muted);
 }

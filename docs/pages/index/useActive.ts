@@ -7,10 +7,24 @@ function useActive(ref: RefObject<Element | null>) {
   const [isActive, setIsActive] = useState(false)
   useEffect(() => {
     if (!ref.current) return
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const observer = new IntersectionObserver(([entry]) => setIsActive(entry.isIntersecting), { threshold: 0.35 })
+    const motion = matchMedia('(prefers-reduced-motion: reduce)')
+    let inView = false
+    const update = () => setIsActive(inView && !document.hidden && !motion.matches)
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry.isIntersecting
+        update()
+      },
+      { threshold: 0.35 },
+    )
     observer.observe(ref.current)
-    return () => observer.disconnect()
+    motion.addEventListener('change', update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      observer.disconnect()
+      motion.removeEventListener('change', update)
+      document.removeEventListener('visibilitychange', update)
+    }
   }, [ref])
   return isActive
 }

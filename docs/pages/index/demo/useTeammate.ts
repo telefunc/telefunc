@@ -18,7 +18,7 @@ type DemoProps = {
   /** Called when the teammate has shown everything */
   onEnd: () => void
 }
-type Act = () => Promise<'end' | void>
+type Act = (signal: AbortSignal) => Promise<'end' | void>
 
 type Options = {
   /** Whether the teammate waits until the visitor's mouse rests */
@@ -47,7 +47,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
       await wait(START_PAUSE)
       while (!events.signal.aborted) {
         if (!isPolite || isWatching()) {
-          const result = await latest.current.act()
+          const result = await latest.current.act(events.signal)
           if (result !== 'end') continue
           while (!isWatching()) await wait(500)
           if (!events.signal.aborted) latest.current.onEnd()

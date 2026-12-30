@@ -37,11 +37,12 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
   const step = useRef(0)
   const isTakenOver = useRef(false)
   const setCursor = [setYourCursor, setTeammateCursor]
-  const act = async () => {
+  const act = async (signal: AbortSignal) => {
     if (isTour && step.current === TOUR_STEPS) {
       setYourCursor(null)
       setTeammateCursor(getCursorOnCard(teammateBoard, cardId))
       await wait(1300)
+      if (signal.aborted) return
       await press()
       return 'end'
     }
@@ -53,6 +54,7 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
     if (find(board, id).column === column) return
     setCursor[person](getCursorOnCard(board, id))
     await wait(1100)
+    if (signal.aborted) return
     setCarried(NOTHING_CARRIED.with(person, id))
     setCursor[person](getCursorPosition(column, 0))
     send(person, { id, column })
