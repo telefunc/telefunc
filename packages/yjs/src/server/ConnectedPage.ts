@@ -3,7 +3,6 @@ export type { ServerChannel }
 
 import type { ParticipantMeta } from '@telefunc/room'
 import type { ServerReplacerContext } from 'telefunc'
-import { handleCallbackBug } from 'telefunc/__internal'
 import { CaretFeed } from '../carets/CaretFeed.js'
 import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
@@ -25,9 +24,9 @@ type Owner = {
 class ConnectedPage {
   /** Set from a refused edit until the page took it back: what it sent meanwhile builds on that edit. */
   private isTakingBack = false
-  /** The messages that wait for the `read` rule. */
+  /** The messages that wait for the next run of the `read` rule. */
   private unsent: Uint8Array[] = []
-  private isAskingToRead = false
+  private sending: Promise<void> = Promise.resolve()
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
@@ -35,7 +34,10 @@ class ConnectedPage {
 
   constructor(
     private readonly edits: ReceivedEdits,
-    readonly channel: Pick<ServerChannel, 'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'>,
+    readonly channel: Pick<
+      ServerChannel,
+      'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort' | '_abortFromCallback'
+    >,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
   ) {}
@@ -80,12 +82,16 @@ class ConnectedPage {
       return
     }
     if (this.isTakingBack) return
-    if (await this.edits.applyIfAllowed(message, this, edit)) return
+    const answer = await this.edits.applyIfAllowed(message, this, edit)
+    if (answer === true) return
     this.isTakingBack = true
-    this.sendEdit(refusalMessage(this.edits.doc))
+    // First, as an Abort ends the connection that takes the undo to the page
+    await this.sendEdit(refusalMessage(this.edits.doc))
+    if (answer !== false) throw answer
   }
 
-  sendEdit(message: Uint8Array): void {
+  /** Resolves once the message is on its way, or the page may read the doc no longer. */
+  sendEdit(message: Uint8Array): Promise<void> | void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
     if (!read) {
@@ -93,19 +99,15 @@ class ConnectedPage {
       return
     }
     this.unsent.push(message)
-    if (!this.isAskingToRead) void this.sendAllowed()
+    if (this.unsent.length === 1) this.sending = this.sending.then(() => this.sendAllowed())
+    return this.sending
   }
 
   private async sendAllowed(): Promise<void> {
-    this.isAskingToRead = true
-    while (this.unsent.length > 0) {
-      // What arrives while the rule runs waits for its next run
-      const messages = this.unsent
-      this.unsent = []
-      if (!(await this.mayRead())) break
-      for (const message of messages) void this.deliver(message)
-    }
-    this.isAskingToRead = false
+    const messages = this.unsent
+    this.unsent = []
+    if (!(await this.mayRead())) return
+    for (const message of messages) void this.deliver(message)
   }
 
   /** The doc closes on a page that may read it no longer. */
@@ -113,18 +115,11 @@ class ConnectedPage {
     if (this.channel.isClosed) return false
     const { read } = this.permissions
     if (!read) return true
-    const { isAllowed, abortValue } = await askRule(read)
-    if (!isAllowed) this.endAccess(abortValue)
-    return isAllowed
-  }
-
-  private endAccess(abortValue: unknown): void {
-    try {
-      this.channel.abort(abortValue)
-    } catch (err) {
-      // It ended, without the value: that one isn't serializable
-      handleCallbackBug(err)
-    }
+    const answer = await askRule(read)
+    if (answer === true) return true
+    if (answer !== false) this.channel._abortFromCallback(answer)
+    else if (!this.channel.isClosed) this.channel.abort()
+    return false
   }
 
   /** A page that can't be sent an edit would miss it for good, so its connection ends. One that closed the doc needs no

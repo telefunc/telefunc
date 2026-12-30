@@ -82,10 +82,18 @@ it('hides keys and values chosen by the page in production', async () => {
   await call(index, args)
   expect(log[0]).toContain('(a key)')
   expect(log[0]).not.toContain('secret')
+  // The page knows the key that it sent
+  const { body } = await call(
+    shield(shield.type.object(shield.type.number), async () => {}),
+    args,
+  )
+  expect(body).toContain('"path":["secret-key"]')
+  expect(log[1]).toContain('(a key)')
+  expect(log[1]).not.toContain('secret')
   environment.isProduction = false
   await call(index, args)
-  expect(log[1]).toContain('0.secret-key')
-  expect(log[1]).toContain('secret-value')
+  expect(log[2]).toContain('0.secret-key')
+  expect(log[2]).toContain('secret-value')
 })
 
 it.each([

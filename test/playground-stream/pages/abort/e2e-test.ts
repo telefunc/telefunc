@@ -6,6 +6,14 @@ import { resetServerState, serverState } from '../../control'
 import type { LaneView } from '../../lane'
 
 function testAbort(lane: LaneView) {
+  test('abort: the server aborts a channel after the call returned', async () => {
+    await navigate(`${getServerUrl()}/abort`)
+    await page.click('#test-server-abort')
+    await autoRetry(async () => {
+      expect((await getResult('#abort-result')).reason).toBe('banned')
+    })
+  })
+
   // ── Generator abort mechanisms ──────────────────────────────────────
 
   test('abort: generator via abort(gen)', async () => {

@@ -142,7 +142,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
     for (const [member, presence] of entries) {
       if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
-      const accepted = readPagePresence({ writes: this.room.writes, id, presence, shield })
+      const accepted = readPagePresence({ stub: this, id, presence, shield })
       if (accepted === undefined) continue
       this.serverOriginatedPresence = false
       this.presenceTick.stop()
@@ -247,7 +247,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   allowsPresence(member: string, presence: PresenceState): boolean {
-    return this.room.writes.allowsPresence(member, presence)
+    return this.room.writes.allowsPresence(this.end, member, presence)
   }
 
   /** Until this stub closes, also once its participant left: the last messages can come

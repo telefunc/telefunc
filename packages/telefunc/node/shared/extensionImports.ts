@@ -3,9 +3,10 @@ export { getExtensionImports }
 export type { Extensions }
 
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { toPosixPath } from '../../utils/path.js'
+import { findNearestFile } from './findNearestFile.js'
 
 type PackageJson = {
   dependencies?: Record<string, string>
@@ -30,7 +31,8 @@ type Extensions = {
  */
 function getExtensions(root: string): Extensions {
   const extensions: Extensions = { client: [], server: [], packageDirs: [] }
-  const pkgJsonPath = join(root, 'package.json')
+  const pkgJsonPath = findNearestFile(root, 'package.json')
+  if (pkgJsonPath === undefined) return extensions
   const pkgJson = readJson<PackageJson>(pkgJsonPath)
   if (!pkgJson) return extensions
 

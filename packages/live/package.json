@@ -84,13 +84,23 @@
   },
   "imports": {
     "#sqlparser": {
-      "types": "./src/dialects/sqlite/sqlparser.ts",
-      "workerd": "./dist/dialects/sqlite/sqlparser.workerd.js",
-      "default": "./dist/dialects/sqlite/sqlparser.js"
+      "types": "./src/dialects/sqlite/sqlparser.d.ts",
+      "default": "./dist/dialects/sqlite/sqlparser_rs_wasm.js"
+    },
+    "#sqlparser-wasm": {
+      "types": "./src/dialects/wasm.d.ts",
+      "workerd": "./dist/dialects/sqlite/wasm.workerd.js",
+      "module": "./dist/dialects/sqlite/wasm.bundled.js",
+      "default": "./dist/dialects/sqlite/wasm.js"
+    },
+    "#libpg-query": {
+      "types": "libpg-query",
+      "default": "./dist/dialects/postgres/parser.js"
     },
     "#libpg-query-wasm": {
-      "types": "./src/dialects/postgres/wasm.ts",
+      "types": "./src/dialects/wasm.d.ts",
       "workerd": "./dist/dialects/postgres/wasm.workerd.js",
+      "module": "./dist/dialects/postgres/wasm.bundled.js",
       "default": "./dist/dialects/postgres/wasm.js"
     }
   },
@@ -98,12 +108,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc && node copySqlparser.js",
+    "build": "rm -rf dist/ && tsc && node copyParsers.js",
     "dev": "tsc --watch"
-  },
-  "dependencies": {
-    "@guanmingchiu/sqlparser-ts": "0.63.0",
-    "libpg-query": "18.2.4"
   },
   "peerDependencies": {
     "@prisma/orm-postgres": "^8.0.1",
@@ -117,6 +123,7 @@
     "@cloudflare/workers-types": "^5.20260730.1",
     "@electric-sql/pglite": "0.5.16",
     "@electric-sql/pglite-socket": "0.2.19",
+    "@guanmingchiu/sqlparser-ts": "0.63.0",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",
@@ -130,6 +137,7 @@
     "@types/pg-cursor": "2.7.2",
     "drizzle-orm": "0.45.4",
     "kysely": "0.29.8",
+    "libpg-query": "18.2.4",
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
     "postgres": "4.3.0",

@@ -52,7 +52,7 @@ function onlyResponseType<T>({ responseTypes }: { responseTypes?: T[] }): T {
 class MemoryChannel {
   readonly id = crypto.randomUUID()
   private readonly listeners = new Set<() => void>()
-  private readonly closeCallbacks = new Set<(err?: Error) => void>()
+  private readonly closeCallbacks = new Set<(err: Error | null) => void>()
   private readonly disconnectCallbacks = new Set<() => void>()
   private readonly reconnectCallbacks = new Set<() => void>()
   isClosed = false
@@ -60,7 +60,7 @@ class MemoryChannel {
     for (const listener of [...this.listeners]) listener()
   }
   listen = (listener: () => void, opts?: { signal?: AbortSignal }) => add(this.listeners, listener, opts?.signal)
-  onClose = (callback: (err?: Error) => void, opts?: { signal?: AbortSignal }) =>
+  onClose = (callback: (err: Error | null) => void, opts?: { signal?: AbortSignal }) =>
     add(this.closeCallbacks, callback, opts?.signal)
   /** Open from the start. */
   onOpen = (callback: () => void) => callback()
@@ -68,7 +68,7 @@ class MemoryChannel {
     add(this.disconnectCallbacks, callback, opts?.signal)
   onReconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
     void add(this.reconnectCallbacks, callback, opts?.signal)
-  close = async () => this.end()
+  close = async () => this.end(null)
   abort = (abortValue: unknown) => this.end(Abort(abortValue))
   disconnect() {
     for (const callback of [...this.disconnectCallbacks]) callback()
@@ -76,7 +76,7 @@ class MemoryChannel {
   reconnect() {
     for (const callback of [...this.reconnectCallbacks]) callback()
   }
-  end(err?: Error) {
+  end(err: Error | null = new Error('Connection lost')) {
     if (this.isClosed) return
     this.isClosed = true
     for (const callback of [...this.closeCallbacks]) callback(err)
@@ -476,7 +476,7 @@ describe('a Live in the browser', () => {
     expect(state.watchers.size).toBe(0)
   })
 
-  it('calls again when the server closes its channel, and closes when it aborts it', async () => {
+  it('calls again when it loses its channel, and closes when it aborts it', async () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})

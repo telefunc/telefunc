@@ -5,6 +5,8 @@ export { testRun }
 function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
   run(cmd, {
     serverIsReadyMessage: 'Ready in',
+    // `next dev` warns when the CI machine's disk is busy.
+    tolerateError: (log) => log.logText.includes('Slow filesystem detected'),
     /* Debug Next.js in GitHub Actions:
     debug: true,
     additionalTimeout: 240 * 1000,
@@ -14,7 +16,7 @@ function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
 
   // The first request: no page has loaded the telefunction's file yet
   test('Telefunction call before any page', async () => {
-    const response = await fetch(`${getServerUrl()}/api/telefunc`, {
+    const response = await fetch(`${getServerUrl()}/_telefunc`, {
       method: 'POST',
       headers: { 'x-telefunc-request': 'txt' },
       body: JSON.stringify({

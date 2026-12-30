@@ -2,7 +2,7 @@
   "name": "telefunc",
   "version": "0.4.2",
   "scripts": {
-    "build": "rm -rf dist/ && tsc --build",
+    "build": "rm -rf dist/ && tsc --build && node node/angular/builders.js",
     "dev": "tsc --watch",
     "========= Release": "",
     "release": "release-me patch",
@@ -14,7 +14,7 @@
     "@brillout/import": "^0.2.7",
     "@brillout/json-serializer": "^0.5.27",
     "@brillout/picocolors": "^1.0.28",
-    "@brillout/vite-plugin-server-entry": "^0.7.25",
+    "@brillout/vite-plugin-server-entry": "^0.7.26",
     "crossws": "^0.4.17",
     "magic-string": "^0.30.17",
     "oxc-parser": "^0.163.0",
@@ -51,6 +51,7 @@
       "types": "./dist/node/react-streaming/server.d.ts",
       "default": "./dist/node/react-streaming/server.js"
     },
+    "./angular/package.json": "./dist/node/angular/package.json",
     "./vite": {
       "browser": "./dist/client/poisen-pills/vite.js",
       "types": "./dist/node/vite/index.d.ts",
@@ -120,6 +121,8 @@
     "./dist/client/poisen-pills/**"
   ],
   "devDependencies": {
+    "@angular-devkit/architect": "0.2203.2",
+    "@angular/build": "22.3.2",
     "@babel/core": "7.29.0",
     "@babel/parser": "7.29.0",
     "@babel/types": "7.29.0",
@@ -129,6 +132,7 @@
     "@types/express": "^5.0.3",
     "@types/node": "^24.0.4",
     "@types/react": "^19.2.14",
+    "esbuild": "0.28.2",
     "hono": "^4.10.4",
     "next": "^16.5.3",
     "react": "^19.2.4",
@@ -136,6 +140,8 @@
     "vite": "^8.0.16"
   },
   "peerDependencies": {
+    "@angular-devkit/architect": "^0.2203.2",
+    "@angular/build": "^22.3.2",
     "@babel/core": ">=7.0.0",
     "@babel/parser": ">=7.0.0",
     "@babel/types": ">=7.0.0",
@@ -144,6 +150,12 @@
     "vite": ">=6.3.0"
   },
   "peerDependenciesMeta": {
+    "@angular-devkit/architect": {
+      "optional": true
+    },
+    "@angular/build": {
+      "optional": true
+    },
     "@babel/core": {
       "optional": true
     },

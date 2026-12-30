@@ -1,5 +1,4 @@
 export { assertViteVersion }
-export { viteVersionMin }
 
 import { assertVersion } from './assertVersion.js'
 
@@ -12,6 +11,5 @@ function assertViteVersion(viteVersion: string) {
   //     - this.meta.viteVersion was released in vite@7.0.0 => let's use it only after Vike requires a Vite version above 7.0.0
   //     - https://github.com/vitejs/vite/blob/main/packages/vite/CHANGELOG.md#700-2025-06-24
   //     - https://github.com/vitejs/vite/pull/20088
-  //     - We can then remove the assertUsage() at isViteServerSide.ts — see viteVersionMin export usage
   assertVersion('Vite', viteVersion, [viteVersionMin])
 }

@@ -270,7 +270,7 @@ The client refetches `onGetTodoList()` when either read changes.
 
 ## Multiple servers
 
-On Node, install <Link href="/redis">`@telefunc/redis`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch:
+On Node, install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch. Here’s the Redis setup.
 
 ```ts
 // server/index.ts
@@ -282,7 +282,7 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new IORedis('redis://localhost:6379'))
 ```
 
-On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without Redis or sticky sessions.
+On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, cross-instance updates work out of the box without a separate backend or sticky sessions.
 
 ## Limitations
 

@@ -387,6 +387,7 @@ function openConnection(server: PageDoc, edits: Edits, may: { edit: boolean }) {
         if (edits === 'asked' && applied) expect(applied).toEqual(proposed)
       }),
     abort() {},
+    _abortFromCallback() {},
     close: async () => null,
   }
   // What the rule read, and what the doc then was

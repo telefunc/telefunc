@@ -82,7 +82,7 @@ function testYjs() {
     })
   })
 
-  test('yjs: a refused change is undone and the next allowed one arrives, and a doc closes once its page may not read it', async () => {
+  test('yjs: a refused change is undone and the next allowed one arrives, and an Abort in read closes the whole call', async () => {
     await navigate(`${getServerUrl()}/yjs`)
     await page.click('#test-yjs-revoke')
     await autoRetry(async () => {

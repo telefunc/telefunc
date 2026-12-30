@@ -1,0 +1,58 @@
+{
+  "name": "@telefunc/postgres",
+  "version": "0.1.0",
+  "description": "Postgres backend for Telefunc Broadcast and Room state across multiple server instances.",
+  "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/postgres#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/telefunc/telefunc.git",
+    "directory": "packages/postgres"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist/ && tsc",
+    "dev": "tsc --watch"
+  },
+  "peerDependencies": {
+    "@telefunc/room": "0.1.0",
+    "telefunc": ">=0.4.3",
+    "pg": "^8",
+    "postgres": "^3 || ^4"
+  },
+  "peerDependenciesMeta": {
+    "@telefunc/room": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    },
+    "postgres": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@telefunc/room": "workspace:*",
+    "@telefunc/yjs": "workspace:*",
+    "telefunc": "workspace:*",
+    "typescript": "^7.0.2",
+    "yjs": "^13.6.33",
+    "@types/pg": "8.20.4",
+    "pg": "^8.23.1",
+    "postgres": "4.3.0",
+    "postgres3": "npm:postgres@3.4.9"
+  }
+}

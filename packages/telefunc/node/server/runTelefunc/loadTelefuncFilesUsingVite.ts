@@ -21,7 +21,7 @@ import type { ViteDevServer } from 'vite'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
-type ViteEntry = { telefuncFilesGlob: GlobFiles }
+type ViteEntry = { telefuncFilesGlob: GlobFiles; isDev?: boolean }
 
 /** The `.telefunc.js` files Vite found. In development, each request reads them again: added, edited and removed files
  *  take effect at once. */
@@ -53,9 +53,10 @@ async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string
   await importProductionEntryOnce()
   const moduleExports = await loadTelefuncFilesWithImportBuild()
   if (moduleExports === null) return null
-  assertProd()
   const viteProvider = 'Vite with `@brillout/vite-plugin-server-entry`'
-  return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
+  const entry = assertViteEntry(moduleExports, viteProvider)
+  if (entry.isDev !== true) assertProd()
+  return { entry, viteProvider }
 }
 
 async function importNonRunnableDevEntry(): Promise<unknown> {

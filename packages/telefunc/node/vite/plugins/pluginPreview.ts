@@ -12,6 +12,7 @@ function pluginPreview(): Plugin[] {
       // Ensure that SvelteKit's configurePreviewServer() has precedence, see https://github.com/telefunc/telefunc/pull/54
       enforce: 'post',
       configurePreviewServer: {
+        order: 'post',
         handler(server) {
           return () => {
             ;(process.env as Record<string, string>).NODE_ENV = 'production'

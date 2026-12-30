@@ -1,6 +1,6 @@
 # `@telefunc/room`
 
-Add presence, messages, and media tracks to your Telefunc app. Run rooms across servers with [Redis](https://telefunc.com/redis) or [Cloudflare Workers](https://telefunc.com/stream/cloudflare).
+Add presence, messages, and media tracks to your Telefunc app. Run rooms across servers with [Redis](https://telefunc.com/redis), [Postgres](https://telefunc.com/postgres) or [Cloudflare Workers](https://telefunc.com/stream/cloudflare).
 
 ## Install
 
@@ -43,5 +43,7 @@ room.subscribe((message, { from }) => console.log(from ? `${from.meta.name}: ${m
 const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
+
+In a `Room.allow()` rule, return `false` to refuse one action or `throw Abort(reason)` to close everything the telefunction returned to that page.
 
 See [telefunc.com/room](https://telefunc.com/room) for the full documentation.

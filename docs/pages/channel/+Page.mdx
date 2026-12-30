@@ -285,9 +285,9 @@ The listener receives `{ key, seq, timestamp }` as its second argument. The publ
 
 Broadcast delivers to subscribers on the same server by default. To publish across servers, see <Link href="/stream/scale#broadcast" />.
 
-The receipt's `seq` orders publishes for a key, including text and binary. Use it to spot gaps. A Redis failover can rewind the sequence.
+`seq` goes up by 1 with each message of a key, text and binary together. When it skips, a message may be missing.
 
-> With Redis or on Cloudflare, a server that was disconnected receives the messages it missed, within the <Link href="/broadcast-config">replay limits</Link> (except `lossy` ones). See <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
+> With Redis, <Link href="/postgres">Postgres</Link> or on Cloudflare, a server that was disconnected receives the messages it missed, within the <Link href="/broadcast-config">replay limits</Link> (except `lossy` ones). See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres#errors">Postgres errors</Link> for failed publishes, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
 
 ## `new BroadcastChannel()`
@@ -425,7 +425,7 @@ Give each value its own key and subscribe to that key with a `BroadcastChannel`.
 
 > The instance is bound to its `key`, so `publish(data)` / `subscribe(cb)` take no key. The static <Link href="#broadcast"><code>Broadcast.publish(key, data)</code></Link> / `Broadcast.subscribe(key, cb)` have no `onOpen()` / `onClose()` / `close()` / `abort()` methods since there's no instance to manage.
 
-> Each `on…()` method returns a function that removes the callback. Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs each time the subscription takes effect, also when the server is connected to Redis again, so you can refresh your state.
+> Each `on…()` method returns a function that removes the callback. Pass `{ signal }` after a subscription or event callback to remove it on abort. Static `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` accept it too, along with `onOpen`: a callback that runs each time the subscription takes effect, also when the server is connected to Redis or Postgres again, so you can refresh your state.
 
 
 ## `new BroadcastChannel()` VS `new Channel()`
@@ -465,7 +465,7 @@ Use `await` inside `try` to handle errors from a send or publish.
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
-| `BackendError` (`publish()`) | With <Link href="/redis">`@telefunc/redis`</Link>, Redis couldn't run the publish | Open | See <Link href="/redis#errors">Redis errors</Link> |
+| `BackendError` (`publish()`) | The backend couldn't run or confirm the publish | Open | See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres#errors">Postgres errors</Link> |
 
 > A graceful `close()` isn't an error (`onClose(err)` receives `null`).
 

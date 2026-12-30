@@ -10,7 +10,9 @@ import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
-import type { RoomWrites } from './RoomWrites.js'
+import { RuleAbort } from './PageRules.js'
+import type { RoomStub } from './RoomStub.js'
+import type { RoomParticipantStub } from './RoomParticipantStub.js'
 assertIsNotBrowser()
 
 /** A stub's channel to its page, and what checks what the page sends on it. */
@@ -71,6 +73,7 @@ async function roomResult(work: Promise<unknown>): Promise<RoomResult> {
   try {
     return { ok: true, value: await work }
   } catch (err) {
+    if (err instanceof RuleAbort) throw err.error
     return toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
   }
 }
@@ -94,14 +97,19 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
 }
 
 /** The presence a page sent for its member `id`, `null` for none. */
-type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ValueShield }
+type PagePresence = {
+  stub: RoomStub | RoomParticipantStub
+  id: string
+  presence: string | null
+  shield: ValueShield
+}
 
-function readPagePresence({ writes, id, presence, shield }: PagePresence): string | null | undefined {
+function readPagePresence({ stub, id, presence, shield }: PagePresence): string | null | undefined {
   if (presence === null) return null
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
   const read = shield.read('presence', state)
-  if (!read || !writes.allowsPresence(id, read.value)) return undefined
+  if (!read || !stub.allowsPresence(id, read.value)) return undefined
   if (read.value === state) return presence
   return stringify(read.value)
 }

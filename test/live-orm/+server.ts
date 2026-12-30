@@ -1,4 +1,3 @@
-import type { Server as HttpServer } from 'node:http'
 import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Telefunc } from 'telefunc/node'
@@ -49,8 +48,5 @@ export default {
   prod: {
     port: 3000,
     ...(tfBun ? { bun: { websocket: tfBun.websocket } } : {}),
-    onCreate(server: { node?: { server?: HttpServer } }) {
-      tf?.installWebSocket(server)
-    },
   },
 }

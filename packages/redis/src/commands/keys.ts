@@ -74,7 +74,7 @@ function broadcastTag(key: string): string {
   if (key === '') return '{_}:empty'
   return hashTag(key)
 }
-/** A server's sign of life (`ServerSigns.ts`), in one slot with the others'. */
+/** A server's sign of life (`SignRounds.ts`), in one slot with the others'. */
 function serverSignKey(prefix: string, server: string): string {
   return `${prefix}{servers}:${server}`
 }

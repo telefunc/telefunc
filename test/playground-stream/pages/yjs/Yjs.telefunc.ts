@@ -61,7 +61,8 @@ async function onOpenReadOnly(id: string) {
 /** A doc whose page may read and edit it until `setRights()` says otherwise. */
 async function onOpenChecked(id: string) {
   const may = { read: true, edit: true }
-  const doc = await Doc.open({ room: await Room.getOrCreate(id), name: 'text' })
+  const room = await Room.getOrCreate(id)
+  const doc = await Doc.open({ room, name: 'text' })
   Doc.allow(doc, {
     edit: async () => may.edit,
     read() {
@@ -70,6 +71,7 @@ async function onOpenChecked(id: string) {
     },
   })
   return {
+    room,
     doc,
     setRights(rights: { read?: boolean; edit?: boolean }) {
       Object.assign(may, rights)
