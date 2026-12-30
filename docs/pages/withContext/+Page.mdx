@@ -26,7 +26,7 @@ for await (const words of ask('Tell me a joke')) show(words)
 | `telefuncUrl` | Replaces <Link href="/config#telefuncurl">`config.telefuncUrl`</Link>, or the client's `url`. |
 | `stream.transport` | How streams travel. See <Link href="/transport#stream-transport" />. |
 | `channel.transports` | How channels travel. See <Link href="/transport#channel-transport" />. |
-| `channel.connectionKey` | The channels of a page share one connection. Calls with a key of their own get another one. |
+| `channel.connectionKey` | The channels of one <Link href="/createClient">client</Link> share a connection. Calls with a key of their own get another one. |
 | `channel.idleTimeout` | How long the connection stays open after its last channel closed, in milliseconds. Default: `60_000` in a browser or React Native, `0` elsewhere. |
 
 ## See also

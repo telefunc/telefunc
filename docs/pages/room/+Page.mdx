@@ -230,7 +230,7 @@ room.subscribe((message) => {
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-`tail: true` keeps the messages that arrive while the history loads, for up to a minute. One of them can be in the history too, which is why messages have an `id`.
+<Link href="/room-methods#tail">`tail: true`</Link> keeps the messages that arrive while the history loads, for up to a minute. One of them can be in the history too, which is why messages have an `id`.
 
 ## Remove someone
 

@@ -94,7 +94,7 @@ player.src = URL.createObjectURL(file)
 
 The three `saveTo…()` methods return the saved file. A download can be read once, so use that file when you need it again.
 
-`saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files, call `saveToDisk({ mode: 'opfs' })` on an HTTPS site: it collects them on the disk in every browser. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
+`saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files, call `saveToDisk({ mode: 'opfs' })` on an HTTPS site: it collects them on the disk first. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
 
 As soon as the call returns, you can read the `type` and `size`. A `File`, or a stream with a `name`, also has its `name` and `lastModified`. A stream's `size` is 0 unless you pass it to `download()`. `loaded` is the number of bytes so far.
 

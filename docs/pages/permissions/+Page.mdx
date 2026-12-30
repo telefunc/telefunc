@@ -113,7 +113,9 @@ export async function onDeleteTodo(id: string) {
 }
 ```
 
-Import `onDeleteTodo` next to `onNewTodo`, and show a button next to each to-do:
+Import `onDeleteTodo` next to `onNewTodo`. If you wrote your functions in one object, add `onDeleteTodo: shield(z.string(), async (id) => { … })` to it instead, and call `api.onDeleteTodo(id)`.
+
+Show a button next to each to-do:
 
 <Tabs choice={'uiFrameworks'} />
 

@@ -81,6 +81,8 @@ export default async function Page() {
   return <ul>{todos.map((todo, i) => <li key={i}>{todo}</li>)}</ul>
 }
 ```
+
+If you wrote your functions in one object, call `telefunctions.onLoad()` there.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -243,7 +245,7 @@ app.use('*', async (c, next) => {
 })
 ```
 
-[`+data`](https://vike.dev/data) can call the same functions while the server renders a page, and they get the same user.
+[`+data`](https://vike.dev/data) can call the same functions while the server renders a page, and they get the same user. On Deno, <Link href="/provideTelefuncContext#on-cloudflare-and-deno">wrap each of these calls</Link>.
 :::
 
 :::Choice{id="Angular"}

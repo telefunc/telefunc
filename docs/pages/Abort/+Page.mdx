@@ -51,6 +51,11 @@ To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`
 // Chat.telefunc.ts
 // Environment: server
 
+import { Room } from '@telefunc/room'
+import { Abort } from 'telefunc'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser'
+
 const Message = z.object({ text: z.string().max(1000) })
 
 export async function onOpenChat(roomId: string) {

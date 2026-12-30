@@ -43,7 +43,7 @@ await close(board.notes) // Only the document
 
 ## `abort()`
 
-To stop at once, pass the call itself. It rejects with an `Abort` error:
+To stop at once, pass the call itself. It rejects with an `Abort` error, and so does anything it returned that you're still reading:
 
 ```ts
 // Environment: client

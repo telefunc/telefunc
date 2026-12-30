@@ -221,7 +221,7 @@ Subscribers get the messages of a key in the order they were published. The seco
 
 To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
 
-With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects catches up on missed messages within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
+With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects gets the messages it missed, if they are <Link href="/broadcast-config">still kept there</Link>. Messages sent with `lossy: true` can be skipped.
 
 ## When the connection drops{#reconnection}
 

@@ -67,7 +67,7 @@ const user = await api.onLoadUser('42')
 await api.onCreateUser({ name: 'Alice' })
 ```
 
-With TanStack Query, use your function as the `queryFn`:
+If you use tRPC's TanStack Query integration, use your function as the `queryFn`:
 
 ```ts ts-only
 useQuery(trpc.userById.queryOptions('42')) // [!code --]
