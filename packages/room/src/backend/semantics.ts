@@ -10,7 +10,7 @@ export {
   encodeCellCounter,
   decodeCellCounter,
 }
-export type { StoredHead, HeldCell }
+export type { StoredHead }
 
 import type { CellCount, CellCounter, HeadExpectation, HeadNext, LaneId, RequiredCells, RoomHead } from './contract.js'
 import { isObject } from 'telefunc/__internal'
@@ -52,16 +52,18 @@ function isOpenIncarnation<H extends Omit<RoomHead, 'expiresAt'>>(head: H | null
   return head?.currentInc === inc && head.state === 'open'
 }
 
+/** `cellVersion`: the version of a cell in the incarnation `current` names, null where it is absent. */
 function headExpectationHolds(
   expected: HeadExpectation,
   current: Omit<RoomHead, 'expiresAt'> | null,
-  now: number,
+  { now, cellVersion }: { now: number; cellVersion: (key: string) => string | null },
 ): boolean {
   if (expected.form === 'absent') return current === null
   if (current === null || current.rev !== expected.rev) return false
   switch (expected.form) {
     case 'rev':
-      return true
+      if (expected.cells === undefined) return true
+      return expected.cells.every(({ key, version }) => cellVersion(key) === version)
     case 'takeover':
       return current.state === 'closing' && current.closeLease !== undefined && current.closeLease.until < now
     case 'finalize':
@@ -96,23 +98,20 @@ function hasLapsed(lapsesAt: number | undefined, now: number): boolean {
   return lapsesAt !== undefined && lapsesAt < now
 }
 
-/** A cell as a commit's check of its required cells finds it. */
-type HeldCell = { bytes: Uint8Array; lapsed: boolean }
-
 const referenceDecoder = new TextDecoder()
 
 /** The first of `required.keys` that doesn't hold (`RequiredCells`), each cell as
  *  `cell` finds it; none once all hold. */
 function unheldRequiredCell(
   { keys, beside }: RequiredCells,
-  cell: (key: string) => HeldCell | undefined,
+  cell: (key: string) => Uint8Array | undefined,
 ): string | undefined {
   for (const key of keys) {
     if (cell(key) === undefined) return key
     if (beside === undefined || !key.startsWith(beside.of)) continue
     const reference = cell(beside.reference + key.slice(beside.of.length))
-    const target = reference && cell(beside.target + referenceDecoder.decode(reference.bytes))
-    if (target === undefined || target.lapsed) return key
+    if (reference === undefined) return key
+    if (cell(beside.target + referenceDecoder.decode(reference)) === undefined) return key
   }
   return undefined
 }

@@ -1,11 +1,11 @@
 export { installRedis }
 export type { InstallRedisOptions }
 
-import { checkClientOptions, deploymentOf, type RedisClient } from './ioredis.js'
+import { checkClientOptions, deploymentOf, type RedisClient } from './connection/ioredis.js'
 import { installBackend } from 'telefunc/__internal'
 import { RedisBackend } from './RedisBackend.js'
-import { RedisConnection } from './RedisConnection.js'
-import { DEFAULT_PREFIX } from './keys.js'
+import { RedisConnection } from './connection/RedisConnection.js'
+import { DEFAULT_PREFIX } from './commands/keys.js'
 
 /** Installs the Redis backend, so Broadcast and Room work across instances.
  *  Pair with sticky-session routing at the load balancer so each client's

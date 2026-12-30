@@ -274,8 +274,9 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private attemptChanged(state: Exclude<AttemptState, 'establishing'>, reason: unknown): void {
     if (this.finished) return
     if (state === 'ready') return this.becameReady()
-    if (state === 'lost') return this.lost()
-    this.close(reason)
+    if (state === 'closed') return this.close(reason)
+    if (this.state === 'ready') this.latestReadiness = createReadiness()
+    this.enter(state)
   }
 
   private becameReady(): void {
@@ -303,11 +304,6 @@ class SubscriptionSlot<Source, Kind extends BroadcastKind> implements BackendRec
   private clearEarly(): void {
     if (this.early) this.early.memory.release()
     this.early = null
-  }
-
-  private lost(): void {
-    if (this.state === 'ready') this.latestReadiness = createReadiness()
-    this.enter('lost')
   }
 
   /** Its consumers' `ready` rejects: with the store's `BackendError` itself where the

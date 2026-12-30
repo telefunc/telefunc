@@ -4,7 +4,6 @@ export type { Fetching }
 import type { Mutation, Query, QueryCacheNotifyEvent, QueryClient } from '@tanstack/query-core'
 import { NetworkError } from 'telefunc/client'
 import type { Live } from '../../live/live.js'
-import { onReconnect } from '../../live/firstAnswer.js'
 import { REFETCH_WINDOW, retryDelayAfter } from '../../live/refetcher.js'
 import { addsPage, isRejected, isSetByApp, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
 
@@ -205,7 +204,7 @@ class WatchedQuery {
       },
       { signal },
     )
-    onReconnect(live, () => this.reconnected(), signal)
+    live.onReconnect(() => this.reconnected(), { signal })
   }
 
   /** Once no fetch runs. A running one, or one whose value isn't stored yet, replaces the owner: the event ending it

@@ -475,6 +475,7 @@ async function roundTrip(
         ...id,
         abort,
         requestCloseHandlers: [],
+        usesChannels: false,
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
         callAgain: () => Promise.reject(new Error('Unexpected call again')),

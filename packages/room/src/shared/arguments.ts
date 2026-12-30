@@ -3,14 +3,10 @@ export {
   assertPublishOptions,
   isRecord,
   ownDelivered,
-  ownDeliveredCause,
   ownMessage,
   ownMetadata,
-  ownLeaveCause,
   normalizeJoinOptions,
   assertParticipantIdentity,
-  removedCause,
-  unknownLeaveCause,
   senderSnapshot,
   ownMetaArgument,
   ownParticipantRef,
@@ -25,7 +21,6 @@ import { assertUsage } from '../utils/assert.js'
 import { freezeMeta } from './freezeMeta.js'
 import type {
   JoinOptions,
-  LeaveCause,
   ParticipantMeta,
   PublishOptions,
   RoomMeta,
@@ -74,25 +69,9 @@ function ownMetadata(meta: RoomMeta | ParticipantMeta): Record<string, unknown> 
   assert(isRecord(owned))
   return freezeMeta(owned)
 }
-function ownLeaveCause(cause: LeaveCause): LeaveCause {
-  return Object.freeze({ ...cause })
-}
 /** A detached snapshot of a member, for rules and for senders a view doesn't know. */
 function senderSnapshot(id: string, meta: ParticipantMeta, identity: string | null): Sender {
   return Object.freeze({ id, meta: freezeMeta(meta), identity })
-}
-/** The cause of a leave a view didn't follow, once nothing records it. */
-function unknownLeaveCause(): LeaveCause {
-  return ownLeaveCause({ type: 'unknown' })
-}
-function removedCause(reason: unknown): LeaveCause {
-  if (reason === undefined) return ownLeaveCause({ type: 'removed' })
-  return ownLeaveCause({ type: 'removed', reason })
-}
-/** A leave's or close's cause of the listener's own, as `ownDelivered` gives it a value. */
-function ownDeliveredCause(cause: LeaveCause): LeaveCause {
-  if (cause.type !== 'removed' || cause.reason === undefined) return cause
-  return removedCause(ownDelivered(cause.reason))
 }
 /** Validate and own a `setMeta()`/`updateMeta()` argument. */
 function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta {

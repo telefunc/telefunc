@@ -63,6 +63,7 @@ const getReturnedNotes = async (orm: Orm) => (await onOpenNotes(orm))(1)
 
 /** The notes of the first todo, kept fresh by their `Live` alone: no data library. */
 function WatchedList({ id, orm, getNotes }: { id: string; orm: Orm; getNotes: (orm: Orm) => Promise<Live<string[]>> }) {
+  const [reconnects, setReconnects] = useState(0)
   const [state, setState] = useState({ items: [] as string[], fetches: 0 })
   useEffect(() => {
     const unmount = new AbortController()
@@ -74,11 +75,17 @@ function WatchedList({ id, orm, getNotes }: { id: string; orm: Orm; getNotes: (o
       if (unmount.signal.aborted) return void notes.close()
       unmount.signal.addEventListener('abort', () => void notes.close())
       const update = () => setState((s) => ({ items: notes.data, fetches: s.fetches + 1 }))
+      notes.onReconnect(() => setReconnects((n) => n + 1))
       notes.onChange(update)
       update()
     }
   }, [orm, getNotes])
-  return <List id={id} fetches={state.fetches} items={state.items} />
+  return (
+    <>
+      <List id={id} fetches={state.fetches} items={state.items} />
+      <span id={`${id}-reconnects`}>{reconnects}</span>
+    </>
+  )
 }
 
 function List({

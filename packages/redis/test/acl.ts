@@ -135,6 +135,7 @@ async function calls(tag = ''): Promise<Record<string, string>> {
     }
     stop()
   })
+  await call('Room.host', async () => Room.host(await Room.get(id), () => {}))
   await call('Room.setMeta', () => Room.setMeta(id, { a: '1' }))
   await call('Room.updateMeta', () => Room.updateMeta(id, { b: '2' }))
   await call('Room.publish', () => Room.publish(id, 'hi'))
@@ -163,6 +164,7 @@ const EVERY_CALL_RUNS = Object.fromEntries(
     'Room.create',
     'join, and a private message with its reply',
     'a track subscription, and a binary publish on the track',
+    'Room.host',
     'Room.setMeta',
     'Room.updateMeta',
     'Room.publish',

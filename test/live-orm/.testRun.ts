@@ -15,5 +15,5 @@ function testRun(
     // `net::ERR_ALPN_NEGOTIATION_FAILED` browser error; the channel falls back to batch POSTs.
     tolerateError: (log) => transport === 'sse' && log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED'),
   })
-  testLiveOrm()
+  testLiveOrm(transport)
 }
