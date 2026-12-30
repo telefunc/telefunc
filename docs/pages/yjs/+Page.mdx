@@ -336,6 +336,20 @@ If your `edit` function refuses an edit, or the edit exceeds <Link href="/config
 doc.onError(() => toast('Your last change was undone'))
 ```
 
+### Moderate what people write
+
+To check an edit before anyone else sees it, read `after`. It's the document as it would be with the edit:
+
+```ts
+// Environment: server
+
+Doc.allow(doc, {
+  edit: ({ after }) => !isSpam(after.getText('content').toString()),
+})
+```
+
+The function can be asynchronous, for example to ask a moderation service. Edits from other people don't wait for it.
+
 ## Close a document
 
 On the server, `Doc.close()` closes one document for everyone, and `Room.close()` closes a room with all its documents. Both save outstanding changes first. If a document can't be saved, they throw and leave it open. Wait for them before you delete a row:
