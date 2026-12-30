@@ -1,4 +1,4 @@
-import { Link } from '@brillout/docpress'
+import { Link, Tabs } from '@brillout/docpress'
 
 An app with a hundred telefunctions stays easy to change when each one has a single job.
 
@@ -7,7 +7,7 @@ An app with a hundred telefunctions stays easy to change when each one has a sin
 A click, a form that's sent, a page that opens: each gets its own telefunction, named after what happened.
 
 ```ts ts-only
-// src/TodoList.telefunc.ts
+// TodoList.telefunc.ts
 // Environment: server
 
 import { getSignedInUser } from './getSignedInUser'
@@ -41,22 +41,148 @@ A `.telefunc.ts` file exports telefunctions only, so put what both sides use, su
 
 ## Use the same function for SSR {#ssr}
 
-If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and your framework passes the data to the browser. With [Vike](https://vike.dev/data):
+If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and your framework passes the data to the browser:
 
+<Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
+
+:::Choice{id="Next.js"}
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import TodoList from './TodoList'
+import { onLoad } from './TodoList.telefunc'
+
+export default async function Page() {
+  return <TodoList initialTodos={await onLoad()} />
+}
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```tsx ts-only
+// src/routes/index.tsx
+
+import { createFileRoute } from '@tanstack/react-router'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export const Route = createFileRoute('/')({
+  loader: () => onLoad(),
+  component: Home,
+})
+
+function Home() {
+  return <TodoList initialTodos={Route.useLoaderData()} />
+}
+```
+:::
+
+:::Choice{id="React Router"}
+```tsx ts-only
+// app/routes/home.tsx
+
+import type { Route } from './+types/home'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export const loader = () => onLoad()
+
+export default function Home({ loaderData }: Route.ComponentProps) {
+  return <TodoList initialTodos={loaderData} />
+}
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```ts ts-only
+// src/routes/+page.server.ts
+// Environment: server
+
+import { onLoad } from '../TodoList.telefunc'
+
+export const load = async () => ({ initialTodos: await onLoad() })
+```
+
+```html
+<!-- src/routes/+page.svelte -->
+
+<script lang="ts">
+import TodoList from '../TodoList.svelte'
+
+let { data } = $props()
+</script>
+
+<TodoList initialTodos={data.initialTodos} />
+```
+:::
+
+:::Choice{id="Nuxt"}
+```html
+<!-- app/pages/index.vue -->
+
+<script setup lang="ts">
+import TodoList from '../TodoList.vue'
+import { onLoad } from '../TodoList.telefunc'
+
+const { data } = await useAsyncData('todos', () => onLoad())
+</script>
+
+<template>
+  <TodoList :initial-todos="data ?? []" />
+</template>
+```
+:::
+
+:::Choice{id="Solid"}
+```tsx ts-only
+// src/routes/index.tsx
+
+import { createMemo, Loading } from 'solid-js'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export default function Home() {
+  const todos = createMemo(() => onLoad())
+  return (
+    <Loading fallback="Loading…">
+      <TodoList initialTodos={todos()} />
+    </Loading>
+  )
+}
+```
+:::
+
+:::Choice{id="Astro"}
+```astro
+---
+// src/pages/index.astro
+// Environment: server
+
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+const todos = await onLoad()
+---
+
+<TodoList client:load initialTodos={todos} />
+```
+:::
+
+:::Choice{id="Vike"}
 ```ts ts-only
 // pages/todos/+data.ts
 // Environment: server
 
-import { onLoad } from '../../src/TodoList.telefunc'
+import { onLoad } from '../../TodoList.telefunc'
 
 export async function data() {
-  return { todos: await onLoad() }
+  return { initialTodos: await onLoad() }
 }
 ```
+:::
 
-In Next.js, call it in a Server Component. In SvelteKit, call it in `load()`, and in React Router and TanStack Start in a `loader`.
-
-For `getContext()` to know the user there, <Link href="/provideTelefuncContext#middleware">provide the context for each request</Link>.
+To tell your functions who's signed in there too, see <Link href="/authentication#2-hand-it-to-your-functions" />.
 
 ## Share code between functions, not functions between screens
 

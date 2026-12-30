@@ -18,7 +18,7 @@ const script: (Move & { person: number })[] = [
   { person: YOU, id: 'invite', column: 1 },
 ]
 /** Then the teammate opens a card, during the tour */
-const TOUR_STEPS = 3
+const TOUR_STEPS = 2
 /** Which card each person carries */
 const NOTHING_CARRIED: (string | null)[] = [null, null]
 
@@ -41,7 +41,7 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
     if (isTour && step.current === TOUR_STEPS) {
       setYourCursor(null)
       setTeammateCursor(getCursorOnCard(teammateBoard, cardId))
-      await wait(1300)
+      await wait(800)
       await press()
       return 'end'
     }
@@ -52,13 +52,13 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
     const board = getBoard(getVisible(person))
     if (find(board, id).column === column) return
     setCursor[person](getCursorOnCard(board, id))
-    await wait(1100)
+    await wait(700)
     setCarried(NOTHING_CARRIED.with(person, id))
     setCursor[person](getCursorPosition(column, 0))
     void send(person, { id, column })
     await wait(900)
     setCarried(NOTHING_CARRIED)
-    await wait(1500)
+    await wait(800)
   }
   const onEnd = () => {
     if (isTour) onOpenCard(cardId)

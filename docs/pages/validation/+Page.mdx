@@ -13,7 +13,7 @@ npm install zod
 Put the [Zod](https://zod.dev) schema in a file of its own, so that your server and your form can both use it:
 
 ```ts ts-only
-// src/Todo.ts
+// Todo.ts
 // Environment: server & client
 
 import { z } from 'zod'
@@ -24,7 +24,7 @@ export const Text = z.string()
   .max(200, 'Use at most 200 characters.')
 ```
 
-In `src/TodoList.telefunc.ts`, wrap `onNewTodo()` in <Link href="/shield">`shield()`</Link> and pass the schema first:
+In `TodoList.telefunc.ts`, wrap `onNewTodo()` in <Link href="/shield">`shield()`</Link> and pass the schema first:
 
 ```ts ts-only
 import { shield } from 'telefunc' // [!code ++]
@@ -32,7 +32,7 @@ import { Text } from './Todo' // [!code ++]
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
+  todos.push({ id: crypto.randomUUID(), userId: user.id, text })
   return onLoad()
 })
 ```
@@ -43,9 +43,14 @@ Your function only runs with a text that fits the schema. TypeScript knows that 
 
 Before you call the function, check the form with the same schema. Zod gives you a list of *issues*, each with the message you wrote in the schema.
 
-In `src/TodoList.tsx`, add `import { Text } from './Todo'`, and replace `add()`:
+In your `TodoList` component, replace `add()` and show the message below the Add button:
 
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
 ```tsx ts-only
+import { Text } from './Todo'
+
 const [message, setMessage] = useState('')
 
 async function add(form: FormData) {
@@ -57,13 +62,79 @@ async function add(form: FormData) {
   setTodos(await onNewTodo(result.data))
   setMessage('')
 }
-```
 
-Then show the message below the Add button:
-
-```tsx ts-only
 <p role="status">{message}</p>
 ```
+:::
+
+:::Choice{#Vue}
+```ts ts-only
+import { Text } from './Todo'
+
+const message = ref('')
+
+async function add() {
+  const result = Text.safeParse(text.value)
+  if (!result.success) {
+    message.value = result.error.issues[0].message // [!code highlight]
+    return
+  }
+  todos.value = await onNewTodo(result.data)
+  text.value = ''
+  message.value = ''
+}
+```
+
+```html
+<p role="status">{{ message }}</p>
+```
+:::
+
+:::Choice{#Solid}
+```tsx ts-only
+import { Text } from './Todo'
+
+const [message, setMessage] = createSignal('')
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  const result = Text.safeParse(text())
+  if (!result.success) {
+    setMessage(result.error.issues[0].message) // [!code highlight]
+    return
+  }
+  setTodos(await onNewTodo(result.data))
+  setText('')
+  setMessage('')
+}
+
+<p role="status">{message()}</p>
+```
+:::
+
+:::Choice{#Svelte}
+```ts ts-only
+import { Text } from './Todo'
+
+let message = $state('')
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  const result = Text.safeParse(text)
+  if (!result.success) {
+    message = result.error.issues[0].message // [!code highlight]
+    return
+  }
+  todos = await onNewTodo(result.data)
+  text = ''
+  message = ''
+}
+```
+
+```html
+<p role="status">{message}</p>
+```
+:::
 
 Add a to-do with nothing but spaces, and you see "Write something first."
 
@@ -74,7 +145,7 @@ The server checks the text again, because a call can also come from somewhere el
 For a form with several fields, put them in one object:
 
 ```ts ts-only
-// src/User.ts
+// User.ts
 // Environment: server & client
 
 import { z } from 'zod'
@@ -87,15 +158,11 @@ export const User = z.object({
 
 `z.flattenError()` sorts the messages by field:
 
-```tsx ts-only
-async function signUp(form: FormData) {
-  const result = User.safeParse(Object.fromEntries(form))
-  if (!result.success) {
-    const { fieldErrors } = z.flattenError(result.error)
-    setErrors(fieldErrors) // { email: ['Enter a valid email address.'] }
-    return
-  }
-  await onSignUp(result.data)
+```ts ts-only
+const result = User.safeParse({ name: 'Alice', email: 'alice' })
+if (!result.success) {
+  const { fieldErrors } = z.flattenError(result.error)
+  console.log(fieldErrors) // { email: ['Enter a valid email address.'] }
 }
 ```
 
@@ -104,7 +171,7 @@ async function signUp(form: FormData) {
 Whether a name is taken, only your database knows. Add that check to the schema on your server:
 
 ```ts ts-only
-// src/SignUp.telefunc.ts
+// SignUp.telefunc.ts
 // Environment: server
 
 import { shield } from 'telefunc'
@@ -122,14 +189,14 @@ export const onSignUp = shield(NewUser, async ({ name, email }) => {
 
 If the server refuses the call, the browser gets the same kind of issues:
 
-```tsx ts-only
+```ts ts-only
 import { ShieldValidationError } from 'telefunc/client'
 
 try {
-  await onSignUp(result.data)
+  await onSignUp({ name: 'Alice', email: 'alice@example.com' })
 } catch (err) {
   if (!(err instanceof ShieldValidationError)) throw err
-  setMessage(err.issues[0].message) // 'This name is taken.'
+  console.log(err.issues[0].message) // 'This name is taken.'
 }
 ```
 
@@ -142,9 +209,12 @@ Pass one schema for each argument, in the same order:
 ```ts ts-only
 import { z } from 'zod'
 
-export const onRename = shield(z.number(), Text, async (id, text) => {
+export const onRename = shield(z.uuid(), Text, async (id, text) => {
   const user = getSignedInUser()
-  return await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
+  const todo = todos.find((todo) => todo.id === id && todo.userId === user.id)
+  if (!todo) throw Abort()
+  todo.text = text
+  return onLoad()
 })
 ```
 

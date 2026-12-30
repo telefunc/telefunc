@@ -1,13 +1,13 @@
 import { Link } from '@brillout/docpress'
 
-When a call fails, `await onNewTodo(text)` throws in the browser, as a local function would. There are three cases on your server.
+When a call fails, `await onNewTodo(text)` throws in the browser, as a local function would. What you do depends on why it failed.
 
 ## The user can fix it: return a message
 
 An invitation that has expired isn't a failure of your code. Return what the user should know, like any other value:
 
 ```ts ts-only
-// src/Invitation.telefunc.ts
+// Invitation.telefunc.ts
 // Environment: server
 
 export async function onAccept(code: string) {
@@ -17,9 +17,11 @@ export async function onAccept(code: string) {
 }
 ```
 
-```tsx ts-only
+```ts ts-only
+// Environment: client
+
 const { error, team } = await onAccept(code)
-if (error) setMessage(error)
+if (error) showMessage(error)
 else openTeam(team)
 ```
 
@@ -28,7 +30,7 @@ else openTeam(team)
 <Link href="/Abort">`throw Abort()`</Link> is a hard stop for the whole telefunction. The code after it doesn't run, everything the telefunction gave to the page closes, such as a stream or a room, and the browser gets the value you pass:
 
 ```ts ts-only
-// src/getSignedInUser.ts
+// getSignedInUser.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
@@ -58,17 +60,21 @@ With <Link href="/onAbort">`onAbort()`</Link>, you handle it once for all calls.
 
 Every other error is a bug in your code. Your server logs it, and the browser only learns that something went wrong, so no secret gets out. To send bugs to a service such as Sentry, use <Link href="/onBug">`onBug()`</Link>.
 
-## Handle failed calls in your form
+## The connection fails: try again
 
-In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`, and replace the last two lines of `add()`:
+If the browser can't reach your server, the call throws a `NetworkError`. A form can show a message for that:
 
-```tsx ts-only
+```ts ts-only
+// Environment: client
+
+import { NetworkError } from 'telefunc/client'
+
 try {
-  setTodos(await onNewTodo(result.data))
-  setMessage('')
+  await onNewTodo(text)
+  showMessage('Saved.')
 } catch (err) {
-  if (err instanceof NetworkError) setMessage('No connection. Try again in a moment.')
-  else setMessage('Something went wrong. Try again later.')
+  if (err instanceof NetworkError) showMessage('No connection. Try again in a moment.')
+  else showMessage('Something went wrong. Try again later.')
 }
 ```
 

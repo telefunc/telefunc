@@ -2,6 +2,7 @@ export { Stack }
 
 import React from 'react'
 import iconAngular from './stack/angular.svg'
+import iconAstro from './stack/astro.svg'
 import iconBun from './stack/bun.svg'
 import iconCloudflare from './stack/cloudflareworkers.svg'
 import iconDeno from './stack/deno.svg'
@@ -11,6 +12,7 @@ import iconKysely from './stack/kysely.svg'
 import iconNest from './stack/nestjs.svg'
 import iconNext from './stack/nextdotjs.svg'
 import iconNode from './stack/nodedotjs.svg'
+import iconNuxt from './stack/nuxt.svg'
 import iconOther from './stack/other.svg'
 import iconPostgres from './stack/postgresql.svg'
 import iconPrisma from './stack/prisma.svg'
@@ -20,25 +22,25 @@ import iconRedis from './stack/redis.svg'
 import iconSolid from './stack/solid.svg'
 import iconSqlite from './stack/sqlite.svg'
 import iconSvelte from './stack/svelte.svg'
+import iconTanStack from './stack/tanstack.svg'
 import iconVike from './stack/vike.svg'
 import iconVite from './stack/vite.svg'
-import iconVue from './stack/vuedotjs.svg'
 
 const stack = [
   {
     title: 'Your framework',
     tools: [
-      { name: 'React', href: '/start', icon: iconReact },
-      { name: 'Vue', href: '/start', icon: iconVue },
-      { name: 'Svelte', href: '/start', icon: iconSvelte },
-      { name: 'Solid', href: '/start', icon: iconSolid },
-      { name: 'Angular', href: '/angular', icon: iconAngular },
-      { name: 'React Native', href: '/react-native', icon: iconReact },
       { name: 'Next.js', href: '/start', icon: iconNext },
+      { name: 'TanStack Start', href: '/start', icon: iconTanStack },
       { name: 'React Router', href: '/start', icon: iconReactRouter },
       { name: 'SvelteKit', href: '/start', icon: iconSvelte },
+      { name: 'Nuxt', href: '/start', icon: iconNuxt },
+      { name: 'Solid', href: '/start', icon: iconSolid },
+      { name: 'Astro', href: '/start', icon: iconAstro },
       { name: 'Vike', href: '/start', icon: iconVike },
+      { name: 'Angular', href: '/angular', icon: iconAngular },
       { name: 'Vite', href: '/start', icon: iconVite },
+      { name: 'React Native', href: '/react-native', icon: iconReact },
       { name: 'Any other', href: '/install', icon: iconOther },
     ],
   },

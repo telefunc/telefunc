@@ -1,43 +1,13 @@
-import { Link } from '@brillout/docpress'
+import { Link, Tabs } from '@brillout/docpress'
 
-Anyone can call your functions, even without opening your page. Give each to-do an owner and let people see and change only their own.
+Anyone can call your functions, even without opening your page. Give each to-do an owner, and let people see and change only their own.
 
-## Store the to-dos
+## Write the check once {#getcontext-wrapping}
 
-For the app from <Link href="/start" />, use [Prisma 8](https://www.prisma.io/docs/orm) and Postgres. Start with an empty Postgres database. Set `DATABASE_URL` to its connection URL in each shell you use for the app.
-
-Run these commands from the project root.
-
-```shell
-npm install @prisma/orm-postgres pg dotenv
-npm install --save-dev prisma @types/pg
-npx prisma orm init --target postgres --authoring psl --skip-install
-```
-
-In `src/prisma/contract.prisma`, keep the capabilities and replace the example models with this one.
-
-```prisma
-model Todo {
-  id     Int     @id @default(autoincrement())
-  userId String
-  text   String
-  isDone Boolean @default(false)
-}
-```
-
-Generate the types and create the table.
-
-```shell
-npx prisma contract emit
-npx prisma db init
-```
-
-## Write the check once{#getcontext-wrapping}
-
-<Link href="/getContext">`getContext()`</Link> gives you the user you passed to `serve()`. If there's no user, <Link href="/Abort">`throw Abort()`</Link> stops the call.
+<Link href="/getContext">`getContext()`</Link> gives you the user you found in <Link href="/authentication" />. If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
 
 ```ts ts-only
-// src/getSignedInUser.ts
+// getSignedInUser.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
@@ -49,36 +19,60 @@ export function getSignedInUser() {
 }
 ```
 
-Replace `src/TodoList.telefunc.ts`. Both functions get the owner's ID from your server.
+## Give each to-do an owner
+
+Replace `TodoList.telefunc.ts`. The user's ID comes from your server, never from the browser:
 
 ```ts ts-only
-// src/TodoList.telefunc.ts
+// TodoList.telefunc.ts
 // Environment: server
 
 import { getSignedInUser } from './getSignedInUser'
-import { db } from './prisma/db'
+
+const todos: { id: string; userId: string; text: string }[] = []
 
 export async function onLoad() {
   const user = getSignedInUser()
-  const todos = await db.orm.public.Todo.where({ userId: user.id }).all()
-  return todos.map((todo) => todo.text)
+  return todos.filter((todo) => todo.userId === user.id).map((todo) => todo.text) // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
   const user = getSignedInUser()
-  await db.orm.public.Todo.create({ text, userId: user.id })
-  return onLoad() // [!code highlight]
+  todos.push({ id: crypto.randomUUID(), userId: user.id, text }) // [!code highlight]
+  return onLoad()
 }
 ```
 
-`onNewTodo()` calls `onLoad()` on the server and returns the updated list to your form. Run `npm run dev` and add a to-do. The list starts empty and survives a server restart.
+`onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page. Your component stays as it is.
+
+With a database, the user's ID goes into the query:
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+await db.orm.public.Todo.where({ userId: user.id }).all()
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+await db.select().from(todos).where(eq(todos.userId, user.id))
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+```
+:::
 
 ## Send people to your login page
 
-Add these lines above `createRoot(...)` in `src/main.tsx`. One <Link href="/onAbort">`onAbort()`</Link> handles `'signed-out'` for every call.
+One <Link href="/onAbort">`onAbort()`</Link> handles `'signed-out'` for every call:
 
 ```ts ts-only
-// src/main.tsx
+// signedOut.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'
@@ -90,19 +84,24 @@ onAbort((err) => {
 })
 ```
 
+Import it in a component that every page shows: `import './signedOut'`.
+
 ## Check what they're asking for
 
-If you add a delete button, the browser sends a to-do's ID. Check that the to-do is theirs.
+To delete a to-do, the browser sends its ID. Check that the to-do is theirs:
 
 ```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
 import { Abort } from 'telefunc'
 
-export async function onDeleteTodo(id: number) {
+export async function onDeleteTodo(id: string) {
   const user = getSignedInUser()
-  const todo = await db.orm.public.Todo.first({ id })
-  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
-
-  return await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
+  const index = todos.findIndex((todo) => todo.id === id && todo.userId === user.id)
+  if (index === -1) throw Abort() // [!code highlight]
+  todos.splice(index, 1)
+  return onLoad()
 }
 ```
 
