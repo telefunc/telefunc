@@ -90,7 +90,7 @@
     "#sqlparser-wasm": {
       "types": "./src/dialects/wasm.d.ts",
       "workerd": "./dist/dialects/sqlite/wasm.workerd.js",
-      "webpack": "./dist/dialects/sqlite/wasm.webpack.js",
+      "module": "./dist/dialects/sqlite/wasm.bundled.js",
       "default": "./dist/dialects/sqlite/wasm.js"
     },
     "#libpg-query": {
@@ -100,7 +100,7 @@
     "#libpg-query-wasm": {
       "types": "./src/dialects/wasm.d.ts",
       "workerd": "./dist/dialects/postgres/wasm.workerd.js",
-      "webpack": "./dist/dialects/postgres/wasm.webpack.js",
+      "module": "./dist/dialects/postgres/wasm.bundled.js",
       "default": "./dist/dialects/postgres/wasm.js"
     }
   },
