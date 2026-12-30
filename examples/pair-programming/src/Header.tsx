@@ -2,7 +2,7 @@ export { Header, SOURCE }
 
 import { Check, ChevronDown, Command } from 'lucide-react'
 import { useState } from 'react'
-import { useMembers, useShared } from './hooks'
+import { useCode, useMembers, useShared } from './hooks'
 import { Avatar, Invite, People } from './People'
 import { PROBLEMS, type Problem } from './problems'
 import { countPassed } from './run'
@@ -101,6 +101,8 @@ type ProblemItemProps = { session: Session; problem: Problem; isOpen: boolean; o
 
 function ProblemItem({ session, problem, isOpen, onOpen }: ProblemItemProps) {
   const run = useShared(runsOf(session.progress), problem.id)
+  const code = useCode(session, problem.id)
+  const isSolved = run?.code === code && countPassed(run) === problem.tests.length
   return (
     <button
       className={
@@ -111,7 +113,7 @@ function ProblemItem({ session, problem, isOpen, onOpen }: ProblemItemProps) {
       onClick={onOpen}
     >
       {problem.title}
-      {countPassed(run) === problem.tests.length && <Check className="size-4 text-pass" aria-label="solved" />}
+      {isSolved && <Check className="size-4 text-pass" aria-label="solved" />}
     </button>
   )
 }

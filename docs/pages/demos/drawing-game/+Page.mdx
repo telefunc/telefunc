@@ -59,7 +59,7 @@ class Game {
   }
 
   private async draw(artist: Player, word: string) {
-    await Room.send(this.room.id, { identity: artist.id }, { word })
+    await Room.send(this.room.id, { identity: artist.id }, { turn: this.state.turn, word })
     await this.host.updateMeta({ phase: 'drawing', artist: artist.id, hint: hide(word, 0) })
   }
 }

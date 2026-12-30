@@ -10,6 +10,7 @@ const GAP = 24
 const CARD = { width: 352, height: 264, label: 52 }
 const TOP = 236
 const FONT = "'Gabarito Variable', sans-serif"
+const SCORE = { font: `600 26px ${FONT}`, avatar: 44, height: 56 }
 const DARK = '#17171c'
 
 /** One image with who won and every drawing of the game, on the winner's color. */
@@ -17,26 +18,28 @@ async function drawPoster(pictures: Picture[], ranking: Player[]): Promise<Blob>
   const columns = Math.min(3, Math.max(2, pictures.length))
   const rows = Math.ceil(pictures.length / columns)
   const canvas = document.createElement('canvas')
-  canvas.width = MARGIN * 2 + columns * CARD.width + (columns - 1) * GAP
-  canvas.height = TOP + rows * (CARD.height + CARD.label + GAP) + 64
   const context = canvas.getContext('2d')
   if (!context) throw new Error('This browser has no 2D canvas.')
+  canvas.width = MARGIN * 2 + columns * CARD.width + (columns - 1) * GAP
+  const scores = placeScores(context, ranking)
+  const cardsTop = TOP + scores[scores.length - 1].row * SCORE.height
+  // A new size clears the canvas and its styles
+  canvas.height = cardsTop + rows * (CARD.height + CARD.label + GAP) + 64
 
   context.fillStyle = ranking[0].color
   context.fillRect(0, 0, canvas.width, canvas.height)
   text(context, whoWon(ranking, ''), { x: MARGIN, y: 128, font: `800 84px ${FONT}` })
-  let x = MARGIN
-  for (const player of ranking) {
-    context.drawImage(await loadImage(await drawAvatar(player)), x, 164, 44, 44)
-    x += 54
-    x += text(context, `${player.name} ${player.score}`, { x, y: 195, font: `600 26px ${FONT}` }) + 28
+  for (const { player, label, x, row } of scores) {
+    const y = 164 + row * SCORE.height
+    context.drawImage(await loadImage(await drawAvatar(player)), x, y, SCORE.avatar, SCORE.avatar)
+    text(context, label, { x: x + SCORE.avatar + 10, y: y + 31, font: SCORE.font })
   }
 
   const paper = document.createElement('canvas')
   pictures.forEach(({ word, artist, shapes }, i) => {
     new Ink(paper).draw(shapes)
     const left = MARGIN + (i % columns) * (CARD.width + GAP)
-    const top = TOP + Math.floor(i / columns) * (CARD.height + CARD.label + GAP)
+    const top = cardsTop + Math.floor(i / columns) * (CARD.height + CARD.label + GAP)
     context.fillStyle = 'white'
     context.beginPath()
     context.roundRect(left, top, CARD.width, CARD.height + CARD.label, 16)
@@ -60,16 +63,32 @@ async function drawPoster(pictures: Picture[], ranking: Player[]): Promise<Blob>
   })
 }
 
+/** As many scores in a row as fit. */
+function placeScores(context: CanvasRenderingContext2D, ranking: Player[]) {
+  context.font = SCORE.font
+  let x = MARGIN
+  let row = 0
+  return ranking.map((player) => {
+    const label = `${player.name} ${player.score}`
+    const width = SCORE.avatar + 10 + context.measureText(label).width
+    if (x > MARGIN && x + width > context.canvas.width - MARGIN) {
+      x = MARGIN
+      row++
+    }
+    const place = { player, label, x, row }
+    x += width + 28
+    return place
+  })
+}
+
 type TextStyle = { x: number; y: number; font: string; align?: CanvasTextAlign }
 
-/** Returns how wide it is. */
-function text(context: CanvasRenderingContext2D, content: string, style: TextStyle): number {
+function text(context: CanvasRenderingContext2D, content: string, style: TextStyle): void {
   const { x, y, font, align = 'left' } = style
   context.font = font
   context.fillStyle = DARK
   context.textAlign = align
   context.fillText(content, x, y)
-  return context.measureText(content).width
 }
 
 async function loadImage(src: string): Promise<HTMLImageElement> {
