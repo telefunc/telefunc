@@ -37,7 +37,12 @@ onBug((err) => {
 // The Redis nodes the instances share, for the test routes below.
 let redisNodes = (): Redis[] => (redis ? [redis] : [])
 
-if (process.env.REDIS_CLUSTER_NODES) {
+if (process.env.POSTGRES_URL) {
+  const { installPostgres } = await import('@telefunc/postgres')
+  const { default: pg } = await import('pg')
+  installPostgres(new pg.Pool({ connectionString: process.env.POSTGRES_URL }))
+  console.log(`[INST=${INST}] Postgres backend installed`)
+} else if (process.env.REDIS_CLUSTER_NODES) {
   const nodes = process.env.REDIS_CLUSTER_NODES.split(',').map((entry) => {
     const separator = entry.lastIndexOf(':')
     const host = entry.slice(0, separator)

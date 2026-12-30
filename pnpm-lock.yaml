@@ -917,6 +917,9 @@ importers:
       '@tanstack/ai-react':
         specifier: ^0.7.7
         version: 0.7.15(@tanstack/ai@0.13.0)(@types/react@19.2.14)(react@19.2.4)
+      '@telefunc/postgres':
+        specifier: workspace:*
+        version: link:../../packages/postgres
       '@telefunc/redis':
         specifier: workspace:*
         version: link:../../packages/redis
@@ -929,6 +932,9 @@ importers:
       '@telefunc/yjs':
         specifier: workspace:*
         version: link:../../packages/yjs
+      '@types/pg':
+        specifier: 8.20.4
+        version: 8.20.4
       '@types/react':
         specifier: ^19.2.14
         version: 19.2.14
@@ -947,6 +953,9 @@ importers:
       hono:
         specifier: ^4.13.13
         version: 4.13.27
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       react:
         specifier: ^19.2.4
         version: 19.2.4

@@ -1,8 +1,9 @@
 export {
-  testRedisRoomCrossInstance,
-  testRedisBroadcastCrossInstance,
+  testRoomCrossInstance,
+  testBroadcastCrossInstance,
   testRedisOutages,
   testRedisAcrossServers,
+  testAcrossServers,
   testServerCrash,
   testRedisClusterReshard,
   testRedisInstallAgain,
@@ -30,9 +31,9 @@ type RoomView = {
   events: string[]
 }
 
-function testRedisRoomCrossInstance() {
-  test('room: installRedis alone delivers a publish from instance A to a joined instance B', async () => {
-    const roomId = `redis-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
+function testRoomCrossInstance() {
+  test('room: the installed backend delivers a publish from instance A to a joined instance B', async () => {
+    const roomId = `room-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const message = { kind: 'from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
@@ -78,9 +79,9 @@ function testRedisRoomCrossInstance() {
   })
 }
 
-function testRedisBroadcastCrossInstance() {
-  test('broadcast: Redis Cluster delivers a generic publish from instance A to instance B', async () => {
-    const key = `redis-cluster-broadcast-${Date.now()}-${Math.random().toString(36).slice(2)}`
+function testBroadcastCrossInstance() {
+  test('broadcast: the installed backend delivers a generic publish from instance A to instance B', async () => {
+    const key = `broadcast-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const message = { kind: 'generic-from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
@@ -215,9 +216,9 @@ function testRedisOutages() {
   })
 }
 
-function testRedisAcrossServers() {
+function testAcrossServers() {
   test("broadcast: UTF-8 text and binary frames reach another server in order, with the publisher's receipts", async () => {
-    const key = newId('redis-kinds')
+    const key = newId('kinds')
     try {
       await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
       const start = performance.now()
@@ -247,31 +248,8 @@ function testRedisAcrossServers() {
     }
   })
 
-  test('room: 1,000 members joining at once through four servers all get in, and every server counts them', async () => {
-    const roomId = newId('redis-joins')
-    const instances = ['a', 'b', 'c', 'd'] as const
-    try {
-      for (const instance of instances) await joinRoom(instance, roomId, instance.toUpperCase())
-      const joined = await Promise.all(
-        instances.map((instance) =>
-          request(instance, {
-            path: `/api/room-cross-instance/join-many?count=249&name=${instance}`,
-            roomId,
-            method: 'POST',
-          }),
-        ),
-      )
-      expect(joined.map((result) => result.joined)).deep.equal([249, 249, 249, 249])
-      await retry(30_000, async () => {
-        for (const instance of instances) expect((await view(instance, roomId)).count).toBe(1000)
-      })
-    } finally {
-      await leaveRoom([...instances], roomId)
-    }
-  })
-
   test("room: members on two servers see each other's meta, the room's meta, frames and wants alike", async () => {
-    const roomId = newId('redis-agree')
+    const roomId = newId('agree')
     try {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
@@ -316,6 +294,33 @@ function testRedisAcrossServers() {
       })
     } finally {
       await leaveRoom(['a', 'b'], roomId)
+    }
+  })
+}
+
+function testRedisAcrossServers() {
+  testAcrossServers()
+
+  test('room: 1,000 members joining at once through four servers all get in, and every server counts them', async () => {
+    const roomId = newId('redis-joins')
+    const instances = ['a', 'b', 'c', 'd'] as const
+    try {
+      for (const instance of instances) await joinRoom(instance, roomId, instance.toUpperCase())
+      const joined = await Promise.all(
+        instances.map((instance) =>
+          request(instance, {
+            path: `/api/room-cross-instance/join-many?count=249&name=${instance}`,
+            roomId,
+            method: 'POST',
+          }),
+        ),
+      )
+      expect(joined.map((result) => result.joined)).deep.equal([249, 249, 249, 249])
+      await retry(30_000, async () => {
+        for (const instance of instances) expect((await view(instance, roomId)).count).toBe(1000)
+      })
+    } finally {
+      await leaveRoom([...instances], roomId)
     }
   })
 

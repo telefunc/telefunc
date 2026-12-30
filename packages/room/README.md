@@ -1,6 +1,6 @@
 # `@telefunc/room`
 
-Add presence, messages, and media tracks to your Telefunc app. Run rooms across servers with [Redis](https://telefunc.com/redis) or [Cloudflare Workers](https://telefunc.com/stream/cloudflare).
+Add presence, messages, and media tracks to your Telefunc app. Run rooms across servers with [Redis](https://telefunc.com/redis), [Postgres](https://telefunc.com/postgres) or [Cloudflare Workers](https://telefunc.com/stream/cloudflare).
 
 ## Install
 

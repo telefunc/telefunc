@@ -1,0 +1,48 @@
+# Only A and B take part in the cross-server tests. Caddy pins requests to either one.
+configs:
+  caddyfile:
+    content: |
+      localhost {
+          tls internal
+          @second query bench_instance=b
+          handle @second {
+              reverse_proxy playground-b:3000
+          }
+          handle {
+              reverse_proxy playground-a:3000
+          }
+      }
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  playground-a: &server
+    environment:
+      REDIS_URL: !reset null
+      POSTGRES_URL: postgres://postgres:test@postgres/postgres
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+  playground-b: *server
+
+  proxy:
+    depends_on: !override
+      playground-a:
+        condition: service_healthy
+      playground-b:
+        condition: service_healthy
+
+  redis: &unused
+    profiles: [unused]
+  playground-c: *unused
+  playground-d: *unused
+  playground-e: *unused
+  playground-f: *unused
