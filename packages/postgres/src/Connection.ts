@@ -53,6 +53,7 @@ class Connection {
   private alarm?: ReturnType<typeof setTimeout>
   private due = Infinity
   private idle?: ReturnType<typeof setTimeout>
+  private heartbeat?: ReturnType<typeof setInterval>
   private installed = false
   notify = (_channel: string, _lane: string) => {}
   disconnected = () => {}
@@ -133,6 +134,7 @@ class Connection {
       this.listener = session
       this.installed = true
       this.collectLater()
+      this.heartbeat = unrefTimer(setInterval(() => void this.checkListener(session), 30_000))
       this.idle = unrefTimer(setTimeout(() => this.disconnect(), 0))
       return session
     } catch (error) {
@@ -152,7 +154,17 @@ class Connection {
     await session.execute(`unlisten ${probe}`)
   }
 
+  // A quiet connection can stop carrying notifications without a socket error.
+  private async checkListener(session: Session): Promise<void> {
+    try {
+      await session.execute('select 1')
+    } catch {
+      if (this.listener === session) this.disconnect()
+    }
+  }
+
   disconnect(): void {
+    clearInterval(this.heartbeat)
     clearTimeout(this.idle)
     const session = this.listener
     this.listener = undefined
