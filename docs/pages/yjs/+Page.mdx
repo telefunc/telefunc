@@ -68,9 +68,9 @@ In `load`, read from your primary database and return the bytes you stored, or `
 A room is about people: it knows who's here, and carries their chat messages and mouse pointers. A document is what they edit. One room can hold many documents:
 
 ```text
-Room board:7            Ana and Ben, their chat and pointers
-├─ Document card:41     Ana has it open
-└─ Document card:42     Ana and Ben have it open
+Room board:7         Ana, Ben, chat
+├─ Document card:41  open by Ana
+└─ Document card:42  open by both
 ```
 
 Joining a room doesn't load its documents. A page gets a document when it opens it.
