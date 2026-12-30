@@ -33,7 +33,10 @@ type Waiting = {
   madeAt: number
 }
 
-const publish = 'select telefunc.publish($1, $2, $3::text::jsonb, $4, $5) as value'
+type Kept = { key: string; token: string; bytes: number; until: number }
+type Budget = { bytes: number; messages: Set<Kept> }
+
+const publish = 'select telefunc.publish($1, $2, $3::text::jsonb, $4, $5, $6::text::jsonb) as value'
 
 class Sends {
   private number = 0
@@ -41,9 +44,8 @@ class Sends {
   private held = 0
   private busy = false
   private outage?: Outage
-  private recent = { total: 0, routes: new Map<string, number>() }
-  private older = { total: 0, routes: new Map<string, number>() }
-  private since = performance.now()
+  private readonly kept: Budget = { bytes: 0, messages: new Set() }
+  private readonly keys = new Map<string, Budget>()
 
   constructor(
     private readonly connection: Connection,
@@ -126,20 +128,19 @@ class Sends {
   private async publish(batch: Waiting[], { reliable, madeAt }: Waiting): Promise<CommitResult[]> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
-    const frames = JSON.stringify(
-      batch.map(({ frame, bytes }) => {
-        if (reliable) frame.keep = this.keep(frame, bytes - PENDING_OVERHEAD + 128)
-        return frame
-      }),
-    )
     let uncertain = false
     if (this.outage && reconnectTimeout > 0 && performance.now() >= this.outage.expiresAt(madeAt)) {
       throw failure(null)
     }
+    const evicted: string[] = []
+    if (reliable && reconnectTimeout) this.keep(batch, evicted)
+    const frames = JSON.stringify(batch.map((item) => item.frame))
+    const args = [this.connection.server, number, frames, String(reconnectTimeout)]
+    const drop = JSON.stringify(evicted)
     for (;;) {
       try {
-        const args = [this.connection.server, number, frames, String(reconnectTimeout), String(uncertain)]
-        const results = await this.connection.query<CommitResult[] | null>(publish, args, true)
+        const params = [...args, String(uncertain), drop]
+        const results = await this.connection.query<CommitResult[] | null>(publish, params, true)
         if (!results)
           throw new BackendError({
             code: 'failed',
@@ -163,24 +164,39 @@ class Sends {
     }
   }
 
-  // The last two windows cover a whole reconnect timeout even just after a turn.
-  private keep(frame: Frame, bytes: number): number {
+  // The newest messages fit first. A message leaves both budgets when either one fills.
+  private keep(batch: Waiting[], evicted: string[]): void {
     const { reconnectTimeout, maxMemory, maxKeyMemory } = getBroadcastConfig()
-    if (!reconnectTimeout) return 0
     const now = performance.now()
-    const age = now - this.since
-    if (age >= reconnectTimeout) {
-      this.older = this.recent
-      if (age >= 2 * reconnectTimeout) this.older = { total: 0, routes: new Map() }
-      this.recent = { total: 0, routes: new Map() }
-      this.since = now
+    for (const { frame, bytes } of batch) {
+      const size = bytes - PENDING_OVERHEAD + 128
+      if (size > maxKeyMemory || size > maxMemory) continue
+      const key = frame.name + frame.kind
+      const route = this.keys.get(key) ?? { bytes: 0, messages: new Set<Kept>() }
+      this.keys.set(key, route)
+      frame.keep = reconnectTimeout
+      frame.token ??= crypto.randomUUID()
+      const message = { key, token: frame.token, bytes: size, until: now + reconnectTimeout }
+      for (const budget of [route, this.kept]) {
+        budget.messages.add(message)
+        budget.bytes += size
+      }
+      this.trim(route, maxKeyMemory, now, evicted)
+      this.trim(this.kept, maxMemory, now, evicted)
     }
-    const key = frame.name + frame.kind
-    if (this.older.total + this.recent.total + bytes > maxMemory) return 0
-    const count = (this.recent.routes.get(key) ?? 0) + bytes
-    if (count + (this.older.routes.get(key) ?? 0) > maxKeyMemory) return 0
-    this.recent.total += bytes
-    this.recent.routes.set(key, count)
-    return reconnectTimeout
+  }
+
+  private trim(budget: Budget, limit: number, now: number, evicted: string[]): void {
+    for (const message of budget.messages) {
+      if (message.until > now && budget.bytes <= limit) break
+      const route = this.keys.get(message.key)
+      if (!route) continue
+      for (const list of [route, this.kept]) {
+        list.messages.delete(message)
+        list.bytes -= message.bytes
+      }
+      if (!route.bytes) this.keys.delete(message.key)
+      if (message.until > now) evicted.push(message.token)
+    }
   }
 }

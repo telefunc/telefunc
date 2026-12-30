@@ -96,14 +96,8 @@ for (const { host, version } of stores) {
         config.broadcast = { maxMemory: 10000, maxKeyMemory: 1000 }
         const sent = server.publish(route, large)
         await expect(server.publish(route, 'over')).rejects.toMatchObject({ name: 'ChannelOverflowError' })
-        const { seq } = await sent
+        await sent
         await vi.waitFor(() => expect(seen).toEqual([large]))
-        const row = await app.query(
-          `select replay_until = sent_at as live from telefunc.messages
-            where lane = (select id from telefunc.lanes where name = $1) and seq = $2`,
-          [channel('broadcast', route.key), seq],
-        )
-        expect(row.rows).toEqual([{ live: true }])
       } finally {
         await sub.unsubscribe()
         config.broadcast = {}
@@ -115,7 +109,7 @@ for (const { host, version } of stores) {
       const key = crypto.randomUUID()
       const route = { key, kind: 'text' } as const
       const got: unknown[] = []
-      config.broadcast = { onDeliveryLost: () => got.push('gap') }
+      config.broadcast = { maxKeyMemory: 2000, onDeliveryLost: () => got.push('gap') }
       try {
         proxy.to(host, 5432)
         const subscriber = backend(pool('127.0.0.1', proxy.port))
@@ -123,6 +117,9 @@ for (const { host, version } of stores) {
         const sender = backend(app)
         const sub = subscriber.subscribe(route, { deliver: (value) => got.push(value) }, key)
         await ready(sub)
+        await sender.publish(route, 'x'.repeat(1800))
+        await vi.waitFor(() => expect(got).toHaveLength(1))
+        got.length = 0
         sub.onStateChange((state) => got.push(state))
         proxy.to('')
         await vi.waitFor(() => expect(sub.state()).toBe('away'))

@@ -37,6 +37,7 @@ create unlogged table telefunc.messages (
   primary key (lane, seq)
 );
 create index on telefunc.messages (expires_at);
+create index on telefunc.messages (token) where token is not null;
 
 create unlogged table telefunc.senders (
   server uuid primary key,
@@ -152,7 +153,7 @@ begin
 end $$;`
 
 const publish = `
-create function telefunc.publish(sender uuid, number bigint, frames jsonb, replay_ms bigint, retry boolean)
+create function telefunc.publish(sender uuid, number bigint, frames jsonb, replay_ms bigint, retry boolean, evicted jsonb)
 returns jsonb language plpgsql as $$
 declare
   last_send telefunc.senders;
@@ -180,6 +181,10 @@ begin
     perform pg_advisory_xact_lock(lock_id);
   end loop;
   results := telefunc.append(frames, telefunc.milliseconds(), replay_ms);
+  if jsonb_array_length(evicted) > 0 then
+    update telefunc.messages set replay_until = sent_at, expires_at = sent_at + 10000
+      where token in (select jsonb_array_elements_text(evicted)::uuid);
+  end if;
   update telefunc.senders set batch = number, answers = results,
     expires_at = telefunc.milliseconds() + replay_ms + 60000 where server = sender;
   perform telefunc.collect(jsonb_array_length(frames) + 10);
