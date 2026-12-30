@@ -1,8 +1,7 @@
 export { addAsyncGeneratorInterface }
 
 import { addAsyncGeneratorMethods } from '../../utils/addAsyncGeneratorMethods.js'
-import { assertUsage } from '../../utils/assert.js'
-import { isAsyncGenerator } from '../../utils/isAsyncGenerator.js'
+import { toAsyncGenerator } from '../../utils/toAsyncGenerator.js'
 import { setAbortController } from '../abort.js'
 import { setCloseHandlers } from '../close.js'
 
@@ -11,10 +10,9 @@ import { setCloseHandlers } from '../close.js'
 function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: AbortController) {
   // Single execution path: resolves to the real generator once the HTTP response is parsed.
   const resolvedGen: Promise<AsyncGenerator<unknown>> = (async () => {
-    const returnValue = await promise
-    assertUsage(isAsyncGenerator(returnValue), '`for await...of` can only be used for an async generator telefunction')
-    setAbortController(returnValue, abortController)
-    return returnValue
+    const generator = toAsyncGenerator(await promise)
+    setAbortController(generator, abortController)
+    return generator
   })()
 
   // Register close handler synchronously so close(promise) works immediately,
