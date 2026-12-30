@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and the first HTML already holds your data.
+If your server renders your pages, call your telefunction there too. On the server, that's a normal function call. So the first HTML already holds your data, and the page doesn't need a second request to get it.
 
 ## Pass the data to your component{#pass-the-data}
 
@@ -353,3 +353,7 @@ export default function Refresh() {
   return null
 }
 ```
+
+## Pre-rendered pages{#pre-rendering}
+
+If you pre-render a page (SSG), `onLoad()` runs once, while you build your app. The HTML holds the data of that moment, and nobody is signed in yet. So pre-render only what is the same for everyone, and load the rest in your component.
