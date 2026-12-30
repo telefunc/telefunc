@@ -24,6 +24,8 @@ create table telefunc.cells (
 create index on telefunc.cells (inc, lapses_at) where lapses_at is not null;
 -- A key can be too long for a btree entry. Break ties on the full key when reading a page.
 create index on telefunc.cells (inc, left(key, 64)) where not expiring;
+-- Without these, Postgres sorts every cell of a prefix to read one page.
+create statistics telefunc.cell_prefixes on (left(key, 64)) from telefunc.cells;
 create index on telefunc.cells (expires_at) where expires_at is not null;
 
 create table telefunc.directory (
