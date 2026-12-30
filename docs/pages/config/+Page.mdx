@@ -20,7 +20,7 @@ config.headers = { Authorization: `Bearer ${token}` }
 | <Link href="#fetch">`fetch`</Link> | Your own function to send the requests |
 | <Link href="/transport">`stream.transport`, `channel.transports`</Link> | How streams and channels travel |
 
-To set one for a single call, use <Link href="/withContext">`withContext()`</Link>. A <Link href="/createClient">`createClient()`</Link> client has its own `url`, `headers` and `fetch`.
+For one call, change the URL, the headers or the transports with <Link href="/withContext">`withContext()`</Link>. A <Link href="/createClient">`createClient()`</Link> client has its own `url`, `headers` and `fetch`.
 
 ### `telefuncUrl`
 
@@ -111,7 +111,7 @@ Set `config.shield = false` to disable both. In your server file this turns off 
 
 **Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
 
-Your server logs each call whose arguments have the wrong <Link href="/validation">type</Link>. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
+Your server logs each call from a page whose arguments have the wrong <Link href="/validation">type</Link>. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
 
 A schema's own error messages are logged in production too. If yours repeat what the user typed, turn it off there:
 

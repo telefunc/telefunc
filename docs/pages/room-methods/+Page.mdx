@@ -135,7 +135,7 @@ Each entry has the `track`, its `watchers`, and a `watcherCount` that includes p
 
 ## Load messages without a gap{#tail}
 
-A message can arrive while your telefunction is still loading the history. With `tail: true`, the room keeps it for the page, unless it was sent on a named track:
+A message can arrive while your telefunction is still loading the history. With `tail: true`, the room keeps it until the page subscribes, for up to a minute, unless it was sent on a named track:
 
 ```ts
 const room = await Room.getOrCreate('lobby', { tail: true })

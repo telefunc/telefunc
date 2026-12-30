@@ -63,7 +63,8 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
   let rowCount = 0
   for await (const row of readRows(file)) {
     await db.orm.public.Customer.create(row)
-    onProgress(++rowCount)
+    rowCount++
+    if (rowCount % 100 === 0) await onProgress(rowCount) // [!code highlight]
   }
   return rowCount
 }
@@ -75,7 +76,7 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
 
 import { onImport } from './Import.telefunc'
 
-const count = await onImport(file, (n) => setStatus(`Importing row ${n}`))
+const count = await onImport(file, (n) => setStatus(`Imported ${n} customers so far`))
 setStatus(`Finished importing ${count} customers`)
 ```
 

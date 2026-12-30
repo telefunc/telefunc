@@ -14,7 +14,7 @@ import { onBug } from 'telefunc'
 onBug((err) => Sentry.captureException(err))
 ```
 
-It's called for each error a telefunction throws, other than <Link href="/Abort">`throw Abort()`</Link>, and for errors in Telefunc itself.
+It's called for each error of a call from a page, other than <Link href="/Abort">`throw Abort()`</Link>, and for errors in Telefunc itself. If you call a telefunction from your own server code, you get its error there.
 
 The browser only learns that something went wrong, never what.
 

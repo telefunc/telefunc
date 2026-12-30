@@ -2,7 +2,7 @@ import { Link, Tabs } from '@brillout/docpress'
 import VikePage from './VikePage.mdx'
 import VitePage from './VitePage.mdx'
 
-You write a function in a `.telefunc.ts` file. Your component imports it and calls it, and it runs on your server. Telefunc makes the request for you, so you write no API route and no `fetch()`.
+You write a function in a `.telefunc.ts` file. Your component imports it and calls it, and it runs on your server. Telefunc makes the request for you, so you don't write an API route and a `fetch()` for each function.
 
 You add Telefunc to your app once, and the rest of your app stays as it is.
 
@@ -371,7 +371,15 @@ With [Analog](https://analogjs.org), these two files are all you need:
 ```ts ts-only
 // vite.config.ts
 
-plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
+import analog from '@analogjs/platform'
+import angular from '@analogjs/vite-plugin-angular'
+import nitro from '@analogjs/vite-plugin-nitro'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
+})
 ```
 
 ```ts ts-only

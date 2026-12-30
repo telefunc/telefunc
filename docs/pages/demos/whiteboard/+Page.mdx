@@ -22,7 +22,7 @@ The editor is [Excalidraw](https://github.com/excalidraw/excalidraw), an open-so
 // Environment: server
 
 export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => {
-  const room = await Room.getOrCreate(boardId)
+  const room: BoardRoom = await Room.getOrCreate(boardId)
   Room.allow(room, { presence: true })
   const board = await Board.open(room)
   const me = await room.join({ meta: { name: unusedName(room) } })

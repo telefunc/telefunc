@@ -121,7 +121,8 @@ Give the client its URL:
 // Environment: client
 
 export const api = createClient<Telefunctions>({
-  url: 'https://api.example.com/_telefunc'
+  url: 'https://api.example.com/_telefunc',
+  fetch: (url, options) => fetch(url, { ...options, credentials: 'include' }), // Sends the cookie
 })
 ```
 
@@ -131,7 +132,7 @@ And let your frontend's domain in, before `app.use()`:
 // server/src/main.ts
 // Environment: server
 
-app.enableCors({ origin: 'https://app.example.com' })
+app.enableCors({ origin: 'https://app.example.com', credentials: true })
 ```
 
 ### Next

@@ -45,6 +45,8 @@ export async function onNewTodo(text: string) {
 
 `onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page. Your component stays as it is.
 
+If you wrote your functions in <Link href="/start/object">one object</Link>, change them there, and keep `shield()` around `onNewTodo()`.
+
 With a database, the user's ID goes into the query:
 
 <Tabs choice={'orms'} />
@@ -111,7 +113,7 @@ export async function onDeleteTodo(id: string) {
 }
 ```
 
-Show a button next to each to-do:
+Import `onDeleteTodo` next to `onNewTodo`, and show a button next to each to-do:
 
 <Tabs choice={'uiFrameworks'} />
 

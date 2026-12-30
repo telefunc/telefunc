@@ -17,7 +17,7 @@ onAbort((err) => {
 
 `abortValue` is what you passed to `throw Abort('signed-out')` on the server. Import the file where your app starts.
 
-Other errors don't call it. See <Link href="/error-handling" />.
+It also runs when the page itself cancels a call, with `undefined` as the `abortValue`. Other errors don't call it. See <Link href="/error-handling" />.
 
 ## See also
 

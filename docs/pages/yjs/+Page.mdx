@@ -328,12 +328,12 @@ Doc.allow(doc, {
 
 Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page. The chat and the pointers follow <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>, so someone who only reads the document can still chat.
 
-If your `edit` function refuses an edit, or the edit exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the page undoes it and keeps syncing. Tell the user with `doc.onError()`:
+If your `edit` function refuses an edit, or the edit exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the page undoes it, with what the user typed after it, and keeps syncing. Tell them with `doc.onError()`:
 
 ```ts
 // Environment: client
 
-doc.onError(() => toast('Your last change was undone'))
+doc.onError(() => toast('Your last changes were undone'))
 ```
 
 ### Moderate what people write

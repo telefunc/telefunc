@@ -105,7 +105,7 @@ Call it first in each function that needs a user. See <Link href="/authenticatio
 Your generator stays the same:
 
 ```ts ts-only
-// With tRPC
+// With tRPC, and an httpSubscriptionLink()
 
 onPostAdd: publicProcedure.subscription(async function* ({ signal }) {
   for await (const [post] of on(events, 'add', { signal })) yield post

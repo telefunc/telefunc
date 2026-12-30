@@ -27,7 +27,12 @@ End the query with `.live()`:
 // Environment: server
 
 getTasks: shield(z.string(), (boardId) =>
-  db().select(boardColumns).from(tasks).where(eq(tasks.boardId, boardId)).live(), // [!code highlight]
+  db()
+    .select(boardColumns)
+    .from(tasks)
+    .where(eq(tasks.boardId, boardId))
+    .orderBy(tasks.position)
+    .live(), // [!code highlight]
 ),
 ```
 
@@ -99,8 +104,8 @@ openTask: shield(z.string(), async (id) => {
   const doc = await Doc.open({
     room,
     name: row.id,
-    load: () => loadTaskDoc(row.id),
-    save: (bytes) => saveTaskDoc(row.id, bytes),
+    load: () => loadTaskDoc(db(), row.id),
+    save: (bytes) => saveTaskDoc(db(), row.id, bytes),
   })
   Doc.allow(doc, { edit: true })
   return doc // [!code highlight]

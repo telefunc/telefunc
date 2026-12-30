@@ -184,15 +184,19 @@ export default function Home({ loaderData: todos }: Route.ComponentProps) {
 // app/page.tsx
 // Environment: server
 
-import { connection } from 'next/server'
+import { headers } from 'next/headers'
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../auth'
 import { onLoad } from './TodoList.telefunc'
 
 export default async function Page() {
-  await connection() // Load at each request
-  const todos = await onLoad() // [!code highlight]
+  const user = await getUser(await headers())
+  const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
+
+`getUser()` is yours, from <Link href="/authentication" />.
 :::
 
 :::Choice{id="Angular"}
@@ -535,7 +539,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 Add TanStack Query to your layout once:
 
 ```shell
-npm install @tanstack/react-query @tanstack/react-query-next-experimental
+npm install @tanstack/react-query
 ```
 
 ```tsx ts-only
@@ -545,16 +549,11 @@ npm install @tanstack/react-query @tanstack/react-query-next-experimental
 'use client'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ReactQueryStreamedHydration } from '@tanstack/react-query-next-experimental'
 import { type ReactNode, useState } from 'react'
 
 export default function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient())
-  return (
-    <QueryClientProvider client={queryClient}>
-      <ReactQueryStreamedHydration>{children}</ReactQueryStreamedHydration>
-    </QueryClientProvider>
-  )
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 }
 ```
 
@@ -576,7 +575,24 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 ```
 
-Then wrap your function with `watch()`:
+Load the list on your server, and continue with `watch()` in the browser:
+
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { headers } from 'next/headers'
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../auth'
+import TodoList from './TodoList'
+import { onLoad } from './TodoList.telefunc'
+
+export default async function Page() {
+  const user = await getUser(await headers())
+  const live = await provideTelefuncContext({ user }, () => onLoad())
+  return <TodoList initialTodos={live.data} /> // [!code highlight]
+}
+```
 
 ```tsx ts-only
 // app/TodoList.tsx
@@ -584,29 +600,19 @@ Then wrap your function with `watch()`:
 
 'use client'
 
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { onLoad } from './TodoList.telefunc'
 
-export default function TodoList() {
-  const { data: todos } = useSuspenseQuery({
+type Props = { initialTodos: { id: number; text: string }[] }
+
+export default function TodoList({ initialTodos }: Props) {
+  const { data: todos } = useQuery({
     queryKey: ['todos'],
-    queryFn: watch(onLoad), // [!code highlight]
+    queryFn: watch(onLoad), // [!code highlight:2]
+    initialData: initialTodos,
   })
   return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
-```
-
-```tsx ts-only
-// app/page.tsx
-// Environment: server
-
-import { connection } from 'next/server'
-import TodoList from './TodoList'
-
-export default async function Page() {
-  await connection() // Load at each request
-  return <TodoList />
 }
 ```
 :::

@@ -64,32 +64,38 @@ Close everything the telefunction returned to this page: rooms, documents, chann
 // Auction.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
 export async function onOpenAuction(auctionId: string) {
   const { close, onClose } = getContext()
+  const room = await Room.get(auctionId)
+  if (!room) throw Abort('auction-ended')
   const stopWatching = onAuctionEnd(auctionId, () => close()) // [!code highlight]
   onClose(stopWatching)
-  return { room: await Room.get(auctionId) }
+  return { room }
 }
 ```
 
-It's a normal end. What you already sent still arrives, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed. Await it only after the telefunction returned, for example in a callback as above.
+It's a normal end. What you already sent still arrives, also the promises and files that aren't finished yet, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed. Await it only after the telefunction returned, for example in a callback as above.
 
 Other pages stay connected. To close a room for everyone, use <Link href="/room-methods">`Room.close()`</Link>.
 
 ## `abort()`
 
-A hard stop, with a reason for the page. It does the same as <Link href="/Abort">`throw Abort(value)`</Link>, and you can call it from anywhere on your server:
+A hard stop, with a reason for the page. The page gets the same as with <Link href="/Abort">`throw Abort(value)`</Link>, and you can call it later, from anywhere on your server:
 
 ```ts
 // Auction.telefunc.ts
 // Environment: server
 
-const { user, abort, onClose } = getContext()
-const stopWatching = onBan(user.id, () => abort('banned'))
-onClose(stopWatching)
+export async function onOpenAuction(auctionId: string) {
+  const user = getSignedInUser()
+  const { abort, onClose } = getContext()
+  const stopWatching = onBan(user.id, () => abort('banned')) // [!code highlight]
+  onClose(stopWatching)
+  // …
+}
 ```
 
 On the page, `room.onClose(err)` gets an `Abort` with `'banned'` in `err.abortValue`.

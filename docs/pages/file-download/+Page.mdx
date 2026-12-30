@@ -21,7 +21,8 @@ export async function onCreateInvoice(orderId: number) {
 import { onCreateInvoice } from './Invoice.telefunc'
 
 const invoice = await onCreateInvoice(orderId)
-window.open(URL.createObjectURL(invoice))
+invoiceLink.href = URL.createObjectURL(invoice)
+invoiceLink.download = invoice.name
 ```
 
 ## Return a large file{#passthrough}
@@ -54,8 +55,10 @@ export async function onDownloadVideo(key: string) {
 
 import { onDownloadVideo } from './Video.telefunc'
 
-const video = await onDownloadVideo('launch.mp4')
-await video.saveToDisk()
+saveButton.onclick = async () => {
+  const video = await onDownloadVideo('launch.mp4')
+  await video.saveToDisk()
+}
 ```
 
 `download()` also takes a `File` or `Blob`, when you want to show the progress of one.
@@ -91,9 +94,9 @@ player.src = URL.createObjectURL(file)
 
 The three `saveTo…()` methods return the saved file. A download can be read once, so use that file when you need it again.
 
-`saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files in every browser, call `saveToDisk({ mode: 'opfs' })`, which collects it on the disk. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
+`saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files, call `saveToDisk({ mode: 'opfs' })` on an HTTPS site: it collects them on the disk in every browser. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
 
-As soon as the call returns, you can read the `type` and `size`, and the `name` and `lastModified` of a `File` or a stream. A stream's `size` is 0 unless you pass it to `download()`. `loaded` is the number of bytes so far.
+As soon as the call returns, you can read the `type` and `size`. A `File`, or a stream with a `name`, also has its `name` and `lastModified`. A stream's `size` is 0 unless you pass it to `download()`. `loaded` is the number of bytes so far.
 
 {/*
 TODO/after-merge: remove & update TO-DO

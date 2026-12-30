@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-Telefunc checks what the browser sends before your function runs. Your TypeScript types are enough for that: `onNewTodo(text: string)` refuses a number, in development and in production.
+Telefunc checks what the browser sends before your function runs. With Telefunc's plugin, your TypeScript types are enough for that: `onNewTodo(text: string)` refuses a number, in development and in production.
 
 A type can't say "not empty" or "a valid email address". For rules like these, use a schema.
 
@@ -225,7 +225,7 @@ try {
 }
 ```
 
-Each issue has the `message` and the `path` of the field, here `['name']`.
+Each issue has the `message` and the `path` of the field, here `['name']`. Its `argument` tells you which argument was wrong, starting at 0.
 
 ## Several arguments
 

@@ -21,8 +21,8 @@ export async function onAccept(code: string) {
 // Environment: client
 
 const { error, team } = await onAccept(code)
-if (error) showMessage(error)
-else openTeam(team)
+if (team) openTeam(team)
+else showMessage(error)
 ```
 
 ## The user may not do it: `throw Abort()`{#abort}
@@ -84,7 +84,7 @@ try {
 |---|---|
 | `return { error }` | The object you returned |
 | `throw Abort(value)` | Throws an `Abort`, with your value in `err.abortValue` |
-| An argument <Link href="/validation">doesn't fit</Link>, so your function doesn't run | Throws a `ShieldValidationError`, with the messages of your schema in `err.issues` |
+| An argument <Link href="/validation">doesn't fit</Link>, so your function doesn't run | Throws a `ShieldValidationError`. If a schema refused it, `err.issues` has its messages |
 | Any other error | Throws an `Error` without details |
 | The browser can't reach your server | Throws a `NetworkError` |
 

@@ -217,7 +217,7 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 
 ### What arrives{#delivery}
 
-Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`. `seq` goes up by 1 with each message of a key, text and binary together. When it skips, a message may be missing.
+Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`. While someone listens, `seq` goes up by 1 with each message of the key, text and binary together. When it skips, a message may be missing.
 
 To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
 
@@ -249,16 +249,16 @@ If the channel can't catch up, it closes with a `NetworkError`. Call your telefu
 
 ## Errors
 
-`send()` and `publish()` reject with these errors, and `onClose(err)` gets the ones that close the channel:
+`await channel.send()` and `await channel.publish()` throw these errors, and `onClose(err)` gets the ones that close the channel:
 
 | Error | When | Channel state | Recovery |
 |---|---|---|---|
 | `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Closed | Inspect `err.abortValue` |
 | `NetworkError` (`isChannel: true`) | Offline longer than `reconnectTimeout`, or missed messages that can't be resent | Closed | Recreate if needed |
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
-| `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
+| `ChannelOverflowError` | A `send()` or `publish()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that one failed; `await` each for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
-| `BackendError` (`publish()`) | Postgres or Redis couldn't run the publish | Open | See <Link href="/redis#errors">its codes</Link> |
+| `BackendError` on your server, `Error` in the browser (`publish()`) | Postgres or Redis couldn't run the publish, or couldn't confirm it | Open | On your server, see <Link href="/redis#errors">its codes</Link> |
 
 After a normal `close()`, `onClose()` gets `null`.
 

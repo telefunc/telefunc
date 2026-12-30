@@ -13,6 +13,8 @@ You keep your database and your ORM. There's no hosted service or paid tier.
 npm install @telefunc/live
 ```
 
+If you wrote your functions in <Link href="/start/object">one object</Link>, also add `import '@telefunc/live/wire'` to `api.ts`.
+
 ## 2. Wrap your database
 
 Do this once, where your app creates it:
@@ -34,7 +36,7 @@ Do this once, where your app creates it:
 
 ## 3. Return a live query
 
-The examples read a table of to-dos, each with a numeric `id`, the `userId` of its owner and a `text`. <Link href="/authentication" /> puts the `user` into `getContext()`.
+The examples read a table of to-dos. Each has a numeric `id` that the database gives it, the `userId` of its owner, a `text`, and `isDone`, which is `false` at first. <Link href="/authentication" /> puts the `user` into `getContext()`.
 
 <Tabs choice={'orms'} />
 

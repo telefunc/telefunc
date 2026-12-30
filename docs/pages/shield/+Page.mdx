@@ -35,17 +35,17 @@ export async function onGreet({ name }: { name: string }) {
 }
 ```
 
-A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`, whether it comes from a page or from your own server code. The <Link href="/config#log">server log</Link> tells you which argument failed. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
+A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`, whether it comes from a page or from your own server code. For a call from a page, the <Link href="/config#log">server log</Link> tells you which argument failed. For a call from your own server code, the error does. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
 
 The generated checks leave out fields that the type doesn't declare, and refuse non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
 
-<Link href="/start/object">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise, a page can't call it with arguments.
+<Link href="/start/object">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise, a page can't call it with arguments. The same goes for a function that you return to the page.
 
 ### When a type depends on another argument
 
 Telefunc checks each argument separately, using the constraint of a type parameter. If `value` must match `key`, pass both in one object and check them together with a schema.
 
-If Telefunc can't resolve an argument type such as `Pick<User, Key>`, the build names the argument. Use a concrete type such as `Pick<User, 'id'>` or give the function a schema. For a returned function, the server refuses calls it can't check.
+If Telefunc can't resolve an argument type such as `Pick<User, Key>`, the build fails and names the argument. Use a concrete type such as `Pick<User, 'id'>` or give the function a schema. For a returned function, the server refuses calls it can't check.
 
 ## Built-in types
 
