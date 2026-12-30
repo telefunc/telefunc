@@ -3,7 +3,7 @@ export { Tests, RunBar }
 import { Check, Dot, Play, Square, X } from 'lucide-react'
 import { m } from 'motion/react'
 import type { Problem, Test } from './problems'
-import { isSolved } from './run'
+import { countPassed } from './run'
 import type { Run } from './shared'
 import { Button } from './ui/button'
 import { Kbd } from './ui/kbd'
@@ -88,22 +88,23 @@ type RunBarProps = {
 
 /** How the last run went, and the button for the next one. */
 function RunBar({ problem, run, isRunning, isOutdated, isConnected, onRun, onStop, onNext }: RunBarProps) {
-  const isDone = isSolved(problem, run) && !isOutdated
-  const passed = run?.results.filter((result) => result.passed).length ?? 0
+  const passed = countPassed(run)
+  const total = problem.tests.length
+  const isDone = passed === total && !isOutdated
   return (
     <section className="shrink-0 border-t border-line" aria-label="Run">
       <div className="h-0.5" aria-hidden="true">
         <m.div
           className="h-full origin-left bg-pass"
           initial={false}
-          animate={{ scaleX: passed / problem.tests.length }}
+          animate={{ scaleX: passed / total }}
           transition={{ type: 'spring', stiffness: 220, damping: 30 }}
         />
       </div>
       <div className="flex items-center gap-2 px-4 py-2.5">
         <div className="min-w-0 flex-1" role="status">
           <strong className="block truncate font-semibold data-done:text-pass" data-done={isDone || undefined}>
-            {headline(problem, run, isRunning)}
+            {headline(run, isRunning, passed, total)}
           </strong>
           <span className="block truncate text-xs text-soft">{detail(run, isRunning, isOutdated)}</span>
         </div>
@@ -123,14 +124,13 @@ function RunBar({ problem, run, isRunning, isOutdated, isConnected, onRun, onSto
   )
 }
 
-function headline({ tests }: Problem, run: Run | undefined, isRunning: boolean): string {
+function headline(run: Run | undefined, isRunning: boolean, passed: number, total: number): string {
   if (!run) return 'Not run yet'
   if (isRunning) return 'Running'
   if (run.status === 'failed') return "The code doesn't run"
   if (run.status !== 'finished') return 'Stopped'
-  const passed = run.results.filter((result) => result.passed).length
-  if (passed === tests.length) return `All ${passed} tests pass`
-  return `${passed} of ${tests.length} tests pass`
+  if (passed === total) return `All ${passed} tests pass`
+  return `${passed} of ${total} tests pass`
 }
 
 function detail(run: Run | undefined, isRunning: boolean, isOutdated: boolean): string {

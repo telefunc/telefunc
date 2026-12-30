@@ -3,7 +3,7 @@ export { People, Invite, Avatar }
 import { useRef, useState, type FormEvent } from 'react'
 import { Check, Link2 } from 'lucide-react'
 import { AnimatePresence, m } from 'motion/react'
-import { useLines, useMembers } from './hooks'
+import { useMembers } from './hooks'
 import { LIMITS } from './limits'
 import type { Member } from './member'
 import type { Session } from './session'
@@ -14,7 +14,7 @@ import { copy, inviteLink, rememberName } from './visitor'
 
 type Props = {
   session: Session
-  problemId: string
+  lines: ReadonlyMap<string, number>
   /** Who runs the tests. */
   runnerId: string | undefined
   followedId: string | undefined
@@ -22,9 +22,8 @@ type Props = {
 }
 
 /** Everyone in the room, with what they are doing. Press someone to keep their caret in view. */
-function People({ session, problemId, runnerId, followedId, onFollow }: Props) {
+function People({ session, lines, runnerId, followedId, onFollow }: Props) {
   const members = useMembers(session)
-  const lines = useLines(session, problemId)
   const others = members.filter(({ id }) => id !== session.me.id)
   return (
     <ul className="flex items-center gap-1.5 max-sm:gap-0 max-sm:-space-x-2" aria-label="Others in this room">

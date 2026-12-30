@@ -7,7 +7,7 @@ import type { Diagnostic } from './Editor'
 import { Header, SOURCE } from './Header'
 import { useCode, useIsClosed, useIsConnected, useLines, useMembers, useShared } from './hooks'
 import { Diagnostics, Output } from './Output'
-import { PROBLEMS, problemOf, type Problem } from './problems'
+import { PROBLEMS, problemOf } from './problems'
 import { runStarter, runTests } from './run'
 import { openAnotherRoom, type Session } from './session'
 import { codeOf, openedOf, runsOf } from './shared'
@@ -136,6 +136,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
       <Header
         session={session}
         problem={problem}
+        lines={lines}
         runnerId={(isRunning && run.by.id) || undefined}
         followedId={followedId}
         onFollow={setFollowedId}
@@ -190,7 +191,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
       </main>
       <StatusLine
         session={session}
-        problem={problem}
+        line={lines.get(me.id)}
         refusal={refusal}
         isOpening={isOpening}
         onReconnect={onReconnect}
@@ -203,7 +204,6 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
             isRunning={isRunning}
             followedId={followedId}
             actions={actions}
-            isOpen
             onOpenChange={setIsMenuOpen}
           />
         </Suspense>
@@ -225,10 +225,9 @@ function Following({ name, color }: { name: string; color: string }) {
   )
 }
 
-function StatusLine({ session, problem, refusal, isOpening, onReconnect }: Props & { problem: Problem }) {
+function StatusLine({ session, line, refusal, isOpening, onReconnect }: Props & { line: number | undefined }) {
   const isConnected = useIsConnected(session)
   const isClosed = useIsClosed(session)
-  const line = useLines(session, problem.id).get(session.me.id)
   const count = useMembers(session).length
   return (
     <footer className="flex min-h-7 shrink-0 items-center gap-3 px-4 text-xs text-soft">

@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useMembers, useShared } from './hooks'
 import { Avatar, Invite, People } from './People'
 import { PROBLEMS, type Problem } from './problems'
-import { isSolved } from './run'
+import { countPassed } from './run'
 import type { Session } from './session'
 import { runsOf } from './shared'
 import { Button } from './ui/button'
@@ -17,6 +17,7 @@ const SOURCE = 'https://github.com/telefunc/telefunc/tree/main/examples/pair-pro
 type Props = {
   session: Session
   problem: Problem
+  lines: ReadonlyMap<string, number>
   /** Who runs the tests. */
   runnerId: string | undefined
   followedId: string | undefined
@@ -44,7 +45,7 @@ function Header({ session, problem, runnerId, followedId, isInviting, ...props }
       <div className="flex-1" />
       <People
         session={session}
-        problemId={problem.id}
+        lines={props.lines}
         runnerId={runnerId}
         followedId={followedId}
         onFollow={props.onFollow}
@@ -110,7 +111,7 @@ function ProblemItem({ session, problem, isOpen, onOpen }: ProblemItemProps) {
       onClick={onOpen}
     >
       {problem.title}
-      {isSolved(problem, run) && <Check className="size-4 text-pass" aria-label="solved" />}
+      {countPassed(run) === problem.tests.length && <Check className="size-4 text-pass" aria-label="solved" />}
     </button>
   )
 }

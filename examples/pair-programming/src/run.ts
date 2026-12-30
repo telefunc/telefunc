@@ -1,4 +1,4 @@
-export { runTests, runStarter, isSolved }
+export { runTests, runStarter, countPassed }
 
 import { LIMITS } from './limits'
 import type { Problem } from './problems'
@@ -86,6 +86,6 @@ async function runInSandbox(session: Session, { problem, code, startedAt }: Star
   }
 }
 
-function isSolved({ tests }: Problem, run: Run | undefined): boolean {
-  return run?.results.filter(({ passed }) => passed).length === tests.length
+function countPassed(run: Run | undefined): number {
+  return run?.results.filter(({ passed }) => passed).length ?? 0
 }

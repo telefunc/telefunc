@@ -27,19 +27,18 @@ type Props = {
   isRunning: boolean
   followedId: string | undefined
   actions: Actions
-  isOpen: boolean
   onOpenChange: (isOpen: boolean) => void
 }
 
 /** Everything the page can do, by name. */
-function CommandMenu({ session, problem, isRunning, followedId, actions, isOpen, onOpenChange }: Props) {
+function CommandMenu({ session, problem, isRunning, followedId, actions, onOpenChange }: Props) {
   const others = useMembers(session).filter(({ id }) => id !== session.me.id)
   const after = (act: () => void) => () => {
     onOpenChange(false)
     act()
   }
   return (
-    <CommandDialog title="Commands" open={isOpen} onOpenChange={onOpenChange}>
+    <CommandDialog title="Commands" open onOpenChange={onOpenChange}>
       <CommandInput placeholder="What do you want to do?" />
       <CommandList>
         <CommandEmpty>Nothing here has that name.</CommandEmpty>
