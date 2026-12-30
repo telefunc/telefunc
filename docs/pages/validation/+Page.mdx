@@ -71,16 +71,25 @@ The server checks the text again, because a call can also come from somewhere el
 
 ### One message for each field
 
-For a form with several fields, put them in one object. `z.flattenError()` sorts the messages by field:
+For a form with several fields, put them in one object:
 
-```tsx ts-only
-const SignUp = z.object({
+```ts ts-only
+// src/User.ts
+// Environment: server & client
+
+import { z } from 'zod'
+
+export const User = z.object({
   name: z.string().trim().min(1, 'Enter your name.'),
   email: z.email('Enter a valid email address.'),
 })
+```
 
+`z.flattenError()` sorts the messages by field:
+
+```tsx ts-only
 async function signUp(form: FormData) {
-  const result = SignUp.safeParse(Object.fromEntries(form))
+  const result = User.safeParse(Object.fromEntries(form))
   if (!result.success) {
     const { fieldErrors } = z.flattenError(result.error)
     setErrors(fieldErrors) // { email: ['Enter a valid email address.'] }
@@ -99,11 +108,11 @@ Whether a name is taken, only your database knows. Add that check to the schema 
 // Environment: server
 
 import { shield } from 'telefunc'
-import { createUser, isNameFree } from './users'
-import { SignUp } from './SignUp'
+import { createUser, isNameFree } from './database'
+import { User } from './User'
 
-const NewUser = SignUp.extend({
-  name: SignUp.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
+const NewUser = User.extend({
+  name: User.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
 })
 
 export const onSignUp = shield(NewUser, async ({ name, email }) => {

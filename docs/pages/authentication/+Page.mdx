@@ -1,0 +1,251 @@
+import { Link, Tabs } from '@brillout/docpress'
+
+Anyone can call your functions, so they need to know who's calling. Your server finds that out once for each request, and hands it to all your functions.
+
+## 1. Find the user
+
+Write a function that reads the user from the request. For now, it returns a test user:
+
+```ts ts-only
+// auth.ts
+// Environment: server
+
+type User = { id: string; name: string }
+
+export async function getUser(_request: Request): Promise<User | null> {
+  return { id: '1', name: 'Test user' }
+}
+
+// Tells TypeScript what your functions get
+declare global {
+  namespace Telefunc {
+    interface Context {
+      user: User | null
+    }
+  }
+}
+```
+
+Later, ask your auth library there. With [Better Auth](https://better-auth.com), for example:
+
+```ts ts-only
+const session = await auth.api.getSession({ headers: request.headers })
+return session?.user ?? null
+```
+
+## 2. Hand it to your functions
+
+<Tabs choice={'frameworks'} />
+
+:::Choice{id="Next.js"}
+```ts ts-only
+// app/%5Ftelefunc/route.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from '../../auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+async function handler(request: Request) {
+  const context = { user: await getUser(request) } // [!code ++]
+  const response = await telefunc.serve({ request, context }) // [!code highlight]
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+
+A Server Component can call your functions too. It has no `request`, so <Link href="/provideTelefuncContext">give it the user there</Link>.
+:::
+
+:::Choice{id="TanStack Start"}
+```ts
+// src/start.ts
+// Environment: server
+
+import { createMiddleware, createStart } from '@tanstack/react-start'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
+  const user = await getUser(request) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+})
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [telefuncMiddleware],
+}))
+```
+
+Your `loader`s can call the same functions while the server renders a page, and they get the same user.
+:::
+
+:::Choice{id="React Router"}
+```ts
+// app/root.tsx
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import type { Route } from './+types/root'
+import { getUser } from './auth'
+
+export const middleware: Route.MiddlewareFunction[] = [
+  async ({ request }, next) => {
+    const user = await getUser(request)
+    return provideTelefuncContext({ user }, next) // [!code highlight]
+  },
+]
+
+// Keep the rest of the file
+```
+
+Your `loader`s can call the same functions while the server renders a page, and they get the same user.
+:::
+
+:::Choice{id="SvelteKit"}
+```ts
+// src/hooks.server.ts
+// Environment: server
+
+import type { Handle } from '@sveltejs/kit/hooks'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const user = await getUser(event.request) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request: event.request })
+    return response ?? resolve(event)
+  }) // [!code ++]
+}
+```
+
+`load()` in a `+page.server.ts` can call the same functions while the server renders a page, and they get the same user.
+:::
+
+:::Choice{id="Nuxt"}
+```ts
+// server/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from '../auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler(async (event) => {
+  const request = toWebRequest(event)
+  const context = { user: await getUser(request) } // [!code ++]
+  return telefunc.serve({ request, context }) // [!code highlight]
+})
+```
+
+`useAsyncData()` can call your functions while the server renders a page. <Link href="/provideTelefuncContext">Give it the user there</Link>.
+:::
+
+:::Choice{id="Solid"}
+```ts
+// src/middleware.ts
+// Environment: server
+
+import type { StartMiddleware } from '@solidjs/vite-plugin'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
+  const user = await getUser(request) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+}
+
+export default [telefuncMiddleware]
+```
+
+Your components can call the same functions while the server renders them, and they get the same user.
+:::
+
+:::Choice{id="Vike"}
+Add this before `vike(app)` and the `/_telefunc` route:
+
+```ts
+// +server.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
+
+app.use('*', async (c, next) => {
+  const user = await getUser(c.req.raw)
+  return provideTelefuncContext({ user }, next) // [!code highlight]
+})
+```
+
+[`+data`](https://vike.dev/data) can call the same functions while the server renders a page, and they get the same user.
+:::
+
+:::Choice{id="Angular"}
+Angular's server uses Express, so `getUser()` gets Express's `req`:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+app.use(async (req, res, next) => {
+  const context = { user: await getUser(req) } // [!code ++]
+  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
+  if (!isHandled) next()
+})
+```
+:::
+
+:::Choice{id="Vite"}
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './src/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default {
+  async fetch(request: Request) {
+    const context = { user: await getUser(request) } // [!code ++]
+    return telefunc.serve({ request, context }) // [!code highlight]
+  },
+}
+```
+:::
+
+## 3. Use it in a function
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+
+export async function onLoad() {
+  const { user } = getContext() // [!code highlight]
+  return user ? [`${user.name}: buy milk`] : []
+}
+```
+
+Reload your page: the to-do starts with "Test user". The page never says who it is, so nobody can pretend to be someone else.
+
+Next, <Link href="/permissions">let people change only their own to-dos</Link>.

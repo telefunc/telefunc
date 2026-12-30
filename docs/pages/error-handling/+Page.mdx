@@ -4,21 +4,23 @@ When a call fails, `await onNewTodo(text)` throws in the browser, as a local fun
 
 ## The user can fix it: return a message
 
-A name that's taken isn't a failure. Return what the user should know, like any other value:
+An invitation that has expired isn't a failure of your code. Return what the user should know, like any other value:
 
 ```ts ts-only
-// src/SignUp.telefunc.ts
+// src/Invitation.telefunc.ts
 // Environment: server
 
-export const onSignUp = shield(SignUp, async ({ name, email }) => {
-  if (await isTaken(name)) return { error: 'This name is taken.' } // [!code highlight]
-  await createUser({ name, email })
-})
+export async function onAccept(code: string) {
+  const invitation = await findInvitation(code)
+  if (!invitation) return { error: 'This invitation has expired.' } // [!code highlight]
+  return { team: await joinTeam(invitation) }
+}
 ```
 
 ```tsx ts-only
-const answer = await onSignUp(result.data)
-if (answer?.error) setMessage(answer.error)
+const { error, team } = await onAccept(code)
+if (error) setMessage(error)
+else openTeam(team)
 ```
 
 ## The user may not do it: `throw Abort()` {#abort}

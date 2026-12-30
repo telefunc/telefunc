@@ -66,8 +66,8 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Connect your server',
-    url: '/server-integration',
+    title: 'Who’s signed in?',
+    url: '/authentication',
   },
   {
     level: 2,
@@ -237,18 +237,13 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Install',
+    title: 'Your own backend',
     url: '/install',
     sectionTitles: ['Add-on packages'],
   },
   {
     level: 4,
     title: 'Setup guides',
-  },
-  {
-    level: 2,
-    title: 'Next.js',
-    url: '/next',
   },
   {
     level: 2,

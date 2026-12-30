@@ -67,9 +67,9 @@ const config: Config = {
   umamiId: 'd03d0873-19dc-42c4-a250-cf8500171a9e',
 
   choices: {
-    apps: {
-      choices: ['Vite', 'SvelteKit', 'React Router', 'TanStack Start', 'Vike'],
-      default: 'Vite',
+    frameworks: {
+      choices: ['Next.js', 'TanStack Start', 'React Router', 'SvelteKit', 'Nuxt', 'Solid', 'Vike', 'Angular', 'Vite'],
+      default: 'Next.js',
     },
     runtime: {
       choices: [

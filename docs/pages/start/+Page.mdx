@@ -1,41 +1,305 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-In this chapter you build a to-do list. The list lives on your server, and the browser reads and changes it by calling functions.
+Your components call functions that run on your server. Telefunc works with the framework you already use: you add it once, and the rest of your app stays as it is.
 
-## 1. Install Telefunc
-
-Start with a new app:
+## 1. Set it up
 
 ```shell
-npm create vite@latest my-app -- --template react-ts --no-immediate
-cd my-app
 npm install telefunc
 ```
 
-**Already have an app?** <Link href="/install">Choose your setup</Link>. With the Vite plugin, continue here at step 3.
+<Tabs choice={'frameworks'} />
 
-## 2. Add the plugin
+:::Choice{id="Next.js"}
+```ts ts-only
+// next.config.ts
+
+import withTelefunc from 'telefunc/next'
+
+export default withTelefunc({
+  // Your Next.js settings
+})
+```
 
 ```ts ts-only
+// app/%5Ftelefunc/route.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+async function handler(request: Request) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+
+`%5F` is how Next.js wants an underscore at the start of a folder name. Use Next.js 16.4 or later, or webpack with an earlier version.
+:::
+
+:::Choice{id="TanStack Start"}
+```ts
 // vite.config.ts
 
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import react from '@vitejs/plugin-react'
 import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [react(), telefunc()], // [!code highlight]
+  plugins: [tanstackStart(), react(), telefunc()], // [!code highlight]
 })
 ```
 
-The plugin lets the browser import functions that run on your server. It also answers their calls while you develop, so there's no server to set up yet.
+```ts
+// src/start.ts
+// Environment: server
 
-## 3. Write a function for your server {#your-first-function}
+import { createMiddleware, createStart } from '@tanstack/react-start'
+import { Telefunc } from 'telefunc/node'
 
-Create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
+const telefunc = new Telefunc()
+
+const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+})
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [telefuncMiddleware],
+}))
+```
+:::
+
+:::Choice{id="React Router"}
+```ts
+// vite.config.ts
+
+import { reactRouter } from '@react-router/dev/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [reactRouter(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// app/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { Route } from './+types/_telefunc'
+
+const telefunc = new Telefunc()
+
+async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as loader, handler as action }
+```
+
+```ts
+// app/routes.ts
+
+import { type RouteConfig, index, route } from '@react-router/dev/routes'
+
+export default [
+  index('routes/home.tsx'),
+  route('_telefunc', 'routes/_telefunc.ts'), // [!code ++]
+] satisfies RouteConfig
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```ts
+// vite.config.ts
+
+import { sveltekit } from '@sveltejs/kit/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [sveltekit(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// src/hooks.server.ts
+// Environment: server
+
+import type { Handle } from '@sveltejs/kit/hooks'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const response = await telefunc.serve({ request: event.request })
+  return response ?? resolve(event)
+}
+```
+:::
+
+:::Choice{id="Nuxt"}
+```ts
+// nuxt.config.ts
+
+import { telefunc } from 'telefunc/vite' // [!code ++]
+
+export default defineNuxtConfig({
+  vite: {
+    plugins: [telefunc()], // [!code ++]
+  },
+})
+```
+
+```ts
+// server/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler((event) => {
+  return telefunc.serve({ request: toWebRequest(event) })
+})
+```
+:::
+
+:::Choice{id="Solid"}
+```ts
+// vite.config.ts
+
+import solid from '@solidjs/vite-plugin'
+import { fileRoutes } from 'filesystem-routing/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [
+    solid({
+      ssr: true,
+      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code highlight]
+      extensions: ['.jsx', '.tsx'],
+    }),
+    fileRoutes({ types: true }),
+    telefunc(), // [!code ++]
+  ],
+})
+```
+
+```ts
+// src/middleware.ts
+// Environment: server
+
+import type { StartMiddleware } from '@solidjs/vite-plugin'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+}
+
+export default [telefuncMiddleware]
+```
+
+This is for Solid 2. SolidStart takes the same middleware, wrapped in its `createMiddleware()`.
+:::
+
+:::Choice{id="Vike"}
+For a new app, select Telefunc on [vike.dev/new](https://vike.dev/new), and go on with step 2. In an app you already have:
+
+```ts
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import vike from 'vike/plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vike(), react(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// +server.ts
+// Environment: server
+
+import vike from '@vikejs/hono'
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/node'
+
+const app = new Hono()
+const telefunc = new Telefunc()
+
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+vike(app)
+
+export default { fetch: app.fetch }
+```
+:::
+
+:::Choice{id="Angular"}
+Angular builds your app with a compiler of its own, so you list your functions in an object. Follow <Link href="/angular" />, and go on with <Link href="/authentication" />.
+:::
+
+:::Choice{id="Vite"}
+Vite builds your page, but it has no server of its own for production. [Nitro](https://nitro.build) adds one:
+
+```shell
+npm install nitro
+```
+
+```ts
+// vite.config.ts
+
+import react from '@vitejs/plugin-react'
+import { nitro } from 'nitro/vite' // [!code ++]
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), telefunc(), nitro()], // [!code highlight]
+})
+```
+
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default {
+  fetch: (request: Request) => telefunc.serve({ request }),
+}
+```
+
+`npm run build` builds your page and your server together. `node .output/server/index.mjs` starts them.
+:::
+
+- **Starting a new app?** [vike.dev/new](https://vike.dev/new) creates one with Telefunc set up.
+- **Is your backend an app of its own,** with Hono, Express or NestJS for example? <Link href="/install">Add Telefunc to your backend</Link>.
+
+## 2. Write a function for your server {#your-first-function}
+
+Next to your component, create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
 
 ```ts ts-only
-// src/TodoList.telefunc.ts
+// TodoList.telefunc.ts
 // Environment: server
 
 const todos = ['Buy milk']
@@ -52,16 +316,16 @@ export async function onNewTodo(text: string) {
 
 You'll replace the array with a database in <Link href="/permissions" />.
 
-## 4. Call it from the browser
-
-Import both functions into a component, and call them:
+## 3. Call it from your component
 
 <Tabs choice={'uiFrameworks'} />
 
 :::Choice{#React}
 ```tsx ts-only
-// src/TodoList.tsx
+// TodoList.tsx
 // Environment: client
+
+'use client' // Only in Next.js
 
 import { useEffect, useState } from 'react'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
@@ -93,7 +357,7 @@ export default function TodoList() {
 
 :::Choice{#Vue}
 ```html
-<!-- src/TodoList.vue -->
+<!-- TodoList.vue -->
 <!-- Environment: client -->
 
 <script setup lang="ts">
@@ -124,7 +388,7 @@ async function add() {
 
 :::Choice{#Solid}
 ```tsx ts-only
-// src/TodoList.tsx
+// TodoList.tsx
 // Environment: client
 
 import { createSignal, For } from 'solid-js'
@@ -160,7 +424,7 @@ export default function TodoList() {
 
 :::Choice{#Svelte}
 ```html
-<!-- src/TodoList.svelte -->
+<!-- TodoList.svelte -->
 <!-- Environment: client -->
 
 <script lang="ts">
@@ -189,23 +453,12 @@ async function add(event: SubmitEvent) {
 ```
 :::
 
-Then show the component in your app. In the new app from step 1, replace `src/App.tsx` with:
-
-```tsx ts-only
-// src/App.tsx
-// Environment: client
-
-export { default } from './TodoList'
-```
-
 `onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
 
-## 5. Try it
+## 4. Try it
 
-```shell
-npm run dev
-```
+Show `<TodoList />` on one of your pages, start your dev server and add a to-do. Then reload the page: it's still there, because the list is on the server.
 
-Open the app and add a to-do. Then reload the page: it's still there, because the list is on the server.
+Change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back.
 
-Change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back and <Link href="/server-integration">connect your server</Link>.
+Next, <Link href="/authentication">tell your functions who's signed in</Link>.

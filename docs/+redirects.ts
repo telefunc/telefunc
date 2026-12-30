@@ -6,7 +6,9 @@ import type { HeadingsURL } from './headings'
 type Target = HeadingsURL | `${HeadingsURL}#${string}`
 
 const redirects = {
-  '/remix': '/install',
+  '/remix': '/start',
+  '/next': '/start',
+  '/server-integration': '/authentication',
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
@@ -29,12 +31,12 @@ const redirects = {
   '/disableNamingConvention': '/config#disablenamingconvention',
   '/root': '/best-practices#keep-it-next-to-its-component',
   '/telefuncFiles': '/install#without-transformer',
-  '/vite-plugin': '/install#vite-plugin',
-  '/webpack-plugin': '/install',
+  '/vite-plugin': '/start',
+  '/webpack-plugin': '/start',
   '/babel-plugin': '/install#without-transformer',
-  '/nuxt': '/install',
-  '/svelte-kit': '/install',
-  '/react-router': '/install',
-  '/vike': '/install',
+  '/nuxt': '/start',
+  '/svelte-kit': '/start',
+  '/react-router': '/start',
+  '/vike': '/start',
   '/initial-data': '/best-practices#ssr',
 } satisfies Record<string, Target>

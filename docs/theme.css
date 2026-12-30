@@ -144,3 +144,12 @@ html:root.dark {
 .doc-page td a code {
   word-break: normal;
 }
+
+/* DocPress hides the content of an unselected tab only up to the seventh tab.
+   TODO: remove once DocPress hides all of them (`ChoiceGroup.css`). */
+.choice-group {
+  select:has(option:nth-of-type(8):not(:checked)) ~ .choice:nth-of-type(8),
+  select:has(option:nth-of-type(9):not(:checked)) ~ .choice:nth-of-type(9) {
+    display: none;
+  }
+}
