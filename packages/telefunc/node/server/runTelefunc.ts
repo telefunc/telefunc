@@ -9,6 +9,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import type { Context } from './context/context.js'
 import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
@@ -275,8 +276,7 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    response = { ...serverError, err }
+    response = getErrorResponse(err)
   } finally {
     // A call that answers without a value ends the live values it was passed as arguments.
     if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
@@ -285,6 +285,14 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   }
   if (!requestContext.uploadOver) return response
   return { ...response, uploadOver: requestContext.uploadOver }
+}
+
+function getErrorResponse(err: unknown): HttpResponseParts {
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
 }
 
 async function runTelefunc_(
@@ -330,12 +338,8 @@ async function runTelefunc_(
   {
     const parsed = await parseHttpRequest(runContext)
     if (parsed.isMalformedRequest) {
-      const { refusal } = parsed
-      if (refusal?.kind === 'tooLarge') {
-        return { statusCode: STATUS_CODE_TOO_LARGE, body: refusal.body, contentType: 'text/plain', headers: [] }
-      }
-      if (refusal) return { ...malformedRequest, contentType: refusalContentType(refusal) }
-      return { ...malformedRequest }
+      const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
+      return { ...malformedRequest, contentType }
     }
     if (parsed.isChannelRequest) {
       return parsed.channelResponse
