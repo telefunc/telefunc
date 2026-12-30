@@ -193,15 +193,15 @@ describe('prepare()', () => {
               ".test-preview.channel.bun.test.ts",
               ".test-preview.room.bun.test.ts",
             ],
-            "Cloudflare, Room": [
-              ".test-preview.channel.sse.cloudflare.test.ts",
-              ".test-preview.room.cloudflare.test.ts",
-            ],
             "Cloudflare, binary-inline": [
               ".test-preview.binary-inline.upgrade.cloudflare.test.ts",
             ],
             "Cloudflare, channel": [
               ".test-preview.channel.ws.cloudflare.test.ts",
+            ],
+            "Cloudflare, channel over SSE and Room": [
+              ".test-preview.channel.sse.cloudflare.test.ts",
+              ".test-preview.room.cloudflare.test.ts",
             ],
             "Cloudflare, sse-inline": [
               ".test-preview.sse-inline.sse.cloudflare.test.ts",
@@ -502,31 +502,15 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
-              "testFilePath": "test/playground-stream/.test-preview.room.deno.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.cloudflare.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
               "testFilePath": "test/playground-stream/.test-preview.room.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room.deno.test.ts",
             },
             {
               "localConfig": {
@@ -551,6 +535,22 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-preview.room.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.test.ts",
             },
           ],
         },

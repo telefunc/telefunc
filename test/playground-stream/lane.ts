@@ -1,4 +1,4 @@
-export { runLane, fullSuite, streamSuite, channelSuite }
+export { runLane, fullSuite, streamSuite }
 export type { Lane, LaneView }
 
 import { page, test, expect, run, getServerUrl, autoRetry } from '@brillout/test-e2e'
