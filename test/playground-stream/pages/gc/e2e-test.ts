@@ -66,8 +66,13 @@ const cases: Case[] = [
 const inBody = ['generator', 'stream', 'file-download', 'blob-download', 'pending-promise']
 
 function testGc(lane: LaneView) {
+  const inBodyCases = cases.filter(({ name }) => inBody.includes(name))
+  const otherCases = cases.filter(({ name }) => !inBody.includes(name))
   test('gc: every kind of value a page passes or gets is collected and cleaned up on both ends once the page lets go of it, without close()', () =>
-    collectAndCheck(lane, cases))
+    collectAndCheck(lane, otherCases))
+  // On a page of their own: each holds its response open, and a browser opens six connections at most over HTTP/1.1.
+  test('gc: every kind of value that is still being sent is collected and cleaned up on both ends once the page lets go of it, without close()', () =>
+    collectAndCheck(lane, inBodyCases))
   test('gc: a channel and Observables that are only listened to stay open until the page stops listening', async () => {
     await navigate(`${getServerUrl()}/gc`)
     await resetServerState()

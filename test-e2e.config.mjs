@@ -95,7 +95,10 @@ function getCiJobs() {
         'Cloudflare, binary-inline': ['.test-preview.binary-inline.upgrade.cloudflare.test.ts'],
         'Cloudflare, sse-inline': ['.test-preview.sse-inline.sse.cloudflare.test.ts'],
         'Cloudflare, channel': ['.test-preview.channel.ws.cloudflare.test.ts'],
-        'Cloudflare, Room': ['.test-preview.channel.sse.cloudflare.test.ts', '.test-preview.room.cloudflare.test.ts'],
+        'Cloudflare, channel over SSE and Room': [
+          '.test-preview.channel.sse.cloudflare.test.ts',
+          '.test-preview.room.cloudflare.test.ts',
+        ],
         'Docker, SSE': ['.test-docker.binary-inline.sse.test.ts'],
         'Docker, WebSocket': ['.test-docker.binary-inline.ws.test.ts'],
         'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
