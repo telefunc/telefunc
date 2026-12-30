@@ -35,8 +35,7 @@ class ValueShield {
     return result.value
   }
 
-  /** As `check()`, but `null` if the type is wrong, for what the page sends without waiting for an answer: the log says
-   *  why. */
+  /** As `check()`, but gives `null` if the type is wrong. The log says why. */
   read<T>(name: string, value: T): { value: T } | null {
     const type = this.getType(name)
     if (!type) return { value }

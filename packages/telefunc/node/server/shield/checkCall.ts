@@ -1,6 +1,7 @@
 export { checkCall, acceptValidated }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
+import type { Telefunction } from '../types.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
 import type { Validated } from './schema/validateArguments.js'
 import { checkArguments, getTelefunctionType, telefunctionShields } from './telefunction.js'
@@ -8,7 +9,7 @@ import { findShielded } from './types/findShielded.js'
 import type { ValueShield } from './ValueShield.js'
 
 type Call = {
-  telefunction: Function
+  telefunction: Telefunction
   args: unknown[]
   telefuncId: TelefuncId
   /** The functions, channels, ... in `args` */
@@ -23,7 +24,7 @@ async function checkCall({ telefunction, args, telefuncId, shields }: Call) {
   if (argumentType && shields.size > 0) {
     for (const [value, part] of findShielded(argumentType, args, shields)) shields.get(value)?.addType(part)
   }
-  const isUnchecked = shield.file === false
+  const isUnchecked = shield.types === false
   const validated = await checkArguments({
     args,
     type: argumentType,

@@ -183,12 +183,9 @@ function wireSubject(
         case MSG.UNSUBSCRIBE:
           remoteUnsubscribe()
           break
-        case MSG.NEXT: {
-          // A value of the wrong type is dropped and logged: an error would end the Subject for its other subscribers.
-          const read = shield?.read('next', msg.v)
-          if (read !== null) subject.next(read?.value ?? msg.v)
+        case MSG.NEXT:
+          deliver(msg.v, subject, shield)
           break
-        }
         case MSG.ERROR: {
           const err = new Error('Internal error — see logs')
           markSwallowed(err)
@@ -299,12 +296,9 @@ function wireProxyObservable(
     if (!sub) return
     if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
-      case OBS_MSG.NEXT: {
-        // As for a Subject: one value of the wrong type doesn't end the subscription.
-        const read = shield?.read('next', msg.v)
-        if (read !== null) sub.next(read?.value ?? msg.v)
+      case OBS_MSG.NEXT:
+        deliver(msg.v, sub, shield)
         break
-      }
       case OBS_MSG.ERROR: {
         const err = new Error('Internal error — see logs')
         markSwallowed(err)
@@ -356,6 +350,13 @@ type WireState = {
 
 // Out of the wired value's scope: the GC registry holds `close()` until the value is collected, which a `close()` that
 // kept the value would prevent.
+/** A value of the wrong type is dropped and logged: an error would end the subscription, for others too. */
+function deliver(value: unknown, to: Subject<unknown> | Subscriber<unknown>, shield: ValueShield | undefined): void {
+  if (!shield) return to.next(value)
+  const read = shield.read('next', value)
+  if (read) to.next(read.value)
+}
+
 function wireLifetime(channel: ChannelBase<any, any>, wire: WireState) {
   return {
     async close() {

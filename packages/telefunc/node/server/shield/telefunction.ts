@@ -5,6 +5,7 @@ import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { isShieldEnabled } from '../serverConfig.js'
 import type { ShieldArg } from './schema/StandardSchema.js'
+import type { Telefunction } from '../types.js'
 import { validateArguments, type Validated } from './schema/validateArguments.js'
 import type { ShieldedValues } from './types/Check.js'
 import { Mismatch } from './types/Mismatch.js'
@@ -14,9 +15,9 @@ import { TypeTable, type Ref } from './types/TypeTable.js'
 
 type FileTypes = { json: string; refs: Record<string, Ref> }
 type Shield = {
-  handler: Function
+  handler: Telefunction
   schemas?: readonly ShieldArg[]
-  file?: FileTypes | false
+  types?: FileTypes | false
   ref?: Ref
 }
 
@@ -26,9 +27,9 @@ const { telefunctionShields } = getGlobalObject('shield/telefunction.ts', {
 })
 const tables = new WeakMap<FileTypes, TypeTable>()
 
-function getTelefunctionType({ file, ref }: Shield) {
-  if (!file || ref === undefined || !isShieldEnabled()) return undefined
-  return getOrCreate(tables, file, () => new TypeTable(file.json)).getShielded(ref)
+function getTelefunctionType({ types, ref }: Shield) {
+  if (!types || ref === undefined || !isShieldEnabled()) return undefined
+  return getOrCreate(tables, types, () => new TypeTable(types.json)).getShielded(ref)
 }
 
 type Arguments = {

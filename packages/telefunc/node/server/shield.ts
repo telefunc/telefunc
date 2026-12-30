@@ -4,6 +4,7 @@ import pc from '@brillout/picocolors'
 import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { builtin } from './shield/builtin.js'
+import type { Telefunction } from './types.js'
 import { assertSchema, isStandardSchema } from './shield/schema/assertSchema.js'
 import type { InferInputs, InferOutput, InferOutputs, ShieldArg } from './shield/schema/StandardSchema.js'
 import { wrapTelefunction } from './shield/callFromServer.js'
@@ -30,7 +31,7 @@ function shield(...args: unknown[]): Function {
   const schemas = args.slice(0, -1)
   const handler = args.at(-1)
   assertUsage(
-    isCallable(handler) && !isStandardSchema(handler),
+    isCallable<Telefunction>(handler) && !isStandardSchema(handler),
     `[shield()] The last argument should be the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   assertUsage(

@@ -13,7 +13,8 @@ import { checkArguments, getTelefunctionType, telefunctionShields, type Shield }
 const fromServer = { has: () => true }
 
 function wrapTelefunction(shield: Shield) {
-  const telefunction = (...args: unknown[]) => callFromServer(shield, args)
+  // It keeps what else the app put on the function
+  const telefunction = new Proxy(shield.handler, { apply: (_handler, _this, args) => callFromServer(shield, args) })
   telefunctionShields.set(telefunction, shield)
   return telefunction
 }
@@ -24,7 +25,7 @@ function callFromServer(shield: Shield, args: unknown[]) {
   let pending: Promise<unknown>
   try {
     const type = getTelefunctionType(shield)?.getShield('args')
-    const validated = checkArguments({ args, schemas, type, isUnchecked: shield.file === false, shielded: fromServer })
+    const validated = checkArguments({ args, schemas, type, isUnchecked: shield.types === false, shielded: fromServer })
     if (!isPromise(validated)) {
       const accepted = getAccepted(validated)
       const result = handler(...accepted)

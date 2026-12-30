@@ -61,17 +61,11 @@ function validateFields(
   return mapMaybePromise(waitForAll(checks), (results) => {
     const issues = collectIssues(results)
     if (issues.length > 0) return { issues }
-    let output = object
-    for (const key of Object.keys(object)) {
-      if (Object.hasOwn(schemas, key)) continue
-      if (output === object) output = { ...object }
-      delete output[key]
-    }
+    const output = {}
     for (const [i, [field]] of fields.entries()) {
       const value = results[i]?.value
-      if (Object.is(value, getOwn(object, field))) continue
-      if (output === object) output = { ...object }
-      setOwnProperty(output, field, value)
+      const isOmitted = value === undefined && !Object.hasOwn(object, field)
+      if (!isOmitted) setOwnProperty(output, field, value)
     }
     return { value: output }
   })

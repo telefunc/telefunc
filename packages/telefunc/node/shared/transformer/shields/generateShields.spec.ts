@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ShieldValidationError } from '../../../../shared/ShieldValidationError.js'
 import { assert } from '../../../../utils/assert.js'
 import { toPosixPath } from '../../../../utils/path.js'
+import type { Telefunction } from '../../../server/types.js'
 import { config } from '../../../server/serverConfig.js'
 import { checkCall } from '../../../server/shield/checkCall.js'
 import { ValueShield } from '../../../server/shield/ValueShield.js'
@@ -19,7 +20,7 @@ import { generateShields } from './generateShields.js'
 const telefuncId = { telefunctionName: 'onCall' }
 config.log = { shieldErrors: false }
 
-function check(telefunction: Function, ...args: unknown[]) {
+function check(telefunction: Telefunction, ...args: unknown[]) {
   return checkCall({ telefunction, args, telefuncId, shields: new Map() })
 }
 

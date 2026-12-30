@@ -43,8 +43,6 @@ describe('shield', () => {
   it('leaves out undeclared fields without changing the input', async () => {
     const t = shield.type
     const S = { name: t.string }
-    const person = { name: 'a' }
-    expect(await shield(S, async (value) => value)(person)).toBe(person)
     const cases = [
       [t.optional(S), { name: 'a', toString: 'x' }, { name: 'a' }],
       [t.array(S), [{ name: 'a', extra: 1 }], [{ name: 'a' }]],

@@ -64,7 +64,7 @@ function copyList(value: unknown[], lists: readonly ListType[], check: Check): u
 function toMap(entries: unknown[]): Map<unknown, unknown> {
   const map = new Map()
   for (const entry of entries) {
-    assert(Array.isArray(entry))
+    assert(Array.isArray(entry) && entry.length === 2)
     map.set(entry[0], entry[1])
   }
   return map

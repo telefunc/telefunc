@@ -1,10 +1,9 @@
 export { transformTelefuncFileServerSide }
 
 import type MagicString from 'magic-string'
-import type { ImportDeclaration, VariableDeclaration } from 'oxc-parser'
+import type { ExportDefaultDeclaration, ImportDeclaration, Program } from 'oxc-parser'
 import { getExportList, getNames } from './getExportList.js'
 import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
-import { assertPosixPath } from '../../../utils/path.js'
 import { generateShields } from './shields/generateShields.js'
 import { isShieldEnabled } from '../../server/serverConfig.js'
 import { getMagicString } from '../getMagicString.js'
@@ -12,7 +11,9 @@ import { parseModule } from '../parseModule.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
 import { getExtensions } from '../extensionImports.js'
 
-/** When the host tracks dependencies, tell it which files contributed types. */
+const DEFAULT_NAME = '__telefunc_default'
+
+/** Exports each telefunction with its check. When the host tracks dependencies, tell it which files contributed types. */
 async function transformTelefuncFileServerSide(
   src: string,
   id: string,
@@ -20,10 +21,7 @@ async function transformTelefuncFileServerSide(
   isDev: boolean,
   addDependencies?: (files: string[]) => void,
 ) {
-  assertPosixPath(id)
-  assertPosixPath(appRootDir)
-
-  const file = toFileKey(id, appRootDir)
+  const telefuncFilePath = toFileKey(id, appRootDir)
   let types
   if (!isShieldEnabled(isDev)) types = false
   else if (isTypeScriptFile(id)) {
@@ -33,79 +31,55 @@ async function transformTelefuncFileServerSide(
 
   const { body } = parseModule(src, id).program
   const exports = getExportList(src, id, body)
-  const names = new Map(exports.map(({ localName, exportName }) => [localName, exportName]))
   const { magicString, getMagicStringResult } = getMagicString(src, id)
-  // Put the checks before the first call, even for a hoisted function, without moving any source lines.
-  const parameters = [JSON.stringify(file), JSON.stringify(appRootDir)]
-  if (types !== undefined) parameters.push(JSON.stringify(types))
-  const setup = [`const __telefunc = __decorateTelefunction(${parameters.join(', ')});`]
-  for (const statement of body) {
-    if (statement.type === 'ImportDeclaration') {
-      wrapImports(statement, names, magicString, setup)
-      continue
-    }
-    let declaration = statement
-    if (statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration') {
-      const value = statement.declaration
-      if (!value) continue
-      if (statement.type === 'ExportDefaultDeclaration' && names.has(null)) {
-        magicString.appendLeft(value.start, '__telefunc("default", ')
-        magicString.appendLeft(value.end, ');')
-        continue
-      }
-      if (value.type !== 'VariableDeclaration' && value.type !== 'FunctionDeclaration') continue
-      declaration = value
-    }
-    if (declaration.type === 'VariableDeclaration') wrapVariables(declaration, names, magicString)
-    if (declaration.type !== 'FunctionDeclaration' || !declaration.id) continue
-    const name = declaration.id.name
-    const exported = names.get(name)
-    if (exported) setup.push(`${name} = __telefunc(${JSON.stringify(exported)}, ${name});`)
-  }
-  const first = body.find((node) => node.type !== 'ExpressionStatement' || !node.directive)
-  if (first) magicString.prependLeft(first.start, setup.join(''))
+  makeAssignable(body, new Set(exports.map(({ localName }) => localName)), magicString)
+  // At the end, it moves no line of the app. The app's calls run after it, those within the file too.
+  const telefuncFile = JSON.stringify({ telefuncFilePath, appRootDir, types })
   magicString.append('\nimport { __decorateTelefunction } from "telefunc";')
-  for (const { localName, exportName } of exports) {
-    if (localName && names.get(localName) !== exportName) {
-      magicString.append(`\n__telefunc(${JSON.stringify(exportName)}, ${localName});`)
-    }
+  magicString.append(`const __telefunc = __decorateTelefunction(${telefuncFile});`)
+  for (const { exportName, localName } of exports) {
+    const name = localName ?? DEFAULT_NAME
+    magicString.append(`${name} = __telefunc(${JSON.stringify(exportName)}, ${name});`)
   }
   return getMagicStringResult()
 }
 
-type Names = ReadonlyMap<string | null, string>
+type Names = ReadonlySet<string | null>
 
-function wrapVariables(declaration: VariableDeclaration, names: Names, code: MagicString) {
-  const assignments: string[] = []
-  for (const { id, init } of declaration.declarations) {
-    if (!init) continue
-    if (id.type === 'Identifier') {
-      const name = names.get(id.name)
-      if (!name) continue
-      code.appendLeft(init.start, `__telefunc(${JSON.stringify(name)}, `)
-      code.appendLeft(init.end, ')')
-      continue
-    }
-    for (const name of getNames(id)) {
-      const exported = names.get(name)
-      if (exported) assignments.push(`${name} = __telefunc(${JSON.stringify(exported)}, ${name});`)
-    }
+/** Turns every exported name into one that can be assigned: `export const onSave` into `export let onSave`. */
+function makeAssignable(body: Program['body'], names: Names, code: MagicString): void {
+  for (const statement of body) {
+    if (statement.type === 'ImportDeclaration') declareImports(statement, names, code)
+    if (statement.type === 'ExportDefaultDeclaration') declareDefault(statement, names, code)
+    let declaration = null
+    if (statement.type === 'VariableDeclaration') declaration = statement
+    if (statement.type === 'ExportNamedDeclaration') declaration = statement.declaration
+    if (declaration?.type !== 'VariableDeclaration' || declaration.kind !== 'const') continue
+    const declared = declaration.declarations.flatMap(({ id }) => getNames(id))
+    if (!declared.some((name) => names.has(name))) continue
+    code.overwrite(declaration.start, declaration.start + 'const'.length, 'let')
   }
-  if (assignments.length === 0) return
-  const { start, end, kind } = declaration
-  if (kind === 'const') code.overwrite(start, start + kind.length, 'let')
-  code.appendLeft(end, ';' + assignments.join(''))
 }
 
-function wrapImports(declaration: ImportDeclaration, names: Names, code: MagicString, setup: string[]) {
-  for (const specifier of declaration.specifiers) {
-    const { name, start, end } = specifier.local
-    const exported = names.get(name)
-    if (!exported) continue
-    const imported = `__telefunc_${name}`
-    if (specifier.type === 'ImportSpecifier' && specifier.imported.start === start) {
-      code.appendLeft(end, ` as ${imported}`)
-    } else code.overwrite(start, end, imported)
-    setup.push(`const ${name} = __telefunc(${JSON.stringify(exported)}, ${imported});`)
+function declareImports({ specifiers, end }: ImportDeclaration, names: Names, code: MagicString): void {
+  for (const specifier of specifiers) {
+    const { local } = specifier
+    if (!names.has(local.name)) continue
+    const imported = `__telefunc_${local.name}`
+    if (specifier.type === 'ImportSpecifier' && specifier.imported.start === local.start) {
+      code.appendLeft(local.end, ` as ${imported}`)
+    } else {
+      code.overwrite(local.start, local.end, imported)
+    }
+    code.appendLeft(end, `;let ${local.name} = ${imported};`)
+  }
+}
+
+function declareDefault({ declaration, start, end }: ExportDefaultDeclaration, names: Names, code: MagicString): void {
+  if (declaration.type === 'Identifier') {
+    code.overwrite(start, end, `export { ${declaration.name} as default };`)
+  } else if (names.has(null)) {
+    code.overwrite(start, declaration.start, `let ${DEFAULT_NAME} = `)
+    code.append(`\nexport { ${DEFAULT_NAME} as default };`)
   }
 }

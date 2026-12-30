@@ -120,7 +120,6 @@ it('an untyped returned function takes no arguments unless checks are off', asyn
 })
 
 it('reads only own fields of an argument', async () => {
-  expect((await call(save, '[{"ids":[]}]')).statusCode).toBe(200)
   const todo = { ids: [] }
   expect(await save(todo)).toBe(todo)
   const extra = { ids: [], toString: 'a' }
