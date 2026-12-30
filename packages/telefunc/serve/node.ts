@@ -109,6 +109,8 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     typeof httpServer?.on === 'function',
     'installWebSocket() received an unsupported server object. Pass a Node.js `http.Server` or a srvx-compatible wrapper.',
   )
+  // crossws refuses a Node.js server there: pages use SSE.
+  if ('Bun' in globalThis || 'Deno' in globalThis) return
   if (globalObject.registeredServers.has(httpServer)) return
   const channelOptions = getTelefuncChannelOptions({
     upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),

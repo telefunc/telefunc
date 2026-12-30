@@ -1,6 +1,7 @@
 export { configUser as config }
 export { getServerConfig }
 export { getServerSettings }
+export { isShieldEnabled }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
 export { fixMaxFrameBytes, getMaxFrameBytes, getMaxMessageFrameBytes }
@@ -15,8 +16,9 @@ import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
+import { isProduction } from '../../utils/isProduction.js'
 import type { TelefuncServerExtension } from './extensions.js'
-import { registerShieldType } from './shield.js'
+import { addPackageType } from './shield/builtin.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
@@ -196,19 +198,13 @@ type ConfigUser = {
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
   /**
-   * Whether to generate shield.
+   * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
    *
    * https://telefunc.com/shield-config
-   * https://telefunc.com/shield
    *
-   * @default { dev: false, prod: true }
+   * @default true
    */
-  shield?:
-    | {
-        dev?: boolean
-        prod?: boolean
-      }
-    | boolean
+  shield?: boolean | { dev?: boolean; prod?: boolean }
   log?: {
     /** Whether to log shield errors */
     shieldErrors?:
@@ -244,7 +240,6 @@ type ConfigResolved = {
   disableEtag: boolean
   telefuncFiles: string[] | null
   disableNamingConvention: boolean
-  shield: { dev: boolean; prod: boolean }
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
@@ -304,7 +299,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
                 }
                 if (ext.shieldTypes) {
                   for (const [name, verify] of Object.entries(ext.shieldTypes)) {
-                    registerShieldType(name, verify)
+                    addPackageType(name, verify)
                   }
                 }
               }
@@ -363,10 +358,6 @@ function getServerConfig(): ConfigResolved {
   return {
     disableEtag: configState.disableEtag ?? false,
     disableNamingConvention: configState.disableNamingConvention ?? false,
-    shield:
-      typeof configState.shield === 'boolean'
-        ? { dev: configState.shield, prod: configState.shield }
-        : { dev: configState.shield?.dev ?? false, prod: configState.shield?.prod ?? true },
     log: {
       shieldErrors: (() => {
         const shieldErrors = configState.log?.shieldErrors ?? {}
@@ -403,6 +394,13 @@ function getServerConfig(): ConfigResolved {
     channel: resolveChannelConfig(configState.channel),
     extensions: configState.extensions,
   }
+}
+
+/** Read on each call because the server can set `config.shield` after loading a telefunc file. */
+function isShieldEnabled(isDev = !isProduction(), shield = configState.shield ?? true): boolean {
+  if (typeof shield === 'boolean') return shield
+  if (isDev) return shield.dev ?? true
+  return shield.prod ?? true
 }
 
 function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved {
@@ -468,8 +466,7 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The names of the settings this process has set that a production server reads. The build reads `shield`, only
- *  development reads `disableNamingConvention`, and an extension adds itself to `extensions`. */
+/** Settings that belong only in the server file. The build also reads `shield`. */
 function getServerSettings(): string[] {
   const { shield, disableNamingConvention, extensions, ...settings } = configState
   const names: string[] = []

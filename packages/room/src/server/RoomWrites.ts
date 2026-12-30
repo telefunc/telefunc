@@ -1,6 +1,7 @@
 export { RoomWrites, runAfterHook }
-export type { FramedPublish }
+export type { FramedPublish, MemberActor }
 
+import type { ValueShield } from 'telefunc'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { CommitOptions, CommitTarget, LaneId } from '../backend/contract.js'
 import { getRoomPlane } from '../backend/plane.js'
@@ -15,7 +16,7 @@ import {
   markHandled,
   unrefTimer,
 } from 'telefunc/__internal'
-import { isMemberId, publicTrack, type BinaryFrame } from '../shared/binary.js'
+import { encodeMessageFrame, isMemberId, publicTrack, type BinaryFrame } from '../shared/binary.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import {
   DM_FAILURE,
@@ -26,10 +27,8 @@ import {
   toRoomFailure,
   ROOM_BUG_MESSAGE,
 } from '../shared/errors.js'
-import { senderSnapshot } from '../shared/arguments.js'
-import { freezeMeta } from '../shared/freezeMeta.js'
 import { hasKey } from '../shared/hasKey.js'
-import { mergeAttributes } from '../shared/MemberMeta.js'
+import { senderSnapshot } from '../shared/arguments.js'
 import type {
   MemberMetaUpdate,
   WholeMemberUpdate,
@@ -52,7 +51,7 @@ import {
 } from './lanes/lanes.js'
 import { reapAndReadMembersById } from './store/roster.js'
 import { dropDmReply, readDmReply, storeDmReply, type DmReplyKey } from './store/dmReplies.js'
-import { setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
+import { metaAfter, setMemberConnection, setMemberMeta, type MemberMetaWrite } from './store/meta.js'
 import type { RoomReplica } from './RoomReplica.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import { assertAllowed, pageRule, warnPresenceNotDeclared, type Actor, type PermissionsOwner } from './PageRules.js'
@@ -77,17 +76,18 @@ type RoomWritesOptions = {
   claim: string | null
 }
 
-type TextPublish = { actor: Actor; from: string; data: unknown; retain: boolean | undefined }
+type Writer = { actor: 'server' } | { actor: 'page'; shield: ValueShield }
+type TextPublish = Writer & { from: string; data: unknown; retain: boolean | undefined }
 
 /** A binary frame to publish: `frame` is `framed` decoded, and `message` what its rule
  *  sees, its bytes or a text frame's message. */
-type FramedPublish = { actor: Actor; frame: BinaryFrame; framed: Uint8Array; message: unknown }
+type FramedPublish = Writer & { frame: BinaryFrame; framed: Uint8Array; message: unknown }
 
 /** A DM from `from` to `to`: with `ackId`, one its recipient replies to;
  *  with `field`, a package's message. */
 type DmInput = { actor: Actor; from: string; to: string; data: unknown; ackId?: string; field?: string }
 
-type MetaInput = { actor: Actor; id: string; write: MemberMetaWrite }
+type MemberActor = Writer & { id: string }
 
 type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & FramedPublish)
 
@@ -127,12 +127,12 @@ class RoomWrites {
   /** `setMeta` or `updateMeta`, of a meta owned already. The member's writes, from its
    *  single owner here, each start once the one before it committed, so they publish in
    *  seq order. */
-  async writeMetaInOrder(input: MetaInput): Promise<MemberMetaUpdate> {
-    const { id, write } = input
+  async writeMetaInOrder(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
+    const { id } = member
     return await this.inCallOrder(`meta:${id}`, async () => {
       const { update, event } = await getRoomPlane().call(async (store) => {
-        await this.admitMeta(input)
-        return await setMemberMeta(store, this.incarnation, { id, write, claims: this.claims })
+        const admitted = await this.admitMeta(member, write)
+        return await setMemberMeta(store, this.incarnation, { id, write: admitted, claims: this.claims })
       })
       this.replica.applyControl(event)
       return update
@@ -140,12 +140,28 @@ class RoomWrites {
   }
 
   async publishText(publish: TextPublish): Promise<ChannelPublishAck> {
-    return await this.publish({ kind: 'text', ...publish })
+    let { data } = publish
+    if (publish.actor === 'page') data = publish.shield.check('data', data)
+    return await this.publish({ kind: 'text', ...publish, data })
   }
 
   /** Receivers trust the frame's sender id, which every caller checked is the publisher's. */
   async publishBinaryFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    return await this.publish({ kind: 'framed', ...publish })
+    const { frame } = publish
+    let { message, framed } = publish
+    if (publish.actor === 'page' && frame.text) {
+      message = publish.shield.check('data', message)
+      if (message !== publish.message) {
+        const { from, track, meta, retain, lossy } = frame
+        framed = encodeMessageFrame(from, message, {
+          track: publicTrack(track),
+          meta: meta ?? undefined,
+          retain,
+          lossy,
+        })
+      }
+    }
+    return await this.publish({ kind: 'framed', ...publish, message, framed })
   }
 
   /** One call: the page's rule, a binary track's admission, then the commit; the
@@ -208,16 +224,19 @@ class RoomWrites {
     }
   }
 
-  /** The rule sees the meta `write` would leave the member. */
-  private async admitMeta({ actor, id, write }: MetaInput): Promise<void> {
-    const rule = pageRule(this.owner, 'meta', actor)
-    if (rule === null) return
+  /** What a page's `me.setMeta()` or `me.updateMeta()` passes before it is saved: the member's new
+   *  meta has to fit the room's type, and the `meta` rule of `Room.allow()` has to allow it. */
+  private async admitMeta(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaWrite> {
+    if (member.actor === 'server') return write
+    const rule = pageRule(this.owner, 'meta', member.actor)
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const sender = this.memberSender(id)
-    let meta: ParticipantMeta
-    if (hasKey(write, 'replace')) meta = freezeMeta(write.replace)
-    else meta = mergeAttributes(sender.meta, write.merge)
-    await rule(sender, meta)
+    const sender = this.memberSender(member.id)
+    const proposed = metaAfter(sender.meta, write)
+    const checked = member.shield.check('meta', proposed)
+    let admitted = write
+    if (checked !== proposed) admitted = declaredOnly(write, checked)
+    if (rule !== null) await rule(sender, metaAfter(sender.meta, admitted))
+    return admitted
   }
 
   /** Whether the room allows a presence a page sent for `from`. */
@@ -446,6 +465,17 @@ function dmAckFrame(store: RoomStore, lane: LaneId, envelope: RoomDmAckEnvelope)
     }
     return encodeRoomRecord(overflow)
   }
+}
+
+/** `write` without the fields that the room's type doesn't declare. `checked` is the whole meta after it, without them. */
+function declaredOnly(write: MemberMetaWrite, checked: ParticipantMeta): MemberMetaWrite {
+  if (hasKey(write, 'replace')) return { replace: checked }
+  const merge: ParticipantMeta = {}
+  for (const [key, value] of Object.entries(write.merge)) {
+    if (value === undefined) merge[key] = undefined
+    else if (Object.hasOwn(checked, key)) merge[key] = checked[key]
+  }
+  return { merge }
 }
 
 async function runAfterHook(hook: () => unknown): Promise<void> {

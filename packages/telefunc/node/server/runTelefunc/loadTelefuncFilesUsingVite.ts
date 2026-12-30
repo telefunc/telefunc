@@ -1,5 +1,6 @@
-export { loadTelefuncFilesUsingVite, preloadBundledEntry }
+export { loadTelefuncFilesUsingVite, assertViteBuild, preloadBundledEntry }
 
+import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -7,7 +8,10 @@ import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
 import { isRunnableDevEnvironment } from '../../../utils/isRunnableDevEnvironment.js'
 import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
+import { isVikeApp } from '../../../utils/isVikeApp.js'
+import { isWebpack } from '../../../utils/isWebpack.js'
 import { loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
+import { getGlobCatalog, type GlobFiles } from './getGlobCatalog.js'
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
 import { handleError } from './handleError.js'
@@ -17,8 +21,6 @@ import type { ViteDevServer } from 'vite'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
-// Vite's import.meta.glob() returns promises
-type GlobFiles = Record<string, () => Promise<unknown>>
 type ViteEntry = { telefuncFilesGlob: GlobFiles }
 
 /** The `.telefunc.js` files Vite found. In development, each request reads them again: added, edited and removed files
@@ -26,18 +28,14 @@ type ViteEntry = { telefuncFilesGlob: GlobFiles }
 async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
   const res = await loadViteEntry()
   if (!res) return null
-  const { telefuncFilesGlob } = res.entry
-  return {
-    source: res.viteProvider,
-    async load(fileKey) {
-      assert(isTelefuncFilePath(fileKey))
-      if (!Object.hasOwn(telefuncFilesGlob, fileKey)) return null
-      const fileExports = await telefuncFilesGlob[fileKey]!()
-      assert(isObject(fileExports))
-      return fileExports
-    },
-    keys: () => Object.keys(telefuncFilesGlob),
-  }
+  return getGlobCatalog(res.viteProvider, res.entry.telefuncFilesGlob)
+}
+
+/** Shows `@brillout/vite-plugin-server-entry`'s manual-import usage error with the build's path. */
+async function assertViteBuild(): Promise<void> {
+  if (isWebpack() && !isVikeApp()) return
+  await importServerProductionEntry({ tolerateDoesNotExist: false })
+  assert(false)
 }
 
 async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {

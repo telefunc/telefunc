@@ -23,11 +23,8 @@ import {
   type SubjectMessage,
 } from './shared.js'
 
-/** Module augmentation: declares inbound-data shields for rxjs values.
- *  The generateShield walker descends into `[TELEFUNC_SHIELDS]` to emit a `next` validator
- *  that fires on the server side where client-sent `msg.v` arrives (joinSubject / reviveObservable).
- *  Type-only — the property is never read at runtime — and server-only, because the shield generator
- *  runs server-side and no client code depends on the marker. */
+/** The type of what a page sends for a Subject or an Observable: `shield.read('next', value)` checks it. No value has
+ *  the field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {
     readonly [TELEFUNC_SHIELDS]: { next: T }
@@ -54,7 +51,7 @@ const subjectReplacer: ReplacerType<SubjectContract, ServerReplacerContext> = {
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
     // What the client emits on its Subject is untrusted: validate.
-    return wireSourceSubject(subject, channel, context.validators)
+    return wireSourceSubject(subject, channel, context.shield)
   },
 }
 
@@ -76,7 +73,7 @@ const subjectReviver: ReviverType<SubjectContract, ServerReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
   revive({ channelId }, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ id: channelId })
-    return reviveSubject(channel, context.validators)
+    return reviveSubject(channel, context.shield)
   },
 }
 
@@ -84,7 +81,7 @@ const observableReviver: ReviverType<ObservableContract, ServerReviverContext> =
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
   revive({ channelId }, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ id: channelId })
-    return reviveObservable(channel, context.validators)
+    return reviveObservable(channel, context.shield)
   },
 }
 

@@ -11,6 +11,7 @@ import { createDeferred } from '../../utils/createDeferred.js'
 import { ChannelCloseUnknownError } from '../../wire-protocol/channel/channelErrors.js'
 import { TIMER_DELAY_MAX_MS } from '../../wire-protocol/constants.js'
 import { reconnectWindow } from './serverConfig.js'
+import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { Ingress } from '../../wire-protocol/flowControl/Ingress.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 
@@ -120,7 +121,7 @@ describe('self-initiated close', () => {
 
     expect(() => page.ackRes(frame.seq, '{', status)).toThrow(ProtocolViolationError)
 
-    await expect(pending).rejects.toBeInstanceOf(ProtocolViolationError)
+    await expect(pending).rejects.toBeInstanceOf(ShieldRefusal)
   })
 
   test('close() resolves the timeout error when peer never acks', async () => {

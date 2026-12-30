@@ -6,6 +6,7 @@ export {
   onReduce,
   onUpload,
   onGetTypedAdder,
+  onGetRows,
   onCallBack,
   onSearch,
   onCallBackUnawaited,
@@ -57,8 +58,15 @@ async function onGetTypedAdder() {
   return async (a: number, b: number) => a + b
 }
 
+type Row = { id: number; remove: (id: number) => Promise<number> }
+
+/** Returns functions inside a list: shield validates their args too. */
+async function onGetRows(): Promise<Row[]> {
+  return [{ id: 1, remove: async (id) => id }]
+}
+
 /** Shield: client-provided callback must return a number — server-side validator catches a bad return. */
-async function onCallBack(cb: () => Promise<number>) {
+async function onCallBack({ cb }: { cb: () => Promise<number> }) {
   return await cb()
 }
 

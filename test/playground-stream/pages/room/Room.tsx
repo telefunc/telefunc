@@ -126,6 +126,7 @@ import {
   onGetSlowJoinRoom,
   onCloseWhenEmpty,
   onCreateRoomWith,
+  onCreateRoomForever,
   onCreateRoomHeld,
   onJoinAndLeaveAsServer,
   onIsOpen,
@@ -172,8 +173,8 @@ import { publishMine } from './publishMine'
 type PollResult = { done: boolean; result?: unknown }
 /** The members one room view joins, and the named tracks one member publishes on (docs/pages/room, Reference). */
 const ROOM_VIEW_LIMIT = 4096
-/** 80 s of polls: past the 60 s reconnectTimeout the server waits for a closed tab on SSE. */
-const CLOSED_TAB_POLLS = 400
+/** 40 s of polls: past the reconnectTimeout the server waits for a closed tab. */
+const CLOSED_TAB_POLLS = 200
 
 async function createRoomId(label: string): Promise<string> {
   const roomId = `e2e-${label}:${crypto.randomUUID()}`
@@ -225,6 +226,7 @@ let closeViewChat: (() => void) | null = null
 let hangUp: (() => void) | null = null
 
 const replyOf = (sent: Promise<unknown>) => sent.catch((err: Error) => err.message)
+const refusalName = (call: Promise<unknown>) => call.then(() => null, nameOf)
 
 /** What the call rejects with, a `RoomError` with its code; null where it resolves. */
 async function refusalOf(call: Promise<unknown>): Promise<string | null> {
@@ -703,6 +705,7 @@ function Room() {
         const received: unknown[] = []
         room.subscribe((data) => received.push(data))
         const joinError = await refusalOf(room.join({ meta: { name: 'Banned' } }))
+        const joinMetaError = await refusalOf(room.join({ meta: { name: 'Eve', status: 'forbidden' } }))
         const me = await room.join({ meta: { name: 'Mallory' } })
         const peer = await room.join({ meta: { name: 'Peer' } })
         const inbox: unknown[] = []
@@ -739,6 +742,7 @@ function Room() {
           return {
             result: {
               joinError,
+              joinMetaError,
               publishError,
               trackError,
               sendError,
@@ -759,8 +763,13 @@ function Room() {
 
       {scenario('shield', null, 'Shielded publish', async () => {
         const roomId = `e2e-shield:${crypto.randomUUID()}`
-        const room = await onCreateTypedRoom(roomId)
+        const { room, guest } = await onCreateTypedRoom(roomId)
+        const change = { name: 'Renamed', id: 'another' }
+        await guest.updateMeta(change)
+        // @ts-expect-error The meta has no `name`.
+        const joinBadError = await refusalName(room.join())
         const me = await room.join({ meta: { name: 'A' } })
+        const metaBadError = await refusalName(me.updateMeta({ name: undefined }))
         const received: string[] = []
         room.subscribe((data) => received.push(data.text))
 
@@ -770,18 +779,9 @@ function Room() {
         )
         // A hostile page publishes past the type, as a JavaScript caller can: the generated shield rejects it.
         // @ts-expect-error The message has no `text`.
-        const badError = await me.publish({ kind: 'chat' }).then(
-          () => null,
-          (err: Error) => err.name,
-        )
-
-        const trackBadError = await me
-          // @ts-expect-error The message has no `text`.
-          .publish({ kind: 'chat' }, { track: 'cursor' })
-          .then(
-            () => null,
-            (err: Error) => err.name,
-          )
+        const badError = await refusalName(me.publish({ kind: 'chat' }))
+        // @ts-expect-error The message has no `text`.
+        const trackBadError = await refusalName(me.publish({ kind: 'chat' }, { track: 'cursor' }))
 
         // Presence too: a value over 4 KiB never leaves, and the shield drops what a
         // hostile page sends past the type. The server takes a page's presence in order,
@@ -802,7 +802,17 @@ function Room() {
         await pollUntil(async () => {
           const presence = await onGetWatched(`presence:${roomId}`)
           return {
-            result: { okAck, badError, trackBadError, received, presence, tooLarge },
+            result: {
+              guest: guest.meta,
+              joinBadError,
+              metaBadError,
+              okAck,
+              badError,
+              trackBadError,
+              received,
+              presence,
+              tooLarge,
+            },
             done: received.length >= 1 && presence.length >= 1,
           }
         })
@@ -1255,7 +1265,7 @@ function Room() {
           const senderLeft = await outcome(fromLeaving)
           const seconds = (performance.now() - start) / 1000
 
-          // The test joins `Closer` from another tab, then closes it; on SSE the server waits out reconnectTimeout (60 s).
+          // The test joins `Closer` from another tab, then closes it: the server waits out reconnectTimeout.
           await pollUntil(
             () => ({
               result: { roomId, recipientLeft, senderLeft, seconds, causes },
@@ -1505,7 +1515,7 @@ function Room() {
         room.onLeave((member, err) => events.push(`leave:${member.meta.name}:${endOf(err)}`))
 
         // The test joins `Closer` slowly from another tab and closes the tab during the wait.
-        // On SSE the server holds the closed tab for reconnectTimeout (60 s), so `Closer` may join, then leave.
+        // The server holds the closed tab for reconnectTimeout, so `Closer` may join, then leave.
         let settledAt: number | null = null
         await pollUntil(async () => {
           const joins = await onGetSlowJoins(roomId)
@@ -1653,7 +1663,7 @@ function Room() {
         }
         await onCreateRoomWith(ids.empty, { emptyTimeout: 1000 })
         await onCreateRoomWith(ids.departed, { emptyTimeout: 60_000, departureTimeout: 1000 })
-        await onCreateRoomWith(ids.never, { emptyTimeout: Infinity, departureTimeout: Infinity })
+        await onCreateRoomForever(ids.never)
         await onJoinAndLeaveAsServer(ids.departed)
         const isOpen = async () => ({
           empty: await onIsOpen(ids.empty),
@@ -1681,7 +1691,7 @@ function Room() {
 
       {scenario('self-close-released', null, 'After the holding tab closed', async () => {
         const held = `${selfCloseBase}:held`
-        // On SSE the server holds the closed tab for reconnectTimeout (60 s).
+        // The server holds the closed tab for reconnectTimeout.
         await pollUntil(async () => {
           const heldOpen = await onIsOpen(held)
           return { result: { heldOpen }, done: !heldOpen }

@@ -32,7 +32,7 @@ import type { RoomDemand } from './lanes/RoomDemand.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
-import { RoomWrites } from './RoomWrites.js'
+import { RoomWrites, type MemberActor } from './RoomWrites.js'
 import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -42,7 +42,6 @@ import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
 import type { JoinOptions, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
-import type { Actor } from './PageRules.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
@@ -65,6 +64,9 @@ type RoomHandleOptions = {
   /** Of the run of the room's host this handle is for, null for any other. */
   claim: string | null
 }
+
+/** A member's request, and for a page's what checks its meta */
+type MemberCall = MemberActor & { req: MemberRequest }
 
 /** One `Room.get()`'s handle on a room: its permissions, its tail, the stubs it opened, its
  *  participants and its listeners, over this process's one view of the room, which every
@@ -222,14 +224,15 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   /** A member's request: from its participant here, from a page that joined through a
    *  stub, or from a page holding its participant. */
-  async perform({ actor, id, req }: { actor: Actor; id: string; req: MemberRequest }): Promise<unknown> {
+  async perform(call: MemberCall): Promise<unknown> {
+    const { actor, id, req } = call
     switch (req.__r) {
       case 'req-leave':
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { replace: req.meta } })
+        return await this.writes.writeMetaInOrder(call, { replace: req.meta })
       case 'req-update-meta':
-        return await this.writes.writeMetaInOrder({ actor, id, write: { merge: req.attrs } })
+        return await this.writes.writeMetaInOrder(call, { merge: req.attrs })
       case 'req-dm':
         return await this.writes.sendDm({ actor, from: id, to: req.to, data: req.data }, req.ack === true)
       case 'req-private':

@@ -13,6 +13,8 @@ const REQUEST_CONTEXT: unique symbol = Symbol.for('telefunc.requestContext')
 
 /** Internal per-request state. */
 class RequestContext {
+  /** The POST request's AbortSignal. */
+  readonly abortSignal: AbortSignal
   /** Response-wide abort source used by returned values and response transports. */
   readonly responseAbort = new ResponseAbortSource(this)
   /** Settles once the rest of the call's upload is read off: set as the request closes, where the call has an upload. */
@@ -31,9 +33,9 @@ class RequestContext {
   constructor(
     /** The current Web Request for this telefunc execution. */
     readonly request: Request,
-    /** The POST request's AbortSignal, or the `signal` of the telefunction whose returned function runs. */
-    readonly abortSignal = request.signal,
-  ) {}
+  ) {
+    this.abortSignal = request.signal
+  }
 
   /** AbortSignal that fires when all channels, streams, and pumps are done (same timing as onClose). */
   get signal(): AbortSignal {

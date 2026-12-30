@@ -1,4 +1,4 @@
-import { fullSuite, runLane } from './lane'
+import { runLane, streamSuite } from './lane'
 import { testRoomGuard } from './pages/room/e2e-test'
 
 runLane({
@@ -6,5 +6,5 @@ runLane({
   runtime: 'cloudflare',
   stream: 'channel',
   channel: 'sse',
-  suites: [fullSuite, testRoomGuard],
+  suites: [streamSuite, testRoomGuard],
 })

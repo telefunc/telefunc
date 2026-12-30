@@ -6,7 +6,6 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import type { Context } from './context/context.js'
 import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 import { CallTooLargeError } from './runTelefunc/readCallBody.js'
@@ -15,13 +14,12 @@ import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
-import { applyShield } from './runTelefunc/applyShield.js'
-import { isPromise } from '../../utils/isPromise.js'
+import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
-import { resolveReturnShields } from './shield.js'
+import { checkCall } from './shield/checkCall.js'
+import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { getServerConfig } from './serverConfig.js'
-import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
 import { getStreamNodeModule, loadStreamNodeModuleOnce } from '../../utils/loadStreamNodeModule.js'
 import {
@@ -288,6 +286,8 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 }
 
 function getErrorResponse(err: unknown): HttpResponseParts {
+  // Of its arguments, or of what it answered to a call of its function
+  if (err instanceof ShieldRefusal) return { ...shieldValidationError }
   if (err instanceof CallTooLargeError) {
     return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
   }
@@ -344,13 +344,8 @@ async function runTelefunc_(
     if (parsed.isChannelRequest) {
       return parsed.channelResponse
     }
-    const { telefuncFilePath, telefunctionName } = parsed
-    objectAssign(runContext, {
-      telefuncFilePath,
-      telefunctionName,
-      resolveRequest: parsed.resolveRequest,
-      wants: parsed.wants,
-    })
+    const { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants } = parsed
+    objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants })
   }
 
   {
@@ -361,62 +356,38 @@ async function runTelefunc_(
     objectAssign(runContext, { telefunction })
   }
 
-  // Transform and revive the preserved envelope only after the target module has registered its
-  // request types. Per-value contexts also carry the telefunction's shield validators.
   {
-    const resolved = runContext.resolveRequest(runContext.telefunction)
-    if (resolved.isMalformedRequest) {
+    const parsed = runContext.parseArguments()
+    if (parsed.isMalformedRequest) {
       return { ...malformedRequest }
     }
-    const { telefunctionArgs, streamTransport, requestExtensions } = resolved
-    objectAssign(runContext, { telefunctionArgs, streamTransport, requestExtensions })
-  }
+    const { telefunctionArgs, shields, requestExtensions } = parsed
+    objectAssign(runContext, { requestExtensions })
 
-  {
-    const shieldedOrPromise = applyShield(runContext)
-    const shielded = isPromise(shieldedOrPromise) ? await shieldedOrPromise : shieldedOrPromise
-    objectAssign(runContext, { isValidRequest: shielded.isValidRequest })
-    if (!shielded.isValidRequest) {
-      objectAssign(runContext, {
-        telefunctionAborted: true,
-        telefunctionReturn: undefined,
-      })
-      return { ...shieldValidationError }
-    }
-    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs, handler: shielded.handler })
+    const { telefunction, telefunctionName, telefuncFilePath } = runContext
+    const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, shields }
+    const accepted = await restoreContext(runContext.context, () => checkCall(call))
+    objectAssign(runContext, accepted)
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
   if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
 
   {
-    assert(runContext.isValidRequest)
     const { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError } =
       await executeTelefunction(runContext)
     objectAssign(runContext, {
       telefunctionReturn,
+      useNodeStream: readable !== undefined,
       telefunctionHasErrored,
       telefunctionAborted,
       telefunctionTopLevelError,
     })
   }
 
-  // Resolve return shields into per-value bindings; serialization picks them up via the replacer context.
-  if (!runContext.telefunctionHasErrored) {
-    objectAssign(runContext, {
-      valueShields: resolveReturnShields(runContext.telefunctionReturn, runContext.telefunction),
-    })
-  }
-
-  if (runContext.telefunctionHasErrored) {
-    if (isShieldValidationError(runContext.telefunctionTopLevelError)) {
-      return { ...shieldValidationError }
-    }
-    throw runContext.telefunctionTopLevelError
-  }
+  if (runContext.telefunctionHasErrored) throw runContext.telefunctionTopLevelError
 
   {
-    objectAssign(runContext, { useNodeStream: readable !== undefined })
     const result = serializeTelefunctionResult(runContext)
 
     if (result.type === 'streaming') {

@@ -1,81 +1,82 @@
 export { parseArguments }
+export type { ParsedArguments }
 
 import { parseTransform, type Reviver } from '@brillout/json-serializer/parse'
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { assert } from '../../../utils/assert.js'
-import { type GcRegistry, getRequestGcRegistry } from '../../../utils/GcRegistry.js'
-import { hasProp } from '../../../utils/hasProp.js'
+import { getRequestGcRegistry, type GcRegistry } from '../../../utils/GcRegistry.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
-import { toPathKey } from '../../../utils/pathKey.js'
 import { wrapProxy } from '../../../utils/wrapProxy.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { MAX_CHANNELS_PER_CONNECTION } from '../../../wire-protocol/constants.js'
-import { createRequestReviver, resolveDeferredRevivals } from '../../../wire-protocol/values/server/request/registry.js'
-import type { ReviverType, ServerReviverContext } from '../../../wire-protocol/values/types.js'
+import { createRequestReviver, type RequestType } from '../../../wire-protocol/values/server/request/registry.js'
+import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
 import { isChannelId } from '../../../wire-protocol/wire/payloads.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { getServerExtensionTypes } from '../serverConfig.js'
-import { buildShieldValidators, getArgumentShields, type ShieldLogConfig } from '../shield.js'
-import type { Telefunction } from '../types.js'
+import { ValueShield } from '../shield/ValueShield.js'
 import { carryChannel } from './carryChannel.js'
+import { handleTelefunctionBug } from './validateTelefunctionError.js'
 
 type Call = {
-  /** The call's metadata, as JSON has it */
-  envelope: object
-  telefunction: Telefunction
+  /** As JSON has them */
+  args: unknown[]
   telefuncId: TelefuncId
   registerFile: ServerReviverContext['registerFile']
   requestContext: RequestContext
   gcRegistry?: GcRegistry
-  serverConfig: { log: { shieldErrors: ShieldLogConfig } }
 }
 
 type ParsedArguments = {
   telefunctionArgs: unknown[]
-  requestExtensions: Record<string, Record<string, unknown>>
+  /** The shields of the files, functions, streams, ... in the arguments */
+  shields: ReadonlyMap<unknown, ValueShield>
 }
 
-/** Makes the arguments of what the page sent, its files, functions, streams, ... among them. To call once the telefunc
- *  file is loaded, as it may add types of values. */
+/** Makes the arguments of what the page sent. To call once the telefunc file is loaded, as it may add types of values.
+ *  Throws if the page sent something else than arguments: what was made before is closed as the call fails. */
 function parseArguments(call: Call): ParsedArguments {
-  const { telefunction, telefuncId, registerFile, requestContext, serverConfig } = call
-  const { reviver, deferreds } = createRequestReviver(getServerExtensionTypes().requestTypes)
-  const envelope = parseValues(call.envelope, reviver)
-  assertProtocol(hasProp(envelope, 'args', 'array'), '`args` is not an array')
-
-  const baseContext = createBaseContext(registerFile, requestContext)
-  const shieldCtx = { ...telefuncId, shieldErrors: serverConfig.log.shieldErrors }
-  const getContext = (path: string[]): ServerReviverContext => {
-    const validators = buildShieldValidators(shieldsAt(path, telefunction), shieldCtx)
-    return { ...baseContext, validators }
-  }
-
+  const { args, telefuncId, registerFile, requestContext } = call
   // A Worker request's timers end with it, and its I/O belongs to it: without a Durable Object's, it needs its own.
   const gcRegistry = call.gcRegistry ?? getRequestGcRegistry()
-  resolveDeferredRevivals(envelope.args, deferreds, getContext, (revived) =>
-    handOut(revived, gcRegistry, requestContext),
-  )
-  return { telefunctionArgs: envelope.args, requestExtensions: parseExtensions(envelope) }
+  const reviverContext = createReviverContext(registerFile, requestContext)
+  const shields = new Map<unknown, ValueShield>()
+
+  /** Once the telefunction drops the value, it closes on the page too. */
+  function reviveArgument(type: RequestType, metadata: Record<string, unknown>) {
+    const shield = new ValueShield(telefuncId)
+    const { value, unwrapped, close, abort } = revive(type, metadata, { ...reviverContext, shield })
+    assert(isObjectOrFunction(value))
+    let handedOut = value
+    if (!unwrapped) handedOut = wrapProxy(value)
+    // The request context outlives the call: a closure made here and kept there would hold `shields`, and so each value.
+    const forget = gcRegistry.register(handedOut, close)
+    requestContext.onClose(forget)
+    requestContext.onCallFailed(close)
+    requestContext.responseAbort.onAbort(abort)
+    shields.set(handedOut, shield)
+    return handedOut
+  }
+
+  const reviver = createRequestReviver(getServerExtensionTypes().requestTypes, reviveArgument)
+  const telefunctionArgs = parseValues(args, reviver)
+  assert(Array.isArray(telefunctionArgs))
+  return { telefunctionArgs, shields }
 }
 
-function parseValues(envelope: object, reviver: Reviver): unknown {
+function parseValues(args: unknown[], reviver: Reviver): unknown {
   try {
-    return parseTransform(envelope, { reviver })
+    return parseTransform(args, { reviver })
   } catch (err) {
     throw new ProtocolViolationError(String(err))
   }
 }
 
-function parseExtensions(envelope: object): ParsedArguments['requestExtensions'] {
-  if (!hasProp(envelope, 'extensions', 'object') || envelope.extensions === null) return {}
-  return envelope.extensions as ParsedArguments['requestExtensions']
-}
-
-function createBaseContext(
+function createReviverContext(
   registerFile: ServerReviverContext['registerFile'],
   requestContext: RequestContext,
-): Omit<ServerReviverContext, 'validators'> {
+): Omit<ServerReviverContext, 'shield'> {
   // A call carries no more channels than its page's connection holds.
   let channels = 0
   const createChannel = <ClientToServer, ServerToClient>(opts: { id: string; ack?: boolean }) => {
@@ -92,27 +93,12 @@ function createBaseContext(
   }
 }
 
-/** The generated code of the telefunc file adds the shields as it loads. */
-function shieldsAt(path: string[], telefunction: Telefunction): Record<string, unknown[]> {
-  const shields = getArgumentShields(telefunction)
-  const key = toPathKey(path)
-  if (!shields || !Object.hasOwn(shields, key)) return {}
-  return shields[key] ?? {}
-}
-
-/** Once the telefunction drops the value, it closes on the page too. */
-function handOut(
-  { value, unwrapped, close, abort }: ReturnType<ReviverType['revive']>,
-  gcRegistry: GcRegistry,
-  requestContext: RequestContext,
-): object {
-  assert(isObjectOrFunction(value))
-  let handedOut = value
-  if (!unwrapped) handedOut = wrapProxy(value)
-  // The request context outlives the call: a closure made here and kept there would hold the value for good.
-  const forget = gcRegistry.register(handedOut, close)
-  requestContext.onClose(forget)
-  requestContext.onCallFailed(close)
-  requestContext.responseAbort.onAbort(abort)
-  return handedOut
+// Report errors thrown by extension code before the parser treats the request as malformed.
+function revive(type: RequestType, metadata: Record<string, unknown>, context: ServerReviverContext) {
+  try {
+    return type.revive(metadata, context)
+  } catch (err) {
+    handleTelefunctionBug(err)
+    throw err
+  }
 }

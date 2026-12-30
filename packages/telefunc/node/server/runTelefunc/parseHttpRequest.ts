@@ -1,6 +1,7 @@
 export { parseHttpRequest }
 
 import type { Readable } from 'node:stream'
+import { parseTransform } from '@brillout/json-serializer/parse'
 import { getProjectError, assert } from '../../../utils/assert.js'
 import type { GcRegistry } from '../../../utils/GcRegistry.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -10,15 +11,14 @@ import { isProduction } from '../../../utils/isProduction.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire-protocol/wire/requestKind.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { isStreamTransport, type StreamTransport } from '../../../wire-protocol/constants.js'
+import { assertNoPrototypeKey, mayHoldPrototypeKey } from '../../../wire-protocol/wire/peerText.js'
 import { isCallWant, type CallWant } from '../../../wire-protocol/wire/payloads.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { handleSseChannelRequest } from '../../../wire-protocol/channel/server/sse.js'
 import { handleChannelLeaveRequest } from '../../../wire-protocol/channel/server/leave.js'
 import type { ChannelHttpResponse } from '../../../wire-protocol/channel/server/channelHttpResponse.js'
 import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
-import type { ShieldLogConfig } from '../shield.js'
-import type { Telefunction } from '../types.js'
-import { parseArguments } from './parseArguments.js'
+import { parseArguments, type ParsedArguments } from './parseArguments.js'
 import { readCallBody, type CallKind } from './readCallBody.js'
 
 type RunContext = {
@@ -34,17 +34,13 @@ type RunContext = {
   serverConfig: {
     maxPayloadSize: number
     stream: { transport: StreamTransport }
-    log: { shieldErrors: ShieldLogConfig }
   }
 }
 
-type ResolvedRequest =
-  | {
-      isMalformedRequest: false
-      telefunctionArgs: unknown[]
-      streamTransport: StreamTransport
-      requestExtensions: Record<string, Record<string, unknown>>
-    }
+type RequestExtensions = Record<string, Record<string, unknown>>
+
+type ParsedCall =
+  | (ParsedArguments & { isMalformedRequest: false; requestExtensions: RequestExtensions })
   | { isMalformedRequest: true }
 
 type ParseResult =
@@ -53,7 +49,8 @@ type ParseResult =
       telefunctionName: string
       /** The wants of the page's broadcasts the server hasn't confirmed to it, where there are any. */
       wants: CallWant[] | undefined
-      resolveRequest: (telefunction: Telefunction) => ResolvedRequest
+      streamTransport: StreamTransport
+      parseArguments: () => ParsedCall
       isChannelRequest: false
       isMalformedRequest: false
     }
@@ -97,19 +94,23 @@ async function parseCall(kind: CallKind, runContext: RunContext): Promise<ParseR
   assertProtocol(hasProp(envelope, 'name', 'string'), '`name` is not a string')
   assertProtocol(hasProp(envelope, 'args', 'array'), '`args` is not an array')
   const telefuncId = { telefunctionName: envelope.name, telefuncFilePath: parseFilePath(envelope) }
+  const { args } = envelope
   const { requestContext, gcRegistry, serverConfig } = runContext
+  // Not in `parseArguments()`, which would keep the text in memory until the call ends.
+  const isSuspicious = mayHoldPrototypeKey(metadata)
 
   return {
     ...telefuncId,
     wants: parseWants(envelope),
+    streamTransport: parseStreamTransport(envelope) ?? serverConfig.stream.transport,
     isChannelRequest: false,
     isMalformedRequest: false,
-    resolveRequest(telefunction) {
+    parseArguments() {
       try {
-        const call = { envelope, telefunction, telefuncId, registerFile, requestContext, gcRegistry, serverConfig }
-        const { telefunctionArgs, requestExtensions } = parseArguments(call)
-        const streamTransport = parseStreamTransport(envelope) ?? serverConfig.stream.transport
-        return { isMalformedRequest: false, telefunctionArgs, requestExtensions, streamTransport }
+        const parsed = parseArguments({ args, telefuncId, registerFile, requestContext, gcRegistry })
+        const requestExtensions = parseExtensions(envelope)
+        if (isSuspicious) assertNoPrototypeKey([parsed.telefunctionArgs, requestExtensions])
+        return { isMalformedRequest: false, ...parsed, requestExtensions }
       } catch (err) {
         return refuseMalformed(err, runContext)
       }
@@ -153,6 +154,15 @@ function parseStreamTransport(envelope: object): StreamTransport | undefined {
   const { transport } = envelope.stream
   if (!isStreamTransport(transport)) return undefined
   return transport
+}
+
+function parseExtensions(envelope: object): RequestExtensions {
+  if (!hasProp(envelope, 'extensions', 'object') || envelope.extensions === null) return {}
+  try {
+    return parseTransform(envelope.extensions) as RequestExtensions
+  } catch (err) {
+    throw new ProtocolViolationError(String(err))
+  }
 }
 
 function isWrongMethod(runContext: { request: Request; logMalformedRequests: boolean }) {

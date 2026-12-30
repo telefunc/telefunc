@@ -332,30 +332,7 @@ async function onLoad() {
 
 ## `shield()`
 
-Since telefunctions are public and can be called by anyone, you cannot assume anything about arguments. You can use `throw Abort()` to ensure the type of telefunction arguments:
-
-```js
-// CreateTodo.telefunc.js
-// Environment: server
-
-export async function onNewTodo(text) {
-  // ❌ This may throw:
-  // ```
-  // Uncaught TypeError: Cannot read properties of undefined (reading 'toUpperCase')
-  // ```
-  // While the frontend may always call onNewTodo(text) with `typeof text === 'string'`,
-  // because onNewTodo() is public, anyone can call onNewTodo(undefined) instead.
-  text = text.toUpperCase()
-
-  // ✅ Ensures `text` is a string
-  if (typeof text !== 'string') {
-    throw Abort()
-  }
-  text = text.toUpperCase()
-}
-```
-
-For more convenience, you can use `shield()` instead:
+Since telefunctions are public and can be called by anyone, you cannot assume anything about arguments. Use `shield()` to ensure their type:
 
 ```js
 // CreateTodo.telefunc.js
@@ -365,7 +342,10 @@ import { shield } from 'telefunc'
 const t = shield.type
 
 export const onNewTodo = shield(t.string, async (text) => {
-  // ...
+  // While the frontend may always call onNewTodo(text) with `typeof text === 'string'`,
+  // because onNewTodo() is public, anyone can call onNewTodo(undefined) instead.
+  // ✅ shield() refuses that call: `text` is a string.
+  text = text.toUpperCase()
 })
 ```
 
@@ -385,7 +365,7 @@ Invalid arguments throw `ShieldValidationError`. TypeScript and IntelliSense inf
 
 > You can also use a [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, etc.), see <Link href="/shield" />.
 
-<Link href="/shield#typescript-automatic">When using TypeScript with Telefunc's Vite or Webpack plugin, Telefunc can automatically generate `shield()` for each telefunction.</Link>
+<Link href="/shield#typescript-automatic">When using TypeScript with Telefunc's Vite or Webpack plugin, you don't need `shield()`: Telefunc checks arguments against your types.</Link>
 
 
 ## Random telefunction calls

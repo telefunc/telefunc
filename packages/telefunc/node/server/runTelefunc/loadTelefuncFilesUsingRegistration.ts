@@ -1,5 +1,3 @@
-// Mechanism used by Vite/Next/Nuxt plugins for automatically loading `.telefunc.js` files.
-
 export { loadTelefuncFilesUsingRegistration }
 export { registerTelefunction }
 

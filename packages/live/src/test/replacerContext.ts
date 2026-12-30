@@ -1,4 +1,5 @@
 import type { ServerReplacerContext } from 'telefunc'
+import { ValueShield } from 'telefunc/__internal'
 import { vi } from 'vitest'
 
 /** A response's context for a replacer that must refuse its value before it opens a channel: each member throws, and
@@ -11,15 +12,10 @@ export function refusingContext(isRoot: boolean) {
   const context: ServerReplacerContext = {
     createChannel,
     registerChannel: unused,
-    answerCall: unused,
+    serializeAnswer: unused,
     createBroadcastChannel: unused,
     sendStream: unused,
-    validators: new Map(),
-    shieldCtx: {
-      telefunctionName: 'onLoad',
-      telefuncFilePath: '/Page.telefunc.ts',
-      shieldErrors: { dev: false, prod: false },
-    },
+    shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/Page.telefunc.ts' }),
     responseState: unused,
     page: 'the page',
     maxFrameBytes: 1024 * 1024,

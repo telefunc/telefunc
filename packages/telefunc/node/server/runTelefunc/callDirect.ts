@@ -2,7 +2,6 @@ export { callDirect }
 
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
 import type { AbortError } from '../../../shared/Abort.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import type { Call } from '../../../client/remoteTelefunctionCall.js'
 import type { CallAbort } from '../../../client/remoteTelefunctionCall/CallAbort.js'
 import { setAbortController } from '../../../client/abort.js'
@@ -22,7 +21,6 @@ import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBro
 import { createSourceGenerator } from '../../../wire-protocol/values/createSourceGenerator.js'
 import { ownValue } from '../../../wire-protocol/values/ownValue.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
-import { shieldWrappers } from '../shield.js'
 import { assertTelefunctionResult } from './executeTelefunction.js'
 import type { Telefunctions } from './telefunctions.js'
 
@@ -50,16 +48,7 @@ async function runDirect(
   abort: CallAbort,
   context: Context | null,
 ): Promise<unknown> {
-  const wrapper = shieldWrappers.get(telefunction)
-  let result: unknown
-  if (wrapper) {
-    const parsedOrPromise = restoreContext(context, () => wrapper.parse(args))
-    const parsed = isPromise(parsedOrPromise) ? await parsedOrPromise : parsedOrPromise
-    if (typeof parsed === 'string') throw new ShieldValidationError(parsed)
-    result = restoreContext(context, () => wrapper.handler.apply(null, parsed))
-  } else {
-    result = telefunction(...args)
-  }
+  const result: unknown = telefunction(...args)
   assertTelefunctionResult(result, abort.id)
   const value = isAsyncGenerator(result) ? result : await result
   const call: DirectCall = { abort, gcRegistry: getRequestGcRegistry(), context }

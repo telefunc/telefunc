@@ -2,6 +2,7 @@
 import '@telefunc/room/server'
 import { config } from 'telefunc'
 import type { ReplacerType, ServerReplacerContext, TelefuncServerExtension } from 'telefunc'
+import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import { PERMISSIONS, type Doc } from './server/Doc.js'
 import type { DocPermissions } from './server/permissions.js'
@@ -9,6 +10,13 @@ import { HOME, ServerDoc } from './server/ServerDoc.js'
 import { assertUsage } from './shared/assertUsage.js'
 import { DOC_PREFIX } from './shared/contracts.js'
 import type { DocContract, Edits } from './shared/contracts.js'
+
+/** A `Y.Doc` is sent as a whole: the build looks for no function inside it. */
+declare module 'yjs' {
+  interface Doc {
+    readonly [TELEFUNC_SHIELDS]: {}
+  }
+}
 
 /** Returns a doc as what this server's copy of it holds, which its page then stays in step with. */
 const docReplacer: ReplacerType<DocContract, ServerReplacerContext> = {
