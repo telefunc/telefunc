@@ -97,7 +97,6 @@ create function telefunc.append(frames jsonb, moment bigint) returns jsonb langu
 declare
   results jsonb;
 begin
-  perform set_config('synchronous_commit', 'off', true);
   -- Replace a refused frame by its answer, which has no lane name.
   if jsonb_path_exists(frames, '$[*].inc') then
     select jsonb_agg(case when value ? 'inc' then coalesce(telefunc.check_frame(value, moment), value)

@@ -1,5 +1,5 @@
 export { Subscriptions, channel }
-export type { Source, Kind }
+export type { Kind }
 
 import type { CommitAccepted, CommitResult } from '@telefunc/room/backend'
 import { createHash } from 'node:crypto'

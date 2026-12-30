@@ -4,7 +4,6 @@ import type {
   CellCounter,
   CellsExchange,
   CellsExchangeResult,
-  CellSelector,
   CellsBeside,
   CellsRead,
   CheckIn,
@@ -137,11 +136,7 @@ class PostgresRoomDriver implements RoomDriver {
     return { ...result, head: headOf(result.head), cells, lapsed: new Set(result.lapsed) }
   }
 
-  async readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead> {
-    return this.read(roomId, inc, sel)
-  }
-
-  private async read(
+  async readCells(
     roomId: string,
     inc: string,
     selection: {
@@ -182,7 +177,7 @@ class PostgresRoomDriver implements RoomDriver {
     const limit = this.kit.CELL_PAGE_SIZE
     let after: string | undefined
     do {
-      const page = await this.read(roomId, inc, { prefix, beside, after, limit })
+      const page = await this.readCells(roomId, inc, { prefix, beside, after, limit })
       yield page
       if (page.kind !== 'read' || page.cells.size < limit) return
       after = [...page.cells.keys()].at(-1)
@@ -190,7 +185,7 @@ class PostgresRoomDriver implements RoomDriver {
   }
 
   async readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead> {
-    const read = await this.read(roomId, inc, { keys, expiring: true })
+    const read = await this.readCells(roomId, inc, { keys, expiring: true })
     if (read.kind === 'stale-incarnation') return read
     return { kind: 'read', cells: read.cells }
   }

@@ -15,7 +15,7 @@ function failure(error: unknown, writing = false): BackendError {
   if (error instanceof Error && 'code' in error) code = String(error.code)
   if (code === 'TF001') {
     return usageError(
-      'The telefunc schema has another format or owner. To remove its data, run DROP SCHEMA telefunc CASCADE.',
+      'The telefunc schema has a different owner or format. Check the database and role passed to installPostgres().',
     )
   }
   if (code === '42501') {

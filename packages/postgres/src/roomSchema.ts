@@ -136,7 +136,6 @@ end $$;`
 const heads = `
 create function telefunc.retire(scope text, route text) returns void language plpgsql as $$
 begin
-  perform set_config('synchronous_commit', 'off', true);
   delete from telefunc.cells where inc = scope;
   update telefunc.lanes set name = null, retained = null, forget_at = telefunc.milliseconds() + 120000
     where inc = scope and name is not null;
