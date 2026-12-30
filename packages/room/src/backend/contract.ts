@@ -54,9 +54,10 @@ export type {
   RoomSubscriptionSource,
 }
 
+import type { PlannedOperations } from './PlannedOperations.js'
+import type { SignRounds } from './SignRounds.js'
 import type { reportLaneLost } from '../server/common/config.js'
 import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
-import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
@@ -83,8 +84,8 @@ type RoomPlaneKit = {
   DIRECTORY_PAGE_SIZE: number
   cellSelection: typeof cellSelection
   retainedSelection: typeof retainedSelection
-  recordOperation: typeof recordOperation
-  beforeOperation: typeof beforeOperation
+  PlannedOperations: typeof PlannedOperations
+  SignRounds: typeof SignRounds
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
   isMessageLane: typeof isMessageLane
