@@ -12,7 +12,7 @@ If you use Telefunc without a plugin, as with Angular or React Native, also <Lin
 
 ## Open a document together
 
-Open the document in a <Link href="/room">room</Link>. Give it a name and tell Telefunc how to load and save it:
+Give every document a row in your database. Then open it in a <Link href="/room">room</Link>, which connects the people who edit it:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -38,7 +38,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-On the page, use the document like any Yjs `Y.Doc`. Open the page in two tabs and press the button in one. The text changes in both.
+On the page, use the document like any Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
@@ -46,60 +46,49 @@ On the page, use the document like any Yjs `Y.Doc`. Open the page in two tabs an
 
 import { onOpenDoc } from './Editor.telefunc'
 
-export async function mountEditor(docId: string, button: HTMLButtonElement) {
-  const { doc } = await onOpenDoc(docId)
-  const text = doc.getText('content')
+const { doc } = await onOpenDoc('42')
+const text = doc.getText('content')
 
-  function showText() {
-    render(text.toString())
-  }
-
-  showText()
-  text.observe(showText)
-  button.onclick = () => text.insert(0, 'Hello ')
-
-  return () => {
-    button.onclick = null
-    text.unobserve(showText)
-    void doc.leave()
-  }
-}
+text.observe(() => console.log(text.toString()))
+text.insert(0, 'Hello ')
 ```
 
-Call the returned function when the user leaves. `doc.leave()` sends the last edits and closes the document on that page. Everyone else keeps it open.
+Open the page in a second tab, and the first one prints the text with another `Hello`.
+
+When the user leaves the document, call `doc.leave()`. It sends the last edits and closes the document on that page. Everyone else keeps it open.
 
 ## Save a document
 
-Use one row per document. In the example your app creates the row, and `save` updates it with the whole document as a `Uint8Array`. Telefunc groups nearby edits into one save and saves again when the last person leaves.
+`save` gets the whole document as a `Uint8Array`. Telefunc groups nearby edits into one save, and saves again when the last person leaves.
 
-Read from your primary database in `load`. Return the bytes you stored, or `null` before the first save. Telefunc calls `load` when a server opens the document and before each save. For a temporary document, omit both `load` and `save`.
+In `load`, read from your primary database and return the bytes you stored, or `null` before the first save. Telefunc calls it when a server opens the document and before each save. For a temporary document, omit both `load` and `save`.
 
 ## Choose your rooms and documents
 
-A document holds what people edit together. A <Link href="/room">room</Link> connects the people who are here at the same time. Every document is opened in a room, and one room can hold many documents.
+A room is about people: it knows who's here, and carries their chat messages and mouse pointers. A document is what they edit, and stays in your database. One room can hold many documents:
 
-| | Document | Room |
-|---|---|---|
-| What you put in it | A text, a drawing, a list | Who's here, chat messages, mouse pointers |
-| How long it's kept | As long as your database keeps it | Until everyone has left |
-| What people get when they join | All of it | Who's here, and everything that happens from then on |
+```text
+Room board:7            Ana and Ben, their chat and pointers
+├─ Document card:41     Ana has it open
+└─ Document card:42     Ana and Ben have it open
+```
 
-Two questions tell you what to create:
+Joining a room doesn't load its documents. A page gets a document when it opens it.
 
-- **Who should see each other?** Put them in the same room.
-- **What do you load, save or protect separately?** Give each its own document.
+- **Who should see each other?** They join the same room.
+- **What do you load, save or protect separately?** Each gets its own document.
 
 | You build | Room | Documents in it |
 |---|---|---|
 | <Link href="#add-a-chat-and-mouse-pointers">A text editor with a chat</Link> | One per text: `doc:42` | One: `text` |
-| <Link href="#give-each-card-its-own-document">A board where every card has a text</Link> | One per board: `board:7` | One per card: `card:41`, `card:42`, … |
-| <Link href="#keep-several-texts-in-one-document">A project with several files, or a drawing</Link> | One per project: `project:7` | One with everything in it: `files` |
+| <Link href="#give-each-card-its-own-document">A board with a description on each card</Link> | One per board: `board:7` | One per card: `card:41`, `card:42`, … |
+| <Link href="#keep-several-files-in-one-document">A project that opens all its files together</Link> | One per project: `project:7` | One for all files: `files` |
 
-Open a document in the same room with the same name every time, so that everyone gets the same one.
+Everyone who opens the same name in the same room edits the same document. So always open a row of your database in the same room.
 
 ## Add a chat and mouse pointers
 
-Each text has a room of its own, so its chat and its pointers go there. Describe them with types, allow them, and join the room before you open the document:
+A text editor has one room per text, so the chat and the pointers go into the room you already open. Allow both, join the room, and return it with the document:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -109,22 +98,22 @@ import { Room, type RoomMeta } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
-type MemberMeta = { name: string; color: string }
-type Message = { text: string }
-type Presence = { pointer?: { x: number; y: number } }
+type MemberMeta = { name: string; color: string } // [!code ++]
+type Message = { text: string } // [!code ++]
+type Presence = { pointer?: { x: number; y: number } } // [!code ++]
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
   const room = await Room.getOrCreate<
-    RoomMeta, MemberMeta, Message, Presence
+    RoomMeta, MemberMeta, Message, Presence // [!code ++]
   >(`doc:${docId}`)
-  Room.allow(room, { publish: true, presence: true })
-  const me = await room.join({
-    identity: user.id,
-    meta: { name: user.name, color: user.color },
-  })
+  Room.allow(room, { publish: true, presence: true }) // [!code ++]
+  const me = await room.join({ // [!code ++]
+    identity: user.id, // [!code ++]
+    meta: { name: user.name, color: user.color }, // [!code ++]
+  }) // [!code ++]
 
   const doc = await Doc.open({
     room,
@@ -133,17 +122,15 @@ export async function onOpenDoc(docId: string) {
     save: (bytes) => db.docs.updateBytes(docId, bytes),
   })
   Doc.allow(doc, { edit: await canEdit(user, docId) })
-  return { room, me, doc }
+  return { room, me, doc } // [!code ++]
 }
 ```
 
-On the page, `me` sends and `room` receives:
+On the page, take `room` and `me` from the same call:
 
 ```ts
 // Editor.ts
 // Environment: client
-
-import { onOpenDoc } from './Editor.telefunc'
 
 const { room, me, doc } = await onOpenDoc('42')
 
@@ -155,25 +142,27 @@ chatForm.onsubmit = (event) => {
   chatForm.reset()
 }
 
-// Mouse pointers
-editorArea.onpointermove = ({ offsetX: x, offsetY: y }) => {
-  me.updatePresence({ pointer: { x, y } })
+// Mouse pointers, measured from the top left of the editor
+editorArea.onpointermove = ({ clientX, clientY }) => {
+  const { left, top } = editorArea.getBoundingClientRect()
+  me.updatePresence({ pointer: { x: clientX - left, y: clientY - top } })
 }
 room.onPresence((people) => {
   const others = people.filter(({ participant }) => participant.id !== me.id)
-  drawPointers(others.map(({ participant, state }) => [participant.meta.name, state.pointer]))
+  drawPointers(others.map(({ participant, state }) => ({
+    name: participant.meta.name,
+    ...state.pointer,
+  })))
 })
 ```
 
-The room passes chat messages on without storing them. To show earlier ones, <Link href="/room#keep-the-chat-history">save them in your database</Link>.
+New messages reach everyone who's here. To show earlier ones too, <Link href="/room#keep-the-chat-history">save them in your database</Link>.
 
-## Show who's writing
-
-With the `me` from above, `doc.awareness(me)` gives your editor a Yjs `Awareness` with everyone's caret in this document. Names and colors come from `meta`. Use `doc.awareness()` to see the others without showing your own.
+When the user leaves, `close()` from `telefunc/client` closes everything at once: `await close({ room, me, doc })`.
 
 ## Give each card its own document
 
-On a board, people see each other on the whole board, while each card's text is saved in its own row. Join the board's room when the board opens, and open a card's document when the user opens the card:
+On a board, everyone sees each other, and each card's description is loaded and saved on its own. Join the board's room when the board opens. Open a card's document when the user opens the card:
 
 ```ts ts-only
 // Board.telefunc.ts
@@ -207,7 +196,7 @@ export async function onOpenCard(cardId: string) {
     load: () => db.cards.getBytes(cardId),
     save: (bytes) => db.cards.updateBytes(cardId, bytes),
   })
-  Doc.allow(doc, { edit: true })
+  Doc.allow(doc, { edit: await canEdit(user, boardId) })
   return { doc }
 }
 ```
@@ -218,40 +207,44 @@ export async function onOpenCard(cardId: string) {
 
 import { onOpenBoard, onOpenCard } from './Board.telefunc'
 
+// The user opens the board
 const { room, me } = await onOpenBoard('7')
 showPeople(room)
 
 // The user opens a card
 const { doc } = await onOpenCard('42')
-const text = doc.getText('content')
-const awareness = doc.awareness(me)
+const editor = showEditor(doc, me)
 
 // The user closes the card and stays on the board
+editor.destroy()
 await doc.leave()
 ```
 
-The board loads without the cards' texts, and `awareness` shows only the carets in this card.
+Use the same `me` for every card. The editor shows only the carets in its card. See <Link href="#show-whos-writing">Show who's writing</Link>.
 
-## Keep several texts in one document
+## Keep several files in one document
 
-When everything opens together, one document is simpler. Open it like the one in <Link href="#open-a-document-together">the first example</Link>. It can hold as many texts, lists and maps as you need, each under its own name:
+When a project opens all its files together, one document is simpler. Open a document named `files` in the room `project:7`. Inside it, each file is a text with its own name:
 
 ```ts
 // Project.ts
 // Environment: client
 
-const { doc } = await onOpenProject('7')
-
 const main = doc.getText('main.ts')
 const styles = doc.getText('styles.css')
-const shapes = doc.getMap('shapes')
 ```
 
-They're loaded and saved together, and `Doc.allow()` covers all of them.
+They're saved in one row, and the same permissions apply to every file. If people open files one at a time, give each file its own document, like the cards.
+
+A drawing works the same way, with its shapes in `doc.getMap('shapes')`. See the <Link href="/demos/whiteboard">whiteboard demo</Link>.
+
+## Show who's writing
+
+Pass `doc.awareness(me)` to your editor's caret extension. It's a Yjs `Awareness` with the carets of everyone in this document, and their names and colors come from `meta`. For someone who only watches, `doc.awareness()` shows the others' carets.
 
 ## Use it with TipTap
 
-[TipTap](https://tiptap.dev) shows the document and everyone's carets. This editor uses the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>.
+This [TipTap](https://tiptap.dev) editor uses the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>:
 
 ```bash
 npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
@@ -266,7 +259,7 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import { close } from 'telefunc/client'
+import { close, NetworkError } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 type Session = Awaited<ReturnType<typeof onOpenDoc>>
@@ -276,7 +269,6 @@ export function RichEditor({ docId }: { docId: string }) {
   const [session, setSession] = useState<Session | null>(null)
   const opening = useRef<Promise<Session>>(undefined)
 
-  // To open the document, and to reconnect
   async function open() {
     opening.current = onOpenDoc(docId)
     setSession(await opening.current)
@@ -284,7 +276,7 @@ export function RichEditor({ docId }: { docId: string }) {
 
   useEffect(() => {
     void open()
-    return () => void opening.current?.then(close) // When the user leaves
+    return () => void opening.current?.then(close)
   }, [])
 
   if (!session) return <p>Opening…</p>
@@ -293,6 +285,9 @@ export function RichEditor({ docId }: { docId: string }) {
 
 function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void }) {
   const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
+  const [reason, setReason] = useState<Error | null>(null)
+  useEffect(() => doc.onClose(setReason), [doc])
+
   const awareness = doc.awareness(me)
   const editor = useEditor({
     extensions: [
@@ -302,6 +297,7 @@ function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void })
     ],
   }, [awareness])
 
+  if (isClosed && !(reason instanceof NetworkError)) return <p>This document was closed.</p>
   return (
     <>
       {isClosed && <button onClick={onReconnect}>Reconnect</button>}
@@ -311,25 +307,15 @@ function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void })
 }
 ```
 
-`close(session)` leaves the document and the room together.
-
 ## Come back after losing the connection
 
-People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. If the connection ends for good, for example after a server restart, `doc.isClosed` becomes `true` and **Reconnect** calls `onOpenDoc()` again. It returns the same document with the offline edits, and a new `me`.
+People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. If the connection ends for good, for example after a server restart, the document closes with a `NetworkError`. **Reconnect** then calls `onOpenDoc()` again and shows what it returns: the same document with the offline edits, and a new `me`.
 
-`doc.onClose()` receives a `NetworkError` for a lost connection, an `Abort` if the user lost read access, or `null` after `Doc.close()` or `doc.leave()`.
+`doc.onClose()` tells you why a document closed. It gets an `Abort` if the user lost read access, and `null` after `Doc.close()` or `doc.leave()`.
 
 ## Decide who may read and edit
 
-A page can read the document you return. To let the user edit, call `Doc.allow()` once before returning it. The chat and the pointers follow <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>, so someone who only reads the document can still chat.
-
-```ts
-// Environment: server
-
-Doc.allow(doc, { edit: user.canEdit })
-```
-
-To take someone's access away while they have the document open, pass functions:
+A page can read the document you return, and edit it if `Doc.allow()` says so. To take someone's access away while they have the document open, pass functions:
 
 ```ts
 // Environment: server
@@ -340,7 +326,7 @@ Doc.allow(doc, {
 })
 ```
 
-Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page.
+Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page. The chat and the pointers follow <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>, so someone who only reads the document can still chat.
 
 If your `edit` function refuses an edit, or the edit exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the page undoes it and keeps syncing. Tell the user with `doc.onError()`:
 
