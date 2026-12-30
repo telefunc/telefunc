@@ -455,9 +455,10 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
     }
   }
 
-  /** What came late of a run before `place`'s was sent before all of that run. One missed
-   *  before it is gone with its run. */
+  /** What came late of a run before `place`'s was sent before all of that run. One that lacks a message
+   *  before it is dropped: no sender was told that either arrived, so both are sent again. */
   passEarlierRuns({ run }: Place): void {
+    if (this.missing?.run !== run) this.missing = null
     const early = this.early
     this.early = []
     for (const entry of early) {
@@ -467,8 +468,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
         continue
       }
       this.memory.letGo(bytes)
-      if (this.missedBefore(message) !== null) this.gap()
-      this.pass(message)
+      if (this.missedBefore(message) === null) this.pass(message)
     }
   }
 
@@ -476,7 +476,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   reached(place: Place): void {
     if (!isUpTo(place, this.last)) this.advance(place)
     const { missing } = this
-    if (missing === null || (missing.run === place.run && missing.at > place.at)) return
+    if (missing === null || missing.at > place.at) return
     this.missing = null
     this.gap()
   }
