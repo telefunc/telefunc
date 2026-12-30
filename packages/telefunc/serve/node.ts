@@ -1,6 +1,7 @@
 export { Telefunc }
 
 import crossws from 'crossws/adapters/node'
+import { subscribe } from 'node:diagnostics_channel'
 import { TLSSocket } from 'node:tls'
 import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
@@ -9,6 +10,11 @@ import { getMaxFrameBytes } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
+import {
+  REQUEST_KIND_HEADER,
+  isTelefuncHttpRequest,
+  isTelefuncWebSocketUrl,
+} from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { handleTelefuncUpgrades, type HttpServer } from '../workarounds/nodeShouldUpgradeCallback.js'
@@ -57,7 +63,10 @@ const globalObject = getGlobalObject<{
   registeredServers: WeakSet<HttpServer>
   sockets: WeakMap<Request, Duplex>
   ws?: { adapter: ReturnType<typeof crossws>; maxPayload: number }
-}>('serve/node.ts', () => ({ registeredServers: new WeakSet(), sockets: new WeakMap() }))
+}>('serve/node.ts', () => {
+  installWebSocketOnFirstCall()
+  return { registeredServers: new WeakSet(), sockets: new WeakMap() }
+})
 
 interface Telefunc<
   Req extends NodeRequest = NodeRequest,
@@ -90,12 +99,22 @@ function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends
     }
 
     const { req, res, context } = input
-    const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
-    if (server) installWebSocket(server)
     return serveNode(req, res, { context, telefunctions })
   }
 
   return { installWebSocket, serve }
+}
+
+// A framework creates the server without handing it to the app, so the first call shows which server it is.
+function installWebSocketOnFirstCall(): void {
+  subscribe('http.server.request.start', (message) => {
+    const { request, server } = message as { request: IncomingMessage; server: HttpServer }
+    if (globalObject.registeredServers.has(server)) return
+    const url = request.url ?? ''
+    if (request.method !== 'POST' && !url.includes('?')) return
+    const isCall = isTelefuncHttpRequest(url, REQUEST_KIND_HEADER in request.headers)
+    if (isCall || isTelefuncWebSocketUrl(url)) installWebSocket(server)
+  })
 }
 
 function installWebSocket(server: HttpServerOrWrapper): void {
