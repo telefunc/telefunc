@@ -3,6 +3,8 @@ export { schema, starts, readPage, MIN_HISTORY }
 import { roomTables, roomFunctions } from './roomSchema.js'
 
 const MIN_HISTORY = 30_000
+/** A quiet broadcast goes on with its numbers for at least a day. */
+const BROADCAST_HISTORY = 86_400_000
 const tables = `
 create table telefunc.lanes (
   id bigint generated always as identity primary key,
@@ -127,6 +129,7 @@ begin
   with numbered as (
     select f, ordinality, l.id, f->>'kind' as kind, (f->>'keep')::bigint as keep,
       (f->>'lossy')::boolean as lossy, greatest(moment, l.sent_at, up_since) as sent_at,
+      greatest(replay_ms, case when l.inc is null then ${BROADCAST_HISTORY} else ${MIN_HISTORY} end) as horizon,
       -- A lane starts at the time in microseconds, which no lane's numbers catch up with. So they are above those of a
       -- forgotten lane, and those a crash took. A control lane starts at 1.
       case when l.lane = 'control' or l.sent_at >= up_since then l.seq else greatest(l.seq, moment * 1000) end
@@ -150,7 +153,7 @@ begin
       from numbered where id is not null
       window earlier as (partition by id order by seq rows between unbounded preceding and 1 preceding)
   ), last_in_lane as (
-    select id, max(seq) as seq, max(sent_at) as sent_at, greatest(replay_ms, ${MIN_HISTORY}) as horizon,
+    select id, max(seq) as seq, max(sent_at) as sent_at, max(horizon) as horizon,
       jsonb_object_agg(kind, seq order by seq) filter (where not lossy) as reliable,
       (array_agg(jsonb_build_object('payload', f->>'payload', 'owner', f->>'owner',
         'seq', seq, 'timestamp', sent_at) order by seq desc) filter (where (f->>'retain')::boolean))[1] as retained

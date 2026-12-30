@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import pg from 'pg'
 import postgres from 'postgres'
@@ -171,13 +172,9 @@ it('reports a gap before reopening when even the lane expired during the outage'
     proxy.to('')
     await vi.waitFor(() => expect(sub.state()).toBe('away'))
     await backend(app).publish(route, 'missing')
-    await vi.waitFor(
-      async () => {
-        const row = await app.query('select from telefunc.lanes where name = $1', [channel('broadcast', route.key)])
-        expect(row.rowCount).toBe(0)
-      },
-      { timeout: 70_000, interval: 500 },
-    )
+    await sleep(30_000)
+    await app.query('update telefunc.lanes set forget_at = 0 where name = $1', [channel('broadcast', route.key)])
+    await app.query('select telefunc.collect(100)')
     proxy.to(store.host, 5432)
     await vi.waitFor(() => expect(sub.state()).toBe('ready'), 5000)
     expect(seen).toEqual(['gap'])
@@ -186,4 +183,4 @@ it('reports a gap before reopening when even the lane expired during the outage'
     proxy.close()
     config.broadcast = {}
   }
-}, 80_000)
+}, 50_000)
