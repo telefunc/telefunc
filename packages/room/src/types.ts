@@ -373,9 +373,8 @@ type Room<
   /** A participant joined. */
   onJoin(callback: (member: RemoteParticipant<P, Pub, Pres>) => void, options?: { signal?: AbortSignal }): () => void
   /** A participant left: with `null` where they left or the room closed, `Abort` where your
-   *  server removed them (`err.abortValue` is the `reason`) or the call was aborted,
-   *  `NetworkError` where their page's connection is gone, or `RoomError` where why they left is
-   *  no longer known. */
+   *  server removed them (`err.abortValue` is the `reason`), `NetworkError` where their page's
+   *  connection is gone, or `RoomError` where why they left is no longer known. */
   onLeave(
     callback: (member: RemoteParticipant<P, Pub, Pres>, err: Error | null) => void,
     options?: { signal?: AbortSignal },

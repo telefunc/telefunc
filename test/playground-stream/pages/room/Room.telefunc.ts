@@ -310,7 +310,7 @@ async function onOpenGuardedRoom(roomId: string) {
     },
     meta: async (from, meta) => {
       if (from.meta === null) return meta.name !== 'Eve'
-      return meta.status !== 'forbidden'
+      return from.meta.status !== 'here' || meta.status !== 'forbidden'
     },
     presence: (_from, presence) => presence.status !== 'forbidden',
   })

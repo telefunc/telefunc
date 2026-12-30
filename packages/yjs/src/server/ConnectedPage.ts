@@ -26,7 +26,7 @@ class ConnectedPage {
   private isTakingBack = false
   /** The messages that wait for the `read` rule. */
   private unsent: Uint8Array[] = []
-  private isAskingToRead = false
+  private sending: Promise<void> | undefined
   /** Resolves once the `edit` rule decided on every edit that arrived. */
   decided: Promise<void> = Promise.resolve()
   /** The carets of others, for the page. */
@@ -82,12 +82,15 @@ class ConnectedPage {
       return
     }
     if (this.isTakingBack) return
-    if (await this.edits.applyIfAllowed(message, this, edit)) return
+    const answer = await this.edits.applyIfAllowed(message, this, edit)
+    if (answer === true) return
     this.isTakingBack = true
-    this.sendEdit(refusalMessage(this.edits.doc))
+    // First, as an Abort ends the connection that takes the undo to the page
+    await this.sendEdit(refusalMessage(this.edits.doc))
+    if (answer !== false) throw answer
   }
 
-  sendEdit(message: Uint8Array): void {
+  sendEdit(message: Uint8Array): Promise<void> | void {
     if (this.channel.isClosed) return
     const { read } = this.permissions
     if (!read) {
@@ -95,11 +98,11 @@ class ConnectedPage {
       return
     }
     this.unsent.push(message)
-    if (!this.isAskingToRead) void this.sendAllowed()
+    this.sending ??= this.sendAllowed()
+    return this.sending
   }
 
   private async sendAllowed(): Promise<void> {
-    this.isAskingToRead = true
     while (this.unsent.length > 0) {
       // What arrives while the rule runs waits for its next run
       const messages = this.unsent
@@ -107,7 +110,7 @@ class ConnectedPage {
       if (!(await this.mayRead())) break
       for (const message of messages) void this.deliver(message)
     }
-    this.isAskingToRead = false
+    this.sending = undefined
   }
 
   /** The doc closes on a page that may read it no longer. */
@@ -115,8 +118,10 @@ class ConnectedPage {
     if (this.channel.isClosed) return false
     const { read } = this.permissions
     if (!read) return true
-    if (await askRule(this, read)) return true
-    if (!this.channel.isClosed) this.channel.abort()
+    const answer = await askRule(read)
+    if (answer === true) return true
+    if (answer !== false) this.channel._abortFromCallback(answer)
+    else if (!this.channel.isClosed) this.channel.abort()
     return false
   }
 
