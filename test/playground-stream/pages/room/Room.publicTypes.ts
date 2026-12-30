@@ -19,6 +19,8 @@ type ServerRoom = Server.Room<RoomMeta, MemberMeta, ChatMsg>
 type ClientRoom = Client.Room<RoomMeta, MemberMeta, ChatMsg>
 type ServerLocal = Awaited<ReturnType<ServerRoom['join']>>
 type ServerRemote = NonNullable<ReturnType<ServerRoom['getParticipant']>>
+type RunHost = Parameters<typeof Server.Room.host<RoomMeta, MemberMeta, ChatMsg, Server.PresenceState, MemberMeta>>[1]
+type Host = Parameters<RunHost>[1]
 
 type _ServerSurface = AssertAll<
   [
@@ -42,6 +44,7 @@ type _ServerSurface = AssertAll<
       Server.ParticipantInfo<MemberMeta>
     >,
     Exactly<Parameters<typeof Server.Room.allow<RoomMeta, MemberMeta, ChatMsg>>[1], Server.RoomPermissions<MemberMeta>>,
+    Exactly<Host['meta'], Partial<MemberMeta>>,
   ]
 >
 

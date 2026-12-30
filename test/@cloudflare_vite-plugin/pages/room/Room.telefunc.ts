@@ -1,6 +1,7 @@
 export {
   onRoomRoundTrip,
   onOrderChannels,
+  onSubscribed,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -8,6 +9,9 @@ export {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -23,16 +27,17 @@ export {
   onJoinRefused,
   onReplyOutcome,
   onRemovalOutcome,
+  onLargeMetaLeaves,
   onJoinOutcome,
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
-  onSendToClaimed,
+  onSendAfterEnd,
+  onSendRefused,
 }
 
 import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
-import { Room, RoomError, type LeaveCause } from '@telefunc/room'
+import { Room, type RoomOptions } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
 import { entryOf } from '../../../checked'
@@ -54,8 +59,13 @@ type Numbered = { from: string; n: number }
 /** A Broadcast key and a room each page publishes on, from its own session. */
 async function onOrderChannels(id: string) {
   const room = await Room.getOrCreate<Record<string, never>, { name: string }, Numbered>(`order:${id}`)
-  Room.allow(room, { join: true, publish: true })
+  Room.allow(room, { join: true, publish: true, meta: true })
   return { channel: new BroadcastChannel<Numbered>({ key: `order:${id}` }), room }
+}
+
+/** Runs once what the page subscribed to before the call is in effect. */
+async function onSubscribed() {
+  return 'subscribed'
 }
 
 async function onJoinRoom(id: string) {
@@ -115,6 +125,25 @@ async function onSetPresence(id: string, page: string) {
 /** The presence the page's session's room shows. */
 async function onPresence(id: string, page: string) {
   return entryOf(listeners, `${id}:${page}`).presence
+}
+
+/** The rooms a session followed until they closed. */
+const emptied = new Map<string, 'open' | 'closed'>()
+
+async function onFollowEmptied(id: string) {
+  const room = await Room.getOrCreate(`emptied:${id}`, { departureTimeout: 5_000 })
+  emptied.set(id, 'open')
+  room.onClose(() => emptied.set(id, 'closed'))
+}
+
+/** The room's one participant joins and leaves. */
+async function onEmpty(id: string) {
+  const room = await Room.get(`emptied:${id}`)
+  await (await room.join()).leave()
+}
+
+async function onEmptied(id: string) {
+  return entryOf(emptied, id)
 }
 
 /** Rooms whose ids differ in their last character, listed by prefix. */
@@ -184,7 +213,7 @@ async function onCloseHeld(id: string) {
 async function onSubscribeHeld(id: string) {
   bugs = []
   const room = entryOf(heldViews, id)
-  const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   room.subscribe(() => {})
   room.subscribeBinary(() => {}, { track: 'cam' })
@@ -258,11 +287,9 @@ async function onTwoRoutes() {
 /** The name of a room's authority, as `telefuncDurableObjectCall` sees it. */
 const authorityOf = (roomId: string) => `__telefunc_room__:${roomId}`
 
-/** A call that registers a member's inbox: its route's registration, or the join that registers it in its own write. */
-function isInboxRegistration(method: string, [route]: unknown[]): boolean {
-  if (method === 'runJoinWithInbox') return true
-  if (method !== 'registerRoute' || typeof route !== 'object' || route === null || !('laneKey' in route)) return false
-  return typeof route.laneKey === 'string' && route.laneKey.startsWith('inbox:')
+/** A call that takes a member's inbox: the join that takes it in its own write, or one of the session's own. */
+function isInboxRegistration(method: string, [, scopes]: unknown[]): boolean {
+  return method === 'runJoinWithInbox' || (method === 'take' && JSON.stringify(scopes).includes('inbox:'))
 }
 
 /** Holds the next call of room `roomId`'s authority that `matches` where it reached the authority, until `release()`. */
@@ -327,9 +354,9 @@ const outcomeOf = (call: Promise<unknown>) =>
     (error: unknown) => (error instanceof Error ? error.name : 'not an Error'),
   )
 
-async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>) {
+async function inNewRoom<T>(run: (room: Room, id: string) => Promise<T>, options: RoomOptions = {}) {
   const id = `row-limit:${crypto.randomUUID()}`
-  const room = await Room.create(id)
+  const room = await Room.create(id, options)
   try {
     return await run(room, id)
   } finally {
@@ -362,6 +389,21 @@ async function onRemovalOutcome(length: number) {
   })
 }
 
+/** A leave with 34 MB of meta, more than one call to a Durable Object carries, and a removal by identity of two tabs, one
+ *  with 8.5 MB, more than a row takes: what each told, and the participants the store holds after them. */
+async function onLargeMetaLeaves() {
+  return inNewRoom(async (room, id) => {
+    const leaver = await room.join()
+    await room.join({ identity: 'u1' })
+    const tab = await room.join({ identity: 'u1' })
+    for (let key = 0; key < 36; key++) await leaver.updateMeta({ [key]: 'v'.repeat(950_000) })
+    const left = await outcomeOf(leaver.leave())
+    for (let key = 0; key < 9; key++) await tab.updateMeta({ [key]: 'v'.repeat(950_000) })
+    const removed = await outcomeOf(Room.removeParticipant(id, { identity: 'u1' }))
+    return { left, removed, participants: (await Room.getParticipants(id)).length }
+  })
+}
+
 /** A join with an identity of 1,000 characters and a meta value of `length`: what it told, the participants it left,
  *  and what the next join is told. */
 async function onJoinOutcome(length: number) {
@@ -389,6 +431,18 @@ async function onSendOutcome(length: number) {
   return inNewRoom(async (room, id) => {
     const recipient = await room.join()
     return { told: await outcomeOf(Room.send(id, { id: recipient.id }, 'v'.repeat(length))) }
+  })
+}
+
+/** Two private messages at once, the first of which the recipient's session refuses to take. */
+async function onSendRefused() {
+  return inNewRoom(async (room) => {
+    const [sender, recipient] = [await room.join(), await room.join()]
+    const received: unknown[] = []
+    recipient.listen((data) => received.push(data))
+    const told = await Promise.all(['refused', 'after'].map((data) => outcomeOf(sender.send(recipient.id, data))))
+    for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    return { told, received }
   })
 }
 
@@ -449,9 +503,13 @@ async function onBesideRead() {
   })
 }
 
-// A message reaches a participant only while its lease hosts it at the commit that delivers it, by the authority's
-// clock. A lease lapses 120 s after its server last wrote it (packages/room/src/server/common/constants.ts).
-const PAST_LEASE_MS = 121_000
+// A message reaches a participant only while its lease hosts it at the commit that delivers it, and a lease hosts until
+// a reap ends it. A reap that finds a lease lapsed, 60.5 min after its server last wrote it, gives it a last call of
+// half an hour; one that finds that lapsed too ends it (packages/room/src/server/common/liveness.ts).
+const PAST_LEASE_MS = 62 * 60_000
+const PAST_LAST_CALL_MS = 2 * PAST_LEASE_MS
+/** A room whose clock is set ahead doesn't close by its timeouts. */
+const NEVER_ENDS = { emptyTimeout: Infinity, departureTimeout: Infinity }
 
 /** A commit to a member's inbox. */
 function isInboxCommit(method: string, [target]: unknown[]): boolean {
@@ -466,49 +524,29 @@ function isLeave(method: string, [, request]: unknown[]): boolean {
   return 'name' in request && request.name === 'leave'
 }
 
-/** A `Room.send()` by identity whose tab's lease lapses after its lookup, before its inbox commit: its receipts, or
- *  what it was told. The inbox's route lapses too, 90 s after its last renewal, so a commit the authority takes hands
- *  the message to no one and the send is told it may not be delivered. */
-async function onSendAfterLapse() {
+/** A `Room.send()` by identity, then another whose tab's lease a reap ends after its lookup, before its inbox commit,
+ *  while the reap's leave of the tab waits: how many tabs each reached. */
+async function onSendAfterEnd() {
   return inNewRoom(async (room, id) => {
     await room.join({ identity: 'person' })
+    const send = async () => (await Room.send(id, { identity: 'person' }, 'private message')).length
+    const before = await send()
     const commit = holdNextCall(id, isInboxCommit)
-    const sending = Room.send(id, { identity: 'person' }, 'private message')
+    const sending = send()
     await commit.reached
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    commit.release()
-    return await sending
-      .then(
-        (receipts) => ({ receipts: receipts.length }),
-        (error: unknown) => ({ told: failureOf(error).message }),
-      )
-      .finally(() => authorityClocks.delete(authorityOf(id)))
-  })
-}
-
-/** A participant's send to a tab this session's view lists, whose lease lapsed and a reap claimed, while the reap's
- *  leave of the tab waits: what the send is told. */
-async function onSendToClaimed() {
-  return inNewRoom(async (room, id) => {
-    const old = await room.join({ identity: 'old' })
     const leave = holdNextCall(id, isLeave)
-    authorityClocks.set(authorityOf(id), PAST_LEASE_MS)
-    const reading = Room.getParticipants(id).then(
-      () => 'read',
-      (error: unknown) => failureOf(error).message,
-    )
+    const authority = authorityOf(id)
+    authorityClocks.set(authority, PAST_LEASE_MS)
+    await Room.getParticipants(id)
+    authorityClocks.set(authority, PAST_LAST_CALL_MS)
+    const ending = Room.getParticipants(id)
     await leave.reached
-    authorityClocks.delete(authorityOf(id))
-    const sender = await room.join({ identity: 'live' })
-    const sent = await sender.send(old.id, 'hello').then(
-      () => 'delivered',
-      (error: unknown) =>
-        error instanceof RoomError && error.code === 'PARTICIPANT_NOT_FOUND'
-          ? 'participant not found'
-          : failureOf(error).message,
-    )
+    // At the real time the tab's inbox is still subscribed, so a commit the authority took would reach it.
+    authorityClocks.delete(authority)
+    commit.release()
+    const after = await sending
     leave.release()
-    await reading
-    return { sent }
-  })
+    await ending
+    return { before, after }
+  }, NEVER_ENDS)
 }

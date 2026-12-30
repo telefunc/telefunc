@@ -4,14 +4,18 @@ export type { Fault, WireEntry, ReconcileOutcome, ServerEnd, ServerTransport, Wi
 import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { getAdapterMaxFrameBytes, getChannelConfig, isWebSocketEnabled } from '../../../node/server/serverConfig.js'
+import {
+  getChannelConfig,
+  getMaxFrameBytes,
+  getMaxMessageFrameBytes,
+  isWebSocketEnabled,
+} from '../../../node/server/serverConfig.js'
 import { DeadlineTimer } from '../DeadlineTimer.js'
 import { getRawContext, restoreContext } from '../../../node/server/context/context.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { handleTelefunctionBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import {
   MAX_CHANNELS_PER_CONNECTION,
-  WIRE_MAX_RAW_FRAME_BYTES,
   CHANNEL_TRANSPORT,
   type ChannelTransport,
   type ChannelTransports,
@@ -20,6 +24,7 @@ import {
   channelOf,
   decodeClientFrame,
   encode,
+  PIECE_KIND,
   isOneFrame,
   messageFrames,
   type Demand,
@@ -222,11 +227,6 @@ class ChannelMux implements UpgradeStagesOwner {
     return this.options.connectTtl
   }
 
-  /** The largest frame a page may send, whole or in pieces: the runtime's limit on one message, where it has one. */
-  get maxFrameBytes(): number {
-    return getAdapterMaxFrameBytes() ?? WIRE_MAX_RAW_FRAME_BYTES
-  }
-
   /** Bounds how long SSE can read a request body after its wire closes. */
   get pingInterval(): number {
     return this.options.pingInterval
@@ -349,7 +349,7 @@ class ChannelMux implements UpgradeStagesOwner {
           reconnectTimeout: this.options.reconnectTimeout,
           idleTimeout: this.options.idleTimeout,
           pingInterval: this.options.pingInterval,
-          maxFrameBytes: this.maxFrameBytes,
+          maxFrameBytes: getMaxMessageFrameBytes(),
           creditWindow: this.options.creditWindow,
           sseFlushThrottle: this.options.sseFlushThrottle,
           ssePostIdleFlushDelay: this.options.ssePostIdleFlushDelay,
@@ -515,8 +515,11 @@ class ChannelMux implements UpgradeStagesOwner {
     state.lastReceivedAt = performance.now()
     const piece = decodeClientFrame(rawFrame)
     assert(piece.tag === TAG.PIECE)
-    // Pieces let a frame exceed the runtime's limit on one message, so its total is checked against that limit here.
-    assertProtocol(piece.total <= this.maxFrameBytes, 'PIECE of a frame over the cap')
+    // Refused before any of the frame is held; `Fragments` checks a control frame's size.
+    if (piece.kind !== PIECE_KIND.CONTROL && piece.total > getMaxMessageFrameBytes()) {
+      this.endFault(entry.wire, { scope: 'channel', ix: piece.route, cause: 'frameOverLimit', wire: 'loss' })
+      return Promise.resolve(null)
+    }
     const { fragments } = state
     const heldBefore = fragments.held
     const assembled = fragments.add(piece, piece.piece)
@@ -556,17 +559,20 @@ class ChannelMux implements UpgradeStagesOwner {
     if (entry.holds !== null) entry.sender.uploadArrived()
   }
 
+  /** The largest frame a page may send with `tag`. */
+  private frameCap(tag: number): number {
+    if (tag === TAG.PREPARE) return PREPARE_MAX_FRAME_BYTES
+    // The frame its pieces complete has its own tag's cap.
+    if (tag === TAG.PIECE) return getMaxFrameBytes()
+    if (isWireCtrlTag(tag)) return WIRE_MAX_CTRL_FRAME_BYTES
+    return getMaxMessageFrameBytes()
+  }
+
   /** Checks the frame's size and the receive backlog before anything reads the frame. Each tag has its own cap, so a
    *  frame padded past its tag's is refused unread. Past the backlog, the one channel past a channel's window ends, else
    *  the session. */
   private overBudget(entry: WireEntry, rawFrame: Uint8Array<ArrayBuffer>): Fault | null {
-    const tag = readTag(rawFrame)
-    const cap =
-      tag === TAG.PREPARE
-        ? PREPARE_MAX_FRAME_BYTES
-        : isWireCtrlTag(tag) && tag !== TAG.PIECE
-          ? WIRE_MAX_CTRL_FRAME_BYTES
-          : this.maxFrameBytes
+    const cap = this.frameCap(readTag(rawFrame))
     const byteLength = rawFrame.byteLength
     if (byteLength > cap) {
       return { scope: 'channel', ix: channelOf(rawFrame), cause: 'frameOverLimit', wire: 'loss' }

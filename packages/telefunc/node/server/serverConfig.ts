@@ -1,28 +1,31 @@
 export { configUser as config }
 export { getServerConfig }
-export { getManifestConfig }
-export { applyManifestConfig }
+export { getServerSettings }
+export { isShieldEnabled }
 export { getServerExtensionTypes }
 export { setAdapterLimits }
-export { getAdapterMaxFrameBytes }
+export { fixMaxFrameBytes, getMaxFrameBytes, getMaxMessageFrameBytes }
 export { setRootFromVite }
-export { getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
+export { getBroadcastConfig, getChannelConfig, enableWebSocket, isWebSocketEnabled, onBroadcastTransportChange }
 export { getAllowedOrigins }
 export { reconnectWindow }
-export type { ConfigUser, ConfigResolved }
+export type { ConfigResolved }
 
 import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
-import { isPlainObject } from '../../utils/isPlainObject.js'
+import { isProduction } from '../../utils/isProduction.js'
 import type { TelefuncServerExtension } from './extensions.js'
-import { registerShieldType } from './shield.js'
+import { addPackageType } from './shield/builtin.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 import {
+  BROADCAST_KEPT_MAX_BYTES,
+  BROADCAST_KEY_KEPT_MAX_BYTES,
+  BROADCAST_RECONNECT_TIMEOUT_MS,
   CHANNEL_CONNECT_TTL_MS,
   CHANNEL_HOLD_MAX_BYTES,
   CHANNEL_IDLE_TIMEOUT_MS,
@@ -41,13 +44,19 @@ import {
   type StreamTransport,
   TIMER_DELAY_MAX_MS,
   CHANNEL_TRANSPORT,
+  WIRE_MAX_RAW_FRAME_BYTES,
 } from '../../wire-protocol/constants.js'
 import {
   NOT_AN_ORIGIN,
   parseAllowedOrigin,
   type AllowedOrigin,
 } from '../../wire-protocol/channel/server/allowedOrigin.js'
+import { WIRE_MAX_CTRL_FRAME_BYTES } from '../../wire-protocol/wire/payloads.js'
 import { PING_INTERVAL_MAX_MS, reconnectWindowOf } from '../../wire-protocol/wire/pingDeadline.js'
+
+const MAX_PAYLOAD_DEFAULT_BYTES = 1024 ** 2
+/** Less wouldn't hold a call's own metadata. */
+const MAX_PAYLOAD_MIN_BYTES = 1024
 
 /** Past the first retry, `CHANNEL_RECONNECT_INITIAL_DELAY_MS`, and a handshake. */
 const CHANNEL_RECONNECT_TIMEOUT_MIN_MS = 1_000
@@ -71,13 +80,52 @@ type BroadcastConfigUser = {
   /** Transport for cross-node `Broadcast` delivery. */
   transport?: BroadcastTransport
   /**
-   * Called when messages published to a key never reached a server subscribed to it,
-   * though `publish()` resolved. They aren't sent again.
+   * Called when a server subscribed to a key missed messages for good, though `publish()`
+   * resolved.
    *
    * @default ({ key, reason }) =>
    *   console.error(`Broadcast delivery of '${key}' lost: ${reason}`)
    */
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
+  /**
+   * How long, in milliseconds, a server that lost its connection to Redis, or to a key's
+   * Durable Object on Cloudflare, can be away and still receive every message it missed, as
+   * far as `maxMemory` and `maxKeyMemory` allow. On Cloudflare, the Durable Object keeps
+   * messages in memory, so a restart can close a room or channel that missed messages.
+   * With Redis, the server also sends every message it published meanwhile. Also for rooms.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default 60_000
+   */
+  reconnectTimeout?: number
+  /**
+   * About how much memory this server's messages can use in Redis while they are kept for
+   * servers that are away, and on this server while they wait for Redis. On Cloudflare, how
+   * much a key's can use in its Durable Object, up to 32 MB. Also for rooms.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default '64m'
+   */
+  maxMemory?: number | string
+  /**
+   * About how much memory a broadcast key's text messages can use, and its binary
+   * messages, each within `maxMemory`. In a room: its messages, each track of each
+   * participant, and the private messages to each participant. With Redis, the messages
+   * a server missed must fit in half this amount.
+   *
+   * https://telefunc.com/broadcast-config
+   *
+   * @default '4m'
+   */
+  maxKeyMemory?: number | string
+}
+
+type BroadcastConfigResolved = {
+  reconnectTimeout: number
+  maxMemory: number
+  maxKeyMemory: number
 }
 
 type ChannelConfigUser = {
@@ -150,19 +198,13 @@ type ConfigUser = {
   /** Whether to disable ETag cache headers */
   disableEtag?: boolean
   /**
-   * Whether to generate shield.
+   * Whether Telefunc checks what a page sends by the TypeScript types of your telefunctions.
    *
    * https://telefunc.com/shield-config
-   * https://telefunc.com/shield
    *
-   * @default { dev: false, prod: true }
+   * @default true
    */
-  shield?:
-    | {
-        dev?: boolean
-        prod?: boolean
-      }
-    | boolean
+  shield?: boolean | { dev?: boolean; prod?: boolean }
   log?: {
     /** Whether to log shield errors */
     shieldErrors?:
@@ -174,6 +216,15 @@ type ConfigUser = {
           dev?: boolean
         }
   }
+  /**
+   * The most a page may send at once: the arguments of a call, or one message on a channel. Files and streams don't
+   * count.
+   *
+   * https://telefunc.com/maxPayloadSize
+   *
+   * @default '1m'
+   */
+  maxPayloadSize?: number | string
   /** Default transport for streamed telefunction results when the client doesn't specify one. */
   stream: StreamConfigUser
   /** Enabled transports and runtime settings for Telefunc channels. */
@@ -189,10 +240,10 @@ type ConfigResolved = {
   disableEtag: boolean
   telefuncFiles: string[] | null
   disableNamingConvention: boolean
-  shield: { dev: boolean; prod: boolean }
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
   }
+  maxPayloadSize: number
   stream: {
     transport: StreamTransport
   }
@@ -202,8 +253,8 @@ type ConfigResolved = {
 
 type ServerConfigState = {
   config: ConfigUser
-  manifestConfig: Record<string, unknown>
-  adapterMaxFrameBytes: number | undefined
+  adapterMaxFrameBytes: number
+  fixedMaxFrameBytes: number | undefined
   adapterMaxMemory: number | undefined
   defaultMaxMemory: number | undefined
   channelConfigInUse: boolean
@@ -215,10 +266,10 @@ type ServerConfigState = {
 
 const globalObject = getGlobalObject<ServerConfigState>('node/server/serverConfig.ts', {
   config: { stream: {}, channel: {}, broadcast: {}, extensions: [] } as ConfigUser,
-  /** Production manifest settings supply defaults for the app's server config. */
-  manifestConfig: {} as Record<string, unknown>,
-  /** The largest frame the adapter's runtime takes, where that is less than the server reads. */
-  adapterMaxFrameBytes: undefined as number | undefined,
+  /** The largest frame the adapter's runtime takes. */
+  adapterMaxFrameBytes: WIRE_MAX_RAW_FRAME_BYTES,
+  /** The limit of a server that is already running and can't change it (`fixMaxFrameBytes`). */
+  fixedMaxFrameBytes: undefined,
   /** The default of `maxMemory` where the adapter's runtime can't tell what the process may use. */
   adapterMaxMemory: undefined,
   /** The default of `maxMemory` elsewhere: a request reads the config, and this process's memory doesn't change. */
@@ -248,7 +299,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
                 }
                 if (ext.shieldTypes) {
                   for (const [name, verify] of Object.entries(ext.shieldTypes)) {
-                    registerShieldType(name, verify)
+                    addPackageType(name, verify)
                   }
                 }
               }
@@ -299,7 +350,6 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
   },
   set(_target, prop, val) {
     applyUserConfig(prop, val)
-    fillFromManifest()
     return true
   },
 })
@@ -308,10 +358,6 @@ function getServerConfig(): ConfigResolved {
   return {
     disableEtag: configState.disableEtag ?? false,
     disableNamingConvention: configState.disableNamingConvention ?? false,
-    shield:
-      typeof configState.shield === 'boolean'
-        ? { dev: configState.shield, prod: configState.shield }
-        : { dev: configState.shield?.dev ?? false, prod: configState.shield?.prod ?? true },
     log: {
       shieldErrors: (() => {
         const shieldErrors = configState.log?.shieldErrors ?? {}
@@ -341,12 +387,20 @@ function getServerConfig(): ConfigResolved {
       if (typeof process == 'undefined' || !hasProp(process, 'cwd')) return null
       return toPosixPath(process.cwd())
     })(),
+    maxPayloadSize: getMaxPayloadSize(),
     stream: {
       transport: configState.stream.transport || DEFAULT_STREAM_TRANSPORT,
     },
     channel: resolveChannelConfig(configState.channel),
     extensions: configState.extensions,
   }
+}
+
+/** Read on each call because the server can set `config.shield` after loading a telefunc file. */
+function isShieldEnabled(isDev = !isProduction(), shield = configState.shield ?? true): boolean {
+  if (typeof shield === 'boolean') return shield
+  if (isDev) return shield.dev ?? true
+  return shield.prod ?? true
 }
 
 function resolveChannelConfig(channel: ChannelConfigUser): ChannelConfigResolved {
@@ -389,6 +443,16 @@ function getChannelConfig(): ChannelConfigResolved {
   return resolveChannelConfig(configState.channel)
 }
 
+/** What a backend keeps for a server that is away. */
+function getBroadcastConfig(): BroadcastConfigResolved {
+  const { reconnectTimeout, maxMemory, maxKeyMemory } = configState.broadcast
+  return {
+    reconnectTimeout: reconnectTimeout ?? BROADCAST_RECONNECT_TIMEOUT_MS,
+    maxMemory: parseMemorySize(maxMemory) ?? BROADCAST_KEPT_MAX_BYTES,
+    maxKeyMemory: parseMemorySize(maxKeyMemory) ?? BROADCAST_KEY_KEPT_MAX_BYTES,
+  }
+}
+
 function enableWebSocket(): void {
   globalObject.webSocketEnabled = true
 }
@@ -402,30 +466,16 @@ function getAllowedOrigins(): readonly AllowedOrigin[] {
   return globalObject.allowedOrigins
 }
 
-/** The user's settings as plain data, for the production manifest. (`extensions` and `broadcast` are runtime objects; `root` and `telefuncFiles` are paths on the build machine.) */
-function getManifestConfig(): Record<string, unknown> {
-  const { extensions, broadcast, root, telefuncFiles, ...manifestConfig } = configState
-  return manifestConfig
-}
-
-/** The app's server code wins: the manifest fills only the settings it leaves unset, whichever of the two runs first. */
-function applyManifestConfig(manifestConfig: Record<string, unknown>): void {
-  globalObject.manifestConfig = manifestConfig
-  fillFromManifest()
-}
-
-function fillFromManifest(): void {
-  for (const [prop, val] of Object.entries(globalObject.manifestConfig)) {
-    applyUserConfig(prop, fillUnset(configState[prop as keyof ConfigUser], val))
+/** Settings that belong only in the server file. The build also reads `shield`. */
+function getServerSettings(): string[] {
+  const { shield, disableNamingConvention, extensions, ...settings } = configState
+  const names: string[] = []
+  for (const [name, value] of Object.entries(settings)) {
+    // `stream`, `channel` and `broadcast` are empty until the user sets them.
+    if (isObject(value) && Object.keys(value).length === 0) continue
+    names.push(name)
   }
-}
-
-function fillUnset(current: unknown, val: unknown): unknown {
-  if (current === undefined) return val
-  if (!isPlainObject(val) || !isPlainObject(current)) return current
-  const filled = { ...current }
-  for (const [key, valNested] of Object.entries(val)) filled[key] = fillUnset(current[key], valNested)
-  return filled
+  return names
 }
 
 /** How long a gone client is still held: until its drop is noticed at the ping deadline, then for `reconnectTimeout`.
@@ -451,8 +501,26 @@ function setAdapterLimits({ maxFrameBytes, maxMemory }: { maxFrameBytes: number;
   globalObject.adapterMaxMemory = maxMemory
 }
 
-function getAdapterMaxFrameBytes(): number | undefined {
-  return globalObject.adapterMaxFrameBytes
+function getMaxPayloadSize(): number {
+  return parseMemorySize(configState.maxPayloadSize) ?? MAX_PAYLOAD_DEFAULT_BYTES
+}
+
+/** The largest frame that carries a page's message: `config.maxPayloadSize`, or the runtime's limit where it is less. */
+function getMaxMessageFrameBytes(): number {
+  return Math.min(getMaxPayloadSize(), globalObject.adapterMaxFrameBytes)
+}
+
+/** The largest frame of any kind a page sends, and so its largest WebSocket message, as small frames share one of 16 KiB:
+ *  a control frame names every channel the page holds, however small `config.maxPayloadSize`. */
+function getMaxFrameBytes(): number {
+  return Math.max(getMaxMessageFrameBytes(), WIRE_MAX_CTRL_FRAME_BYTES)
+}
+
+/** `getMaxFrameBytes()` for a server that reads it once, as it starts: `config.maxPayloadSize` can't pass it from then
+ *  on. */
+function fixMaxFrameBytes(): number {
+  globalObject.fixedMaxFrameBytes = getMaxFrameBytes()
+  return globalObject.fixedMaxFrameBytes
 }
 
 function applyUserConfig(prop: string | symbol, val: unknown) {
@@ -512,6 +580,17 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       }
     }
     configState.log = val as ConfigUser['log']
+  } else if (prop === 'maxPayloadSize') {
+    const bytes = parseMemorySize(val)
+    assertUsage(
+      bytes !== null && bytes >= MAX_PAYLOAD_MIN_BYTES,
+      `Set config.maxPayloadSize to a number of bytes or a size such as '4m', of at least ${MAX_PAYLOAD_MIN_BYTES} bytes ('1k'), see https://telefunc.com/maxPayloadSize`,
+    )
+    assertUsage(
+      bytes <= (globalObject.fixedMaxFrameBytes ?? Number.POSITIVE_INFINITY),
+      'Set config.maxPayloadSize before you use `telefunc.websocket`: Bun keeps the limit it gets there, see https://telefunc.com/maxPayloadSize',
+    )
+    configState.maxPayloadSize = bytes
   } else if (prop === 'stream') {
     configState.stream = parseStreamConfig(val)
   } else if (prop === 'channel') {
@@ -634,6 +713,16 @@ function applyBroadcastConfig(val: unknown): void {
       assertUsage(typeof value === 'function', 'config.broadcast.onDeliveryLost should be a function')
       // `typeof` narrows to `Function`, never to the listener's signature.
       next.onDeliveryLost = value as BroadcastConfigUser['onDeliveryLost']
+    } else if (key === 'reconnectTimeout') {
+      assertDuration(value, 'config.broadcast.reconnectTimeout', TIMER_DELAY_MAX_MS, 'the longest a timer waits')
+      next.reconnectTimeout = value
+    } else if (key === 'maxMemory' || key === 'maxKeyMemory') {
+      const bytes = parseMemorySize(value)
+      assertUsage(
+        bytes !== null && bytes >= 0,
+        `\`config.broadcast.${key}\` should be a number of bytes, or a size such as '4g' or '512m'`,
+      )
+      next[key] = bytes
     } else {
       assertUsage(false, `Unknown config.broadcast.${key}`)
     }

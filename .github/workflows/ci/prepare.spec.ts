@@ -737,7 +737,23 @@ describe('prepare()', () => {
                   "job": "Next.js",
                 },
               },
+              "testFilePath": "examples/next/.dev-webpack.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Next.js",
+                },
+              },
               "testFilePath": "examples/next/.dev.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Next.js",
+                },
+              },
+              "testFilePath": "examples/next/.prod-webpack.test.ts",
             },
             {
               "localConfig": {

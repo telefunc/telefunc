@@ -5,28 +5,23 @@ import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
+import type { NormalizedJoinOptions } from '../shared/arguments.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
-import type { RoomCtrlEnvelope } from '../shared/protocol.js'
+import type { MemberSnapshot, RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
 import type { RoomReplica } from './RoomReplica.js'
-import type { RoomHosting } from './lifecycle/RoomHosting.js'
+import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { runAfterHook } from './RoomWrites.js'
 import { pageRule, type Actor, type PermissionsOwner } from './PageRules.js'
 import { reportRoomError } from './common/reportRoomError.js'
-import { eachInFlight } from './store/inFlight.js'
-import { evictMember, joinMember } from './store/members.js'
+import { evictMember, joinMember, type Removed } from './store/members.js'
 import { reapAndResolveIdentity } from './store/roster.js'
 import type { RoomStore } from '../backend/RoomStore.js'
-import type { LeaveCause, ParticipantMeta, Unique } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
-type AdmissionOptions = {
-  actor: Actor
-  meta: ParticipantMeta
-  identity: string | null
-  hidden: boolean
-  unique: Unique | null
-}
+type AdmissionOptions = Omit<NormalizedJoinOptions, 'selfDelivery'> & { actor: Actor }
 
 /** A join through one handle: the page's rule running, then under way once its holder took the
  *  member, until its join applies or it is given up, as the member left, its holder
@@ -80,7 +75,7 @@ type AdmissionsOptions = {
   owner: AdmissionsOwner
   replica: RoomReplica
   /** Hosts the members the handle admits, and evicts again one whose eviction failed. */
-  hosting: RoomHosting
+  replicaLease: ReplicaLease
 }
 
 /** One handle's joins, from the page's rule to a committed member, and each one's rollback. A
@@ -89,15 +84,15 @@ type AdmissionsOptions = {
 class Admissions {
   private readonly owner: AdmissionsOwner
   private readonly replica: RoomReplica
-  private readonly hosting: RoomHosting
+  private readonly replicaLease: ReplicaLease
   /** The admissions under way, whose members the heartbeat leaves alone, and their
    *  holder's detach doesn't evict. */
   private readonly underWay = new Map<string, Admission>()
 
-  constructor({ owner, replica, hosting }: AdmissionsOptions) {
+  constructor({ owner, replica, replicaLease }: AdmissionsOptions) {
     this.owner = owner
     this.replica = replica
-    this.hosting = hosting
+    this.replicaLease = replicaLease
   }
 
   private get model(): RoomModel {
@@ -120,17 +115,22 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
-   *  holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). False where the identity of a unique
+  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
+   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
+   *  hook runs once that call answered (`afterJoin()`). False where the identity of a unique
    *  one is taken. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
-    const { actor, id, meta, identity } = admission
-    const rule = pageRule(this.owner, 'join', actor)
-    if (rule !== null) await rule({ id, meta, identity })
-    if (!(await this.freeIdentity(store, admission))) return false
+    const { actor, id, meta, identity, unique } = admission
+    const checkJoin = pageRule(this.owner, 'join', actor)
+    if (checkJoin !== null) await checkJoin({ id, meta, identity })
+    if (Object.keys(meta).length > 0) {
+      const checkMeta = pageRule(this.owner, 'meta', actor)
+      if (checkMeta !== null) await checkMeta({ id, meta: null, identity }, meta)
+    }
+    const holders = await this.identityHolders(store, admission)
+    if (unique === 'reject' && holders.length > 0) return false
     hold()
-    return await this.commitAdmission(store, admission)
+    return await this.commitAdmission(store, admission, holders)
   }
 
   /** The after-join hook of `admission`, which committed: app code after its call answered. */
@@ -140,22 +140,21 @@ class Admissions {
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
   }
 
-  /** Makes way for a unique admission: `'replace'` removes who has its identity. False where
-   *  `'reject'` finds someone. The join itself decides between two that ask at once. */
-  private async freeIdentity(store: RoomStore, { identity, unique }: Admission): Promise<boolean> {
-    if (unique === null) return true
+  /** Who has the identity of a unique admission, which `'reject'` leaves to them and `'replace'`
+   *  takes from them. The join itself decides between two that ask at once. */
+  private async identityHolders(store: RoomStore, { identity, unique }: Admission): Promise<MemberSnapshot[]> {
+    if (unique === null) return []
     assert(identity !== null)
-    const { incarnation } = this.replica
-    const members = await reapAndResolveIdentity(store, incarnation, identity)
-    if (unique === 'reject') return members.length === 0
-    const cause = { type: 'removed', reason: 'replaced' } as const
-    await eachInFlight(members, ({ id }) => evictMember(store, incarnation, id, cause))
-    return true
+    return await reapAndResolveIdentity(store, this.replica.incarnation, identity)
   }
 
   /** The member's inbox delivers before its record is durable, and the join is
    *  announced after, so no DM or event is lost. */
-  private async commitAdmission(store: RoomStore, admission: Admission): Promise<boolean> {
+  private async commitAdmission(
+    store: RoomStore,
+    admission: Admission,
+    replaced: readonly MemberSnapshot[],
+  ): Promise<boolean> {
     const { id, meta, identity, joinedAt, hidden, unique } = admission
     const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
     if (identity !== null) join.identity = identity
@@ -175,13 +174,12 @@ class Admissions {
       // always follows its join. Not sent once the admission was abandoned,
       // whose own error it then rejects with.
       const options = { inbox, wanted: () => !admission.abandoned }
-      const joining = joinMember(
-        store,
-        this.replica.incarnation,
-        this.hosting.lease,
-        { join, unique: unique !== null },
+      const joining = joinMember(store, this.replica.incarnation, this.replicaLease.lease, {
+        join,
+        unique: unique !== null,
+        replaced,
         options,
-      )
+      })
       const joined = await joining.catch((error: unknown) => {
         admission.assertLive(this.model)
         throw error
@@ -196,6 +194,7 @@ class Admissions {
       await inbox.ready
       admission.assertLive(this.model)
       this.underWay.delete(id)
+      if (replaced.length > 0) join.replaces = replaced.map((member) => member.id)
       this.replica.applyControl(join)
       this.owner.joined(id)
       return true
@@ -207,21 +206,21 @@ class Admissions {
       let cause: LeaveCause
       if (lost) cause = { type: 'disconnected' }
       else cause = { type: 'left' }
-      await this.evictOrLater(id, cause)
+      await this.evictOrLater({ id, meta: this.model.metaOf(id) }, cause)
       this.underWay.delete(id)
       this.model.applyLeave(id, cause)
       throw error
     }
   }
 
-  /** Evicts member `id`; where that fails, the failure is reported and the
+  /** Evicts `member`; where that fails, the failure is reported and the
    *  heartbeat evicts it again. */
-  async evictOrLater(id: string, cause: LeaveCause): Promise<void> {
+  async evictOrLater(member: Removed, cause: LeaveCause): Promise<void> {
     try {
-      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, id, cause))
+      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     } catch (error) {
       reportRoomError(error)
-      this.hosting.evictLater(id)
+      this.replicaLease.evictLater(member.id)
     }
   }
 }

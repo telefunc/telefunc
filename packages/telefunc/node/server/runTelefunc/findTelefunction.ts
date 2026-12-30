@@ -48,12 +48,9 @@ async function findInFiles(runContext: FindContext, telefuncFilePath: string): P
   assert(isTelefuncFilePath(telefuncFilePath))
   const { telefunctionName } = runContext
   const catalog = await getFileCatalog(runContext.serverConfig)
-  // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
-  if (!runContext.telefunctions) {
-    await assertFileCatalog(catalog)
-    assert(catalog)
-  }
   const fileExports = catalog && (await catalog.load(telefuncFilePath))
+  // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
+  if (!fileExports && !runContext.telefunctions) await assertFileCatalog(catalog)
   if (fileExports && Object.hasOwn(fileExports, telefunctionName)) {
     const telefunction = fileExports[telefunctionName]
     assertTelefunction(telefunction, telefunctionName, telefuncFilePath)

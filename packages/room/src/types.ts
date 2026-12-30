@@ -4,6 +4,7 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
+  JoinArguments,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -27,7 +28,6 @@ export type {
   AfterSendHook,
   AfterJoinHook,
   RoomSendReceipt,
-  LeaveCause,
   ParticipantRef,
   BinaryFrameInfo,
   BinaryPublishOptions,
@@ -37,9 +37,10 @@ export type {
 
 import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only shields, generated from `Pub` and `Pres` and enforced at server ingress. */
-type RoomShield<Pub, Pres> = {
+/** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
+type RoomShield<P, Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
+    meta: P
     data: Pub
     presence: Pres
   }
@@ -100,10 +101,10 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
 ) => boolean | Promise<boolean>
 
-/** Decides a page's `me.setMeta()` or `me.updateMeta()`: return `true` to allow it. `meta` is the whole meta they would
- *  have, and `from.meta` the one they have. */
+/** Return `true` to allow nonempty meta at join or a change with `me.setMeta()` or `me.updateMeta()`.
+ *  `meta` is the whole new meta and `from.meta` the current one, which is `null` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Sender<P>,
+  from: { readonly id: string; readonly meta: ReadonlyMeta<P> | null; readonly identity: string | null },
   meta: ReadonlyMeta<P>,
 ) => boolean | Promise<boolean>
 
@@ -149,7 +150,7 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
   publish?: boolean | PublishRule<P>
   /** `me.send()` */
   send?: boolean | SendRule<P>
-  /** `me.setMeta()` and `me.updateMeta()` */
+  /** `room.join()` with nonempty `meta`, `me.setMeta()` and `me.updateMeta()` */
   meta?: boolean | MetaRule<P>
   /** `me.setPresence()` and `me.updatePresence()` */
   presence?: boolean | PresenceRule<P, Pres>
@@ -157,16 +158,6 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
   onAfterPublish?: AfterPublishHook<P>
   onAfterSend?: AfterSendHook<P>
 }
-
-/** Why a participant left. One a roster no longer lists left with the cause its departing
- *  record keeps, or `unknown` once that record expired. */
-type LeaveCause =
-  | { readonly type: 'left' }
-  | { readonly type: 'removed'; readonly reason?: unknown }
-  | { readonly type: 'closed' }
-  | { readonly type: 'disconnected' }
-  /** It left while this side didn't follow the room, and its cause is no longer kept. */
-  | { readonly type: 'unknown' }
 
 /** One membership by id, or all memberships of an app identity. */
 type ParticipantRef = { id: string } | { identity: string }
@@ -187,10 +178,12 @@ type RoomGetOptions = {
   tail?: boolean
 }
 
-/** Options for `join()`; `identity` and `hidden` are server-only. */
-type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`. */
-  meta?: P
+type JoinMeta<P extends ParticipantMeta> = {
+  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
+  meta: P
+}
+/** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
+type CommonJoinOptions<P extends ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -199,6 +192,10 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   identity?: string
   /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
+}
+
+/** Options for `join()`. */
+type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = CommonJoinOptions<P> & {
   /** Set together with `identity`: see `UniqueJoinOptions`. Server-only. */
   unique?: undefined
 }
@@ -209,16 +206,18 @@ type Unique = 'reject' | 'replace'
 
 /** Options for a `join()` as the only participant with your `identity`, on any server.
  *  Server-only. */
-type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta, U extends Unique = Unique> = Omit<
-  JoinOptions<P>,
-  'unique'
-> & {
+type UniqueJoinOptions<
+  P extends ParticipantMeta = ParticipantMeta,
+  U extends Unique = Unique,
+> = CommonJoinOptions<P> & {
   identity: string
   /** Where a participant has this `identity`, `'reject'` returns `null`, and
    *  `getParticipants()` shows them (a hidden one with `{ hidden: true }`); `'replace'`
    *  removes them, with the reason `'replaced'`. */
   unique: U
 }
+
+type JoinArguments<P extends ParticipantMeta> = {} extends P ? [options?: JoinOptions<P>] : [options: JoinOptions<P>]
 
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
@@ -231,6 +230,7 @@ type RoomSnapshotView<
   readonly meta: ReadonlyMeta<M>
   readonly count: number
   readonly isClosed: boolean
+  readonly isConnected: boolean
   /** Each participant as of the snapshot: its methods, and its fields as
    *  they were. A participant that changed since the last snapshot is a
    *  new object, every other one the same. */
@@ -295,8 +295,8 @@ type BinaryPublishOptions = {
   /** A newer frame replaces one no connection has taken yet, so a page that can't
    *  keep up skips to the newest and the track's `info.seq` jumps over what it
    *  skipped. Without it, a page gets the frame, after the lossy ones published on
-   *  its track before it, or leaves the room (`'disconnected'`) where the server
-   *  can't hold them. Default: `false`. */
+   *  its track before it, or leaves the room (`ChannelOverflowError`) where the
+   *  server can't hold them. Default: `false`. */
   lossy?: boolean
 }
 
@@ -331,12 +331,15 @@ type Room<
   readonly count: number
   readonly isEmpty: boolean
   readonly isClosed: boolean
+  /** False while Telefunc reconnects, and once the room closed. On a server, true until the
+   *  room closes. */
+  readonly isConnected: boolean
 
-  /** Join the room, optionally with your participant `meta`. Returns your
-   *  own participant handle. */
+  /** Join the room with your participant `meta`, which may be left out where none of its
+   *  keys is required. Returns your own participant handle. */
   join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
   join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
-  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
+  join(...args: JoinArguments<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
@@ -368,23 +371,32 @@ type Room<
 
   /** A participant joined. */
   onJoin(callback: (member: RemoteParticipant<P, Pub, Pres>) => void, options?: { signal?: AbortSignal }): () => void
-  /** A participant left, and why. */
+  /** A participant left: with `null` where they left or the room closed, `Abort` where your
+   *  server removed them (`err.abortValue` is the `reason`) or your page aborted the call,
+   *  `NetworkError` where their page's connection is gone, or `RoomError` where why they left is
+   *  no longer known. */
   onLeave(
-    callback: (member: RemoteParticipant<P, Pub, Pres>, cause: LeaveCause) => void,
+    callback: (member: RemoteParticipant<P, Pub, Pres>, err: Error | null) => void,
     options?: { signal?: AbortSignal },
   ): () => void
   /** The last participant left. */
   onEmpty(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The room closed. `cause.type` says how: `'closed'` (`Room.close()`, or the room
-   *  ended by itself), or on the client `'removed'` (the page's last participant of the
-   *  room was removed, with the removal's `reason`; the others it held leave as
-   *  `'closed'`) or `'disconnected'` (the connection is gone, or the room sent it more
-   *  that it can't miss than the server holds for it). */
-  onClose(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** The room closed: with `null` where `Room.close()` closed it or it ended by itself, or
+   *  with `NetworkError` where the server lost messages of the room. On a page, also with
+   *  `Abort` where the page's last participant of the room was removed (`err.abortValue` is
+   *  the `reason`; the others leave with `null`) or the page aborted the call, or with the
+   *  error the page's connection ended with: `NetworkError`, or `ChannelOverflowError` where
+   *  the page fell behind what the server holds for it. */
+  onClose(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
+
+  /** The page can't reach the room; it reconnects by itself. Never on a server. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The page reaches the room again. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
 
   /** Anything `snapshot()` shows changed: someone joined or left, a
    *  participant's `meta`, connection or a field a package adds, the room's
-   *  `meta`, or the room closed. Gets the new `snapshot()`. */
+   *  `meta` or connection, or the room closed. Gets the new `snapshot()`. */
   onChange(
     callback: (snapshot: RoomSnapshotView<M, P, Pub, Pres>) => void,
     options?: { signal?: AbortSignal },
@@ -399,15 +411,14 @@ type Room<
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
   ): () => void
-} & RoomShield<Pub, Pres>
+} & RoomShield<P, Pub, Pres>
 
-/** Your returnable participant handle, returned by `join()`. An interface,
- *  so a package can add the methods it defines. */
+/** Your returnable participant handle, returned by `join()`. */
 interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-> extends RoomShield<Pub, Pres> {
+> extends RoomShield<P, Pub, Pres> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -415,7 +426,7 @@ interface LocalParticipant<
   /** Whether the messages you publish are delivered back to the room
    *  object on your side. Set at `join()`. */
   readonly selfDelivery: boolean
-  /** False while the page holding you can't reach the room. */
+  /** False while Telefunc reconnects the page holding you, and once you left. */
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */
@@ -444,7 +455,7 @@ interface LocalParticipant<
   /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
-  /** Merge metadata per key; `undefined` deletes a key. */
+  /** Merge metadata per key; `undefined` deletes an optional key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
@@ -457,11 +468,12 @@ interface LocalParticipant<
   updatePresence(presence: PresenceUpdate<Pres>): void
 
   leave(): Promise<void>
-  /** You left. `cause.type` says how: `'left'` (you), `'removed'` (kicked, with the
-   *  kick's `reason`, which is `'replaced'` for a join with `unique: 'replace'`),
-   *  `'closed'` (the room), `'disconnected'` (the connection died, or the server couldn't
-   *  hold what it had to send you). */
-  onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** You left: with `null` where you left or the room closed, `Abort` where your server removed
+   *  you (`err.abortValue` is the `reason`, or `'replaced'` for a join with
+   *  `unique: 'replace'`) or your page aborted the call, or the error the page's connection
+   *  ended with: `NetworkError`, or `ChannelOverflowError` where the page fell behind what the
+   *  server holds for it. */
+  onLeave(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you can't reach the room; the room keeps you meanwhile. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** The page holding you reaches the room again. */
@@ -504,13 +516,15 @@ interface RemoteParticipant<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
 > {
+  /** Type-only: it is sent as a whole, so the shield generator looks for no functions inside it. */
+  readonly [TELEFUNC_SHIELDS]?: {}
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity stamped at join, or `null`. */
   readonly identity: string | null
   /** Unix epoch milliseconds. */
   readonly joinedAt: number
-  /** False while the member's page can't be reached and the room waits for it. */
+  /** False while the member's page can't be reached and the room waits for it, and once they left. */
   readonly isConnected: boolean
 
   /** Receive this member's messages on `track`. Returns an unsubscribe function. */
@@ -538,10 +552,10 @@ interface RemoteParticipant<
   /** Receive this member's state or `null`, then updates until they
    *  leave (`onLeave()` tells when). */
   onPresence(callback: (state: ReadonlyMeta<Pres> | null) => void, options?: { signal?: AbortSignal }): () => void
-  /** This member left the room. `cause` as on `Room`'s `onLeave`. */
-  onLeave(callback: (cause: LeaveCause) => void, options?: { signal?: AbortSignal }): () => void
+  /** This member left the room. `err` as on `Room`'s `onLeave`. */
+  onLeave(callback: (err: Error | null) => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page can't be reached. The room keeps it until it's back,
-   *  or it leaves with `'disconnected'`. */
+   *  or it leaves with `NetworkError`. */
   onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** This member's page is back. */
   onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void

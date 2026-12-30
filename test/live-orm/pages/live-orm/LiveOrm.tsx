@@ -3,7 +3,6 @@ export { LiveOrm }
 import '../../channelTransport'
 import React, { useEffect, useState } from 'react'
 import { useMutation, useQueryClient, useSuspenseQuery, type QueryFunction } from '@tanstack/react-query'
-import type { Live } from '@telefunc/live'
 import { watch } from '@telefunc/live/tanstack-query'
 import { withFallback } from 'vike-react-query'
 import type { Orm } from './databases'
@@ -11,7 +10,6 @@ import {
   onGetTodos,
   onGetFirstTodos,
   onGetNotesOf,
-  onOpenNotes,
   onGetTodosWithNotes,
   onAddTodo,
   onAddNote,
@@ -40,8 +38,7 @@ function LiveOrm({ orm }: { orm: Orm }) {
         />
         <LiveList id="notes-of-1" queryKey={['live-orm-notes-of', orm, 1]} queryFn={watch(onGetNotesOf, orm, 1)} />
         <LiveList id="notes-of-2" queryKey={['live-orm-notes-of', orm, 2]} queryFn={watch(onGetNotesOf, orm, 2)} />
-        {hydrated && <WatchedList id="watched-notes-of-1" orm={orm} getNotes={getNotes} />}
-        {hydrated && <WatchedList id="returned-notes-of-1" orm={orm} getNotes={getReturnedNotes} />}
+        {hydrated && <WatchedList orm={orm} />}
       </div>
     </div>
   )
@@ -58,11 +55,9 @@ const LiveList = withFallback(
   },
 )
 
-const getNotes = (orm: Orm) => onGetNotesOf(orm, 1)
-const getReturnedNotes = async (orm: Orm) => (await onOpenNotes(orm))(1)
-
 /** The notes of the first todo, kept fresh by their `Live` alone: no data library. */
-function WatchedList({ id, orm, getNotes }: { id: string; orm: Orm; getNotes: (orm: Orm) => Promise<Live<string[]>> }) {
+function WatchedList({ orm }: { orm: Orm }) {
+  const [reconnects, setReconnects] = useState(0)
   const [state, setState] = useState({ items: [] as string[], fetches: 0 })
   useEffect(() => {
     const unmount = new AbortController()
@@ -70,15 +65,21 @@ function WatchedList({ id, orm, getNotes }: { id: string; orm: Orm; getNotes: (o
     return () => unmount.abort()
 
     async function show() {
-      const notes = await getNotes(orm)
+      const notes = await onGetNotesOf(orm, 1)
       if (unmount.signal.aborted) return void notes.close()
       unmount.signal.addEventListener('abort', () => void notes.close())
       const update = () => setState((s) => ({ items: notes.data, fetches: s.fetches + 1 }))
+      notes.onReconnect(() => setReconnects((n) => n + 1))
       notes.onChange(update)
       update()
     }
-  }, [orm, getNotes])
-  return <List id={id} fetches={state.fetches} items={state.items} />
+  }, [orm])
+  return (
+    <>
+      <List id="watched-notes-of-1" fetches={state.fetches} items={state.items} />
+      <span id="watched-notes-of-1-reconnects">{reconnects}</span>
+    </>
+  )
 }
 
 function List({

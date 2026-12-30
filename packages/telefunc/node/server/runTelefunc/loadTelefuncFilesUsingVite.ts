@@ -1,5 +1,6 @@
-export { loadTelefuncFilesUsingVite, applyViteBuildConfig, preloadBundledEntry }
+export { loadTelefuncFilesUsingVite, assertViteBuild, preloadBundledEntry }
 
+import { importServerProductionEntry } from '@brillout/vite-plugin-server-entry/runtime'
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
@@ -7,10 +8,12 @@ import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
 import { isRunnableDevEnvironment } from '../../../utils/isRunnableDevEnvironment.js'
 import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
-import { applyManifest, loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
+import { isVikeApp } from '../../../utils/isVikeApp.js'
+import { isWebpack } from '../../../utils/isWebpack.js'
+import { loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
+import { getGlobCatalog, type GlobFiles } from './getGlobCatalog.js'
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
-import { config } from '../serverConfig.js'
 import { handleError } from './handleError.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
@@ -18,8 +21,6 @@ import type { ViteDevServer } from 'vite'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
-// Vite's import.meta.glob() returns promises
-type GlobFiles = Record<string, () => Promise<unknown>>
 type ViteEntry = { telefuncFilesGlob: GlobFiles }
 
 /** The `.telefunc.js` files Vite found. In development, each request reads them again: added, edited and removed files
@@ -27,32 +28,14 @@ type ViteEntry = { telefuncFilesGlob: GlobFiles }
 async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
   const res = await loadViteEntry()
   if (!res) return null
-  const { telefuncFilesGlob } = res.entry
-  return {
-    source: res.viteProvider,
-    async load(fileKey) {
-      assert(isTelefuncFilePath(fileKey))
-      if (!Object.hasOwn(telefuncFilesGlob, fileKey)) return null
-      const fileExports = await telefuncFilesGlob[fileKey]!()
-      assert(isObject(fileExports))
-      return fileExports
-    },
-    keys: () => Object.keys(telefuncFilesGlob),
-  }
+  return getGlobCatalog(res.viteProvider, res.entry.telefuncFilesGlob)
 }
 
-/** Loads Vite's build (or non-runnable dev) entry and applies its manifest to `serverConfig`. */
-async function applyViteBuildConfig(): Promise<void> {
-  assert(!getViteDevServer())
-  assert(!config.telefuncFiles)
-  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
-    const moduleExports = await importNonRunnableDevEntry()
-    assert(isObject(moduleExports), { moduleExports })
-    assert(hasProp(moduleExports, 'manifest', 'object'), { moduleExports })
-    applyManifest(moduleExports.manifest)
-    return
-  }
-  await importProductionEntryOnce()
+/** Shows `@brillout/vite-plugin-server-entry`'s manual-import usage error with the build's path. */
+async function assertViteBuild(): Promise<void> {
+  if (isWebpack() && !isVikeApp()) return
+  await importServerProductionEntry({ tolerateDoesNotExist: false })
+  assert(false)
 }
 
 async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
@@ -87,8 +70,7 @@ async function importNonRunnableDevEntry(): Promise<unknown> {
   return __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
 }
 
-/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files and applies
- *  its manifest. */
+/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files. */
 async function importProductionEntryOnce(): Promise<void> {
   globalObject.productionEntry ??= importProductionEntry()
   await globalObject.productionEntry

@@ -53,6 +53,7 @@ class MemoryChannel {
   readonly id = crypto.randomUUID()
   private readonly listeners = new Set<() => void>()
   private readonly closeCallbacks = new Set<(err?: Error) => void>()
+  private readonly disconnectCallbacks = new Set<() => void>()
   private readonly reconnectCallbacks = new Set<() => void>()
   isClosed = false
   send = async () => {
@@ -63,10 +64,15 @@ class MemoryChannel {
     add(this.closeCallbacks, callback, opts?.signal)
   /** Open from the start. */
   onOpen = (callback: () => void) => callback()
+  onDisconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
+    add(this.disconnectCallbacks, callback, opts?.signal)
   onReconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
     void add(this.reconnectCallbacks, callback, opts?.signal)
   close = async () => this.end()
   abort = (abortValue: unknown) => this.end(Abort(abortValue))
+  disconnect() {
+    for (const callback of [...this.disconnectCallbacks]) callback()
+  }
   reconnect() {
     for (const callback of [...this.reconnectCallbacks]) callback()
   }
@@ -354,7 +360,10 @@ describe('a Live in the browser', () => {
     state.write()
     await vi.waitFor(() => expect(state.signals.length).toBe(1))
     state.callAgain = callAgain
-    for (const channel of state.channels.values()) channel.reconnect()
+    for (const channel of state.channels.values()) {
+      channel.disconnect()
+      channel.reconnect()
+    }
     state.write()
     await vi.waitFor(() => expect(live.data).toBe(2), { timeout: 4000 })
     // The call that got no answer was ended.
@@ -479,6 +488,32 @@ describe('a Live in the browser', () => {
     assert(last)
     last.end(abort)
     expect(await live.closed).toBe(abort)
+  })
+
+  it('tells when its connection drops, is back, and when it closes, onChange() first, and fetches for none', async () => {
+    const { state, call } = app()
+    const live = call()
+    const told: string[] = []
+    const tell = (name: string) => () => {
+      told.push(`${name} ${live.isConnected} ${live.isClosed}`)
+    }
+    live.onClose(tell('close'))
+    live.onDisconnect(tell('disconnect'))
+    live.onReconnect(tell('reconnect'))
+    live.onChange(tell('change'))
+    expect(live.isConnected).toBe(true)
+    const channel = firstChannel(state.channels)
+    channel.disconnect()
+    channel.reconnect()
+    const connection = ['change false false', 'disconnect false false', 'change true false', 'reconnect true false']
+    expect(told).toEqual(connection)
+    await afterRefetchWindow()
+    expect(state.calls).toBe(1)
+    // The channel a refetch takes over is no reconnect.
+    state.write()
+    await vi.waitFor(() => expect(live.data).toBe(1))
+    await live.close()
+    expect(told).toEqual([...connection, 'change true false', 'change false true', 'close false true'])
   })
 })
 
@@ -645,6 +680,7 @@ describe('a Live watch() gives TanStack Query', () => {
     state.write()
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(true))
     isAnswered = true
+    firstChannel(state.channels).disconnect()
     firstChannel(state.channels).reconnect()
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
     expect(state.calls).toBe(2)

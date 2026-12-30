@@ -14,7 +14,7 @@ import {
   type OrderingInfo,
   type ChannelPublishAck,
 } from 'telefunc/__internal'
-import type { ShieldValidator } from 'telefunc'
+import type { ValueShield } from 'telefunc'
 import type { RoomHandle } from './RoomHandle.js'
 import type { FramedPublish } from './RoomWrites.js'
 import type { RosterStream } from './lifecycle/RosterStream.js'
@@ -63,7 +63,8 @@ import {
   type RoomRosterEvent,
 } from '../shared/protocol.js'
 import type { RoomDataEnvelope } from './common/protocol.js'
-import type { LeaveCause } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { PresenceState } from '../types.js'
 import { toggle } from '../utils/sets.js'
 import {
   MemberMessageBodies,
@@ -75,7 +76,6 @@ import {
 import {
   PendingDmReplies,
   admitsPresence,
-  assertPublishShield,
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
@@ -99,8 +99,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   readonly end: ServerBroadcastEnd
   private readonly room: RoomHandle
   private readonly roster: RosterStream
-  private readonly publishShield: ShieldValidator | undefined
-  private readonly presenceShield: ShieldValidator | undefined
+  private readonly shield: ValueShield
   /** The members its client joined, each with its `selfDelivery`. */
   private readonly members = new Map<string, boolean>()
   /** The members whose own messages its page doesn't get back (`PageIndex`). */
@@ -122,11 +121,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   /** Whether its client attached, before which its tail holds. */
   private attached = false
 
-  constructor({ room, roster, end, publishShield, presenceShield, grantedHidden }: RoomStubOptions) {
+  constructor({ room, roster, end, shield, grantedHidden }: RoomStubOptions) {
     this.room = room
     this.roster = roster
-    this.publishShield = publishShield
-    this.presenceShield = presenceShield
+    this.shield = shield
     this.grantedHidden = grantedHidden
     this.end = end
     end.setOwner(this)
@@ -197,18 +195,22 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   /** The presence of the members its client joined: one of a member that left since, or
-   *  that the presence shield or rule refuses, is dropped. */
+   *  that the presence's type or rule refuses, is dropped. */
   private takePresence(entries: PresenceEntry[]): void {
+    const { shield } = this
     for (const [id, presence] of entries) {
       if (!this.members.has(id)) continue
-      if (!admitsPresence({ writes: this.room.writes, id, presence, shield: this.presenceShield })) continue
+      if (!admitsPresence({ writes: this.room.writes, id, presence, shield })) continue
       this.room.replica.presenceExchange.set(id, presence)
     }
   }
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
-    if (req.__r === 'req-join') return await this.room.joinStubMember(this, req)
-    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req })
+    if (req.__r === 'req-join') {
+      this.shield.check('meta', req.meta)
+      return await this.room.joinStubMember(this, req)
+    }
+    return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, shield: this.shield })
   }
 
   /** The client library names at most `ROOM_TRACK_WANTS_MAX` tracks, so
@@ -249,13 +251,13 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private async publishText(publish: RoomDataPublish): Promise<ChannelPublishAck> {
     const { from, data, retain } = publish
     this.requireMember(from)
-    assertPublishShield(this.publishShield, data)
+    this.shield.check('data', data)
     return await this.room.writes.publishText({ actor: 'page', from, data, retain })
   }
 
   private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
     this.requireMember(publish.frame.from)
-    if (publish.frame.text) assertPublishShield(this.publishShield, publish.message)
+    if (publish.frame.text) this.shield.check('data', publish.message)
     return await this.room.writes.publishBinaryFrame(publish)
   }
 
@@ -279,6 +281,10 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
 
   suppresses(member: string): boolean {
     return this.members.get(member) === false
+  }
+
+  allowsPresence(member: string, presence: PresenceState): boolean {
+    return this.room.writes.allowsPresence(member, presence)
   }
 
   atPage({ suppressed, held }: PageMembers): void {

@@ -43,12 +43,7 @@ class UploadBodyReader {
     return this.frames.truncation()
   }
 
-  letGo(): void {
-    this.frames.letGo()
-    this.failOpenFiles()
-  }
-
-  /** Reads off what's left once its request closes, so the host can reuse the connection. */
+  /** Reads off what's left, so the host can reuse the connection. */
   async discardRest(): Promise<void> {
     try {
       const draining = this.frames.discardRest(this.clientGone.aborted ? 'client' : 'server')
@@ -66,8 +61,8 @@ class UploadBodyReader {
 
   /** Registers the size declared in the metadata. The file pulls bytes when it is read. */
   registerFile(index: number, size: number): () => ReadableStream<Uint8Array<ArrayBuffer>> {
-    assertProtocol(isByteCount(index) && !this.fileSizes.has(index), `file index ${index}`)
-    assertProtocol(isByteCount(size), `file ${index} size ${size}`)
+    assertProtocol(isByteCount(index) && !this.fileSizes.has(index), 'file index')
+    assertProtocol(isByteCount(size), `size of file ${index}`)
     this.fileSizes.set(index, size)
     return () => this.fileStream(index)
   }

@@ -698,7 +698,7 @@ function ChannelDemo() {
     const { channel } = await openChannel(onChannelBinary)
     binaryChannelRef.current = channel
     const PATTERN_SIZE = 256
-    const REPEAT = 4096 // 1 MB
+    const REPEAT = 4000 // 1 MB, within the default `config.maxPayloadSize`
     const pattern = new Uint8Array(PATTERN_SIZE)
     for (let i = 0; i < PATTERN_SIZE; i++) pattern[i] = i
     const chunks = Array.from({ length: REPEAT }, () => pattern)

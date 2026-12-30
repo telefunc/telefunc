@@ -1,37 +1,81 @@
 export { getExportList }
 export type { ExportList }
 
-import { init, parse, type ImportSpecifier } from 'es-module-lexer'
-import { assertUsage } from '../../../utils/assert.js'
+import type {
+  BindingPattern,
+  BindingRestElement,
+  Declaration,
+  ExportDefaultDeclarationKind,
+  ExportNamedDeclaration,
+  ModuleExportName,
+} from 'oxc-parser'
+import { assert, assertUsage } from '../../../utils/assert.js'
+import { parseModule } from '../parseModule.js'
 
 type ExportList = { exportName: string; localName: string | null }[]
 
-async function getExportList(src: string, filePath: string): Promise<ExportList> {
-  await init
-  const parseResult = parse(src)
-  assertNoReExport(src, parseResult[0], filePath)
-  const exports = parseResult[1]
-  const exportList = exports.map((e) => {
-    const exportName = e.n
-    const localName = e.ln ?? null
-    return { exportName, localName }
+/** The values that a `.telefunc.js` file exports. */
+function getExportList(src: string, filePath: string): ExportList {
+  return parseModule(src, filePath).program.body.flatMap((statement) => {
+    if (statement.type === 'ExportDefaultDeclaration') return getDefaultExport(statement.declaration)
+    if (statement.type !== 'ExportNamedDeclaration' && statement.type !== 'ExportAllDeclaration') return []
+    if (statement.exportKind === 'type') return []
+    const text = src.slice(statement.start, statement.end)
+    // A re-export creates no local binding for the generated code to reference.
+    assertUsage(
+      statement.type === 'ExportNamedDeclaration' && !statement.source,
+      `The telefunc file ${filePath} contains \`${text}\` which isn't supported — ` +
+        'define telefunctions in the .telefunc file itself instead of re-exporting them. ' +
+        'If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462',
+    )
+    return getNamedExports(statement)
   })
-  return exportList
 }
 
-// `export { onFoo } from './impl.js'` creates no local binding the generated code (telefunction
-// decoration, shield()) could reference — the telefunction would crash at runtime instead of getting
-// registered. Not worth supporting (https://github.com/telefunc/telefunc/issues/462) => usage error.
-// Type-only re-exports (`export type { T } from './impl.js'`) are fine: es-module-lexer skips them.
-function assertNoReExport(src: string, imports: readonly ImportSpecifier[], filePath: string) {
-  for (const i of imports) {
-    if (i.d !== -1) continue // dynamic import or import.meta
-    // Re-export statements (`export { onFoo } from './impl.js'`, `export * from './impl.js'`, ...) are
-    // also listed in `imports` — they're the import records starting with the `export` keyword.
-    const statement = src.slice(i.ss, i.se)
-    assertUsage(
-      !/^export\b/.test(statement),
-      `The telefunc file ${filePath} contains \`${statement}\` which isn't supported — define telefunctions in the .telefunc file itself instead of re-exporting them. If you have a use case for re-exports, comment at https://github.com/telefunc/telefunc/issues/462`,
-    )
+/** None for a type, nor for the signatures of an overloaded function. */
+function getDefaultExport(declaration: ExportDefaultDeclarationKind): ExportList {
+  if (declaration.type === 'TSInterfaceDeclaration' || declaration.type === 'TSDeclareFunction') return []
+  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') {
+    return [{ exportName: 'default', localName: null }]
   }
+  return [{ exportName: 'default', localName: declaration.id?.name ?? null }]
+}
+
+function getNamedExports({ declaration, specifiers }: ExportNamedDeclaration): ExportList {
+  if (declaration) return getDeclaredNames(declaration).map((name) => ({ exportName: name, localName: name }))
+  return specifiers
+    .filter(({ exportKind }) => exportKind !== 'type')
+    .map(({ exported, local }) => ({ exportName: toText(exported), localName: toText(local) }))
+}
+
+/** None for a type, nor for the signatures of an overloaded function. */
+function getDeclaredNames(declaration: Declaration): string[] {
+  if (declaration.type === 'VariableDeclaration') return declaration.declarations.flatMap(({ id }) => getNames(id))
+  if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') return []
+  assert(declaration.id)
+  return [declaration.id.name]
+}
+
+/** Several for `const { onFoo, onBar } = createTelefunctions()`. */
+function getNames(pattern: BindingPattern | BindingRestElement): string[] {
+  switch (pattern.type) {
+    case 'Identifier':
+      return [pattern.name]
+    case 'AssignmentPattern':
+      return getNames(pattern.left)
+    case 'RestElement':
+      return getNames(pattern.argument)
+    case 'ArrayPattern':
+      return pattern.elements.filter((element) => element !== null).flatMap(getNames)
+    case 'ObjectPattern':
+      return pattern.properties.flatMap((property) => {
+        if (property.type === 'RestElement') return getNames(property)
+        return getNames(property.value)
+      })
+  }
+}
+
+function toText(name: ModuleExportName): string {
+  if (name.type === 'Literal') return name.value
+  return name.name
 }

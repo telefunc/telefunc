@@ -7,5 +7,7 @@ runLane({
   stream: 'channel',
   channel: 'ws',
   channelConfig: { maxMemory: MAX_MEMORY },
+  // Lets a page send more than `maxMemory`.
+  maxPayloadSize: 2 * MAX_MEMORY,
   suites: [testMaxMemory, testRoomSmallMemory],
 })

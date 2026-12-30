@@ -140,6 +140,7 @@ const WIRE_ERROR_CODE = {
   UNREADABLE: 0x08,
   RECEIVE_BUDGET: 0x09,
   END_NOT_KEPT: 0x0a,
+  GAPPED: 0x0b,
 } as const
 
 type WireErrorCode = (typeof WIRE_ERROR_CODE)[keyof typeof WIRE_ERROR_CODE]

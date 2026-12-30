@@ -21,7 +21,7 @@ import {
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {
@@ -70,8 +70,6 @@ type ClientChannelOptions = {
   channelId: string
   ack?: boolean
   maxFrameBytes?: number
-  /** Reads the server's answers to its ack requests. */
-  parseAnswer?: (text: string) => unknown
   /** The shared connection that carries the channel. */
   connection: ClientConnectionOptions
 }
@@ -99,9 +97,8 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   })
   /** The ack requests sent and not yet answered, by seq. Each takes `any`:
    *  text, binary and publish sends resolve with different types, each
-   *  with `parseAnswer(text)` of the answer. */
+   *  with `parse(text)` of the answer. */
   private readonly pendingAcks = new Map<number, Deferred<any>>()
-  private readonly parseAnswer: (text: string) => unknown
   protected selfTime = new SelfTime()
   /** Paces fire-and-forget TEXT and BINARY sends to what the server grants; see `constants.ts`. */
   protected sendCredit: SendCredit
@@ -113,16 +110,9 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its lossy sends, kept in a mailbox until the wire's path has room for them. */
   private readonly lossySends = new LossyStream<LossySend>(this.lossyHost())
 
-  constructor({
-    channelId,
-    ack = false,
-    maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES,
-    parseAnswer = parse,
-    connection,
-  }: ClientChannelOptions) {
+  constructor({ channelId, ack = false, maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES, connection }: ClientChannelOptions) {
     this.id = channelId
     this.ack = ack
-    this.parseAnswer = parseAnswer
     this._maxFrameBytes = maxFrameBytes
     // Registration caps the credit windows at what the server's `maxMemory` allows.
     const owner: CreditOwner = {
@@ -163,6 +153,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** True as soon as the local or remote side starts closing the channel. */
   protected get stopped(): boolean {
     return this.lifecycle.stopped
+  }
+
+  /** @internal Throws where `data` is larger than the server accepts, as sending it would. */
+  _assertFits(data: Uint8Array): void {
+    this.connection.assertFits(this, HEADER + data.byteLength)
   }
 
   /** @internal The connection that carries this channel. */
@@ -215,12 +210,6 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     )
   }
 
-  /** @internal `send(data, { ack: true })`, of `data` serialized before. */
-  _sendSerialized(data: string): Promise<ChannelAck<ClientToServer>> {
-    if (this.stopped) throw this.lifecycle.sendRefusal()
-    return this.sendAckReq<ChannelAck<ClientToServer>, string>(encode.textAckReq, data).receipt
-  }
-
   sendBinary(data: Uint8Array): Promise<void>
   sendBinary(data: Uint8Array, opts: { ack: true }): Promise<unknown>
   sendBinary(data: Uint8Array, opts: { ack: false }): Promise<void>
@@ -247,7 +236,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         keep: () => (kept = new Uint8Array(kept)),
       })
     }
-    if (this.lossySends.held !== null) this.connection.assertFits(this, HEADER + data.byteLength)
+    if (this.lossySends.held !== null) this._assertFits(data)
     this.lossySends.flush()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
     if (opts?.ack === true) {
@@ -280,12 +269,16 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
@@ -487,7 +480,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     try {
       switch (status) {
         case ACK_STATUS.OK:
-          pending.resolve(this.parseAnswer(text))
+          pending.resolve(parse(text))
           return
         case ACK_STATUS.ABORT:
           pending.reject(makeAbortError(parse(text)))

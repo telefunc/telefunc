@@ -2,7 +2,7 @@ export { getContext }
 export { provideTelefuncContext }
 export { PROVIDED_CONTEXT }
 export { composeContext }
-export { withoutContext, withheldContext }
+export { withoutContext }
 export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
@@ -78,19 +78,14 @@ function composeContext(provided: object | null | undefined): Context {
 }
 
 /** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers
- *  other users' messages gets no user's context, whoever's code delivered the message. */
+ *  other users' messages gets no user's context, whoever's code delivered the message. An adapter's
+ *  scope stays: on Cloudflare, the session a publish or subscribe goes through. */
 function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
   const raw = getRawContext()
-  // Nothing to withhold: outside any context, or in a withheld one without a request of its own.
-  if (!raw || (raw[WITHHELD_CONTEXT] && !raw[REQUEST_CONTEXT])) return fn(...args)
-  return restoreContext(withheldContext(), () => fn(...args))
-}
-
-/** The current context without the app's and the request's: `getContext()` throws in it. An adapter's
- *  scope stays: on Cloudflare, the session a publish or subscribe goes through. */
-function withheldContext(): Context {
-  const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = getRawContext() ?? {}
-  return { ...adapterScope, [WITHHELD_CONTEXT]: true }
+  // Nothing to withhold: outside any context, or in a withheld one
+  if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
+  const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
+  return restoreContext({ ...adapterScope, [WITHHELD_CONTEXT]: true }, () => fn(...args))
 }
 
 // Keeps getters, which `getContext()` reads on each call.

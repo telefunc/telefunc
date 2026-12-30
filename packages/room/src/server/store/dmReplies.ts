@@ -10,7 +10,7 @@ import { deleteCells, readOpenCells } from './cellStore.js'
 import { runOperation } from './operations.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 import { dmReplyOf } from '../lanes/lanes.js'
-import { dmReplyCellKey, dmReplyCellPrefix, lastIdOfCellKey, memberCellKey } from './cells.js'
+import { dmReplyCellKey, dmReplyCellPrefix, holdsClaims, lastIdOfCellKey, memberCellKey } from './cells.js'
 
 // A DM's reply, stored for its sender to take until the sender leaves: the `dm-ack`
 // frame's own bytes, which read as the reply they carry.
@@ -18,25 +18,23 @@ import { dmReplyCellKey, dmReplyCellPrefix, lastIdOfCellKey, memberCellKey } fro
 /** A stored reply's key: the DM's sender, and its `ackId`. */
 type DmReplyKey = { sender: string; ackId: string }
 
-type StoreDmReplyArgs = DmReplyKey & { reply: Uint8Array }
+type StoreDmReplyArgs = DmReplyKey & {
+  reply: Uint8Array
+  /** The claims the reply requires (`RoomWrites.claims`). */
+  claims: string[]
+}
 
 /** Kept only while its sender is a member, whose leave drops what it never settled. */
 const STORE_DM_REPLY: RoomOperation<'storeDmReply', StoreDmReplyArgs, void> = {
   name: 'storeDmReply',
-  plan(tx, { sender, ackId, reply }) {
-    if (tx.cell(memberCellKey(sender)) !== undefined) {
-      tx.write({ key: dmReplyCellKey(sender, ackId), bytes: reply })
-    }
+  plan(tx, { sender, ackId, reply, claims }) {
+    if (tx.cell(memberCellKey(sender)) === undefined || !holdsClaims(tx, claims)) return
+    tx.write({ key: dmReplyCellKey(sender, ackId), bytes: reply })
   },
 }
 
-async function storeDmReply(
-  store: RoomStore,
-  room: RoomIncarnationId,
-  key: DmReplyKey,
-  reply: Uint8Array,
-): Promise<void> {
-  await runOperation(store, room, STORE_DM_REPLY, { ...key, reply })
+async function storeDmReply(store: RoomStore, room: RoomIncarnationId, reply: StoreDmReplyArgs): Promise<void> {
+  await runOperation(store, room, STORE_DM_REPLY, reply)
 }
 
 /** The reply stored for `ackId`, or null if none is. */

@@ -1,37 +1,50 @@
 export { transformTelefuncFileServerSide }
 
 import { ExportList, getExportList } from './getExportList.js'
-import { isNotNullish } from '../../../utils/isNullish.js'
+import { isTypeScriptFile } from '../../../utils/isTypeScriptFile.js'
 import { assertPosixPath } from '../../../utils/path.js'
-import { generateShield } from './generateShield/generateShield.js'
-import { getServerConfig } from '../../server/serverConfig.js'
+import { generateShields } from './shields/generateShields.js'
+import { isShieldEnabled, type config } from '../../server/serverConfig.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { toFileKey } from '../../../utils/toFileKey.js'
-import { getExtensions } from '../extensionImports.js'
+import { getExtensions, type Extensions } from '../extensionImports.js'
 
-async function transformTelefuncFileServerSide(src: string, id: string, appRootDir: string, isDev: boolean) {
+type ServerOptions = {
+  root: string
+  isDev: boolean
+  shield?: typeof config.shield
+  extensions?: Extensions
+  /** Tell the bundler which other files to watch or include in its cache key. */
+  addDependencies?: (files: string[]) => void
+}
+
+async function transformTelefuncFileServerSide(src: string, id: string, options: ServerOptions) {
+  const { root, isDev, shield, extensions, addDependencies } = options
   assertPosixPath(id)
-  assertPosixPath(appRootDir)
+  assertPosixPath(root)
 
-  const exportList = await getExportList(src, id)
-  const codeDecoration = decorateTelefunctions(exportList, toFileKey(id, appRootDir), appRootDir)
-
-  let codeShield: string | undefined
-  const config = getServerConfig()
-  const isShieldEnabled = isDev ? config.shield.dev : config.shield.prod
-  if (id.endsWith('.ts') && isShieldEnabled) {
-    // Prepend the extension imports so that ts-morph follows them to load global namespace augmentations
-    const extensionImports = getExtensions(appRootDir).server.map((specifier) => `import '${specifier}';`)
-    const srcWithImports = [...extensionImports, src].join('\n')
-    codeShield = generateShield(srcWithImports, id, appRootDir, exportList)
+  const exportList = getExportList(src, id)
+  const code = ['', decorateTelefunctions(exportList, toFileKey(id, root), root)]
+  if (!isShieldEnabled(isDev, shield)) {
+    code.push(turnChecksOff(exportList))
+  } else if (isTypeScriptFile(id)) {
+    // In another file, a telefunction takes arguments only with a `shield()`.
+    const app = { root, extensions: (extensions ?? getExtensions(root)).server }
+    code.push(await generateShields({ telefuncFile: id, exportList, app, addDependencies }))
   }
 
   const { magicString, getMagicStringResult } = getMagicString(src, id)
 
   // We append everything in order to avoid breaking source map lines for environments that don't support source maps
-  magicString.append(['', codeDecoration, codeShield].filter(isNotNullish).join('\n\n'))
+  magicString.append(code.join('\n\n'))
 
   return getMagicStringResult()
+}
+
+/** The code that tells the server to check nothing, see `setUnchecked()` */
+function turnChecksOff(exportList: ExportList): string {
+  const telefunctions = exportList.map(({ exportName, localName }) => localName ?? exportName)
+  return `import { __setUnchecked } from "telefunc";\n__setUnchecked([${telefunctions.join(', ')}]);`
 }
 
 function decorateTelefunctions(exportList: ExportList, filePath: string, appRootDir: string) {

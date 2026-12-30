@@ -1,19 +1,22 @@
 // The telefunctions of serve/deno.upload.spec.ts, which its Deno server (deno.upload.server.fixture.mjs) loads
 // as an app's. The server reads what each call saw in its own process (`seen`).
 
+import { shield } from '../node/server/shield.js'
 import { Channel } from '../wire-protocol/channel/server/ServerChannel.js'
+
+const t = shield.type
 
 /** What each row's call saw: how its File's read ended, and how its channel closed. */
 const rows = new Map()
 
 /** Keeps its File and returns a Channel; reads the File `readAfterMs` after the call, or never where that is null. */
-export async function keepsFile(file, row, readAfterMs) {
+export const keepsFile = shield(t.blob, t.string, t.nullable(t.number), async (file, row, readAfterMs) => {
   const kept = record(row, readAfterMs === null ? 'not read' : 'pending', 'open')
   const channel = new Channel()
   channel.onClose((err) => kept.set({ closed: `closed: ${err?.message ?? 'no error'}`, closedAt: performance.now() }))
   if (readAfterMs !== null) setTimeout(() => readInto(kept, file), readAfterMs)
   return channel
-}
+})
 
 /** How `row`'s File read and channel ended: once neither is under way any more, or as they are `withinMs` from now. */
 export async function seen(row, withinMs, uploadEndedAt) {

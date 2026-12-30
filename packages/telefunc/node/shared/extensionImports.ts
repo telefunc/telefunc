@@ -1,13 +1,10 @@
 export { getExtensions }
-export { addExtensionImports }
-export { getMissingExtensionImports }
+export { getExtensionImports }
 export type { Extensions }
 
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
-import { init, parse } from 'es-module-lexer'
-import { getMagicString } from './getMagicString.js'
 import { toPosixPath } from '../../utils/path.js'
 
 type PackageJson = {
@@ -24,9 +21,6 @@ type Extensions = {
   /** The extensions' package directories. */
   packageDirs: string[]
 }
-
-// The hashbang, comments and directives (e.g. 'use client') that must stay at the top of the module
-const PROLOGUE_RE = /^(?:#!.*)?(?:\s|\/\/.*|\/\*[\s\S]*?\*\/|(['"])use [^'"\n]*\1;?)*/
 
 /**
  * Return the `@telefunc/*` extensions declared in the project's package.json.
@@ -59,28 +53,11 @@ function getExtensions(root: string): Extensions {
 }
 
 /**
- * Prepend the extension imports that the module's imports of Telefunc call for, see `getMissingExtensionImports()`.
- * They are added to the first line of code, so that the module's lines don't move.
- */
-async function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
-  if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
-    return undefined
-  }
-  await init
-  const imported = parse(code)[0].map((i) => i.n)
-  const missing = getMissingExtensionImports(id, imported, extensions, isServerCompile)
-  if (missing.length === 0) return undefined
-  const { magicString, getMagicStringResult } = getMagicString(code, id)
-  const prologue = code.match(PROLOGUE_RE)![0]
-  magicString.appendLeft(prologue.length, missing.map((specifier) => `import '${specifier}';`).join(''))
-  return getMagicStringResult()
-}
-
-/**
  * A module importing `telefunc/client` gets the extensions' client side, also on the server (`createClient()` runs during SSR).
  * In a server compile, a module importing Telefunc's server runtime (`telefunc`, `telefunc/node`, ...) gets their server side.
+ * A module that imports an extension itself gets it again: TypeScript removes an import of which only types are used.
  */
-function getMissingExtensionImports(
+function getExtensionImports(
   id: string,
   imported: (string | undefined)[],
   extensions: Extensions,
@@ -88,10 +65,10 @@ function getMissingExtensionImports(
 ): string[] {
   // The extensions' own modules import Telefunc too, and importing the extensions there would be circular
   if (extensions.packageDirs.some((packageDir) => id.startsWith(`${packageDir}/`))) return []
-  const missing: string[] = []
-  if (imported.includes('telefunc/client')) missing.push(...extensions.client)
-  if (isServerCompile && imported.some(isServerRuntime)) missing.push(...extensions.server)
-  return missing.filter((specifier) => !imported.includes(specifier))
+  const imports: string[] = []
+  if (imported.includes('telefunc/client')) imports.push(...extensions.client)
+  if (isServerCompile && imported.some(isServerRuntime)) imports.push(...extensions.server)
+  return imports
 }
 
 function isServerRuntime(specifier: string | undefined): boolean {

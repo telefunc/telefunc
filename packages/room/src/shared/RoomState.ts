@@ -28,7 +28,8 @@ import { assertKnownOptions, senderSnapshot } from './arguments.js'
 import { toggle } from '../utils/sets.js'
 import { RoomView, RoomRemotes } from './RoomView.js'
 import type { MemberWants, RoomDataEvent } from './protocol.js'
-import type { BinaryFrameInfo, LeaveCause } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { BinaryFrameInfo } from '../types.js'
 
 type TrackListenerOptions = ListenerOptions & { track?: string }
 type TrackInfo = ChannelPublishInfo & BinaryFrameInfo & { kind: 'track' }
@@ -152,6 +153,8 @@ class RoomState {
 
   private readonly emptyListeners: Listeners<() => void> = new Listeners()
   private readonly closeListeners: Listeners<(cause: LeaveCause) => void> = new Listeners()
+  private readonly disconnectListeners: Listeners<() => void> = new Listeners()
+  private readonly reconnectListeners: Listeners<() => void> = new Listeners()
   /** The package fields' `onPrivate()` callbacks, by field. */
   private readonly privateListeners = new Map<string, Listeners<(from: string, data: unknown) => void>>()
   private _listenerCount = 0
@@ -271,6 +274,14 @@ class RoomState {
     return replayToLateListener(cb, [cause], opts, this.reportError)
   }
 
+  onDisconnect(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    return this.register(this.disconnectListeners, cb, { adder, options: opts })
+  }
+
+  onReconnect(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
+    return this.register(this.reconnectListeners, cb, { adder, options: opts })
+  }
+
   onChange(cb: () => void, opts: ListenerOptions | undefined, adder: Adder): () => void {
     return this.register(this.changeListeners, cb, { adder, options: opts })
   }
@@ -356,6 +367,16 @@ class RoomState {
     if (this.model.count === 0) fireAll(this.emptyListeners, [], this.reportError)
   }
 
+  /** The page's connection to the room dropped, which its model shows already. */
+  disconnected(): void {
+    fireAll(this.disconnectListeners, [], this.reportError)
+  }
+
+  /** The page's connection to the room is back. */
+  reconnected(): void {
+    fireAll(this.reconnectListeners, [], this.reportError)
+  }
+
   connectionChanged(entry: MemberEntry): void {
     const listeners = this.memberListeners.get(entry)
     if (this.model.isConnected(entry)) fireAll(listeners?.reconnect, [], this.reportError)
@@ -379,6 +400,12 @@ class RoomState {
     // notification already due finds none.
     fireAll(this.changeListeners, [], this.reportError)
     fireAll(this.closeListeners, [cause], this.reportError)
+    for (const dispose of this.roomDisposers) dispose()
+  }
+
+  /** Its side is done with the room, which goes on: every listener goes. */
+  dropListeners(): void {
+    for (const entry of this.model.entries()) this.releaseMemberListeners(entry)
     for (const dispose of this.roomDisposers) dispose()
   }
 

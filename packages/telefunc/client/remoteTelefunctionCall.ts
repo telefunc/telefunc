@@ -88,8 +88,8 @@ function startCall(call: Call<unknown[] | string>, client: ClientState | null): 
   return makeHttpRequest({ ...callContext, ...serialized, callAgain })
 }
 
-/** Calls the telefunction again with the arguments as the call sent them (`serializedCall`), which the caller may have
- *  changed since. Calling again takes its own `signal`: the first call's belongs to that call. */
+/** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):
+ *  if the app changed an object that it passed, the change isn't sent. Each call takes its own `signal`. */
 function callAgainOf(
   id: TelefuncId,
   client: ClientState | null,

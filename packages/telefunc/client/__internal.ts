@@ -1,5 +1,5 @@
 // The browser half of telefunc/__internal: what extension code shared with the browser imports.
-export type { TELEFUNC_SHIELDS } from '../node/shared/transformer/generateShield/shieldKey.js'
+export type { TELEFUNC_SHIELDS } from '../node/shared/transformer/shields/compiler/shieldKey.js'
 export type { QueueMemory } from '../wire-protocol/channel/channelMessages.js'
 export type { ChannelPublishAck, ChannelPublishInfo } from '../wire-protocol/channel/channel.js'
 export { invokeChannelListener } from '../wire-protocol/channel/channel.js'
@@ -12,6 +12,7 @@ export type { ClientBroadcast } from '../wire-protocol/channel/client/ClientBroa
 export { createDeferred } from '../utils/createDeferred.js'
 export { Fifo } from '../utils/Fifo.js'
 export { soleAnswer, TWO_ANSWERS } from '../wire-protocol/channel/listenerAnswer.js'
+export { getGlobalObject } from '../utils/getGlobalObject.js'
 export { getOrCreate } from '../utils/getOrCreate.js'
 export { isObject } from '../utils/isObject.js'
 export { Listeners } from '../utils/Listeners.js'

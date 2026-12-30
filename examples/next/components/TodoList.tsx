@@ -2,12 +2,15 @@
 
 export { TodoList }
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { onNewTodo } from './TodoList.telefunc'
 
 function TodoList({ todoItemsInitial }: { todoItemsInitial: { text: string }[] }) {
   const [todoItems, setTodoItems] = useState(todoItemsInitial)
-  const [text, setText] = useState('')
+  const addTodo = async (text: string) => {
+    const { todoItems } = await onNewTodo({ text })
+    setTodoItems(todoItems)
+  }
   return (
     <>
       <ul>
@@ -15,16 +18,8 @@ function TodoList({ todoItemsInitial }: { todoItemsInitial: { text: string }[] }
           <li key={i}>{todoItem.text}</li>
         ))}
         <li>
-          <form
-            onSubmit={async (ev) => {
-              ev.preventDefault()
-              setText('')
-              const { todoItems } = await onNewTodo({ text })
-              setTodoItems(todoItems)
-            }}
-          >
-            <input type="text" onChange={(ev) => setText(ev.target.value)} value={text} />{' '}
-            <button type="submit">Add to-do</button>
+          <form action={(formData) => void addTodo(String(formData.get('text')))}>
+            <input type="text" name="text" /> <button type="submit">Add to-do</button>
           </form>
         </li>
       </ul>

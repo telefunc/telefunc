@@ -1,6 +1,5 @@
 export {
   RoomError,
-  isRoomError,
   roomClosedError,
   participantGoneError,
   participantLeftError,
