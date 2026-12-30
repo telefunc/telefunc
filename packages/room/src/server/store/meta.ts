@@ -1,4 +1,5 @@
 export {
+  metaAfter,
   readRoomMeta,
   readRoomMetaSeq,
   roomMetaSeqOf,
@@ -74,6 +75,12 @@ type MetaKeyCell = { value: unknown; place: [seq: number, index: number] }
 function metaWriteOf<Meta>(write: MetaWrite<Meta>): { kind: 'replace' | 'merge'; attrs: Meta } {
   if (hasKey(write, 'replace')) return { kind: 'replace', attrs: write.replace }
   return { kind: 'merge', attrs: write.merge }
+}
+
+/** The member's meta once `write` is saved over `meta`. */
+function metaAfter(meta: ParticipantMeta, write: MemberMetaWrite): ParticipantMeta {
+  if (hasKey(write, 'replace')) return freezeMeta(write.replace)
+  return mergeAttributes(meta, write.merge)
 }
 
 /** Paged reads that a write landing in invalidates before the read takes the meta in one call. */

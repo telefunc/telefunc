@@ -66,6 +66,7 @@ type BinaryResult = {
 
 type GuardResult = {
   joinError: string | null
+  joinMetaError: string | null
   publishError: string | null
   trackError: string | null
   sendError: string | null
@@ -254,6 +255,7 @@ function testRoomGuard() {
     'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
       expect(result.joinError).toBe('blocked join of Banned')
+      expect(result.joinMetaError).toBe('blocked meta of Eve, null')
       expect(result.publishError).toBe('blocked publish from Mallory')
       expect(result.trackError).toBe('blocked publish from Mallory')
       expect(result.sendError).toBe('blocked send from Mallory')
@@ -700,14 +702,20 @@ function testRoom(lane: LaneView) {
   )
   testRoomGuard()
   testRoomScenario<{
+    guest: object
     okAck: boolean
+    joinBadError: string | null
+    metaBadError: string | null
     badError: string | null
     trackBadError: string | null
     received: string[]
     presence: unknown[]
     tooLarge: boolean
-  }>('shield', 'room: the declared message and presence types are shielded at runtime', (r) => {
+  }>('shield', 'room: the declared types are shielded at runtime', (r) => {
+    expect(r.guest).deep.equal({ name: 'Renamed', id: 'u1' })
     expect(r.okAck).toBe(true)
+    expect(r.joinBadError).toBe('ShieldValidationError')
+    expect(r.metaBadError).toBe('ShieldValidationError')
     // The generated shield rejects malformed ingress through the publish promise.
     expect(r.badError).toBe('ShieldValidationError')
     expect(r.trackBadError).toBe('ShieldValidationError')

@@ -1,7 +1,6 @@
 export { getInfo }
-export { getRoot }
 
-import type { Loader, Compiler } from './types.js'
+import type { Loader } from './types.js'
 import { assert } from '../../utils/assert.js'
 
 function getInfo(loader: Loader): {
@@ -15,16 +14,9 @@ function getInfo(loader: Loader): {
   const { name } = loader._compiler
   const isClientSide = name === 'client'
   const isServerSide = name === 'server'
-  const root = getRoot(loader._compiler)
+  const root = loader._compiler.context
+  assert(typeof root === 'string')
   assert(typeof loader.resource === 'string')
   const id = loader.resource
-  assert(loader.mode === 'production' || loader.mode === 'development')
-  const isDev = loader.mode === 'development'
-  return { id, root, isClientSide, isServerSide, isDev }
-}
-
-function getRoot(compiler: Compiler): string {
-  assert(typeof compiler.context === 'string')
-  const root = compiler.context
-  return root
+  return { id, root, isClientSide, isServerSide, isDev: loader.mode === 'development' }
 }

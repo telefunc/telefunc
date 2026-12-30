@@ -13,19 +13,20 @@ import type {
   ChannelCloseResult,
   ChannelPublishInfo,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { Outcome, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
+import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
-import type { ShieldValidator } from '../../../node/server/shield.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
 import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
 import { parse } from '@brillout/json-serializer/parse'
+import { mayHoldPrototypeKey, parsePeerText } from '../../wire/peerText.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -42,8 +43,6 @@ import { Abort } from '../../../node/server/Abort.js'
 import { invokeChannelListener, invokeChannelListeners } from '../../../node/server/context/invokeWithoutContext.js'
 assertIsNotBrowser()
 
-const SERVER_BROADCAST_BRAND: unique symbol = Symbol.for('ServerBroadcast')
-
 class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly [SERVER_BROADCAST_BRAND] = true
   /** @see ChannelShield in ../channel/channel.ts — broadcast only validates incoming
@@ -56,9 +55,8 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly key: string
   /** @internal Its channel to the page it is returned to. */
   readonly _end: ServerBroadcastEnd
-  /** @internal The `data` shield each publish from its page passes; set by
-   *    values/server/response/broadcast.ts. */
-  _publishShield: ShieldValidator | undefined
+  /** @internal Checks what its page publishes (`data`). */
+  _shield: ValueShield | undefined
 
   private readonly subscribers: BroadcastListeners<T> = {
     text: new Listeners(),
@@ -298,12 +296,13 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return markHandled(this._end.trackAck(Promise.resolve(receipt)))
   }
 
-  /** @internal Without a shield, the page's payload is never parsed here. */
+  /** @internal Without a type, the page's payload is parsed here only if it may hold what no server takes. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._publishShield) {
-      const result = this._publishShield(parse(serialized))
-      if (result !== true) throw new ShieldValidationError(result)
-    }
+    if (this._shield?.has('data')) {
+      const data = parsePeerText(serialized)
+      const checked = this._shield.check('data', data)
+      if (checked !== data) serialized = stringifyValue(checked, 'publish')
+    } else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }
 

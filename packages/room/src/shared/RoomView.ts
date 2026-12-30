@@ -297,7 +297,7 @@ class RoomRemotes {
  *  `ClientRoom`), or the room a package's field sees, where what the field adds is the
  *  field's. Client and server keep their own I/O and lifecycle. */
 class RoomView {
-  /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
+  /** Phantom: the shields ride the type only (see `RoomShield`), never a runtime field. */
   declare readonly [TELEFUNC_SHIELDS]: Room[typeof TELEFUNC_SHIELDS]
   protected readonly _remotes: RoomRemotes
 

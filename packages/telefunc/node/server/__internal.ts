@@ -1,5 +1,6 @@
 // Every add-on: Room (`@telefunc/room`), `@telefunc/rxjs`, `@telefunc/redis` and `@telefunc/live`.
-export type { TELEFUNC_SHIELDS } from '../shared/transformer/generateShield/shieldKey.js'
+export type { TELEFUNC_SHIELDS } from '../shared/transformer/shields/compiler/shieldKey.js'
+export { ValueShield } from './shield/ValueShield.js'
 export type { OrderingInfo } from '../../wire-protocol/backend/driverOrdering.js'
 export { tetherTo, untether } from '../../utils/wrapProxy.js'
 export { invokeChannelListener, soleAnswer } from './context/invokeWithoutContext.js'
@@ -39,11 +40,8 @@ export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/
 
 export { isLossy, publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
-export {
-  ProtocolViolationError,
-  assertProtocol,
-  parsePeerText,
-} from '../../wire-protocol/wire/protocolViolation.js'
+export { assertNoPrototypeKey, parsePeerText } from '../../wire-protocol/wire/peerText.js'
+export { ProtocolViolationError, assertProtocol } from '../../wire-protocol/wire/protocolViolation.js'
 
 // A backend: one `installBackend` installs (`@telefunc/redis`, a test's),
 // and the drivers of a plane (Room's).

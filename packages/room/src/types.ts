@@ -4,6 +4,7 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
+  JoinArguments,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -36,9 +37,10 @@ export type {
 
 import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
-/** Type-only shields, generated from `Pub` and `Pres` and enforced at server ingress. */
-type RoomShield<Pub, Pres> = {
+/** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
+type RoomShield<P, Pub, Pres> = {
   readonly [TELEFUNC_SHIELDS]: {
+    meta: P
     data: Pub
     presence: Pres
   }
@@ -99,10 +101,10 @@ type SendRule<P extends ParticipantMeta = ParticipantMeta> = (
   data: unknown,
 ) => boolean | Promise<boolean>
 
-/** Decides a page's `me.setMeta()` or `me.updateMeta()`: return `true` to allow it. `meta` is the whole meta they would
- *  have, and `from.meta` the one they have. */
+/** Return `true` to allow nonempty meta at join or a change with `me.setMeta()` or `me.updateMeta()`.
+ *  `meta` is the whole new meta and `from.meta` the current one, which is `null` while they join. */
 type MetaRule<P extends ParticipantMeta = ParticipantMeta> = (
-  from: Sender<P>,
+  from: { readonly id: string; readonly meta: ReadonlyMeta<P> | null; readonly identity: string | null },
   meta: ReadonlyMeta<P>,
 ) => boolean | Promise<boolean>
 
@@ -148,7 +150,7 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
   publish?: boolean | PublishRule<P>
   /** `me.send()` */
   send?: boolean | SendRule<P>
-  /** `me.setMeta()` and `me.updateMeta()` */
+  /** `room.join()` with nonempty `meta`, `me.setMeta()` and `me.updateMeta()` */
   meta?: boolean | MetaRule<P>
   /** `me.setPresence()` and `me.updatePresence()` */
   presence?: boolean | PresenceRule<P, Pres>
@@ -176,10 +178,12 @@ type RoomGetOptions = {
   tail?: boolean
 }
 
-/** Options for `join()`; `identity` and `hidden` are server-only. */
-type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`. */
-  meta?: P
+type JoinMeta<P extends ParticipantMeta> = {
+  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
+  meta: P
+}
+/** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
+type CommonJoinOptions<P extends ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -188,6 +192,10 @@ type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = {
   identity?: string
   /** Leave this full participant out of the roster. Server-only. */
   hidden?: boolean
+}
+
+/** Options for `join()`. */
+type JoinOptions<P extends ParticipantMeta = ParticipantMeta> = CommonJoinOptions<P> & {
   /** Set together with `identity`: see `UniqueJoinOptions`. Server-only. */
   unique?: undefined
 }
@@ -198,16 +206,18 @@ type Unique = 'reject' | 'replace'
 
 /** Options for a `join()` as the only participant with your `identity`, on any server.
  *  Server-only. */
-type UniqueJoinOptions<P extends ParticipantMeta = ParticipantMeta, U extends Unique = Unique> = Omit<
-  JoinOptions<P>,
-  'unique'
-> & {
+type UniqueJoinOptions<
+  P extends ParticipantMeta = ParticipantMeta,
+  U extends Unique = Unique,
+> = CommonJoinOptions<P> & {
   identity: string
   /** Where a participant has this `identity`, `'reject'` returns `null`, and
    *  `getParticipants()` shows them (a hidden one with `{ hidden: true }`); `'replace'`
    *  removes them, with the reason `'replaced'`. */
   unique: U
 }
+
+type JoinArguments<P extends ParticipantMeta> = {} extends P ? [options?: JoinOptions<P>] : [options: JoinOptions<P>]
 
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
@@ -325,11 +335,11 @@ type Room<
    *  room closes. */
   readonly isConnected: boolean
 
-  /** Join the room, optionally with your participant `meta`. Returns your
-   *  own participant handle. */
+  /** Join the room with your participant `meta`, which may be left out where none of its
+   *  keys is required. Returns your own participant handle. */
   join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
   join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
-  join(options?: JoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres>>
+  join(...args: JoinArguments<P>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
@@ -401,14 +411,14 @@ type Room<
     callback: (presence: readonly ParticipantPresence<P, Pub, Pres>[]) => void,
     options?: { signal?: AbortSignal },
   ): () => void
-} & RoomShield<Pub, Pres>
+} & RoomShield<P, Pub, Pres>
 
 /** Your returnable participant handle, returned by `join()`. */
 interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
-> extends RoomShield<Pub, Pres> {
+> extends RoomShield<P, Pub, Pres> {
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity this membership was joined with (`null` when none was set). */
@@ -445,7 +455,7 @@ interface LocalParticipant<
   /** Replace your metadata wholesale. Propagates to all observers in real time. Takes a
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
-  /** Merge metadata per key; `undefined` deletes a key. */
+  /** Merge metadata per key; `undefined` deletes an optional key. */
   updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
@@ -506,6 +516,8 @@ interface RemoteParticipant<
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
 > {
+  /** Type-only: it is sent as a whole, so the shield generator looks for no functions inside it. */
+  readonly [TELEFUNC_SHIELDS]?: {}
   readonly id: string
   readonly meta: ReadonlyMeta<P>
   /** The app identity stamped at join, or `null`. */

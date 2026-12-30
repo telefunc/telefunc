@@ -37,11 +37,9 @@ function stubReplacement<M extends RoomSnapshotMetadata | ParticipantStubMetadat
   context: ServerReplacerContext,
   open: (endpoint: StubEndpoint & { page: string }) => M,
 ) {
-  const { validators, page, maxFrameBytes } = context
+  const { shield, page, maxFrameBytes } = context
   const end = context.createBroadcastChannel()
-  const publishShield = validators.get('data')
-  const presenceShield = validators.get('presence')
-  const metadata = open({ end, publishShield, presenceShield, page })
+  const metadata = open({ end, shield, page })
   metadata.maxFrameBytes = maxFrameBytes
   return {
     metadata,

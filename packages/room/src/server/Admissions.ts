@@ -5,6 +5,7 @@ import { markHandled } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
+import type { NormalizedJoinOptions } from '../shared/arguments.js'
 import { participantLeftError, roomClosedError } from '../shared/errors.js'
 import type { MemberSnapshot, RoomCtrlEnvelope } from '../shared/protocol.js'
 import type { RoomModel } from '../shared/RoomModel.js'
@@ -20,13 +21,7 @@ import type { LeaveCause } from '../shared/leaveCause.js'
 import type { ParticipantMeta, Unique } from '../types.js'
 assertIsNotBrowser()
 
-type AdmissionOptions = {
-  actor: Actor
-  meta: ParticipantMeta
-  identity: string | null
-  hidden: boolean
-  unique: Unique | null
-}
+type AdmissionOptions = Omit<NormalizedJoinOptions, 'selfDelivery'> & { actor: Actor }
 
 /** A join through one handle: the page's rule running, then under way once its holder took the
  *  member, until its join applies or it is given up, as the member left, its holder
@@ -120,14 +115,18 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, the
-   *  holder takes the member, then the member commits. Its after-join hook runs once
-   *  that call answered (`afterJoin()`). False where the identity of a unique
+  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
+   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
+   *  hook runs once that call answered (`afterJoin()`). False where the identity of a unique
    *  one is taken. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
     const { actor, id, meta, identity, unique } = admission
-    const rule = pageRule(this.owner, 'join', actor)
-    if (rule !== null) await rule({ id, meta, identity })
+    const checkJoin = pageRule(this.owner, 'join', actor)
+    if (checkJoin !== null) await checkJoin({ id, meta, identity })
+    if (Object.keys(meta).length > 0) {
+      const checkMeta = pageRule(this.owner, 'meta', actor)
+      if (checkMeta !== null) await checkMeta({ id, meta: null, identity }, meta)
+    }
     const holders = await this.identityHolders(store, admission)
     if (unique === 'reject' && holders.length > 0) return false
     hold()

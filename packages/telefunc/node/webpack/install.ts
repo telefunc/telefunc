@@ -1,19 +1,15 @@
 export { install }
 
 import path, { resolve } from 'node:path'
-import { logResult } from '../shared/transformer/generateShield/generateShield.js'
-import { getRoot } from './getInfo.js'
 import { getExtensions } from '../shared/extensionImports.js'
+import { closeCompiler } from '../shared/transformer/shields/compiler/compilers.js'
 import { toPosixPath } from '../../utils/path.js'
 import type { Compiler } from './types.js'
 import { fileURLToPath } from 'node:url'
 const __dirname_ = path.dirname(fileURLToPath(import.meta.url))
 const loader = resolve(__dirname_, './loader.js')
 
-function install<T extends any[]>(
-  config: { context?: string; module?: { rules?: T }; plugins?: any },
-  logSuccessPrefix?: string,
-) {
+function install<T extends any[]>(config: { context?: string; module?: { rules?: T }; plugins?: any[] }) {
   config.module!.rules!.push({
     test: /\.telefunc\./,
     use: [{ loader }],
@@ -29,21 +25,11 @@ function install<T extends any[]>(
       use: [{ loader }],
     })
   }
-  if (logSuccessPrefix) {
-    // Possible altenertive: use `process.on('exit', () => { /*...*/ })`
-    //  - `afterEmitPlugin()` logs at the right time and fits well Next.js's build logs, but it may not fit the build logs of other stacks.
-    //  - Reliable exit callback: https://stackoverflow.com/questions/14031763/doing-a-cleanup-action-just-before-node-js-exits/49392671#49392671
-    config.plugins.push(afterEmitPlugin(logSuccessPrefix))
-  }
+  config.plugins ??= []
+  config.plugins.push({ apply: closeWithWebpack })
 }
 
-function afterEmitPlugin(logSuccessPrefix: string) {
-  return {
-    apply: (compiler: Compiler) => {
-      compiler.hooks.afterEmit.tap('AfterEmitPlugin', (_compilation: any) => {
-        const root = getRoot(compiler)
-        logResult(root, logSuccessPrefix, null)
-      })
-    },
-  }
+/** TypeScript would keep the build from ending. Nuxt 2, which uses webpack 4, ends it by force. */
+function closeWithWebpack(compiler: Compiler) {
+  compiler.hooks.shutdown?.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
 }

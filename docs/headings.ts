@@ -220,7 +220,7 @@ const headings = [
     level: 2,
     title: '`shield()`',
     url: '/shield',
-    sectionTitles: ['TypeScript - Automatic', 'TypeScript - Manual'],
+    sectionTitles: ['TypeScript - Automatic'],
   },
   {
     level: 4,

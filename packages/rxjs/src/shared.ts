@@ -11,7 +11,7 @@ export {
 }
 export type { ObservableContract, SubjectContract, SubjectMessage, ObservableMessage }
 
-import type { TypeContract, ChannelBase, ShieldValidators } from 'telefunc'
+import type { TypeContract, ChannelBase, ValueShield } from 'telefunc'
 import { Abort } from 'telefunc/client'
 import { Observable, Subject, type Subscription, isObservable, type Observer, type Subscriber } from 'rxjs'
 
@@ -55,9 +55,7 @@ type ObservableChannel = ChannelBase<ObservableMessage, ObservableMessage>
 
 const NOTHING = Symbol('nothing')
 
-function joinSubject(channel: SubjectChannel, validators?: ShieldValidators) {
-  // Only populated on the server side: the client trusts what the server emits.
-  const validateNext = validators?.get('next')
+function joinSubject(channel: SubjectChannel, shield?: ValueShield) {
   /** The other end's value until `sender` gets it: that one isn't sent back, but what the app answers is. */
   let received: unknown = NOTHING
 
@@ -85,15 +83,15 @@ function joinSubject(channel: SubjectChannel, validators?: ShieldValidators) {
 
   const receive = (subject: Subject<unknown>, msg: SubjectMessage) => {
     switch (msg.t) {
-      case MSG.NEXT:
-        // Shield fail = silent drop (validator auto-logs). We deliberately don't throw a
-        // `ShieldValidationError` into the Subject here: the Subject may be shared across
-        // subscribers and terminating it on one bad client value would be disproportionate.
-        if (channel.isClosed || (validateNext && validateNext(msg.v) !== true)) break
-        received = msg.v
-        subject.next(msg.v)
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (!read) break
+        received = read.value
+        subject.next(read.value)
         received = NOTHING
         break
+      }
       // The channel closes first, so that `sender` doesn't send the end back.
       case MSG.ERROR:
         void channel.close()
@@ -110,8 +108,8 @@ function joinSubject(channel: SubjectChannel, validators?: ShieldValidators) {
 }
 
 /** Other channels can share the app's `subject`, so a channel that closes doesn't end it. */
-function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, validators?: ShieldValidators) {
-  const { sender, receive } = joinSubject(channel, validators)
+function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, shield?: ValueShield) {
+  const { sender, receive } = joinSubject(channel, shield)
   // Once the other end has used the Subject, it needs to hear how it ends even between subscriptions.
   const ends = { error: sender.error, complete: sender.complete }
   let subscription: Subscription | undefined
@@ -138,8 +136,8 @@ function wireSourceSubject(subject: Subject<unknown>, channel: SubjectChannel, v
 
 // The channel holds its Subject only while the app listens, so one that the app lost can be collected.
 // A function of its own, as closures that see the Subject would hold it.
-function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown>>, validators?: ShieldValidators) {
-  const { sender, receive } = joinSubject(channel, validators)
+function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown>>, shield?: ValueShield) {
+  const { sender, receive } = joinSubject(channel, shield)
   /** `unanswered`: how often it stopped listening and the source hasn't confirmed it. */
   const listener: { active?: Subject<unknown>; unanswered: number } = { unanswered: 0 }
   channel.listen((msg) => {
@@ -159,9 +157,9 @@ function listenForSubject(channel: SubjectChannel, idle: WeakRef<Subject<unknown
   return { sender, listener }
 }
 
-function reviveSubject(channel: SubjectChannel, validators?: ShieldValidators) {
+function reviveSubject(channel: SubjectChannel, shield?: ValueShield) {
   const subject = new Subject<unknown>()
-  const { sender, listener } = listenForSubject(channel, new WeakRef(subject), validators)
+  const { sender, listener } = listenForSubject(channel, new WeakRef(subject), shield)
   // The first subscriber, so what the app's subscribers emit in turn is sent after the value they got.
   const sending = subject.subscribe(sender)
   sending.add(() => void channel.close()) // once it sent the end, for which the source always listens
@@ -248,9 +246,7 @@ function wireSourceObservable(observable: Observable<unknown>, channel: Observab
   return { metadata: { channelId: channel.id }, ...channelEnds(channel) }
 }
 
-function reviveObservable(channel: ObservableChannel, validators?: ShieldValidators) {
-  // Only populated on the server side: the client trusts what the server emits.
-  const validateNext = validators?.get('next')
+function reviveObservable(channel: ObservableChannel, shield?: ValueShield) {
   /** Each with its Observable, which can't be collected, closing the channel, while somebody listens to it. */
   const listening = new Map<number, { subscriber: Subscriber<unknown>; observable: Observable<unknown> }>()
   let nextId = 0
@@ -259,12 +255,12 @@ function reviveObservable(channel: ObservableChannel, validators?: ShieldValidat
     const subscriber = listening.get(msg.id)?.subscriber
     if (!subscriber) return
     switch (msg.t) {
-      case MSG.NEXT:
-        // Shield fail = silent drop (validator auto-logs). Same rationale as joinSubject():
-        // an Observable subscription shouldn't terminate on a single bad value.
-        if (channel.isClosed || (validateNext && validateNext(msg.v) !== true)) break
-        subscriber.next(msg.v)
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (read) subscriber.next(read.value)
         break
+      }
       case MSG.ERROR:
         end(subscriber, new Error('Internal error — see logs'))
         break
@@ -288,6 +284,12 @@ function reviveObservable(channel: ObservableChannel, validators?: ShieldValidat
   })
 
   return { value, unwrapped: true, ...channelEnds(channel) } as const
+}
+
+/** Null where the page sent a value of the wrong type, which is logged: an error would end the subscription. */
+function readNext(value: unknown, shield: ValueShield | undefined): { value: unknown } | null {
+  if (!shield) return { value }
+  return shield.read('next', value)
 }
 
 function end(observer: Observer<unknown>, err: Error | null) {

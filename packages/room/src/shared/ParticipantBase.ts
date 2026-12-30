@@ -100,7 +100,7 @@ type ParticipantBaseOptions<Link extends MemberLink = MemberLink> = {
 /** A `LocalParticipant`'s acts, private-message inbox and leave lifecycle, identical on
  *  server and page; each side supplies its link and what it reads its room through. */
 abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements LocalParticipant {
-  /** Phantom: the publish shield rides the type only (see `RoomShield`), never a runtime field. */
+  /** Phantom: the shields ride the type only (see `RoomShield`), never a runtime field. */
   declare readonly [TELEFUNC_SHIELDS]: LocalParticipant[typeof TELEFUNC_SHIELDS]
   readonly id: string
   readonly identity: string | null
