@@ -11,7 +11,7 @@ import { broadcastReplacer } from './broadcast.js'
 import { channelReplacer } from './channel.js'
 import { functionReplacer } from './function.js'
 import type { ServerReplacerContext, ReplacerType, TypeContract } from '../../types.js'
-import type { AbortError } from '../../../../shared/Abort.js'
+import type { ValueLifetime } from '../../ownValue.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
@@ -35,11 +35,7 @@ const serverTypes = [
 /** What the replacer tells whoever serializes, and asks it */
 type Serialized = {
   contextFor(value: unknown): ServerReplacerContext
-  onReplaced(replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }): void
+  onReplaced(lifetime: ValueLifetime, value: unknown): void
 }
 
 /** Creates a JSON-serializer replacer that delegates to type-specific plugins.
@@ -66,7 +62,7 @@ function createStreamingReplacer(
         if (cached !== undefined) return { replacement: cached, resolved: true }
       }
       const { metadata, close, abort } = type.replace(value, serialized.contextFor(value))
-      serialized.onReplaced({ value, close, abort })
+      serialized.onReplaced({ close, abort }, value)
       const replacement = type.prefix + serializer(metadata)
       if (hasIdentity) {
         // The client treats equal wire strings as the same identity, so two distinct values

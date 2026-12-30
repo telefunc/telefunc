@@ -1,4 +1,5 @@
 export {
+  onServerClose,
   onMixedForClose,
   onCloseGen,
   onIdleGen,
@@ -20,6 +21,13 @@ import { EventEmitter } from 'node:events'
 import { BroadcastChannel, Channel, getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { sleep } from '../../sleep'
+
+async function* onServerClose() {
+  const { close, signal } = getContext()
+  yield 'snapshot'
+  void close()
+  await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+}
 
 // ── Targeted single-type telefunctions ─────────────────────────────
 

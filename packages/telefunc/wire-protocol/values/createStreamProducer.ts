@@ -22,6 +22,7 @@ function createStreamProducer(
   }
   return {
     async next() {
+      if (released) return { done: true, value: undefined }
       const result = await reader.read()
       if (result.done) letGo(false)
       else checkChunk(result.value)

@@ -1,4 +1,5 @@
 export { executeTelefunction, assertTelefunctionResult }
+export type { TelefunctionAnswer }
 
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 import { Abort } from '../Abort.js'
@@ -8,74 +9,72 @@ import type { RequestContext } from '../context/requestContext.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
+import { serializeTelefunctionResult } from './serializeTelefunctionResult.js'
+import type { StreamTransport } from '../../../wire-protocol/constants.js'
 import { validateTelefunctionError } from './validateTelefunctionError.js'
 import type { ConfigResolved } from '../serverConfig.js'
 
-async function executeTelefunction(runContext: {
+type TelefunctionAnswer = { telefunctionReturn: unknown; telefunctionAborted: boolean }
+
+type Call = {
   handler: Function
   telefunctionName: string
   telefuncFilePath?: string
   telefunctionArgs: unknown[]
   context: Context
   requestContext: RequestContext
-  request: Request
+  streamTransport: StreamTransport
+  useNodeStream: boolean
   requestExtensions: Record<string, Record<string, unknown>>
   serverConfig: ConfigResolved
-}) {
+}
+
+function executeTelefunction(call: Call) {
+  const { responseAbort } = call.requestContext
+  const answer = createDeferred<TelefunctionAnswer>()
+  responseAbort.answer = answer
+  void run(call).catch(answer.reject)
+  return answer.promise
+}
+
+async function run(runContext: Call) {
+  const { responseAbort } = runContext.requestContext
   const { handler, telefunctionArgs, requestExtensions } = runContext
   const { extensions } = runContext.serverConfig
 
   /** Restore unified context before executing `fn`. */
   const withContext = <T>(fn: () => T): T => restoreContext(runContext.context, fn)
 
-  let telefunctionReturn: unknown
-  let telefunctionTopLevelError: unknown
-  let telefunctionHasErrored = false
-  let telefunctionAborted = false
-  const onTopLevelError = (err: unknown) => {
-    validateTelefunctionError(err, runContext)
-    if (err instanceof Abort) {
-      telefunctionAborted = true
-      telefunctionReturn = err.abortValue
-      runContext.requestContext.responseAbort.abort(err.abortValue)
-    } else {
-      telefunctionHasErrored = true
-      telefunctionTopLevelError = err
-    }
-  }
-
-  let resultSync: unknown
+  let result: unknown
   try {
-    resultSync = withContext(() => handler.apply(null, telefunctionArgs))
-  } catch (err: unknown) {
-    onTopLevelError(err)
+    result = withContext(() => handler.apply(null, telefunctionArgs))
+    assertTelefunctionResult(result, runContext)
+    if (isPromise(result)) result = await result
+  } catch (err) {
+    validateTelefunctionError(err, runContext)
+    if (!(err instanceof Abort)) throw err
+    responseAbort.abort(err.abortValue)
+    return
   }
 
-  if (!telefunctionHasErrored && !telefunctionAborted) {
-    assertTelefunctionResult(resultSync, runContext)
-    if (isPromise(resultSync)) {
-      try {
-        telefunctionReturn = await resultSync
-      } catch (err: unknown) {
-        onTopLevelError(err)
-      }
-    } else {
-      telefunctionReturn = resultSync
-    }
+  for (const ext of extensions) {
+    if (responseAbort.aborted) break
+    const hooks = ext.hooks
+    const data = requestExtensions[ext.name]
+    if (!hooks?.onTelefunctionResult || !data) continue
+    const { onTelefunctionResult } = hooks
+    result = await withContext(() => onTelefunctionResult.call(hooks, { result, data }))
   }
 
-  if (!telefunctionHasErrored && !telefunctionAborted) {
-    for (const ext of extensions) {
-      if (ext.hooks?.onTelefunctionResult && requestExtensions[ext.name]) {
-        const data = requestExtensions[ext.name]!
-        telefunctionReturn = await withContext(() =>
-          ext.hooks!.onTelefunctionResult!({ result: telefunctionReturn, data }),
-        )
-      }
-    }
+  const answer = responseAbort.answer
+  if (!answer) {
+    // The page already has its Abort. Release anything the telefunction returned afterwards.
+    serializeTelefunctionResult({ ...runContext, telefunctionReturn: result, telefunctionAborted: false })
+    return
   }
-
-  return { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError }
+  responseAbort.answer = undefined
+  answer.resolve({ telefunctionReturn: result, telefunctionAborted: false })
 }
 
 function assertTelefunctionResult(result: unknown, id: TelefuncId): void {
