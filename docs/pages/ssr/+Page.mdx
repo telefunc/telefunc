@@ -1,0 +1,359 @@
+import { Link, Tabs } from '@brillout/docpress'
+
+If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and the first HTML already holds your data.
+
+## Pass the data to your component{#pass-the-data}
+
+<Tabs choice={'frameworks'} hide={['Angular', 'Vite']} />
+
+:::Choice{id="Next.js"}
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import TodoList from './TodoList'
+import { onLoad } from './TodoList.telefunc'
+
+export default async function Page() {
+  return <TodoList initialTodos={await onLoad()} />
+}
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```tsx ts-only
+// src/routes/index.tsx
+
+import { createFileRoute } from '@tanstack/react-router'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export const Route = createFileRoute('/')({
+  loader: () => onLoad(),
+  component: Home,
+})
+
+function Home() {
+  return <TodoList initialTodos={Route.useLoaderData()} />
+}
+```
+:::
+
+:::Choice{id="React Router"}
+```tsx ts-only
+// app/routes/home.tsx
+
+import type { Route } from './+types/home'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export const loader = () => onLoad()
+
+export default function Home({ loaderData }: Route.ComponentProps) {
+  return <TodoList initialTodos={loaderData} />
+}
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```ts ts-only
+// src/routes/+page.server.ts
+// Environment: server
+
+import { onLoad } from '../TodoList.telefunc'
+
+export const load = async () => ({ initialTodos: await onLoad() })
+```
+
+```html
+<!-- src/routes/+page.svelte -->
+
+<script lang="ts">
+import TodoList from '../TodoList.svelte'
+
+let { data } = $props()
+</script>
+
+<TodoList initialTodos={data.initialTodos} />
+```
+:::
+
+:::Choice{id="Nuxt"}
+```html
+<!-- app/pages/index.vue -->
+
+<script setup lang="ts">
+import TodoList from '../TodoList.vue'
+import { onLoad } from '../TodoList.telefunc'
+
+const { data } = await useAsyncData('todos', () => onLoad())
+</script>
+
+<template>
+  <TodoList :initial-todos="data ?? []" />
+</template>
+```
+:::
+
+:::Choice{id="Solid"}
+```tsx ts-only
+// src/routes/index.tsx
+
+import { createMemo, Loading } from 'solid-js'
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+export default function Home() {
+  const todos = createMemo(() => onLoad())
+  return (
+    <Loading fallback="Loading…">
+      <TodoList initialTodos={todos()} />
+    </Loading>
+  )
+}
+```
+:::
+
+:::Choice{id="Astro"}
+```astro
+---
+// src/pages/index.astro
+// Environment: server
+
+import TodoList from '../TodoList'
+import { onLoad } from '../TodoList.telefunc'
+
+const todos = await onLoad()
+---
+
+<TodoList client:load initialTodos={todos} />
+```
+:::
+
+:::Choice{id="Vike"}
+```ts ts-only
+// pages/todos/+data.ts
+// Environment: server
+
+import { onLoad } from '../../TodoList.telefunc'
+
+export async function data() {
+  return { initialTodos: await onLoad() }
+}
+```
+:::
+
+To tell your functions who's signed in there too, see <Link href="/authentication#2-hand-it-to-your-functions" />.
+
+If `onLoad()` returns a <Link href="/live">live query</Link>, pass its rows, `(await onLoad()).data`. In the browser, your component calls `onLoad()` again and shows every change from then on.
+
+## With Suspense and TanStack Query{#suspense}
+
+In React, a component can wait for its own data, and your server sends the rest of the page meanwhile. [TanStack Query](https://tanstack.com/query) then hands the data to the browser. With a live query, `watch()` keeps it up to date there:
+
+```tsx ts-only
+// TodoList.tsx
+// Environment: server & client
+
+'use client' // Only in Next.js
+
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const { data: todos } = useSuspenseQuery({
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+  })
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+}
+```
+
+If `onLoad()` returns plain data instead of a live query, write `queryFn: () => onLoad()`.
+
+<Tabs choice={'frameworks'} hide={['React Router', 'SvelteKit', 'Nuxt', 'Solid', 'Astro', 'Angular', 'Vite']} />
+
+:::Choice{id="Next.js"}
+Load the list in a Server Component, and give it to the browser with `<HydrationBoundary>`:
+
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { dehydrate, HydrationBoundary, QueryClient } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { connection } from 'next/server'
+import { Suspense } from 'react'
+import TodoList from './TodoList'
+import { onLoad } from './TodoList.telefunc'
+
+export default function Page() {
+  return (
+    <Suspense fallback="Loading...">
+      <Todos />
+    </Suspense>
+  )
+}
+
+async function Todos() {
+  await connection() // Render at each request
+  const queryClient = new QueryClient()
+  await queryClient.prefetchQuery({ queryKey: ['todos'], queryFn: watch(onLoad) }) // [!code highlight]
+  return (
+    <HydrationBoundary state={dehydrate(queryClient)}>
+      <TodoList />
+    </HydrationBoundary>
+  )
+}
+```
+
+Keep the `await` in front of `prefetchQuery()`: a list that is still loading when the browser gets it doesn't go live.
+
+The component needs a `QueryClientProvider` around it. Put one in your layout:
+
+```tsx ts-only
+// app/Providers.tsx
+// Environment: server & client
+
+'use client'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
+
+export default function Providers({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient())
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+}
+```
+:::
+
+:::Choice{id="TanStack Start"}
+Connect TanStack Query to your router once:
+
+```shell
+npm install @tanstack/react-router-ssr-query
+```
+
+```tsx ts-only
+// src/router.tsx
+
+import { QueryClient } from '@tanstack/react-query'
+import { createRouter } from '@tanstack/react-router'
+import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
+import { routeTree } from './routeTree.gen'
+
+export function getRouter() {
+  const queryClient = new QueryClient()
+  const router = createRouter({ routeTree })
+  setupRouterSsrQueryIntegration({ router, queryClient }) // [!code highlight]
+  return router
+}
+```
+
+Then show the list on any page:
+
+```tsx ts-only
+// src/routes/index.tsx
+
+import { createFileRoute } from '@tanstack/react-router'
+import { Suspense } from 'react'
+import TodoList from '../TodoList'
+
+export const Route = createFileRoute('/')({ component: Home })
+
+function Home() {
+  return (
+    <Suspense fallback="Loading...">
+      <TodoList />
+    </Suspense>
+  )
+}
+```
+:::
+
+:::Choice{id="Vike"}
+Add [`vike-react-query`](https://vike.dev/vike-react-query), which connects TanStack Query to your pages:
+
+```shell
+npm install vike-react-query
+```
+
+```ts ts-only
+// pages/+config.ts
+
+import vikeReact from 'vike-react/config'
+import vikeReactQuery from 'vike-react-query/config'
+import type { Config } from 'vike/types'
+
+export default {
+  extends: [vikeReact, vikeReactQuery],
+} satisfies Config
+```
+
+Then show the list on any page:
+
+```tsx ts-only
+// pages/index/+Page.tsx
+
+import { Suspense } from 'react'
+import TodoList from '../../TodoList'
+
+export default function Page() {
+  return (
+    <Suspense fallback="Loading...">
+      <TodoList />
+    </Suspense>
+  )
+}
+```
+:::
+
+## With Server Components only{#server-components}
+
+In Next.js, the list itself can stay a Server Component. A small Client Component watches it, and asks the server to render again when it changes:
+
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { connection } from 'next/server'
+import Refresh from './Refresh'
+import { onLoad } from './TodoList.telefunc'
+
+export default async function Page() {
+  await connection() // Render at each request
+  const { data: todos } = await onLoad()
+  return (
+    <>
+      <Refresh />
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </>
+  )
+}
+```
+
+```tsx ts-only
+// app/Refresh.tsx
+// Environment: client
+
+'use client'
+
+import { useRouter } from 'next/navigation'
+import { useEffect } from 'react'
+import { onLoad } from './TodoList.telefunc'
+
+export default function Refresh() {
+  const router = useRouter()
+  useEffect(() => {
+    const loading = onLoad()
+    loading.then((live) => live.onChange(() => router.refresh())) // [!code highlight]
+    return () => void loading.then((live) => live.close())
+  }, [router])
+  return null
+}
+```
+
+## The signed-in user
+
+`getContext()` works during server rendering too, once your server provides the user there: see <Link href="/authentication" />.

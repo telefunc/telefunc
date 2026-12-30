@@ -101,6 +101,11 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Server rendering',
+    url: '/ssr',
+  },
+  {
+    level: 2,
     title: 'Testing',
     url: '/testing',
   },

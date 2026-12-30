@@ -103,7 +103,6 @@ export const onNewTodo = shield(Text, async (text) => {
 'use client' // Only in Next.js
 
 import { useEffect, useState } from 'react'
-import { close } from 'telefunc/client'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
@@ -115,7 +114,7 @@ export default function TodoList() {
       setTodos(live.data)
       live.onChange(() => setTodos(live.data))
     })
-    return () => void loading.then(close)
+    return () => void loading.then((live) => live.close())
   }, [])
 
   return (
@@ -138,7 +137,6 @@ export default function TodoList() {
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { close } from 'telefunc/client'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 const text = ref('')
@@ -151,7 +149,7 @@ onMounted(async () => {
   todos.value = live.data
   live.onChange(() => (todos.value = live.data))
 })
-onUnmounted(() => loading.then(close))
+onUnmounted(() => loading.then((live) => live.close()))
 
 async function add() {
   await onNewTodo(text.value)
@@ -177,7 +175,6 @@ async function add() {
 // Environment: client
 
 import { createSignal, For, onSettled } from 'solid-js'
-import { close } from 'telefunc/client'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
@@ -190,7 +187,7 @@ export default function TodoList() {
       setTodos(live.data)
       live.onChange(() => setTodos(live.data))
     })
-    return () => void loading.then(close)
+    return () => void loading.then((live) => live.close())
   })
 
   async function add(event: SubmitEvent) {
@@ -223,7 +220,6 @@ export default function TodoList() {
 
 <script lang="ts">
 import { onMount } from 'svelte'
-import { close } from 'telefunc/client'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 let text = $state('')
@@ -235,7 +231,7 @@ onMount(() => {
     todos = live.data
     live.onChange(() => (todos = live.data))
   })
-  return () => void loading.then(close)
+  return () => void loading.then((live) => live.close())
 })
 
 async function add(event: SubmitEvent) {
