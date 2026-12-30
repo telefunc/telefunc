@@ -182,20 +182,20 @@ it('refuses imitations of channels and package objects', async () => {
   expect(close).toHaveBeenCalledOnce()
   expect((await call(pay, '["!Reserved:{}"]')).statusCode).toBe(200)
 
-  for (const [onCall, status] of [
+  const cases = [
     [channel, 422],
     [broadcast, 422],
     [document, 200],
     [reserve, 200],
     [pay, 422], // A reserved ticket has a seat.
-  ]) {
-    const name = onCall.name
-    const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${name}"}`)
-    const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${name}"}`)
+  ]
+  for (const [i, [onCall, status]] of cases.entries()) {
+    const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${i}"}`)
+    const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${i}"}`)
     for (const value of ['{}', `{"subscribe":${callback}}`, stream]) {
-      expect((await call(onCall, `[${value}]`)).statusCode, name).toBe(422)
+      expect((await call(onCall, `[${value}]`)).statusCode, `case ${i}`).toBe(422)
     }
-    expect((await call(onCall, '["!Ticket:{}"]')).statusCode, name).toBe(status)
+    expect((await call(onCall, '["!Ticket:{}"]')).statusCode, `case ${i}`).toBe(status)
   }
 })
 
