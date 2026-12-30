@@ -145,3 +145,36 @@ for (const { host, version } of stores) {
     })
   })
 }
+
+it('reports a gap before reopening when even the lane expired during the outage', async () => {
+  const store = stores[0]
+  if (!store) throw new Error('No database')
+  const proxy = await forwarder()
+  const route = { key: crypto.randomUUID(), kind: 'text' } as const
+  const seen: string[] = []
+  config.broadcast = { reconnectTimeout: 5000, onDeliveryLost: () => seen.push('gap') }
+  try {
+    proxy.to(store.host, 5432)
+    const app = pool(store.host)
+    const reader = backend(pool('127.0.0.1', proxy.port))
+    const sub = reader.subscribe(route, { deliver: (value) => seen.push(String(value)) }, route.key)
+    await ready(sub)
+    proxy.to('')
+    await vi.waitFor(() => expect(sub.state()).toBe('away'))
+    await backend(app).publish(route, 'missing')
+    await vi.waitFor(
+      async () => {
+        const row = await app.query('select from telefunc.lanes where name = $1', [channel('broadcast', route.key)])
+        expect(row.rowCount).toBe(0)
+      },
+      { timeout: 70_000, interval: 500 },
+    )
+    proxy.to(store.host, 5432)
+    await vi.waitFor(() => expect(sub.state()).toBe('ready'), 5000)
+    expect(seen).toEqual(['gap'])
+    await sub.unsubscribe()
+  } finally {
+    proxy.close()
+    config.broadcast = {}
+  }
+}, 80_000)

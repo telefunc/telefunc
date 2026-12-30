@@ -1,7 +1,8 @@
-export { schema, starts, readPage }
+export { schema, starts, readPage, MIN_HISTORY }
 
 import { roomTables, roomFunctions } from './roomSchema.js'
 
+const MIN_HISTORY = 30_000
 const tables = `
 create table telefunc.lanes (
   id bigint generated always as identity primary key,
@@ -20,7 +21,7 @@ create table telefunc.lanes (
 create index on telefunc.lanes (inc, member) where inc is not null;
 create index on telefunc.lanes (inc, track) where track is not null;
 create index on telefunc.lanes using gin (channels);
-create index on telefunc.lanes (forget_at) where forget_at is not null;
+create index on telefunc.lanes (forget_at) where inc is null or name is null;
 
 create unlogged table telefunc.messages (
   lane bigint not null,
@@ -69,7 +70,7 @@ begin
     order by expires_at limit amount for update skip locked
   );
   delete from telefunc.lanes where id in (
-    select id from telefunc.lanes where forget_at <= moment and seq < moment
+    select id from telefunc.lanes where (inc is null or name is null) and forget_at <= moment and seq < moment
       and (name is null or pg_try_advisory_xact_lock(hashtextextended(name, 1)))
     order by forget_at limit amount for update skip locked
   );
@@ -87,13 +88,13 @@ begin
     (select min(until) from telefunc.signs),
     (select min(expires_at) from telefunc.cells),
     (select min(expires_at) from telefunc.messages),
-    (select min(forget_at) from telefunc.lanes),
+    (select min(forget_at) from telefunc.lanes where inc is null or name is null),
     (select min(expires_at) from telefunc.senders)
   ) - moment;
 end $$;`
 
 const append = `
-create function telefunc.append(frames jsonb, moment bigint) returns jsonb language plpgsql as $$
+create function telefunc.append(frames jsonb, moment bigint, replay_ms bigint default 0) returns jsonb language plpgsql as $$
 declare
   results jsonb;
 begin
@@ -126,7 +127,7 @@ begin
         (f->>'token')::uuid, decode(f->>'payload', 'base64'), sent_at + keep, sent_at + greatest(10000, keep)
       from numbered where id is not null
   ), last_in_lane as (
-    select id, max(seq) as seq, max(sent_at) as sent_at, greatest(max(keep), 30000) as horizon,
+    select id, max(seq) as seq, max(sent_at) as sent_at, greatest(replay_ms, ${MIN_HISTORY}) as horizon,
       jsonb_object_agg(kind, seq order by seq) filter (where not lossy) as reliable,
       (array_agg(jsonb_build_object('payload', f->>'payload', 'owner', f->>'owner',
         'seq', seq, 'timestamp', sent_at) order by seq desc) filter (where (f->>'retain')::boolean))[1] as retained
@@ -136,7 +137,6 @@ begin
       reliable = l.reliable || coalesce(last.reliable, '{}'),
       retained = coalesce(last.retained, l.retained),
       forget_at = case
-        when l.inc is not null then null
         when l.forget_at > greatest(moment, last.seq) + last.horizon then l.forget_at
         else greatest(moment, last.seq) + last.horizon * 2 end
     from last_in_lane last where last.id = l.id
@@ -152,7 +152,7 @@ begin
 end $$;`
 
 const publish = `
-create function telefunc.publish(sender uuid, number bigint, frames jsonb, lifetime bigint, retry boolean)
+create function telefunc.publish(sender uuid, number bigint, frames jsonb, replay_ms bigint, retry boolean)
 returns jsonb language plpgsql as $$
 declare
   last_send telefunc.senders;
@@ -179,9 +179,9 @@ begin
   loop
     perform pg_advisory_xact_lock(lock_id);
   end loop;
-  results := telefunc.append(frames, telefunc.milliseconds());
+  results := telefunc.append(frames, telefunc.milliseconds(), replay_ms);
   update telefunc.senders set batch = number, answers = results,
-    expires_at = telefunc.milliseconds() + lifetime where server = sender;
+    expires_at = telefunc.milliseconds() + replay_ms + 60000 where server = sender;
   perform telefunc.collect(jsonb_array_length(frames) + 10);
   return results;
 end $$;`

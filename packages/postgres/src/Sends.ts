@@ -126,7 +126,6 @@ class Sends {
   private async publish(batch: Waiting[], { reliable, madeAt }: Waiting): Promise<CommitResult[]> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
-    const lifetime = String(reconnectTimeout + 60_000)
     const frames = JSON.stringify(
       batch.map(({ frame, bytes }) => {
         if (reliable) frame.keep = this.keep(frame, bytes - PENDING_OVERHEAD + 128)
@@ -139,7 +138,7 @@ class Sends {
     }
     for (;;) {
       try {
-        const args = [this.connection.server, number, frames, lifetime, String(uncertain)]
+        const args = [this.connection.server, number, frames, String(reconnectTimeout), String(uncertain)]
         const results = await this.connection.query<CommitResult[] | null>(publish, args, true)
         if (!results)
           throw new BackendError({

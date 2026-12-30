@@ -137,7 +137,7 @@ const heads = `
 create function telefunc.retire(scope text, route text) returns void language plpgsql as $$
 begin
   delete from telefunc.cells where inc = scope;
-  update telefunc.lanes set name = null, retained = null, forget_at = telefunc.milliseconds() + 120000
+  update telefunc.lanes set name = null, retained = null
     where inc = scope and name is not null;
   if route is not null then perform pg_notify(route, 'end'); end if;
 end $$;
@@ -215,7 +215,7 @@ begin
     delete from telefunc.cells where inc = scope and starts_with(key, prefix) and not expiring;
   end loop;
   for member_id in select jsonb_array_elements_text(plan->'members') loop
-    update telefunc.lanes set name = null, retained = null, forget_at = moment + 120000
+    update telefunc.lanes set name = null, retained = null
       where inc = scope and member = member_id and name is not null;
     update telefunc.lanes set retained = null
       where inc = scope and lane = 'semantic' and retained->>'owner' = member_id;

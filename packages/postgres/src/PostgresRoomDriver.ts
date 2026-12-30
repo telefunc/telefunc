@@ -308,7 +308,8 @@ class PostgresRoomDriver implements RoomDriver {
       {
         kind: route.kind,
         channel: route.name,
-        end: endChannel(route.room, inc),
+        endChannel: endChannel(route.room, inc),
+        wildcard: lane.kind === 'binary-track' || lane.kind === 'binary-all',
         reportGap: () => this.kit.reportLaneLost(roomId, lane, 'Postgres no longer has the missed messages.'),
       },
       receiver,

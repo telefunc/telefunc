@@ -17,7 +17,7 @@ import {
 } from 'telefunc/__internal'
 import { failure, transient, type Connection } from './Connection.js'
 import type { Session } from './clients.js'
-import { readPage, starts } from './schema.js'
+import { MIN_HISTORY, readPage, starts } from './schema.js'
 
 function channel(...parts: string[]): string {
   return 'tf_' + createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 48)
@@ -26,7 +26,8 @@ function channel(...parts: string[]): string {
 type Kind = 'text' | 'binary' | 'room'
 type Source = {
   channel: string
-  end?: string
+  endChannel?: string
+  wildcard?: boolean
   kind: Kind
   reportGap(): void
 }
@@ -48,7 +49,7 @@ class Attempt extends DriverAttempt {
   // Its incarnation may have ended. Drain through the final commit before closing.
   ending = false
   readonly deliveries = new Map<string, Deferred<void>>()
-  readonly deadline = performance.now() + getBroadcastConfig().reconnectTimeout
+  deadline = performance.now() + getBroadcastConfig().reconnectTimeout
   readonly started = createDeferred()
   readonly marks = new Map<string, Mark>()
 
@@ -63,6 +64,7 @@ class Attempt extends DriverAttempt {
   }
 
   ready(): void {
+    if (this.ending) return this.end()
     this.transition('ready')
     this.started.resolve()
   }
@@ -70,6 +72,7 @@ class Attempt extends DriverAttempt {
   away(): void {
     if (this.state() !== 'ready') return
     this.failDeliveries()
+    this.deadline = performance.now() + Math.max(MIN_HISTORY, getBroadcastConfig().reconnectTimeout)
     this.transition('away')
   }
 
@@ -79,6 +82,7 @@ class Attempt extends DriverAttempt {
   }
 
   gap(): void {
+    if (this.state() === 'gapped') return
     this.failDeliveries()
     this.source.reportGap()
     this.transition('gapped')
@@ -115,7 +119,7 @@ class Subscriptions {
       if (!this.listening.has(route)) return
       if (lane === 'end') {
         for (const attempt of this.all()) {
-          if (attempt.source.end === route) attempt.ending = true
+          if (attempt.source.endChannel === route) attempt.ending = true
         }
         this.schedule(true)
         return
@@ -247,38 +251,48 @@ class Subscriptions {
     if (this.generation !== generation || !pending.length) return
     for (const attempt of pending) attempt.ending = false
     const names = pending.map((a) => a.source.channel)
-    const ends = pending.map((a) => a.source.end).filter(Boolean)
+    const ends = pending.map((a) => a.source.endChannel).filter(Boolean)
     const result = await session.query<{ lanes: Start[]; rooms: Record<string, string> | null }>(starts, [
       JSON.stringify(names),
       JSON.stringify(ends),
     ])
     if (this.generation !== generation) return
-    const starting = new Set(pending)
+    const current = new Set(result.lanes.map((lane) => lane.id))
+    const returning = new Set(pending)
+    for (const attempt of pending) {
+      const end = attempt.source.endChannel
+      const state = end && result.rooms?.[end]
+      attempt.ending ||= !!end && (!state || (state !== 'open' && attempt.state() === 'establishing'))
+      for (const id of attempt.marks.keys()) if (!current.has(id)) attempt.marks.delete(id)
+      if (
+        attempt.state() === 'away' &&
+        performance.now() >= attempt.deadline &&
+        (!attempt.marks.size || attempt.source.wildcard)
+      ) {
+        attempt.gap()
+      }
+    }
     for (const lane of result.lanes) {
       for (const attempt of this.on(lane.channels)) {
-        if (starting.has(attempt)) this.start(attempt, lane)
+        if (returning.has(attempt)) this.start(attempt, lane)
       }
     }
     for (const attempt of pending) {
-      const end = attempt.source.end
-      const state = end && result.rooms?.[end]
-      attempt.ending ||= !!end && (!state || (state !== 'open' && attempt.state() === 'establishing'))
       if (!this.starting.delete(attempt)) continue
-      if (attempt.ending) attempt.end()
-      else attempt.ready()
+      returning.delete(attempt)
+      attempt.ready()
     }
     if (this.dirty.size) await this.drain(generation)
     if (this.generation !== generation) return
-    for (const attempt of pending) {
-      if (attempt.ending) attempt.end()
-      else attempt.ready()
+    for (const attempt of returning) {
+      attempt.ready()
     }
   }
 
   private async changeChannels(session: Session): Promise<void> {
     const routes = new Set(this.byChannel.keys())
     for (const { source } of this.all()) {
-      if (source.end) routes.add(source.end)
+      if (source.endChannel) routes.add(source.endChannel)
     }
     const commands = []
     for (const route of this.listening) if (!routes.has(route)) commands.push(`unlisten ${route}`)
@@ -308,7 +322,7 @@ class Subscriptions {
       mark.reliable = lane.reliable[kind] ?? 0
       mark.rewound = true
     }
-    if (attempt.state() === 'away') mark.replay = lane.seq
+    if (attempt.state() !== 'ready') mark.replay = lane.seq
     attempt.marks.set(lane.id, mark)
     this.ring(lane.id, channel)
   }
@@ -384,7 +398,7 @@ class Subscriptions {
       const mark = attempt.marks.get(lane.id)
       if ((mark?.reliable ?? 0) !== lane.reliable) attempt.gap()
       attempt.marks.set(lane.id, { ...mark, seq: lane.seq, reliable: lane.reliable, replay: 0 })
-      if (attempt.state() === 'gapped') attempt.ready()
+      if (attempt.state() === 'gapped' && !attempt.ending) attempt.ready()
     }
   }
 }
