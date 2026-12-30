@@ -25,12 +25,12 @@ class HeldDocs {
     for (const held of this.held()) held._close(err)
   }
 
-  /** Those that the app still holds; it forgets the others. */
+  /** Those that the app still holds and didn't leave; it forgets the others. */
   private held(): PageDoc[] {
     const docs: PageDoc[] = []
     for (const ref of this.refs) {
       const held = ref.deref()
-      if (held) docs.push(held)
+      if (held && !held.isDestroyed) docs.push(held)
       else this.refs.delete(ref)
     }
     return docs

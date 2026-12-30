@@ -53,7 +53,6 @@ On the page, `doc` is a Yjs `Y.Doc`:
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
@@ -65,7 +64,7 @@ export async function mountEditor(docId: string) {
   helloButton.onclick = () => text.insert(0, 'Hello ')
 
   // Call it when the user leaves the document: the last edits are still sent
-  return () => close(doc)
+  return () => doc.leave()
 }
 ```
 
@@ -223,7 +222,7 @@ doc.onError(() => toast('Your last change was undone'))
 
 ## Close a document
 
-`Doc.close()` closes a document for everyone. It saves what isn't saved yet, and `save` doesn't run again after it. So close a document before you delete it:
+On a page, `doc.leave()` closes the document for that page only. On your server, `Doc.close()` closes it for everyone. It saves what isn't saved yet, and `save` doesn't run again after it. So close a document before you delete it:
 
 ```ts
 // Editor.telefunc.ts
