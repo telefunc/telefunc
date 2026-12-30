@@ -59,7 +59,7 @@ installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name
 To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
 
 ```bash
-redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +cluster\|slots +cluster\|info +asking
+redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +rpush +rpushx +lindex +llen +lrange +rename +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +zremrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +client\|id +client\|kill +cluster\|slots +cluster\|info +asking
 ```
 
 Then connect as that user, with the same prefix:
@@ -98,11 +98,13 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
+While Redis is disconnected or restarting, publishes and private messages (except `lossy` ones) wait until it is back, for up to `broadcast.reconnectTimeout` (one minute by default) after Telefunc notices the outage. If Redis comes back in time, subscribers receive what they missed once, in order, within the <Link href="/broadcast-config">memory limits</Link>. If one can't be sent again and Redis may have run it, it rejects with `outcome: 'may-have-run'`. Calls like `Room.get()` fail right away. A cut connection or a failover needs nothing from you. A Redis that restarts without persistence comes back without its rooms, so they close and `onClose()` runs.
+
 Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
 
 ## Subscriptions
 
-For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/channel#delivery" /> for messages missed during a disconnect.
+For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/broadcast-config" /> for messages missed during a disconnect.
 
 ## Limitations
 

@@ -14,7 +14,6 @@ export type {
   TrackDemand,
   Sender,
   RoomSendReceipt,
-  LeaveCause,
   BinaryFrameInfo,
   BinaryPublishOptions,
   RoomMessage,

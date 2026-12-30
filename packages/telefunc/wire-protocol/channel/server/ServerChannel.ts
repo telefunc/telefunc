@@ -613,12 +613,17 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    // As `onClose()`: another user's request may have closed it.
+    return this.lifecycle.onChange(() => restoreContext(null, callback), options)
   }
 
   /** @internal A response carries it; `abortResponse` aborts that response. */

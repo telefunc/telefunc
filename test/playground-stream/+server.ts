@@ -19,6 +19,7 @@ import { onChannelCounted } from './pages/channel/Channel.telefunc'
 import { telefunctions as rxjsTelefunctions } from './pages/rxjs/client/telefunctions'
 
 config.channel.pingInterval = PING_INTERVAL_MS
+if (process.env.MAX_PAYLOAD_SIZE) config.maxPayloadSize = Number(process.env.MAX_PAYLOAD_SIZE)
 // A lane reaching a channel limit sets it low, e.g. `{"maxMemory":2097152}`.
 if (process.env.CHANNEL_CONFIG) Object.assign(config.channel, JSON.parse(process.env.CHANNEL_CONFIG))
 

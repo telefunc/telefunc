@@ -202,7 +202,7 @@ async function onWirePosts(run: NumberedRun) {
 }
 
 /** cleanupState: wireConnection_<id> = what the server end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close',
- *  each with isConnected. */
+ *  each with isConnected, and 'change', with isClosed and isConnected. */
 async function onWireConnection() {
   const ch = new Channel<never, never>()
   const events: string[] = []
@@ -215,6 +215,7 @@ async function onWireConnection() {
   ch.onDisconnect(() => report('disconnect'))
   ch.onReconnect(() => report('reconnect'))
   ch.onClose(() => report('close'))
+  ch.onChange(() => report(`change:${ch.isClosed}`))
   return { channel: ch.client, channelId: ch.id }
 }
 

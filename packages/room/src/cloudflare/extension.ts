@@ -17,7 +17,12 @@ registerCloudflareExtension({
     const methods = Object.fromEntries(
       ROOM_AUTHORITY_METHODS.map((method) => [method, authority[method].bind(authority)]),
     )
-    return { methods, alarm: () => authority.alarm() }
+    return {
+      methods,
+      hasScope: (scope) => authority.hasScope(scope),
+      serverEnded: (server, end) => authority.serverEnded(server, end),
+      alarm: () => authority.alarm(),
+    }
   },
   planes: [serveCloudflarePlane(ROOM_PLANE, (kit) => new CloudflareRoomDriver(kit))],
 })

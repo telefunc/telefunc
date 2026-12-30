@@ -28,7 +28,7 @@ import { BackendError } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import { installRedis } from '../src/index.js'
-import { RedisConnection } from '../src/RedisConnection.js'
+import { RedisConnection } from '../src/connection/RedisConnection.js'
 import { docker, RUN_LABEL, removeInBackground, runs, STORES, type Store } from './docker.js'
 import { forwarder, pointNowhere, type Forwarder } from './forwarder.js'
 

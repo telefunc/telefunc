@@ -10,6 +10,9 @@ export type {
   CellSelection,
   CellsBeside,
   CellsRead,
+  CheckIn,
+  CheckedIn,
+  KeptCell,
   ExpiringCell,
   ExpiringCellsRead,
   CommitKept,
@@ -42,6 +45,8 @@ export type {
   OperationTx,
   PresenceLane,
   RoomDriver,
+  ServerSigns,
+  SteppedMessage,
   RoomOperation,
   RoomHead,
   RoomPlaneKey,
@@ -53,7 +58,7 @@ import type { reportLaneLost } from '../server/common/config.js'
 import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
 import type { beforeOperation, recordOperation } from './operation.js'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
-import type { publishedBytes } from '../server/lanes/lanes.js'
+import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
 
 /** The cells a prefix read's page holds. */
@@ -82,15 +87,18 @@ type RoomPlaneKit = {
   beforeOperation: typeof beforeOperation
   OPERATION_COMMIT_LANE: LaneId
   reportLaneLost: typeof reportLaneLost
+  isMessageLane: typeof isMessageLane
   publishedBytes: typeof publishedBytes
 }
 
 /** Each lane is its own ordering domain: one semantic, one control, one demand, one per
- *  member for inbox, and one per (member, track) for binary. */
+ *  part of the room (`RoomPart`), one per member for inbox, and one per (member, track) for
+ *  binary. */
 type LaneId =
   | { kind: 'semantic' }
   | { kind: 'control' }
   | { kind: 'demand' }
+  | { kind: 'part'; name: string }
   | { kind: 'binary'; member: string; track: string }
   | { kind: 'inbox'; member: string }
 
@@ -124,7 +132,8 @@ type RoomHead = {
  *  the only writer and decides every transition. */
 type HeadExpectation =
   | { form: 'absent' }
-  | { form: 'rev'; rev: string }
+  /** At `rev`, with each of `cells` in its incarnation as it was read. */
+  | { form: 'rev'; rev: string; cells?: CellExpectation[] }
   /** At `rev`, closing, and the close lease has lapsed. */
   | { form: 'takeover'; rev: string }
   /** At `rev`, closing under `lease`. */
@@ -165,15 +174,13 @@ type HeadExchangeResult =
 type CommitKept = 'delivered' | 'stored'
 
 /** `bytes: null` deletes the cell. With `lapsesInMs`, the cell lapses that long after the
- *  write, by the authority's clock (at once where it is negative): a read then lists it
- *  among `lapsed`, and a commit that requires it as a target refuses (`RequiredCells`). A
- *  write without it leaves a cell that never lapses. Writing a live lapsing cell again
- *  with the same bytes renews it. */
+ *  write, by the authority's clock (at once where it is negative): it stays there, and a
+ *  read lists it among `lapsed`. A write without it leaves a cell that never lapses. */
 type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number }
 
 /** For each cell under `of` it returns, a read also reads the cell `reference` + that key
- *  past `of` and, where that cell is there and hasn't lapsed, the cell `target` + its
- *  bytes, in the same turn: a reference the driver follows without decoding a cell. */
+ *  past `of` and, where that cell is there, the cell `target` + its bytes, in the same
+ *  turn: a reference the driver follows without decoding a cell. */
 type CellsBeside = { of: string; reference: string; target: string }
 
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
@@ -189,8 +196,7 @@ function cellSelection(sel: CellSelector): CellSelection {
 
 /** The cells found, each with its version, and the authority time of the read; or the
  *  incarnation is no longer the head's. A write gives each cell it writes a version that
- *  cell never had in its incarnation. A write that leaves a live lapsing cell's bytes and
- *  lapse length as they are only moves its lapse, and may keep its version. */
+ *  cell never had in its incarnation. */
 type CellsRead =
   | {
       kind: 'read'
@@ -200,7 +206,7 @@ type CellsRead =
       /** The keys of the cells found that lapsed before `now` (`CellMutation`). */
       lapsed: Set<string>
       /** With `beside`: by the key of each cell under `of` whose reference is there, the
-       *  cell it names, `null` where that cell is absent or lapsed. */
+       *  cell it names, `null` where that cell is absent. */
       beside?: Map<string, Uint8Array | null>
     }
   | StaleIncarnation
@@ -227,8 +233,8 @@ type CellsExchangeResult =
   | StaleIncarnation
 
 /** Cells a commit requires, checked in its atomic step: each of `keys` is there, and with
- *  `beside`, each of them under `of` has a reference whose target is there and hasn't
- *  lapsed. A commit that finds one that doesn't hold is `stale-cell`, with its key. */
+ *  `beside`, each of them under `of` has a reference whose target is there. A commit that
+ *  finds one that doesn't hold is `stale-cell`, with its key. */
 type RequiredCells = { keys: string[]; beside?: CellsBeside }
 
 /** `owner`: with `retain`, the member the frame is from;
@@ -265,6 +271,8 @@ type CommitAccepted = {
   /** An inbox or control commit's one at-most-once handoff that never retries; a
    *  rejection means the handoff was lost. Other commits have none. */
   delivery?: Promise<void>
+  /** A private message that no server's subscription heard, where the backend can tell. */
+  unheard?: true
 }
 
 /** Why a commit was refused: the incarnation isn't open (or its closing lease lapsed), or
@@ -306,6 +314,35 @@ type ExpiringCell = { key: string; bytes: Uint8Array; ttlMs: number }
 /** The expiring cells of the keys read that haven't expired. */
 type ExpiringCellsRead = { kind: 'read'; cells: Map<string, Uint8Array> } | StaleIncarnation
 
+/** The lapsing cell a server keeps in a room, as it writes it. */
+type KeptCell = { key: string; bytes: Uint8Array; lapsesInMs: number }
+
+/** A server's check-in with a room: what it keeps there, and what it asks. */
+type CheckIn = {
+  /** Written again, lapsed or not, while it is there. */
+  keep?: KeptCell
+  /** The cells to read. */
+  keys: string[]
+  /** The prefix whose lapsed cells to name. */
+  lapsing: string
+}
+
+/** All at one authority time, once the server's cell was written. */
+type CheckedIn =
+  | {
+      kind: 'checked-in'
+      /** Whether the cell to keep was there. */
+      kept: boolean
+      head: RoomHead
+      cells: Map<string, Uint8Array>
+      /** The keys of the lapsed cells under `lapsing`. */
+      lapsed: Set<string>
+      /** The control lane's last seq, 0 before its first. */
+      controlSeq: number
+      now: number
+    }
+  | StaleIncarnation
+
 /** A pure plan, by the name a Cloudflare room authority runs it by. Its
  *  args and value cross an RPC there. */
 type RoomOperation<Name extends string, Args, Value> = {
@@ -346,15 +383,51 @@ type RoomSubscriptionSource = {
   registeredBy?: 'operation'
 }
 
+/** Who is there, one sign of life per server for all its rooms: for a backend that isn't
+ *  told when a server is gone. */
+type ServerSigns = {
+  /** This server, as `watch()` names it. */
+  readonly server: string
+  /** Shows that this server is there, until the returned function is called. */
+  show(): () => void
+  /** Calls `gone` each time `server` is found without a sign of life, until the returned
+   *  function is called. A guess: it may be back. */
+  watch(server: string, gone: () => void): () => void
+}
+
+/** `bytes`: what it counts as while it waits. `step` can run more than once, `send` runs once. */
+type SteppedMessage<Done, Sent> = {
+  bytes: () => number
+  step: () => Promise<Done>
+  send: (done: Done) => Promise<Sent>
+}
+
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames,
  *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
  *  writes are atomic and which stand alone. It subscribes as a Broadcast driver does; an
  *  incarnation that isn't open is a refusal. */
 type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
+  // Only of a backend that finds out itself when a server is gone, and then removes what it
+  // hosted. On any other, a server that died is gone about four check-ins
+  // later, once its lease and the lease's last call lapsed.
+  /** How often a server with a room open checks in, which renews its lease and repairs what
+   *  it missed: 30 s where the backend doesn't say. */
+  readonly checkInMs?: number
+  /** This server's name, which its leases and its demand carry, undefined where it can't
+   *  host. It holds no `:`, which separates the parts of a cell's key. */
+  serverName?(): string | undefined
+  /** Whether the backend closes a room itself, once nothing held it for its timeout: then
+   *  an open room's head never lapses. */
+  readonly closesUnheld?: true
+  readonly signs?: ServerSigns
+  /** The bytes a commit's payload has at most, as long as nothing of it is stored. */
+  readonly maxMessageBytes: number
   readHead(roomId: string): Promise<RoomHead | null>
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult>
   readCells(roomId: string, inc: string, sel: CellSelector): Promise<CellsRead>
   readExpiringCells(roomId: string, inc: string, keys: readonly string[]): Promise<ExpiringCellsRead>
+  /** Keeps the server's cell and answers what it asks, in one call while `inc` is open. */
+  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn>
   /** The cells under `prefix`, a bounded page at a time, each page read at once:
    *  - The whole read has one order, which keeps the keys sharing the
    *    prefix's next `:`-ended segment together (key order on Redis and
@@ -397,6 +470,13 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
   commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
+  /** A message whose call has a step in the room before its commit: the commits start in the order
+   *  of the calls. Where the store can be away for a moment, a step that didn't run for it runs
+   *  again once it is back, as the commit then does. */
+  sendAfterStep?<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent>
+  /** For a backend without `sendAfterStep()` whose calls keep their order: itself as a message's
+   *  step calls it, where each call that finds the store away waits for it and goes again. */
+  readonly forSteps?: RoomDriver
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open, keeping it only as a copy: it writes nothing, keeps no order between
    *  senders, and may lose it: the `seq` its subscribers get tells neither a loss

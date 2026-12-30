@@ -1,7 +1,7 @@
 export { RoomLost }
 
 import React, { useState } from 'react'
-import { onRoomToLoseFrom, onLoseLeave, onLoseMeta, onLoseClose } from './RoomLost.telefunc'
+import { onRoomToLoseFrom, onLoseLeave, onLoseLastLeave, onLoseMeta, onLoseClose } from './RoomLost.telefunc'
 
 /** The store drops one of the room's frames; the page's view still ends on what happened. */
 function RoomLost() {
@@ -34,6 +34,7 @@ function RoomLost() {
       <h2>Lost Frames</h2>
       <pre id="room-lost-result">{result}</pre>
       {card('leave', onLoseLeave)}
+      {card('last-leave', onLoseLastLeave)}
       {card('meta', onLoseMeta)}
       {card('close', onLoseClose)}
     </div>

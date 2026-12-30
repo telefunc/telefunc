@@ -18,12 +18,14 @@ type ChunkSource = {
   letGo(): void
 }
 
-/** A length-prefixed chunk says it is over the reader's limit. `head`: as much of the chunk's start as the reader was
- *  asked to read of it, so that the caller can say whose it was. */
+/** A length-prefixed chunk says it has `bytes`, over the reader's limit. `head`: as much of the chunk's start as the
+ *  reader was asked to read of it, so that the caller can say whose it was. */
 class OversizeFrameError extends Error {
+  readonly bytes: number
   readonly head: Uint8Array<ArrayBuffer>
-  constructor(head: Uint8Array<ArrayBuffer> = EMPTY) {
+  constructor(bytes: number, head: Uint8Array<ArrayBuffer>) {
     super()
+    this.bytes = bytes
     this.head = head
   }
 }
@@ -99,7 +101,7 @@ class FrameReader {
     const lengthBytes = await this.readExactOrNull(4)
     if (!lengthBytes) return null
     const length = decodeU32(lengthBytes)
-    if (length > maxBytes) throw new OversizeFrameError(await this.readExact(Math.min(headBytes, length)))
+    if (length > maxBytes) throw new OversizeFrameError(length, await this.readExact(Math.min(headBytes, length)))
     return this.readExact(length)
   }
 

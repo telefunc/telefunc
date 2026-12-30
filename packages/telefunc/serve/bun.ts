@@ -5,7 +5,7 @@ import { serve, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
-import { WIRE_MAX_RAW_FRAME_BYTES } from '../wire-protocol/constants.js'
+import { fixMaxFrameBytes } from '../node/server/serverConfig.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 import { acceptsWebSocket, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 
@@ -46,8 +46,10 @@ function telefunc<T extends Telefunctions<T>>({ telefunctions, client }: Telefun
       ...ws.websocket,
       // Bun drops sends past 16 MiB queued, a gap in a channel; channels bound what waits by `peer.bufferedAmount`.
       backpressureLimit: 0,
-      // Bun closes the socket on a message over 16 MiB by default, below the frames telefunc accepts.
-      maxPayloadLength: WIRE_MAX_RAW_FRAME_BYTES,
+      // `Bun.serve()` reads it: a larger message closes the socket before Bun reads it.
+      get maxPayloadLength() {
+        return fixMaxFrameBytes()
+      },
     },
     async serve({ request, server, context }: ServeInput): Promise<Response | undefined> {
       if (!isTelefuncRequest(request)) return undefined

@@ -207,11 +207,10 @@ function resolveHttpRequest(
     }
   }
   // Backward compat: construct a Request from primitives
-  const request = new Request(url, {
-    method: httpRequest.method,
-    body: httpRequest.body,
-    headers: normalizeHeaders(httpRequest.headers),
-  })
+  const headers = new Headers(normalizeHeaders(httpRequest.headers))
+  // The length it was sent with: the app's body parser may have decompressed it.
+  headers.delete('content-length')
+  const request = new Request(url, { method: httpRequest.method, body: httpRequest.body, headers })
   return {
     request,
     clientGone: request.signal,

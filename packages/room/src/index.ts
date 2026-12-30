@@ -32,7 +32,6 @@ export type {
   AfterSendHook,
   AfterJoinHook,
   RoomSendReceipt,
-  LeaveCause,
   ParticipantRef,
   BinaryFrameInfo,
   BinaryPublishOptions,

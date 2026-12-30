@@ -130,16 +130,18 @@ type BackendReceiver = {
   deliver(payload: BackendPayload, ordering: OrderingInfo): void
 }
 
-type AttemptState = 'establishing' | 'ready' | 'lost' | 'closed'
+type AttemptState = 'establishing' | 'ready' | 'away' | 'lost' | 'gapped' | 'closed'
 
 /** `reason` is what the backend gave, as it gave it: a broker may refuse with any value. */
 type StateListener = (state: Exclude<AttemptState, 'establishing'>, reason?: unknown) => void
 
 /**
  * One driver subscription to a source. It starts `establishing`; the driver makes it
- * `ready` once every publish made from now on reaches it, `lost` when it may miss
- * messages (its connection dropped), `ready` again once it can't, and `closed` when it is
- * over for good: without a reason when the backend ended it on purpose (a Room
+ * `ready` once every publish made from now on reaches it, and `ready` again after:
+ * - `away`: its connection dropped, and once back it first delivers what it missed;
+ * - `lost`: it may miss messages, which it can't bring;
+ * - `gapped`: messages it missed are gone, told before it delivers a later one.
+ * It is `closed` when it is over for good: without a reason when the backend ended it on purpose (a Room
  * incarnation was dropped), which its consumers expect; with the reason when it failed,
  * which core reports once. `closed` is final.
  */
@@ -160,7 +162,7 @@ abstract class DriverAttempt {
    *  waits on nothing it returns: what it throws or rejects with is logged. */
   abstract unsubscribe(): Promise<void>
 
-  /** `lost` on a drop, `ready` again after it, `closed` with the reason. */
+  /** `closed` with the reason. */
   protected transition(state: Exclude<AttemptState, 'establishing'>, reason?: unknown): void {
     if (this.current === state || this.current === 'closed') return
     this.current = state

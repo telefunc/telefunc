@@ -5,10 +5,10 @@ import { getOrCreate } from 'telefunc/__internal'
 import type { TrackKey } from '../shared/binary.js'
 import type { DemandChange, TrackWatch, TrackWatchState } from '../shared/protocol.js'
 import { ParticipantBase, type MemberLink } from '../shared/ParticipantBase.js'
-import { ownMethods } from '../shared/participantFields.js'
 import { heldConnectionChanged, holdRoomOpen, letGoOfMember, releaseRoom } from './page.js'
 import { applyChange } from '../utils/sets.js'
-import type { LeaveCause, LocalParticipant, Sender } from '../types.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
+import type { LocalParticipant, Sender } from '../types.js'
 
 /** Where a page's participant acts, and the room it lists the other participants by: the
  *  room it joined through (`ClientRoomHandle`), or, for one a telefunction returned
@@ -32,7 +32,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
   private handle: WeakRef<LocalParticipant> | null = null
 
   get isConnected(): boolean {
-    return this.link.isConnected
+    return !this._left && this.link.isConnected
   }
 
   /** Holds the room it joined through open, as a listener on that room does. */
@@ -40,6 +40,11 @@ class ClientParticipant extends ParticipantBase<PageLink> {
     const stop = super.listen(...args)
     if (this._left) return stop
     return this.link.remotes.holding(stop)
+  }
+
+  /** @internal */
+  get _roomId(): string {
+    return this.link.remotes.state.model.roomId
   }
 
   override _onDisconnected(): void {
@@ -68,9 +73,7 @@ class ClientParticipant extends ParticipantBase<PageLink> {
       get(target, prop) {
         const value: unknown = Reflect.get(target, prop, target)
         if (typeof value !== 'function') return value
-        // What a package's method keeps of `me` holds the room open too
-        const self = Object.hasOwn(ownMethods, prop) ? handle : target
-        return getOrCreate(bound, prop, () => value.bind(self))
+        return getOrCreate(bound, prop, () => value.bind(target))
       },
     })
     if (this._left) return handle
