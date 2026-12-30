@@ -45,6 +45,10 @@ class RoomParts {
     this.open.get(name)?.told(record)
   }
 
+  async handIn(name: string): Promise<void> {
+    await this.open.get(name)?.handIn()
+  }
+
   memberLeft(id: string): void {
     for (const part of this.open.values()) part.memberLeft(id)
   }

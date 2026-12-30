@@ -7,6 +7,7 @@ export {
   releasePartsOf,
   releasesOf,
   readPart,
+  hostedParts,
   closePart,
   partRecordIn,
 }
@@ -22,7 +23,7 @@ import { fieldsOf, partRecordOf } from '../../shared/readers.js'
 import { PART_CLOSING_MS } from '../common/constants.js'
 import type { RoomIncarnationId } from '../common/protocol.js'
 import { decodeRoomRecord, encodeRoomRecord } from '../lanes/lanes.js'
-import { PART_CELL_PREFIX, partCellKey } from './cells.js'
+import { PART_CELL_PREFIX, partCellKey, partNameOf } from './cells.js'
 import { readOpenCells, readPrefix } from './cellStore.js'
 import { eachInFlight } from './inFlight.js'
 import { runOperation } from './operations.js'
@@ -144,10 +145,19 @@ function releasesOf(cells: ReadonlyMap<string, Uint8Array>, leases: readonly str
   for (const [key, raw] of cells) {
     const holder = partRecordIn(raw)?.holder
     if (!holder || !leases.includes(holder.lease)) continue
-    const name = decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
-    releases.push({ name, claim: holder.claim, isGone: true })
+    releases.push({ name: partNameOf(key), claim: holder.claim, isGone: true })
   }
   return releases
+}
+
+/** The names of the parts that a server hosts. */
+async function hostedParts(store: RoomStore, room: RoomIncarnationId): Promise<string[]> {
+  const parts = await readPrefix(store, room, PART_CELL_PREFIX)
+  const names: string[] = []
+  for (const [key, raw] of parts) {
+    if (partRecordIn(raw)?.holder) names.push(partNameOf(key))
+  }
+  return names
 }
 
 /** `now` is the authority's time. */

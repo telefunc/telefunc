@@ -61,6 +61,6 @@ export async function mountEditor(docId: string) {
 
 A document is read-only on the page unless you allow edits with `Doc.allow()`.
 
-Before you delete a document, call `await Doc.close({ room, name })` to save the last edits and close it for everyone.
+Before you delete a document, call `await Doc.close({ room: 'doc:42', name: 'text' })` with the ID of its room. It saves the last edits and closes the document for everyone. `Room.close('doc:42')` does the same for all documents of a room, and closes the room too.
 
 See [telefunc.com/yjs](https://telefunc.com/yjs) for carets, permissions, reconnecting and running on multiple servers.

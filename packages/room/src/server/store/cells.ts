@@ -18,6 +18,7 @@ export {
   HOST_CELL_KEY,
   PART_CELL_PREFIX,
   partCellKey,
+  partNameOf,
   hostClaimCellKey,
   claimOfCellKey,
   holdsClaims,
@@ -131,6 +132,9 @@ function holdsClaims(tx: OperationTx, claims: string[]): boolean {
 const PART_CELL_PREFIX = 'part:'
 function partCellKey(name: string): string {
   return PART_CELL_PREFIX + encodeURIComponent(name)
+}
+function partNameOf(key: string): string {
+  return decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
 }
 /** A member's mark under its lease, written and removed with its record,
  *  so the lease's cleaner finds it. */

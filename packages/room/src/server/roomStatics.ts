@@ -47,6 +47,7 @@ import {
   encodeRoomRecord,
   type LaneCommit,
 } from './lanes/lanes.js'
+import { closeParts } from './parts.js'
 import { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
 import {
@@ -287,6 +288,7 @@ async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
 
 async function closeRoom(id: string): Promise<void> {
   assertRoomId(id)
+  await closeParts(id)
   const closed = await getRoomPlane().call((store) => closeIncarnation(store, id))
   if (closed !== null) cancelClose(id, closed)
 }

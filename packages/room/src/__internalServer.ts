@@ -19,9 +19,9 @@ async function openPart(room: unknown, name: string, owner: PartOwner): Promise<
   return await server.openPart(room, name, owner)
 }
 
-/** Ends the part `name` of `room` on every server that has it open. Waits for the current host to leave
+/** Ends the part `name` of the room `id` on every server that has it open. Waits for the current host to leave
  *  or the close deadline to pass. Previous hosts may still be saving when it resolves. */
-async function closePart(room: unknown, name: string): Promise<void> {
+async function closePart(id: string, name: string): Promise<void> {
   const server = await loadRoomServer()
-  await server.closePart(room, name)
+  await server.closeParts(id, [name])
 }

@@ -336,6 +336,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return part
   }
 
+  /** Resolves once the part's host has what this server made of it. */
+  async handInPart(name: string): Promise<void> {
+    await this.parts.handIn(name)
+  }
+
   /** The part is open here no more. */
   partLeft(part: RoomPart): void {
     if (this.parts.remove(part)) this.partsChanged()

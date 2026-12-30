@@ -54,7 +54,7 @@ async function openHere(admin: Redis, id: string, mayEnd = Promise.resolve()) {
       await admin.set(`app:${id}`, Buffer.from(bytes))
     },
   })
-  return { room, doc, saved, text: doc.getText() }
+  return { doc, saved, text: doc.getText() }
 }
 
 async function storedText(admin: Redis, id: string): Promise<string | null> {
@@ -117,44 +117,51 @@ await holds('milk')`,
       expect({ savesBefore, saves: saved.times }).toEqual({ savesBefore: 0, saves: 1 })
     }, 60_000)
 
-    it(`${store.name}: saves the last edit as it closes and nothing after that, so the app can delete it`, async () => {
-      const admin = await reached(store)
-      const id = `doc-closed-${i}`
-      const elsewhere = atAnotherServer(
-        String(admin.options.host),
-        id,
-        `${OTHER_APP}
+    it.each([
+      ['Doc.close()', (id: string) => Doc.close({ room: id, name: 'text' })],
+      ['Room.close()', (id: string) => Room.close(id)],
+    ])(
+      `${store.name}: %s saves the last edit and nothing after that, so the app can delete it`,
+      async (how, closeDoc) => {
+        const admin = await reached(store)
+        const id = `doc-closed-${i}-${how}`
+        const elsewhere = atAnotherServer(
+          String(admin.options.host),
+          id,
+          `${OTHER_APP}
 const destroyed = new Promise((resolve) => doc.on('destroy', resolve))
 text.insert(0, 'eggs ')
 await destroyed
 await sleep(2_500)
 console.log(saves)`,
-      )
-      await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs '), 10_000)
-      const { room, saved, text } = await openHere(admin, id)
-      text.insert(0, 'milk ')
-      await Doc.close({ room, name: 'text' })
-      const closed = await storedText(admin, id)
-      await admin.del(`app:${id}`)
-      const [savesElsewhere] = await elsewhere
-      const stored = await storedText(admin, id)
-      admin.disconnect()
+        )
+        await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('eggs '), 10_000)
+        const { saved, text } = await openHere(admin, id)
+        text.insert(0, 'milk ')
+        await closeDoc(id)
+        const closed = await storedText(admin, id)
+        await admin.del(`app:${id}`)
+        const [savesElsewhere] = await elsewhere
+        const stored = await storedText(admin, id)
+        admin.disconnect()
 
-      expect(closed).toBe('milk eggs ')
-      expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '2' })
-    }, 60_000)
+        expect(closed).toBe('milk eggs ')
+        expect({ stored, saves: saved.times, savesElsewhere }).toEqual({ stored: null, saves: 0, savesElsewhere: '2' })
+      },
+      60_000,
+    )
 
     it(`${store.name}: saves as it closes what was just typed in a doc kept after the last page left`, async () => {
       const admin = await reached(store)
       const id = `doc-kept-${i}`
-      const { room, doc, saved, text } = await openHere(admin, id)
+      const { doc, saved, text } = await openHere(admin, id)
       const page = await atPage(doc)
       text.insert(0, 'milk')
       await close(page)
       await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
       saved.nextFails = true
       text.insert(0, 'more ')
-      await Doc.close({ room, name: 'text' })
+      await Doc.close({ room: id, name: 'text' })
       const closed = await storedText(admin, id)
       admin.disconnect()
 
@@ -164,12 +171,12 @@ console.log(saves)`,
     it(`${store.name}: an edit in a doc kept after the last page left stays out of its replacement`, async () => {
       const admin = await reached(store)
       const id = `doc-replaced-${i}`
-      const { room, doc, text } = await openHere(admin, id)
+      const { doc, text } = await openHere(admin, id)
       const page = await atPage(doc)
       text.insert(0, 'milk')
       await close(page)
       await vi.waitFor(async () => expect(await storedText(admin, id)).toBe('milk'), 10_000)
-      await Doc.close({ room, name: 'text' })
+      await Doc.close({ room: id, name: 'text' })
       await admin.del(`app:${id}`)
 
       const again = await openHere(admin, id)
@@ -197,12 +204,12 @@ await app.set('answered:' + id, '')
 await told('saved:')`,
       )
       const { promise: saveEnds, resolve: endSave } = Promise.withResolvers<void>()
-      const { room, doc, saved, text } = await openHere(admin, id, saveEnds)
+      const { doc, saved, text } = await openHere(admin, id, saveEnds)
       text.insert(0, 'milk ')
       await vi.waitFor(() => expect(saved.times).toBe(1), 10_000)
       const destroyed = new Promise((resolve) => doc.on('destroy', resolve))
       let isClosed = false
-      const closing = Doc.close({ room, name: 'text' }).then(() => (isClosed = true))
+      const closing = Doc.close({ room: id, name: 'text' }).then(() => (isClosed = true))
       await destroyed
       await expect(openHere(admin, id)).rejects.toThrow()
       await admin.set(`closing:${id}`, '')

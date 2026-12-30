@@ -1,6 +1,6 @@
 export { HOME, ServerDoc }
 
-import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
+import type { PartEnd } from '@telefunc/room/__internal/server'
 import { NetworkError } from 'telefunc'
 import { getOrCreate, handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
@@ -55,12 +55,14 @@ class ServerDoc {
 
   /** Resolves once the server that saves the doc has every edit made here. */
   static async handIn(doc: { inc: string; name: string }): Promise<void> {
-    const copy = copiesHere().get(keyOf(doc))
-    if (!copy) return
+    await copiesHere().get(keyOf(doc))?.handIn()
+  }
+
+  private async handIn(): Promise<void> {
     // An edit in a doc that the app kept waits for it
-    await copy.opening
-    copy.flush()
-    const { isOpening, servers } = copy
+    await this.opening
+    this.flush()
+    const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
     await servers.agree().catch(handleCallbackBug)
   }
@@ -73,6 +75,7 @@ class ServerDoc {
       onHost: () => this.storage?.saveSoon(),
       onSaveAgain: () => this.storage?.changed(),
       onCarets: () => this.tick.due(),
+      handIn: () => this.handIn(),
       onEnd: (cause) => void this.endAs(cause),
     })
     if (home.store) {
@@ -283,7 +286,7 @@ class ServerDoc {
 
   /** The app deleted what it had stored. */
   private async closeForAll(): Promise<void> {
-    void closePart(this.home.room, this.home.name).catch(handleCallbackBug)
+    void this.servers.close().catch(handleCallbackBug)
     await this.endAs('closed')
   }
 

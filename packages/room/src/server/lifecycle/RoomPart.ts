@@ -11,7 +11,7 @@ import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '
 import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
 import { PART_SAVE_MS } from '../common/constants.js'
 import { partCellKey } from '../store/cells.js'
-import { readPart, releasePart, takePart } from '../store/part.js'
+import { closePart, readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
 
@@ -25,6 +25,8 @@ interface PartOwner {
   /** Another server hosts the part, this one does, or nobody. */
   onHostChange(): void
   onParticipantLeft(id: string): void
+  /** A call on this server closes the part: resolves once its host has what was made here. */
+  handIn(): Promise<void>
   onEnd(cause: PartEnd): void
 }
 
@@ -54,6 +56,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     await withinRoomHorizon(this.lane.ready)
     await this.take(null)
     return this.isOpen
+  }
+
+  /** Closes it on every server, without what this one didn't hand in. */
+  async close(): Promise<void> {
+    await closePart(getRoomPlane().direct, this.replica.incarnation, this.name)
+  }
+
+  async handIn(): Promise<void> {
+    await this.owner.handIn()
   }
 
   /** This server gives the part up: all it did for it is done. */
