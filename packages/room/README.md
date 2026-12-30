@@ -44,4 +44,6 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
+In a `Room.allow()` rule, return `false` to refuse one action or `throw Abort(reason)` to close everything the telefunction returned to that page.
+
 See [telefunc.com/room](https://telefunc.com/room) for the full documentation.

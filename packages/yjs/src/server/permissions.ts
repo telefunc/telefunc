@@ -4,6 +4,7 @@ export type { DocPermissions, EditRule }
 import { Abort } from 'telefunc'
 import { handleCallbackBug, withoutContext } from 'telefunc/__internal'
 import type * as Y from 'yjs'
+import type { ConnectedPage } from './ConnectedPage.js'
 import { assertUsage } from '../shared/assertUsage.js'
 
 /** Runs on the server: return `true` to allow it. */
@@ -22,14 +23,14 @@ type DocPermissions = {
 }
 
 /** A rule that throws allows nothing. */
-async function askRule(rule: Rule): Promise<{ isAllowed: boolean; abortValue?: unknown }> {
+async function askRule(page: ConnectedPage, rule: Rule): Promise<boolean> {
   try {
     const isAllowed = await withoutContext(async () => await rule())
     assertUsage(typeof isAllowed === 'boolean', 'A function of Doc.allow() should return true or false')
-    return { isAllowed }
+    return isAllowed
   } catch (err) {
-    if (err instanceof Abort) return { isAllowed: false, abortValue: err.abortValue }
-    handleCallbackBug(err)
-    return { isAllowed: false }
+    if (err instanceof Abort) page.channel._abortFromCallback(err)
+    else handleCallbackBug(err)
+    return false
   }
 }

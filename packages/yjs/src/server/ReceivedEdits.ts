@@ -38,7 +38,7 @@ class ReceivedEdits {
         return after
       },
     }
-    const { isAllowed } = await askRule(() => rule(edit))
+    const isAllowed = await askRule(page, () => rule(edit))
     if (!isAllowed) return false
     // First, as the app can change the doc again in answer to the edit
     if (after && this.changes === changesInCopy) this.copy = after

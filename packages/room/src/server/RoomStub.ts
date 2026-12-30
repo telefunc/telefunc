@@ -202,7 +202,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     const { shield } = this
     for (const [id, presence] of entries) {
       if (!this.members.has(id)) continue
-      const accepted = readPagePresence({ writes: this.room.writes, id, presence, shield })
+      const accepted = readPagePresence({ stub: this, id, presence, shield })
       if (accepted === undefined) continue
       this.room.replica.presenceExchange.set(id, accepted)
     }
@@ -285,7 +285,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   }
 
   allowsPresence(member: string, presence: PresenceState): boolean {
-    return this.room.writes.allowsPresence(member, presence)
+    return this.room.writes.allowsPresence(this.end, member, presence)
   }
 
   atPage({ suppressed, held }: PageMembers): void {

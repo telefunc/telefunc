@@ -3,7 +3,6 @@ export type { ServerChannel }
 
 import type { ParticipantMeta } from '@telefunc/room'
 import type { ServerReplacerContext } from 'telefunc'
-import { handleCallbackBug } from 'telefunc/__internal'
 import { CaretFeed } from '../carets/CaretFeed.js'
 import type { Caret } from '../carets/carets.js'
 import { SERVER_FELL_BEHIND } from '../shared/contracts.js'
@@ -35,7 +34,10 @@ class ConnectedPage {
 
   constructor(
     private readonly edits: ReceivedEdits,
-    readonly channel: Pick<ServerChannel, 'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort'>,
+    readonly channel: Pick<
+      ServerChannel,
+      'isClosed' | 'sendBinary' | 'listenBinary' | 'close' | 'abort' | '_abortFromCallback'
+    >,
     private readonly permissions: DocPermissions,
     private readonly owner: Owner,
   ) {}
@@ -113,18 +115,9 @@ class ConnectedPage {
     if (this.channel.isClosed) return false
     const { read } = this.permissions
     if (!read) return true
-    const { isAllowed, abortValue } = await askRule(read)
-    if (!isAllowed) this.endAccess(abortValue)
-    return isAllowed
-  }
-
-  private endAccess(abortValue: unknown): void {
-    try {
-      this.channel.abort(abortValue)
-    } catch (err) {
-      // It ended, without the value: that one isn't serializable
-      handleCallbackBug(err)
-    }
+    if (await askRule(this, read)) return true
+    if (!this.channel.isClosed) this.channel.abort()
+    return false
   }
 
   /** A page that can't be sent an edit would miss it for good, so its connection ends. One that closed the doc needs no

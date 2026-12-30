@@ -71,7 +71,7 @@ type GuardResult = {
   trackError: string | null
   sendError: string | null
   metaError: string | null
-  falseError: string | null
+  leaveCause: string
   unansweredError: string | null
   leftOut: Record<'join' | 'publish' | 'publishBinary' | 'send' | 'meta', string | null>
   meta: unknown
@@ -255,13 +255,12 @@ function testRoomGuard() {
     'room: a page may do what the telefunction that returned the room allows, each caller its own, and server code acts without a permission',
     (result) => {
       expect(result.joinError).toBe('blocked join of Banned')
-      expect(result.joinMetaError).toBe('blocked meta of Eve, null')
-      expect(result.publishError).toBe('blocked publish from Mallory')
-      expect(result.trackError).toBe('blocked publish from Mallory')
-      expect(result.sendError).toBe('blocked send from Mallory')
-      expect(result.metaError).toBe('blocked meta of Mallory, here')
-      expect(result.falseError).toContain('NOT_ALLOWED: ')
-      expect(result.falseError).not.toContain('Room.allow(')
+      expect(result.leaveCause).toBe('Abort("blocked join of Banned")')
+      const { joinMetaError, publishError, trackError, sendError, metaError } = result
+      for (const error of [joinMetaError, publishError, trackError, sendError, metaError]) {
+        expect(error).toContain('NOT_ALLOWED: ')
+        expect(error).not.toContain('Room.allow(')
+      }
       expect(result.unansweredError).toContain('INTERNAL: ')
       expectLog('Room.allow() send() should return true or false')
       // Each names what to write.
@@ -486,12 +485,12 @@ function testRoom(lane: LaneView) {
     calls: Array<{ hook: string; name: unknown; frozen: boolean; track?: string | null }>
   }>(
     'guard-calls',
-    "room: rules get a frozen sender and never a stand-in for a member that left; a binary publish a rule refuses rejects with the rule's Abort; an after-hook that throws keeps the publish; both hooks get a message's track",
+    "room: rules get a frozen sender and never a stand-in for a member that left; a refused binary publish rejects; an after-hook that throws keeps the publish; both hooks get a message's track",
     (r) => {
       const tracks = (hook: string) => r.calls.filter((call) => call.hook === hook).map((call) => call.track)
       expect(tracks('publish')).include('cursor')
       expect(tracks('after-publish')).include('cursor')
-      expect(r.binaryError).toBe('no frames')
+      expect(r.binaryError).toContain('NOT_ALLOWED: ')
       expect(r.afterHookAck).toBe(true)
       expect(r.calls.filter((call) => call.hook === 'join').map((call) => call.name)).deep.equal(['G', 'P'])
       expect(r.calls.filter((call) => call.hook === 'send').map((call) => call.name)).deep.equal(['G'])
