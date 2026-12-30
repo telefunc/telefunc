@@ -9,14 +9,23 @@ const libpg = new URL('.', import.meta.resolve('libpg-query'))
 // Both libpg-query entries read a local file on import, even when we pass the WASM to loadModule().
 const entry = readFileSync(new URL('index.js', libpg), 'utf8')
 const autoStart = '\ninstantiate();'
+const typeExport = 'export * from "@pgsql/types";'
 assert(entry.includes(autoStart))
-const parser = entry
-  .replace(autoStart, '')
-  .replace('export * from "@pgsql/types";', '')
-  .replace("'./libpg-query.js'", "'./libpg-query.cjs'")
-writeFileSync(new URL('libpg-query.js', postgres), parser)
-copyFileSync(new URL('libpg-query.js', libpg), new URL('libpg-query.cjs', postgres))
+assert(entry.includes(typeExport))
+const parser = entry.replace(autoStart, '').replace(typeExport, '')
+writeFileSync(new URL('parser.js', postgres), parser)
+
+// Vite's dev server needs an explicit default export when it transforms the Emscripten glue.
+const glue = readFileSync(new URL('libpg-query.js', libpg), 'utf8')
+const umdExports = glue.indexOf('if(typeof exports==="object"')
+assert(glue.startsWith('var PgQueryModule='))
+assert(umdExports > 0)
+const factory = glue.slice(0, umdExports)
+writeFileSync(new URL('libpg-query.js', postgres), `${factory}\nexport default PgQueryModule\n`)
+
 copyFileSync(new URL('../LICENSE', libpg), new URL('LICENSE', postgres))
+const notices = new URL('./src/dialects/postgres/NOTICE.txt', import.meta.url)
+copyFileSync(notices, new URL('NOTICE.txt', postgres))
 copyWasm(libpg, postgres, 'libpg-query.wasm')
 
 // sqlparser-ts only exports its asynchronous entry point (https://github.com/guan404ming/sqlparser-ts/pull/29).

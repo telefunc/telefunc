@@ -95,7 +95,7 @@
     },
     "#libpg-query": {
       "types": "libpg-query",
-      "default": "./dist/dialects/postgres/libpg-query.js"
+      "default": "./dist/dialects/postgres/parser.js"
     },
     "#libpg-query-wasm": {
       "types": "./src/dialects/wasm.d.ts",
