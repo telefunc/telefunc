@@ -1,15 +1,24 @@
 export { schema, starts, readPage }
 
+import { roomTables, roomFunctions } from './roomSchema.js'
+
 const tables = `
 create table telefunc.lanes (
   id bigint generated always as identity primary key,
   name text unique,
+  inc text,
+  lane text,
+  member text,
+  track text,
+  retained jsonb,
   channels text[] not null,
   seq bigint not null default 0,
   sent_at bigint not null default 0,
   reliable jsonb not null default '{}',
   forget_at bigint
-);
+) with (fillfactor = 70);
+create index on telefunc.lanes (inc, member) where inc is not null;
+create index on telefunc.lanes (inc, track) where track is not null;
 create index on telefunc.lanes using gin (channels);
 create index on telefunc.lanes (forget_at) where forget_at is not null;
 
@@ -19,6 +28,7 @@ create unlogged table telefunc.messages (
   kind text not null,
   sent_at bigint not null,
   previous bigint,
+  token uuid,
   payload bytea not null,
   replay_until bigint not null,
   expires_at bigint not null,
@@ -38,22 +48,43 @@ create function telefunc.milliseconds() returns bigint language sql volatile as 
   select floor(extract(epoch from clock_timestamp()) * 1000)::bigint
 $$;
 
-create function telefunc.collect(amount int) returns bigint language plpgsql as $$
+create function telefunc.collect(amount int, idle boolean default false) returns bigint language plpgsql as $$
 declare
   moment bigint := telefunc.milliseconds();
+  id_to_check text;
+  expired telefunc.rooms;
 begin
+  -- Publishing already holds lane locks. Only the timer takes room locks here.
+  if idle then
+    perform set_config('synchronous_commit', 'off', true);
+    for id_to_check in select room from telefunc.rooms where expires_at <= moment limit amount loop
+      if not pg_try_advisory_xact_lock(hashtextextended(id_to_check, 0)) then continue; end if;
+      delete from telefunc.rooms where room = id_to_check and expires_at <= moment returning * into expired;
+      if found then perform telefunc.retire(expired.head->>'currentInc', expired.end_channel); end if;
+    end loop;
+  end if;
   delete from telefunc.messages where ctid in (
     select ctid from telefunc.messages where expires_at <= moment
     order by expires_at limit amount for update skip locked
   );
   delete from telefunc.lanes where id in (
     select id from telefunc.lanes where forget_at <= moment and seq < moment
+      and (name is null or pg_try_advisory_xact_lock(hashtextextended(name, 1)))
     order by forget_at limit amount for update skip locked
   );
   delete from telefunc.senders where server in (
     select server from telefunc.senders where expires_at <= moment for update skip locked
   );
+  delete from telefunc.cells where ctid in (
+    select ctid from telefunc.cells where expires_at <= moment
+    order by expires_at limit amount for update skip locked
+  );
+  if not idle then return null; end if;
+  delete from telefunc.signs where until <= moment;
   return least(
+    (select min(expires_at) from telefunc.rooms),
+    (select min(until) from telefunc.signs),
+    (select min(expires_at) from telefunc.cells),
     (select min(expires_at) from telefunc.messages),
     (select min(forget_at) from telefunc.lanes),
     (select min(expires_at) from telefunc.senders)
@@ -61,42 +92,63 @@ begin
 end $$;`
 
 const append = `
-create function telefunc.append(frame jsonb) returns jsonb language plpgsql as $$
+create function telefunc.append(frames jsonb, moment bigint) returns jsonb language plpgsql as $$
 declare
-  target telefunc.lanes;
-  route text;
-  kind text := frame->>'kind';
-  channels text[] := array(select jsonb_array_elements_text(frame->'channels'));
-  moment bigint;
-  previous bigint;
-  keep bigint := (frame->>'keep')::bigint;
-  body bytea := decode(frame->>'payload', 'base64');
+  results jsonb;
 begin
   perform set_config('synchronous_commit', 'off', true);
-  select * into target from telefunc.lanes where name = frame->>'name' for update;
-  if not found then
-    insert into telefunc.lanes(name, channels) values (frame->>'name',
-      array(select jsonb_array_elements_text(coalesce(frame->'routes', frame->'channels'))))
-    returning * into target;
+  -- Replace a refused frame by its answer, which has no lane name.
+  if jsonb_path_exists(frames, '$[*].inc') then
+    select jsonb_agg(case when value ? 'inc' then coalesce(telefunc.check_frame(value, moment), value)
+      else value end order by ordinality) into frames
+      from jsonb_array_elements(frames) with ordinality;
   end if;
-  moment := greatest(telefunc.milliseconds(), target.sent_at);
-  target.seq := greatest(target.seq + 1, moment);
-  if not (frame->>'lossy')::boolean then
-    previous := coalesce((target.reliable->>kind)::bigint, 0);
-    target.reliable := target.reliable || jsonb_build_object(kind, target.seq);
-  end if;
-  update telefunc.lanes set
-    seq = target.seq, sent_at = moment, reliable = target.reliable,
-    forget_at = moment + greatest(keep * 2, 60000)
-  where id = target.id;
-  insert into telefunc.messages values (
-    target.id, target.seq, kind, moment, previous, body,
-    moment + keep, moment + greatest(10000, keep)
-  );
-  foreach route in array channels loop
-    perform pg_notify(route, target.id::text);
-  end loop;
-  return jsonb_build_object('kind', 'accepted', 'seq', target.seq, 'timestamp', moment);
+  insert into telefunc.lanes(name, inc, lane, member, track, channels)
+    select distinct on (f->>'name') f->>'name', f->>'inc', f->>'lane', f->>'member', f->>'track',
+      array(select jsonb_array_elements_text(coalesce(f->'routes', f->'channels')))
+    from jsonb_array_elements(frames) f where f ? 'name'
+    on conflict do nothing;
+
+  with numbered as (
+    select f, ordinality, l.id, f->>'kind' as kind, (f->>'keep')::bigint as keep,
+      (f->>'lossy')::boolean as lossy, greatest(moment, l.sent_at) as sent_at,
+      -- Control readers use consecutive numbers to tell when to repair the roster.
+      case when l.lane = 'control' then l.seq else greatest(l.seq, moment - 1) end
+        + row_number() over (partition by l.id order by ordinality) as seq,
+      coalesce((l.reliable->>(f->>'kind'))::bigint, 0) as previous
+    from jsonb_array_elements(frames) with ordinality as input(f, ordinality)
+    left join telefunc.lanes l on l.name = f->>'name'
+  ), written as (
+    insert into telefunc.messages
+      select id, seq, kind, sent_at,
+        case when not lossy then coalesce(max(seq) filter (where not lossy) over
+          (partition by id, kind order by seq rows between unbounded preceding and 1 preceding), previous) end,
+        (f->>'token')::uuid, decode(f->>'payload', 'base64'), sent_at + keep, sent_at + greatest(10000, keep)
+      from numbered where id is not null
+  ), last_in_lane as (
+    select id, max(seq) as seq, max(sent_at) as sent_at, greatest(max(keep), 30000) as horizon,
+      jsonb_object_agg(kind, seq order by seq) filter (where not lossy) as reliable,
+      (array_agg(jsonb_build_object('payload', f->>'payload', 'owner', f->>'owner',
+        'seq', seq, 'timestamp', sent_at) order by seq desc) filter (where (f->>'retain')::boolean))[1] as retained
+    from numbered where id is not null group by id
+  ), advanced as (
+    update telefunc.lanes l set seq = last.seq, sent_at = last.sent_at,
+      reliable = l.reliable || coalesce(last.reliable, '{}'),
+      retained = coalesce(last.retained, l.retained),
+      forget_at = case
+        when l.inc is not null then null
+        when l.forget_at > greatest(moment, last.seq) + last.horizon then l.forget_at
+        else greatest(moment, last.seq) + last.horizon * 2 end
+    from last_in_lane last where last.id = l.id
+  ), bells as (
+    select distinct id, jsonb_array_elements_text(f->'channels') as route from numbered
+  ), notified as (
+    select pg_notify(route, id::text) from bells
+  )
+  select jsonb_agg(case when id is null then f
+    else jsonb_build_object('kind', 'accepted', 'seq', seq, 'timestamp', sent_at) end order by ordinality)
+  into results from numbered cross join (select count(*) from notified) sent;
+  return results;
 end $$;`
 
 const publish = `
@@ -104,8 +156,7 @@ create function telefunc.publish(sender uuid, number bigint, frames jsonb, lifet
 returns jsonb language plpgsql as $$
 declare
   last_send telefunc.senders;
-  frame jsonb;
-  results jsonb[] := '{}';
+  results jsonb;
   lock_id bigint;
 begin
   perform set_config('synchronous_commit', 'off', true);
@@ -116,19 +167,23 @@ begin
   if not found or last_send.batch > number then return null; end if;
   if last_send.batch = number then return last_send.answers; end if;
 
+  for lock_id in
+    select distinct hashtextextended(value->>'room', 0) from jsonb_array_elements(frames)
+    where value ? 'room' order by 1
+  loop
+    perform pg_advisory_xact_lock(lock_id);
+  end loop;
   -- Also locks names that have no lane yet.
   for lock_id in
     select distinct hashtextextended(value->>'name', 1) from jsonb_array_elements(frames) order by 1
   loop
     perform pg_advisory_xact_lock(lock_id);
   end loop;
-  for frame in select value from jsonb_array_elements(frames) loop
-    results := array_append(results, telefunc.append(frame));
-  end loop;
-  update telefunc.senders set batch = number, answers = to_jsonb(results),
+  results := telefunc.append(frames, telefunc.milliseconds());
+  update telefunc.senders set batch = number, answers = results,
     expires_at = telefunc.milliseconds() + lifetime where server = sender;
   perform telefunc.collect(jsonb_array_length(frames) + 10);
-  return to_jsonb(results);
+  return results;
 end $$;`
 
 // A second installer checks the schema in a new statement after taking the lock.
@@ -152,13 +207,20 @@ begin
   end if;
   comment on schema telefunc is 'telefunc 1';
   ${tables}
+  ${roomTables}
   ${collect}
+  ${roomFunctions}
   ${append}
   ${publish}
 end $install$`
 
 const starts = `
 select json_build_object(
+  'rooms', (
+    select json_object_agg(end_channel, head->>'state') from telefunc.rooms
+    where end_channel in (select jsonb_array_elements_text($2::text::jsonb))
+      and (expires_at is null or expires_at > telefunc.milliseconds())
+  ),
   'lanes', array(
     select json_build_object('id', id::text, 'channels', channels, 'seq', seq, 'reliable', reliable)
     from telefunc.lanes where channels && array(select jsonb_array_elements_text($1::text::jsonb))
@@ -168,10 +230,12 @@ select json_build_object(
 // Limit the result before fetching any bodies. One large message gets a page of its own.
 const readPage = `
 with clock as (select telefunc.milliseconds() as now), requests as (
-  select * from jsonb_to_recordset($1::text::jsonb) as request(id bigint, kind text, after_seq bigint, replay bigint)
+  select * from jsonb_to_recordset($1::text::jsonb) as request(
+    id bigint, kind text, route text, after_seq bigint, replay bigint
+  )
 ), lanes as materialized (
   select r.*, l.channels, l.seq, coalesce((l.reliable->>r.kind)::bigint, 0) as reliable
-  from requests r join telefunc.lanes l on l.id = r.id
+  from requests r join telefunc.lanes l on l.id = r.id and r.route = any(l.channels)
 ), candidates as (
   select m.lane, m.seq, octet_length(m.payload) as bytes
   from clock, lanes l join telefunc.messages m on m.lane = l.id and m.kind = l.kind and m.seq > l.after_seq
@@ -180,14 +244,15 @@ with clock as (select telefunc.milliseconds() as now), requests as (
 ), sizes as (
   select *, sum(bytes) over (order by seq, lane) - bytes as before from candidates
 ), page as (
-  select * from sizes where before < 1048576 order by seq, lane limit 256
+  select * from sizes where before = 0 or before + bytes <= 1048576 order by seq, lane limit 256
 )
 select json_build_object(
-  'lanes', array(select json_build_object('id', id::text, 'kind', kind, 'channels', channels, 'seq', seq, 'reliable', reliable) from lanes),
+  'lanes', array(select json_build_object('id', id::text, 'kind', kind, 'channels', channels,
+    'seq', seq, 'reliable', reliable) from lanes),
   'more', (select count(*) from candidates) > (select count(*) from page),
   'messages', array(
     select json_build_object('id', m.lane::text, 'seq', m.seq, 'kind', m.kind, 'timestamp', m.sent_at,
-      'previous', m.previous, 'payload', encode(m.payload, 'base64'))
+      'previous', m.previous, 'token', m.token, 'payload', encode(m.payload, 'base64'))
     from page join telefunc.messages m using (lane, seq) order by m.seq, m.lane
   )
 ) as value`

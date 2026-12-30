@@ -1,6 +1,8 @@
 export { PostgresBackend }
 
 import {
+  planeKey,
+  servePlane,
   isLossy,
   reportBroadcastDeliveryLost,
   type BackendReceiver,
@@ -10,11 +12,16 @@ import {
   type DriverAttempt,
   type PublishResult,
 } from 'telefunc/__internal'
+import type { RoomPlaneKey } from '@telefunc/room/backend'
+import { PostgresRoomDriver } from './PostgresRoomDriver.js'
 import type { Connection } from './Connection.js'
 import { Sends } from './Sends.js'
 import { channel, Subscriptions } from './Subscriptions.js'
 
 class PostgresBackend implements BroadcastDriver {
+  readonly planes: NonNullable<BroadcastDriver['planes']> = [
+    servePlane(planeKey<RoomPlaneKey>('telefunc.room.plane'), (kit) => new PostgresRoomDriver(this, kit)),
+  ]
   readonly subscriptions: Subscriptions
   readonly sends: Sends
 

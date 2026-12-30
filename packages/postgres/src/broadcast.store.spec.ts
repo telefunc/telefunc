@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import postgres from 'postgres'
 import postgres3 from 'postgres3'
 import { config } from 'telefunc'
+import { channel } from './Subscriptions.js'
 import { backend, pool, ready, stores } from '../test/stores.js'
 import { forwarder } from '../../redis/test/forwarder.js'
 
@@ -52,6 +53,32 @@ for (const { host, version } of stores) {
       })
     }
 
+    it('delivers past the replay budget to a connected subscriber and bounds waiting sends', async () => {
+      const app = pool(host)
+      const server = backend(app)
+      const route = { key: crypto.randomUUID(), kind: 'text' } as const
+      const seen: unknown[] = []
+      const sub = server.subscribe(route, { deliver: (value) => seen.push(value) }, route.key)
+      const large = 'x'.repeat(16000)
+      try {
+        await ready(sub)
+        config.broadcast = { maxMemory: 10000, maxKeyMemory: 1000 }
+        const sent = server.publish(route, large)
+        await expect(server.publish(route, 'over')).rejects.toMatchObject({ name: 'ChannelOverflowError' })
+        const { seq } = await sent
+        await vi.waitFor(() => expect(seen).toEqual([large]))
+        const row = await app.query(
+          `select replay_until = sent_at as live from telefunc.messages
+            where lane = (select id from telefunc.lanes where name = $1) and seq = $2`,
+          [channel('broadcast', route.key), seq],
+        )
+        expect(row.rows).toEqual([{ live: true }])
+      } finally {
+        await sub.unsubscribe()
+        config.broadcast = {}
+      }
+    })
+
     it('catches up before ready and reports a missing reliable message before the next one', async () => {
       const proxy = await forwarder()
       const key = crypto.randomUUID()
@@ -74,7 +101,10 @@ for (const { host, version } of stores) {
         proxy.to('')
         await vi.waitFor(() => expect(sub.state()).toBe('away'))
         const missing = await sender.publish(route, 'missing')
-        await app.query('delete from telefunc.messages where seq = $1', [missing.seq])
+        await app.query(
+          'delete from telefunc.messages where lane = (select id from telefunc.lanes where name = $1) and seq = $2',
+          [channel('broadcast', key), missing.seq],
+        )
         await sender.publish(route, 'late')
         proxy.to(host, 5432)
         await vi.waitFor(() => expect(got.slice(3)).toEqual(['away', 'gap', 'gapped', 'late', 'ready']), 5000)

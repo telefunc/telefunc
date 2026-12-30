@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { docker } from '../test/setup.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, inject, it, vi } from 'vitest'
 import { config } from 'telefunc'
@@ -79,7 +79,6 @@ for (const { host, version } of stores) {
 it('refuses a transaction pool that does not keep a listening session', async () => {
   const store = stores.at(-1)
   if (!store) throw new Error('No Postgres store')
-  const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
   const id = docker(
     'run',
     '-d',

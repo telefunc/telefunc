@@ -1,15 +1,17 @@
 export { clients }
 export type { AppClient, Clients, Session }
 
+import { assertUsage } from './assert.js'
 import type pg from 'pg'
 import type postgres from 'postgres'
 
 // The public type also accepts a postgres.js 3 client when built with 4's types.
 type Sql = { unsafe: (...args: never[]) => unknown; options: object }
-type AppClient = pg.Pool | Sql
+type Pool = { totalCount: number; connect: (...args: never[]) => unknown; options: object }
+type AppClient = Pool | Sql
 type Hooks = { notify(channel: string, payload: string): void; closed(): void }
 type Session = {
-  query<T>(statement: string, args?: string[]): Promise<T>
+  query<T>(statement: string, args?: (string | null)[]): Promise<T>
   close(): Promise<void>
 }
 type Clients = {
@@ -20,22 +22,21 @@ type Clients = {
 const POOL_SIZE = 2
 
 function clients(app: AppClient): Clients {
-  if (app && 'unsafe' in app && typeof app.unsafe === 'function' && app.options) {
-    return postgresJs(app.options)
-  }
-  if (app && 'totalCount' in app && typeof app.connect === 'function' && app.options) {
-    return nodePostgres(app)
-  }
-  throw new Error('Pass a pg.Pool or the sql client returned by postgres() to installPostgres().')
+  const message = 'Pass a pg.Pool or the sql client returned by postgres() to installPostgres().'
+  assertUsage(app && app.options, message)
+  if ('unsafe' in app && typeof app.unsafe === 'function') return postgresJs(app.options)
+  assertUsage('totalCount' in app && 'Client' in app && typeof app.connect === 'function', message)
+  return nodePostgres(app)
 }
 
-function nodePostgres(app: pg.Pool): Clients {
+function nodePostgres(app: Pool): Clients {
   const { Client, options } = app as pg.Pool & { Client: typeof pg.Client }
   // pg hides the password from a spread.
   const settings = {
     ...options,
     password: options.password,
     onConnect: undefined,
+    types: undefined,
     application_name: 'telefunc',
     connectionTimeoutMillis: 5_000,
     query_timeout: 15_000,
@@ -56,12 +57,12 @@ function nodePostgres(app: pg.Pool): Clients {
         await client.connect()
         session = client
       } else {
-        const { Pool } = await import('pg')
-        session = new Pool(settings)
+        const { default: pg } = await import('pg')
+        session = new pg.Pool(settings)
         session.on('error', () => {})
       }
       return {
-        async query<T>(statement: string, args?: string[]) {
+        async query<T>(statement: string, args?: (string | null)[]) {
           const result = await session.query<{ value: T }>(statement, args)
           return result.rows?.[0]?.value as T
         },
@@ -102,7 +103,7 @@ function postgresJs(options: object): Clients {
         onnotice: () => {},
       })
       return {
-        async query<T>(statement: string, args: string[] = []) {
+        async query<T>(statement: string, args: (string | null)[] = []) {
           const rows = await sql.unsafe<{ value: T }[]>(statement, args)
           return rows[0]?.value as T
         },
