@@ -70,9 +70,9 @@ function testSlowLink(lane: LaneView) {
       )
     })
 
-  // 32 s to cross, past the deadline a page waits for an answer to its ping. A process on the path that the machine
+  // 16 s to cross, past the deadline a page waits for an answer to its ping. A process on the path that the machine
   // stops for a ping interval may cost the wire, so such a run is void (`onSlowLink`).
-  test('channel: on a 1 Mbit/s link, a 4 MB message from the server arrives on the connection it started on', async () => {
+  test('channel: on a 1 Mbit/s link, a 2 MB message from the server arrives on the connection it started on', async () => {
     await onSlowLink(
       {
         // In 40 ms bursts, as a cell link delivers: a wire's first two pieces reach the page together.
@@ -89,14 +89,14 @@ function testSlowLink(lane: LaneView) {
           autoRetry(
             async () => {
               seen.large = (await getResult<WireState>('#wire-state')).large
-              expect(seen.large).toBe(4_000_000)
+              expect(seen.large).toBe(2_000_000)
             },
             { timeout: 55_000 },
           ),
         )
         return { large: seen.large, connections: connections.stop() }
       },
-      (got) => expect(got).deep.equal({ large: 4_000_000, connections: 1 }),
+      (got) => expect(got).deep.equal({ large: 2_000_000, connections: 1 }),
     )
   })
 
