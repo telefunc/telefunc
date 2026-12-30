@@ -4,9 +4,9 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 - **Presence and live cursors with [`@telefunc/room`](https://telefunc.com/room):** Each tab joins a room with a server-picked name and color and shares its cursor, drag preview, and active-editor badge via `me.updatePresence()`.
 - **Collaborative rich-text editing with [`@telefunc/yjs`](https://telefunc.com/yjs) + TipTap:** `openTask` opens a task's document in the board's room with `Doc.open()`, whose `load` and `save` keep it in D1, and returns it as a Yjs `Y.Doc`. `doc.awareness(me)` gives TipTap everyone's selections and carets, with the name and color the server gave them.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
-- **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and `Doc.allow()` bounds the size of a document.
+- **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs.
 
-Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after its last new task.
+Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after someone last opened it.
 
 ## How the code is organized
 

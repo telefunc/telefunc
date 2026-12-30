@@ -18,6 +18,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import { tasks } from './schema'
+import { insertTask } from './utils/taskStore'
 
 type Telefunctions = typeof telefunctions
 const db = () => liveDrizzle(drizzle(env.DB))
@@ -50,7 +51,7 @@ const telefunctions = {
   }),
 
   createTask: shield({ boardId: z.string(), id: z.string().uuid(), task }, async ({ boardId, id, task }) => {
-    await db().insert(tasks).values({ ...task, id, boardId, createdAt: Date.now() })
+    await insertTask(db(), boardId, id, task)
   }),
   moveTask: shield({ id: z.string(), status: z.enum(STATUSES) }, async ({ id, status }) => {
     await db().update(tasks).set({ status }).where(eq(tasks.id, id))
@@ -76,7 +77,6 @@ const worker = {
 const CLIENT_CODE = `import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import '@telefunc/live/wire'
 import '@telefunc/room/client'
 import '@telefunc/yjs/client'
 import { createClient } from 'telefunc/client'

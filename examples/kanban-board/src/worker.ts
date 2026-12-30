@@ -8,9 +8,8 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
-import { eq, getTableColumns, inArray, lt, max } from 'drizzle-orm'
+import { eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
-import * as Y from 'yjs'
 import { z } from 'zod'
 import {
   ANIMALS,
@@ -25,7 +24,7 @@ import {
   type CaretMeta,
 } from './board'
 import { assertCanWrite, assertClean } from './utils/guardrails'
-import { starterTasks, tasks } from './schema'
+import { boards, starterTasks, tasks } from './schema'
 import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
 
 type Telefunctions = typeof telefunctions
@@ -51,20 +50,17 @@ const task = z.object({
 
 const taskEdit = task.omit({ title: true, description: true }).partial()
 
-/** Far more than a task needs, and what a D1 row can hold */
-const MAX_DOC_BYTES = 64 * 1024
-
 // Exclude the documents from board list reads; `openTask` loads them on demand.
 const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
 
 const telefunctions = {
   // Everyone gets a board of their own, and shares it with its link.
   openBoard: shield(boardId.optional(), async (id) => {
-    if (id && (await isKept(id))) return id
+    if (id && (await openExisting(id))) return id
     assertCanWrite()
     const newId = crypto.randomUUID()
-    const [first, ...others] = insertStarterTasks(newId)
-    await db().batch([first, ...others])
+    const board = { id: newId, openedAt: Date.now() }
+    await db().batch([db().insert(boards).values(board), ...insertStarterTasks(newId)])
     return newId
   }),
 
@@ -97,7 +93,7 @@ const telefunctions = {
       load: () => loadTaskDoc(db(), id),
       save: (bytes) => saveTaskDoc(db(), id, bytes),
     })
-    Doc.allow(doc, { edit: () => Y.encodeStateAsUpdate(doc).byteLength < MAX_DOC_BYTES })
+    Doc.allow(doc, { edit: true })
     return doc
   }),
 
@@ -126,13 +122,17 @@ const telefunctions = {
     assertCanWrite()
     const boardId = await boardOf(id)
     if (!boardId) return
-    // For everyone who has it open
-    await Doc.close({ room: roomId(boardId), name: id })
+    await closeTaskDocs(boardId, [id])
     await db().delete(tasks).where(eq(tasks.id, id))
   }),
 
   resetBoard: shield(boardId, async (boardId) => {
     assertCanWrite()
+    const old = await db().select({ id: tasks.id }).from(tasks).where(eq(tasks.boardId, boardId))
+    await closeTaskDocs(
+      boardId,
+      old.map(({ id }) => id),
+    )
     await db().batch([db().delete(tasks).where(eq(tasks.boardId, boardId)), ...insertStarterTasks(boardId)])
   }),
 }
@@ -148,9 +148,15 @@ async function boardOf(taskId: string): Promise<string | undefined> {
   return task?.boardId
 }
 
-async function isKept(boardId: string): Promise<boolean> {
-  const rows = await db().select({ id: tasks.id }).from(tasks).where(eq(tasks.boardId, boardId)).limit(1)
-  return rows.length > 0
+/** Notes that the board was opened. False if there is no such board, or no longer. */
+async function openExisting(boardId: string): Promise<boolean> {
+  const opened = await db().update(boards).set({ openedAt: Date.now() }).where(eq(boards.id, boardId)).returning()
+  return opened.length > 0
+}
+
+/** Closes the documents for everyone who has them open. */
+async function closeTaskDocs(boardId: string, ids: string[]): Promise<void> {
+  await Promise.all(ids.map((id) => Doc.close({ room: roomId(boardId), name: id })))
 }
 
 function insertStarterTasks(boardId: string) {
@@ -166,15 +172,13 @@ function insertStarterTasks(boardId: string) {
   return inserts
 }
 
-/** Deletes the boards that got no new task for a day. */
+/** Deletes the boards that nobody opened for a day. */
 async function deleteOldBoards(): Promise<void> {
   const database = drizzle(env.DB)
-  const old = database
-    .select({ boardId: tasks.boardId })
-    .from(tasks)
-    .groupBy(tasks.boardId)
-    .having(lt(max(tasks.createdAt), Date.now() - BOARD_KEPT_MS))
-  await database.delete(tasks).where(inArray(tasks.boardId, old))
+  await database.batch([
+    database.delete(boards).where(lt(boards.openedAt, Date.now() - BOARD_KEPT_MS)),
+    database.delete(tasks).where(notInArray(tasks.boardId, database.select({ id: boards.id }).from(boards))),
+  ])
 }
 
 function randomAnimal(): string {

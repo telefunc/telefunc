@@ -5,17 +5,12 @@ import { Abort, getContext } from 'telefunc'
 
 const WRITES_PER_WINDOW = 30
 const WINDOW_MS = 60_000
-const RECENT_WRITES_KEY = Symbol.for('example-kanban-board/recentWrites')
 
 /** Recent write timestamps per visitor in insertion order (per Worker isolate). */
-function getRecentWrites(): Map<string, number[]> {
-  const g = globalThis as Record<symbol, Map<string, number[]> | undefined>
-  return (g[RECENT_WRITES_KEY] ??= new Map<string, number[]>())
-}
+const recentWrites = new Map<string, number[]>()
 
 /** Counts a write by the visitor calling, and refuses it past 30 writes in a minute. */
 function assertCanWrite(): void {
-  const recentWrites = getRecentWrites()
   const { visitorKey } = getContext<{ visitorKey: string }>()
   const now = Date.now()
   const writes = (recentWrites.get(visitorKey) ?? []).filter((time) => time > now - WINDOW_MS)

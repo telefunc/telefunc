@@ -21,7 +21,6 @@ import {
 } from './board'
 import type { Joined } from './Presence'
 import { RichTextField } from './RichTextField'
-import { readTaskText } from './utils/taskDoc'
 import { useTaskSession } from './utils/useTaskSession'
 
 type EditedFields = { status?: Status; priority?: Priority; assignee?: string; url?: string; tagsText?: string }
@@ -100,16 +99,9 @@ function TaskModal({
   function submit(event: FormEvent) {
     event.preventDefault()
     if (isDisabled) return
-    const text = doc ? readTaskText(doc) : { title: title.trim(), description: description.trim() }
     const trimmedAssignee = displayAssignee.trim()
     const trimmedUrl = displayUrl.trim()
-    if (!text.title) return setError('Give the task a title.')
-    if (text.title.length > LIMITS.title) {
-      return setError(`Title must be at most ${LIMITS.title} characters (${text.title.length}).`)
-    }
-    if (text.description.length > LIMITS.description) {
-      return setError(`Description must be at most ${LIMITS.description} characters (${text.description.length}).`)
-    }
+    if (!task && !title.trim()) return setError('Give the task a title.')
     if (trimmedAssignee.length > LIMITS.assignee) {
       return setError(`Assignee must be at most ${LIMITS.assignee} characters (${trimmedAssignee.length}).`)
     }
@@ -125,7 +117,7 @@ function TaskModal({
       return setError(`Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`)
     }
 
-    const input: TaskEditInput | TaskInput = doc
+    const input: TaskEditInput | TaskInput = task
       ? {
           ...(edited.status !== undefined && { status: edited.status }),
           ...(edited.priority !== undefined && { priority: edited.priority }),
@@ -134,7 +126,8 @@ function TaskModal({
           ...(edited.url !== undefined && { url: trimmedUrl }),
         }
       : {
-          ...text,
+          title: title.trim(),
+          description: description.trim(),
           status: displayStatus,
           priority: displayPriority,
           assignee: trimmedAssignee,

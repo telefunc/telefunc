@@ -50,14 +50,22 @@ const element = document.getElementById('root')
 if (!element) throw new Error('Missing #root element.')
 const root = createRoot(element)
 
-openBoard().then(
-  (boardId) =>
-    root.render(
-      <StrictMode>
-        <QueryClientProvider client={queryClient}>
-          <App boardId={boardId} />
-        </QueryClientProvider>
-      </StrictMode>,
-    ),
-  () => root.render(<p className="empty">The board didn’t open. Wait a minute, then reload the page.</p>),
-)
+void start()
+
+async function start() {
+  let boardId: string
+  try {
+    boardId = await openBoard()
+  } catch (error) {
+    console.error(error)
+    root.render(<p className="empty">The board didn’t open. Wait a minute, then reload the page.</p>)
+    return
+  }
+  root.render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App boardId={boardId} />
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+}

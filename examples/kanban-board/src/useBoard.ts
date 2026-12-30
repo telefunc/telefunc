@@ -1,9 +1,8 @@
 export { useBoard, api }
 
-import { useMemo, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import '@telefunc/live/wire'
 import { createClient } from 'telefunc/client'
 import type { Status, Task, TaskEditInput, TaskInput } from './board'
 import type { Telefunctions } from './worker'
@@ -20,7 +19,6 @@ function useBoard(boardId: string) {
   const queryKey = ['tasks', boardId]
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Array<(list: Task[]) => Task[]>>([])
-  const queue = useRef(Promise.resolve())
 
   const {
     data: confirmed,
@@ -34,19 +32,21 @@ function useBoard(boardId: string) {
 
   const tasks = useMemo(() => (confirmed ? applyPending(confirmed, pending) : []), [confirmed, pending])
 
-  async function optimistic(change: (tasks: Task[]) => Task[], write: () => Promise<void>) {
-    setPending((ops) => [...ops, change])
-    const prev = queue.current
-    let release!: () => void
-    queue.current = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    try {
-      await prev
+  // One write at a time, in the order they were made
+  const { mutateAsync } = useMutation({
+    scope: { id: boardId },
+    networkMode: 'always',
+    mutationFn: async (write: () => Promise<void>) => {
       await write()
       await queryClient.refetchQueries({ queryKey })
+    },
+  })
+
+  async function optimistic(change: (tasks: Task[]) => Task[], write: () => Promise<void>) {
+    setPending((ops) => [...ops, change])
+    try {
+      await mutateAsync(write)
     } finally {
-      release()
       setPending((ops) => ops.filter((op) => op !== change))
     }
   }

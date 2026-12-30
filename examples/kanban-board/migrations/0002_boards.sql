@@ -1,0 +1,4 @@
+CREATE TABLE boards (
+  id TEXT PRIMARY KEY,
+  opened_at INTEGER NOT NULL
+);

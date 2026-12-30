@@ -1,7 +1,12 @@
-export { tasks, starterTasks }
+export { boards, tasks, starterTasks }
 
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Priority, Status, Task } from './board'
+
+const boards = sqliteTable('boards', {
+  id: text('id').primaryKey(),
+  openedAt: integer('opened_at').notNull(),
+})
 
 const tasks = sqliteTable('tasks', {
   id: text('id').primaryKey(),
