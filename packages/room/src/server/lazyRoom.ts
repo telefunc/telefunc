@@ -9,6 +9,7 @@ import type {
   ParticipantMeta,
   ParticipantRef,
   PresenceState,
+  RemoteParticipant,
   Room as RoomInstance,
   RoomGetOptions,
   RoomInfo,
@@ -17,10 +18,11 @@ import type {
   RoomPermissions,
   RoomSendReceipt,
 } from '../types.js'
+import type { StopHost } from './lifecycle/HostRun.js'
 import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
 import { assertUsage } from '../utils/assert.js'
-import { isObject } from 'telefunc/__internal'
+import { isObject, markHandled } from 'telefunc/__internal'
 import {
   assertKnownOptions,
   assertParticipantIdentity,
@@ -30,8 +32,8 @@ import {
   ownMetaArgument,
   ownMetadata,
   ownParticipantRef,
-  removedCause,
 } from '../shared/arguments.js'
+import { removedCause } from '../shared/leaveCause.js'
 import { assertRoomTimeout, getRoomConfig } from './common/config.js'
 import { ROOM_ALLOW_USAGE } from './common/constants.js'
 
@@ -47,6 +49,7 @@ type RoomStatic = {
   get: typeof get
   getOrCreate: typeof getOrCreate
   allow: typeof allow
+  host: typeof host
   join: typeof join
   list: typeof list
   setMeta(id: string, meta: RoomMeta): Promise<void>
@@ -147,7 +150,12 @@ async function removeParticipant(id: string, target: ParticipantRef & { reason?:
   await withStatics((statics) => statics.removeParticipant(id, ref, cause))
 }
 
-async function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
+/** Not awaited, its failure leaves no unhandled rejection, as `Broadcast.publish()`'s: Redis can
+ *  be away. So does `send()`'s. */
+function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
+  return markHandled(publishOwned(id, data))
+}
+async function publishOwned(id: string, data: unknown): Promise<RoomSendReceipt> {
   // Loaded, the server code encodes the message at the call.
   let message = data
   if (loadedRoomServer() === undefined) message = ownMessage(data)
@@ -158,7 +166,14 @@ async function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
  *  in the order they were delivered. */
 function send(id: string, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
 function send(id: string, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
-async function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
+function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
+  return markHandled(sendOwned(id, target, data))
+}
+async function sendOwned(
+  id: string,
+  target: ParticipantRef,
+  data: unknown,
+): Promise<RoomSendReceipt | RoomSendReceipt[]> {
   const ref = ownParticipantRef(target)
   const message = ownMessage(data)
   return await withStatics((statics) => statics.send(id, ref, message))
@@ -188,6 +203,27 @@ function allow(room: Room, permissions: RoomPermissions): void {
   // Only Room's server code makes a room.
   assertUsage(server !== undefined, ROOM_ALLOW_USAGE)
   server.roomStatics.allow(room, permissions)
+}
+
+/** Runs `run` on one server at a time: the first that calls this for a room and, once that
+ *  server is gone, another one that called it. `run` gets the room and its host, and
+ *  returns what stops it; the next run finds what this one saved with `host.setMeta()` in
+ *  `host.meta`. Resolves to the host, who stays the same whichever server runs it. */
+function host<
+  M extends RoomMeta,
+  P extends ParticipantMeta,
+  Pub = unknown,
+  Pres extends PresenceState = PresenceState,
+  H extends ParticipantMeta = ParticipantMeta,
+>(
+  room: Room<M, P, Pub, Pres>,
+  run: (room: Room<M, P, Pub, Pres>, host: LocalParticipant<Partial<H>, Pub, Pres>) => StopHost | Promise<StopHost>,
+): Promise<RemoteParticipant<Partial<H>, Pub, Pres>>
+async function host(
+  room: Room,
+  run: (room: Room, host: LocalParticipant) => StopHost | Promise<StopHost>,
+): Promise<RemoteParticipant> {
+  return await withStatics((statics) => statics.host(room, run))
 }
 
 type NormalizedRoomOptions = { meta: RoomMeta; emptyTimeout: number; departureTimeout: number }
@@ -226,4 +262,5 @@ const Room: RoomStatic = {
   send,
   getParticipants,
   allow,
+  host,
 }

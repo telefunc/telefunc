@@ -56,6 +56,16 @@ const END_CAUSE = {
         'Broadcast closed: its subscription was in effect on the server until its backend ended it. Get the broadcast from a telefunction again to subscribe again.',
       ),
   },
+  /** Its server missed messages of a broadcast or a room while it was cut off from its backend, which no longer
+   *  keeps them. */
+  gapped: {
+    code: WIRE_ERROR_CODE.GAPPED,
+    error: () =>
+      new NetworkError(
+        'Channel closed: the server was disconnected from its broadcast backend, and messages sent meanwhile are gone. Get the broadcast or room from a telefunction again.',
+        true,
+      ),
+  },
   /** A graceful close's deadline passed before both ends were done: from the end that decides the close. */
   closeTimedOut: {
     code: WIRE_ERROR_CODE.CLOSE_TIMED_OUT,

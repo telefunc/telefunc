@@ -3,11 +3,9 @@ export {
   ROOM_DIRECTORY_CLOUDFLARE_EXTENSION,
   ROOM_CLOUDFLARE_PREFIX,
   ROOM_HEARTBEAT_INTERVAL_MS,
-  ROOM_LEASE_TTL_MS,
   ROOM_REPLAY_HOLD_BYTES_MAX,
   ROOM_REPLAY_HOLD_ENTRY_BYTES,
   ROOM_TAIL_ATTACH_TIMEOUT_MS,
-  ROOM_DEMAND_TTL_MS,
   ROOM_DM_ACK_TIMEOUT_MS,
   ROOM_HORIZON_MS,
   ROOM_EMPTY_TIMEOUT_MS,
@@ -20,15 +18,18 @@ export {
   ROOM_META_REPAIR_MS,
   ROOM_TOMBSTONE_TTL_MS,
   ROOM_DEPARTING_RECORD_MS,
+  ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
+  PART_SAVE_MS,
+  PART_CLOSING_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
+  ROOM_UNRENEWED_LAPSE_MS,
   ROOM_ALLOW_USAGE,
 }
 
+// How often a server checks in with a room whose backend can't tell that a server is gone
+// (`RoomDriver.checkInMs`), and how soon any server tries again what failed.
 const ROOM_HEARTBEAT_INTERVAL_MS = 30_000
-// Four heartbeats: a server's lease in a room lapses only after several
-// renewals in a row were missed.
-const ROOM_LEASE_TTL_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
 // The live frames a holder's replays hold back; past it they go out at once, and a
 // retained frame read later goes out only on a lane the holder got nothing on meanwhile.
 const ROOM_REPLAY_HOLD_BYTES_MAX = 1024 * 1024
@@ -36,8 +37,6 @@ const ROOM_REPLAY_HOLD_BYTES_MAX = 1024 * 1024
 const ROOM_REPLAY_HOLD_ENTRY_BYTES = 256
 // Each half of the fetched-tail handoff has an independent bounded lease.
 const ROOM_TAIL_ATTACH_TIMEOUT_MS = 60_000
-// Three heartbeats tolerate two missed demand refreshes before expiring a crashed watcher.
-const ROOM_DEMAND_TTL_MS = ROOM_HEARTBEAT_INTERVAL_MS * 3
 const ROOM_DM_ACK_TIMEOUT_MS = 60_000
 /** The horizon: how long Room waits for its lanes' readiness, a delivery handoff, or a
  *  lost lane's head read; driver attempts have none. */
@@ -64,16 +63,25 @@ const ROOM_DEMAND_PAGE_ENTRIES = 1024
 // lane lost it, so a whole read repairs it.
 const ROOM_META_REPAIR_MS = 1_000
 const ROOM_TOMBSTONE_TTL_MS = 60_000
-// How long a member's departing record outlives its leave: several heartbeats, each of
-// which reads the roster of a view behind the control lane, so a view that missed the
-// leave event reads the record before the backend expires it.
-const ROOM_DEPARTING_RECORD_MS = ROOM_HEARTBEAT_INTERVAL_MS * 4
-// A lease on work that another server takes over once it lapses: a close's,
-// and a reap's claim on a lapsed lease.
+// How long a member's departing record outlives its leave: longer than a view that missed
+// the leave event takes to read the roster again, after a lane that broke or at a check-in
+// 30 s later, so it reads why the member left.
+const ROOM_DEPARTING_RECORD_MS = 120_000
+// The largest departing record that says who left: half of what a Durable Object's row
+// takes, the smallest limit of a store.
+const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
+// A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
+// How long a save of what a part holds may take.
+const PART_SAVE_MS = 30_000
+// How long the close of a part waits for its host, which may be saving, then loads and saves
+// once more, or stopped without a word.
+const PART_CLOSING_MS = 3 * PART_SAVE_MS + 5_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */
 const ROOM_LAPSE_AFTER_CLOSE_MS = 5_000
+// A held room no server has renewed for that long has no server left.
+const ROOM_UNRENEWED_LAPSE_MS = 10 * ROOM_HEARTBEAT_INTERVAL_MS
 /** The name Room's Cloudflare extension registers its `durableObject` under. */
 const ROOM_CLOUDFLARE_EXTENSION = 'room'
 /** The name a region's directory registers its `durableObject` under. */

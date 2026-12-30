@@ -162,12 +162,16 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return this._end.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
@@ -221,6 +225,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
       route: { key: this.key, kind },
       listener,
       onReady: () => settleAll(this.waiting[kind], true),
+      onGap: () => this._end.endGapped(),
       // It ends once the page's want that may have refused it is applied: whether that want
       // took effect decides what the page reads.
       onFailed: (err) => queueMicrotask(() => this._end.endSubscriptionFailed(err)),
@@ -364,8 +369,10 @@ type BroadcastChannel<T = unknown> = {
   subscribeBinary(callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void
   abort(abortValue: unknown, message?: string): void
@@ -426,8 +433,8 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
 
 type SubscribeOptions = {
   signal?: AbortSignal
-  /** Called each time the subscription takes effect: at first, and again after its backend lost it. What was published
-   *  in between is missing. */
+  /** Called when the subscription takes effect, and again each time messages it missed are gone: load what they changed
+   *  again. */
   onOpen?: () => void
 }
 
@@ -543,6 +550,8 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   /** A subscription it opened takes effect: its backend delivers to it what
    *  any server publishes to the route. */
   onReady: () => void
+  /** Messages it missed are gone. */
+  onGap?: () => void
   /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
   onFailed: (err: Error) => void
 }
@@ -621,7 +630,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** On the plane in effect now, which it follows once subscribed there; the
    *  subscription keeps its own handle. */
   private subscribe(): void {
-    const { route, listener, onReady, onFailed } = this.options
+    const { route, listener, onReady, onGap, onFailed } = this.options
     const plane = getBroadcastPlane()
     const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
@@ -643,6 +652,8 @@ class RouteSubscription<Kind extends BroadcastKind> {
         this.establishing?.settle(true)
         this.establishing = null
         onReady()
+      } else if (state === 'gapped') {
+        onGap?.()
       } else if (state === 'closed' && subscription.failure !== undefined) {
         // A backend renews a subscription it lost, so one it closed with a failure is
         // over: one its plane or its own close stopped has none.

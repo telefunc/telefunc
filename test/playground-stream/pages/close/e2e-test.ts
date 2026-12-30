@@ -395,7 +395,7 @@ function testClose(lane: LaneView) {
 
   // ── Mixed close: { generator, stream, channel, fn } ──────────────────
 
-  test('close: mixed { generator, stream, channel, fn } — close(result) terminates all value types cleanly; passed and returned functions work', async () => {
+  test('close: mixed { generator, stream, channel, fn } — close(channel) closes it alone, close(result) terminates all value types cleanly; passed and returned functions work', async () => {
     await navigate(`${getServerUrl()}/close`)
     await resetServerState()
 
@@ -419,7 +419,8 @@ function testClose(lane: LaneView) {
       expect(result.streamReadDone).toBe(true)
       expect(result.streamReadError).toBe(null)
 
-      // Channel: closed cleanly with no error
+      // Channel: closed cleanly with no error, before the rest
+      expect(result.channelClosedAlone).toBe(true)
       expect(result.channelCloseClean).toBe(true)
 
       // Calling the returned fn after close must throw

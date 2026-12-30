@@ -1,4 +1,4 @@
-export { derived, LiveCell, LIVE, Closing, runCallback, callOnce }
+export { derived, LiveCell, LIVE, Closing, runCallback, callEach, callOnce }
 export type { Live, LiveCloseCallback, LiveSource }
 
 import { createDeferred, Listeners } from 'telefunc/__internal'
@@ -24,14 +24,21 @@ const LIVE = Symbol.for('@telefunc/live/LiveCell')
  */
 type Live<T> = {
   readonly data: T
+  /** `false` while Telefunc reconnects, and once it closed. On the server (SSR), `true` until it closes. */
+  readonly isConnected: boolean
   readonly isClosed: boolean
   /** Resolves once it closed: to `null` after `close()`, to the error that ended it otherwise. */
   readonly closed: Promise<Error | null>
-  /** Calls `callback` after each refetch that succeeded. Returns what removes it, as aborting `signal` does. */
+  /** Calls `callback` after each refetch that succeeded, and when `isConnected` or `isClosed` changes. Returns what
+   *  removes it, as aborting `signal` does. */
   onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   /** Calls `callback` once when `data` may be stale, without refetching, so a caller can fetch it again itself. Cannot
    *  be combined with `onChange()`. */
   onStale(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  /** Calls `callback` when the page can't reach the server; it reconnects by itself. Never on the server (SSR). */
+  onDisconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
+  /** Calls `callback` when the page reaches the server again. */
+  onReconnect(callback: () => void, opts?: { signal?: AbortSignal }): () => void
   /** Calls `callback` once it closed, at once if it is closed already. Returns what removes it. */
   onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void
   /** Stops fetching it again. */
@@ -88,6 +95,10 @@ class LiveCell<T> implements Live<T> {
     this.isUntracked = isUntracked
   }
 
+  get isConnected(): boolean {
+    return !this.isClosed
+  }
+
   get isClosed(): boolean {
     return this.closing.isClosed
   }
@@ -96,10 +107,13 @@ class LiveCell<T> implements Live<T> {
     return this.closing.closed
   }
 
-  /** Never calls `callback`: this value doesn't change. */
-  onChange =
-    (_callback: () => void, _opts?: { signal?: AbortSignal }): (() => void) =>
-    () => {}
+  /** Calls `callback` as it closes only: this value doesn't change. */
+  onChange = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) =>
+    this.closing.onChange(callback, opts)
+
+  onDisconnect = (): (() => void) => () => {}
+
+  onReconnect = (): (() => void) => () => {}
 
   onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
     this.closing.onClose(callback, opts)
@@ -181,8 +195,10 @@ class LiveCell<T> implements Live<T> {
   }
 }
 
-/** How a `Live` closes: `closed`, `isClosed`, and the `onClose()` callbacks, which closing waits for. */
+/** How a `Live` closes: `closed`, `isClosed`, and the `onClose()` callbacks, which closing waits for. It calls the
+ *  `onChange()` callbacks before them. */
 class Closing {
+  readonly changeCallbacks = new Listeners<() => void>()
   private readonly callbacks = new Listeners<LiveCloseCallback>()
   /** What it closed with, once it started closing. */
   private ended: { err: Error | null } | undefined
@@ -196,6 +212,11 @@ class Closing {
     return this.ended !== undefined
   }
 
+  onChange(callback: () => void, opts?: { signal?: AbortSignal }): () => void {
+    if (this.ended) return () => {}
+    return this.changeCallbacks.add(callback, opts)
+  }
+
   onClose(callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): () => void {
     if (!this.ended) return this.callbacks.add(callback, opts)
     const { err } = this.ended
@@ -207,6 +228,7 @@ class Closing {
   close(err: Error | null): Promise<Error | null> {
     if (!this.ended) {
       this.ended = { err }
+      callOnce(this.changeCallbacks)
       void this.runCallbacks(err)
     }
     return this.closed
@@ -221,9 +243,14 @@ class Closing {
   }
 }
 
-/** Calls each of `callbacks` once, skipping one removed by another meanwhile, then removes them all. */
-function callOnce(callbacks: Listeners<() => void>): void {
+/** Calls each of `callbacks`, skipping one removed by another meanwhile. */
+function callEach(callbacks: Listeners<() => void>): void {
   for (const registration of callbacks.list()) if (registration.listener) void runCallback(registration.listener)
+}
+
+/** Calls each of `callbacks` once, then removes them all. */
+function callOnce(callbacks: Listeners<() => void>): void {
+  callEach(callbacks)
   callbacks.clear()
 }
 

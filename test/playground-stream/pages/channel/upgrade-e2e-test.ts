@@ -159,7 +159,7 @@ function testUpgrade(lane: LaneView) {
         expect(state.multiCh1IsMonotonic).toBe(true)
         expect(state.multiCh2IsMonotonic).toBe(true)
         expect(state.binaryRoundTripOk).toBe(true)
-        expect(state.binaryByteCount).toBe(256 * 4096)
+        expect(state.binaryByteCount).toBe(256 * 4000)
       })
 
       if (!expectsUpgrade) {

@@ -30,6 +30,9 @@ class StandInLive<T = number> implements Live<T> {
   constructor(data: T) {
     this.data = data
   }
+  get isConnected() {
+    return !this.isClosed
+  }
   get isClosed() {
     return this.ended !== undefined
   }
@@ -37,6 +40,8 @@ class StandInLive<T = number> implements Live<T> {
   onChange = (): (() => void) => {
     throw new Error('watch() calls onStale(), not onChange()')
   }
+  onDisconnect = () => () => {}
+  onReconnect = () => () => {}
   onStale = (callback: () => void, opts?: { signal?: AbortSignal }) => {
     if (!this.isStale) return add(this.staleCallbacks, callback, opts)
     queueMicrotask(() => {

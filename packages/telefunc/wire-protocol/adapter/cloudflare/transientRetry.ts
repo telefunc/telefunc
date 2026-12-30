@@ -3,6 +3,8 @@ export {
   TransientRetry,
   isOverloaded,
   isRetryable,
+  isAnswer,
+  isAway,
   carriedError,
   restoredError,
   CallNotSent,
@@ -18,7 +20,7 @@ const TRANSIENT_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_BASE_MS = 100
 /** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
  *  call. A retry of ours starts none later either, from the first attempt; an overload
- *  pause and a lease write's deadline last as long. */
+ *  pause lasts as long. */
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** The properties Workers RPC marks an error it threw across with, which a copy of the
@@ -27,6 +29,7 @@ type ErrorMarks = {
   remote?: boolean
   retryable?: boolean
   overloaded?: boolean
+  durableObjectReset?: boolean
   durableObjectId?: string
 }
 /** An error, as it was caught, to be returned across Workers RPC: its marks travel beside
@@ -100,11 +103,25 @@ function isOverloaded(error: unknown): boolean {
   return hasProp(error, 'overloaded', 'boolean') && error.overloaded
 }
 
+/** Whether a call failed as its object was away: it started again, can't be reached or doesn't answer. */
+function isAway(error: unknown): boolean {
+  if (isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
+  return hasProp(error, 'durableObjectReset', 'boolean') && error.durableObjectReset
+}
+
+/** Whether the object itself threw `error`: then it ran the call, once. */
+function isAnswer(error: unknown): boolean {
+  return (
+    hasProp(error, 'remote', 'boolean') && error.remote && !(hasProp(error, 'retryable', 'boolean') && error.retryable)
+  )
+}
+
 function carriedError(error: unknown): CarriedError {
   const marks: ErrorMarks = {}
   if (hasProp(error, 'remote', 'boolean')) marks.remote = error.remote
   if (hasProp(error, 'retryable', 'boolean')) marks.retryable = error.retryable
   if (hasProp(error, 'overloaded', 'boolean')) marks.overloaded = error.overloaded
+  if (hasProp(error, 'durableObjectReset', 'boolean')) marks.durableObjectReset = error.durableObjectReset
   if (hasProp(error, 'durableObjectId', 'string')) marks.durableObjectId = error.durableObjectId
   return { error, marks }
 }

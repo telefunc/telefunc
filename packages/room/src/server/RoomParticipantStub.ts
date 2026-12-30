@@ -46,6 +46,7 @@ import {
   roomResult,
   type StubEndpoint,
 } from './pageRequests.js'
+import type { PresenceState } from '../types.js'
 import { assert } from '../utils/assert.js'
 assertIsNotBrowser()
 
@@ -107,9 +108,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
 
   /** Whose presence its client wants, of the people its roster names. */
   _onPageWantParts(parts: unknown): void {
-    const wants = decodeParticipantWantParts(parts)
-    if (wants?.all) this.followRoster()
-    this.room.replica.presenceWanted(this, wants)
+    this.room.replica.presenceWanted(this, decodeParticipantWantParts(parts))
   }
 
   _onPageAttach(): void {
@@ -178,7 +177,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
       rewound: () => this.notify({ __r: 'rewound' }),
     })
 
-    const unlistenLeave = participant.onLeave((cause) => {
+    const unlistenLeave = participant._onLeaveCause((cause) => {
       this.left = true
       this.presenceTick.stop()
       this.room.replica.pageEndChanged(this, participant.id)
@@ -237,7 +236,7 @@ class RoomParticipantStub implements BroadcastEndOwner {
   }
 
   selfSuppressed(): string[] {
-    if (this.left || this.participant.selfDelivery) return []
+    if (this.participant.selfDelivery) return []
     return [this.participant.id]
   }
 
@@ -245,8 +244,14 @@ class RoomParticipantStub implements BroadcastEndOwner {
     return !this.left && member === this.participant.id
   }
 
+  allowsPresence(member: string, presence: PresenceState): boolean {
+    return this.room.writes.allowsPresence(member, presence)
+  }
+
+  /** Until this stub closes, also once its participant left: the last messages can come
+   *  after. A page that leaves by itself closes it at once. */
   suppresses(member: string): boolean {
-    return this.holds(member) && !this.participant.selfDelivery
+    return member === this.participant.id && !this.participant.selfDelivery
   }
 
   /** Its participant's inbox forwards here. */

@@ -18,7 +18,7 @@ export type { CloudflareRoomAuthorityStub, OperationCall }
 // rooms whose authority it was first written from.
 
 import {
-  LEASE_CALL_DEADLINE_MS,
+  CLOUDFLARE_RETRY_WINDOW_MS,
   extensionStub,
   type TelefuncExtensionNamespace,
   type TelefuncExtensionStub,
@@ -38,13 +38,14 @@ import type { OperationName, RoomOperationRequest } from '../server/store/roomOp
 /** How long a session waits for a room's authority to answer a member's join,
  *  which carries the member's inbox: the authority's wait for the join's owed
  *  hand-on, the horizon, then a call's own. */
-const ROOM_JOIN_DEADLINE_MS = ROOM_HORIZON_MS + LEASE_CALL_DEADLINE_MS
+const ROOM_JOIN_DEADLINE_MS = ROOM_HORIZON_MS + CLOUDFLARE_RETRY_WINDOW_MS
 
 /** The methods a room authority's Durable Object serves, all a call reaches of it. */
 const ROOM_AUTHORITY_METHODS = [
   'readHead',
   'compareExchangeHead',
   'readCells',
+  'checkIn',
   'readExpiringCells',
   'readCellPage',
   'compareExchangeCells',
@@ -55,10 +56,6 @@ const ROOM_AUTHORITY_METHODS = [
   'readLaneOrder',
   'readRetained',
   'listRetained',
-  'grantHolder',
-  'registerRoute',
-  'renewRoutes',
-  'unsubscribeRoute',
   'dropIncarnation',
   'directoryShow',
   'directoryGet',

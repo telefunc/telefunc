@@ -18,7 +18,7 @@ export function refusingContext(isRoot: boolean) {
     shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/Page.telefunc.ts' }),
     responseState: unused,
     page: 'the page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
     isRoot,
   }
   return { context, createChannel }

@@ -305,6 +305,11 @@ const headings = [
     url: '/log',
   },
   {
+    level: 2,
+    title: '`maxPayloadSize`',
+    url: '/maxPayloadSize',
+  },
+  {
     level: 4,
     title: 'Server Middleware',
   },

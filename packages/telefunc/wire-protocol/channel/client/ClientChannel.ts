@@ -155,6 +155,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.stopped
   }
 
+  /** @internal Throws where `data` is larger than the server accepts, as sending it would. */
+  _assertFits(data: Uint8Array): void {
+    this.connection.assertFits(this, HEADER + data.byteLength)
+  }
+
   /** @internal The connection that carries this channel. */
   get _connection(): MuxConnection {
     return this.connection
@@ -231,7 +236,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         keep: () => (kept = new Uint8Array(kept)),
       })
     }
-    if (this.lossySends.held !== null) this.connection.assertFits(this, HEADER + data.byteLength)
+    if (this.lossySends.held !== null) this._assertFits(data)
     this.lossySends.flush()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
     if (opts?.ack === true) {
@@ -264,12 +269,16 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {

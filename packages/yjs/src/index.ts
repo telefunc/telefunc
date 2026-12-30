@@ -1,1 +1,1 @@
-export { readOnly } from './readOnly.js'
+export { Doc } from './server/Doc.js'

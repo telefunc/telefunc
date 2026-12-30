@@ -10,6 +10,7 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requ
 import { throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
@@ -20,9 +21,11 @@ import {
   STATUS_CODE_SUCCESS,
   STATUS_CODE_THROW_ABORT,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_CODE_SHIELD_VALIDATION_ERROR,
   STATUS_BODY_MALFORMED_REQUEST,
+  STATUS_BODY_TOO_LARGE,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_BODY_SHIELD_VALIDATION_ERROR,
 } from '../../shared/constants.js'
@@ -116,6 +119,19 @@ async function makeHttpRequest(callContext: {
     assert(false)
     */
     assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
+  } else if (statusCode === STATUS_CODE_TOO_LARGE) {
+    const responseBody = await response.text().catch(() => '')
+    // The server never runs the call, so nothing would read the streams it was passed.
+    callContext.abort.controller.abort()
+    const call = formatTelefuncId(callContext)
+    assertUsage(
+      responseBody.startsWith(STATUS_BODY_TOO_LARGE),
+      `Send less data to ${call}, or raise the limit of what is in front of Telefunc: it answered 413`,
+    )
+    assertUsage(
+      false,
+      `Send less data to ${call}, or raise config.maxPayloadSize (${responseBody}), see https://telefunc.com/maxPayloadSize`,
+    )
   } else {
     assertUsage(
       statusCode !== 404,
