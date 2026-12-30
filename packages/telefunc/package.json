@@ -18,6 +18,7 @@
     "crossws": "^0.4.17",
     "es-module-lexer": "^1.7.0",
     "magic-string": "^0.30.17",
+    "oxc-parser": "^0.163.0",
     "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
