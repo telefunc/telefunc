@@ -27,11 +27,11 @@ function AnswerDemo({ onEnd }: DemoProps) {
     const { words } = chat[asked.current % chat.length]
     asked.current++
     setIsAnswering(true)
-    send(person, 'question')
+    void send(person, 'question')
     await wait(1000)
     for (const _ of words) {
       await wait(140)
-      send(person, 'word')
+      void send(person, 'word')
     }
     setIsAnswering(false)
   }

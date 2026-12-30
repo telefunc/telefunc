@@ -56,7 +56,7 @@ class Game {
   /** Runs the game of `room` on this server. It goes on from the host's `meta`, which outlives a server. */
   static run(room: GameRoom, host: GameHost): () => void {
     const game = new Game(room, host)
-    void game.run()
+    void game.play()
     return () => game.stop()
   }
 
@@ -85,7 +85,7 @@ class Game {
 
   // The course of a game
 
-  private async run(): Promise<void> {
+  private async play(): Promise<void> {
     while (!this.isOver) {
       for (let round = this.state.round; round <= this.state.rounds; round++) await this.playRound(round)
       await this.phase('podium', PODIUM_MS)

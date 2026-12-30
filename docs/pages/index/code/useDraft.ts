@@ -43,7 +43,7 @@ function useDraft(ref: RefObject<Element | null>, { script, onSend }: Options) {
   useEffect(() => {
     if (!isActive || isYourTurn) return
     const events = new AbortController()
-    play(events.signal)
+    void play(events.signal)
     return () => events.abort()
   }, [isActive, isYourTurn])
 

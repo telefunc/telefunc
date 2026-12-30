@@ -25,7 +25,7 @@ function useDocument(ref: RefObject<Element | null>, { text: startText, rounds, 
   const latest = useRef(documents)
   latest.current = documents
   const change = (person: number, { text, selection }: State) => {
-    send(person, createEdit(person, latest.current[person], text, selection))
+    void send(person, createEdit(person, latest.current[person], text, selection))
   }
 
   const playedCount = useRef(0)

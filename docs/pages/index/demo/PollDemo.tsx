@@ -27,7 +27,7 @@ function PollDemo({ onEnd }: DemoProps) {
       await wait(2000)
       return 'end'
     }
-    send(OTHERS, { person: OTHERS, place: script[step.current] })
+    void send(OTHERS, { person: OTHERS, place: script[step.current] })
     step.current++
     await wait(1700)
   }

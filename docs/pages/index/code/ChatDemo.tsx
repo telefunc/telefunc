@@ -35,7 +35,7 @@ function ChatDemo({ example }: { example: ChatExample }) {
 
   const post = (from: number, text: string) => {
     sentCount.current++
-    send(from, { id: sentCount.current, from, text })
+    void send(from, { id: sentCount.current, from, text })
   }
 
   /** Types the text letter by letter, and sends it unless the visitor takes over */
@@ -65,7 +65,7 @@ function ChatDemo({ example }: { example: ChatExample }) {
   useEffect(() => {
     if (!isActive || isYourTurn) return
     const events = new AbortController()
-    play(events.signal)
+    void play(events.signal)
     return () => events.abort()
   }, [isActive, isYourTurn])
 

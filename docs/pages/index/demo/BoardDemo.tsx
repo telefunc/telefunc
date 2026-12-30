@@ -55,7 +55,7 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
     await wait(1100)
     setCarried(NOTHING_CARRIED.with(person, id))
     setCursor[person](getCursorPosition(column, 0))
-    send(person, { id, column })
+    void send(person, { id, column })
     await wait(900)
     setCarried(NOTHING_CARRIED)
     await wait(1500)
@@ -79,7 +79,7 @@ function BoardDemo({ cardId, isTour, onOpenCard }: DemoProps) {
         otherDrag={teammateDrag}
         onMove={(move) => {
           isTakenOver.current = true
-          send(YOU, move)
+          void send(YOU, move)
         }}
         onOpen={onOpenCard}
         onCursor={(cursor) => setTimeout(setYourCursor, LATENCY, cursor)}
