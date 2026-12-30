@@ -102,7 +102,7 @@ room.onPresence((people) => {
 
 Call it on every move: the room sends the latest value about 30 times a second. It works just as well for a selection, or for "Ana is typing".
 
-## Decide what people can do
+## Decide what people can do{#control-who-can-join-and-post}
 
 A page can do only what you allow. In an app with accounts, join on the server, so that nobody can pretend to be someone else:
 
@@ -262,7 +262,7 @@ me.onLeave((err) => {
 
 To keep someone out, check the ban in `canRead()` before returning the room.
 
-## Leave or close a room
+## Leave or close a room{#close-a-room}
 
 - **Leave:** `await me.leave()`, or close the tab.
 - **Close it for everyone:** `await Room.close('lobby')` on the server.

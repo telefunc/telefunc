@@ -107,7 +107,7 @@ await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst()
 await sql`select * from todos`.execute(db).live()
 ```
 
-## 4. Show it
+## 4. Show it{#tanstack-query}
 
 With [TanStack Query](https://tanstack.com/query), wrap your function with `watch()`. The same `watch()` works with React, Vue, Solid, Svelte and Angular. In React, install `@tanstack/react-query` and <Link href="/realtime#3-watch-it-in-the-browser">add the provider</Link>.
 
