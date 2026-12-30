@@ -4,6 +4,7 @@ export { applyPreview }
 
 import type { ConfigEnv } from 'vite'
 
+// slopzero-ignore deleted-invariant: Astro leaves `isPreview` out, and `assertViteVersion()` checks the version
 function isDevCheck(configEnv: ConfigEnv): boolean {
   const { isPreview, command } = configEnv
   return command === 'serve' && !isPreview
