@@ -4,10 +4,11 @@ export type { CallKind }
 import type { Readable } from 'node:stream'
 import { markErrorClass } from '../../../shared/markErrorClass.js'
 import { STATUS_BODY_TOO_LARGE } from '../../../shared/constants.js'
+import { assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { UploadBodyReader } from '../../../wire-protocol/values/server/request/UploadBodyReader.js'
 import type { ServerReviverContext } from '../../../wire-protocol/values/types.js'
-import { textDecoder, textEncoder } from '../../../wire-protocol/wire/envelope.js'
+import { textDecoder } from '../../../wire-protocol/wire/envelope.js'
 import { OversizeFrameError, StreamTruncatedError } from '../../../wire-protocol/wire/FrameReader.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { REQUEST_KIND } from '../../../wire-protocol/wire/requestKind.js'
@@ -99,28 +100,24 @@ function isKnownToFit({ headers }: Request, maxBytes: number): boolean {
 }
 
 /** Reads a too large body to its end too, without keeping it: a page can miss its answer while it still uploads. */
-async function readTextUpTo(maxBytes: number, body: AsyncIterable<unknown>): Promise<string> {
+async function readTextUpTo(maxBytes: number, body: AsyncIterable<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder()
   let text = ''
   let bytes = 0
   for await (const chunk of body) {
-    const chunkBytes = bytesOf(chunk)
-    bytes += chunkBytes.byteLength
-    if (bytes <= maxBytes) text += decoder.decode(chunkBytes, { stream: true })
+    bytes += chunk.byteLength
+    if (bytes <= maxBytes) text += decoder.decode(chunk, { stream: true })
   }
   if (bytes > maxBytes) throw new CallTooLargeError(bytes, maxBytes)
   return text + decoder.decode()
 }
 
-/** A Node body gives text if the app called its `setEncoding()`. */
-function bytesOf(chunk: unknown): Uint8Array {
-  if (typeof chunk === 'string') return textEncoder.encode(chunk)
-  if (chunk instanceof Uint8Array) return chunk
-  throw new TypeError('Received non-Uint8Array chunk')
-}
-
 /** `request` has no body where a Node adapter passes `readable`. */
 function bodyOf({ request, readable }: CallRequest): Readable | ReadableStream<Uint8Array<ArrayBuffer>> {
+  assertUsage(
+    !readable?.readableEncoding,
+    'Telefunc reads the request as bytes: remove the call to `req.setEncoding()`.',
+  )
   const body = readable ?? request.body
   assertProtocol(body !== null, 'the request has no body')
   return body
