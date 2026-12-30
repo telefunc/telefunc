@@ -31,6 +31,8 @@ else openTeam(team)
 // src/getSignedInUser.ts
 // Environment: server
 
+import { Abort, getContext } from 'telefunc'
+
 export function getSignedInUser() {
   const { user } = getContext()
   if (!user) throw Abort('signed-out') // [!code highlight]
@@ -40,6 +42,8 @@ export function getSignedInUser() {
 
 ```ts
 // Environment: client
+
+import { Abort } from 'telefunc/client'
 
 try {
   await onLoad()
@@ -77,7 +81,5 @@ try {
 | An argument <Link href="/validation">doesn't fit</Link>, so your function doesn't run | Throws a `ShieldValidationError`, with the messages of your schema in `err.issues` |
 | Any other error | Throws an `Error` without details |
 | The browser can't reach your server | Throws a `NetworkError` |
-
-You import `Abort`, `ShieldValidationError` and `NetworkError` from `telefunc/client`.
 
 Next, <Link href="/realtime">keep the list in sync across tabs</Link>.
