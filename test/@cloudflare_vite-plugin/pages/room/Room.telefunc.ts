@@ -1,6 +1,7 @@
 export {
   onRoomRoundTrip,
   onOrderChannels,
+  onSubscribed,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -60,6 +61,11 @@ async function onOrderChannels(id: string) {
   const room = await Room.getOrCreate<Record<string, never>, { name: string }, Numbered>(`order:${id}`)
   Room.allow(room, { join: true, publish: true })
   return { channel: new BroadcastChannel<Numbered>({ key: `order:${id}` }), room }
+}
+
+/** Runs once what the page subscribed to before the call is in effect. */
+async function onSubscribed() {
+  return 'subscribed'
 }
 
 async function onJoinRoom(id: string) {

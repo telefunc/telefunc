@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onRoomRoundTrip,
   onOrderChannels,
+  onSubscribed,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -86,7 +87,7 @@ function Page() {
         channels.current = { channel, room }
         channel.subscribe(({ from, n }) => order.current.broadcast.push(`${from}:${n}`))
         room.subscribe(({ from, n }) => order.current.room.push(`${from}:${n}`))
-        return 'subscribed'
+        return onSubscribed()
       })}
       {card('order-publish', async () => {
         if (channels.current === null) throw new Error('Test: order-subscribe comes first')
