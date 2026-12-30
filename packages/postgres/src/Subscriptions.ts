@@ -65,8 +65,8 @@ class Attempt extends DriverAttempt {
     // Connection setup or a read for another subscription may already be in progress.
     const ms = getBroadcastConfig().reconnectTimeout
     this.deadline = performance.now() + ms
-    if (ms) markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
-    else markHandled(this.started.promise)
+    if (ms) void markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
+    else void markHandled(this.started.promise)
   }
 
   ready(): void {
