@@ -24,7 +24,8 @@ function pluginBuildEntry(): Plugin[] {
       writeBundle: {
         handler({ dir }, bundle) {
           const { name, config } = this.environment
-          if (name !== 'ssr' || config.plugins.every((plugin) => plugin.name !== 'nuxt:server-entry')) return
+          const isNuxt = config.plugins.some((plugin) => plugin.name === 'nuxt:server-entry')
+          if (!isNuxt || name !== 'ssr') return
           const entry = Object.values(bundle).find(
             (chunk) => chunk.type === 'chunk' && chunk.facadeModuleId === '\0' + serverEntryVirtualId,
           )

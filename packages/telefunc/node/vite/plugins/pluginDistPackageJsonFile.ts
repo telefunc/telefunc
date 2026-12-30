@@ -9,14 +9,13 @@ export { pluginDistPackageJsonFile }
 
 import type { Plugin } from 'vite'
 import { rollupIsEsm } from '../shared/rollupIsEsm.js'
-import { isViteServerSide_applyToEnvironment } from '../shared/isViteServerSide.js'
 
 function pluginDistPackageJsonFile(): Plugin[] {
   return [
     {
       name: 'telefunc:pluginDistPackageJsonFile',
       apply: 'build',
-      applyToEnvironment: isViteServerSide_applyToEnvironment,
+      applyToEnvironment: (env) => env.config.consumer !== 'client',
       generateBundle: {
         handler(options, bundle) {
           const isEsm = rollupIsEsm(options)
