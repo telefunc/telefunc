@@ -26,8 +26,6 @@ type Owner = {
 class DocStorage {
   /** What the store held last, all of which the doc holds too. */
   private stored: Uint8Array | null = null
-  /** Whether the app had the doc as this server opened it. If it has it no longer, the doc was deleted. */
-  private wasStored = false
   /** When the first edit was made that the store may lack. */
   private unsavedSince: number | null = null
   /** Saves until nothing is left to save. */
@@ -45,19 +43,12 @@ class DocStorage {
     private readonly owner: Owner,
   ) {}
 
-  /** Loads the doc as this server opens it. False where the app deleted it meanwhile. */
-  async open(): Promise<boolean> {
-    const isThere = await this.load()
-    this.wasStored = this.stored !== null
-    return isThere
-  }
-
   /** Gives the doc what is stored of it. False where the app deleted it. */
-  private async load(): Promise<boolean> {
+  async load(): Promise<boolean> {
     const bytes = await raceTimeout(this.store.load(), TIME_LIMIT_MS, () => {
       throw new Error('[@telefunc/yjs] Doc.open() load took over 30 seconds')
     })
-    if (!bytes) return !this.wasStored
+    if (!bytes) return this.stored === null
     if (isSame(bytes, this.stored)) return true
     Y.applyUpdate(this.doc, bytes, DocStorage)
     this.stored = bytes
