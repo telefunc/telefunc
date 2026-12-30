@@ -255,16 +255,22 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
      *  object would forget that as it falls asleep, so it stays awake until then. */
     private connectionBroke = async (server: string): Promise<void> => {
       const until = Date.now() + getBroadcastConfig().reconnectTimeout
-      try {
-        if (!(await broadcast.isHere(this.links, server))) return this.tellEnd(server, 'gone')
-      } catch (error) {
-        console.error(error)
-      }
+      if (await this.isGone(server)) return this.tellEnd(server, 'gone')
       while (!this.servers().hasServer(server) && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
       }
       if (this.servers().hasServer(server)) this.servers().settled(server)
       else await this.tellEnd(server, 'broke')
+    }
+
+    /** A server whose object can't be asked may still be there. */
+    private isGone = async (server: string): Promise<boolean> => {
+      try {
+        return !(await broadcast.isHere(this.links, server))
+      } catch (error) {
+        console.error(error)
+        return false
+      }
     }
 
     private tellEnd = async (server: string, end: ServerEnd): Promise<void> => {
