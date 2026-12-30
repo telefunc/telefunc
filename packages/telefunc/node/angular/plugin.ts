@@ -58,7 +58,8 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
       const watchFiles = [id]
       let contents
       if (server) {
-        const addDependencies = (files: string[]) => watchFiles.push(...files)
+        let addDependencies
+        if (isDev) addDependencies = (files: string[]) => watchFiles.push(...files)
         const result = await transformTelefuncFileServerSide(source, id, { root, extensions, isDev, addDependencies })
         assert(result)
         result.map.sourcesContent = [source]
