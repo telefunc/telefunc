@@ -16,14 +16,14 @@ function telefuncPlugin(nextConfig: NextConfig): NextConfig {
     typeof nextConfig !== 'function',
     'withTelefunc() expects the config object, not a function that returns it.',
   )
-  const { serverExternalPackages, transpilePackages = [], rewrites } = nextConfig
+  const { serverExternalPackages, transpilePackages = [] } = nextConfig
   assertUsage(
     !serverExternalPackages?.includes('telefunc'),
     "Remove 'telefunc' from serverExternalPackages in your Next.js config: Next.js needs to bundle Telefunc.",
   )
   return {
     ...nextConfig,
-    rewrites: () => addRewrite(rewrites),
+    rewrites: () => addRewrite(nextConfig),
     turbopack: addTurbopackRules(nextConfig.turbopack),
     // Without it, the Pages Router doesn't bundle Telefunc
     transpilePackages: [...transpilePackages, 'telefunc'],
@@ -42,9 +42,9 @@ function telefuncPlugin(nextConfig: NextConfig): NextConfig {
 }
 
 /** The page calls `/_telefunc`, and Next.js ignores a folder whose name starts with `_`. */
-async function addRewrite(rewrites: NextConfig['rewrites']) {
+async function addRewrite(nextConfig: NextConfig) {
   const rewrite = { source: '/_telefunc', destination: '/api/telefunc' }
-  const own = (await rewrites?.()) ?? []
+  const own = (await nextConfig.rewrites?.()) ?? []
   if (Array.isArray(own)) return [rewrite, ...own]
   const { afterFiles = [] } = own
   return { ...own, afterFiles: [rewrite, ...afterFiles] }

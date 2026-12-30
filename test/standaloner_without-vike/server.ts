@@ -30,4 +30,5 @@ const server = createServer(async (req, res) => {
   if (req.url === '/status') res.writeHead(200).end('app response')
   else res.writeHead(404).end('Not found')
 })
+telefunc.installWebSocket(server)
 server.listen(3000, () => console.log('Server running at http://localhost:3000'))

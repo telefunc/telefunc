@@ -27,15 +27,17 @@ function handleTelefuncUpgrades(
   }
 
   // Node destroys an upgrade before emit() if there is no listener, even with shouldUpgradeCallback.
-  server.on('upgrade', (_req, socket) => {
-    if (server.listenerCount('upgrade') !== 1) return
+  const refuseUnclaimed = (_req: IncomingMessage, socket: Duplex) => {
+    if (hasOtherListener()) return
     socket.once('finish', socket.destroy)
     socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-  })
+  }
+  const hasOtherListener = () => server.listeners('upgrade').some((listener) => listener !== refuseUnclaimed)
+  server.on('upgrade', refuseUnclaimed)
   if (!hasProp(server, 'shouldUpgradeCallback', 'function')) return
   const own = server.shouldUpgradeCallback
   server.shouldUpgradeCallback = (req: IncomingMessage) => {
-    if (server.listenerCount('upgrade') === 1 && !isTelefuncWebSocketUrl(req.url ?? '')) return false
+    if (!hasOtherListener() && !isTelefuncWebSocketUrl(req.url ?? '')) return false
     return own.call(server, req)
   }
 }

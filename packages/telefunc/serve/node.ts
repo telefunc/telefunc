@@ -21,6 +21,7 @@ import { handleTelefuncUpgrades, type HttpServer } from '../workarounds/nodeShou
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
 import { acceptsWebSocket, isTelefuncRequest, toResponse } from './shared.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
 
@@ -107,14 +108,25 @@ function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends
 
 // A framework creates the server without handing it to the app, so the first call shows which server it is.
 function installWebSocketOnFirstCall(): void {
-  subscribe('http.server.request.start', (message) => {
+  const onHttp1 = (message: unknown) => {
     const { request, server } = message as { request: IncomingMessage; server: HttpServer }
-    if (globalObject.registeredServers.has(server)) return
-    const url = request.url ?? ''
-    if (request.method !== 'POST' && !url.includes('?')) return
-    const isCall = isTelefuncHttpRequest(url, REQUEST_KIND_HEADER in request.headers)
-    if (isCall || isTelefuncWebSocketUrl(url)) installWebSocket(server)
+    installWebSocketOnCall(server, request.method, request.url, request.headers)
+  }
+  subscribe('http.server.request.start', onHttp1)
+  // Next.js loads this module only once the first call has started.
+  subscribe('http.server.response.finish', onHttp1)
+  subscribe('http2.server.stream.start', (message) => {
+    const { stream, headers } = message as { stream: ServerHttp2Stream; headers: IncomingHttpHeaders }
+    const { server } = stream.session as ServerHttp2Session
+    installWebSocketOnCall(server, headers[':method'], headers[':path'], headers)
   })
+}
+
+function installWebSocketOnCall(server: HttpServer, method = '', url = '', headers: IncomingHttpHeaders): void {
+  if (globalObject.registeredServers.has(server)) return
+  if (method !== 'POST' && !url.includes('?')) return
+  const isCall = isTelefuncHttpRequest(url, REQUEST_KIND_HEADER in headers)
+  if (isCall || isTelefuncWebSocketUrl(url)) installWebSocket(server)
 }
 
 function installWebSocket(server: HttpServerOrWrapper): void {
