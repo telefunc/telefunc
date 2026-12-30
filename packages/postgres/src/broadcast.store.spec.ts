@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import pg from 'pg'
 import postgres from 'postgres'
 import postgres3 from 'postgres3'
 import { config } from 'telefunc'
@@ -9,29 +10,39 @@ import { forwarder } from '../../redis/test/forwarder.js'
 for (const { host, version } of stores) {
   describe(`Postgres ${version}`, () => {
     it('starts two servers on an empty database and keeps one order across text and binary', async () => {
-      const app = pool(host)
-      await app.query('drop schema if exists telefunc cascade')
-      const a = backend(app)
-      const b = backend(app)
+      await pool(host).query('drop schema if exists telefunc cascade')
+      const proxy = await forwarder()
+      proxy.to(host, 5432)
+      const app = new pg.Pool({ host: '127.0.0.1', port: proxy.port, user: 'postgres', password: 'test' })
+      const reader = backend(app)
+      const writer = backend(pool(host))
+      await app.end()
       const key = "a'\\\0🐈"
       const text = { key, kind: 'text' } as const
       const binary = { key, kind: 'binary' } as const
       const got: unknown[] = []
       const listener = { deliver: (payload: unknown) => got.push(payload) }
-      const other = b.subscribe(text, listener, 'remote')
-      const here = a.subscribe(binary, listener, 'local')
-      const bytes = new Uint8Array([0, 255])
-      const first = a.publish(binary, bytes)
-      bytes.fill(1)
-      await ready(other)
-      const next = await a.publish(text, 'one')
-      expect(next.seq).toBeGreaterThan((await first).seq)
-      await vi.waitFor(() => expect(got).toHaveLength(2))
-      expect(got).toContainEqual(new Uint8Array([0, 255]))
-      expect(got).toContain('one')
-      expect(app.totalCount).toBe(app.idleCount)
-      await here.unsubscribe()
-      await other.unsubscribe()
+      const words = reader.subscribe(text, listener, 'page')
+      const data = reader.subscribe(binary, listener, 'page')
+      try {
+        const bytes = new Uint8Array([0, 255])
+        const first = reader.publish(binary, bytes)
+        bytes.fill(1)
+        await Promise.all([writer.connection.listen(), ready(words), ready(data)])
+        await vi.waitFor(() => expect(got).toEqual([new Uint8Array([0, 255])]))
+        proxy.hold('toStore')
+        const next = await writer.publish(text, 'one')
+        expect(next.seq).toBeGreaterThan((await first).seq)
+        await proxy.until(() => proxy.waiting('toStore'))
+        await writer.publish(binary, bytes)
+        await writer.publish(text, 'three')
+        proxy.flow('toStore')
+        await vi.waitFor(() => expect(got.slice(1)).toEqual(['one', bytes, 'three']))
+      } finally {
+        await words.unsubscribe()
+        await data.unsubscribe()
+        proxy.close()
+      }
     })
 
     it('releases the listener when the last subscription ends before LISTEN', async () => {

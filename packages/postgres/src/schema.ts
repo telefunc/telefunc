@@ -105,7 +105,7 @@ begin
   end if;
   insert into telefunc.lanes(name, inc, lane, member, track, channels)
     select distinct on (f->>'name') f->>'name', f->>'inc', f->>'lane', f->>'member', f->>'track',
-      array(select jsonb_array_elements_text(coalesce(f->'routes', f->'channels')))
+      array(select jsonb_array_elements_text(f->'channels'))
     from jsonb_array_elements(frames) f where f ? 'name'
     on conflict do nothing;
 

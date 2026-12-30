@@ -19,7 +19,6 @@ const MAX_BYTES = 28 * 1024 * 1024
 type Frame = {
   name: string
   channels: string[]
-  routes?: string[]
   kind: Kind
   lossy: boolean
   token?: string
