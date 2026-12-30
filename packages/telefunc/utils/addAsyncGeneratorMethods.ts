@@ -1,9 +1,8 @@
-export { addAsyncGeneratorMethods }
+export { addAsyncGeneratorMethods, resolveGenerator }
 
 import { createDeferred } from './createDeferred.js'
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { objectAssign } from './objectAssign.js'
-import { toAsyncGenerator } from './toAsyncGenerator.js'
 
 /** Gives `promise` the methods of the async generator that `getGenerator()` resolves to, so `for await...of` and
  *  `.next()` work on it without an intermediate `await`. A `.return()` before `promise` settles ends it at once: it
@@ -63,4 +62,13 @@ function addAsyncGeneratorMethods(
 function resolveGenerator(promise: Promise<unknown>): () => Promise<AsyncGenerator<unknown>> {
   let generator: Promise<AsyncGenerator<unknown>> | undefined
   return () => (generator ??= promise.then(toAsyncGenerator))
+}
+
+/** What a call resolved to, as an async generator. Any other value is given once: Solid iterates over a call's promise,
+ *  because it has `Symbol.asyncIterator`. */
+function toAsyncGenerator(value: unknown): AsyncGenerator<unknown> {
+  if (isAsyncGenerator(value)) return value
+  return (async function* () {
+    yield value
+  })()
 }
