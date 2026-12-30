@@ -7,9 +7,9 @@ import { parseResponse } from '../../wire-protocol/values/client/response/parse.
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import type { LazyResponseTypes } from '../extensions.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
-import { throwAbortError, throwBugError } from './errors.js'
+import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
-import { type ShieldIssue, ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
@@ -105,8 +105,7 @@ async function makeHttpRequest(callContext: {
   } else if (statusCode === STATUS_CODE_SHIELD_VALIDATION_ERROR) {
     const issues = parseShieldIssues(await response.text())
     assertUsage(issues, wrongInstallation({ method, callContext }))
-    const message = `${STATUS_BODY_SHIELD_VALIDATION_ERROR} — see server logs (if enabled: https://telefunc.com/log)`
-    throw new ShieldValidationError(message, issues)
+    throw makeShieldError(issues)
   } else if (STATUS_CODES_SERVER_AWAY.has(statusCode)) {
     throw new ConnectionError()
   } else if (statusCode === STATUS_CODE_MALFORMED_REQUEST) {
