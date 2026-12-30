@@ -13,8 +13,7 @@ import { checkArguments, getTelefunctionType, telefunctionShields, type Shield }
 const fromServer = { has: () => true }
 
 function wrapTelefunction(shield: Shield) {
-  // It keeps what else the app put on the function
-  const telefunction = new Proxy(shield.handler, { apply: (_handler, _this, args) => callFromServer(shield, args) })
+  const telefunction = (...args: unknown[]) => callFromServer(shield, args)
   telefunctionShields.set(telefunction, shield)
   return telefunction
 }
