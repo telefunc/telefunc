@@ -45,7 +45,16 @@ for (const { host, version } of stores) {
         await writer.publish(text, 'three')
         proxy.flow('toStore')
         await vi.waitFor(() => expect(got.slice(1)).toEqual(['one', bytes, 'three']))
+
+        config.broadcast = { maxKeyMemory: 2048, onDeliveryLost: () => got.push('gap') }
+        proxy.to('')
+        await vi.waitFor(() => expect(words.state()).toBe('away'))
+        await Promise.all([writer.publish(text, 'x'.repeat(4096)), writer.publish(binary, bytes)])
+        proxy.to(host, 5432)
+        await vi.waitFor(() => expect(data.state()).toBe('ready'), 5000)
+        expect(got.slice(4)).toEqual(['gap', bytes])
       } finally {
+        config.broadcast = {}
         await words.unsubscribe()
         await data.unsubscribe()
         proxy.close()

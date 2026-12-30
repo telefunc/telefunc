@@ -39,6 +39,7 @@ type Message = OrderingInfo & {
   id: string
   kind: Kind
   previous: number
+  previousOther: number | null
   lossy: boolean
   token: string | null
   payload: string
@@ -85,7 +86,7 @@ class Attempt extends DriverAttempt {
   }
 
   gap(): void {
-    if (this.state() === 'gapped') return
+    if (this.state() === 'gapped' || this.state() === 'closed') return
     this.failDeliveries()
     this.source.reportGap()
     this.transition('gapped')
@@ -371,7 +372,17 @@ class Subscriptions {
       )
       matches.set(lane.id + lane.kind, attempts)
     }
-    for (const frame of page.messages) this.deliver(frame, matches.get(frame.id + frame.kind) ?? [])
+    for (const frame of page.messages) {
+      // A channel listening to both kinds must learn of either gap before its next callback.
+      if (frame.previousOther !== null) {
+        let other = 'text'
+        if (frame.kind === 'text') other = 'binary'
+        for (const attempt of matches.get(frame.id + other) ?? []) {
+          if ((attempt.marks.get(frame.id)?.reliable ?? 0) < frame.previousOther) attempt.gap()
+        }
+      }
+      this.deliver(frame, matches.get(frame.id + frame.kind) ?? [])
+    }
     if (page.more) return
     for (const lane of page.lanes) this.finish(lane, matches.get(lane.id + lane.kind) ?? [])
   }

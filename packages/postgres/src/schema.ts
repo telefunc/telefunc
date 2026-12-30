@@ -29,6 +29,7 @@ create unlogged table telefunc.messages (
   kind text not null,
   sent_at bigint not null,
   previous bigint not null,
+  previous_other bigint,
   lossy boolean not null,
   token uuid,
   payload bytea not null,
@@ -117,16 +118,24 @@ begin
       -- Control readers use consecutive numbers to tell when to repair the roster.
       case when l.lane = 'control' then l.seq else greatest(l.seq, moment - 1) end
         + row_number() over (partition by l.id order by ordinality) as seq,
-      coalesce((l.reliable->>(f->>'kind'))::bigint, 0) as previous
+      l.reliable
     from jsonb_array_elements(frames) with ordinality as input(f, ordinality)
     left join telefunc.lanes l on l.name = f->>'name'
   ), written as (
     insert into telefunc.messages
       select id, seq, kind, sent_at,
         coalesce(max(seq) filter (where not lossy) over
-          (partition by id, kind order by seq rows between unbounded preceding and 1 preceding), previous), lossy,
-        (f->>'token')::uuid, decode(f->>'payload', 'base64'), sent_at + keep, sent_at + greatest(10000, keep)
+          (partition by id, kind order by seq rows between unbounded preceding and 1 preceding),
+          (reliable->>kind)::bigint, 0),
+        case kind
+          when 'text' then coalesce(max(seq) filter (where kind = 'binary' and not lossy) over earlier,
+            (reliable->>'binary')::bigint)
+          when 'binary' then coalesce(max(seq) filter (where kind = 'text' and not lossy) over earlier,
+            (reliable->>'text')::bigint)
+        end,
+        lossy, (f->>'token')::uuid, decode(f->>'payload', 'base64'), sent_at + keep, sent_at + greatest(10000, keep)
       from numbered where id is not null
+      window earlier as (partition by id order by seq rows between unbounded preceding and 1 preceding)
   ), last_in_lane as (
     select id, max(seq) as seq, max(sent_at) as sent_at, greatest(replay_ms, ${MIN_HISTORY}) as horizon,
       jsonb_object_agg(kind, seq order by seq) filter (where not lossy) as reliable,
@@ -256,7 +265,8 @@ select json_build_object(
   'more', (select count(*) from candidates) > (select count(*) from page),
   'messages', array(
     select json_build_object('id', m.lane::text, 'seq', m.seq, 'kind', m.kind, 'timestamp', m.sent_at,
-      'previous', m.previous, 'lossy', m.lossy, 'token', m.token, 'payload', encode(m.payload, 'base64'))
+      'previous', m.previous, 'previousOther', m.previous_other, 'lossy', m.lossy,
+      'token', m.token, 'payload', encode(m.payload, 'base64'))
     from page join telefunc.messages m using (lane, seq) order by m.seq, m.lane
   )
 ) as value`
