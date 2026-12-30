@@ -92,8 +92,8 @@ function get<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
-async function get(id: string, options?: RoomGetOptions): Promise<Room> {
+>(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres> | null>
+async function get(id: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail'], 'Room.get()')
   const tail = options?.tail === true
   return await withStatics((statics) => statics.get(id, tail))

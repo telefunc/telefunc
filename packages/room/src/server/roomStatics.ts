@@ -123,12 +123,19 @@ async function createRoom(id: string, options: NormalizedRoomOptions): Promise<R
   return result.room
 }
 
-async function getRoom(id: string, tail: boolean): Promise<Room> {
+async function getRoom(id: string, tail: boolean): Promise<Room | null> {
   // One account of the call's writes: the reap of a lapsed lease that opening the room may do.
   return await getRoomPlane().call(async (store) => {
-    const room = await openRoom(store, await requireRoom(store, id))
-    if (tail) await ServerRoom.handleOf(room).startTail()
-    return room
+    const found = await findRoom(store, id)
+    if (found === null) return null
+    try {
+      const room = await openRoom(store, found)
+      if (tail) await ServerRoom.handleOf(room).startTail()
+      return room
+    } catch (error) {
+      if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null
+      throw error
+    }
   })
 }
 

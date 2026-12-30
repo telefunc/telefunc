@@ -466,7 +466,7 @@ Server-side.
 | Method | Description |
 |---|---|
 | `Room.create(id, options?)` | Create a room. Throws if it exists. |
-| `Room.get(id, { tail? }?)` | Get a room by ID or throw if it doesn't exist. |
+| `Room.get(id, { tail? }?)` | Get a room by ID, or `null` if it doesn't exist. |
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
 | `Room.host(room, run)` | Run `run(room, host)` on <Link href="#run-a-game-loop-or-a-bot-on-the-server">one server at a time</Link>. Returns the host. |
