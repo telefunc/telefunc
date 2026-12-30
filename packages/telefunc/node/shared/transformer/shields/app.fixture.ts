@@ -8,7 +8,8 @@ import { afterAll } from 'vitest'
 import { toPosixPath } from '../../../../utils/path.js'
 import { useProgram } from './compiler/Compiler.js'
 import { closeCompiler } from './compiler/compilers.js'
-import { generateShields } from './generateShields.js'
+import { transformTelefuncFileServerSide } from '../transformTelefuncFileServerSide.js'
+import { assert } from '../../../../utils/assert.js'
 
 const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(import.meta.dirname, '../../../../.shields-')))
 const app = { root: toPosixPath(directory), extensions: [] }
@@ -31,26 +32,22 @@ function write(file: string, content: string): void {
   fs.writeFileSync(path.posix.join(app.root, file), content)
 }
 
-function generate(file: string, dependencies: string[] = [], names: string[] = []): Promise<string> {
-  return generateShields({
-    telefuncFile: path.posix.join(app.root, file),
-    exportList: names.map((exportName) => ({ exportName, localName: null })),
-    app,
-    addDependencies: (files) => dependencies.push(...files),
-  })
+async function generate(file: string, dependencies: string[] = []) {
+  const id = path.posix.join(app.root, file)
+  const src = fs.readFileSync(id, 'utf8')
+  const add = (files: string[]) => dependencies.push(...files)
+  const result = await transformTelefuncFileServerSide(src, id, app.root, true, add)
+  assert(result)
+  return result.code
 }
 
-/** What the telefunc file exports, once its shields are set as the build does */
 async function load(file: string, dependencies: string[] = []) {
-  const exported = await import(pathToFileURL(path.posix.join(app.root, file)).href)
-  const names = Object.keys(exported).filter((name) => name !== 'default')
-  const code = await generate(file, dependencies, names)
-  await importCode(`import { ${names.join(', ')} } from './${file}'\n${code}`)
-  return exported
+  const code = await generate(file, dependencies)
+  return importCode(code, path.posix.dirname(file))
 }
 
-function importCode(code: string) {
-  const file = `.install-${randomUUID()}.ts`
+function importCode(code: string, folder = '.') {
+  const file = path.posix.join(folder, `.install-${randomUUID()}.ts`)
   write(file, code)
   return import(pathToFileURL(path.posix.join(app.root, file)).href)
 }

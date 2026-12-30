@@ -17,7 +17,6 @@ import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { checkCall } from './shield/checkCall.js'
-import { getTelefunctionType, isUnchecked } from './shield/telefunctionTypes.js'
 import { ShieldRefusal } from './shield/ShieldRefusal.js'
 import { getServerConfig } from './serverConfig.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
@@ -359,8 +358,8 @@ async function runTelefunc_(
 
     const { telefunction, telefunctionName, telefuncFilePath } = runContext
     const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, shields }
-    const { handler, args } = await restoreContext(runContext.context, () => checkCall(call))
-    objectAssign(runContext, { handler, telefunctionArgs: args })
+    const accepted = await restoreContext(runContext.context, () => checkCall(call))
+    objectAssign(runContext, accepted)
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
@@ -381,11 +380,6 @@ async function runTelefunc_(
   if (runContext.telefunctionHasErrored) throw runContext.telefunctionTopLevelError
 
   {
-    const { telefunction } = runContext
-    objectAssign(runContext, {
-      resultType: getTelefunctionType(telefunction)?.getShield('return'),
-      isUnchecked: isUnchecked(telefunction),
-    })
     const result = serializeTelefunctionResult(runContext)
 
     if (result.type === 'streaming') {

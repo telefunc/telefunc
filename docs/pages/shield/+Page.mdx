@@ -76,6 +76,8 @@ export async function hello({ name }: { name: string }) {
 }
 ```
 
+These checks also run when your server calls a telefunction directly, so `await hello({ name: 42 })` throws `ShieldValidationError` there too.
+
 If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
 Telefunc also checks what the client sends through typed <Link href="/stream">callbacks, channels and streams</Link>.
