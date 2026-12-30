@@ -1,6 +1,7 @@
 import { docker } from '../test/setup.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, inject, it, vi } from 'vitest'
+import postgres from 'postgres'
 import { config } from 'telefunc'
 import { forwarder } from '../../redis/test/forwarder.js'
 import { backend, pool, ready, stores } from '../test/stores.js'
@@ -79,6 +80,32 @@ for (const { host, version } of stores) {
     })
   })
 }
+
+it('releases waiting publishes when a Postgres.js listener stops answering', async () => {
+  const store = stores[0]
+  if (!store) throw new Error('No database')
+  const proxy = await forwarder()
+  proxy.to(store.host, 5432)
+  const app = postgres({ host: '127.0.0.1', port: proxy.port, user: 'postgres', password: 'test' })
+  const server = backend(app)
+  await app.end()
+  const route = { key: 'held', kind: 'text' } as const
+  const active = server.subscribe({ ...route, key: 'active' }, { deliver() {} }, 'active')
+  try {
+    await ready(active)
+    config.broadcast = { reconnectTimeout: 500 }
+    proxy.hold('toClient')
+    server.subscribe(route, { deliver() {} }, 'waiting')
+    const sent = server.publish(route, 'blocked')
+    await expect(sent).rejects.toMatchObject({ outcome: 'not-run' })
+    proxy.flow('toClient')
+    await vi.waitFor(() => expect(active.state()).toBe('ready'), 5000)
+    await server.publish(route, 'back')
+  } finally {
+    await active.unsubscribe()
+    proxy.close()
+  }
+}, 10_000)
 
 it('refuses a transaction pool that does not keep a listening session', async () => {
   const store = stores.at(-1)

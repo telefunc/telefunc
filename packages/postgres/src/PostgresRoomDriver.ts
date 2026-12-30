@@ -361,38 +361,33 @@ class PostgresRoomDriver implements RoomDriver {
 
   async dropIncarnation(roomId: string, inc: string): Promise<void> {
     const room = encodeURIComponent(roomId)
-    await this.connection.query(
-      'select telefunc.drop_incarnation($1, $2, $3)',
-      [room, inc, endChannel(room, inc)],
-      true,
-    )
+    await this.connection.execute('select telefunc.drop_incarnation($1, $2, $3)', [room, inc, endChannel(room, inc)])
   }
 
   async directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
-    await this.connection.query(
+    await this.connection.execute(
       `
       insert into telefunc.directory(room, tag, check_at) values ($1, $2,
         case when $3::text <> 'Infinity' then greatest($3::text::bigint, telefunc.milliseconds() + $4::bigint) end)
       on conflict (room) do update set tag = excluded.tag, version = excluded.version, check_at = excluded.check_at`,
       [encodeURIComponent(roomId), incTag, String(checkAt), String(minDelayMs)],
-      true,
     )
   }
 
   async directoryDelete(roomId: string, version: string): Promise<void> {
-    await this.connection.query(
-      'delete from telefunc.directory where room = $1 and version = $2',
-      [encodeURIComponent(roomId), version],
-      true,
-    )
+    await this.connection.execute('delete from telefunc.directory where room = $1 and version = $2', [
+      encodeURIComponent(roomId),
+      version,
+    ])
   }
 
   async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
-    return this.connection.query(
-      `
-      select json_build_object('incTag', tag, 'version', version) as value from telefunc.directory where room = $1`,
+    const entry = await this.connection.query<Omit<DirectoryEntry, 'roomId'> | null>(
+      `select (select json_build_object('incTag', tag, 'version', version)
+        from telefunc.directory where room = $1) as value`,
       [encodeURIComponent(roomId)],
     )
+    return entry ?? undefined
   }
 
   async directoryList(prefix: string, cursor?: string): Promise<DirectoryPage> {

@@ -60,22 +60,38 @@ class Connection {
   constructor(private readonly clients: Clients) {}
 
   async query<T>(statement: string, args: (string | null)[] = [], writing = false): Promise<T> {
-    if (!this.installed) await this.listen()
+    if (!this.installed) await this.open()
     const pool = await this.commands()
     try {
-      return await raceTimeout(pool.query<T>(statement, args), 15_000, () => {
-        throw failure(null, writing)
-      })
+      return await pool.query<T>(statement, args)
     } catch (error) {
       throw failure(error, writing)
     }
   }
 
-  private commands(): Promise<Session> {
+  async execute(statement: string, args: (string | null)[]): Promise<void> {
+    if (!this.installed) await this.open()
+    const pool = await this.commands()
+    try {
+      await pool.execute(statement, args)
+    } catch (error) {
+      throw failure(error, true)
+    }
+  }
+
+  private async commands(): Promise<Session> {
+    const current = this.pool
+    if (current && (await current).closed && this.pool === current) this.pool = undefined
     return (this.pool ??= this.clients.open())
   }
 
   async listen(): Promise<Session> {
+    const session = await this.open()
+    clearTimeout(this.idle)
+    return session
+  }
+
+  private async open(): Promise<Session> {
     if (this.listener) return this.listener
     this.opening ??= this.connect()
     try {
@@ -90,9 +106,9 @@ class Connection {
   private async connect(): Promise<Session> {
     const pool = await this.commands()
     if (!this.installed) {
-      await pool.query(schema)
+      await pool.execute(schema)
       // A retry can distinguish a lost first request from a database crash that erased its answer.
-      await pool.query(
+      await pool.execute(
         'insert into telefunc.senders values ($1, 0, null, telefunc.milliseconds() + 60000) on conflict do nothing',
         [this.server],
       )
@@ -117,7 +133,7 @@ class Connection {
       this.listener = session
       this.installed = true
       this.collectLater()
-      this.release()
+      this.idle = unrefTimer(setTimeout(() => this.disconnect(), 0))
       return session
     } catch (error) {
       await session.close()
@@ -126,27 +142,18 @@ class Connection {
   }
 
   private async probe(session: Session, pool: Session, probe: string, heard: Promise<void>): Promise<void> {
-    await session.query(`listen ${probe}`)
+    await session.execute(`listen ${probe}`)
     const pid = await session.query<number>('select pg_backend_pid() as value')
     const other = await pool.query<number>('select pg_backend_pid() as value, pg_notify($1, $2)', [probe, ''])
     if (pid === other) throw usageError(DIRECT)
     await raceTimeout(heard, 2000, () => {
       throw usageError(DIRECT)
     })
-    await session.query(`unlisten ${probe}`)
-  }
-
-  hold(): void {
-    clearTimeout(this.idle)
-  }
-
-  release(): void {
-    this.hold()
-    this.idle = unrefTimer(setTimeout(() => this.disconnect(), 10_000))
+    await session.execute(`unlisten ${probe}`)
   }
 
   disconnect(): void {
-    this.hold()
+    clearTimeout(this.idle)
     const session = this.listener
     this.listener = undefined
     if (!session) return

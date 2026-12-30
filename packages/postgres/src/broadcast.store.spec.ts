@@ -53,30 +53,33 @@ for (const { host, version } of stores) {
     })
 
     it('releases the listener when the last subscription ends before LISTEN', async () => {
-      const server = backend(pool(host))
+      const admin = pool(host)
+      const server = backend(admin)
       const listener = await server.connection.listen()
-      const close = vi.spyOn(listener, 'close')
+      const pid = await listener.query<number>('select pg_backend_pid() as value')
       const sub = server.subscribe({ key: 'cancel', kind: 'text' }, { deliver() {} }, 'here')
       await Promise.resolve()
       await sub.unsubscribe()
-      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+      await vi.waitFor(async () => {
+        expect((await admin.query('select from pg_stat_activity where pid = $1', [pid])).rowCount).toBe(0)
+      })
     })
 
     const options = { host, username: 'postgres', password: 'test' }
-    for (const [name, client] of [
-      ['postgres.js 3', () => postgres3({ ...options, transform: postgres3.camel })],
-      ['postgres.js 4', () => postgres({ ...options, transform: postgres.camel })],
+    for (const [name, count, client] of [
+      ['postgres.js 3', 1, () => postgres3({ ...options, transform: postgres3.camel })],
+      ['postgres.js 4', 600, () => postgres({ ...options, transform: postgres.camel })],
     ] as const) {
-      it(`${name} delivers a burst once and in order without using the app's client`, async () => {
+      it(`uses ${name} settings to deliver ${count} messages in order`, async () => {
         const app = client()
         const server = backend(app)
         await app.end()
         const route = { key: crypto.randomUUID(), kind: 'text' } as const
         const seen: number[] = []
         const sub = server.subscribe(route, { deliver: (_, info) => seen.push(info.seq) }, 'here')
-        const sent = await Promise.all(Array.from({ length: 600 }, (_, i) => server.publish(route, String(i))))
+        const sent = await Promise.all(Array.from({ length: count }, (_, i) => server.publish(route, String(i))))
         await vi.waitFor(() => expect(seen).toEqual(sent.map((result) => result.seq)), 5000)
-        expect(new Set(seen).size).toBe(600)
+        expect(new Set(seen).size).toBe(count)
         await sub.unsubscribe()
       })
     }

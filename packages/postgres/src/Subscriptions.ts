@@ -244,18 +244,21 @@ class Subscriptions {
 
   private async update(): Promise<void> {
     const session = await this.connection.listen()
-    this.connection.hold()
     const generation = this.generation
     const pending = [...this.all()].filter((a) => a.ending || a.state() !== 'ready')
-    await this.changeChannels(session)
+    let deadline = Infinity
+    for (const attempt of this.starting) deadline = Math.min(deadline, attempt.deadline)
+    if (!getBroadcastConfig().reconnectTimeout) deadline = Infinity
+    await this.changeChannels(session, deadline)
     if (this.generation !== generation || !pending.length) return
     for (const attempt of pending) attempt.ending = false
     const names = pending.map((a) => a.source.channel)
     const ends = pending.map((a) => a.source.endChannel).filter(Boolean)
-    const result = await session.query<{ lanes: Start[]; rooms: Record<string, string> | null }>(starts, [
-      JSON.stringify(names),
-      JSON.stringify(ends),
-    ])
+    const result = await session.query<{ lanes: Start[]; rooms: Record<string, string> | null }>(
+      starts,
+      [JSON.stringify(names), JSON.stringify(ends)],
+      deadline,
+    )
     if (this.generation !== generation) return
     const current = new Set(result.lanes.map((lane) => lane.id))
     const returning = new Set(pending)
@@ -289,7 +292,7 @@ class Subscriptions {
     }
   }
 
-  private async changeChannels(session: Session): Promise<void> {
+  private async changeChannels(session: Session, deadline: number): Promise<void> {
     const routes = new Set(this.byChannel.keys())
     for (const { source } of this.all()) {
       if (source.endChannel) routes.add(source.endChannel)
@@ -299,7 +302,7 @@ class Subscriptions {
     for (const route of routes) if (!this.listening.has(route)) commands.push(`listen ${route}`)
     this.listening.clear()
     for (const route of routes) this.listening.add(route)
-    if (commands.length) await session.query(commands.join(';'))
+    if (commands.length) await session.execute(commands.join(';'), [], deadline)
   }
 
   private start(attempt: Attempt, lane: Start): void {
