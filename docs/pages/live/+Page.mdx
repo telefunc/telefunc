@@ -196,7 +196,7 @@ Every write that goes through the database you wrapped. A migration, `psql` or a
 
 With Nitro and Postgres, include the query parser in the server build. In `vite.config.ts`, change `nitro()` to `nitro({ traceDeps: ['libpg-query*'] })`.
 
-With several servers, add <Link href="/redis">Redis</Link> and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+With several servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
 ### Cloudflare Workers
 

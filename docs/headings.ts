@@ -180,6 +180,11 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Postgres',
+    url: '/postgres',
+  },
+  {
+    level: 2,
     title: 'Redis',
     url: '/redis',
   },

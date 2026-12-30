@@ -217,11 +217,11 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 
 ### What arrives {#delivery}
 
-Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`, and `seq` counts up by one, so a gap tells you that something is missing.
+Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`, and `seq` grows with every message.
 
 To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
 
-With <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects catches up on missed messages within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
+With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects catches up on missed messages within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
 
 ## When the connection drops {#reconnection}
 
@@ -258,7 +258,7 @@ If the channel can't catch up, it closes with a `NetworkError`. Call your telefu
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
-| `BackendError` (`publish()`) | With <Link href="/redis">`@telefunc/redis`</Link>, Redis couldn't run the publish | Open | See <Link href="/redis#errors">Redis errors</Link> |
+| `BackendError` (`publish()`) | Postgres or Redis couldn't run the publish | Open | See <Link href="/redis#errors">its codes</Link> |
 
 After a normal `close()`, `onClose()` gets `null`.
 
@@ -302,7 +302,7 @@ A broadcast channel has the same <Link href="#channel-methods">connection events
 
 Subscriptions and event handlers return a function to stop listening. You can also pass `{ signal }` after the callback to stop on abort.
 
-On the server, `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` also take `onOpen`. It runs each time the subscription takes effect, including after Redis reconnects.
+On the server, `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` also take `onOpen`. It runs each time the subscription takes effect, including after your server reconnects to Postgres or Redis.
 
 ## See also
 

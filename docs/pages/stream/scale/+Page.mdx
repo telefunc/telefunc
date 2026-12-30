@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 One server is enough to start with. When you add a second one, set up two things. Your functions stay as they are.
 
-1. <Link href="/redis">Redis</Link>, so people on different servers share the same rooms, documents, broadcasts and live queries.
+1. <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so people on different servers share the same rooms, documents, broadcasts and live queries. If your app already has a Postgres database, use that. For voice, video or very many messages, use Redis.
 2. <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
 
 Calls that only take and return data need neither. Streams from an `async function*` don't either, unless you set their <Link href="/transport#stream-transport">transport</Link> to `'channel'`. On <Link href="/stream/cloudflare">Cloudflare</Link>, both are done for you.
@@ -84,5 +84,6 @@ In the settings of your Application Load Balancer's target group, turn on **Stic
 
 ## See also
 
+- <Link href="/postgres" />
 - <Link href="/redis" />
 - <Link href="/broadcast-config" />

@@ -1,0 +1,66 @@
+import { Link } from '@brillout/docpress'
+
+**Environment**: server.
+
+When your app runs on several servers, two people in the same <Link href="/room">room</Link> can be connected to different ones. Your Postgres database can bring them together, for rooms, <Link href="/channel#broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link>.
+
+For voice, video or very many messages, use <Link href="/redis">Redis</Link>.
+
+## Install
+
+```bash
+npm install @telefunc/postgres pg
+```
+
+Add it to your server entry, with the same Postgres (version 14 or later) for every server:
+
+```ts
+// server.ts
+// Environment: server
+
+import pg from 'pg'
+import { installPostgres } from '@telefunc/postgres'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+installPostgres(pool)
+```
+
+Telefunc creates its tables in a schema of its own, `telefunc`.
+
+Three things to set up around it:
+
+- **In the connection string:** the direct address of your database. Transaction poolers, such as Supabase's port 6543 and Neon's `-pooler` addresses, don't let Postgres notify your servers.
+- **In Postgres:** up to five more connections per server. Telefunc opens its own and leaves your pool to your app.
+- **In your load balancer:** <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+
+## Use Postgres.js
+
+```bash
+npm install @telefunc/postgres postgres
+```
+
+Pass your [Postgres.js](https://github.com/porsager/postgres) client:
+
+```ts
+// server.ts
+// Environment: server
+
+import postgres from 'postgres'
+import { installPostgres } from '@telefunc/postgres'
+
+const sql = postgres(process.env.DATABASE_URL)
+installPostgres(sql)
+```
+
+## Errors
+
+While Postgres is unreachable, reliable publishes and private messages wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
+
+A message holds up to 28 MiB. For more, send a link to the file.
+
+A send that waited too long rejects with a `BackendError`. Its `code` and `outcome` are the <Link href="/redis#errors">same as with Redis</Link>.
+
+## See also
+
+- <Link href="/stream/scale" />
+- <Link href="/channel#delivery" />

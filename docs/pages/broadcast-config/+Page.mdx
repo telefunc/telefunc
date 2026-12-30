@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-When a server reconnects to <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order. With Redis, Telefunc also sends the reliable messages it queued during the outage.
+When a server reconnects to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order. With Postgres and Redis, Telefunc also sends the reliable messages it queued during the outage.
 
 To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
 
@@ -18,10 +18,10 @@ config.broadcast.reconnectTimeout = 120_000
 | Setting | Default | What it limits |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long to keep messages and wait to send (ms) |
-| `maxMemory` | `'64m'` | Memory per server with Redis, or per key on Cloudflare (capped at `'32m'` there) |
+| `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
 | `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
 
-In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. With Redis, missed messages must fit in half that budget. On Cloudflare, restarting a Durable Object clears the messages it kept in memory.
+In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. With Postgres and Redis, missed messages must fit in half that budget. On Cloudflare, restarting a Durable Object clears the messages it kept in memory.
 
 ## Know when messages were missed
 
@@ -43,7 +43,7 @@ config.broadcast.onDeliveryLost = ({ key, reason }) => {
 
 ## Use your own broker {#custom-transports}
 
-Set `config.broadcast.transport` to carry broadcasts over something other than Redis. <Link href="/room">Rooms</Link> still need Redis or Cloudflare.
+Set `config.broadcast.transport` to carry broadcasts over something else. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare.
 
 ```ts ts-only
 type Receipt = { seq: number; timestamp: number }
