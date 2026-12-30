@@ -11,7 +11,7 @@ const members = new Map<string, LocalParticipant[]>()
 async function onRoomToLoseFrom(roomId: string) {
   await Room.create(roomId)
   members.set(roomId, [await Room.join(roomId, { meta: { name: 'Stays' } })])
-  return allowAll(await Room.get(roomId))
+  return allowAll(present(await Room.get(roomId), 'the room'))
 }
 
 /** The store drops the next message on the room's lanes. */

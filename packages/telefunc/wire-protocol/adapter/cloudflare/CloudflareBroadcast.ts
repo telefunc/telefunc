@@ -27,13 +27,7 @@ import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentBroadcastMember } from './session.js'
 import type { ConnectedServers, ServerHello } from './ConnectedServers.js'
 import type { KeptMessages, Place } from './KeptMessages.js'
-import {
-  ScopeRefused,
-  SERVERS_EXTENSION,
-  serverMethodsOf,
-  type OpenedSocket,
-  type WebSocketEnd,
-} from './ServerConnection.js'
+import { ScopeRefused, serverMethodsOf, type OpenedSocket, type WebSocketEnd } from './ServerConnection.js'
 import { sessionOf } from './serverNames.js'
 import type { SequenceBlocks } from './SequenceBlocks.js'
 import { TransientRetry, carriedError, restoredError, type CarriedError } from './transientRetry.js'

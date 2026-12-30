@@ -53,7 +53,6 @@ On the page, `doc` is a Yjs `Y.Doc`:
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
@@ -65,7 +64,7 @@ export async function mountEditor(docId: string) {
   helloButton.onclick = () => text.insert(0, 'Hello ')
 
   // Call it when the user leaves the document: the last edits are still sent
-  return () => close(doc)
+  return () => doc.leave()
 }
 ```
 
@@ -109,24 +108,38 @@ Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know
 // RichEditor.tsx
 // Environment: client
 
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 import { Connection } from './Connection'
 
-// Render it inside <Suspense>, with key={docId}
-export function RichEditor({ docId }: { docId: string }) {
-  const { data, refetch } = useSuspenseQuery({
-    queryKey: ['doc', docId],
-    queryFn: () => onOpenDoc(docId),
-    staleTime: 'static', // The document stays current by itself
-    gcTime: 0,
-  })
-  const { doc, me } = data
+type Session = Awaited<ReturnType<typeof onOpenDoc>>
 
+// Render it with key={docId}
+export function RichEditor({ docId }: { docId: string }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const opening = useRef<Promise<Session>>(undefined)
+
+  // To open the document, and to reconnect
+  async function open() {
+    opening.current = onOpenDoc(docId)
+    setSession(await opening.current)
+  }
+
+  useEffect(() => {
+    void open()
+    return () => void opening.current?.then(close) // When the user leaves
+  }, [])
+
+  if (!session) return <p>Opening…</p>
+  return <Editor {...session} onReconnect={open} />
+}
+
+function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void }) {
   const awareness = doc.awareness(me)
   const editor = useEditor(
     {
@@ -141,28 +154,11 @@ export function RichEditor({ docId }: { docId: string }) {
 
   return (
     <>
-      <Connection doc={doc} reopen={refetch} />
+      <Connection doc={doc} onReconnect={onReconnect} />
       <EditorContent editor={editor} />
     </>
   )
 }
-```
-
-[TanStack Query](https://tanstack.com/query) drops the data soon after the editor unmounts. Let your app's query client close it then, so that the user goes offline:
-
-```ts
-// queryClient.ts
-// Environment: client
-
-import { QueryClient } from '@tanstack/react-query'
-import { close } from 'telefunc/client'
-
-export const queryClient = new QueryClient()
-
-queryClient.getQueryCache().subscribe(({ type, query }) => {
-  const { data } = query.state
-  if (type === 'removed' && query.queryKey[0] === 'doc' && data) void close(data)
-})
 ```
 
 
@@ -180,12 +176,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { NetworkError } from 'telefunc/client'
 import type { Doc } from '@telefunc/yjs'
 
-export function Connection({ doc, reopen }: { doc: Doc; reopen: () => void }) {
+export function Connection({ doc, onReconnect }: { doc: Doc; onReconnect: () => void }) {
   const [reason, setReason] = useState<Error | null>(null)
   useEffect(() => doc.onClose(setReason), [doc])
   const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
   const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
-  if (isClosed && reason instanceof NetworkError) return <button onClick={() => reopen()}>Reconnect</button>
+  if (isClosed && reason instanceof NetworkError) return <button onClick={onReconnect}>Reconnect</button>
   if (isClosed) return <p>This document was closed.</p>
   if (!isConnected) return <p>You're offline</p>
   return null
@@ -223,7 +219,7 @@ doc.onError(() => toast('Your last change was undone'))
 
 ## Close a document
 
-`Doc.close()` closes a document for everyone. It saves what isn't saved yet, and `save` doesn't run again after it. So close a document before you delete it:
+On a page, `doc.leave()` closes the document for that page only. On your server, `Doc.close()` closes it for everyone, and `Room.close()` closes a room with all its documents. Both save what isn't saved yet, and `save` doesn't run again after them. If a document can't be saved, they throw and leave it open. So close a document before you delete it:
 
 ```ts
 // Editor.telefunc.ts
@@ -233,8 +229,7 @@ export async function onDeleteDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canDelete(user, docId))) throw Abort()
 
-  const room = await Room.getOrCreate(`doc:${docId}`)
-  await Doc.close({ room, name: 'text' })
+  await Doc.close({ room: `doc:${docId}`, name: 'text' })
   await db.docs.delete(docId)
 }
 ```

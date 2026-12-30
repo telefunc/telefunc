@@ -27,23 +27,16 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
         if (!pageEdits.doc._carets.receive(message)) pageEdits.receive(message)
       }),
     )
-    let isClosedByPage = false
-    channel.onClose(
-      whileHeld(pageEdits, (pageEdits, err) => {
-        if (isClosedByPage) err = null
-        connectionEnded(pageEdits, err)
-      }),
-    )
-    const destroy = whileHeld(doc, (doc) => doc.destroy())
+    channel.onClose(whileHeld(pageEdits, connectionEnded))
+    const leave = whileHeld(doc, (doc) => doc.leave())
 
     return {
       value: doc,
       // Yjs compares docs by identity, as in `new UndoManager(doc)`
       unwrapped: true,
       async close() {
-        isClosedByPage = true
-        // Its connection was lost: no call opens it again
-        if (channel.isClosed) destroy()
+        await leave()
+        // Where the app dropped the doc
         await channel.close()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),

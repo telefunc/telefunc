@@ -316,13 +316,15 @@ describe('a `.live()` query whose client leaves while the broker opens its liste
     }
     const stayed = new AbortController()
     const waiting = call(stayed)
-    for (let i = 0; i < 32; i++) {
+    // All calls share the first listener's deadline. Let the clients leave while it still waits.
+    const leave = async () => {
       const client = new AbortController()
       const answered = call(client)
       await new Promise((resolve) => setTimeout(resolve, 12))
       client.abort()
       await answered
     }
+    await Promise.all(Array.from({ length: 32 }, leave))
     await collectGarbage()
     expect(requests.slice(1).filter((request) => request.deref()).length).toBeLessThanOrEqual(1)
     stayed.abort()

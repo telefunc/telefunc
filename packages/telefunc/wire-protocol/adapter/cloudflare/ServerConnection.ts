@@ -389,7 +389,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   takenByOperation: boolean
   /** Up to where it has what came on the scope: null until the scope was taken. */
   last: Place | null = null
-  /** The last run the object told has ended: what still comes of it has no answer, so its sender sends it again. */
+  /** The last run that ended, as the object told. What still comes of it has no answer, so its sender sends it again. */
   private earlierRun: string | null = null
   /** Whether messages came while nobody wanted them, up to the next one. */
   private skipped = false

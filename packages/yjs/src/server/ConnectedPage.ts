@@ -2,7 +2,6 @@ export { ConnectedPage }
 export type { ServerChannel }
 
 import type { ParticipantMeta } from '@telefunc/room'
-import { Abort } from 'telefunc'
 import type { ServerReplacerContext } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
 import * as Y from 'yjs'

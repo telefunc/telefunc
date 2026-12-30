@@ -119,7 +119,7 @@ describe.runIf(runs)("a server whose lease lapsed, as a stopped server's did", (
       const mine = await room.join()
       const theirs = await joinedByAnotherServer(String(admin.options.host), id)
       // The view is caught up: nothing else has the check-in read the roster.
-      const joined = (await Room.get(id)).getParticipants().map((each) => each.id)
+      const joined = (await Room.get(id))?.getParticipants().map((each) => each.id)
       const left: string[] = []
       room.onLeave((participant) => left.push(participant.id))
       const own = await hostingLease(admin, id, mine.id)
