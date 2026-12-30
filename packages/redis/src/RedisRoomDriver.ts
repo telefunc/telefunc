@@ -1,7 +1,7 @@
 export { RedisRoomDriver }
 
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
-import { BackendCall, markHandled } from 'telefunc/__internal'
+import { BackendCall } from 'telefunc/__internal'
 import type {
   CellCounter,
   CellsExchange,
@@ -90,13 +90,13 @@ class RedisRoomDriver implements RoomDriver {
   readonly maxMessageBytes = PUBLISH_MAX_BYTES
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
-  /** By room, its last message with a step before it (`sendAfterStep()`): settled once that one is on its way. */
-  private readonly stepped = new Map<string, Promise<unknown>>()
+  private readonly stepped
   private readonly operations
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
     this.connection = connection
     this.signs = new kit.SignRounds((round) => connection.run(REDIS_COMMANDS.serverSigns, round))
+    this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.applyOperation.bind(this))
     this.kit = kit
   }
@@ -283,7 +283,7 @@ class RedisRoomDriver implements RoomDriver {
     })
   }
 
-  async sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
+  sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
     const queue = headKey(this.connection.prefix, roomId)
     const step = this.connection.sends.send({
       place: () => ({ queue, channels: [], failsOn: [] }),
@@ -294,23 +294,7 @@ class RedisRoomDriver implements RoomDriver {
       message: null,
       kept: null,
     })
-    const before = this.stepped.get(roomId)
-    const sent = this.sendOnceStepped(message, step, before)
-    const started = Promise.allSettled([before, sent])
-    this.stepped.set(roomId, started)
-    await started
-    if (this.stepped.get(roomId) === started) this.stepped.delete(roomId)
-    return await (await sent).sending
-  }
-
-  /** A Cluster can answer a later step first, so each message also waits for the ones before it to start. */
-  private async sendOnceStepped<Done, Sent>(
-    message: SteppedMessage<Done, Sent>,
-    step: Promise<Done>,
-    before: Promise<unknown> | undefined,
-  ): Promise<{ sending: Promise<Sent> }> {
-    const [done] = await Promise.all([step, before])
-    return { sending: markHandled(message.send(done)) }
+    return this.stepped.send(roomId, step, message)
   }
 
   /** A delivered payload is published, and a stored one is also committed,

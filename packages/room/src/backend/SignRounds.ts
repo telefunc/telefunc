@@ -57,8 +57,7 @@ class SignRounds implements ServerSigns {
     }
   }
 
-  /** None while the last one has no answer: The store would answer all that came while it stood
-   *  still at once, and every server would have missed several. */
+  // Overlapping replies after an outage would count as separate missed rounds.
   private async tick(): Promise<void> {
     if (this.isAsking) return
     this.isAsking = true

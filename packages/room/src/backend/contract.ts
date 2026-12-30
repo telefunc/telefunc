@@ -54,6 +54,7 @@ export type {
   RoomSubscriptionSource,
 }
 
+import type { OrderedSends } from './OrderedSends.js'
 import type { PlannedOperations } from './PlannedOperations.js'
 import type { SignRounds } from './SignRounds.js'
 import type { reportLaneLost } from '../server/common/config.js'
@@ -84,6 +85,7 @@ type RoomPlaneKit = {
   DIRECTORY_PAGE_SIZE: number
   cellSelection: typeof cellSelection
   retainedSelection: typeof retainedSelection
+  OrderedSends: typeof OrderedSends
   PlannedOperations: typeof PlannedOperations
   SignRounds: typeof SignRounds
   OPERATION_COMMIT_LANE: LaneId

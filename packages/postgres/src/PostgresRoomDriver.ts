@@ -36,7 +36,7 @@ import type {
   StaleIncarnation,
   SteppedMessage,
 } from '@telefunc/room/backend'
-import { ChannelOverflowError, markHandled, type BackendReceiver, type DriverAttempt } from 'telefunc/__internal'
+import { ChannelOverflowError, type BackendReceiver, type DriverAttempt } from 'telefunc/__internal'
 import type { PostgresBackend } from './PostgresBackend.js'
 import { MAX_BYTES } from './Sends.js'
 import { channel } from './Subscriptions.js'
@@ -77,13 +77,14 @@ class PostgresRoomDriver implements RoomDriver {
   readonly signs: NonNullable<RoomDriver['signs']>
   private readonly operations
   private readonly connection
-  private readonly stepped = new Map<string, Promise<unknown>>()
+  private readonly stepped
 
   constructor(
     private readonly backend: PostgresBackend,
     private readonly kit: RoomPlaneKit,
   ) {
     this.connection = backend.connection
+    this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.apply.bind(this))
     this.signs = new kit.SignRounds(async ({ own, signMs, servers }) => {
       const statement = `
@@ -290,15 +291,8 @@ class PostgresRoomDriver implements RoomDriver {
     await this.backend.sends.send(route, payload, false)
   }
 
-  async sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
-    const before = this.stepped.get(roomId)
-    const step = this.backend.sends.step(message)
-    const sending = Promise.all([before, step]).then(([, done]) => ({ sent: markHandled(message.send(done)) }))
-    const started = Promise.allSettled([before, sending])
-    this.stepped.set(roomId, started)
-    await started
-    if (this.stepped.get(roomId) === started) this.stepped.delete(roomId)
-    return (await sending).sent
+  sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
+    return this.stepped.send(roomId, this.backend.sends.step(message), message)
   }
 
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {

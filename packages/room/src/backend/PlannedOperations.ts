@@ -38,10 +38,7 @@ class PlannedOperations {
     private readonly apply: Apply,
   ) {}
 
-  /** Tries `operation` until it applies over the cells it read, or its incarnation is gone.
-   *  One that lost to another write twice goes on once those of its room that did before it
-   *  here are done, so that they don't make each other lose again. Many lose once only, as a
-   *  server's first joins do to the one that writes its lease. */
+  // After two conflicts, queue retries for this incarnation so local writers stop racing.
   async run<Args, Value>(
     roomId: string,
     inc: string,

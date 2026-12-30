@@ -3,6 +3,7 @@ export { getRoomPlane, ROOM_PLANE }
 import { backendPlane, planeKey, type PlaneDefinition } from 'telefunc/__internal'
 import { reportLaneLost } from '../server/common/config.js'
 import { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
+import { OrderedSends } from './OrderedSends.js'
 import { PlannedOperations } from './PlannedOperations.js'
 import { SignRounds } from './SignRounds.js'
 import type { RoomDriver, RoomPlaneKey, RoomPlaneKit } from './contract.js'
@@ -25,6 +26,7 @@ const kit: RoomPlaneKit = {
   DIRECTORY_PAGE_SIZE,
   cellSelection,
   retainedSelection,
+  OrderedSends,
   PlannedOperations,
   SignRounds,
   OPERATION_COMMIT_LANE,
