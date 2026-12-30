@@ -25,9 +25,10 @@ export default function Podium({ client, view, state }: Props) {
   const [replayed, setReplayed] = useState(0)
   const winner = ranking[0]
   useEffect(() => {
+    const loadPictures = async () => setPictures((await client.ask({ type: 'pictures' })) ?? [])
     document.documentElement.style.setProperty('--turn', winner.color)
     void celebrate(ranking.map(({ color }) => color))
-    void client.ask({ type: 'pictures' }).then((all) => setPictures(all ?? []))
+    void loadPictures()
   }, [client, ranking, winner])
 
   return (

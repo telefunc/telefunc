@@ -5,15 +5,15 @@ import { cn } from 'cn'
 import { useEffect, useState } from 'react'
 import type { Player } from '../shared'
 
-type Face = Pick<Player, 'id' | 'name' | 'color'>
-type Props = { player: Face; className?: string; isCutOut?: boolean }
+type Props = { player: Player; className?: string; isCutOut?: boolean }
 
 /** The creature of a player on their color, or cut out of it. Its first letter until it's there. */
 function Avatar({ player, className, isCutOut = false }: Props) {
   const { id, name, color } = player
   const [src, setSrc] = useState<string>()
   useEffect(() => {
-    void drawAvatar({ id, color, isCutOut }).then(setSrc)
+    const show = async () => setSrc(await drawAvatar({ id, color, isCutOut }))
+    void show()
   }, [id, color, isCutOut])
   return (
     <Base.Root className={cn('block size-10 shrink-0 overflow-hidden rounded-full', className)} aria-hidden>

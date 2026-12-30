@@ -29,8 +29,9 @@ type Props = {
   problem: Problem
   /** The line to keep in view: that of the person this page follows. */
   leaderLine: number | undefined
-  /** Where the caret goes, when it changes. */
+  /** Where the caret goes next. */
   target: { index: number } | undefined
+  onArrive: () => void
   onRun: () => void
   /** The person scrolls or writes. */
   onMove: () => void
@@ -78,14 +79,14 @@ function shareLine(me: Session['me'], problemId: string) {
 }
 
 /** The code of a problem, which everyone in the room edits, with their carets in it. */
-function Editor({ session, problem, leaderLine, target, onRun, onMove, onDiagnostics }: Props) {
+function Editor({ session, problem, leaderLine, target, onArrive, onRun, onMove, onDiagnostics }: Props) {
   const { doc, me } = session
   const parent = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView>(null)
   const carets = useRef(new Compartment())
   // The editor stays as it is when these change
-  const latest = useRef({ onRun, onDiagnostics })
-  latest.current = { onRun, onDiagnostics }
+  const latest = useRef({ onArrive, onRun, onDiagnostics })
+  latest.current = { onArrive, onRun, onDiagnostics }
 
   useEffect(() => {
     if (!parent.current) return
@@ -153,10 +154,13 @@ function Editor({ session, problem, leaderLine, target, onRun, onMove, onDiagnos
   }, [leaderLine, problem])
 
   useEffect(() => {
-    if (!target) return
-    const { index } = target
-    editor.current?.dispatch({ selection: { anchor: index }, effects: EditorView.scrollIntoView(index) })
-    editor.current?.focus()
+    const view = editor.current
+    if (!view || !target) return
+    // Someone may have shortened the code since
+    const index = Math.min(target.index, view.state.doc.length)
+    view.dispatch({ selection: { anchor: index }, effects: EditorView.scrollIntoView(index) })
+    view.focus()
+    latest.current.onArrive()
   }, [target])
 
   return <div className="h-full" ref={parent} onWheel={onMove} onTouchMove={onMove} onKeyDown={onMove} />

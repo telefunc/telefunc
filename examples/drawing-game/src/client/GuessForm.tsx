@@ -4,6 +4,7 @@ import { ArrowUp } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { LIMITS } from '../limits'
 import type { Answers, GameState } from '../shared'
 import type { GameClient, View } from './GameClient'
 import { SPRING } from './motion'
@@ -62,7 +63,7 @@ function GuessForm({ client, view, state }: Props) {
         ref={input}
         aria-label={placeholder}
         placeholder={placeholder}
-        maxLength={40}
+        maxLength={LIMITS.guess}
         autoComplete="off"
         autoCapitalize="off"
         enterKeyHint="send"

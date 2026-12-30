@@ -2,6 +2,7 @@ export { Editor }
 
 import '@excalidraw/excalidraw/index.css'
 import { Excalidraw, MainMenu } from '@excalidraw/excalidraw'
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
 import { useEffect, useState } from 'react'
 import { collaborate } from './collaborate'
@@ -80,7 +81,7 @@ function startNewBoard(): void {
 
 /** Where you were on this board, else its middle, with a red pen as in the game there. */
 function firstView({ boardId, doc }: Session): ExcalidrawInitialDataState {
-  const elements = [...doc.getMap<never>('elements').values()]
+  const elements = [...doc.getMap<ExcalidrawElement>('elements').values()]
   const saved = recall(`view:${boardId}`)
   if (saved) return { elements, appState: JSON.parse(saved) }
   // In a low window, the title stays below the toolbar

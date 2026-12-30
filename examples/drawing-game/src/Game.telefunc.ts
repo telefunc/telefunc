@@ -1,8 +1,9 @@
 import { env } from 'cloudflare:workers'
 import { Room } from '@telefunc/room'
 import { Abort, getContext, shield } from 'telefunc'
+import { LIMITS } from './limits'
 import { Game, type GameRoom } from './server/game'
-import { allowDrawing, allowPerSecond, LIMITS, takeSeat } from './server/limits'
+import { allowDrawing, allowPerSecond, takeSeat } from './server/limits'
 import { Drawing, GameId, PenPosition, Request, VisitorKey } from './server/messages'
 
 /** The game stays this long after everyone left, scores included. */

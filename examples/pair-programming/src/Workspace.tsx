@@ -89,6 +89,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
           problem={problem}
           leaderLine={leader && lines.get(leader.id)}
           target={target}
+          onArrive={() => setTarget(undefined)}
           onRun={actions.run}
           onMove={() => setFollowedId(undefined)}
           onDiagnostics={setDiagnostics}

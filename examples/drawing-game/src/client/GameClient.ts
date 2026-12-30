@@ -4,6 +4,7 @@ export type { View }
 import { RoomError } from '@telefunc/room/client'
 import { Abort, close } from 'telefunc/client'
 import { onJoinGame } from '../Game.telefunc'
+import { LIMITS } from '../limits'
 import { addMark, COMPUTER, NEW_GAME } from '../shared'
 import type { Answers, GameState, Line, Message, Pen, Secret } from '../shared'
 import type { Mark, Request, Shape } from '../server/messages'
@@ -37,6 +38,8 @@ const REST_AFTER_MS = 60_000
 class GameClient {
   readonly sketch = new Sketch()
   pen: Pen | null = null
+  /** This player's own pen, while the arrow keys move it: a mouse or a finger shows where it is by itself. */
+  keyPen: Pen | null = null
   private view: View = {
     status: 'joining',
     playerId: '',
@@ -189,7 +192,7 @@ class GameClient {
   }
 
   private addLine(line: Line): void {
-    this.show({ lines: [...this.view.lines, line].slice(-60) })
+    this.show({ lines: [...this.view.lines, line].slice(-LIMITS.lines) })
   }
 
   private learn(secret: Secret): void {

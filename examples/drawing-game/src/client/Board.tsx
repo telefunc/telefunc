@@ -99,8 +99,9 @@ function useInk({ client, canvas, pen, isMine }: InkOptions) {
         pending = remaining > step
       }
       let target = ink.tip
-      if (remaining <= 0 && client.pen) target = client.pen
-      pencil.hidden = isOwn.current || !target || client.getView().state?.phase !== 'drawing'
+      if (isOwn.current) target = client.keyPen
+      else if (remaining <= 0 && client.pen) target = client.pen
+      pencil.hidden = !target || client.getView().state?.phase !== 'drawing'
       if (target) {
         shown ??= target
         let share = 1 - Math.exp(-elapsed / PEN_SMOOTHING_MS)

@@ -1,6 +1,6 @@
 export { usePen }
 
-import { type KeyboardEvent, type PointerEvent, useRef } from 'react'
+import { type FocusEvent, type KeyboardEvent, type PointerEvent, useRef } from 'react'
 import { CANVAS } from '../shared'
 import type { GameClient } from './GameClient'
 import type { Tool } from './tool'
@@ -53,6 +53,7 @@ function usePen(client: GameClient, tool: Tool) {
     onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
       if (!event.isPrimary) return
       at.current = pointOf(event.currentTarget, event)
+      client.keyPen = null
       client.movePen(at.current)
       const canvas = event.currentTarget
       for (const step of event.nativeEvent.getCoalescedEvents()) move(pointOf(canvas, step))
@@ -60,6 +61,9 @@ function usePen(client: GameClient, tool: Tool) {
     onPointerUp: lift,
     onPointerCancel: lift,
     onPointerLeave: () => client.movePen(null),
+    onFocus(event: FocusEvent<HTMLCanvasElement>) {
+      if (event.currentTarget.matches(':focus-visible')) client.keyPen = at.current
+    },
     onKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
       if (event.key === 'z' && (event.ctrlKey || event.metaKey)) return client.undo()
       const step = KEY_STEPS[event.key]
@@ -72,8 +76,12 @@ function usePen(client: GameClient, tool: Tool) {
         move(at.current)
       } else if (line.current) lift()
       else press(at.current)
+      client.keyPen = at.current
     },
-    onBlur: lift,
+    onBlur() {
+      client.keyPen = null
+      lift()
+    },
   }
 }
 

@@ -11,7 +11,7 @@ function Invite({ session }: { session: Session }) {
   const panel = useRef<HTMLDivElement>(null)
   return (
     <>
-      <LiveCollaborationTrigger isCollaborating onSelect={() => panel.current?.showPopover()} />
+      <LiveCollaborationTrigger aria-label="Share" isCollaborating onSelect={() => panel.current?.showPopover()} />
       <div id="invite" className="Island" popover="auto" ref={panel}>
         <BoardLink boardId={session.boardId} />
         <YourName me={session.me} />

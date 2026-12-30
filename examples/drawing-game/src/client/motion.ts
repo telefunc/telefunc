@@ -4,4 +4,4 @@ export { SPRING, loadMotion }
 const SPRING = { type: 'spring', stiffness: 420, damping: 24 } as const
 
 /** What Motion needs for more than the first paint. */
-const loadMotion = () => import('./motionFeatures').then(({ domMax }) => domMax)
+const loadMotion = async () => (await import('./motionFeatures')).domMax

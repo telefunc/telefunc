@@ -3,11 +3,11 @@ export { Game }
 export type { GameRoom }
 
 import { Room, type LocalParticipant } from '@telefunc/room'
+import { LIMITS } from '../limits'
 import { addMark, COMPUTER, NEW_GAME, visibleShapes } from '../shared'
 import type { Answers, CatchUp, GameState, Line, Message, Pen } from '../shared'
 import type { Phase, Picture, Player, Secret } from '../shared'
 import { doodle, recognize } from './computer'
-import { LIMITS } from './limits'
 import { Request, type Shape } from './messages'
 import { hide, judge, newName, pickWords } from './words'
 

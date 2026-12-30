@@ -5,6 +5,7 @@ import { Pencil } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useState } from 'react'
+import { LIMITS } from '../limits'
 import type { GameState, Player } from '../shared'
 import { Avatar } from './Avatar'
 import type { GameClient, View } from './GameClient'
@@ -75,7 +76,7 @@ function OwnName({ client, player }: { client: GameClient; player: Player }) {
       className="w-28 min-w-0 rounded-md bg-card px-1.5 font-semibold text-foreground outline-2 outline-ring"
       aria-label="Your name"
       defaultValue={player.name}
-      maxLength={16}
+      maxLength={LIMITS.name}
       ref={(input) => input?.select()}
       onBlur={(event) => save(event.target.value)}
       onKeyDown={(event) => {

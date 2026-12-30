@@ -6,7 +6,7 @@ import { cn } from 'cn'
 const Popover = PopoverPrimitive.Root
 const PopoverTrigger = PopoverPrimitive.Trigger
 
-type PopoverContentProps = PopoverPrimitive.Popup.Props & Pick<PopoverPrimitive.Positioner.Props, 'align'>
+type PopoverContentProps = PopoverPrimitive.Popup.Props & { align?: PopoverPrimitive.Positioner.Props['align'] }
 
 function PopoverContent({ className, align, ...props }: PopoverContentProps) {
   return (

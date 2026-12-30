@@ -6,7 +6,12 @@ import { Command as CommandPrimitive } from 'cmdk'
 import { Search } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 
-type CommandDialogProps = Pick<Dialog.Root.Props, 'open' | 'onOpenChange'> & { title: string; children: ReactNode }
+type CommandDialogProps = {
+  title: string
+  open: boolean
+  onOpenChange: (isOpen: boolean) => void
+  children: ReactNode
+}
 
 function CommandDialog({ title, children, ...props }: CommandDialogProps) {
   return (

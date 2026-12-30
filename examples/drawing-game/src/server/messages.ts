@@ -3,8 +3,8 @@ export { GameId, VisitorKey, Request, Drawing, PenPosition }
 export type { Shape, Mark }
 
 import { z } from 'zod'
+import { LIMITS } from '../limits'
 import { CANVAS, COLORS, SIZES } from '../shared'
-import { LIMITS } from './limits'
 
 /** Too long to guess, as whoever knows it can join. */
 const GameId = z.string().regex(/^[a-z0-9]{20}$/)
