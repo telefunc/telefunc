@@ -9,14 +9,9 @@ import { getMaxFrameBytes } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
-import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
-import {
-  rejectUnclaimedUpgrade,
-  upgradeOthersOnlyForTheirListeners,
-  type HttpServer,
-} from '../workarounds/nodeShouldUpgradeCallback.js'
+import { handleTelefuncUpgrades, type HttpServer } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
 import { acceptsWebSocket, isTelefuncRequest, toResponse } from './shared.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -116,12 +111,9 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),
     send: sendInTaskWrite,
   })
-  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  handleTelefuncUpgrades(httpServer, (req, socket, head) => {
     const url = readRequestUrl(req.url ?? '')
-    if (!url || !isTelefuncWebSocketUrl(url.href)) {
-      rejectUnclaimedUpgrade(httpServer, socket)
-      return
-    }
+    assert(url)
     if (!acceptsWebSocket()) {
       // Node removed its own 'error' listener before emitting 'upgrade': a client reset would crash the server.
       socket.on('error', () => socket.destroy())
@@ -134,9 +126,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     globalObject.sockets.set(request, socket)
     normalizeCrosswsUpgradeUrl(req, url)
     void getWebSocketAdapter(channelOptions).handleUpgrade(req, socket, head, request)
-  }
-  httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
+  })
   globalObject.registeredServers.add(httpServer)
 }
 
