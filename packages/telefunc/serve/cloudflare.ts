@@ -12,7 +12,7 @@ import { serveDurableObject } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { acceptsWebSocket, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { preloadBundledEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
 import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
@@ -49,8 +49,8 @@ import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
-// At Worker start, so that the server entry (the build's config, the
-// extensions' server entries) runs before the first request and before a
+// At Worker start, so that the server entry (the extensions'
+// server entries) runs before the first request and before a
 // Durable Object's first call, which may be an alarm()
 await preloadBundledEntry()
 
@@ -197,8 +197,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
         if (target) this.member.bucket = target.locationBucket
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
-          const refusal = await prepareWebSocketUpgrade()
-          if (refusal !== null) return new Response(null, { status: refusal })
+          if (!acceptsWebSocket()) return new Response(null, { status: 400 })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -273,8 +272,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest) {
-        const refusal = await prepareWebSocketUpgrade()
-        if (refusal !== null) return new Response(null, { status: refusal })
+        if (!acceptsWebSocket()) return new Response(null, { status: 400 })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
       const requestKind = isWebSocketRequest ? null : getRequestKind(request)
