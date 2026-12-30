@@ -117,11 +117,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
     test('an edited type counts for the next call', async () => {
       const jon = [{ name: 'Jon' }]
       const aged = [{ name: 'Jon', age: 30 }]
-      expect(await callOnLoad(aged)).deep.equal(REFUSED)
+      expect(await callOnLoad(jon)).deep.equal({ status: 200, message: 'Welcome Jon' })
 
       editFile('./pages/index/User.ts', (code) => code.replace('name: string', 'name: string; age: number'))
-      await autoRetry(async () => expect(await callOnLoad(aged)).deep.equal({ status: 200, message: 'Welcome Jon' }))
-      expect(await callOnLoad(jon)).deep.equal(REFUSED)
+      await autoRetry(async () => expect(await callOnLoad(jon)).deep.equal(REFUSED))
+      expect(await callOnLoad(aged)).deep.equal({ status: 200, message: 'Welcome Jon' })
 
       // Vite's watcher ignores a second change to the same file within 50 ms.
       await sleep(100)
