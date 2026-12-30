@@ -189,69 +189,78 @@ describe('prepare()', () => {
         },
         {
           "groups": {
-            "Bun and Deno": [
+            "Bun": [
               ".test-preview.channel.bun.test.ts",
-              ".test-preview.channel.deno.test.ts",
               ".test-preview.room.bun.test.ts",
-              ".test-preview.room.deno.test.ts",
             ],
-            "Cloudflare, SSE": [
-              ".test-preview.binary-inline.sse.cloudflare.test.ts",
+            "Cloudflare, Room": [
               ".test-preview.channel.sse.cloudflare.test.ts",
+              ".test-preview.room.cloudflare.test.ts",
             ],
-            "Cloudflare, WebSocket": [
+            "Cloudflare, binary-inline": [
               ".test-preview.binary-inline.upgrade.cloudflare.test.ts",
-              ".test-preview.sse-inline.ws.cloudflare.test.ts",
+            ],
+            "Cloudflare, channel": [
               ".test-preview.channel.ws.cloudflare.test.ts",
             ],
-            "Docker": [
-              ".test-docker.binary-inline.sse.test.ts",
-              ".test-docker.binary-inline.ws.test.ts",
+            "Cloudflare, sse-inline": [
+              ".test-preview.sse-inline.sse.cloudflare.test.ts",
+            ],
+            "Deno": [
+              ".test-preview.channel.deno.test.ts",
+              ".test-preview.room.deno.test.ts",
             ],
             "Docker, Redis": [
               ".test-docker.redis-room.test.ts",
               ".test-docker.redis-cluster.test.ts",
             ],
-            "Room and publish": [
+            "Docker, SSE": [
+              ".test-docker.binary-inline.sse.test.ts",
+            ],
+            "Docker, WebSocket": [
+              ".test-docker.binary-inline.ws.test.ts",
+            ],
+            "Room": [
+              ".test-preview.room.sse.test.ts",
+              ".test-preview.room.upgrade.test.ts",
+              ".test-preview.room.ws.test.ts",
+            ],
+            "Room settings and Redis": [
               ".test-preview.room-redis.ws.test.ts",
               ".test-preview.room-timeouts.ws.test.ts",
               ".test-preview.publish.ws.test.ts",
             ],
-            "binary-inline, SSE and Node adapters": [
-              ".test-preview.binary-inline.sse.test.ts",
+            "binary-inline": [
+              ".test-preview.binary-inline.upgrade.test.ts",
+            ],
+            "channel": [
+              ".test-preview.channel.ws.test.ts",
+            ],
+            "channel over SSE": [
+              ".test-dev.channel.sse.test.ts",
+              ".test-preview.channel.sse.test.ts",
+            ],
+            "channel settings and Node adapters": [
+              ".test-preview.channel-max-memory.sse.test.ts",
+              ".test-preview.channel-max-memory.ws.test.ts",
+              ".test-preview.channel-short-reconnect.sse.test.ts",
+              ".test-preview.channel-short-reconnect.ws.test.ts",
+              ".test-preview.channel-slow-ping.ws.test.ts",
+              ".test-preview.channel-slow-post.sse.test.ts",
               ".test-preview.binary-inline.node.test.ts",
               ".test-preview.binary-inline.readable.test.ts",
             ],
-            "binary-inline, upgrade": [
-              ".test-preview.binary-inline.upgrade.test.ts",
+            "dev, binary-inline": [
+              ".test-dev.binary-inline.upgrade.test.ts",
             ],
-            "channel, SSE": [
-              ".test-preview.channel.sse.test.ts",
-              ".test-preview.channel-short-reconnect.sse.test.ts",
-              ".test-preview.channel-slow-post.sse.test.ts",
-              ".test-preview.channel-max-memory.sse.test.ts",
+            "dev, channel": [
+              ".test-dev.channel.ws.test.ts",
             ],
-            "channel, WebSocket": [
-              ".test-preview.channel.ws.test.ts",
-              ".test-preview.channel-short-reconnect.ws.test.ts",
-              ".test-preview.channel-slow-ping.ws.test.ts",
-              ".test-preview.channel-max-memory.ws.test.ts",
-            ],
-            "dev, SSE": [
-              ".test-dev.binary-inline.sse.test.ts",
-              ".test-dev.channel.sse.test.ts",
+            "dev, sse-inline": [
               ".test-dev.sse-inline.sse.test.ts",
             ],
-            "dev, WebSocket": [
-              ".test-dev.binary-inline.upgrade.test.ts",
-              ".test-dev.channel.ws.test.ts",
-              ".test-dev.sse-inline.ws.test.ts",
-            ],
-            "sse-inline, SSE": [
+            "sse-inline": [
               ".test-preview.sse-inline.sse.test.ts",
-            ],
-            "sse-inline, WebSocket": [
-              ".test-preview.sse-inline.ws.test.ts",
             ],
           },
           "jobCmd": "pnpm exec test-e2e",
@@ -263,14 +272,6 @@ describe('prepare()', () => {
             },
           ],
           "jobTests": [
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-dev.binary-inline.sse.test.ts",
-            },
             {
               "localConfig": {
                 "ci": {
@@ -302,14 +303,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-dev.sse-inline.sse.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-dev.sse-inline.ws.test.ts",
             },
             {
               "localConfig": {
@@ -358,22 +351,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-preview.binary-inline.readable.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.binary-inline.sse.cloudflare.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Playground Stream",
-                },
-              },
-              "testFilePath": "test/playground-stream/.test-preview.binary-inline.sse.test.ts",
             },
             {
               "localConfig": {
@@ -533,6 +510,14 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
+              "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.cloudflare.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
               "testFilePath": "test/playground-stream/.test-preview.sse-inline.sse.test.ts",
             },
             {
@@ -541,7 +526,7 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
-              "testFilePath": "test/playground-stream/.test-preview.sse-inline.ws.cloudflare.test.ts",
+              "testFilePath": "test/playground-stream/.test-preview.room.cloudflare.test.ts",
             },
             {
               "localConfig": {
@@ -549,7 +534,23 @@ describe('prepare()', () => {
                   "job": "Playground Stream",
                 },
               },
-              "testFilePath": "test/playground-stream/.test-preview.sse-inline.ws.test.ts",
+              "testFilePath": "test/playground-stream/.test-preview.room.sse.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room.upgrade.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-preview.room.ws.test.ts",
             },
           ],
         },

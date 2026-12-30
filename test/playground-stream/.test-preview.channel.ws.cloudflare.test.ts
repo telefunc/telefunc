@@ -1,10 +1,3 @@
-import { fullSuite, runLane } from './lane'
-import { testRoom } from './pages/room/e2e-test'
+import { runLane } from './lane'
 
-runLane({
-  server: 'preview',
-  runtime: 'cloudflare',
-  stream: 'channel',
-  channel: 'ws',
-  suites: [fullSuite, testRoom],
-})
+runLane({ server: 'preview', runtime: 'cloudflare', stream: 'channel', channel: 'ws' })

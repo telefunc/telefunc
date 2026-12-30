@@ -19,7 +19,7 @@ TEST_FILES='test/playground-stream/.test-preview.channel.sse.test.ts' pnpm exec 
 Or run a CI group sequentially:
 
 ```bash
-TEST_FILES='test/playground-stream/.test-preview.channel.sse.test.ts test/playground-stream/.test-preview.channel-short-reconnect.sse.test.ts test/playground-stream/.test-preview.channel-slow-post.sse.test.ts test/playground-stream/.test-preview.channel-max-memory.sse.test.ts' pnpm exec test-e2e
+TEST_FILES='test/playground-stream/.test-preview.room.sse.test.ts test/playground-stream/.test-preview.room.upgrade.test.ts test/playground-stream/.test-preview.room.ws.test.ts' pnpm exec test-e2e
 ```
 
 Docker lanes skip automatically when `docker info` fails.
