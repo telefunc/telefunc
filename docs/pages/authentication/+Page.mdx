@@ -243,16 +243,13 @@ app.use('*', async (c, next) => {
 // src/server.ts
 // Environment: server
 
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
 import { getUser } from './auth' // [!code ++]
 
 app.use(async (req, res, next) => {
   const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
-  const user = await getUser(headers) // [!code ++]
-  await provideTelefuncContext({ user }, async () => { // [!code ++]
-    const isHandled = await telefunc.serve({ req, res })
-    if (!isHandled) next()
-  }) // [!code ++]
+  const context = { user: await getUser(headers) } // [!code ++]
+  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
+  if (!isHandled) next()
 })
 ```
 :::

@@ -105,11 +105,12 @@ Pass what your server knows about the request as `context`:
 // server/src/main.ts
 // Environment: server
 
-const context = { user: await getUser(req) }
+const headers = new Headers({ cookie: req.headers.cookie ?? '' })
+const context = { user: await getUser(headers) }
 const isHandled = await telefunc.serve({ req, res, context })
 ```
 
-`getUser()` is your own function. In `onLoadOrders`, read `const { user } = getContext()`, <Link href="/permissions">check the user</Link> and pass their ID to `orders.list()`.
+`getUser()` asks your auth library, as in <Link href="/authentication" />. In `onLoadOrders`, read `const { user } = getContext()`, <Link href="/permissions">check the user</Link> and pass their ID to `orders.list()`.
 
 ## If your server is on another domain
 
