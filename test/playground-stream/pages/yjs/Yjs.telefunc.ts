@@ -39,7 +39,7 @@ async function onIsStored(id: string) {
 }
 
 async function onDeleteStored(id: string) {
-  await Doc.close({ room: await Room.getOrCreate(id), name: 'text' })
+  await Doc.close({ room: id, name: 'text' })
   stored.delete(id)
 }
 

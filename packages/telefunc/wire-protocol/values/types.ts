@@ -172,9 +172,7 @@ type ServerReviverContext = {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   receiveStream(metadata: { channelId: string }): StreamSource
-  /** Checks what the page sends to this value against its TypeScript type, such as `shield.check('return', answer)` for
-   *  a callback: it throws if the type is wrong. The names are `args` and `return` for a function, and those in
-   *  `[TELEFUNC_SHIELDS]` for anything else. */
+  /** Use the value returned by `shield.check(name, value)`: it omits undeclared fields and throws on a mismatch. */
   shield: ValueShield
 }
 
@@ -198,9 +196,7 @@ type ServerReplacerContext = {
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }
-  /** Checks what the page sends to this value against its TypeScript type, such as `shield.check('return', answer)` for
-   *  a callback: it throws if the type is wrong. The names are `args` and `return` for a function, and those in
-   *  `[TELEFUNC_SHIELDS]` for anything else. */
+  /** Use the value returned by `shield.check(name, value)`: it omits undeclared fields and throws on a mismatch. */
   shield: ValueShield
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */

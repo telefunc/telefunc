@@ -21,7 +21,7 @@ export const onNewTodo = shield(z.string().trim(), async (text) => {
 
 The telefunction receives the parsed output of each schema (such as trimmed strings or default values).
 
-A telefunction, or a function that it returns, takes arguments only with `shield()` or TypeScript types (see <Link href="#typescript-automatic" />). Otherwise, calls with arguments are refused.
+A telefunction, or a function that it returns, takes arguments only with `shield()` or TypeScript types (see <Link href="#typescript-automatic" />). Otherwise, a page can't call it with arguments.
 
 
 ## Built-in types
@@ -76,10 +76,12 @@ export async function hello({ name }: { name: string }) {
 }
 ```
 
+These checks also run when your server calls a telefunction directly, so `await hello({ name: 42 })` throws `ShieldValidationError` there too.
+
 If you use a TypeScript ORM (e.g. [Prisma](https://www.prisma.io/)) or SQL builder (e.g. [Kysely](https://github.com/koskimas/kysely) and [others](https://github.com/stars/brillout/lists/sql)), then you get end-to-end type safety all the way from database to frontend.
 
 Telefunc also checks what the client sends through typed <Link href="/stream">callbacks, channels and streams</Link>.
-It refuses undeclared fields, `NaN`, infinite numbers and invalid dates. Values of type `any` go unchecked.
+Telefunc drops fields your type doesn't declare and refuses `NaN`, infinite numbers and invalid dates. Values of type `any` go unchecked.
 
 ### Limitations
 

@@ -105,7 +105,7 @@ function YjsDemo() {
     const session = sessionRef.current
     if (!session) return
     sessionRef.current = null
-    await close(session.doc)
+    await session.doc.leave()
     publishTabState(session)
     await close(session)
   }

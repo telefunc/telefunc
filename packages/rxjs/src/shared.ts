@@ -83,13 +83,15 @@ function joinSubject(channel: SubjectChannel, shield?: ValueShield) {
 
   const receive = (subject: Subject<unknown>, msg: SubjectMessage) => {
     switch (msg.t) {
-      case MSG.NEXT:
-        // One bad value doesn't end the subscription.
-        if (channel.isClosed || shield?.refuses('next', msg.v)) break
-        received = msg.v
-        subject.next(msg.v)
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (!read) break
+        received = read.value
+        subject.next(read.value)
         received = NOTHING
         break
+      }
       // The channel closes first, so that `sender` doesn't send the end back.
       case MSG.ERROR:
         void channel.close()
@@ -253,11 +255,12 @@ function reviveObservable(channel: ObservableChannel, shield?: ValueShield) {
     const subscriber = listening.get(msg.id)?.subscriber
     if (!subscriber) return
     switch (msg.t) {
-      case MSG.NEXT:
-        // One bad value doesn't end the subscription.
-        if (channel.isClosed || shield?.refuses('next', msg.v)) break
-        subscriber.next(msg.v)
+      case MSG.NEXT: {
+        if (channel.isClosed) break
+        const read = readNext(msg.v, shield)
+        if (read) subscriber.next(read.value)
         break
+      }
       case MSG.ERROR:
         end(subscriber, new Error('Internal error — see logs'))
         break
@@ -281,6 +284,12 @@ function reviveObservable(channel: ObservableChannel, shield?: ValueShield) {
   })
 
   return { value, unwrapped: true, ...channelEnds(channel) } as const
+}
+
+/** Null where the page sent a value of the wrong type, which is logged: an error would end the subscription. */
+function readNext(value: unknown, shield: ValueShield | undefined): { value: unknown } | null {
+  if (!shield) return { value }
+  return shield.read('next', value)
 }
 
 function end(observer: Observer<unknown>, err: Error | null) {

@@ -1,13 +1,13 @@
 export { DocStorage }
 
-import { handleCallbackBug, raceTimeout } from 'telefunc/__internal'
+import { createDeferred, type Deferred, handleCallbackBug, raceTimeout } from 'telefunc/__internal'
 import * as Y from 'yjs'
 import { holdsMore, snapshotOf } from '../shared/compare.js'
 import type { AppStore } from './AppStore.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
-/** `Doc.close()` waits long enough for a save, and for the load and the save after it. */
+/** For a load, for a save, and for `Doc.close()` to save before it closes. */
 const TIME_LIMIT_MS = 30_000
 
 type Owner = {
@@ -26,12 +26,12 @@ type Owner = {
 class DocStorage {
   /** What the store held last, all of which the doc holds too. */
   private stored: Uint8Array | null = null
-  /** Whether the app had the doc as this server opened it. If it has it no longer, the doc was deleted. */
-  private wasStored = false
   /** When the first edit was made that the store may lack. */
   private unsavedSince: number | null = null
   /** Saves until nothing is left to save. */
   private running: Promise<void> | null = null
+  /** Settles as the next save does, for `trySave()`. */
+  private next: Deferred<void> | null = null
   /** Whether the next save shouldn't wait. */
   private isUrgent = false
   /** The saves that took too long and may still end. */
@@ -45,19 +45,12 @@ class DocStorage {
     private readonly owner: Owner,
   ) {}
 
-  /** Loads the doc as this server opens it. False where the app deleted it meanwhile. */
-  async open(): Promise<boolean> {
-    const isThere = await this.load()
-    this.wasStored = this.stored !== null
-    return isThere
-  }
-
   /** Gives the doc what is stored of it. False where the app deleted it. */
-  private async load(): Promise<boolean> {
+  async load(): Promise<boolean> {
     const bytes = await raceTimeout(this.store.load(), TIME_LIMIT_MS, () => {
       throw new Error('[@telefunc/yjs] Doc.open() load took over 30 seconds')
     })
-    if (!bytes) return !this.wasStored
+    if (!bytes) return this.stored === null
     if (isSame(bytes, this.stored)) return true
     Y.applyUpdate(this.doc, bytes, DocStorage)
     this.stored = bytes
@@ -92,21 +85,40 @@ class DocStorage {
 
   /** The last page left, and the server may be stopped soon: saves at once. */
   async saveNow(): Promise<void> {
-    this.isUrgent = this.isBusy
-    this.endPause()
-    this.saveSoon()
+    this.hurry()
     await this.saved()
+  }
+
+  /** The doc is to close: saves at once what isn't saved, and throws where that fails, to be saved later. */
+  async trySave(): Promise<void> {
+    await raceTimeout(this.saveLastEdits(), TIME_LIMIT_MS, () => {
+      throw new Error('[@telefunc/yjs] Doc.open() save took over 30 seconds')
+    })
+  }
+
+  private async saveLastEdits(): Promise<void> {
+    do {
+      await Promise.all(this.late)
+      this.hurry()
+      if (!this.running) return
+      this.next ??= createDeferred()
+      await this.next.promise
+    } while (this.late.size > 0)
   }
 
   /** The doc closes: saves at once what isn't saved. `Doc.close()` waits for a save that begins within the time limit. */
   async stop(): Promise<void> {
-    this.isUrgent = true
-    this.endPause()
-    this.saveSoon()
+    this.hurry()
     const timer = setTimeout(() => this.beginNoMore(), TIME_LIMIT_MS)
-    await this.running
+    await this.saved()
     clearTimeout(timer)
     this.beginNoMore()
+  }
+
+  private hurry(): void {
+    this.isUrgent = this.isBusy
+    this.endPause()
+    this.saveSoon()
   }
 
   private beginNoMore(): void {
@@ -123,11 +135,15 @@ class DocStorage {
     await this.pause(SAVE_AFTER_MS)
     while (this.mustSave) {
       this.isUrgent = false
+      const { next } = this
+      this.next = null
       try {
         await this.save()
+        next?.resolve()
         tryAgainAfter = SAVE_AFTER_MS
         if (this.unsavedSince !== null) await this.pause(this.unsavedSince + SAVE_AFTER_MS - Date.now())
       } catch (error) {
+        next?.reject(error)
         handleCallbackBug(error)
         this.unsavedSince ??= Date.now()
         await this.pause(tryAgainAfter)
@@ -136,6 +152,8 @@ class DocStorage {
     }
     this.running = null
     this.isUrgent = false
+    this.next?.resolve()
+    this.next = null
   }
 
   private async pause(ms: number): Promise<void> {

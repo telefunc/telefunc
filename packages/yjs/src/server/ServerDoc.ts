@@ -1,6 +1,6 @@
 export { HOME, ServerDoc }
 
-import { closePart, type PartEnd } from '@telefunc/room/__internal/server'
+import type { PartEnd } from '@telefunc/room/__internal/server'
 import { NetworkError } from 'telefunc'
 import { getOrCreate, handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
 import * as Y from 'yjs'
@@ -34,6 +34,8 @@ class ServerDoc {
   /** Settles once the doc holds what is stored of it and what the other servers have. */
   readonly opening: Promise<void>
   private isOpening = true
+  /** Resolves once this copy has the edits made while it opened, in docs that the app kept. */
+  private keptEdit: Promise<unknown> | null = null
   private readonly pages = new Set<ConnectedPage>()
   private readonly heldDocs = new HeldDocs()
   private edits: Edit[] = []
@@ -55,14 +57,22 @@ class ServerDoc {
 
   /** Resolves once the server that saves the doc has every edit made here. */
   static async handIn(doc: { inc: string; name: string }): Promise<void> {
-    const copy = copiesHere().get(keyOf(doc))
-    if (!copy) return
-    // An edit in a doc that the app kept waits for it
-    await copy.opening
-    copy.flush()
-    const { isOpening, servers } = copy
+    await copiesHere().get(keyOf(doc))?.handIn()
+  }
+
+  private async handIn(): Promise<void> {
+    await this.keptEdit
+    this.flush()
+    const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
     await servers.agree().catch(handleCallbackBug)
+  }
+
+  /** Before the doc closes: throws where it can't be saved. */
+  private async save(): Promise<void> {
+    await this.keptEdit
+    this.flush()
+    await this.storage?.trySave()
   }
 
   private constructor(
@@ -73,6 +83,8 @@ class ServerDoc {
       onHost: () => this.storage?.saveSoon(),
       onSaveAgain: () => this.storage?.changed(),
       onCarets: () => this.tick.due(),
+      handIn: () => this.handIn(),
+      save: () => this.save(),
       onEnd: (cause) => void this.endAs(cause),
     })
     if (home.store) {
@@ -99,7 +111,7 @@ class ServerDoc {
       do {
         // Until this server hosted the doc, the one before it may have saved
         hasLoadedAsHost = servers.isHost
-        if (storage && !(await storage.open())) return await this.closeForAll()
+        if (storage && !(await storage.load())) return await this.closeForAll()
         await servers.agree()
       } while (servers.isHost && !hasLoadedAsHost)
     } catch (error) {
@@ -115,8 +127,12 @@ class ServerDoc {
   }
 
   edit(held: Doc, update: Uint8Array): void {
-    if (this.isOpening) void this.opening.then(() => this.include(held)).catch(handleCallbackBug)
-    else this.include(held, update)
+    if (!this.isOpening) {
+      this.include(held, update)
+      return
+    }
+    this.keptEdit = this.opening.then(() => this.include(held))
+    this.keptEdit.catch(handleCallbackBug)
   }
 
   /** A doc the app kept after the last page left may have missed a close. */
@@ -283,7 +299,7 @@ class ServerDoc {
 
   /** The app deleted what it had stored. */
   private async closeForAll(): Promise<void> {
-    void closePart(this.home.room, this.home.name).catch(handleCallbackBug)
+    void this.servers.close().catch(handleCallbackBug)
     await this.endAs('closed')
   }
 

@@ -42,7 +42,6 @@ export type {
 export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
-export { setShields as __setShields, setUnchecked as __setUnchecked } from './shield/telefunctionTypes.js'
 
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'

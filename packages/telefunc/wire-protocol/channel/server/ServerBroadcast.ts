@@ -298,8 +298,11 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
 
   /** @internal Without a type, the page's payload is parsed here only if it may hold what no server takes. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._shield?.has('data')) this._shield.check('data', parsePeerText(serialized))
-    else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
+    if (this._shield?.has('data')) {
+      const data = parsePeerText(serialized)
+      const checked = this._shield.check('data', data)
+      if (checked !== data) serialized = stringifyValue(checked, 'publish')
+    } else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }
 

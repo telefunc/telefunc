@@ -12,8 +12,7 @@ const functionReviver: ReviverType<FunctionContract, ServerReviverContext> = {
     const channel = createChannel({ id: channelId, ack: true })
     const fn = async (...args: unknown[]) => {
       const res = await channel.send(args, { ack: true })
-      shield.check('return', res)
-      return res
+      return shield.check('return', res)
     }
     return {
       value: (...args: unknown[]) => markHandled(fn(...args)),

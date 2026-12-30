@@ -1,5 +1,4 @@
-export { getExportList }
-export type { ExportList }
+export { getExportList, getNames }
 
 import type {
   BindingPattern,
@@ -15,8 +14,8 @@ import { parseModule } from '../parseModule.js'
 type ExportList = { exportName: string; localName: string | null }[]
 
 /** The values that a `.telefunc.js` file exports. */
-function getExportList(src: string, filePath: string): ExportList {
-  return parseModule(src, filePath).program.body.flatMap((statement) => {
+function getExportList(src: string, filePath: string, body = parseModule(src, filePath).program.body): ExportList {
+  return body.flatMap((statement) => {
     if (statement.type === 'ExportDefaultDeclaration') return getDefaultExport(statement.declaration)
     if (statement.type !== 'ExportNamedDeclaration' && statement.type !== 'ExportAllDeclaration') return []
     if (statement.exportKind === 'type') return []
@@ -35,6 +34,7 @@ function getExportList(src: string, filePath: string): ExportList {
 /** None for a type, nor for the signatures of an overloaded function. */
 function getDefaultExport(declaration: ExportDefaultDeclarationKind): ExportList {
   if (declaration.type === 'TSInterfaceDeclaration' || declaration.type === 'TSDeclareFunction') return []
+  if (declaration.type === 'Identifier') return [{ exportName: 'default', localName: declaration.name }]
   if (declaration.type !== 'FunctionDeclaration' && declaration.type !== 'ClassDeclaration') {
     return [{ exportName: 'default', localName: null }]
   }

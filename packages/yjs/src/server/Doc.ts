@@ -1,11 +1,10 @@
 export { Doc, PERMISSIONS }
 export type { DocHome }
 
-import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
+import { closePart, roomIncarnationOf, type RoomOrId } from '@telefunc/room/__internal/server'
 import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
-import type * as Y from 'yjs'
 import { PageDoc } from '../page/PageDoc.js'
 import { assertUsage } from '../shared/assertUsage.js'
 import { AppStore, type DocStore } from '../storage/AppStore.js'
@@ -45,6 +44,11 @@ class Doc extends PageDoc {
     })
   }
 
+  protected override async disconnect(): Promise<void> {
+    await ServerDoc.handIn(this[HOME])
+    if (!this.isClosed) this._close(null)
+  }
+
   protected override report(error: unknown): void {
     handleCallbackBug(error)
   }
@@ -78,12 +82,11 @@ class Doc extends PageDoc {
     doc[PERMISSIONS] = { edit, read }
   }
 
-  /** Closes a doc for everyone who has it open, and saves what isn't saved yet. `save` doesn't run after it: await it
-   *  before you delete what you stored. */
-  static async close({ room, name }: DocName): Promise<void> {
+  /** Saves what isn't saved yet, and closes a doc for everyone who has it open. Throws if it can't be saved: it stays open
+   *  then. `room` is its room or the room's ID. `save` doesn't run after it: await it before you delete what you
+   *  stored. */
+  static async close({ room, name }: { room: RoomOrId; name: string }): Promise<void> {
     assertName(name)
-    const { inc } = await roomIncarnationOf(room)
-    await ServerDoc.handIn({ inc, name })
     await closePart(room, name)
   }
 }

@@ -80,7 +80,7 @@ describe.runIf(runs)("a run of a room's host that ended", () => {
       })
       const late = hosts[0]?.publish('late')
       await hosts[0]?.leave()
-      await Room.host(await Room.get(id), (_room, host) => void hosts.push(host))
+      await Room.host(await Room.getOrCreate(id), (_room, host) => void hosts.push(host))
       release()
       await expect(late).rejects.toMatchObject({ code: 'PARTICIPANT_NOT_FOUND' })
       await hosts[1]?.publish('current')
