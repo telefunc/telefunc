@@ -90,19 +90,23 @@ it('releases waiting publishes when a Postgres.js listener stops answering', asy
   const server = backend(app)
   await app.end()
   const route = { key: 'held', kind: 'text' } as const
-  const active = server.subscribe({ ...route, key: 'active' }, { deliver() {} }, 'active')
-  try {
-    await ready(active)
+  async function stall() {
     config.broadcast = { reconnectTimeout: 500 }
     proxy.hold('toClient')
     server.subscribe(route, { deliver() {} }, 'waiting')
-    const sent = server.publish(route, 'blocked')
-    await expect(sent).rejects.toMatchObject({ outcome: 'not-run' })
+    await expect(server.publish(route, 'blocked')).rejects.toMatchObject({ outcome: 'not-run' })
     proxy.flow('toClient')
+    config.broadcast = {}
+  }
+  try {
+    await stall()
+    const active = server.subscribe({ ...route, key: 'active' }, { deliver() {} }, 'active')
+    await ready(active)
+    await stall()
     await vi.waitFor(() => expect(active.state()).toBe('ready'), 5000)
     await server.publish(route, 'back')
-  } finally {
     await active.unsubscribe()
+  } finally {
     proxy.close()
   }
 }, 10_000)

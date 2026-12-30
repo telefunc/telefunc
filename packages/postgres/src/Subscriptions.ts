@@ -10,6 +10,7 @@ import {
   handleCallbackBug,
   markHandled,
   Outage,
+  raceTimeout,
   type BackendReceiver,
   type Deferred,
   type OrderingInfo,
@@ -59,7 +60,10 @@ class Attempt extends DriverAttempt {
     private readonly remove: () => void,
   ) {
     super()
-    markHandled(this.started.promise)
+    // Connection setup or a read for another subscription may already be in progress.
+    const ms = getBroadcastConfig().reconnectTimeout
+    if (ms) markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
+    else markHandled(this.started.promise)
   }
 
   ready(): void {

@@ -22,7 +22,7 @@ class Session {
 
   async execute<T>(statement: string, args: Args = [], deadline = Infinity): Promise<T | undefined> {
     const ms = Math.min(15_000, deadline - performance.now())
-    return raceTimeout(this.send<T>(statement, args), Math.ceil(ms), () => {
+    return raceTimeout(this.send<T>(statement, args), Math.max(1, Math.ceil(ms)), () => {
       void this.close()
       throw new Error('Postgres did not answer.')
     })
