@@ -215,6 +215,7 @@ await sleep(1_000)`,
       )
 
       it(`${store.name}: Room.close() closes a room while a doc in which nobody typed can't be loaded`, async () => {
+        await reached(store)
         const id = `doc-unread-${i}`
         const opening = Doc.open({
           room: await Room.getOrCreate(id),
