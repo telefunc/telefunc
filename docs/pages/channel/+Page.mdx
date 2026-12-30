@@ -287,7 +287,7 @@ Broadcast delivers to subscribers on the same server by default. To publish acro
 
 The receipt's `seq` orders publishes for a key, including text and binary. With Postgres, consecutive messages can have nonconsecutive numbers. A failover can rewind the sequence.
 
-> With Redis, <Link href="/postgres">Postgres</Link> or on Cloudflare, a server that was disconnected receives the messages it missed, within the <Link href="/broadcast-config">replay limits</Link> (except `lossy` ones). See <Link href="/redis#errors" /> for Redis publish errors, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
+> With Redis, <Link href="/postgres">Postgres</Link> or on Cloudflare, a server that was disconnected receives the messages it missed, within the <Link href="/broadcast-config">replay limits</Link> (except `lossy` ones). See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres#errors">Postgres errors</Link> for failed publishes, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
 
 ## `new BroadcastChannel()`
@@ -465,7 +465,7 @@ Use `await` inside `try` to handle errors from a send or publish.
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that `send()` rejects; `await` your sends for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
-| `BackendError` (`publish()`) | The backend couldn't run or confirm the publish | Open | See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres">Postgres</Link> |
+| `BackendError` (`publish()`) | The backend couldn't run or confirm the publish | Open | See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres#errors">Postgres errors</Link> |
 
 > A graceful `close()` isn't an error (`onClose(err)` receives `null`).
 

@@ -270,7 +270,7 @@ The client refetches `onGetTodoList()` when either read changes.
 
 ## Multiple servers
 
-On Node, install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch:
+On Node, install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> in your server entry and enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> so clients on every server refetch. Here’s the Redis setup.
 
 ```ts
 // server/index.ts
