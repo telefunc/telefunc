@@ -167,7 +167,10 @@ class Subscriptions {
     commit: (result: T) => { delivery?: Promise<void> } | undefined,
   ): Promise<T> {
     const token = crypto.randomUUID()
-    const attempts = [...this.on([route])].filter((attempt) => attempt.state() === 'ready')
+    // A queued send waits for subscriptions that are still starting.
+    const attempts = [...this.on([route])].filter(
+      (attempt) => attempt.state() === 'ready' || attempt.state() === 'establishing',
+    )
     async function wait() {
       const deliveries = attempts.map((attempt) => {
         const delivery = createDeferred()
