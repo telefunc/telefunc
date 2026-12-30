@@ -64,6 +64,8 @@ function open(setup: string, wrap: 'now' | 'later' = 'now'): { db: DatabaseSync;
 
 function connect(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
+  // A test can wait seconds for a busy disk
+  exec.call(db, 'pragma synchronous = off')
   connections.push(db)
   return db
 }

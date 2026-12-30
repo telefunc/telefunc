@@ -1,4 +1,4 @@
-export { runLane, fullSuite }
+export { runLane, fullSuite, streamSuite }
 export type { Lane, LaneView }
 
 import { page, test, expect, run, getServerUrl, autoRetry } from '@brillout/test-e2e'
@@ -203,8 +203,14 @@ function runServer(lane: LaneView) {
   })
 }
 
-/** Every suite its server runs. */
+/** Everything a server does, for the lane's `stream` and `channel`. */
 function fullSuite(lane: LaneView) {
+  streamSuite(lane)
+  channelSuite(lane)
+}
+
+/** Calls, and what they stream to the page and back: the tests that depend on the lane's `stream`. */
+function streamSuite(lane: LaneView) {
   const { inDocker } = lane
 
   test('home page', async () => {
@@ -239,6 +245,19 @@ function fullSuite(lane: LaneView) {
 
   testClose(lane)
 
+  testFunction(lane)
+
+  testStreamToServer(lane)
+
+  testRefIdentity()
+
+  testGc(lane)
+}
+
+/** Channels, and what's built on them: the tests that depend on the lane's `channel`, whatever its `stream` is. */
+function channelSuite(lane: LaneView) {
+  const { inDocker } = lane
+
   testChannel(lane)
 
   if (!inDocker) {
@@ -246,16 +265,12 @@ function fullSuite(lane: LaneView) {
 
     testSlowLink(lane)
 
-    if (lane.channel === 'ws') testSessionEnd(channelPageSessionEnd)
-
     // Commits exactly once where the page upgrades from SSE to a WebSocket, and never where it stays on SSE: the
     // SSE-only lanes are the control.
     testUpgrade(lane)
   }
 
-  testFunction(lane)
-
-  testStreamToServer(lane)
+  if (lane.channel === 'ws') testSessionEnd(channelPageSessionEnd)
 
   testRxjs(lane)
 
@@ -266,14 +281,9 @@ function fullSuite(lane: LaneView) {
   // The server's failing backend is the in-memory one (failing-backend.ts).
   if (lane.inMemoryBroadcast) testPublishFailingBackend()
 
-  testRefIdentity()
-
-  testGc(lane)
-
   if (inDocker && lane.channel === 'sse') {
     testUploadRefusal()
     testUploadSessionEnd()
     testUploadAfterNetworkLoss()
   }
-  if (inDocker && lane.channel === 'ws') testSessionEnd(channelPageSessionEnd)
 }
