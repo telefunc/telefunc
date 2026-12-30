@@ -100,7 +100,7 @@ function issueAt([argument, ...path]: Path, issue: StandardSchemaV1.Issue): Shie
 
 function pathKey(segment: PropertyKey | StandardSchemaV1.PathSegment): string | number {
   if (typeof segment === 'object') segment = segment.key
-  if (typeof segment === 'number') return segment
+  if (typeof segment === 'number' && Number.isFinite(segment)) return segment
   return String(segment)
 }
 

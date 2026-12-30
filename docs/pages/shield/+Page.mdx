@@ -64,7 +64,7 @@ Plain `{ field: schema }` objects and built-in containers drop undeclared fields
 
 ## Validation errors
 
-The client receives the messages and paths reported by schemas you pass to `shield()`.
+If a schema passed to `shield()` rejects an argument of a telefunction, the client receives its messages and paths.
 
 ```js
 // CreateTodo.js

@@ -174,19 +174,9 @@ function wrongInstallation({
 
 function parseShieldIssues(body: string): ShieldIssue[] | null {
   if (body === STATUS_BODY_SHIELD_VALIDATION_ERROR) return []
-  let parsed: unknown
   try {
-    parsed = JSON.parse(body)
-  } catch {
-    return null
-  }
-  if (!isObject(parsed) || parsed.error !== STATUS_BODY_SHIELD_VALIDATION_ERROR) return null
-  const { issues } = parsed
-  if (Array.isArray(issues) && issues.every(isShieldIssue)) return issues
+    const { error, issues }: { error: string; issues: ShieldIssue[] } = JSON.parse(body)
+    if (error === STATUS_BODY_SHIELD_VALIDATION_ERROR) return issues
+  } catch {}
   return null
-}
-
-function isShieldIssue(issue: unknown): issue is ShieldIssue {
-  if (!isObject(issue) || typeof issue.argument !== 'number' || typeof issue.message !== 'string') return false
-  return Array.isArray(issue.path) && issue.path.every((key) => typeof key === 'string' || typeof key === 'number')
 }
