@@ -73,15 +73,23 @@ export async function onCall(doc: Doc) {}`,
     ],
     id: 1,
   }
-  const edit = (change: object) => valueShield.checkChange('data', { ...previous, ...change }, previous)
-  edit({ user: { ...guest, at: { x: 2 } } })
-  edit({ user: { ...guest, kind: 'host', at: { y: 1 } } })
-  edit({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })
-  expect(() => edit({ id: 2 })).toThrow(ShieldRefusal)
-  expect(() => edit({ user: { ...guest, isAdmin: true } })).toThrow(ShieldRefusal)
-  expect(() => edit({ roles: [{ name: 'c', id: 3 }] })).toThrow(ShieldRefusal)
+  const edit = (change: object) => valueShield.check('data', { ...previous, ...change }, previous)
+  expect(edit({ user: { ...guest, at: { x: 2 } } }).user).toEqual({ ...guest, at: { x: 2 } })
+  const host = { kind: 'host', at: { y: 1 } }
+  expect(edit({ user: host }).user).toEqual({ ...host, id: 1 })
+  const roles = [{ name: 'c', id: 2 }, { name: 'd' }]
+  expect(edit({ roles }).roles).toEqual([
+    { name: 'c', id: 1 },
+    { name: 'd', id: 2 },
+  ])
+  expect(edit({ id: 2 })).toEqual(previous)
+  expect(edit({ user: { ...guest, isAdmin: true } })).toEqual(previous)
+  expect(edit({ roles: [{ name: 'c', id: 3 }] }).roles).toEqual([{ name: 'c', id: 1 }])
   expect(() => edit({ user: { ...guest, kind: 'host' } })).toThrow(ShieldRefusal)
-  expect(() => valueShield.check('data', previous)).toThrow(ShieldRefusal)
+  expect(valueShield.check('data', previous)).toEqual({
+    user: { kind: 'guest', at: { x: 1 } },
+    roles: [{ name: 'a' }, { name: 'b' }],
+  })
 })
 
 describe('types that stop the build', () => {

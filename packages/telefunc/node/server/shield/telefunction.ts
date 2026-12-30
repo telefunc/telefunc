@@ -1,7 +1,6 @@
 export { telefunctionShields, getTelefunctionType, checkArguments }
 export type { Shield, FileTypes }
 
-import { assert } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { isShieldEnabled } from '../serverConfig.js'
@@ -9,7 +8,7 @@ import type { ShieldArg } from './schema/StandardSchema.js'
 import { validateArguments, type Validated } from './schema/validateArguments.js'
 import type { ShieldedValues } from './types/Check.js'
 import { Mismatch } from './types/Mismatch.js'
-import { readValue, refuseUndeclared } from './types/readValue.js'
+import { readValue } from './types/readValue.js'
 import type { Type } from './types/Type.js'
 import { TypeTable, type Ref } from './types/TypeTable.js'
 
@@ -50,8 +49,7 @@ function checkArguments({ args, schemas, type, isUnchecked, shielded }: Argument
       'Expected none, as the function has neither TypeScript types nor a shield(), see https://telefunc.com/shield'
     return { issues: [{ message }] }
   }
-  const value = readValue(type, args, refuseUndeclared, shielded)
+  const value = readValue(type, args, shielded)
   if (value instanceof Mismatch) return { issues: [value.toIssue()] }
-  assert(Array.isArray(value))
   return { value }
 }

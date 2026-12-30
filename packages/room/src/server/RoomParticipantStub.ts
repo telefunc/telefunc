@@ -40,7 +40,7 @@ import { PRESENCE_STREAM, presenceBody, unorderedEventBody } from './common/publ
 import { reportRoomError } from './common/reportRoomError.js'
 import {
   PendingDmReplies,
-  admitsPresence,
+  readPagePresence,
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
@@ -95,12 +95,13 @@ class RoomParticipantStub implements BroadcastEndOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeParticipantFrame(framed, this.participant.id)
-      return roomResult(this.publishFrame({ actor: 'page', frame, framed, message: pageFrameMessage(frame) }))
+      return roomResult(
+        this.publishFrame({ actor: 'page', shield: this.shield, frame, framed, message: pageFrameMessage(frame) }),
+      )
     })
   }
 
   private async publishFrame(publish: FramedPublish): Promise<ChannelPublishAck> {
-    if (publish.frame.text) this.shield.check('data', publish.message)
     this.assertActive()
     return await this.room.writes.publishBinaryFrame(publish)
   }
@@ -142,11 +143,12 @@ class RoomParticipantStub implements BroadcastEndOwner {
     for (const [member, presence] of entries) {
       if (member !== id) continue
       if (seq !== undefined && seq > this.acceptedPresenceSeq) this.acceptedPresenceSeq = seq
-      if (!admitsPresence({ writes: this.room.writes, id, presence, shield })) continue
+      const accepted = readPagePresence({ writes: this.room.writes, id, presence, shield })
+      if (accepted === undefined) continue
       this.serverOriginatedPresence = false
       this.presenceTick.stop()
-      this.participant._acceptPresence(presence)
-      this.room.replica.presenceExchange.set(id, presence)
+      this.participant._acceptPresence(accepted)
+      this.room.replica.presenceExchange.set(id, accepted)
     }
   }
 
@@ -155,9 +157,9 @@ class RoomParticipantStub implements BroadcastEndOwner {
     const { id } = this.participant
     switch (req.__r) {
       case 'req-publish':
-        this.shield.check('data', req.data)
         this.assertActive()
-        return await this.room.writes.publishText({ actor: 'page', from: id, data: req.data, retain: req.retain })
+        const { data, retain } = req
+        return await this.room.writes.publishText({ actor: 'page', shield: this.shield, from: id, data, retain })
       case 'req-leave':
         if (!this.left) await this.room.perform({ actor: 'page', id, req, shield: this.shield })
         return undefined

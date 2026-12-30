@@ -183,11 +183,12 @@ function wireSubject(
         case MSG.UNSUBSCRIBE:
           remoteUnsubscribe()
           break
-        case MSG.NEXT:
+        case MSG.NEXT: {
           // A value of the wrong type is dropped and logged: an error would end the Subject for its other subscribers.
-          if (shield?.refuses('next', msg.v)) break
-          subject.next(msg.v)
+          const read = shield?.read('next', msg.v)
+          if (read !== null) subject.next(read?.value ?? msg.v)
           break
+        }
         case MSG.ERROR: {
           const err = new Error('Internal error — see logs')
           markSwallowed(err)
@@ -298,11 +299,12 @@ function wireProxyObservable(
     if (!sub) return
     if (wire.closing && msg.t === OBS_MSG.NEXT) return
     switch (msg.t) {
-      case OBS_MSG.NEXT:
+      case OBS_MSG.NEXT: {
         // As for a Subject: one value of the wrong type doesn't end the subscription.
-        if (shield?.refuses('next', msg.v)) break
-        sub.next(msg.v)
+        const read = shield?.read('next', msg.v)
+        if (read !== null) sub.next(read?.value ?? msg.v)
         break
+      }
       case OBS_MSG.ERROR: {
         const err = new Error('Internal error — see logs')
         markSwallowed(err)

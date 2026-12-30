@@ -58,20 +58,29 @@ const VALUES = [
   'new Set()', "new Set(['a'])", 'new Set<1>([1])', 'new Set([2])',
 ]
 
-it('a telefunction runs exactly if TypeScript accepts the call', async () => {
+it('a telefunction accepts the values that match its TypeScript type', async () => {
   const functions = TYPES.map((type, i) => `export async function on${i}(a: ${type}) {}`)
-  const calls = TYPES.flatMap((_, i) => VALUES.map((value) => `void (() => on${i}(${value}))`))
-  const code = [...functions, `export default [${VALUES}]`, ...calls].join('\n')
+  // Spreading an object lets TypeScript ignore the extra fields that Telefunc drops.
+  const inputs = VALUES.map((value) => {
+    if (value.startsWith('{')) return `{ ...${value} }`
+    return value
+  })
+  const calls = TYPES.flatMap((_, i) => inputs.map((value) => `void (() => on${i}(${value}))`))
+  const code = [...functions, `export default async () => [${VALUES}]`, ...calls].join('\n')
   const file = 'types.telefunc.ts'
   write(file, code)
-  const { default: made, ...telefunctions } = await load(file)
+  const { default: values, ...telefunctions } = await load(file)
+  const made = await values()
   const errors = await diagnostics(file)
   // The calls come after the functions and the default export, a line each.
   const firstCall = functions.length + 1
   const refused = new Set<number>()
-  for (const { startPosition, text } of errors) {
+  for (const { startPosition, text, code } of errors) {
     if (!startPosition || startPosition.line < firstCall) throw new Error(text)
-    refused.add(startPosition.line - firstCall)
+    // No fields in common with an all-optional type: the server accepts the empty object.
+    const call = startPosition.line - firstCall
+    if (code === 2559 && VALUES[call % VALUES.length]?.startsWith('{')) continue
+    refused.add(call)
   }
   const differences: string[] = []
   for (const [i, type] of TYPES.entries()) {

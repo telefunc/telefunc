@@ -137,15 +137,16 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       options?.hidden === undefined,
       "join() options.hidden is server-only: set it in the telefunction's server-side join()",
     )
-    const { meta, selfDelivery } = normalizeJoinOptions(options)
+    const { meta: proposed, selfDelivery } = normalizeJoinOptions(options)
     const reqId = this.joins.start()
     try {
-      const { id, joinedAt } = await request(this.end, {
+      const joined = await request(this.end, {
         __r: 'req-join',
         reqId,
-        meta,
+        meta: proposed,
         selfDelivery,
       })
+      const { id, joinedAt, meta = proposed } = joined
       const participant = new ClientParticipant({
         link: this,
         // A page's join carries no identity: it's server-assigned (see JoinOptions.identity).

@@ -10,7 +10,7 @@ import type { InferOutput, InferOutputs, StandardSchemaV1 } from './schema/Stand
 import { CollectionType } from './types/CollectionType.js'
 import { ListType } from './types/ListType.js'
 import { ObjectType } from './types/ObjectType.js'
-import { dropUndeclared, readValue } from './types/readValue.js'
+import { readValue } from './types/readValue.js'
 import { Mismatch } from './types/Mismatch.js'
 import { ConstType, packageTypes, ScalarType, scalars, type Constant } from './types/scalars.js'
 import type { Type } from './types/Type.js'
@@ -25,7 +25,7 @@ class BuiltinShield<T> implements StandardSchemaV1<T, T> {
       version: 1,
       vendor: 'telefunc',
       validate: (value) => {
-        const read = readValue(type, value, dropUndeclared)
+        const read = readValue(type, value)
         if (read instanceof Mismatch) return { issues: [read.toIssue()] }
         return { value: read as T }
       },

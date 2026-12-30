@@ -74,7 +74,7 @@ import {
 } from './common/publishBodies.js'
 import {
   PendingDmReplies,
-  admitsPresence,
+  readPagePresence,
   closeAfterReconnectWindow,
   receiveFromPage,
   roomResult,
@@ -148,7 +148,9 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   _onPagePublishBinary(framed: Uint8Array): Promise<RoomResult> {
     return receiveFromPage(this.end, () => {
       const frame = decodeStubBinaryFrame(framed)
-      return roomResult(this.publishBinary({ actor: 'page', frame, framed, message: pageFrameMessage(frame) }))
+      return roomResult(
+        this.publishBinary({ actor: 'page', shield: this.shield, frame, framed, message: pageFrameMessage(frame) }),
+      )
     })
   }
 
@@ -199,15 +201,18 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
     const { shield } = this
     for (const [id, presence] of entries) {
       if (!this.members.has(id)) continue
-      if (!admitsPresence({ writes: this.room.writes, id, presence, shield })) continue
-      this.room.replica.presenceExchange.set(id, presence)
+      const accepted = readPagePresence({ writes: this.room.writes, id, presence, shield })
+      if (accepted === undefined) continue
+      this.room.replica.presenceExchange.set(id, accepted)
     }
   }
 
   private async handleRequest(req: RoomRequest): Promise<unknown> {
     if (req.__r === 'req-join') {
-      this.shield.check('meta', req.meta)
-      return await this.room.joinStubMember(this, req)
+      const meta = this.shield.check('meta', req.meta)
+      const joined = await this.room.joinStubMember(this, { ...req, meta })
+      if (meta === req.meta) return joined
+      return { ...joined, meta }
     }
     return await this.room.perform({ actor: 'page', id: this.requireMember(req.id), req, shield: this.shield })
   }
@@ -250,13 +255,11 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
   private async publishText(publish: RoomDataPublish): Promise<ChannelPublishAck> {
     const { from, data, retain } = publish
     this.requireMember(from)
-    this.shield.check('data', data)
-    return await this.room.writes.publishText({ actor: 'page', from, data, retain })
+    return await this.room.writes.publishText({ actor: 'page', shield: this.shield, from, data, retain })
   }
 
   private async publishBinary(publish: FramedPublish): Promise<ChannelPublishAck> {
     this.requireMember(publish.frame.from)
-    if (publish.frame.text) this.shield.check('data', publish.message)
     return await this.room.writes.publishBinaryFrame(publish)
   }
 

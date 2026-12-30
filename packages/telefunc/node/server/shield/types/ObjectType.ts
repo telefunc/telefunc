@@ -58,11 +58,6 @@ class ObjectType extends CompoundType<ObjectTypes> {
     return parts
   }
 
-  getUndeclared(value: unknown): [key: string, field: unknown][] {
-    if (!isObject(value)) return []
-    return Object.entries(value).filter(([key]) => this.getTypes(key).length === 0)
-  }
-
   /** The types of the field at `key`: several if it fits several index signatures, none if it isn't declared */
   getTypes(key: string): readonly Type[] {
     const { fields, indexes = [] } = this.inner

@@ -2,9 +2,8 @@ export { ValueShield }
 
 import type { TelefuncId } from '../../../shared/TelefuncId.js'
 import { logRefusal, ShieldRefusal } from './ShieldRefusal.js'
-import { keepFieldsOf } from './types/keepFieldsOf.js'
 import { Mismatch } from './types/Mismatch.js'
-import { readValue, refuseUndeclared } from './types/readValue.js'
+import { readValue } from './types/readValue.js'
 import type { ShieldedType } from './types/ShieldedType.js'
 import type { Type } from './types/Type.js'
 import { UnionType } from './types/UnionType.js'
@@ -29,31 +28,22 @@ class ValueShield {
     return this.types.some((type) => type.getShield(name) !== undefined)
   }
 
-  /** Throws a `ShieldRefusal` if it refuses `value`. */
-  check(name: string, value: unknown): void {
-    if (this.refuses(name, value)) throw new ShieldRefusal()
+  /** When editing a value, keep the fields only the server can set. */
+  check<T>(name: string, value: T, previous?: unknown): T {
+    const result = this.read(name, value, previous)
+    if (!result) throw new ShieldRefusal()
+    return result.value
   }
 
-  /** Whether `value` isn't of the type that `name` has. The server's log says why. */
-  refuses(name: string, value: unknown): boolean {
+  /** A refused message is logged even when the page doesn't wait for an answer. */
+  read<T>(name: string, value: T, previous?: unknown): { value: T } | null {
     const type = this.getType(name)
-    if (!type) return false
-    const result = readValue(type, value, refuseUndeclared)
-    return this.logIfMismatch(subjectOf(name), value, result)
-  }
-
-  /** `check()` for a value that replaces `previous`: the fields that the type doesn't declare may stay as they are. */
-  checkChange(name: string, value: unknown, previous: unknown): void {
-    const type = this.getType(name)
-    if (!type) return
-    const result = readValue(type, value, keepFieldsOf(previous, type))
-    if (this.logIfMismatch(subjectOf(name), value, result)) throw new ShieldRefusal()
-  }
-
-  private logIfMismatch(subject: string, value: unknown, result: unknown): boolean {
-    if (!(result instanceof Mismatch)) return false
+    if (!type) return { value }
+    const result = readValue(type, value, undefined, previous)
+    if (!(result instanceof Mismatch)) return { value: result }
+    const subject = `the \`${name}\` of a value`
     logRefusal(this.telefuncId, { subject, value, issues: [result.toIssue()] })
-    return true
+    return null
   }
 
   getType(name: string): Type | undefined {
@@ -61,8 +51,4 @@ class ValueShield {
     if (types.length < 2) return types[0]
     return new UnionType(() => types)
   }
-}
-
-function subjectOf(name: string): string {
-  return `the \`${name}\` of a value`
 }
