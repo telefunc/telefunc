@@ -19,6 +19,7 @@ import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
 import { handleTelefuncUpgrades, type HttpServer } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
+import { refuseUpgrade } from './refuseUpgrade.js'
 import { acceptsWebSocket, isTelefuncRequest, toResponse } from './shared.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { IncomingHttpHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
@@ -145,13 +146,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
   handleTelefuncUpgrades(httpServer, (req, socket, head) => {
     const url = readRequestUrl(req.url ?? '')
     assert(url)
-    if (!acceptsWebSocket()) {
-      // Node removed its own 'error' listener before emitting 'upgrade': a client reset would crash the server.
-      socket.on('error', () => socket.destroy())
-      socket.once('finish', socket.destroy)
-      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-      return
-    }
+    if (!acceptsWebSocket()) return refuseUpgrade(socket, '400 Bad Request')
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
