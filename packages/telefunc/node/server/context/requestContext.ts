@@ -82,7 +82,7 @@ class RequestContext {
   }
 
   abort(value?: unknown): void {
-    if (this.closed || this.closing) return
+    if (this.closed) return
     this.responseAbort.abort(value)
   }
 
