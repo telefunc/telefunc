@@ -39,11 +39,24 @@ All `.telefunc.ts` files go inside your app's root directory, the one with its `
 
 A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
 
-## Let your framework load the first data
+## Use the same function for SSR {#ssr}
 
-If your server renders your pages, load the first data the way [Next.js](https://nextjs.org/docs/app/building-your-application/data-fetching), [SvelteKit](https://svelte.dev/docs/kit/load) or [Vike](https://vike.dev/data-fetching) does it, and use telefunctions for what happens next: a search, the next page of a list, a form.
+If your server renders your pages, call your telefunction there too. It runs directly on the server, without a request, and your framework passes the data to the browser. With [Vike](https://vike.dev/data):
 
-If your app renders in the browser only, a telefunction loads the first data too, like `onLoad()` in <Link href="/start" />.
+```ts ts-only
+// pages/todos/+data.ts
+// Environment: server
+
+import { onLoad } from '../../src/TodoList.telefunc'
+
+export async function data() {
+  return { todos: await onLoad() }
+}
+```
+
+In Next.js, call it in a Server Component. In SvelteKit, call it in `load()`, and in React Router and TanStack Start in a `loader`.
+
+For `getContext()` to know the user there, <Link href="/provideTelefuncContext#middleware">provide the context for each request</Link>.
 
 ## Share code between functions, not functions between screens
 

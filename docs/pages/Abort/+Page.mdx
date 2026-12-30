@@ -2,7 +2,7 @@ import { Link } from '@brillout/docpress'
 
 **Environment**: server.
 
-Refuse a call. The caller gets nothing back but the value you choose to send:
+`throw Abort(value)` is a hard stop for the whole telefunction. The code after it doesn't run, and the browser gets an `Abort` error with the value you pass:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -42,6 +42,32 @@ try {
 ```
 
 To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`</Link>.
+
+## Close what a page has open {#close-everything}
+
+`Abort` works the same after the telefunction has returned. Throw it in a function you returned, in a channel's `listen()`, in a stream, or in a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link>, and everything the telefunction returned to that page closes:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+export async function onOpenChat(roomId: string) {
+  const { user } = getContext()
+  const room = await Room.getOrCreate(roomId)
+  Room.allow(room, {
+    join: true,
+    publish: async (from, message) => {
+      if (await isBanned(user.id)) throw Abort('banned') // Closes the room for this page
+      return message.text.length < 1000 // `false` refuses only this message
+    },
+  })
+  return { room }
+}
+```
+
+On the page, `room.onClose(err)` gets the `Abort`. The same goes for channels and documents, and for your participant's `me.onLeave(err)`. Everyone else stays connected.
+
+To do it from somewhere else on your server, such as an admin's click, use <Link href="/getContext#abort">`getContext().abort(value)`</Link>.
 
 ## See also
 

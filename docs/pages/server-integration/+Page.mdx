@@ -1,10 +1,34 @@
 import { Link } from '@brillout/docpress'
 
-Give your app a server that runs in development and production, and tell your functions who's signed in.
+While you develop, Vite answers the calls to your functions. Online, your app needs a server of its own. It sends your page to the browser, and it runs your functions.
 
-## 1. Add a server
+## Which server?
 
-[Nitro](https://nitro.build) runs your server file, both while you develop and online:
+| You have | What to do |
+|---|---|
+| The app from <Link href="/start" />, or another app built with Vite | Add Nitro, as shown below. The browser renders your pages. |
+| A new app, or pages that the server should render (SSR) | Create the app with [Vike](https://vike.dev/new) and select Telefunc. It sets up the server, SSR and Telefunc together. |
+| An app with Next.js, SvelteKit, React Router, TanStack Start or Vike | It already has a server. <Link href="/install#vite-plugin">Add Telefunc to it</Link>. |
+| A server with Hono, Express, NestJS or another library | <Link href="/install#without-transformer">Add Telefunc to it</Link>. It takes one route. |
+
+If you don't need Nitro, continue with <Link href="#2-say-who-s-signed-in">who's signed in</Link>.
+
+## 1. Add a server with Nitro {#1-add-a-server}
+
+Your frontend stays where it is. You only add the file `server.ts`:
+
+```
+my-app/
+├── index.html
+├── server.ts                  # Your server (new)
+├── vite.config.ts
+└── src/
+    ├── App.tsx                # Your frontend
+    ├── TodoList.tsx
+    └── TodoList.telefunc.ts   # Your functions
+```
+
+[Nitro](https://nitro.build) runs that file, both while you develop and online:
 
 ```shell
 npm install nitro
@@ -36,7 +60,7 @@ export default {
 }
 ```
 
-`telefunc.serve()` runs the function that was called, and sends back what it returns. For any other request, Nitro sends your page.
+`telefunc.serve()` runs the function that the browser called, and sends back what it returns. Nitro answers every other request with your page and its files.
 
 Restart `npm run dev` and open the URL Nitro prints.
 
@@ -82,7 +106,14 @@ declare global {
 }
 ```
 
-Your functions can read `context.user` with `getContext()`.
+In your functions, `getContext()` gives you the `user`.
+
+With an auth library, `getUser()` reads the user from the request. For example, with [Better Auth](https://better-auth.com):
+
+```ts ts-only
+const session = await auth.api.getSession({ headers: request.headers })
+return session?.user ?? null
+```
 
 ## 3. Run it as in production
 
@@ -93,6 +124,6 @@ npm run build
 node .output/server/index.mjs
 ```
 
-Open `http://localhost:3000`. Once `getUser()` uses your auth library, you can deploy the `.output` folder to your server. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).
+Open `http://localhost:3000`. To put your app online, copy the `.output` folder to your server and run the second command there. Nitro also builds for [Bun, Deno and many hosts](https://nitro.build/deploy).
 
-Stop this server before you return to development. Next, <Link href="/permissions">let people change only their own to-dos</Link>.
+Next, <Link href="/permissions">let people change only their own to-dos</Link>.

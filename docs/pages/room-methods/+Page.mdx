@@ -88,7 +88,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ## `Room.allow()` permissions
 
-Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`, or with your `Abort()` if the function throws one.
+Each permission is `true`, or the function below, which returns `true` to allow the call. If it returns `false`, that one call rejects with `RoomError` code `NOT_ALLOWED`. If it throws <Link href="/Abort#close-everything">`Abort(value)`</Link>, everything the telefunction returned to that page closes.
 
 | Permission | Description |
 |---|---|

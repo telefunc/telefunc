@@ -1,16 +1,16 @@
 import { Link, Tabs } from '@brillout/docpress'
 
-Three spaces count as a string. Trim the text and require 1 to 200 characters to keep blank to-dos out of your list.
+Telefunc checks what the browser sends before your function runs. Your TypeScript types are enough for that: `onNewTodo(text: string)` refuses a number, in development and in production.
 
-## Add rules with a schema
+A type can't say "not empty" or "a valid email address". For rules like these, use a schema.
 
-With the plugin, Telefunc already checks your TypeScript types on the server in development and production. A number sent to `onNewTodo(text: string)` never reaches your function.
-
-For more rules, install [Zod](https://zod.dev) and put the schema in a file both sides can import.
+## Check an argument with Zod {#add-rules-with-a-schema}
 
 ```shell
 npm install zod
 ```
+
+Put the [Zod](https://zod.dev) schema in a file of its own, so that your server and your form can both use it:
 
 ```ts ts-only
 // src/Todo.ts
@@ -24,11 +24,11 @@ export const Text = z.string()
   .max(200, 'Use at most 200 characters.')
 ```
 
-In `src/TodoList.telefunc.ts`, add these imports and replace `onNewTodo()`. Keep `onLoad()`. <Link href="/shield">`shield()`</Link> checks the argument and passes the trimmed string to your function.
+In `src/TodoList.telefunc.ts`, wrap `onNewTodo()` in <Link href="/shield">`shield()`</Link> and pass the schema first:
 
 ```ts ts-only
-import { shield } from 'telefunc'
-import { Text } from './Todo'
+import { shield } from 'telefunc' // [!code ++]
+import { Text } from './Todo' // [!code ++]
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
@@ -37,28 +37,98 @@ export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
 })
 ```
 
-## Show the message in your form
+Your function only runs with a text that fits the schema. TypeScript knows that `text` is a string, and its spaces are already trimmed.
 
-In `src/TodoList.tsx`, add `import { Text } from './Todo'`. Inside `TodoList`, replace `add` with these lines.
+## Show what's wrong in your form {#show-the-message-in-your-form}
+
+Before you call the function, check the form with the same schema. Zod gives you a list of *issues*, each with the message you wrote in the schema.
+
+In `src/TodoList.tsx`, add `import { Text } from './Todo'`, and replace `add()`:
 
 ```tsx ts-only
 const [message, setMessage] = useState('')
 
 async function add(form: FormData) {
   const result = Text.safeParse(form.get('text'))
-  if (!result.success) return setMessage(result.error.issues[0].message)
+  if (!result.success) {
+    setMessage(result.error.issues[0].message) // [!code highlight]
+    return
+  }
   setTodos(await onNewTodo(result.data))
   setMessage('')
 }
 ```
 
-Put `<p role="status">{message}</p>` below the Add button. Try adding three spaces. You see “Write something first.” without a request to the server.
+Then show the message below the Add button:
 
-Next, <Link href="/error-handling">handle a failed call</Link>.
+```tsx ts-only
+<p role="status">{message}</p>
+```
 
-## Several arguments and objects
+Add a to-do with nothing but spaces, and you see "Write something first."
 
-To rename a to-do, pass one schema per argument. Add this to `src/TodoList.telefunc.ts`.
+The server checks the text again, because a call can also come from somewhere else than your page.
+
+### One message for each field
+
+For a form with several fields, put them in one object. `z.flattenError()` sorts the messages by field:
+
+```tsx ts-only
+const SignUp = z.object({
+  name: z.string().trim().min(1, 'Enter your name.'),
+  email: z.email('Enter a valid email address.'),
+})
+
+async function signUp(form: FormData) {
+  const result = SignUp.safeParse(Object.fromEntries(form))
+  if (!result.success) {
+    const { fieldErrors } = z.flattenError(result.error)
+    setErrors(fieldErrors) // { email: ['Enter a valid email address.'] }
+    return
+  }
+  await onSignUp(result.data)
+}
+```
+
+### A check that only your server can do
+
+Whether a name is taken, only your database knows. Add that check to the schema on your server:
+
+```ts ts-only
+// src/SignUp.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { createUser, isNameFree } from './users'
+import { SignUp } from './SignUp'
+
+const NewUser = SignUp.extend({
+  name: SignUp.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
+})
+
+export const onSignUp = shield(NewUser, async ({ name, email }) => {
+  await createUser({ name, email })
+})
+```
+
+If the server refuses the call, the browser gets the same kind of issues:
+
+```tsx ts-only
+import { ShieldValidationError } from 'telefunc/client'
+
+try {
+  await onSignUp(result.data)
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  setMessage(err.issues[0].message) // 'This name is taken.'
+}
+```
+
+Each issue has the `message` and the `path` of the field, here `['name']`.
+
+## Several arguments
+
+Pass one schema for each argument, in the same order:
 
 ```ts ts-only
 import { z } from 'zod'
@@ -69,20 +139,9 @@ export const onRename = shield(z.number(), Text, async (id, text) => {
 })
 ```
 
-For a form with several fields, you can group them in one object. Here's the same function taking `{ id, text }`.
-
-```ts ts-only
-const Edit = z.object({ id: z.number(), text: Text })
-
-export const onRename = shield(Edit, async ({ id, text }) => {
-  const user = getSignedInUser()
-  return await db.orm.public.Todo.where({ id, userId: user.id }).updateAll({ text })
-})
-```
-
 ## Other schema libraries
 
-`shield()` accepts any [Standard Schema](https://standardschema.dev) library. Here's the text rule in three of them.
+`shield()` also takes the schemas of [Valibot](https://valibot.dev), [ArkType](https://arktype.io) and every other [Standard Schema](https://standardschema.dev) library:
 
 <Tabs choice={'schemas'} />
 
@@ -109,3 +168,5 @@ import { type } from 'arktype'
 const Text = type('string.trim').to('1 <= string <= 200')
 ```
 :::
+
+Next, <Link href="/error-handling">handle a call that fails</Link>.

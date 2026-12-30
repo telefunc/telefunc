@@ -1,32 +1,81 @@
 import { Link } from '@brillout/docpress'
 
-If the connection drops after the server saves a to-do, the browser may never get the answer. Ask the user to check the list before trying again.
+When a call fails, `await onNewTodo(text)` throws in the browser, as a local function would. There are three cases on your server.
 
-In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`. Replace the last two lines of `add()` with this block.
+## The user can fix it: return a message
+
+A name that's taken isn't a failure. Return what the user should know, like any other value:
+
+```ts ts-only
+// src/SignUp.telefunc.ts
+// Environment: server
+
+export const onSignUp = shield(SignUp, async ({ name, email }) => {
+  if (await isTaken(name)) return { error: 'This name is taken.' } // [!code highlight]
+  await createUser({ name, email })
+})
+```
+
+```tsx ts-only
+const answer = await onSignUp(result.data)
+if (answer?.error) setMessage(answer.error)
+```
+
+## The user may not do it: `throw Abort()` {#abort}
+
+<Link href="/Abort">`throw Abort()`</Link> is a hard stop for the whole telefunction. The code after it doesn't run, everything the telefunction gave to the page closes, such as a stream or a room, and the browser gets the value you pass:
+
+```ts ts-only
+// src/getSignedInUser.ts
+// Environment: server
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out') // [!code highlight]
+  return user
+}
+```
+
+```ts
+// Environment: client
+
+try {
+  await onLoad()
+} catch (err) {
+  if (err instanceof Abort) console.log(err.abortValue) // 'signed-out'
+}
+```
+
+With <Link href="/onAbort">`onAbort()`</Link>, you handle it once for all calls.
+
+## It's a bug: do nothing
+
+Every other error is a bug in your code. Your server logs it, and the browser only learns that something went wrong, so no secret gets out. To send bugs to a service such as Sentry, use <Link href="/onBug">`onBug()`</Link>.
+
+## Handle failed calls in your form
+
+In `src/TodoList.tsx`, add `import { NetworkError } from 'telefunc/client'`, and replace the last two lines of `add()`:
 
 ```tsx ts-only
 try {
   setTodos(await onNewTodo(result.data))
   setMessage('')
 } catch (err) {
-  if (err instanceof NetworkError) {
-    setMessage('Reload when you reconnect. Your to-do may already be there.')
-    return
-  }
-  setMessage('Could not save your to-do.')
+  if (err instanceof NetworkError) setMessage('No connection. Try again in a moment.')
+  else setMessage('Something went wrong. Try again later.')
 }
 ```
 
-For a problem the user can fix, such as a name that's taken, return a message from your function. Your component gets it like any other return value.
+## All errors {#error-flows}
 
-## Which is which {#error-flows}
+| On your server | In the browser |
+|---|---|
+| `return { error }` | The object you returned |
+| `throw Abort(value)` | Throws an `Abort`, with your value in `err.abortValue` |
+| An argument <Link href="/validation">doesn't fit</Link>, so your function doesn't run | Throws a `ShieldValidationError`, with the messages of your schema in `err.issues` |
+| Any other error | Throws an `Error` without details |
+| The browser can't reach your server | Throws a `NetworkError` |
 
-| What happened | On your server | In the browser |
-|---|---|---|
-| The user can fix it | `return { error }` | The value you returned |
-| Not allowed | `throw Abort(value)` | Throws an `Abort`, with `err.abortValue` |
-| The arguments don't fit | Nothing, <Link href="/validation">Telefunc refuses them</Link> | Throws a `ShieldValidationError` |
-| A bug | Any other error, reported to <Link href="/onBug">`onBug()`</Link> | Throws, without details |
-| No connection | The function may have run | Throws a `NetworkError` |
+You import `Abort`, `ShieldValidationError` and `NetworkError` from `telefunc/client`.
 
 Next, <Link href="/realtime">keep the list in sync across tabs</Link>.

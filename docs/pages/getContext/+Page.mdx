@@ -53,6 +53,46 @@ On Deno, call it before the first `await` ([denoland/deno#37184](https://github.
 |---|---|
 | `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="/onClose#context-onclose" />. |
 | `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="/onClose#context-signal" />. |
+| `close()` | Closes everything this call returned. See <Link href="#close" />. |
+| `abort(value?)` | Does the same as a hard stop, with a reason. See <Link href="#abort" />. |
+
+## `close()`
+
+Close everything the telefunction returned to this page: rooms, documents, channels, streams and functions. You can call it at any time, also long after the telefunction returned:
+
+```ts
+// Auction.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+import { Room } from '@telefunc/room'
+
+export async function onOpenAuction(auctionId: string) {
+  const { close, onClose } = getContext()
+  const stopWatching = onAuctionEnd(auctionId, () => close()) // [!code highlight]
+  onClose(stopWatching)
+  return { room: await Room.get(auctionId) }
+}
+```
+
+It's a normal end. What you already sent still arrives, and on the page, `room.onClose()` gets `null`. The promise that `close()` returns resolves once everything has closed.
+
+Other pages stay connected. To close a room for everyone, use <Link href="/room-methods">`Room.close()`</Link>.
+
+## `abort()`
+
+A hard stop, with a reason for the page. It does the same as <Link href="/Abort">`throw Abort(value)`</Link>, and you can call it from anywhere on your server:
+
+```ts
+// Auction.telefunc.ts
+// Environment: server
+
+const { user, abort, onClose } = getContext()
+const stopWatching = onBan(user.id, () => abort('banned'))
+onClose(stopWatching)
+```
+
+On the page, `room.onClose(err)` gets an `Abort` with `'banned'` in `err.abortValue`.
 
 ## See also
 

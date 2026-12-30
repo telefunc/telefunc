@@ -10,7 +10,7 @@ const redirects = {
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
-  '/initial-page-data': '/best-practices#let-your-framework-load-the-first-data',
+  '/initial-page-data': '/best-practices#ssr',
   '/transformer': '/how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless',
@@ -36,5 +36,5 @@ const redirects = {
   '/svelte-kit': '/install',
   '/react-router': '/install',
   '/vike': '/install',
-  '/initial-data': '/best-practices#let-your-framework-load-the-first-data',
+  '/initial-data': '/best-practices#ssr',
 } satisfies Record<string, Target>

@@ -79,11 +79,8 @@ export default function TodoList() {
       const todo = await onNewTodo(result.data)
       setMessage(`Added ${todo.text}`)
     } catch (err) {
-      if (err instanceof NetworkError) {
-        setMessage('Reload when you reconnect. Your to-do may already be there.')
-        return
-      }
-      setMessage('Could not save your to-do.')
+      if (err instanceof NetworkError) setMessage('No connection. Try again in a moment.')
+      else setMessage('Something went wrong. Try again later.')
     }
   }
 
