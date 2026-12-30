@@ -117,7 +117,7 @@ class Sends {
       }
       const batch = this.waiting.splice(0, count)
       try {
-        await Promise.all(this.subscriptions.beforeSend(channels))
+        await this.subscriptions.beforeSend(channels)
         const results = await this.publish(batch, first)
         for (const [i, result] of results.entries()) batch[i]?.answer.resolve(result)
       } catch (error) {

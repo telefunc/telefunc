@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createDeferred,
   getBroadcastConfig,
+  getOrCreate,
   DriverAttempt,
   handleCallbackBug,
   markHandled,
@@ -50,7 +51,7 @@ class Attempt extends DriverAttempt {
   // Its incarnation may have ended. Drain through the final commit before closing.
   ending = false
   readonly deliveries = new Map<string, Deferred<void>>()
-  deadline = performance.now() + getBroadcastConfig().reconnectTimeout
+  deadline: number
   readonly started = createDeferred()
   readonly marks = new Map<string, LaneCursor>()
 
@@ -63,6 +64,7 @@ class Attempt extends DriverAttempt {
     super()
     // Connection setup or a read for another subscription may already be in progress.
     const ms = getBroadcastConfig().reconnectTimeout
+    this.deadline = performance.now() + ms
     if (ms) markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
     else markHandled(this.started.promise)
   }
@@ -111,7 +113,7 @@ class Attempt extends DriverAttempt {
 class Subscriptions {
   private readonly byChannel = new Map<string, Set<Attempt>>()
   private readonly listening = new Set<string>()
-  private readonly dirty = new Map<string, Set<string>>()
+  private dirty = new Map<string, Set<string>>()
   private syncing = false
   private changed = false
   // A read started on a previous listening connection cannot advance a cursor.
@@ -141,8 +143,7 @@ class Subscriptions {
   }
 
   subscribe(source: Source, receiver: BackendReceiver, holder: string): DriverAttempt {
-    const group = this.byChannel.get(source.channel) ?? new Set<Attempt>()
-    this.byChannel.set(source.channel, group)
+    const group = getOrCreate(this.byChannel, source.channel, () => new Set<Attempt>())
     const attempt = new Attempt(source, receiver, holder, () => {
       group.delete(attempt)
       if (!group.size) this.byChannel.delete(source.channel)
@@ -187,19 +188,17 @@ class Subscriptions {
     }
   }
 
-  beforeSend(channels: Set<string>): Promise<void>[] {
+  async beforeSend(channels: Iterable<string>): Promise<void> {
     const pending = []
     for (const attempt of this.on(channels)) {
       if (attempt.state() === 'establishing') pending.push(attempt.started.promise)
     }
-    return pending
+    await Promise.all(pending)
   }
 
   // Multiple notifications for a lane during one read need only one further read.
   private queueRead(lane: string, route: string): void {
-    const routes = this.dirty.get(lane) ?? new Set()
-    routes.add(route)
-    this.dirty.set(lane, routes)
+    getOrCreate(this.dirty, lane, () => new Set<string>()).add(route)
   }
 
   private channelsChanged(): void {
@@ -334,8 +333,8 @@ class Subscriptions {
   }
 
   private async drain(generation: number): Promise<void> {
-    const dirty = new Map(this.dirty)
-    this.dirty.clear()
+    const dirty = this.dirty
+    this.dirty = new Map()
     for (;;) {
       const requests = this.requests(dirty)
       if (!requests.size) return
