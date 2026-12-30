@@ -11,6 +11,8 @@ const onCloudflare = process.env.CLOUDFLARE === '1'
 // Durable Object storage in memory: workerd runs every Durable Object in one process locally, and while one stores to
 // disk, the others get no events. Without persisted state, Miniflare stores under the temporary directory.
 if (onCloudflare && existsSync('/dev/shm')) process.env.TMPDIR = '/dev/shm'
+// The local runtime's capture of traces logs errors under a test's thousands of calls.
+if (onCloudflare) process.env.X_LOCAL_OBSERVABILITY = 'false'
 
 export default {
   server: {

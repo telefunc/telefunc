@@ -11,10 +11,10 @@
     "release:commit": "release-me commit"
   },
   "dependencies": {
-    "@brillout/import": "^0.2.6",
+    "@brillout/import": "^0.2.7",
     "@brillout/json-serializer": "^0.5.27",
     "@brillout/picocolors": "^1.0.28",
-    "@brillout/vite-plugin-server-entry": "^0.7.20",
+    "@brillout/vite-plugin-server-entry": "^0.7.25",
     "crossws": "^0.4.17",
     "es-module-lexer": "^1.7.0",
     "magic-string": "^0.30.17",

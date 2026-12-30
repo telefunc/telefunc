@@ -9,7 +9,8 @@ const ACCESS_ROWS = `select coalesce(json_agg(json_build_array(n.nspname || '.' 
         and not has_column_privilege(c.oid, a.attnum, 'SELECT')) then 'columns' end,
     row_security_active(c.oid))), '[]')
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
-  where c.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast'`
+  where c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_toast'`
 
 /** The schemas the current role may use: a `search_path` naming another one skips it. */
 const USABLE_SCHEMAS = `select coalesce(json_agg(nspname), '[]') from pg_namespace
@@ -26,8 +27,9 @@ const ROLE_QUERY = `select json_build_object('role', current_user, 'access', cas
   'schemas', (${USABLE_SCHEMAS}))::text`
 
 /** The tables the transaction locked as a write does, or more strongly (`TRUNCATE`): an explicit `LOCK TABLE`, which
- *  writes nothing, lists its table too. */
+ *  writes nothing, lists its table too. A temporary one is its session's own. */
 const LOCKED_TABLES = `select n.nspname || '.' || c.relname from pg_locks l
   join pg_class c on c.oid = l.relation join pg_namespace n on n.oid = c.relnamespace
   where l.locktype = 'relation' and l.pid = pg_backend_pid() and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and c.relpersistence <> 't'
     and l.mode in ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`

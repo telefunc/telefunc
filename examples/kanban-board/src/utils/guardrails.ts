@@ -1,5 +1,5 @@
 // What keeps the boards usable, next to the bounds in the `shield()` schemas and the 40-task cap.
-export { assertCanWrite, assertClean }
+export { assertCanWrite, assertClean, isClean }
 
 import { Abort, getContext } from 'telefunc'
 
@@ -96,34 +96,30 @@ const LEET_CHARACTERS = /[013457@$]/g
 const NOT_WORD = /[^\p{L}!]+/u
 const REPEATED_LETTERS = /(\p{L})\1+/gu
 
-/** Refuses a task with a blocked word in its text: whole words only, so that "class" and "assistant" pass. */
-function assertClean({
-  title,
-  description,
-  assignee,
-  tags,
-}: {
-  title: string
-  description: string
-  assignee: string
-  tags: readonly string[]
-}): void {
-  for (const text of [title, description, assignee, ...tags]) {
+/** Whether no text has a blocked word: whole words only, so that "class" and "assistant" pass. */
+function isClean(...texts: string[]): boolean {
+  return !texts.some((text) => {
     const normalized = text
       .normalize('NFKC')
       .toLowerCase()
       .replace(LEET_CHARACTERS, (character) => LEET[character])
-    for (const word of normalized.split(NOT_WORD)) {
-      // `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): check contiguous `!`-split runs joined by `i`.
-      const parts = word.split('!')
-      for (let i = 0; i < parts.length; i++) {
-        for (let j = i + 1; j <= Math.min(parts.length, i + 4); j++) {
-          if (isBlocked(parts.slice(i, j).join('i')))
-            throw Abort("Please keep the board clean: that text isn't allowed.")
-        }
-      }
+    return normalized.split(NOT_WORD).some(hasBlockedPart)
+  })
+}
+
+/** `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): checks contiguous `!`-split runs joined by `i`. */
+function hasBlockedPart(word: string): boolean {
+  const parts = word.split('!')
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j <= Math.min(parts.length, i + 4); j++) {
+      if (isBlocked(parts.slice(i, j).join('i'))) return true
     }
   }
+  return false
+}
+
+function assertClean(...texts: string[]): void {
+  if (!isClean(...texts)) throw Abort("Please keep the board clean: that text isn't allowed.")
 }
 
 function isBlocked(word: string): boolean {

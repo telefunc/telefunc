@@ -1,33 +1,33 @@
 {
-  "schemaVersion": "1",
+  "formatVersion": 1,
   "targetFamily": "sql",
   "target": "sqlite",
-  "profileHash": "260b8608d1aacaf1f690779a6cff39a12947c599597c5ba464ca75b9e775df53",
+  "profileHash": "18f481f0f256e22f00c7ad49d5fc2e43859a46cbdcd532805eb8eb742ba9962d",
   "roots": {
     "deleted_todos": {
       "model": "DeletedTodo",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "settings": {
       "model": "Setting",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "tags": {
       "model": "Tag",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "todos": {
       "model": "Todo",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     },
     "users": {
       "model": "User",
-      "namespace": "__unbound__"
+      "namespace": "unbound"
     }
   },
   "domain": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "models": {
           "DeletedTodo": {
             "fields": {
@@ -66,7 +66,7 @@
                   "column": "user_id"
                 }
               },
-              "namespaceId": "__unbound__",
+              "namespaceId": "unbound",
               "table": "deleted_todos"
             }
           },
@@ -107,7 +107,7 @@
                   "column": "value"
                 }
               },
-              "namespaceId": "__unbound__",
+              "namespaceId": "unbound",
               "table": "settings"
             }
           },
@@ -145,7 +145,7 @@
                 },
                 "to": {
                   "model": "Todo",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -161,7 +161,7 @@
                   "column": "todo_id"
                 }
               },
-              "namespaceId": "__unbound__",
+              "namespaceId": "unbound",
               "table": "tags"
             }
           },
@@ -233,7 +233,7 @@
                 },
                 "to": {
                   "model": "Tag",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               },
               "user": {
@@ -245,7 +245,7 @@
                 },
                 "to": {
                   "model": "User",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -276,7 +276,7 @@
                   "column": "user_id"
                 }
               },
-              "namespaceId": "__unbound__",
+              "namespaceId": "unbound",
               "table": "todos"
             }
           },
@@ -320,7 +320,7 @@
                 },
                 "to": {
                   "model": "Todo",
-                  "namespace": "__unbound__"
+                  "namespace": "unbound"
                 }
               }
             },
@@ -339,7 +339,7 @@
                   "column": "team"
                 }
               },
-              "namespaceId": "__unbound__",
+              "namespaceId": "unbound",
               "table": "users"
             }
           }
@@ -349,7 +349,7 @@
   },
   "storage": {
     "namespaces": {
-      "__unbound__": {
+      "unbound": {
         "entries": {
           "table": {
             "deleted_todos": {
@@ -444,12 +444,12 @@
                   "onDelete": "cascade",
                   "source": {
                     "columns": ["todo_id"],
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "tableName": "tags"
                   },
                   "target": {
                     "columns": ["id"],
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "tableName": "todos"
                   }
                 }
@@ -534,12 +534,12 @@
                   "onDelete": "cascade",
                   "source": {
                     "columns": ["user_id"],
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "tableName": "todos"
                   },
                   "target": {
                     "columns": ["id"],
-                    "namespaceId": "__unbound__",
+                    "namespaceId": "unbound",
                     "tableName": "users"
                   }
                 }
@@ -593,23 +593,23 @@
             }
           }
         },
-        "id": "__unbound__"
+        "id": "unbound"
       }
     },
-    "storageHash": "480fbf313b741d7813e7136fde78611ee98aad0e2b9f930afd5725605ff49ad0"
+    "storageHash": "c8ac73c7edcddd7788f4d44464ade9fff2c0236abb16c8ca056eb548f76e7c5e"
   },
-  "capabilities": {
-    "sql": {
-      "foreignKeys": true,
-      "insertOnConflictSkip": true,
-      "insertOnConflictTarget": true,
-      "insertOnConflictWithoutTarget": true,
-      "jsonAgg": true,
-      "limit": true,
-      "orderBy": true,
-      "returning": true
-    }
-  },
+  "requiredCapabilities": [
+    "conn.interactiveTransactions",
+    "db.fullJoin",
+    "db.insertOnConflictSkip",
+    "db.insertOnConflictTarget",
+    "db.insertOnConflictWithoutTarget",
+    "db.jsonAgg",
+    "db.jsonAggWithoutTruncation",
+    "db.outerReferencesInDerivedTables",
+    "db.returning",
+    "db.rightJoin"
+  ],
   "extensions": {},
   "meta": {},
   "_generated": {

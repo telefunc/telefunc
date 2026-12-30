@@ -1,8 +1,22 @@
-export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, writesOfCalls, union }
-export type { Access, AccessRow, Catalog, RoleAccess, Column, Table, ForeignKey, Write, Written }
+export { accessAnswered, accessOf, callsVolatile, isRowsRead, readsOfCalls, withTemporary, writesOfCalls, union }
+export type {
+  Access,
+  AccessRow,
+  Catalog,
+  RoleAccess,
+  Column,
+  Table,
+  ForeignKey,
+  RowSecurity,
+  SnapshotPer,
+  Write,
+  Written,
+}
 
 import type { Dialect } from './dialect.js'
-import { isAggregateCall, names, walk, type Node, type RangeVar } from './tree.js'
+import type { Constants } from './functions.js'
+import { isAggregateCall, namesOf, walk, type Node, type RangeVar } from './tree.js'
+import type { ValueType } from './types.js'
 import type { TableSet } from './vocabulary.js'
 
 /** The kinds of write that fire a table's triggers and rules. */
@@ -20,27 +34,14 @@ type Access = { readable: 'table' | 'columns' | undefined; rowSecurity: boolean 
  *  tables from. */
 type RoleAccess = { tables: ReadonlyMap<string, Access>; schemas: ReadonlySet<string> }
 
-type Column = {
+type Column = ValueType & {
   name: string
-  /** `pg_type.typcategory`: N numeric, S string, B boolean, D date/time, U user-defined, E enum, ... */
-  category: string
-  type: string
-  /** Its type as SQL, schema-qualified, without modifiers (`pg_catalog.bpchar`): what an untyped value compared
-   *  with it is read as. */
-  sqlType: string
-  /** Its type after domains, through domains over domains, `[schema, name]` (`['pg_catalog', 'numeric']`): a typed
-   *  operand, a cast or a number, is compared with it only when it has this type after domains too. */
-  base: readonly [schema: string, name: string]
-  /** A `char(n)`'s `n`. Postgres pads its values with spaces to that length, and their text form drops the padding. */
-  charLength?: number
-  /** Text order is reproducible in JavaScript only under the `C` (or `POSIX`) collation. */
-  orderableText: boolean
-  /** A nondeterministic collation can call different strings equal. */
-  deterministic: boolean
-  /** Text compares as if its ASCII letters were lower case (SQLite's `NOCASE`). */
-  fold?: 'ascii'
+  /** Its collation, as SQL names it: every text column has one. */
+  collationName?: string
+  /** No row has a `NULL` there. */
+  notNull: boolean
   /** Computed from the row's other columns (`GENERATED ALWAYS AS`): an `UPDATE` changes it without assigning it. */
-  generated?: true
+  generated: boolean
 }
 
 type Table = {
@@ -62,6 +63,11 @@ type Table = {
   /** A read of it writes these: what the functions its view or its row-level security policies call write
    *  (`writesOfCalls()`), every table when those can't be read. */
   writes?: TableSet
+  /** Postgres: the columns its row-level security policies decide by: a row matching a read's conditions may still be
+   *  hidden from it. `undefined` without row-level security. */
+  policyColumns?: ReadonlySet<string>
+  /** Postgres: its row-level security: which of its rows a read sees. `undefined` without. */
+  rowSecurity?: RowSecurity
   /** What each kind of write to this table also changes: the tables its triggers write. Every table (`'all'`) when the
    *  catalog can't name them: a rule, a column default or a trigger calling a function of the app's, SQL a trigger
    *  builds at run time, a view's tables. */
@@ -74,23 +80,33 @@ type Table = {
   /** Postgres: the tables inheriting from it, theirs too: a write to it may change their rows, and fire their triggers
    *  and their foreign keys' actions (`alsoWrites` and `referencedBy` hold theirs). */
   descendants: string[]
-  /** Single-column foreign keys checked at the end of each statement: every non-`NULL` `column` value is the
-   *  `parentColumn` of a row of `parent`. */
-  references: { column: string; parent: string; parentColumn: string }[]
+  /** Postgres: the columns choosing a row's partition, those of its partitions' own partitions too: an `UPDATE` changing
+   *  one may move the row to another partition. */
+  partitionKey: Set<string>
   /** An `UPDATE` can change any column, its `SET` list names it or not: a `BEFORE` row trigger may. Generated columns
    *  (`Column.generated`) change with those they're computed from. */
   updateChangesOtherColumns: boolean
+  /** Postgres: a `BEFORE INSERT` row trigger may change any column, which it does to a row an `UPDATE` moves to another
+   *  partition too. */
+  insertChangesOtherColumns: boolean
   /** SQLite: a constraint's conflict clause is `REPLACE`, so a write may delete the rows it conflicts with. */
   conflictReplace?: boolean
-  /** SQLite: the tables its triggers may write with `REPLACE`, which deletes rows without firing their triggers (while
-   *  `recursive_triggers` is off), the change log's included. */
-  alsoReplaces?: TableSet
+  /** SQLite: the tables its triggers may change without the change log telling: a virtual one, or one written with
+   *  `REPLACE`, which deletes rows without firing their triggers (while `recursive_triggers` is off). */
+  alsoUnlogged?: TableSet
   /** SQLite: a constraint's conflict clause is `FAIL`, or a trigger on the table calls `RAISE(FAIL)`, so a write that
    *  fails may keep the rows it changed before. */
   failKeepsChanges?: boolean
-  /** SQLite: a virtual table, whose writes no trigger sees. */
+  /** SQLite: a virtual table, or one it keeps its data in, whose writes no trigger sees. */
   virtual?: boolean
 }
+
+/** The policies deciding which rows of a table a `SELECT` sees: those one of the `permissive` ones lets it see, and each
+ *  of the others. `active`: SQL telling whether they apply to the role asking. */
+type RowSecurity = { active: string; policies: RowPolicy[] }
+
+/** `applies`: SQL telling whether it applies to the role asking; `using`: its condition on a row. */
+type RowPolicy = { permissive: boolean; applies: string; using: Node }
 
 /** `table.column` references the parent's `parentColumn`; on a parent's delete or key update the child rows are
  *  deleted (`CASCADE`) or set to `NULL` or their default. */
@@ -108,6 +124,7 @@ type Catalog = {
   access: Map<string, Access>
   schemas: ReadonlySet<string>
   serverVersion: number
+  constants: Constants
   tables: Map<string, Table>
   /** User-defined functions: a statement calling one may read any table (but those `functionReads` names), and write
    *  any table when it's one of `writingFunctions`. */
@@ -117,11 +134,18 @@ type Catalog = {
   functionReads?: Map<string, TableSet>
   /** The functions in SQL or a procedural language: a write calling one, or firing a trigger, rule or default that
    *  calls one, may write any table, whatever the function's volatility (a `STABLE` function's body may call a
-   *  volatile one). A function in C (`internal` included: `uuid_generate_v4()`) is taken to compute a value. */
+   *  volatile one). A function in C (`internal` included: `uuid_generate_v4()`) is taken to compute a value; a
+   *  procedure isn't. */
   writingFunctions: Set<string>
   /** The functions of `writingFunctions` a call of which may change its session's settings (`SET`, `set_config()`):
    *  their body, or that of a function they call, does, or can't be read. */
   functionsSettingSession: Set<string>
+  /** Postgres: the functions whose value the settings of the session, its role and their arguments decide (Supabase's
+   *  `auth.uid()`), with the type each returns: every function of that name reads no table and calls no other function
+   *  than `current_setting()` and these. */
+  sessionFunctions?: ReadonlyMap<string, readonly [schema: string, type: string]>
+  /** Postgres: the procedures that may commit on their way, or call one that does. */
+  committingProcedures?: Set<string>
   /** The tables a call of a function of `writingFunctions` changes, when its body tells: those it writes, and those
    *  writing them changes (`tablesChangedBy()`). Postgres: every function of that name is in SQL or PL/pgSQL, building
    *  no SQL at run time. */
@@ -140,6 +164,8 @@ type Catalog = {
   setReturningFunctions: Set<string>
   /** The `search_path` of the session that loaded the catalog, which every session starts with. */
   defaultSearchPath: readonly string[]
+  /** What a transaction takes its snapshots for, unless a statement sets it. */
+  snapshotPer: SnapshotPer
   /** The types the domains a type name may mean are over, through domains over domains: of the domain of that name in
    *  every schema when it's unqualified; none when no domain has it. */
   domainBases(typeNames: string[]): (readonly [schema: string, name: string])[]
@@ -148,15 +174,41 @@ type Catalog = {
   /** Every table a name may mean: in any schema, unless qualified or resolved by `searchPath` (the `search_path` of
    *  the session naming it, `undefined` when unknown). */
   named(table: RangeVar, searchPath: readonly string[] | undefined): Table[]
+  /** Whether a name that means no table of the app's is one of the database's own describing its schema (`pg_class`,
+   *  `sqlite_schema`): only a schema change alters what it holds. */
+  describesSchema(table: RangeVar): boolean
+  /** Postgres: the temporary tables of the session a statement is planned for (`withTemporary()`), but for those with the
+   *  name of a table of `tables`. */
+  temporary?: ReadonlySet<string>
   /** SQLite: each connection logs the rows its statements change (`LOGGED_SQLITE_ENGINE`). */
   changeLog?: boolean
+  /** SQLite: `PRAGMA schema_version` as the catalog loaded. */
+  schemaVersion?: string
 }
+
+/** Whether each statement of a transaction sees what committed before it (`read committed`), or all of them what had
+ *  committed before the first (`repeatable read`, `serializable`, SQLite). */
+type SnapshotPer = 'statement' | 'transaction'
 
 type AccessRow = [table: string, readable: 'table' | 'columns' | null, rowSecurity: boolean]
 
 function union(sets: TableSet[]): TableSet {
   if (sets.includes('all')) return 'all'
   return new Set(sets.flatMap((s) => [...s]))
+}
+
+/** `catalog` for a statement of a session with temporary tables named `temporary`: each hides the table of its name, which
+ *  the statement names no more. */
+function withTemporary(catalog: Catalog, temporary: readonly string[]): Catalog {
+  const hiding = temporary.filter((relname) => catalog.named({ relname }, undefined).length > 0)
+  return {
+    ...catalog,
+    temporary: new Set(temporary.filter((relname) => !hiding.includes(relname))),
+    named: (table, searchPath) => {
+      if (!table.schemaname && temporary.includes(table.relname)) return []
+      return catalog.named(table, searchPath)
+    },
+  }
 }
 
 /** Whether `node` calls one of `Catalog.volatileFunctions`. */
@@ -171,7 +223,7 @@ function isRowsRead(select: Node, catalog: Catalog): boolean {
   let rows = true
   walk([select.targetList, select.sortClause], (key, value) => {
     if (key === 'FuncCall') {
-      const name = names(value.funcname).at(-1) ?? ''
+      const name = namesOf(value.funcname).at(-1) ?? ''
       if (value.over || isAggregateCall(value, catalog.aggregates) || catalog.setReturningFunctions.has(name))
         rows = false
     }
@@ -201,7 +253,8 @@ function accessAnswered(answer: string): { role: string; access: RoleAccess | un
     access: AccessRow[] | null
     schemas: string[]
   }
-  return { role, access: access ? { tables: accessOf(access), schemas: new Set(schemas) } : undefined }
+  if (!access) return { role, access: undefined }
+  return { role, access: { tables: accessOf(access), schemas: new Set(schemas) } }
 }
 
 /** `ACCESS_ROWS`' rows by table id. */

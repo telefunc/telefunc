@@ -18,7 +18,16 @@ function testRoomLostFrames() {
   testLost('meta', 'room: a room meta write the store lost reaches the page with the next one', ({ meta }) => {
     expect(meta).deep.equal({ lost: 1, next: 2 })
   })
-  // The 30 s heartbeat settles a close whose frame was lost.
+  // The 30 s heartbeat settles what no later frame shows was lost.
+  testLost(
+    'last-leave',
+    'room: a member whose leave the store lost, with nothing after it, leaves the page’s view by the next heartbeat',
+    ({ events, count }) => {
+      expect(events).deep.equal(['leave:Stays'])
+      expect(count).toBe(0)
+    },
+    45_000,
+  )
   testLost(
     'close',
     'room: a close whose frame the store lost closes the page’s view by the next heartbeat',

@@ -7,10 +7,9 @@ import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
 import type { Context } from './context/context.js'
-import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { applyViteBuildConfig } from './runTelefunc/loadTelefuncFilesUsingVite.js'
-import { getViteDevServer } from './globalContext.js'
+import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
@@ -21,7 +20,7 @@ import { isPromise } from '../../utils/isPromise.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
 import { resolveReturnShields } from './shield.js'
-import { config, getServerConfig } from './serverConfig.js'
+import { getServerConfig } from './serverConfig.js'
 import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
 import { getStreamNodeModule, loadStreamNodeModuleOnce } from '../../utils/loadStreamNodeModule.js'
@@ -32,11 +31,11 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
-import { createRequestContext, type RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
@@ -47,7 +46,7 @@ type StreamReadableWeb = ReadableStream
 /** The HTTP Response of a telefunction remote call HTTP Request */
 type HttpResponse = {
   /** HTTP Response Status Code */
-  statusCode: 200 | 400 | 403 | 409 | 422 | 500
+  statusCode: 200 | 400 | 403 | 409 | 413 | 422 | 500
   /** HTTP Response Body (only for non-streaming responses, throws for streaming — use `pipe()` or `getReadableWebStream()` instead) */
   body: string
   /** HTTP Response Headers */
@@ -86,6 +85,8 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
   err?: unknown
 }
 
@@ -270,20 +271,28 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
   // sync access guarded by `useNodeStream`).
   await loadStreamNodeModuleOnce()
-  const requestContext = createRequestContext(httpRequestResolved.request)
+  const requestContext = new RequestContext(httpRequestResolved.request)
   let response: HttpResponseParts | undefined
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    response = { ...serverError, err }
+    response = getErrorResponse(err)
   } finally {
     // A call that answers without a value ends the live values it was passed as arguments.
     if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return response
+  if (!requestContext.uploadOver) return response
+  return { ...response, uploadOver: requestContext.uploadOver }
+}
+
+function getErrorResponse(err: unknown): HttpResponseParts {
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
 }
 
 async function runTelefunc_(
@@ -305,11 +314,6 @@ async function runTelefunc_(
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
-
-  // In runnable Vite dev, settings live in this process; with `config.telefuncFiles`, there is no Vite build.
-  if (!getViteDevServer() && !config.telefuncFiles) {
-    await applyViteBuildConfig()
-  }
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0

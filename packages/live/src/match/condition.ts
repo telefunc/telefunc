@@ -1,206 +1,174 @@
-export {
-  compileCondition,
-  inListCondition,
-  arrayItems,
-  allOf,
-  mayBeTrue,
-  isTrue,
-  ALWAYS,
-  TRUE,
-  FALSE,
-  NULL,
-  and,
-  or,
-  not,
-}
+export { compileCondition, rowScope, inListCondition, arrayItems, allOf, anyOf, negated, EVERY_ROW, ANY_ROW }
 export { COMPARISONS, satisfies }
-export type { Condition, Truth, ValueSource }
+export type { Condition }
 
 import type { Column } from '../core/catalog.js'
+import { collationOf, lowerCase } from '../core/collation.js'
 import type { Comparison } from '../core/dialect.js'
 import type { Node } from '../core/tree.js'
-import { names } from '../core/tree.js'
-import { compareValues, hasCanonicalText, isJson, likeable, memberText, MEMBER_TEXT } from '../core/types.js'
+import { byColumn, namesOf } from '../core/tree.js'
+import { commonType, compareValues, likeable, sameValue, type HiddenValue, type ValueType } from '../core/types.js'
 import type { Row } from '../core/vocabulary.js'
 import { assert } from '../util/assert.js'
-import { isOperand, type OperandValue, type Operands } from './operands.js'
-
-/** The SQL truth values a condition may take on a row, as bits: `TRUE`, `FALSE`, `NULL`. Several bits are set when
- *  the outcome can't be told from the row (an unknown column, an operator not reproduced here). */
-type Truth = number
-const TRUE = 1
-const FALSE = 2
-const NULL = 4
-const ALWAYS: Condition = () => TRUE | FALSE | NULL
+import type { OperandValue, Operands } from './operands.js'
+import { and, FALSE, mapTruth, not, NULL, or, TRUE, trueIf, UNKNOWN, type Truth } from './truth.js'
+import { callOf, constantType, ownValue, readValue, typeOf, valueOf, type RowScope, type Value } from './values.js'
 
 /** A test of one row, given the read's operands (`Operands`) as Postgres gave them. */
 type Condition = (row: Row, operands: readonly OperandValue[]) => Truth
 
-/** Where a scalar's value comes from: a column of the row being tested, a member of its `json` or `jsonb` column by a
- *  constant key (`column ->> 'key'`), or an operand of the read. */
-type ValueSource =
-  | { kind: 'column'; column: Column }
-  | { kind: 'member'; column: Column; key: string }
-  | { kind: 'operand'; index: number }
-  | { kind: 'unknown' }
+/** Holds on every row. */
+const EVERY_ROW: Condition = () => TRUE
+/** May hold on any row, or not. */
+const ANY_ROW: Condition = () => UNKNOWN
 
 /** Compiles `node` into a test of one row. `resolve` maps a column reference to the row's column, or `undefined` when
  *  it belongs to another table: then the condition says nothing about the row (all outcomes possible). Parameters
  *  and constants become operands in `registry`. */
-function compileCondition(node: Node, resolve: (columnRef: Node) => Column | undefined, registry: Operands): Condition {
-  const scalar = (n: Node, comparison: Comparison = {}) => valueSource(n, resolve, registry, comparison)
-  if (n(node, 'BoolExpr')) {
+function compileCondition(node: Node, resolve: RowScope['resolve'], operands: Operands): Condition {
+  return conditionIn(rowScope(resolve, operands), node)
+}
+
+function rowScope(resolve: RowScope['resolve'], operands: Operands): RowScope {
+  const scope: RowScope = { resolve, operands, conditionOf: (node) => conditionIn(scope, node) }
+  return scope
+}
+
+function conditionIn(scope: RowScope, node: Node): Condition {
+  if (node.BoolExpr) {
     const { boolop, args } = node.BoolExpr
-    const parts = (args as Node[]).map((a) => compileCondition(a, resolve, registry))
+    const parts = (args as Node[]).map(scope.conditionOf)
     if (boolop === 'NOT_EXPR') {
       const [part] = parts
       assert(part)
       return (row, operands) => not(part(row, operands))
     }
-    const combine = boolop === 'AND_EXPR' ? and : or
-    return (row, operands) =>
-      parts.reduce((acc, part) => combine(acc, part(row, operands)), boolop === 'AND_EXPR' ? TRUE : FALSE)
+    if (boolop === 'AND_EXPR') return allOf(parts)
+    return anyOf(parts)
   }
-  if (n(node, 'A_Const')) {
-    const constant = node.A_Const
-    if (constant.boolval !== undefined) return () => (constant.boolval.boolval ? TRUE : FALSE)
-    return ALWAYS
-  }
-  if (n(node, 'NullTest')) {
-    const source = scalar(node.NullTest.arg, { form: 'nullness' })
+  if (node.A_Const?.boolval) return () => trueIf(node.A_Const.boolval.boolval)
+  if (node.NullTest) {
+    const value = valueOf(node.NullTest.arg, scope, { form: 'nullness' })
     const isNull = node.NullTest.nulltesttype === 'IS_NULL'
     return (row, operands) => {
-      const value = read(source, row, operands)
-      if (value === undefined) return TRUE | FALSE
-      return (value === null) === isNull ? TRUE : FALSE
+      const text = readValue(value, row, operands)
+      if (text === undefined) return TRUE | FALSE
+      return trueIf((text === null) === isNull)
     }
   }
-  if (n(node, 'BooleanTest')) {
-    const inner = compileCondition(node.BooleanTest.arg, resolve, registry)
+  if (node.BooleanTest) {
+    const inner = scope.conditionOf(node.BooleanTest.arg)
     const test = booleanTest(node.BooleanTest.booltesttype)
     return (row, operands) => mapTruth(inner(row, operands), test)
   }
-  if (n(node, 'ColumnRef')) {
-    const column = resolve(node)
-    if (column?.category !== 'B') return ALWAYS
-    return (row) => {
-      const value = row[column.name]
-      if (value === undefined) return ALWAYS(row, [])
-      if (value === null) return NULL
-      return compareValues(value, 'true', column) === 0 ? TRUE : FALSE
-    }
+  if (node.A_Expr?.lexpr?.RowExpr) {
+    const columns = byColumn(node)
+    if (columns === node) return ANY_ROW
+    return scope.conditionOf(columns)
   }
-  if (n(node, 'A_Expr')) return compileExpression(node.A_Expr, scalar, registry.dialect.likeEscape)
-  return ALWAYS
+  return (node.A_Expr && compileExpression(node.A_Expr, scope)) ?? truthOfValue(node, scope)
 }
 
-function compileExpression(
-  expr: Node,
-  scalar: (n: Node, comparison?: Comparison) => ValueSource,
-  likeEscape: string | undefined,
-): Condition {
-  const [operator] = names(expr.name)
+/** The one value a value that is a condition itself is false for, by category: SQLite takes a number as one. */
+const FALSY: Record<string, string> = { B: 'false', N: '0' }
+
+/** A column, a parameter or a function's result as a condition itself. */
+function truthOfValue(node: Node, scope: RowScope): Condition {
+  const { boolean } = scope.operands.catalog.constants
+  const value = valueOf(node, scope, { as: boolean })
+  const type = typeOf(value) ?? boolean
+  const falsy = FALSY[type.category]
+  if (falsy === undefined) return ANY_ROW
+  return (row, operands) => {
+    const text = readValue(value, row, operands)
+    if (text === null) return NULL
+    if (text === undefined) return UNKNOWN
+    const isFalse = sameValue(text, falsy, type)
+    if (isFalse === undefined) return UNKNOWN
+    return trueIf(!isFalse)
+  }
+}
+
+/** An operator on values; `undefined` when it's none of these: it may be a call of `Dialect.functions`. */
+function compileExpression({ kind, name, lexpr, rexpr }: Node, scope: RowScope): Condition | undefined {
+  const [operator] = namesOf(name)
   assert(operator !== undefined)
-  const left = scalar(expr.lexpr)
-  // An operand compared with a column is read as the column's type.
-  const as = typeOf(left)
-  switch (expr.kind) {
-    // Checked before the operands are registered: one cast to the column's type may not parse (`data ? 'key'`), failing
-    // the query that evaluates them all.
-    case 'AEXPR_OP': {
-      if (!COMPARISONS[operator]) return ALWAYS
-      const right = scalar(expr.rexpr, { as })
-      const leftOperand = typeOf(right) ? scalar(expr.lexpr, { as: typeOf(right) }) : left
-      return comparison(operator, leftOperand, right)
-    }
+  const compared = (operator: string, other: Node) => comparison(operator, lexpr, other, scope)
+  switch (kind) {
+    case 'AEXPR_OP':
+      if (!COMPARISONS.has(operator)) return undefined
+      return compared(operator, rexpr)
     case 'AEXPR_DISTINCT':
-    case 'AEXPR_NOT_DISTINCT': {
-      const right = scalar(expr.rexpr, { as })
-      const leftOperand = typeOf(right) ? scalar(expr.lexpr, { as: typeOf(right) }) : left
-      const distinct = expr.kind === 'AEXPR_DISTINCT'
-      const equals = comparison('=', leftOperand, right)
-      return (row, operands) => {
-        const a = read(leftOperand, row, operands)
-        const b = read(right, row, operands)
-        // Never `NULL`: two `NULL`s aren't distinct, and a `NULL` is distinct from any other value.
-        if (a === undefined || b === undefined) return TRUE | FALSE
-        if (a === null || b === null) return (a === b) !== distinct ? TRUE : FALSE
-        const equal = equals(row, operands)
-        return distinct ? not(equal) : equal
-      }
-    }
+      return isDistinct(lexpr, rexpr, scope)
+    case 'AEXPR_NOT_DISTINCT':
+      return negated(isDistinct(lexpr, rexpr, scope))
     case 'AEXPR_IN': {
-      const list = (expr.rexpr.List?.items ?? []) as Node[]
-      const equalities = list.map((item) => comparison('=', left, scalar(item, { as })))
-      const any: Condition = (row, operands) => equalities.reduce((acc, eq) => or(acc, eq(row, operands)), FALSE)
-      return operator === '=' ? any : (row, operands) => not(any(row, operands))
+      const any = anyOf(((rexpr.List?.items ?? []) as Node[]).map((item) => compared('=', item)))
+      if (operator === '=') return any
+      return negated(any)
     }
     case 'AEXPR_OP_ANY':
     case 'AEXPR_OP_ALL': {
-      if (!COMPARISONS[operator]) return ALWAYS
-      const isAny = expr.kind === 'AEXPR_OP_ANY'
-      const items = arrayItems(expr.rexpr)
-      if (items) {
-        const parts = items.map((item) => comparison(operator, left, scalar(item, { as })))
-        return (row, operands) =>
-          parts.reduce((acc, part) => (isAny ? or : and)(acc, part(row, operands)), isAny ? FALSE : TRUE)
-      }
-      const right = scalar(expr.rexpr, { as, form: 'list' })
-      if (right.kind !== 'operand') return ALWAYS
-      return (row, operands) => {
-        const list = operands[right.index]
-        const value = read(left, row, operands)
-        // `ANY` and `ALL` of a `NULL` array are `NULL`.
-        if (list === null) return NULL
-        if (!Array.isArray(list) || !as) return ALWAYS(row, operands)
-        const parts = list.map((item) => truthOf(operator, value, item, as))
-        return parts.reduce((acc, t) => (isAny ? or : and)(acc, t), isAny ? FALSE : TRUE)
-      }
+      if (!COMPARISONS.has(operator)) return ANY_ROW
+      const isAny = kind === 'AEXPR_OP_ANY'
+      const items = arrayItems(rexpr, scope.operands)?.map((item) => compared(operator, item))
+      if (!items) return comparisonWithList(lexpr, rexpr, { operator, isAny, scope })
+      if (isAny) return anyOf(items)
+      return allOf(items)
     }
     case 'AEXPR_BETWEEN':
+      return between(compared, rexpr.List.items)
     case 'AEXPR_NOT_BETWEEN':
+      return negated(between(compared, rexpr.List.items))
     case 'AEXPR_BETWEEN_SYM':
-    case 'AEXPR_NOT_BETWEEN_SYM': {
-      const [low, high] = (expr.rexpr.List.items as Node[]).map((bound) => scalar(bound, { as }))
-      const within = (from: ValueSource, to: ValueSource): Condition => {
-        const atLeast = comparison('>=', left, from)
-        const atMost = comparison('<=', left, to)
-        return (row, operands) => and(atLeast(row, operands), atMost(row, operands))
-      }
-      const symmetric = expr.kind.endsWith('_SYM')
-      assert(low)
-      assert(high)
-      const forward = within(low, high)
-      const backward = within(high, low)
-      const between: Condition = (row, operands) =>
-        symmetric ? or(forward(row, operands), backward(row, operands)) : forward(row, operands)
-      return expr.kind.startsWith('AEXPR_BETWEEN') ? between : (row, operands) => not(between(row, operands))
-    }
+      return betweenSymmetric(compared, rexpr.List.items)
+    case 'AEXPR_NOT_BETWEEN_SYM':
+      return negated(betweenSymmetric(compared, rexpr.List.items))
     case 'AEXPR_LIKE':
-    case 'AEXPR_ILIKE':
-      return like(left, scalar(expr.rexpr, { form: 'pattern' }), {
-        caseInsensitive: expr.kind === 'AEXPR_ILIKE',
-        negated: operator.startsWith('!'),
-        escape: likeEscape,
-      })
+    case 'AEXPR_ILIKE': {
+      const matches = like(lexpr, rexpr, scope, kind === 'AEXPR_ILIKE')
+      if (operator.startsWith('!')) return negated(matches)
+      return matches
+    }
     default:
-      return ALWAYS
+      return undefined
   }
+}
+
+type Compared = (operator: string, other: Node) => Condition
+
+function between(compared: Compared, [low, high]: Node[]): Condition {
+  assert(low)
+  assert(high)
+  return allOf([compared('>=', low), compared('<=', high)])
+}
+
+function betweenSymmetric(compared: Compared, [low, high]: Node[]): Condition {
+  assert(low)
+  assert(high)
+  return anyOf([between(compared, [low, high]), between(compared, [high, low])])
+}
+
+function negated(condition: Condition): Condition {
+  return (row, operands) => not(condition(row, operands))
 }
 
 /** The elements of `ARRAY[…]`, when each is an operand of one kind: as an `IN` list, each compares with the column as
  *  the array's element type does. Elements of several types make the array of a type they're cast to, which may
  *  compare as another type than each element (`ARRAY[1, 2.5]` is a `numeric[]`). */
-function arrayItems(node: Node): Node[] | undefined {
+function arrayItems(node: Node, operands: Operands): Node[] | undefined {
   const elements = node.A_ArrayExpr?.elements as Node[] | undefined
-  if (!elements?.every(isOperand)) return undefined
+  if (!elements?.every((element) => operands.isOperand(element))) return undefined
   const kinds = new Set(elements.filter((e) => !e.A_Const?.isnull).map(operandKind))
-  return kinds.size <= 1 ? elements : undefined
+  if (kinds.size > 1) return undefined
+  return elements
 }
 
-/** A typed operand's type as written, or `untyped` for a parameter or a quoted constant. */
+/** A typed operand's type as written, or `untyped` for a parameter or a quoted constant; a value of the session's has a
+ *  kind of its own. */
 function operandKind(node: Node): string {
-  if (node.TypeCast) return JSON.stringify([names(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
+  if (node.TypeCast) return JSON.stringify([namesOf(node.TypeCast.typeName.names), node.TypeCast.typeName.arrayBounds])
+  if (!node.ParamRef && !node.A_Const) return JSON.stringify(node)
   if (node.ParamRef || node.A_Const.sval) return 'untyped'
   const kind = Object.keys(node.A_Const).find((key) => key !== 'location')
   assert(kind !== undefined)
@@ -208,194 +176,235 @@ function operandKind(node: Node): string {
 }
 
 /** `column IN (values)` built from values the matcher derived itself. */
-function inListCondition(column: Column, values: ValueSource[]): Condition {
-  const source: ValueSource = { kind: 'column', column }
-  const equalities = values.map((v) => comparison('=', source, v))
-  return (row, operands) => equalities.reduce((acc, eq) => or(acc, eq(row, operands)), FALSE)
+function inListCondition(column: Column, values: Value[]): Condition {
+  return anyOf(
+    values.map((value) => (row, operands) => truthOf('=', row[column.name], readValue(value, row, operands), column)),
+  )
 }
 
 function allOf(conditions: Condition[]): Condition {
   const [first, ...rest] = conditions
-  if (!first) return ALWAYS
+  if (!first) return EVERY_ROW
   if (rest.length === 0) return first
   return (row, operands) => conditions.reduce((acc, condition) => and(acc, condition(row, operands)), TRUE)
 }
 
-function mayBeTrue(truth: Truth): boolean {
-  return (truth & TRUE) !== 0
-}
-
-function isTrue(truth: Truth): boolean {
-  return truth === TRUE
-}
-
-// ── Values ──
-
-function valueSource(
-  node: Node,
-  resolve: (columnRef: Node) => Column | undefined,
-  registry: Operands,
-  comparison: Comparison,
-): ValueSource {
-  if (n(node, 'ColumnRef')) {
-    const column = resolve(node)
-    return column ? { kind: 'column', column } : { kind: 'unknown' }
-  }
-  const member = node.A_Expr?.kind === 'AEXPR_OP' && names(node.A_Expr.name)[0] === '->>' ? node.A_Expr : undefined
-  if (member?.lexpr.ColumnRef && typeof member.rexpr.A_Const?.sval?.sval === 'string') {
-    const column = resolve(member.lexpr)
-    if (column && isJson(column)) return { kind: 'member', column, key: member.rexpr.A_Const.sval.sval }
-  }
-  // A cast of a column changes how it compares.
-  if (n(node, 'TypeCast') && !isOperand(node)) return { kind: 'unknown' }
-  const index = registry.of(node, comparison)
-  return index === undefined ? { kind: 'unknown' } : { kind: 'operand', index }
-}
-
-/** The type of a value of the row: a column's, or `text` for a `json` member's. */
-function typeOf(source: ValueSource): Column | undefined {
-  return source.kind === 'column' ? source.column : source.kind === 'member' ? MEMBER_TEXT : undefined
-}
-
-/** `undefined`: unknown. */
-function read(source: ValueSource, row: Row, operands: readonly OperandValue[]): string | null | undefined {
-  switch (source.kind) {
-    case 'column':
-      return row[source.column.name]
-    case 'member': {
-      const text = row[source.column.name]
-      return typeof text === 'string' ? memberText(text, source.key) : text
-    }
-    case 'operand': {
-      const value = operands[source.index]
-      return typeof value === 'string' || value === null ? value : undefined
-    }
-    case 'unknown':
-      return undefined
-  }
+function anyOf(conditions: Condition[]): Condition {
+  return (row, operands) => conditions.reduce((acc, condition) => or(acc, condition(row, operands)), FALSE)
 }
 
 // ── Comparisons ──
 
 /** Whether `order`, of a value compared with another, satisfies `operator`, one of `COMPARISONS`. */
 function satisfies(operator: string, order: -1 | 0 | 1): boolean {
-  const comparison = COMPARISONS[operator]
+  const comparison = COMPARISONS.get(operator)
   assert(comparison)
   return comparison(order)
 }
 
-const COMPARISONS: Record<string, (c: -1 | 0 | 1) => boolean> = {
-  '=': (c) => c === 0,
-  '<>': (c) => c !== 0,
-  '!=': (c) => c !== 0,
-  '<': (c) => c < 0,
-  '<=': (c) => c <= 0,
-  '>': (c) => c > 0,
-  '>=': (c) => c >= 0,
+const COMPARISONS = new Map<string, (c: -1 | 0 | 1) => boolean>([
+  ['=', (c) => c === 0],
+  ['<>', (c) => c !== 0],
+  ['!=', (c) => c !== 0],
+  ['<', (c) => c < 0],
+  ['<=', (c) => c <= 0],
+  ['>', (c) => c > 0],
+  ['>=', (c) => c >= 0],
+])
+
+/** `lexpr operator rexpr`, a parameter or a constant read as the other side's type. */
+function comparison(operator: string, lexpr: Node, rexpr: Node, scope: RowScope): Condition {
+  const { left, right, type } = sidesOf(lexpr, rexpr, scope)
+  return (row, operands) => truthOf(operator, readValue(left, row, operands), readValue(right, row, operands), type)
 }
 
-/** The comparisons that tell only whether two values are equal. */
-const EQUALITIES = new Set(['=', '<>', '!='])
-
-function comparison(operator: string, left: ValueSource, right: ValueSource): Condition {
-  // Two columns of different types: the type to compare as isn't known.
-  const [x, y] = [typeOf(left), typeOf(right)]
-  const as = x && y && x.type !== y.type ? undefined : (x ?? y)
-  return (row, operands) => truthOf(operator, read(left, row, operands), read(right, row, operands), as)
-}
-
-/** `a operator b`, both in Postgres's text form, compared as values of `column` (`undefined`: unknown). */
-function truthOf(
-  operator: string,
-  a: string | null | undefined,
-  b: string | null | undefined,
-  column: Column | undefined,
-): Truth {
-  if (a === undefined || b === undefined) return TRUE | FALSE | NULL
-  if (a === null || b === null) return NULL
-  if (!column) return TRUE | FALSE
-  const order = compareValues(a, b, column)
-  if (order !== undefined) return satisfies(operator, order) ? TRUE : FALSE
-  // Values of a type whose text is canonical differ when their texts do, in whatever order they sort.
-  if (a !== b && hasCanonicalText(column) && EQUALITIES.has(operator)) return operator === '=' ? FALSE : TRUE
-  return TRUE | FALSE
-}
-
-const ASCII = /^[\x00-\x7f]*$/
-
-function like(
-  left: ValueSource,
-  pattern: ValueSource,
-  { caseInsensitive, negated, escape }: { caseInsensitive: boolean; negated: boolean; escape: string | undefined },
-): Condition {
-  return (row, operands) => {
-    const value = read(left, row, operands)
-    const text = read(pattern, row, operands)
-    if (value === undefined || text === undefined) return TRUE | FALSE | NULL
-    if (value === null || text === null) return NULL
-    const column = typeOf(left)
-    if (!column || !likeable(column)) return TRUE | FALSE
-    // Case folding beyond ASCII depends on the database's locale.
-    if (caseInsensitive && (!ASCII.test(value) || !ASCII.test(text))) return TRUE | FALSE
-    // A pattern sees a `char(n)` value padded to its length.
-    const padded = column.charLength === undefined ? value : padTo(value, column.charLength)
-    const matches = likeToRegExp(text, caseInsensitive, escape).test(padded)
-    return matches !== negated ? TRUE : FALSE
+/** Both sides of a comparison, and the type they compare as: `undefined` when it isn't known. */
+function sidesOf(
+  lexpr: Node,
+  rexpr: Node,
+  scope: RowScope,
+): { left: Value; right: Value; type: ValueType | undefined } {
+  const [ownLeft, ownRight] = [ownValue(lexpr, scope), ownValue(rexpr, scope)]
+  const [x, y] = [ownLeft && typeOf(ownLeft), ownRight && typeOf(ownRight)]
+  const constant = constantType([lexpr, rexpr], scope)
+  return {
+    left: ownLeft ?? valueOf(lexpr, scope, comparisonWith(ownRight, constant)),
+    right: ownRight ?? valueOf(rexpr, scope, comparisonWith(ownLeft, constant)),
+    type: typeOfBoth(x, y, constant),
   }
 }
 
-/** `value` with spaces after it up to `length` characters. */
-function padTo(value: string, length: number): string {
+/** The type values of the types `a` and `b` compare as; `otherwise`: that of two values without one. */
+function typeOfBoth(a: ValueType | undefined, b: ValueType | undefined, otherwise?: ValueType): ValueType | undefined {
+  if (a && b) return commonType(a, b)
+  return a ?? b ?? otherwise
+}
+
+/** How a parameter or a constant is compared with `value`; two of them, as `constant`. */
+function comparisonWith(value: Value | undefined, constant: ValueType | undefined): Comparison {
+  if (!value) return { as: constant, form: 'computed' }
+  if (value.kind === 'column') return { as: value.column }
+  return { as: typeOf(value), form: 'computed' }
+}
+
+/** Never `NULL`: two `NULL`s aren't distinct, and a `NULL` is distinct from any other value. */
+function isDistinct(lexpr: Node, rexpr: Node, scope: RowScope): Condition {
+  const { left, right, type } = sidesOf(lexpr, rexpr, scope)
+  return (row, operands) => {
+    const [a, b] = [readValue(left, row, operands), readValue(right, row, operands)]
+    if (a === undefined || b === undefined) return TRUE | FALSE
+    if (a === null || b === null) return trueIf(a !== b)
+    return truthOf('<>', a, b, type)
+  }
+}
+
+/** `lexpr operator ANY (rexpr)`, or `ALL`: an array of the row's, or a parameter read item by item. */
+function comparisonWithList(lexpr: Node, rexpr: Node, { operator, isAny, scope }: ListComparison): Condition {
+  const { dialect } = scope.operands
+  const array = arrayOfRow(rexpr, scope)
+  const element = array && typeOf(array)?.element
+  const value = valueOf(lexpr, scope, { as: element })
+  const own = typeOf(value)
+  const type = typeOfBoth(own, element)
+  const list = array ?? valueOf(rexpr, scope, { as: type, form: 'list' })
+  const itemsOf = (array: OperandValue) => {
+    if (typeof array === 'string') return dialect.itemsOf?.(array)
+    return array
+  }
+  return (row, operands) => {
+    const items = itemsOf(arrayIn(list, row, operands))
+    // `ANY` and `ALL` of a `NULL` array are `NULL`.
+    if (items === null) return NULL
+    if (!items) return UNKNOWN
+    const left = readValue(value, row, operands)
+    const truths = items.map((item) => truthOf(operator, left, item, type))
+    if (isAny) return truths.reduce(or, FALSE)
+    return truths.reduce(and, TRUE)
+  }
+}
+
+/** An array computed from the row; `undefined` for an operand, whose items come as a list. */
+function arrayOfRow(node: Node, scope: RowScope): Value | undefined {
+  if (scope.operands.isOperand(node)) return undefined
+  return valueOf(node, scope)
+}
+
+/** `list`'s array: an operand's items, or the row's in its text form. */
+function arrayIn(list: Value, row: Row, operands: readonly OperandValue[]): OperandValue {
+  if (list.kind === 'operand') return operands[list.index]
+  return readValue(list, row, operands)
+}
+
+type ListComparison = { operator: string; isAny: boolean; scope: RowScope }
+
+/** `a operator b`, both in the database's text form, compared as values of `type` (`undefined`: unknown). */
+function truthOf(operator: string, a: HiddenValue, b: HiddenValue, type: ValueType | undefined): Truth {
+  if (a === null || b === null) return NULL
+  if (a === undefined || b === undefined) return UNKNOWN
+  if (!type) return TRUE | FALSE
+  if (operator === '=' || operator === '<>' || operator === '!=') {
+    const same = sameValue(a, b, type)
+    if (same === undefined) return TRUE | FALSE
+    return trueIf(same === (operator === '='))
+  }
+  const order = compareValues(a, b, type)
+  if (order === undefined) return TRUE | FALSE
+  return trueIf(satisfies(operator, order))
+}
+
+/** `lexpr LIKE rexpr`, with its `ESCAPE` or the database's own escape character. */
+function like(lexpr: Node, rexpr: Node, scope: RowScope, caseInsensitive: boolean): Condition {
+  const { catalog, dialect } = scope.operands
+  const { text } = catalog.constants
+  const [patternNode, escapeNode] = patternAndEscape(rexpr)
+  const value = valueOf(lexpr, scope, { as: text })
+  const pattern = valueOf(patternNode, scope, { form: 'pattern' })
+  const escape = escapeNode && valueOf(escapeNode, scope, { as: text })
+  const own = typeOf(value) ?? text
+  const type = { ...own, collation: collationOf(own.collation, (typeOf(pattern) ?? text).collation) }
+  const comparesAsText = likeable(type)
+  const fold = (text: string) => {
+    if (!caseInsensitive) return text
+    return lowerCase(text, type.collation)
+  }
+  const escapeIn = (row: Row, operands: readonly OperandValue[]) => {
+    if (!escape) return dialect.likeEscape
+    return readValue(escape, row, operands)
+  }
+  const patterns = new WeakMap<readonly OperandValue[], CompiledPattern>()
+  return (row, operands) => {
+    const subject = readValue(value, row, operands)
+    const searched = readValue(pattern, row, operands)
+    const escapedBy = escapeIn(row, operands)
+    if (subject === null || searched === null || escapedBy === null) return NULL
+    if (subject === undefined || searched === undefined || (escape && escapedBy === undefined)) return UNKNOWN
+    if (!comparesAsText) return TRUE | FALSE
+    const folded = fold(padded(subject, type.charLength))
+    let compiled = patterns.get(operands)
+    if (compiled?.searched !== searched || compiled.escapedBy !== escapedBy) {
+      compiled = { searched, escapedBy, matcher: likeToRegExp(searched, escapedBy, fold) }
+      patterns.set(operands, compiled)
+    }
+    if (folded === undefined || !compiled.matcher) return TRUE | FALSE
+    return trueIf(compiled.matcher.test(folded))
+  }
+}
+
+/** The pattern of a `LIKE`, and what its `ESCAPE` gives. */
+function patternAndEscape(node: Node): [pattern: Node, escape: Node | undefined] {
+  const call = callOf(node)
+  if (call?.name !== 'like_escape') return [node, undefined]
+  const [pattern = node, escape] = call.args
+  return [pattern, escape]
+}
+
+/** The last pattern a read tested its rows with. */
+type CompiledPattern = { searched: string; escapedBy: string | undefined; matcher: RegExp | undefined }
+
+/** `value` as a pattern sees it: one of a `char(length)` has spaces after it up to its length. */
+function padded(value: string, length: number | undefined): string {
+  if (length === undefined) return value
   return value + ' '.repeat(Math.max(0, length - [...value].length))
 }
 
-function likeToRegExp(pattern: string, caseInsensitive: boolean, escape: string | undefined): RegExp {
-  let source = ''
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern.charAt(i)
-    if (c === escape && i + 1 < pattern.length) source += escapeRegExp(pattern.charAt(++i))
-    else if (c === '%') source += '[\\s\\S]*'
-    else if (c === '_') source += '[\\s\\S]'
-    else source += escapeRegExp(c)
+/** What `%` matches. */
+const ANY_TEXT = '[^]*'
+
+/** `undefined` when `fold`, which changes the case of the pattern's own letters, doesn't tell. */
+function likeToRegExp(
+  pattern: string,
+  escape: string | undefined,
+  fold: (text: string) => string | undefined,
+): RegExp | undefined {
+  if (fold(pattern) === undefined) return undefined
+  const parts: string[] = []
+  const characters = [...pattern]
+  const itself = (character = '') => escapeRegExp(fold(character) ?? '')
+  for (let i = 0; i < characters.length; i++) {
+    const character = characters[i]
+    if (character === escape && i + 1 < characters.length) {
+      i++
+      parts.push(itself(characters[i]))
+    } else if (character === '%') parts.push(ANY_TEXT)
+    else if (character === '_') parts.push('[^]')
+    else parts.push(itself(character))
   }
-  return new RegExp(`^${source}$`, caseInsensitive ? 'iu' : 'u')
+  // An end is left open rather than matched by `[^]*`, which takes several times as long.
+  let [start, end] = [0, parts.length]
+  while (parts[start] === ANY_TEXT) start++
+  while (end > start && parts[end - 1] === ANY_TEXT) end--
+  const source = parts.slice(start, end)
+  if (start === 0) source.unshift('^')
+  if (end === parts.length) source.push('$')
+  return new RegExp(source.join(''), 'u')
 }
 
 function escapeRegExp(c: string): string {
   return c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 }
 
-// ── Three-valued logic over sets of outcomes ──
-
-function and(a: Truth, b: Truth): Truth {
-  return combine(a, b, (x, y) => (x === FALSE || y === FALSE ? FALSE : x === NULL || y === NULL ? NULL : TRUE))
-}
-
-function or(a: Truth, b: Truth): Truth {
-  return combine(a, b, (x, y) => (x === TRUE || y === TRUE ? TRUE : x === NULL || y === NULL ? NULL : FALSE))
-}
-
-function not(a: Truth): Truth {
-  return mapTruth(a, (x) => (x === TRUE ? FALSE : x === FALSE ? TRUE : NULL))
-}
-
-function combine(a: Truth, b: Truth, op: (x: number, y: number) => number): Truth {
-  let result = 0
-  for (const x of [TRUE, FALSE, NULL]) {
-    if (!(a & x)) continue
-    for (const y of [TRUE, FALSE, NULL]) if (b & y) result |= op(x, y)
-  }
-  return result
-}
-
-function mapTruth(a: Truth, op: (x: number) => number): Truth {
-  let result = 0
-  for (const x of [TRUE, FALSE, NULL]) if (a & x) result |= op(x)
-  return result
-}
-
 function booleanTest(kind: string): (x: number) => number {
-  const is = (wanted: number, negate: boolean) => (x: number) => ((x === wanted) !== negate ? TRUE : FALSE)
+  const is = (wanted: number, negate: boolean) => (x: number) => trueIf((x === wanted) !== negate)
   switch (kind) {
     case 'IS_TRUE':
       return is(TRUE, false)
@@ -410,8 +419,4 @@ function booleanTest(kind: string): (x: number) => number {
     default:
       return is(NULL, true)
   }
-}
-
-function n(node: unknown, kind: string): boolean {
-  return node !== null && typeof node === 'object' && kind in node
 }

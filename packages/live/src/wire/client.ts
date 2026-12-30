@@ -7,13 +7,14 @@ import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
-import { callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
-import { Refetcher } from '../live/refetcher.js'
+import { firstAnswer } from '../live/firstAnswer.js'
+import { callEach, callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
+import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
 import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
 
 type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
 type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
-type Recall = ClientReviverContext['recall']
+type CallAgain = ClientReviverContext['callAgain']
 
 /** Hands a `Live` that a call again returned over to the `Live` that made the call. */
 const ABSORB = Symbol.for('@telefunc/live/absorb')
@@ -21,8 +22,7 @@ const ABSORB = Symbol.for('@telefunc/live/absorb')
 const liveReviver: ReviverType<LiveContract, ClientReviverContext> = {
   prefix: LIVE_PREFIX,
   revive({ data, channelId }, context) {
-    assertUsage(context.recall, 'Update `telefunc`: this version of `@telefunc/live` needs a newer one.')
-    const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.recall)
+    const live = new ClientLive(data, context.createChannel<never, undefined>({ channelId }), context.callAgain)
     return {
       value: live,
       close: async () => {
@@ -44,31 +44,38 @@ class ClientLive<T> implements Live<T> {
   private channel: StaleChannel
   /** Aborting it removes this `Live`'s listeners from `channel`. */
   private listening: AbortController
-  private readonly recall: Recall
+  private readonly callAgain: CallAgain
   /** Its first refetch window starts as the client creates this `Live`. */
   private readonly refetcher = new Refetcher(() => this.refetch())
-  /** Aborts the running call. */
+  /** Aborts the running refetch. */
   private refetching: AbortController | undefined
   /** Whether the server said the value went stale: the `Live` taking this one over, or its first `onChange()`
    *  callback, fetches it again then. */
   private hadStale = false
   /** Which of `onChange()` and `onStale()` it was given callbacks with: `undefined` before either. */
   private mode: 'change' | 'stale' | undefined
-  private readonly changeCallbacks = new Listeners<() => void>()
   private staleCallbacks = new Listeners<() => void>()
+  /** Whether the page reaches the server, across the channels it takes over. */
+  private connected = true
+  private readonly disconnectCallbacks = new Listeners<() => void>()
+  private readonly reconnectCallbacks = new Listeners<() => void>()
   private readonly closing = new Closing()
   /** Makes telefunc forget this value, which no longer needs closing once it closed or was taken over. */
   forget = () => {}
 
-  constructor(value: T, channel: StaleChannel, recall: Recall) {
+  constructor(value: T, channel: StaleChannel, callAgain: CallAgain) {
     this.value = value
     this.channel = channel
     this.listening = this.listen(channel)
-    this.recall = recall
+    this.callAgain = callAgain
   }
 
   get data(): T {
     return this.value
+  }
+
+  get isConnected(): boolean {
+    return this.connected && !this.isClosed
   }
 
   get isClosed(): boolean {
@@ -88,7 +95,7 @@ class ClientLive<T> implements Live<T> {
       // It went stale before anyone asked for its changes.
       if (this.hadStale) this.refetcher.stale()
     }
-    return this.changeCallbacks.add(callback, opts)
+    return this.closing.onChange(callback, opts)
   }
 
   onStale = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
@@ -107,6 +114,16 @@ class ClientLive<T> implements Live<T> {
     }
   }
 
+  onDisconnect = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    if (this.isClosed) return () => {}
+    return this.disconnectCallbacks.add(callback, opts)
+  }
+
+  onReconnect = (callback: () => void, opts?: { signal?: AbortSignal }): (() => void) => {
+    if (this.isClosed) return () => {}
+    return this.reconnectCallbacks.add(callback, opts)
+  }
+
   onClose = (callback: LiveCloseCallback, opts?: { signal?: AbortSignal }): (() => void) =>
     this.closing.onClose(callback, opts)
 
@@ -117,18 +134,19 @@ class ClientLive<T> implements Live<T> {
     void this.end(abortError, (channel) => channel.abort(abortError.abortValue, abortError.message))
   }
 
-  [ABSORB](): { data: unknown; channel: StaleChannel; hadStale: boolean } {
+  [ABSORB](): { data: unknown; channel: StaleChannel; hadStale: boolean; isConnected: boolean } {
     this.stop()
     void this.closing.close(null)
-    return { data: this.value, channel: this.channel, hadStale: this.hadStale }
+    return { data: this.value, channel: this.channel, hadStale: this.hadStale, isConnected: this.connected }
   }
 
   private end(err: Error | null, endChannel: (channel: StaleChannel) => unknown): Promise<Error | null> {
     if (this.isClosed) return this.closed
     this.stop()
     void endChannel(this.channel)
-    this.changeCallbacks.clear()
     this.staleCallbacks.clear()
+    this.disconnectCallbacks.clear()
+    this.reconnectCallbacks.clear()
     return this.closing.close(err)
   }
 
@@ -144,9 +162,36 @@ class ClientLive<T> implements Live<T> {
     const listening = new AbortController()
     const { signal } = listening
     channel.listen(() => this.stale(), { signal })
-    channel.onClose((err) => this.onChannelClose(err), { signal })
-    channel.onReconnect(() => this.refetcher.reconnected(), { signal })
+    let opened = false
+    channel.onOpen(
+      () => {
+        opened = true
+      },
+      { signal },
+    )
+    channel.onClose((err) => this.onChannelClose(err, opened, signal), { signal })
+    channel.onDisconnect(() => this.setConnected(false), { signal })
+    channel.onReconnect(
+      () => {
+        this.setConnected(true)
+        this.refetcher.reconnected()
+      },
+      { signal },
+    )
     return listening
+  }
+
+  private setConnected(isConnected: boolean): void {
+    if (isConnected !== this.connected) this.changed(isConnected)
+  }
+
+  /** Calls the `onChange()` callbacks, then those for the connection if it changed too. */
+  private changed(isConnected: boolean): void {
+    const wasConnected = this.connected
+    this.connected = isConnected
+    callEach(this.closing.changeCallbacks)
+    if (wasConnected && !isConnected) callEach(this.disconnectCallbacks)
+    if (isConnected && !wasConnected) callEach(this.reconnectCallbacks)
   }
 
   private stale(): void {
@@ -159,9 +204,16 @@ class ClientLive<T> implements Live<T> {
   }
 
   /** The server closed the channel, or the page lost it: calling the telefunction again opens a new one. */
-  private onChannelClose(err: Error | null): void {
-    if (err instanceof Abort) void this.end(err, (channel) => channel.close())
-    else this.stale()
+  private onChannelClose(err: Error | null, opened: boolean, listening: AbortSignal): void {
+    if (err instanceof Abort) {
+      void this.end(err, (channel) => channel.close())
+      return
+    }
+    this.setConnected(false)
+    if (opened) return this.stale()
+    // Where only channels fail, as once a deploy removed their code, the next one would likely end at once too.
+    const waiting = setTimeout(() => this.stale(), RETRY_MAX_MS)
+    listening.addEventListener('abort', () => clearTimeout(waiting), { once: true })
   }
 
   private async refetch(): Promise<void> {
@@ -169,13 +221,14 @@ class ClientLive<T> implements Live<T> {
     this.refetching = refetching
     let returned: unknown
     try {
-      returned = await this.recall({ signal: refetching.signal })
+      const call = (signal: AbortSignal) => this.callAgain({ signal })
+      returned = await firstAnswer(call, { live: this, signal: refetching.signal })
     } catch (err) {
       // Aborted by `close()`.
       if (this.isClosed) return
       // Another copy of telefunc's error too.
       if (err instanceof NetworkError) return this.refetcher.unreachable()
-      void this.end(err instanceof Error ? err : new Error(String(err)), (channel) => channel.close())
+      void this.end(errorOf(err), (channel) => channel.close())
       return
     } finally {
       this.refetching = undefined
@@ -187,7 +240,7 @@ class ClientLive<T> implements Live<T> {
       void this.end(err, (channel) => channel.close())
       return
     }
-    const { data, channel, hadStale } = returned[ABSORB]()
+    const { data, channel, hadStale, isConnected } = returned[ABSORB]()
     const previous = this.channel
     this.listening.abort()
     this.listening = this.listen(channel)
@@ -196,8 +249,13 @@ class ClientLive<T> implements Live<T> {
     this.value = data as T
     // It went stale again before this `Live` took it over.
     if (hadStale) this.refetcher.stale()
-    for (const { listener } of this.changeCallbacks.list()) if (listener) void runCallback(listener)
+    this.changed(isConnected)
   }
+}
+
+function errorOf(thrown: unknown): Error {
+  if (thrown instanceof Error) return thrown
+  return new Error(String(thrown))
 }
 
 function isClientLive(value: unknown): value is ClientLive<unknown> {
@@ -207,5 +265,5 @@ function isClientLive(value: unknown): value is ClientLive<unknown> {
 if (!config.extensions.some((extension) => extension.name === EXTENSION_NAME))
   config.extensions.push({
     name: EXTENSION_NAME,
-    responseTypes: [liveReviver as ReviverType<TypeContract, ClientReviverContext>],
+    responseTypes: [liveReviver],
   })

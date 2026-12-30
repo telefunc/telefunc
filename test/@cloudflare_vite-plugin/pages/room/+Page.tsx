@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   onRoomRoundTrip,
   onOrderChannels,
+  onSubscribed,
   onJoinRoom,
   onSubscribeThenPublish,
   onListen,
@@ -11,6 +12,9 @@ import {
   onReceived,
   onSetPresence,
   onPresence,
+  onFollowEmptied,
+  onEmpty,
+  onEmptied,
   onListInOrder,
   onCreateRoom,
   onListRooms,
@@ -26,12 +30,13 @@ import {
   onJoinRefused,
   onReplyOutcome,
   onRemovalOutcome,
+  onLargeMetaLeaves,
   onJoinOutcome,
   onMetaUpdateOutcome,
   onSendOutcome,
   onBesideRead,
-  onSendAfterLapse,
-  onSendToClaimed,
+  onSendAfterEnd,
+  onSendRefused,
 } from './Room.telefunc'
 
 type Channels = Awaited<ReturnType<typeof onOrderChannels>>
@@ -82,17 +87,16 @@ function Page() {
         channels.current = { channel, room }
         channel.subscribe(({ from, n }) => order.current.broadcast.push(`${from}:${n}`))
         room.subscribe(({ from, n }) => order.current.room.push(`${from}:${n}`))
-        return 'subscribed'
+        return onSubscribed()
       })}
       {card('order-publish', async () => {
         if (channels.current === null) throw new Error('Test: order-subscribe comes first')
         const { channel, room } = channels.current
         const from = param('page')
         const me = await room.join({ meta: { name: from } })
-        for (let n = 1; n <= PUBLISHES; n++) {
-          void channel.publish({ from, n })
-          void me.publish({ from, n })
-        }
+        const publishes: Promise<unknown>[] = []
+        for (let n = 1; n <= PUBLISHES; n++) publishes.push(channel.publish({ from, n }), me.publish({ from, n }))
+        await Promise.all(publishes)
         return 'published'
       })}
       {card('order-received', async () => order.current)}
@@ -103,6 +107,9 @@ function Page() {
       {card('received', () => onReceived(param('id'), param('page')))}
       {card('set-presence', () => onSetPresence(param('id'), param('page')))}
       {card('presence', () => onPresence(param('id'), param('page')))}
+      {card('follow-emptied', () => onFollowEmptied(param('id')))}
+      {card('empty', () => onEmpty(param('id')))}
+      {card('emptied', () => onEmptied(param('id')))}
       {card('list', () => onListInOrder())}
       {card('create', () => onCreateRoom(param('id'), param('page')))}
       {card('list-created', () => onListRooms(param('id')))}
@@ -119,12 +126,13 @@ function Page() {
       <input id="room-length" ref={length} type="number" />
       {card('reply-outcome', () => onReplyOutcome(Number(length.current?.value)))}
       {card('removal-outcome', () => onRemovalOutcome(Number(length.current?.value)))}
+      {card('large-meta-leaves', () => onLargeMetaLeaves())}
       {card('join-outcome', () => onJoinOutcome(Number(length.current?.value)))}
       {card('meta-update-outcome', () => onMetaUpdateOutcome(Number(length.current?.value)))}
       {card('send-outcome', () => onSendOutcome(Number(length.current?.value)))}
       {card('beside-read', () => onBesideRead())}
-      {card('send-after-lapse', () => onSendAfterLapse())}
-      {card('send-to-claimed', () => onSendToClaimed())}
+      {card('send-after-end', () => onSendAfterEnd())}
+      {card('send-refused', () => onSendRefused())}
     </div>
   )
 }

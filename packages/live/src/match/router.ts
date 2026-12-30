@@ -2,8 +2,8 @@ export { Router }
 
 import { getOrCreate } from 'telefunc/__internal'
 import type { Column } from '../core/catalog.js'
-import { valueKey } from '../core/types.js'
-import type { Row, Change } from '../core/vocabulary.js'
+import { keyOf, valueKey } from '../core/types.js'
+import { PRECISION_BUDGET, type Change, type Row } from '../core/vocabulary.js'
 import type { LiveRead } from './liveRead.js'
 import type { OperandValue } from './operands.js'
 import type { Alias, Route } from './readShape.js'
@@ -23,6 +23,9 @@ type Filing = {
   owner?: { byValue: Map<string, Set<LiveRead>>; key: string }
 }
 
+/** The longest a write keeps the server from its other work while the live reads are told of it. */
+const MAX_BLOCKED_MS = 20
+
 /** Finds the live reads a change can reach without visiting the others: a read filtering `user_id = 7` is only
  *  looked at for changes to rows whose `user_id` was or is 7. */
 class Router {
@@ -31,8 +34,20 @@ class Router {
   private readonly everyTable = new Set<LiveRead>()
   /** Where each read is filed, to remove it (and the index entry it leaves empty). */
   private readonly filings = new Map<LiveRead, Filing[]>()
+  /** The number of the first change each read is told of: those before were made before it started. */
+  private readonly firstChange = new Map<LiveRead, number>()
+  /** The changes the reads aren't told of yet, oldest first. */
+  private readonly waiting: Change[] = []
+  /** How many changes they were told of. */
+  private told = 0
+  private later: ReturnType<typeof setTimeout> | undefined
 
   add(read: LiveRead): void {
+    this.firstChange.set(read, this.told + this.waiting.length)
+    this.file(read)
+  }
+
+  private file(read: LiveRead): void {
     const filings: Filing[] = []
     const file = (filing: Filing) => {
       filing.set.add(read)
@@ -59,11 +74,16 @@ class Router {
   /** Files `read` again, now that its operands are known. */
   refile(read: LiveRead): void {
     if (!this.filings.has(read)) return
-    this.remove(read)
-    this.add(read)
+    this.unfile(read)
+    this.file(read)
   }
 
   remove(read: LiveRead): void {
+    this.firstChange.delete(read)
+    this.unfile(read)
+  }
+
+  private unfile(read: LiveRead): void {
     const filings = this.filings.get(read) ?? []
     const touched = new Set<string>()
     for (const { set, table, owner } of filings) {
@@ -82,25 +102,47 @@ class Router {
     return !!index && (index.unrouted.size > 0 || index.byColumn.size > 0)
   }
 
-  route(change: Change): void {
-    for (const read of this.readsReachedBy(change)) read.consider(change)
+  /** Tells the live reads of `changes`: at once, or a part at a time when that takes long, so that the server goes on
+   *  with its other work in between. */
+  route(changes: Change[]): void {
+    for (const change of changes) this.waiting.push(change)
+    if (!this.later || this.waiting.length > PRECISION_BUDGET) this.tellWaiting()
+  }
+
+  private tellWaiting(): void {
+    const start = performance.now()
+    for (let change = this.waiting.shift(); change; change = this.waiting.shift()) {
+      this.tell(change)
+      const isLong = performance.now() - start > MAX_BLOCKED_MS
+      if (isLong && this.waiting.length <= PRECISION_BUDGET) break
+    }
+    if (this.waiting.length === 0) return
+    this.later ??= setTimeout(() => {
+      this.later = undefined
+      this.tellWaiting()
+    })
+  }
+
+  private tell(change: Change): void {
+    const number = this.told++
+    for (const read of this.readsReachedBy(change)) {
+      const first = this.firstChange.get(read)
+      if (first !== undefined && number >= first) read.consider(change)
+    }
   }
 
   private readsReachedBy(change: Change): Set<LiveRead> {
     const reached = new Set(this.everyTable)
-    const add = (set: Set<LiveRead> | undefined) => set?.forEach((read) => reached.add(read))
-    const indexes = change.table === '*' ? [...this.tables.values()] : [this.tables.get(change.table)]
-    for (const index of indexes) {
-      if (!index) continue
-      add(index.unrouted)
-      for (const [column, byValue] of index.byColumn) {
-        const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
-        // An unknown value may be any of them; a `NULL` is none of them.
-        if (keys.length === 0 || keys.includes(undefined)) byValue.forEach(add)
-        else for (const key of keys) if (typeof key === 'string') add(byValue.get(key))
-      }
-    }
+    for (const index of this.indexesOf(change.table)) addReached(index, change, reached)
     return reached
+  }
+
+  /** The indexes of `table`, or of each when it's `*`. */
+  private indexesOf(table: string): Iterable<TableIndex> {
+    if (table === '*') return this.tables.values()
+    const index = this.tables.get(table)
+    if (!index) return []
+    return [index]
   }
 
   /** Of `alias`'s routes, the one allowing the fewest values, which the fewest changes reach. */
@@ -118,16 +160,14 @@ class Router {
 
   /** The keys of the values a route allows; `undefined` when one isn't known. */
   private keysOf(route: Route, operands: readonly OperandValue[]) {
-    const texts =
-      route.kind === 'anyOf'
-        ? operands[route.anyOf]
-        : route.values.map((v) => (v.kind === 'operand' ? operands[v.index] : undefined))
+    const texts = textsOf(route, operands)
     if (!Array.isArray(texts)) return undefined
     const keys = new Set<string>()
     for (const text of texts) {
       // `NULL` equals nothing: such a read matches no row.
       if (text === null) continue
-      const key = typeof text === 'string' ? valueKey(text, route.column) : undefined
+      if (typeof text !== 'string') return undefined
+      const key = valueKey(text, route.column)
       if (key === undefined) return undefined
       keys.add(key)
     }
@@ -147,6 +187,29 @@ class Router {
   }
 }
 
+/** The values `route` allows, as the read's `operands` tell them. */
+function textsOf(route: Route, operands: readonly OperandValue[]): OperandValue | OperandValue[] {
+  if (route.kind === 'anyOf') return operands[route.anyOf]
+  return route.values.map((value) => {
+    if (value.kind !== 'operand') return undefined
+    return operands[value.index]
+  })
+}
+
+function addReached({ unrouted, byColumn }: TableIndex, change: Change, reached: Set<LiveRead>): void {
+  for (const read of unrouted) reached.add(read)
+  for (const [column, byValue] of byColumn)
+    for (const reads of readsOfValues(change, column, byValue)) for (const read of reads) reached.add(read)
+}
+
+/** The reads of `byValue` that require a value of `column` the changed row had or has. */
+function readsOfValues(change: Change, column: Column, byValue: Map<string, Set<LiveRead>>): Iterable<Set<LiveRead>> {
+  const keys = rowsOf(change).map((row) => keyOf(row[column.name], column))
+  // An unknown value may be any of them; a `NULL` is none of them.
+  if (keys.length === 0 || keys.includes(undefined)) return byValue.values()
+  return keys.filter((key) => typeof key === 'string').flatMap((key) => byValue.get(key) ?? [])
+}
+
 function rowsOf(change: Change): Row[] {
   switch (change.kind) {
     case 'insert':
@@ -159,10 +222,4 @@ function rowsOf(change: Change): Row[] {
     case 'schema':
       return []
   }
-}
-
-function keyOf(text: string | null | undefined, column: Column): string | null | undefined {
-  if (text === null) return null
-  if (text === undefined) return undefined
-  return valueKey(text, column)
 }

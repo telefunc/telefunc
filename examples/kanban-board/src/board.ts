@@ -15,9 +15,7 @@ export {
   initials,
   linkHost,
 }
-export type { Status, Priority, Task, TaskInput, TaskEditInput, Cursor, BoardPresence, Peer }
-
-import type { AwarenessPresence } from '@telefunc/yjs/awareness'
+export type { Status, Priority, Task, TaskInput, TaskEditInput, Cursor, BoardPresence, CaretMeta, Peer }
 
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
@@ -49,21 +47,12 @@ type TaskInput = {
   assignee: string
   tags: string[]
   url: string
-  yjsState?: string
 }
 
-type TaskEditInput = {
-  title: string
-  description: string
-  status?: Status
-  priority?: Priority
-  assignee?: string
-  tags?: string[]
-  url?: string
-  yjsState?: string
-}
+/** The title and the description are edited together, in the task's document. */
+type TaskEditInput = Partial<Omit<TaskInput, 'title' | 'description'>>
 
-type Task = Omit<TaskInput, 'yjsState'> & {
+type Task = TaskInput & {
   id: string
   boardId: string
   code: string
@@ -74,13 +63,15 @@ type Task = Omit<TaskInput, 'yjsState'> & {
 /** Pointer position: `x` encodes column index plus 0..1 width fraction, `y` is CSS pixels from the column top. */
 type Cursor = { x: number; y: number }
 
-/** Ephemeral room presence shared per participant: live cursor, dragged card, active issue editor, and text carets. */
+/** Ephemeral room presence shared per participant: live cursor, dragged card, and active issue editor. */
 type BoardPresence = {
   cursor?: Cursor
   draggingId?: string
   editing?: { taskId: string }
-  awareness?: AwarenessPresence
 }
+
+/** What the server says of a participant, shown beside their caret. */
+type CaretMeta = { name: string; color: string; ink: string }
 
 /** One connected participant with its display colors. */
 type Peer = { id: string; name: string; color: string; ink: string }

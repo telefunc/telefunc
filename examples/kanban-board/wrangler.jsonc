@@ -1,20 +1,14 @@
 {
   // spellcheck-ignore
-  "compatibility_flags": ["nodejs_als", "enable_request_signal"],
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "telefunc-kanban-board",
   "main": "./src/worker.ts",
-  "compatibility_date": "2025-08-15",
+  "compatibility_date": "2026-12-17",
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/_telefunc"]
-  },
-  "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }

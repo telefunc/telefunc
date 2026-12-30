@@ -1,9 +1,15 @@
 export { wrapProxy, untether, tetherTo }
 export { tetherResolved }
 
+import { getGlobalObject } from './getGlobalObject.js'
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { isObjectOrFunction } from './isObjectOrFunction.js'
 
+// Global, as an extension can load another copy of this file than the one that made the wrapper.
+const globalObject = getGlobalObject('utils/wrapProxy.ts', () => ({
+  keepWrapperAlive: new WeakMap<object, unknown>(),
+  wrappers: new WeakMap<object, WeakRef<object>>(),
+}))
 /** Keeps the wrapper reachable as long as any object derived from it (e.g. a
  *  ReadableStreamReader obtained via `stream.getReader()`, a Promise chain, a
  *  Subscription) is still alive. Without this, method calls on the wrapper would
@@ -14,9 +20,9 @@ import { isObjectOrFunction } from './isObjectOrFunction.js'
  *  WeakMap semantics: as long as the derived object (key) is reachable, the
  *  wrapper (value) is held strongly, so FinalizationRegistry won't collect it.
  *  Null once `untether()` let the derived object go for good. */
-const keepWrapperAlive = new WeakMap<object, unknown>()
+const { keepWrapperAlive } = globalObject
 /** Each wrapped value's wrapper, which only its user's references keep alive. */
-const wrappers = new WeakMap<object, WeakRef<object>>()
+const { wrappers } = globalObject
 
 /** Wrap a value in a transparent proxy so it can be GC'd independently.
  *

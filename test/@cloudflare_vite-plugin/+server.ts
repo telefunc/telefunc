@@ -2,16 +2,11 @@ import { Hono } from 'hono'
 import vike from '@vikejs/hono'
 import { Broadcast, config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
-import type { RpcTarget } from 'cloudflare:workers'
+import { exports, type RpcTarget } from 'cloudflare:workers'
 import type { DurableStorage } from 'telefunc/__internal'
 import { authorityCalls, authorityClocks } from './pages/room/authorityCalls'
-import {
-  LAPSED_PRESENCE_REFUSED_FOR_MS,
-  LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS,
-  lapsedPresences,
-} from './pages/lapsed-presence/presenceRecords'
 import { heldDeliveries } from './pages/refused-delivery/heldDeliveries'
-import { present, textAt } from '../checked'
+import { present } from '../checked'
 
 const tf = new Telefunc({
   scale: 5,
@@ -30,10 +25,16 @@ config.channel = {
 
 // Cloudflare requires Durable Object classes to be named exports of the worker entry.
 // `wrangler.jsonc`'s `main: "vike:server"` re-exports everything from this file,
-// so these reach Cloudflare's binding resolver intact.
+// so these reach Cloudflare intact.
 export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject) {
+  private readonly run = crypto.randomUUID()
   private region: string | null = null
   override async fetch(request: Request) {
+    const { name } = this.ctx.id
+    if (name?.includes('refused-presence:') && !refusedConnections.has(name)) {
+      refusedConnections.add(name)
+      throw new Error('Test: the authority refused the connection')
+    }
     this.region = request.headers.get('x-telefunc-broadcast-bucket') ?? this.region
     return super.fetch(request)
   }
@@ -48,15 +49,25 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       override take(frames: Frame[]) {
         frames.forEach(trace)
         // A batch no test acts on goes to the session as it came.
-        if (frames.every((frame) => effectOf(frame) === null)) return link.take(frames)
+        if (frames.every((frame) => effectOf(frame) === null && !isRestart(frame))) return link.take(frames)
         return super.take(frames)
       }
     })(async (frame) => {
       await effectOf(frame)?.()
-      const [answer] = await link.take([frame])
+      const answering = link.take([frame])
+      if (isRestart(frame)) this.resetOnce()
+      const [answer] = await answering
       if (answer.ok) return answer.value
       throw answer.error.error
     })
+  }
+
+  /** A retry of the same publish must reach the next run. */
+  private resetOnce(): void {
+    const object = this.ctx.id.toString()
+    if (resetObjects.has(object)) return
+    resetObjects.set(object, this.run)
+    this.ctx.abort('Test: the object was reset')
   }
 
   /** Test-only: records the forwards and deliveries of the message `/__region-trace` names. */
@@ -74,7 +85,14 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
   private testEffect(frame: Frame): (() => unknown) | null {
     if (frame.kind !== 'deliver') return null
     const { delivery } = frame
-    const refused = delivery.routes.find(({ key }) => key.startsWith('refused-delivery:'))?.key
+    const key = delivery.routes[0]?.key
+    if (key?.startsWith('ended-connection:') && payloadText(delivery).includes('in flight')) {
+      return async () => {
+        await keyAuthority(key).telefuncDurableObjectCall('test:cut', '', [])
+        throw new Error('Test: the session refused the delivery')
+      }
+    }
+    const refused = delivery.routes.find(({ key }) => /^refused-delivery:|inbox:/.test(key))?.key
     const refuses = refused !== undefined && payloadText(delivery).includes('refused')
     if (refuses && !refusedDeliveries.has(refused)) {
       return () => {
@@ -83,8 +101,8 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
       }
     }
     if (this.region !== 'wnam') return null
-    // The session in wnam dies on a `killed-session:` key's message 'kill'.
-    const killed = delivery.routes.some(({ key }) => key.startsWith('killed-session:'))
+    // The session in wnam dies on the message 'kill' of a `killed-session:` or a `sessions:` key.
+    const killed = delivery.routes.some(({ key }) => /^(killed-session|sessions):/.test(key))
     if (killed && payloadText(delivery).includes('kill')) {
       return () => this.ctx.abort('Test: the session was killed')
     }
@@ -96,10 +114,20 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
 
   // Test-only: the Room Durable Objects called while `/__room-calls` traces, by name, with the room a listing call names.
   override async telefuncDurableObjectCall(name: string, method: string, args: unknown[]) {
+    if (name === 'test:cut') {
+      // The authority sees the failure first. The session learns of it when the authority resets.
+      const [socket] = this.ctx.getWebSockets()
+      return this.webSocketError(present(socket, 'the subscriber'))
+    }
+    if (name === 'test:reset') return this.resetOnce()
+    if (name === 'test:restarted') {
+      const before = resetObjects.get(this.ctx.id.toString())
+      return before !== undefined && before !== this.run
+    }
     const room = name === 'room-directory' ? args[0] : null
     const object = this.ctx.id.name ?? null
-    const inbox = method === 'registerRoute' && textAt(args[0], 'laneKey').startsWith('inbox:')
-    roomCalls?.push({ object, method: inbox ? 'registerRoute(inbox)' : method, room })
+    const inbox = method === 'take' && JSON.stringify(args[1]).includes('inbox:')
+    roomCalls?.push({ object, method: inbox ? 'take(inbox)' : method, room })
     // Test-only: the next call a test set up for this room is refused, or held until it releases it.
     const next = object !== null ? authorityCalls.get(object) : undefined
     if (object !== null && next !== undefined && next.matches(method, args)) {
@@ -114,53 +142,18 @@ export class TelefuncDurableObject extends withTestRpcs(tf.TelefuncDurableObject
     // Test-only: the room's authority reads its clock ahead by what a test set, while it serves the call.
     const ahead = object !== null ? authorityClocks.get(object) : undefined
     const call = () => super.telefuncDurableObjectCall(name, method, args)
-    if (name === 'telefunc:broadcast') {
-      return this.tracePresence(method, args[0] as PresenceRequest, call)
-    }
     return ahead === undefined ? await call() : await withClockAhead(ahead, call)
-  }
-
-  private async tracePresence(method: string, request: PresenceRequest, call: () => Promise<unknown>) {
-    if (method === 'telefuncBroadcastHold') {
-      if (request.key.startsWith('refused-presence:') && !refusedPresences.has(request.key)) {
-        refusedPresences.add(request.key)
-        throw new Error('Test: the authority refused the presence')
-      }
-      const held = await call()
-      if (held !== 'registered' || !request.key.startsWith('lapsed-presence:')) return held
-      const { key, lease } = request
-      const first = lapsedPresences.get(key)
-      if (first === undefined) {
-        lapsedPresences.set(key, { lease, recordedAt: Date.now(), rerecorded: false })
-        // Keep this authority resident so the test measures lapse and recovery in the same run.
-        const delay = LAPSED_PRESENCE_RECORDED_AGAIN_WITHIN_MS
-        this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, delay)))
-      } else if (first.lease === lease) {
-        first.rerecorded = true
-      }
-      return held
-    }
-    if (method === 'telefuncBroadcastRenew') {
-      const first = lapsedPresences.get(request.key)
-      if (first?.lease === request.lease) {
-        const sinceRecorded = Date.now() - first.recordedAt
-        if (sinceRecorded < LAPSED_PRESENCE_REFUSED_FOR_MS) {
-          throw new Error('Test: the authority refused the refresh')
-        }
-      }
-    }
-    return call()
   }
 }
 export { TodoListDurableObject } from './database/todoItems'
 
 // The Durable Object's Broadcast RPCs and extension Durable Object RPCs, which its public type doesn't name.
-type PresenceRequest = { key: string; lease: string }
 type DeliveryRequest = { routes: { key: string }[]; payload: string | Uint8Array }
 type Frame =
   | { kind: 'forward'; delivery: DeliveryRequest; members: string[] }
   | { kind: 'deliver'; delivery: DeliveryRequest }
-  | { kind: 'call' | 'publish' }
+  | { kind: 'publish'; request: Pick<DeliveryRequest, 'payload'> }
+  | { kind: 'call'; method: string; args: unknown[] }
 type TakeAnswer = { ok: true; value: unknown } | { ok: false; error: { error: unknown } }
 type SessionLink = RpcTarget & { take(frames: Frame[]): Promise<TakeAnswer[]> }
 
@@ -168,6 +161,7 @@ type TelefuncDurableObjectWithRpcs = new (
   ctx: DurableObjectState,
   env: Env,
 ) => InstanceType<typeof tf.TelefuncDurableObject> & {
+  webSocketError(socket: WebSocket): void
   fetch(request: Request): Promise<Response>
   telefuncLink(): SessionLink
   telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown>
@@ -180,7 +174,7 @@ function withTestRpcs(base: typeof tf.TelefuncDurableObject): TelefuncDurableObj
   return base
 }
 function servesTestRpcs(base: typeof tf.TelefuncDurableObject): base is TelefuncDurableObjectWithRpcs {
-  const methods = ['fetch', 'telefuncLink', 'telefuncDurableObjectCall']
+  const methods = ['webSocketError', 'fetch', 'telefuncLink', 'telefuncDurableObjectCall']
   return methods.every((method) => typeof Reflect.get(base.prototype, method) === 'function')
 }
 const realNow = Date.now
@@ -195,8 +189,9 @@ async function withClockAhead<T>(ms: number, work: () => Promise<T>): Promise<T>
     if (--callsAhead === 0) Date.now = realNow
   }
 }
-const refusedPresences = new Set<string>()
+const refusedConnections = new Set<string>()
 const refusedDeliveries = new Set<string>()
+const resetObjects = new Map<string, string>()
 let roomCalls: { object: string | null; method: string; room: unknown }[] | null = null
 
 // Test-only: the Room deliveries of the message `/__region-trace` names, as the regions test counts them.
@@ -207,10 +202,18 @@ const regionTrace: { forwards: { members: string[] }[]; deliveries: { member: st
 }
 function isTraced({ routes, payload }: DeliveryRequest): boolean {
   if (tracedMessage === null || !routes.some(({ key }) => key.startsWith('__telefunc_room__:'))) return false
-  return payloadText({ routes, payload }).includes(tracedMessage)
+  return payloadText({ payload }).includes(tracedMessage)
 }
-function payloadText({ payload }: DeliveryRequest): string {
+function payloadText({ payload }: Pick<DeliveryRequest, 'payload'>): string {
   return typeof payload === 'string' ? payload : new TextDecoder().decode(payload)
+}
+/** Whether the frame publishes the 15th message of the page named `restart`. */
+function isRestart(frame: Frame): boolean {
+  let payload: unknown
+  if (frame.kind === 'publish') payload = frame.request.payload
+  if (frame.kind === 'call' && frame.method === 'commitLane') payload = frame.args[1]
+  if (typeof payload !== 'string' && !(payload instanceof Uint8Array)) return false
+  return payloadText({ payload }).includes('"from":"restart","n":15}')
 }
 const TEST_COLO = /(?:^|;\s*)test-colo=([A-Z]+)/
 const TEST_SESSION = /(?:^|;\s*)test-session=([\w-]+)/
@@ -245,11 +248,9 @@ app.all('/__refused-delivery-publish', async (c) => {
   if (key === undefined || message === undefined) return c.text('Pass a key and a message', 400)
   try {
     await Broadcast.publish(key, message)
-    return c.json({ rejected: null, cause: null, causeRemote: null })
+    return c.json({ rejected: null })
   } catch (error) {
-    const cause = error instanceof Error ? error.cause : undefined
-    const causeRemote = typeof cause === 'object' && cause !== null && 'remote' in cause ? cause.remote : null
-    return c.json({ rejected: String(error), cause: String(cause), causeRemote })
+    return c.json({ rejected: String(error) })
   }
 })
 // Test-only: publishes `{ index }` to `?key=` from the Worker, lossy, for each index from
@@ -273,11 +274,44 @@ app.all('/__broadcast-subscribe-from-worker', (c) => {
 })
 // A Room Durable Object call before any .telefunc file loads, as a room's alarm() after the Worker restarts.
 app.all('/__room-call-from-worker', async (c) => {
-  const namespace = c.env.TelefuncDurableObject
+  const namespace = exports.TelefuncDurableObject
   await namespace
     .get(namespace.idFromName('__telefunc_room__:x'))
     .telefuncDurableObjectCall('room', 'directoryGet', ['x'])
   return c.body(null, 204)
+})
+
+function authority(name: string) {
+  const namespace = exports.TelefuncDurableObject
+  return namespace.get(namespace.idFromName(name))
+}
+
+function keyAuthority(key: string) {
+  return authority(`telefunc:broadcast:authority:${key}`)
+}
+
+app.get('/__restarted', async (c) => {
+  const name = `order:${present(c.req.query('id'), 'an id')}`
+  const room = authority(`__telefunc_room__:${name}`)
+  return c.json({
+    room: await room.telefuncDurableObjectCall('test:restarted', '', []),
+    key: await keyAuthority(name).telefuncDurableObjectCall('test:restarted', '', []),
+  })
+})
+
+app.all('/__reset-key', async (c) => {
+  const key = present(c.req.query('key'), 'a key')
+  const cut = c.req.query('cut')
+  if (cut === 'during') await Broadcast.publish(key, 'in flight')
+  else await keyAuthority(key).telefuncDurableObjectCall('test:cut', '', [])
+  if (cut === 'before') await Broadcast.publish(key, 'missed')
+  try {
+    await keyAuthority(key).telefuncDurableObjectCall('test:reset', '', [])
+  } catch {
+    // Its reset fails the call.
+  }
+  if (cut === 'empty') await Broadcast.publish(key, 'meanwhile')
+  return c.json(await keyAuthority(key).telefuncDurableObjectCall('test:restarted', '', []))
 })
 // Test-only: the run the backlog page asked for, as its telefunction recorded it; a POST says the page is stalled.
 app.all('/backlog-run', async (c) => {
@@ -303,7 +337,7 @@ app.all('/__room-calls', (c) => {
 })
 // Telefunc answers its requests and WebSocket upgrades; Vike renders the rest.
 app.use(async (c, next) => {
-  const response = await tf.serve({ request: withTestRouting(c.req.raw), env: c.env })
+  const response = await tf.serve({ request: withTestRouting(c.req.raw) })
   if (response) return response
   await next()
 })

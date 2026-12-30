@@ -8,6 +8,7 @@ export {
   encodeIndexedFrame,
   decodeIndexedFrame,
   ownIndexedPayload,
+  encodeLengthPrefixedText,
   encodeRequestEnvelope,
   encodeSseRequest,
   encodeSseRequestMetadata,
@@ -15,7 +16,6 @@ export {
   parseSseRequestMetadata,
   textEncoder,
   textDecoder,
-  decodeTextChunks,
 }
 export type { SseRequestMetadata }
 
@@ -28,18 +28,6 @@ const textEncoder = {
   encode: (input?: string): Uint8Array<ArrayBuffer> => textEncoderInstance.encode(input) as Uint8Array<ArrayBuffer>,
 }
 const textDecoder = new TextDecoder()
-
-async function decodeTextChunks(chunks: AsyncIterable<unknown>): Promise<string> {
-  const decoder = new TextDecoder()
-  let text = ''
-  for await (const chunk of chunks) {
-    // A string ends the preceding run of UTF-8 bytes.
-    if (typeof chunk === 'string') text += decoder.decode() + chunk
-    else if (chunk instanceof Uint8Array) text += decoder.decode(chunk, { stream: true })
-    else throw new TypeError('Received non-Uint8Array chunk')
-  }
-  return text + decoder.decode()
-}
 
 const U32_SIZE = 4 // byte size of a uint32
 const EMPTY = new Uint8Array(0)
@@ -117,10 +105,15 @@ function splitOwned(
   return [bytes, EMPTY]
 }
 
-/** Shared by Telefunc binary uploads and the page's leave: [u32 metadata length][metadata UTF-8][parts...] */
+/** `[u32 length][UTF-8]` */
+function encodeLengthPrefixedText(text: string): Uint8Array<ArrayBuffer> {
+  const bytes = textEncoder.encode(text)
+  return concat(encodeU32(bytes.length), bytes)
+}
+
+/** A binary upload's body: [u32 metadata length][metadata UTF-8][parts...] */
 function encodeRequestEnvelope(metadataSerialized: string, parts: RequestEnvelopePart[]): Blob {
-  const metadataBytes = textEncoder.encode(metadataSerialized)
-  return new Blob([encodeU32(metadataBytes.length), metadataBytes, ...parts])
+  return new Blob([encodeLengthPrefixedText(metadataSerialized), ...parts])
 }
 
 // ===== SSE requests =====
@@ -154,11 +147,7 @@ type WireSseRequestMetadata =
  *  streaming stream-request POST pushes this onto its body directly (its body can't be a
  *  one-shot Blob); the others hand it to `encodeSseRequest` with their frames appended. */
 function encodeSseRequestMetadata(metadata: WireSseRequestMetadata): Uint8Array<ArrayBuffer> {
-  const bytes = textEncoder.encode(JSON.stringify(metadata))
-  const out = new Uint8Array(U32_SIZE + bytes.byteLength)
-  writeU32(out, 0, bytes.byteLength)
-  out.set(bytes, U32_SIZE)
-  return out
+  return encodeLengthPrefixedText(JSON.stringify(metadata))
 }
 
 /** A POST's body: its metadata, then `frames` length-prefixed after `head`, in a Blob that takes the frames as they

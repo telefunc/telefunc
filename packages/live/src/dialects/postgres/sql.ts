@@ -7,12 +7,13 @@ export {
   parenthesizedAt,
   statementEnd,
   spliceBytes,
+  characterAt,
+  renumberParams,
 }
-export { renumberParams }
 
 import { wasm } from '#libpg-query-wasm'
 import { loadModule, parseSync, scanSync } from 'libpg-query'
-import { fromClauseIn, parenthesizedIn, topLevelFromIn, type Token } from '../../core/dialect.js'
+import { fromClauseIn, parenthesizedIn, topLevelFromIn, type StatementToken } from '../../core/dialect.js'
 import type { Node } from '../../core/tree.js'
 import { assert } from '../../util/assert.js'
 import { processWide } from '../../util/processWide.js'
@@ -26,6 +27,8 @@ function loadParser(): Promise<void> {
 
 /** The statements of `text`, or `null` when Postgres's own parser rejects it (the database will report why). */
 function parseStatements(text: string): Node[] | null {
+  // The parser refuses it, but Postgres runs it: Prisma checks an idle connection with it.
+  if (text === '') return []
   try {
     return parseSync(text).stmts?.map((s) => s.stmt as Node) ?? []
   } catch {
@@ -59,12 +62,9 @@ function topLevelFrom(text: string): number | undefined {
  *  the text. */
 function fromClauseAt(text: string, location: number): { start: number; text: string } | undefined {
   const clause = fromClauseIn(tokensOf(text), location, AFTER_WHERE)
-  return (
-    clause && {
-      start: clause.start,
-      text: DECODER.decode(ENCODER.encode(text).subarray(clause.start, clause.end)).trim(),
-    }
-  )
+  if (!clause) return undefined
+  const { start, end } = clause
+  return { start, text: DECODER.decode(ENCODER.encode(text).subarray(start, end)).trim() }
 }
 
 /** The text from the first `(` at or after byte `location` to its matching `)`. */
@@ -90,15 +90,21 @@ function splitPostgres(text: string): string[] | undefined {
     return undefined
   }
   const bytes = ENCODER.encode(text)
-  // A statement's length is 0 when it runs to the end of the text.
-  return statements.map(({ stmt_location: at = 0, stmt_len: length }) =>
-    DECODER.decode(bytes.subarray(at, length ? at + length : undefined)).trim(),
-  )
+  return statements.map(({ stmt_location: at = 0, stmt_len: length }) => {
+    // A statement's length is 0 when it runs to the end of the text.
+    if (!length) return DECODER.decode(bytes.subarray(at)).trim()
+    return DECODER.decode(bytes.subarray(at, at + length)).trim()
+  })
 }
 
 function spliceBytes(text: string, at: number, insert: string): string {
   const bytes = ENCODER.encode(text)
   return DECODER.decode(bytes.subarray(0, at)) + insert + DECODER.decode(bytes.subarray(at))
+}
+
+/** The offset in characters of the byte `at`. */
+function characterAt(text: string, at: number): number {
+  return DECODER.decode(ENCODER.encode(text).subarray(0, at)).length
 }
 
 /** `text` with its parameters renumbered `$1`, `$2`, … in order of first use, and the index each had before. */
@@ -118,11 +124,9 @@ function renumberParams(text: string): { text: string; params: number[] } {
 }
 
 /** The scanner's tokens, with a `word` for a keyword only. */
-function tokensOf(text: string): Token[] {
-  return scanSync(text).tokens.map((t) => ({
-    text: t.text,
-    start: t.start,
-    end: t.end,
-    word: t.keywordKind !== 0 ? t.text.toLowerCase() : undefined,
-  }))
+function tokensOf(text: string): StatementToken[] {
+  return scanSync(text).tokens.map(({ text, start, end, keywordKind }) => {
+    if (keywordKind === 0) return { text, start, end }
+    return { text, start, end, word: text.toLowerCase() }
+  })
 }

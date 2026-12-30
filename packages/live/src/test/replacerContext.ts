@@ -11,12 +11,18 @@ export function refusingContext(isRoot: boolean) {
   const context: ServerReplacerContext = {
     createChannel,
     registerChannel: unused,
+    answerCall: unused,
     createBroadcastChannel: unused,
     sendStream: unused,
     validators: new Map(),
+    shieldCtx: {
+      telefunctionName: 'onLoad',
+      telefuncFilePath: '/Page.telefunc.ts',
+      shieldErrors: { dev: false, prod: false },
+    },
     responseState: unused,
     page: 'the page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
     isRoot,
   }
   return { context, createChannel }

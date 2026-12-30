@@ -1,9 +1,10 @@
-export { liveDatabaseOf, sameDatabase, isClientOf, driver, targets }
+export { liveDatabaseOf, databaseAt, liveDatabaseAt, isClientOf, driver }
 export type { Driver }
 
-import { LiveDatabase, type Engine, type LiveOptions } from '../engine/liveDatabase.js'
-import { assertUsage } from '../util/assert.js'
+import { LiveDatabase, type LiveOptions } from '../engine/liveDatabase.js'
+import { assert, assertUsage } from '../util/assert.js'
 import { processWide } from '../util/processWide.js'
+import type { Engine } from '../engine/engine.js'
 
 type Known = { live: LiveDatabase; options: LiveOptions }
 
@@ -25,8 +26,10 @@ function driver<C extends object>({
   engine: Engine
   target?: (client: C) => string | undefined
 }): Driver {
-  return (client) =>
-    is(client) ? { engine, capture: (live) => capture(client, live), target: () => target?.(client) } : undefined
+  return (client) => {
+    if (!is(client)) return undefined
+    return { engine, capture: (live) => capture(client, live), target: () => target?.(client) }
+  }
 }
 
 /** By client: a client one copy of this package wraps is captured once, whichever copies wrap it. */
@@ -42,17 +45,28 @@ function liveDatabaseOf(client: object, drivers: Driver[], options: LiveOptions)
   const wrapped = databases.get(client)
   if (wrapped) return sameDatabase(wrapped, options)
   const driven = drivenOf(client, drivers)
-  assertUsage(driven, 'Pass a pg, postgres.js, PGlite, better-sqlite3, bun:sqlite, libSQL or D1 client.')
-  const target = driven.target()
-  let database = target === undefined ? undefined : targets.get(target)
-  if (database) sameDatabase(database, options)
-  else {
-    database = { live: new LiveDatabase(options, driven.engine), options }
-    if (target !== undefined) targets.set(target, database)
-  }
+  assert(driven)
+  const database = databaseAt(driven.target(), driven.engine, options)
   driven.capture(database.live)
   databases.set(client, database)
   return database.live
+}
+
+/** The database at `target` (`Driver`), made unless known; one of its own without a target. */
+function databaseAt(target: string | undefined, engine: Engine, options: LiveOptions): Known {
+  const known = target !== undefined && targets.get(target)
+  if (known) {
+    sameDatabase(known, options)
+    return known
+  }
+  const made = { live: new LiveDatabase(options, engine), options }
+  if (target !== undefined) targets.set(target, made)
+  return made
+}
+
+/** The live database at `target`, if one was made. */
+function liveDatabaseAt(target: string): LiveDatabase | undefined {
+  return targets.get(target)?.live
 }
 
 function sameDatabase(known: Known, options: LiveOptions): LiveDatabase {

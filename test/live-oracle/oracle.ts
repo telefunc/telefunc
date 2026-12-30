@@ -6,16 +6,22 @@
 // `derived()` value of their rows: at the end, no rows they read may still be held (exit 1). The twins derive it with a
 // second copy of the package, as an app with two versions installed does.
 //
-//   ORM=drizzle|kysely|prisma DB=pglite|pg|sqlite PG=17|18 PG_PORT=<port> PG_DATABASE=postgres SEED=1 STEPS=300
-//   CHURN=1 SERVERS=2 ROLES=1 SHAPES=byUser,recent DRIVER=pg|postgres-js node --expose-gc oracle.ts
+// Run by hand (no CI job does), in this folder, once `pnpm run build` ran at the root:
 //
+//   ORM=drizzle|kysely|prisma DB=pglite|pg PG=17|18 PG_PORT=<port> PG_DATABASE=postgres SEED=1 STEPS=300
+//   CHURN=1 SERVERS=2 ROLES=1 SHAPES=byUser,recent DRIVER=pg|postgres-js|postgres-js-3 node --expose-gc oracle.ts
+//
+// ORM=prisma runs on DB=pg and DB=node.
 // DB=sqlite (ORM=drizzle or kysely): better-sqlite3, in memory, with the SQLite lane's own tables (sqliteSchema.ts).
 // DB=bun (ORM=drizzle, run by `bun oracle.ts`): bun:sqlite instead. DB=d1 (ORM=drizzle): miniflare's D1.
 // DB=node (ORM=prisma): Prisma 8 on node:sqlite, which opens its own connections on a file.
-// DB=libsql (ORM=drizzle): a local libSQL client on a file, whose pool runs each statement on any of its connections.
 //
-// DRIVER=postgres-js (with ORM=drizzle DB=pg): postgres.js instead of `pg`. PG=18 adds the writes in Postgres 18's
-// syntax. ROLES=1 adds writes by roles that can't read the table they write, or only some of its rows.
+// DRIVER=postgres-js (with ORM=drizzle DB=pg): postgres.js 4 instead of `pg`; postgres-js-3: postgres.js 3. PG=18 adds
+// the writes in Postgres 18's syntax. ROLES=1 adds writes by roles that can't read the table they write, or only some
+// of its rows.
+//
+// A PG_DATABASE of another locale checks how text compares there, e.g. one made by
+// `createdb -T template0 --locale-provider=icu --icu-locale=tr-TR turkish`.
 //
 // SERVERS=2 (pooled Postgres): the live reads are on one server, the writes on another, connected by a transport that
 // delivers out of order and twice.
@@ -28,6 +34,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import postgres from 'postgres'
+import postgres3 from 'postgres3'
 import { createDrizzle } from './orms/drizzle.ts'
 import { createDrizzleSqlite } from './orms/drizzleSqlite.ts'
 import { createKysely } from './orms/kysely.ts'
@@ -52,10 +59,19 @@ import { staleSignals } from '../../packages/live/dist/live/staleSignals.js'
 const ORM = process.env.ORM ?? 'drizzle'
 const DB = process.env.DB ?? 'pglite'
 const DRIVER = process.env.DRIVER ?? 'pg'
+const ORMS: Record<string, string[]> = {
+  pg: ['drizzle', 'kysely', 'prisma'],
+  pglite: ['drizzle', 'kysely'],
+  sqlite: ['drizzle', 'kysely'],
+  bun: ['drizzle'],
+  d1: ['drizzle'],
+  node: ['prisma'],
+}
+assert(ORMS[DB]?.includes(ORM), `ORM=${ORM} doesn't run on DB=${DB}. Its ORMs: ${ORMS[DB]?.join(', ')}.`)
 const SEED = Number(process.env.SEED ?? 1)
 const STEPS = Number(process.env.STEPS ?? 300)
 /** SQLite, which runs each statement as it's called. */
-const SQLITE = DB === 'sqlite' || DB === 'bun' || DB === 'd1' || DB === 'node' || DB === 'libsql'
+const SQLITE = DB === 'sqlite' || DB === 'bun' || DB === 'd1' || DB === 'node'
 const ONE_CONNECTION = DB === 'pglite' || SQLITE
 const CHURN = process.env.CHURN === '1' && !ONE_CONNECTION
 const VERBOSE = process.env.VERBOSE === '1'
@@ -154,11 +170,14 @@ function countQueries(sql: postgres.Sql): void {
     Promise.prototype.then.call(this, answered, answered)
     if ((store.getStore() as Record<symbol, unknown> | undefined)?.[LATE]) {
       const handler = this.handler
-      this.handler = (query: any) => {
-        const resolve = query.resolve
-        query.resolve = (result: unknown) => setTimeout(() => resolve(result), 10)
+      const late = (query: any) => {
+        const resolve = query.resolve.bind(query)
+        const value = (result: unknown) => setTimeout(() => resolve(result), 10)
+        Object.defineProperty(query, 'resolve', { value, writable: true, configurable: true })
         handler(query)
       }
+      // postgres.js 4 reads the client's options from it.
+      this.handler = Object.assign(late, handler)
     }
     return handled
   }
@@ -255,28 +274,6 @@ async function connect(): Promise<{
       },
     }
   }
-  if (DB === 'libsql') {
-    const { createClient } = await import('@libsql/client')
-    const { drizzle } = await import('drizzle-orm/libsql')
-    const url = `file:${await temporaryFile('oracle.db')}`
-    // The oracle's own client: its queries don't pass through the wrapped one.
-    const oracle = createClient({ url })
-    await oracle.executeMultiple(sqliteSeed(random))
-    const client = createClient({ url })
-    const driver = createDrizzleSqlite(client, drizzle, {
-      exec: (text) => client.executeMultiple(text),
-      named: (text, args) => client.execute({ sql: text, args }),
-    })
-    return {
-      driver,
-      writer: driver,
-      query: async (text) => (await oracle.execute(text)).rows,
-      close: async () => {
-        client.close()
-        oracle.close()
-      },
-    }
-  }
   if (DB === 'sqlite') {
     const { default: Database } = await import('better-sqlite3')
     const { drizzle } = await import('drizzle-orm/better-sqlite3')
@@ -314,10 +311,13 @@ async function connect(): Promise<{
   await admin.query(seed(random))
   if (WITH_ROLES) await admin.query(roles(true))
   const transport = SERVERS === 2 ? new UnreliableTransport() : undefined
-  if (DRIVER === 'postgres-js') {
+  if (DRIVER === 'postgres-js' || DRIVER === 'postgres-js-3') {
     // One connection on even seeds: a `BEGIN` sent through `sql` then holds for the statements after it.
     const connectSql = (connectionString: string) =>
-      postgres(connectionString, { max: SEED % 2 === 0 ? 1 : 8, onnotice: () => {} })
+      (DRIVER === 'postgres-js' ? postgres : postgres3)(connectionString, {
+        max: SEED % 2 === 0 ? 1 : 8,
+        onnotice: () => {},
+      })
     const sql = connectSql(url)
     const writerSql = SERVERS === 2 ? connectSql(writerUrl) : sql
     const driver = createDrizzle(sql, transport)
@@ -333,12 +333,11 @@ async function connect(): Promise<{
       },
     }
   }
-  const create = (pool: pg.Pool) =>
-    ORM === 'prisma'
-      ? createPrisma(pool, transport)
-      : ORM === 'kysely'
-        ? createKysely(pool, 'pg', transport)
-        : createDrizzle(pool, transport)
+  const create = (pool: pg.Pool) => {
+    if (ORM === 'prisma') return createPrisma(pool, transport)
+    if (ORM === 'kysely') return createKysely(pool, 'pg', transport)
+    return createDrizzle(pool, transport)
+  }
   const pool = new pg.Pool({ connectionString: url, max: 8 })
   const writerPool = SERVERS === 2 ? new pg.Pool({ connectionString: writerUrl, max: 8 }) : pool
   const driver = create(pool)

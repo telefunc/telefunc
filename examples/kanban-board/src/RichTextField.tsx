@@ -8,9 +8,7 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import Placeholder from '@tiptap/extension-placeholder'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
-import { COLLAPSE_WHITESPACE } from './board'
-
-type CaretUser = { name?: string; color?: string; ink?: string }
+import { COLLAPSE_WHITESPACE, type CaretMeta } from './board'
 
 // Single-paragraph plain-text schema so Title stays single-line and never admits rich blocks or links.
 const SingleLineDoc = Node.create({ name: 'doc', topNode: true, content: 'paragraph' })
@@ -36,12 +34,11 @@ const TOOLS: Array<{ label: string; title: string; mark: string; run: (editor: E
   },
 ]
 
-/** Collaborative TipTap editor bound to one fragment of a `@telefunc/yjs` `Y.Doc` and the tab's `Awareness` of it, once it has one. */
+/** Collaborative TipTap editor bound to one fragment of a `@telefunc/yjs` document, with everyone's carets. */
 function RichTextField({
   doc,
   field,
   awareness,
-  user,
   placeholder,
   autoFocus,
   disabled,
@@ -50,8 +47,7 @@ function RichTextField({
 }: {
   doc: Y.Doc
   field: 'title' | 'description'
-  awareness: Awareness | undefined
-  user: CaretUser | undefined
+  awareness: Awareness
   placeholder?: string
   autoFocus?: boolean
   disabled?: boolean
@@ -82,9 +78,7 @@ function RichTextField({
               }),
             ]),
         Collaboration.configure({ document: doc, field }),
-        ...(awareness && user
-          ? [CollaborationCaret.configure({ provider: { awareness }, user, render: renderCaret })]
-          : []),
+        CollaborationCaret.configure({ provider: { awareness }, render: renderCaret }),
         ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
       ],
       editorProps: {
@@ -161,17 +155,15 @@ function htmlToPlainText(html: string): string {
   return parsed.body.textContent ?? ''
 }
 
-function renderCaret(user: CaretUser): HTMLElement {
+function renderCaret({ name, color, ink }: CaretMeta): HTMLElement {
   const caret = document.createElement('span')
   caret.className = 'collaboration-carets__caret'
-  caret.style.borderColor = user.color ?? '#4f46e5'
-  if (user.name) {
-    const label = document.createElement('span')
-    label.className = 'collaboration-carets__label'
-    label.style.backgroundColor = user.color ?? '#4f46e5'
-    label.style.color = user.ink ?? '#ffffff'
-    label.textContent = user.name
-    caret.appendChild(label)
-  }
+  caret.style.borderColor = color
+  const label = document.createElement('span')
+  label.className = 'collaboration-carets__label'
+  label.style.backgroundColor = color
+  label.style.color = ink
+  label.textContent = name
+  caret.appendChild(label)
   return caret
 }

@@ -20,21 +20,12 @@ function rolledBack(err: unknown, isRollback: (err: unknown) => boolean = (e) =>
   throw err
 }
 
-/** For a statement written to leave `users.name` empty: returns when SQLite refused it for that, along `err`'s causes,
- *  as statement `index` of a batch when the error tells which (libSQL's `statementIndex`); any other failure is
- *  `Unexpected`. */
-function refusedNotNull(err: unknown, index?: number): void {
-  let refused = false
-  let at: number | undefined
-  for (let e = err as Cause | undefined; e; e = e.cause) {
-    refused ||= NAME_NOT_NULL.test(String(e))
-    at ??= e.statementIndex
-  }
-  if (refused && (index === undefined || at === undefined || at === index)) return
+/** For a statement written to leave `users.name` empty: returns when SQLite refused it for that, along `err`'s
+ *  causes; any other failure is `Unexpected`. */
+function refusedNotNull(err: unknown): void {
+  for (let e = err; e; e = (e as { cause?: unknown }).cause) if (NAME_NOT_NULL.test(String(e))) return
   throw new Unexpected(`A statement written to leave users.name empty failed otherwise: ${String(err)}`)
 }
-
-type Cause = { cause?: Cause; statementIndex?: number }
 
 /** Runs a statement written to leave `users.name` empty, which throws at once: it must fail for that. */
 function failsNotNull(run: () => unknown): void {

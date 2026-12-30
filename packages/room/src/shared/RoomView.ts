@@ -8,12 +8,12 @@ import type { MemberEntry, ResolvedSender } from './RoomModel.js'
 import { readPresence } from './readers.js'
 import type { Adder, DeliveryInfo, RoomState, TrackListenerOptions } from './RoomState.js'
 import { fieldValue, participantFields } from './participantFields.js'
-import { ownDelivered, ownDeliveredCause } from './arguments.js'
+import { ownDelivered } from './arguments.js'
 import { roomMessages } from './messages.js'
 import type { MemberSnapshot } from './protocol.js'
+import { leaveError } from './leaveCause.js'
 import type {
   BinaryFrameInfo,
-  LeaveCause,
   ParticipantMeta,
   ParticipantPresence,
   RemoteParticipant,
@@ -150,6 +150,7 @@ class RoomRemotes {
       meta: model.meta,
       count: model.count,
       isClosed: model.closed,
+      isConnected: model.connected,
       participants,
     })
     untether(value) // holding a snapshot must not keep the room's wrapper alive
@@ -171,11 +172,6 @@ class RoomRemotes {
     const value = Object.freeze(entries)
     this.lastPresence = new WeakRef(value)
     return value
-  }
-
-  onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
-    const deliver = deliverChanges(() => this.presence(), callback)
-    return this.state.onPresence(deliver, options, this.adder)
   }
 
   /** The member's entry of `presence()`, the same object until its
@@ -246,8 +242,8 @@ class RoomRemotes {
       },
       onDisconnect: (cb, opts) => this.holding(state.onMember('disconnect', cb, { entry, adder, options: opts })),
       onReconnect: (cb, opts) => this.holding(state.onMember('reconnect', cb, { entry, adder, options: opts })),
-      onLeave: (cb: (cause: LeaveCause) => void, opts?: ListenerOptions) =>
-        this.holding(state.onMemberLeave((cause) => cb(ownDeliveredCause(cause)), { entry, adder, options: opts })),
+      onLeave: (cb, opts) =>
+        this.holding(state.onMemberLeave((cause) => cb(leaveError(cause)), { entry, adder, options: opts })),
     }
     for (const name of participantFields.keys()) {
       Object.defineProperty(remote, name, {
@@ -265,7 +261,7 @@ class RoomRemotes {
 
   /** `stop` removes a listener: it holds the room open until it runs, as the stop of
    *  a listener added on the room does. */
-  private holding(stop: () => void): () => void {
+  holding(stop: () => void): () => void {
     if (this.room) tetherTo(stop, this.room)
     return stop
   }
@@ -335,6 +331,10 @@ class RoomView {
     return this._read.state.model.closed
   }
 
+  get isConnected(): boolean {
+    return this._read.state.model.connected
+  }
+
   getParticipant(id: string): RemoteParticipant | null {
     return this._read.get(id)
   }
@@ -365,10 +365,10 @@ class RoomView {
     return remotes.state.onJoin((entry) => callback(remotes.of(entry)), options, remotes.adder)
   }
 
-  onLeave(callback: (member: RemoteParticipant, cause: LeaveCause) => void, options?: ListenerOptions): () => void {
+  onLeave(callback: (member: RemoteParticipant, err: Error | null) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
     return remotes.state.onLeave(
-      (entry, cause) => callback(remotes.of(entry), ownDeliveredCause(cause)),
+      (entry, cause) => callback(remotes.of(entry), leaveError(cause)),
       options,
       remotes.adder,
     )
@@ -378,9 +378,17 @@ class RoomView {
     return this._remotes.state.onEmpty(callback, options, this._remotes.adder)
   }
 
-  onClose(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
+  onClose(callback: (err: Error | null) => void, options?: ListenerOptions): () => void {
     const remotes = this._remotes
-    return remotes.state.onClose((cause) => callback(ownDeliveredCause(cause)), options, remotes.adder)
+    return remotes.state.onClose((cause) => callback(leaveError(cause)), options, remotes.adder)
+  }
+
+  onDisconnect(callback: () => void, options?: ListenerOptions): () => void {
+    return this._remotes.state.onDisconnect(callback, options, this._remotes.adder)
+  }
+
+  onReconnect(callback: () => void, options?: ListenerOptions): () => void {
+    return this._remotes.state.onReconnect(callback, options, this._remotes.adder)
   }
 
   onChange(callback: (snapshot: RoomSnapshotView) => void, options?: ListenerOptions): () => void {
@@ -389,7 +397,9 @@ class RoomView {
   }
 
   onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
-    return this._remotes.onPresence(callback, options)
+    const remotes = this._remotes
+    const deliver = deliverChanges(() => remotes.presence(), callback)
+    return remotes.state.onPresence(deliver, options, remotes.adder)
   }
 }
 

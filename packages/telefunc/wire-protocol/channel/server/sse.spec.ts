@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest'
 import { assert } from '../../../utils/assert.js'
 import { loadStreamNodeModuleOnce } from '../../../utils/loadStreamNodeModule.js'
 import { CHANNEL_TRANSPORT, WIRE_VERSION } from '../../constants.js'
-import { encodeRequestEnvelope, encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
+import { encodeLengthPrefixedText, encodeSseRequest, encodeSseRequestMetadata, encodeU32 } from '../../wire/envelope.js'
 import { encode, decode, isOneFrame, messageFrames } from '../../wire/frame.js'
 import { SseEvents } from '../../wire/SseEvents.js'
 import { TAG } from '../../wire/tags.js'
@@ -357,7 +357,7 @@ async function readUntilReconciled(events: ReadableStreamDefaultReader<Uint8Arra
 }
 
 function leaveBody(sessionId: string, attempt: number) {
-  return encodeRequestEnvelope(JSON.stringify({ sessionId, attempt }), [])
+  return new Blob([encodeLengthPrefixedText(JSON.stringify({ sessionId, attempt }))])
 }
 
 test("a page's attempt that reaches the server after its leave takes nothing, with channels or none", async () => {

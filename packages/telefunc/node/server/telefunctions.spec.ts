@@ -8,6 +8,7 @@ import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
+import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
@@ -103,6 +104,14 @@ describe('createClient()', () => {
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
   })
 
+  it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
+    for (const status of [502, 503, 504]) {
+      const fetch = async () => new Response('Bad Gateway', { status })
+      const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
+      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+    }
+  })
+
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
     // A response revived as what calls its telefunction again, as `@telefunc/live` revives a `Live`.
     const again = {}
@@ -114,7 +123,7 @@ describe('createClient()', () => {
     })
     clientConfig.extensions.push({
       name: 'again',
-      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.recall, close() {}, abort() {} }) }],
+      responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
     })
     onTestFinished(() => {
       serverConfig.extensions.pop()
@@ -134,9 +143,9 @@ describe('createClient()', () => {
       },
     })
     const filter = { user: 1 }
-    const recall = await client.load(filter)
+    const callAgain = await client.load(filter)
     filter.user = 3
-    await recall()
+    await callAgain()
     expect(users).toEqual([1, 1])
   })
 
@@ -188,6 +197,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const telefunctions = {
       user: async () => getContext<{ user: string }>().user,
       plain: async () => ({ ok: true }),
+      report: async () => new File(['report'], 'report.txt'),
       frozen: async () => Object.freeze({ ok: true }),
       bytes: async () => bytes,
       async *ticks() {
@@ -204,7 +214,12 @@ describe('new Telefunc({ telefunctions, client })', () => {
     new Telefunc({ telefunctions: { user: async () => 'other' }, client: other })
     expect(await provideTelefuncContext({ user: 'alice' }, () => client.user())).toBe('alice')
     expect(await other.user()).toBe('other')
-    await close(await client.plain())
+    const plain = await client.plain()
+    expect(plain).toEqual({ ok: true })
+    await close(plain)
+    const report = await client.report()
+    await close(report)
+    abort(report)
     expect(await client.frozen()).toEqual({ ok: true })
     expect(await client.bytes()).toBeInstanceOf(ReadableStream)
     const ticks: string[] = []

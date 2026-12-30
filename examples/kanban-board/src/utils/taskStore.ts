@@ -1,16 +1,16 @@
-export { insertTask, saveTaskEdit }
+export { insertTask, loadTaskDoc, saveTaskDoc }
 
 import { Abort } from 'telefunc'
 import type { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
-import { and, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/d1'
-import { MAX_TASKS, type TaskInput } from '../board'
+import * as Y from 'yjs'
+import { LIMITS, MAX_TASKS, type TaskInput } from '../board'
 import { tasks } from '../schema'
+import { isClean } from './guardrails'
+import { newTaskDoc, readTaskText } from './taskDoc'
 
 type TaskDb = ReturnType<typeof liveDrizzle<ReturnType<typeof drizzle>>>
-type TaskRow = typeof tasks.$inferSelect
-
-const MAX_EDIT_RETRIES = 6
 
 /** Atomically enforces the per-board task cap and allocates the next `TF-<n>` code in a single D1 statement. */
 async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskInput): Promise<void> {
@@ -51,18 +51,23 @@ async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskIn
   }
 }
 
-/** Updates a task conditionally on its read `yjsState`, re-reading and re-merging on concurrent edits so text is never lost. */
-async function saveTaskEdit(db: TaskDb, id: string, buildPatch: (current: TaskRow) => Partial<TaskRow>): Promise<void> {
-  for (let attempt = 0; attempt < MAX_EDIT_RETRIES; attempt += 1) {
-    const [current] = await db.select().from(tasks).where(eq(tasks.id, id))
-    if (!current) throw Abort('This task was deleted or reset.')
-    const patch = buildPatch(current)
-    const updated = await db
-      .update(tasks)
-      .set(patch)
-      .where(and(eq(tasks.id, id), eq(tasks.yjsState, current.yjsState)))
-      .returning({ id: tasks.id })
-    if (updated.length > 0) return
-  }
-  throw Abort('This task was updated by someone else while saving. Try again.')
+/** The document of a task, or `null` if the task is gone. */
+async function loadTaskDoc(db: TaskDb, id: string): Promise<Uint8Array | null> {
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, id))
+  if (!task) return null
+  return task.yjsState ? Uint8Array.fromBase64(task.yjsState) : newTaskDoc(task)
+}
+
+/** Stores the document of a task, and its text for the card. */
+async function saveTaskDoc(db: TaskDb, id: string, bytes: Uint8Array): Promise<void> {
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, bytes)
+  const text = readTaskText(doc)
+  const title = text.title.slice(0, LIMITS.title) || 'Untitled'
+  const description = text.description.slice(0, LIMITS.description)
+  await db
+    .update(tasks)
+    // The card keeps its last clean text
+    .set({ yjsState: bytes.toBase64(), ...(isClean(title, description) && { title, description }) })
+    .where(eq(tasks.id, id))
 }

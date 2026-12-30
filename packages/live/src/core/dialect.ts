@@ -1,8 +1,11 @@
 export { topLevel, topLevelFromIn, fromClauseIn, parenthesizedIn }
-export type { Dialect, Comparison, Token }
+export type { Dialect, Comparison, StatementToken }
 
 import type { Catalog, Column } from './catalog.js'
+import type { Collation } from './collation.js'
+import type { ScalarFunction } from './functions.js'
 import type { Node } from './tree.js'
+import type { ValueType } from './types.js'
 
 /**
  * What the matcher needs to know of the database's SQL: where to find the parts of a statement's text, and how to
@@ -30,6 +33,15 @@ type Dialect = {
   /** Whether `LIKE` may match differently on each connection: a pattern's value then isn't reused by a read on another
    *  connection. */
   likeVariesByConnection: boolean
+  /** Whether a `USING` takes the first of two columns it may name, which no `USING` before it paired: else the query
+   *  fails. */
+  usingTakesFirst: boolean
+  /** The functions, operators (`||`) and casts (`::date`) the matcher computes itself, by name. */
+  functions: ReadonlyMap<string, ScalarFunction>
+  /** The items of an array from its text form, on a database that has arrays. */
+  itemsOf?(array: string): (string | null)[]
+  /** `COLLATE name`; `undefined` when the matcher doesn't reproduce how it compares. */
+  collate(name: string): Collation | undefined
   /** The text form of `expression`'s value, which the matcher compares (`compareValues()`). A value of `column` the
    *  matcher can't compare as the column's other values comes as another value than text, which it takes as unknown. */
   text(expression: string, column?: Column): string
@@ -43,8 +55,10 @@ type Dialect = {
     expression: string,
     node: Node,
     comparison: Comparison,
-    catalog: Pick<Catalog, 'domainBases'>,
+    catalog: Pick<Catalog, 'domainBases' | 'sessionFunctions'>,
   ): string | undefined
+  /** Postgres: whether an operand is a `text` as written: `'a'::text`, `current_setting(…)`. */
+  isText?(node: Node, catalog: Pick<Catalog, 'sessionFunctions'>): boolean
 }
 
 /** How a predicate compares an operand: with a value of `as`'s type, as a `LIKE` pattern, element by element
@@ -53,15 +67,15 @@ type Dialect = {
  *  type. A typed one, a cast or a number, is compared with it only when it has that type: otherwise Postgres compares
  *  both as some other type (a `numeric` column with a `float8` as `float8`), which the matcher doesn't reproduce. */
 type Comparison = {
-  as?: Pick<Column, 'sqlType' | 'base' | 'category'>
+  as?: Pick<ValueType, 'sqlType' | 'base' | 'category'>
   form?: 'pattern' | 'list' | 'nullness' | 'computed'
 }
 
 /** A token of a statement's text, at offsets in the dialect's own form; `word`: a keyword or a name, in lower case. */
-type Token = { text: string; start: number; end: number; word?: string | undefined }
+type StatementToken = { text: string; start: number; end: number; word?: string | undefined }
 
 /** Each token outside parentheses, with its index: the parentheses and what they hold are skipped. */
-function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: number, token: T]> {
+function* topLevel<T extends StatementToken>(tokens: readonly T[]): Generator<[index: number, token: T]> {
   let depth = 0
   for (const [i, token] of tokens.entries()) {
     if (token.text === '(') depth++
@@ -71,7 +85,7 @@ function* topLevel<T extends Token>(tokens: readonly T[]): Generator<[index: num
 }
 
 /** `Dialect.topLevelFrom()` over the statement's tokens. */
-function topLevelFromIn(tokens: readonly Token[]): number | undefined {
+function topLevelFromIn(tokens: readonly StatementToken[]): number | undefined {
   let seenSelect = false
   let previous: string | undefined
   let penultimate: string | undefined
@@ -89,7 +103,7 @@ function topLevelFromIn(tokens: readonly Token[]): number | undefined {
 /** `Dialect.fromClauseAt()` over the statement's tokens: where the clause starts, and where it ends (`undefined`: with
  *  the text), before a `;`, a `)` closing a parenthesis around it, or a keyword of `after` at its own depth. */
 function fromClauseIn(
-  tokens: readonly Token[],
+  tokens: readonly StatementToken[],
   location: number,
   after: ReadonlySet<string>,
 ): { start: number; end: number | undefined } | undefined {
@@ -108,7 +122,10 @@ function fromClauseIn(
 }
 
 /** `Dialect.parenthesizedAt()` over the statement's tokens: where the parenthesis opens, and where it closes. */
-function parenthesizedIn(tokens: readonly Token[], location: number): { start: number; end: number } | undefined {
+function parenthesizedIn(
+  tokens: readonly StatementToken[],
+  location: number,
+): { start: number; end: number } | undefined {
   const open = tokens.findIndex((t) => t.start >= location && t.text === '(')
   const opening = tokens[open]
   if (!opening) return undefined

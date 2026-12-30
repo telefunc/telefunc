@@ -1,12 +1,13 @@
 export { createKyselyDatabase }
 
 import type { PGlite } from '@electric-sql/pglite'
-import { derived, type Live } from '@telefunc/live'
+import { derived } from '@telefunc/live'
 import { liveKysely } from '@telefunc/live/kysely/postgres'
 import { Kysely, type Generated } from 'kysely'
 import { PGliteDialect } from 'kysely-pglite-dialect'
 import type { Database } from '.'
 import { ROLL_BACK, rolledBack } from './rollBack'
+import { texts } from './texts'
 
 type Tables = {
   todos: { id: Generated<number>; text: string }
@@ -17,13 +18,15 @@ function createKyselyDatabase(client: PGlite): Database {
   const db = liveKysely(new Kysely<Tables>({ dialect: new PGliteDialect(client) }), client)
   return {
     async getTodos() {
-      return texts(await db.selectFrom('todos').select('text').orderBy('id').live())
+      return texts(await db.selectFrom('todos').select('text').orderBy('id').execute().live())
     },
     async getFirstTodos() {
-      return texts(await db.selectFrom('todos').select('text').orderBy('id').limit(2).live())
+      return texts(await db.selectFrom('todos').select('text').orderBy('id').limit(2).execute().live())
     },
     async getNotesOf(todoId) {
-      return texts(await db.selectFrom('notes').select('text').where('todo_id', '=', todoId).orderBy('id').live())
+      return texts(
+        await db.selectFrom('notes').select('text').where('todo_id', '=', todoId).orderBy('id').execute().live(),
+      )
     },
     async getTodosWithNotes() {
       const rows = await db
@@ -32,6 +35,7 @@ function createKyselyDatabase(client: PGlite): Database {
         .select(['todos.text as todo', 'notes.text as note'])
         .orderBy('todos.id')
         .orderBy('notes.id')
+        .execute()
         .live()
       return derived(() => rows.data.map((row) => `${row.todo}: ${row.note ?? '-'}`))
     },
@@ -57,8 +61,4 @@ function createKyselyDatabase(client: PGlite): Database {
         .catch((err: unknown) => rolledBack(err))
     },
   }
-}
-
-function texts(rows: Live<{ text: string }[]>): Live<string[]> {
-  return derived(() => rows.data.map((row) => row.text))
 }

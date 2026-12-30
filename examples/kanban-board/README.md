@@ -2,9 +2,9 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 
 - **Live SQL queries with [`@telefunc/live`](https://telefunc.com/live):** One Drizzle query ends with `.live()`. When someone creates, edits, moves, or deletes a card, every open tab viewing that board refetches automatically.
 - **Presence and live cursors with [`@telefunc/room`](https://telefunc.com/room):** Each tab joins a room with a server-picked name and color and shares its cursor, drag preview, and active-editor badge via `me.updatePresence()`.
-- **Collaborative rich-text editing with `@telefunc/yjs` + TipTap:** `openTask` returns a native `Y.Doc` directly from the Worker. `@telefunc/yjs` syncs updates over Telefunc binary channels and across Cloudflare Durable Objects via `Broadcast`, and `me.awareness(doc)` gives TipTap live colored selections and labeled carets through the board's room.
+- **Collaborative rich-text editing with [`@telefunc/yjs`](https://telefunc.com/yjs) + TipTap:** `openTask` opens a task's document in the board's room with `Doc.open()`, whose `load` and `save` keep it in D1, and returns it as a Yjs `Y.Doc`. `doc.awareness(me)` gives TipTap everyone's selections and carets, with the name and color the server gave them.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
-- **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and collaborative `Y.Doc` saves are merged and re-validated from their canonical plain projection before writing to D1.
+- **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs, and `Doc.allow()` bounds the size of a document.
 
 Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after its last new task.
 
@@ -12,7 +12,7 @@ Everyone who opens the app gets a board of their own, and shares it with its lin
 
 | File | Role |
 |---|---|
-| [`src/worker.ts`](src/worker.ts) | Worker entry point: live D1 read (`.live()`), Room join (`Room.getOrCreate`), collaborative `openTask` returning a `Y.Doc`, and `shield()`-validated Drizzle CRUD. |
+| [`src/worker.ts`](src/worker.ts) | Worker entry point: live D1 read (`.live()`), Room join (`Room.getOrCreate`), the tasks' documents (`Doc.open`), and `shield()`-validated Drizzle CRUD. |
 | [`src/useBoard.ts`](src/useBoard.ts) | Browser data hook wiring TanStack Query + `@telefunc/live` + optimistic updates. |
 | [`src/Presence.tsx`](src/Presence.tsx) | Room join, online avatar stack, remote cursors interpolated at display refresh rate, drag previews, and active-editor badges. |
 | [`src/Board.tsx`](src/Board.tsx), [`src/TaskModal.tsx`](src/TaskModal.tsx), [`src/TaskCard.tsx`](src/TaskCard.tsx), [`src/RichTextField.tsx`](src/RichTextField.tsx), [`src/CodeDrawer.tsx`](src/CodeDrawer.tsx) | React board, collaborative TipTap issue editor modal, card, and in-app code viewer. |
@@ -30,7 +30,7 @@ cd examples/kanban-board/
 pnpm run dev
 ```
 
-Then open http://localhost:3000 in two tabs. `pnpm run dev` applies the local D1 migrations.
+Then open http://localhost:3000 in two tabs. `pnpm run dev` creates the local D1 tables.
 
 To run the production build in Wrangler's local runtime (no Cloudflare account needed):
 

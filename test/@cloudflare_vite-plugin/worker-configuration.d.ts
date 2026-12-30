@@ -5,7 +5,6 @@ interface __BaseEnv_Env {
   TelefuncKV: KVNamespace
   SOME_ENV_VAR: 'some-value'
   TO_DO_LIST_DURABLE_OBJECTS: DurableObjectNamespace /* TodoListDurableObject */
-  TelefuncDurableObject: DurableObjectNamespace /* TelefuncDurableObject */
 }
 declare namespace Cloudflare {
   interface Env extends __BaseEnv_Env {}

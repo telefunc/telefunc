@@ -183,7 +183,7 @@ function clusterBackend() {
   let app: Cluster | undefined
   let via: Forwarder[] | undefined
   return {
-    async reached(store: Store): Promise<Nodes> {
+    async reached(store: Store, options?: ClusterOptions): Promise<Nodes> {
       const proxies = (via ??= [await forwarder(), await forwarder()])
       app?.disconnect()
       removeStores()
@@ -191,7 +191,7 @@ function clusterBackend() {
       for (const { admin } of listed(nodes)) {
         await admin.call('ACL', 'SETUSER', 'telefunc', 'on', '>pw', '~*', '&*', '+@all')
       }
-      app = appCluster(proxies, listed(nodes))
+      app = appCluster(proxies, listed(nodes), options)
       installRedis(app)
       await reaches(`the ${store.name} Cluster`)
       return nodes

@@ -1,7 +1,6 @@
 export { remoteTelefunctionCall, callTelefunction }
 export type { Call }
 
-import { parse } from '@brillout/json-serializer/parse'
 import { makeHttpRequest } from './remoteTelefunctionCall/makeHttpRequest.js'
 import { serializeTelefunctionArguments } from './remoteTelefunctionCall/serializeTelefunctionArguments.js'
 import { resolveEndpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
@@ -17,9 +16,9 @@ import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGenera
 import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
 import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
-type Call = {
+type Call<Args = unknown[]> = {
   id: TelefuncId
-  args: unknown[]
+  args: Args
   abort: CallAbort
   /** What `withContext()` gave the call. */
   options: ClientCallContext | null
@@ -49,8 +48,9 @@ function assertStubCallable(): void {
   )
 }
 
-/** Every call: a stub's, or a `createClient()` client's. */
-function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState | null): Promise<unknown> {
+/** Every call: a stub's, or a `createClient()` client's. Or an HTTP call made again, whose `args` are its
+ *  `serializedCall`. */
+function callTelefunction(id: TelefuncId, args: unknown[] | string, client: ClientState | null): Promise<unknown> {
   const options = getPendingContext()
   const abort = new CallAbort(id, options?.signal)
   let result: Promise<unknown>
@@ -65,14 +65,14 @@ function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState |
   return result
 }
 
-function startCall(call: Call, client: ClientState | null): Promise<unknown> {
+function startCall(call: Call<unknown[] | string>, client: ClientState | null): Promise<unknown> {
   const { id, args, abort, options } = call
-  if (client?.invoke && options?.telefuncUrl === undefined) {
+  if (client?.invoke && options?.telefuncUrl === undefined && typeof args !== 'string') {
     assertUsage(
       !options?.headers,
       'Cannot send HTTP `headers` on an in-process call of a client bound by `new Telefunc({ telefunctions, client })`: pass `withContext()` a `telefuncUrl` to call the server over HTTP.',
     )
-    return client.invoke(call)
+    return client.invoke({ id, args, abort, options })
   }
   const callContext = {
     ...id,
@@ -83,26 +83,25 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const { sent, ...serialized } = serializeTelefunctionArguments(callContext, args)
-  const recall = recallOf(id, client, options, sent)
-  return makeHttpRequest({ ...callContext, ...serialized, recall })
+  const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
+  const callAgain = callAgainOf(id, client, options, serializedCall)
+  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
 }
 
-/** Calls the telefunction again with the arguments as the call sent them (`sent`), which the caller may have changed
- *  since. Calling again takes its own `signal`: the first call's belongs to that call. */
-function recallOf(
+/** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):
+ *  if the app changed an object that it passed, the change isn't sent. Each call takes its own `signal`. */
+function callAgainOf(
   id: TelefuncId,
   client: ClientState | null,
   options: ClientCallContext | null,
-  sent: string | undefined,
-): ClientReviverContext['recall'] {
-  const { signal: _, ...recallOptions } = options ?? {}
+  serializedCall: string | undefined,
+): ClientReviverContext['callAgain'] {
+  const { signal: _, ...callOptions } = options ?? {}
   return ({ signal } = {}) => {
     assertUsage(
-      sent !== undefined,
+      serializedCall !== undefined,
       `Cannot call the telefunction ${formatTelefuncId(id)} again: a file, a stream, a function or another value sent alongside its arguments is sent once. Pass it only values that serialize, such as strings, numbers and plain objects.`,
     )
-    const { args } = parse(sent) as { args: unknown[] }
-    return withContext(() => callTelefunction(id, args, client), { ...recallOptions, signal })()
+    return withContext(() => callTelefunction(id, serializedCall, client), { ...callOptions, signal })()
   }
 }

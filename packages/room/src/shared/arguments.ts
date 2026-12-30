@@ -3,14 +3,10 @@ export {
   assertPublishOptions,
   isRecord,
   ownDelivered,
-  ownDeliveredCause,
   ownMessage,
   ownMetadata,
-  ownLeaveCause,
   normalizeJoinOptions,
   assertParticipantIdentity,
-  removedCause,
-  unknownLeaveCause,
   senderSnapshot,
   ownMetaArgument,
   ownParticipantRef,
@@ -23,7 +19,15 @@ import { isObject } from 'telefunc/__internal'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { assertUsage } from '../utils/assert.js'
 import { freezeMeta } from './freezeMeta.js'
-import type { JoinOptions, LeaveCause, ParticipantMeta, PublishOptions, RoomMeta, Sender } from '../types.js'
+import type {
+  JoinOptions,
+  ParticipantMeta,
+  PublishOptions,
+  RoomMeta,
+  Sender,
+  Unique,
+  UniqueJoinOptions,
+} from '../types.js'
 import { assert } from '../utils/assert.js'
 
 function assertPublishOptions(options: PublishOptions | undefined): void {
@@ -65,25 +69,9 @@ function ownMetadata(meta: RoomMeta | ParticipantMeta): Record<string, unknown> 
   assert(isRecord(owned))
   return freezeMeta(owned)
 }
-function ownLeaveCause(cause: LeaveCause): LeaveCause {
-  return Object.freeze({ ...cause })
-}
 /** A detached snapshot of a member, for rules and for senders a view doesn't know. */
 function senderSnapshot(id: string, meta: ParticipantMeta, identity: string | null): Sender {
   return Object.freeze({ id, meta: freezeMeta(meta), identity })
-}
-/** The cause of a leave a view didn't follow, once nothing records it. */
-function unknownLeaveCause(): LeaveCause {
-  return ownLeaveCause({ type: 'unknown' })
-}
-function removedCause(reason: unknown): LeaveCause {
-  if (reason === undefined) return ownLeaveCause({ type: 'removed' })
-  return ownLeaveCause({ type: 'removed', reason })
-}
-/** A leave's or close's cause of the listener's own, as `ownDelivered` gives it a value. */
-function ownDeliveredCause(cause: LeaveCause): LeaveCause {
-  if (cause.type !== 'removed' || cause.reason === undefined) return cause
-  return removedCause(ownDelivered(cause.reason))
 }
 /** Validate and own a `setMeta()`/`updateMeta()` argument. */
 function ownMetaArgument(value: ParticipantMeta, what: string): ParticipantMeta {
@@ -115,11 +103,12 @@ type NormalizedJoinOptions = {
   selfDelivery: boolean
   identity: string | null
   hidden: boolean
+  unique: Unique | null
 }
 /** Validates `join(options)` and resolves each option's default. */
-function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinOptions {
+function normalizeJoinOptions(options: JoinOptions | UniqueJoinOptions | undefined): NormalizedJoinOptions {
   assertUsage(options === undefined || isRecord(options), 'join() options should be an object')
-  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden'], 'join()')
+  assertKnownOptions(options, ['meta', 'selfDelivery', 'identity', 'hidden', 'unique'], 'join()')
   const meta = options?.meta ?? {}
   assertUsage(isRecord(meta), 'join() options.meta should be an object')
   assertUsage(
@@ -133,11 +122,20 @@ function normalizeJoinOptions(options: JoinOptions | undefined): NormalizedJoinO
     options?.hidden === undefined || typeof options.hidden === 'boolean',
     'join() options.hidden should be a boolean',
   )
+  assertUsage(
+    options?.unique === undefined || options.unique === 'reject' || options.unique === 'replace',
+    "join() options.unique should be 'reject' or 'replace'",
+  )
+  assertUsage(
+    options?.unique === undefined || options.identity !== undefined,
+    'join() options.unique needs options.identity',
+  )
   return {
     meta: ownMetadata(meta),
     selfDelivery: options?.selfDelivery !== false,
     identity: options?.identity ?? null,
     hidden: options?.hidden ?? false,
+    unique: options?.unique ?? null,
   }
 }
 

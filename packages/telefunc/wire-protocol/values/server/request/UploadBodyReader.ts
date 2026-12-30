@@ -3,7 +3,7 @@ export { UploadBodyReader }
 import type { Readable } from 'node:stream'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { createDeferred, type Deferred } from '../../../../utils/createDeferred.js'
-import { FrameReader, type StreamTruncatedError } from '../../../wire/FrameReader.js'
+import { FrameReader } from '../../../wire/FrameReader.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire/protocolViolation.js'
 
 /** Reads a framed metadata envelope followed by files in their declared order. */
@@ -35,20 +35,13 @@ class UploadBodyReader {
     this.frames.onEnd = this.unwatchClient
   }
 
-  readFrame(maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
-    return this.frames.readFrame(maxBytes)
+  async readFrame(maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+    const frame = await this.frames.readFrame(maxBytes)
+    if (frame === null) throw this.frames.truncation()
+    return frame
   }
 
-  truncation(): StreamTruncatedError {
-    return this.frames.truncation()
-  }
-
-  letGo(): void {
-    this.frames.letGo()
-    this.failOpenFiles()
-  }
-
-  /** Reads off what's left once its request closes, so the host can reuse the connection. */
+  /** Reads off what's left, so the host can reuse the connection. */
   async discardRest(): Promise<void> {
     try {
       const draining = this.frames.discardRest(this.clientGone.aborted ? 'client' : 'server')

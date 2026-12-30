@@ -21,7 +21,7 @@ import {
 } from './board'
 import type { Joined } from './Presence'
 import { RichTextField } from './RichTextField'
-import { encodeTaskDoc, readTaskText } from './utils/taskDoc'
+import { readTaskText } from './utils/taskDoc'
 import { useTaskSession } from './utils/useTaskSession'
 
 type EditedFields = { status?: Status; priority?: Priority; assignee?: string; url?: string; tagsText?: string }
@@ -50,7 +50,7 @@ function TaskModal({
   const dialog = useRef<HTMLDialogElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const taskId = task?.id
-  const { doc, awareness, user, loadError, retry } = useTaskSession(taskId, joined)
+  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})
@@ -59,6 +59,7 @@ function TaskModal({
 
   const isLoading = Boolean(taskId) && !doc
   const isDisabled = isLoading || isBusy
+  const isReadOnly = isBusy || isClosed
   const displayStatus = edited.status ?? task?.status ?? status
   const displayPriority = edited.priority ?? task?.priority ?? 'medium'
   const displayAssignee = edited.assignee ?? task?.assignee ?? ''
@@ -126,13 +127,11 @@ function TaskModal({
 
     const input: TaskEditInput | TaskInput = doc
       ? {
-          ...text,
           ...(edited.status !== undefined && { status: edited.status }),
           ...(edited.priority !== undefined && { priority: edited.priority }),
           ...(edited.assignee !== undefined && { assignee: trimmedAssignee }),
           ...(edited.tagsText !== undefined && { tags }),
           ...(edited.url !== undefined && { url: trimmedUrl }),
-          yjsState: encodeTaskDoc(doc),
         }
       : {
           ...text,
@@ -142,6 +141,8 @@ function TaskModal({
           tags,
           url: trimmedUrl,
         }
+    // The text saves by itself
+    if (Object.keys(input).length === 0) return onClose()
     void run(() => onSave(input))
   }
 
@@ -192,32 +193,34 @@ function TaskModal({
             </svg>
           </button>
         </header>
-        {isLoading &&
-          (loadError ? (
-            <div className="modal__error modal__error--row" role="alert">
-              <span>{loadError}</span>
-              <button type="button" className="button button--subtle" onClick={retry}>
-                Retry
+        {problem ? (
+          <div className="modal__error modal__error--row" role="alert">
+            <span>{problem}</span>
+            {retry && (
+              <button type="button" className="button button--subtle" disabled={isOpening} onClick={retry}>
+                {doc ? 'Reconnect' : 'Retry'}
               </button>
-            </div>
-          ) : (
+            )}
+          </div>
+        ) : (
+          isLoading && (
             <p className="modal__status" role="status">
               Connecting to live editor…
             </p>
-          ))}
+          )
+        )}
         {taskId ? (
           <>
             <div className="modal__field">
               <span className="modal__label">Title</span>
-              {doc ? (
+              {doc && awareness ? (
                 <RichTextField
                   doc={doc}
                   field="title"
                   awareness={awareness}
-                  user={user}
                   placeholder="Short summary of the task"
                   autoFocus
-                  disabled={isBusy}
+                  disabled={isReadOnly}
                   ariaLabel="Title"
                   onSubmit={() => formRef.current?.requestSubmit()}
                 />
@@ -227,14 +230,13 @@ function TaskModal({
             </div>
             <div className="modal__field">
               <span className="modal__label">Description</span>
-              {doc ? (
+              {doc && awareness ? (
                 <RichTextField
                   doc={doc}
                   field="description"
                   awareness={awareness}
-                  user={user}
                   placeholder="Add notes, links, or a checklist…"
-                  disabled={isBusy}
+                  disabled={isReadOnly}
                   ariaLabel="Description"
                 />
               ) : (

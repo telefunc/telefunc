@@ -1,18 +1,19 @@
-export { loadTelefuncFilesUsingVite, applyViteBuildConfig, preloadBundledEntry }
+export { loadTelefuncFilesUsingVite, preloadBundledEntry }
 
 import { assert, assertWarning } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { isObject } from '../../../utils/isObject.js'
 import { getNodeEnv, isProduction } from '../../../utils/isProduction.js'
+import { isRunnableDevEnvironment } from '../../../utils/isRunnableDevEnvironment.js'
 import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
-import { applyManifest, loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
+import { loadTelefuncFilesWithImportBuild } from './loadTelefuncFilesUsingVite/loadBuildEntry.js'
 import type { Catalog } from './loadTelefuncFiles.js'
 import { getViteDevServer } from '../globalContext.js'
-import { config } from '../serverConfig.js'
 import { handleError } from './handleError.js'
 import { VIRTUAL_FILE_ENTRY_ID } from '../../vite/plugins/pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
 import { importServerProductionEntrySafely } from '../../../workarounds/denoServerEntryReadPermission.js'
+import type { ViteDevServer } from 'vite'
 
 const globalObject = getGlobalObject<{ productionEntry?: Promise<void> }>('loadTelefuncFilesUsingVite.ts', {})
 
@@ -39,20 +40,6 @@ async function loadTelefuncFilesUsingVite(): Promise<Catalog | null> {
   }
 }
 
-/** Loads Vite's build (or non-runnable dev) entry and applies its manifest to `serverConfig`. */
-async function applyViteBuildConfig(): Promise<void> {
-  assert(!getViteDevServer())
-  assert(!config.telefuncFiles)
-  if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
-    const moduleExports = await importNonRunnableDevEntry()
-    assert(isObject(moduleExports), { moduleExports })
-    assert(hasProp(moduleExports, 'manifest', 'object'), { moduleExports })
-    applyManifest(moduleExports.manifest)
-    return
-  }
-  await importProductionEntryOnce()
-}
-
 async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string } | null> {
   if (globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV) {
     const viteProvider = 'Vite with `import()`'
@@ -61,8 +48,8 @@ async function loadViteEntry(): Promise<{ entry: ViteEntry; viteProvider: string
   }
   const viteDevServer = getViteDevServer()
   if (viteDevServer) {
-    const viteProvider = 'Vite with `ssrLoadModule()`'
-    const moduleExports = await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
+    const viteProvider = 'Vite'
+    const moduleExports = await loadDevEntry(viteDevServer)
     return { entry: assertViteEntry(moduleExports, viteProvider), viteProvider }
   }
   await importProductionEntryOnce()
@@ -85,8 +72,7 @@ async function importNonRunnableDevEntry(): Promise<unknown> {
   return __TELEFUNC__DYNAMIC_IMPORT('virtual:vite:telefunc:entry')
 }
 
-/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files and applies
- *  its manifest. */
+/** Imports the build's server entry once per process: when it is Telefunc's, it registers `.telefunc.js` files. */
 async function importProductionEntryOnce(): Promise<void> {
   globalObject.productionEntry ??= importProductionEntry()
   await globalObject.productionEntry
@@ -118,6 +104,18 @@ async function preloadBundledEntry(): Promise<void> {
   } catch (err) {
     handleError(err)
   }
+}
+
+/** Vite has two module runners, each with its own copy of the app's modules: the environment's, which SvelteKit 3 and
+ *  React Router 8 use, and `ssrLoadModule()`'s, which Vite creates once it's called, as Vike does. Telefunctions run in
+ *  the framework's. */
+async function loadDevEntry(viteDevServer: ViteDevServer & { _ssrCompatModuleRunner?: object }): Promise<unknown> {
+  const { ssr } = viteDevServer.environments
+  const isEnvironmentRunnerUsed = isRunnableDevEnvironment(ssr) && ssr.runner.evaluatedModules.idToModuleMap.size > 0
+  if (isEnvironmentRunnerUsed && !viteDevServer._ssrCompatModuleRunner) {
+    return await ssr.runner.import(VIRTUAL_FILE_ENTRY_ID)
+  }
+  return await viteDevServer.ssrLoadModule(VIRTUAL_FILE_ENTRY_ID, { fixStacktrace: true })
 }
 
 function assertViteEntry(moduleExports: unknown, viteProvider: string): ViteEntry {

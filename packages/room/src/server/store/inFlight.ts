@@ -1,4 +1,4 @@
-export { eachInFlight, allSettledOrThrow, failingAfter }
+export { eachInFlight, allSettledOrThrow }
 
 import { Slice } from '../../shared/Slice.js'
 import { ROOM_BACKEND_CALLS_IN_FLIGHT_MAX } from '../common/constants.js'
@@ -39,19 +39,6 @@ async function eachInFlight<T>(items: Iterable<T>, task: (item: T) => Promise<un
   }
   await Promise.all(workers)
   if (failed.length > 0) throw failed[0]
-}
-
-/** The value of `work`; else its failure, told once `awaited` settled. Beside
- *  a sibling that waits for what it commits to be handed off, the call
- *  doesn't answer while that wait is under way; a failure of `awaited` itself
- *  is told at once, by whoever awaits it. */
-async function failingAfter<T>(awaited: Promise<unknown>, work: Promise<T>): Promise<T> {
-  try {
-    return await work
-  } catch (error) {
-    await awaited.catch(() => {})
-    throw error
-  }
 }
 
 /** The values of `steps`, which run side by side, in order; else, once every one

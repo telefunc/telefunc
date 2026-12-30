@@ -1,21 +1,30 @@
-export { Lowering, identifier, objectName, lastName, variant, writeTarget, CannotLower, AGGREGATES }
+export { Lowering }
 
-import type { Node } from '../../core/tree.js'
-import { foldAscii } from '../../core/types.js'
+import { comparison, type Node } from '../../core/tree.js'
 import { assert } from '../../util/assert.js'
-import { offsetOf, type Ast, type Span } from './parser.js'
+import type { Ast, Parsed } from './parser.js'
+import { CannotLower, firstIdentifier, firstSpan, identifier, lastName, objectName, present, variant } from './ast.js'
+import {
+  AGGREGATES,
+  BOOLEAN_TESTS,
+  callOf,
+  caseOf,
+  EXPRESSIONS,
+  JOINS,
+  not,
+  OPERATORS,
+  SET_OPERATIONS,
+  withoutAffinity,
+} from './loweredNodes.js'
 
 const NUMBERED_PARAM = /^\?\d+$/
 const INTEGER = /^-?\d+$/
 
-/** A construct the lowering doesn't know: the statement is read as reading, or writing, anything. */
-class CannotLower extends Error {}
-
 /**
  * Lowers a SQLite query, as sqlparser-rs reads it, into the Postgres parse tree the matcher reads (`SelectStmt`). A
- * construct maps to the Postgres node that means the same, and one whose meaning differs (`GLOB`, a cast, scalar
- * `max(a, b)`, …) to a call of a function the catalog doesn't know, which the matcher can't evaluate: its column
- * references still count as read. Any other construct throws `CannotLower`.
+ * construct maps to the Postgres node that means the same, and one whose meaning differs (a cast, scalar `max(a, b)`,
+ * …) to a call of a function the catalog doesn't know, which the matcher can't evaluate: its column references still
+ * count as read. Any other construct throws `CannotLower`.
  *
  * | SQLite | Postgres node | Why it means the same |
  * |---|---|---|
@@ -29,10 +38,12 @@ class CannotLower extends Error {}
  */
 class Lowering {
   /** The statement's text: the matcher finds a table's `FROM` clause and a subquery's parentheses in it. */
-  private readonly text: string
+  readonly text: string
+  private readonly offsetOf: Parsed['offsetOf']
 
-  constructor(text: string) {
+  constructor(text: string, { offsetOf }: Parsed) {
     this.text = text
+    this.offsetOf = offsetOf
   }
 
   query(query: Ast): Node {
@@ -41,10 +52,11 @@ class Lowering {
       tree.withClause = {
         recursive: query.with.recursive === true,
         ctes: (query.with.cte_tables as Ast[]).map((cte) => {
-          if (cte.alias.columns?.length || cte.from || cte.materialized) throw new CannotLower('cte')
-          return {
-            CommonTableExpr: { ctename: identifier(cte.alias.name), ctequery: { SelectStmt: this.query(cte.query) } },
-          }
+          const aliascolnames = ((cte.alias.columns ?? []) as Ast[]).map((c) => ({
+            String: { sval: identifier(c.name) },
+          }))
+          const ctequery = { SelectStmt: this.query(cte.query) }
+          return { CommonTableExpr: { ctename: identifier(cte.alias.name), aliascolnames, ctequery } }
         }),
       }
     }
@@ -85,6 +97,13 @@ class Lowering {
 
   private branch(body: Ast): Node {
     if (body.Query) return this.query(body.Query)
+    if (body.Values) {
+      const rows = body.Values.rows as Ast[]
+      const valuesLists = rows.map((row) => ({
+        List: { items: (row.content as Ast[]).map((e) => this.expression(e)) },
+      }))
+      return { op: 'SETOP_NONE', valuesLists }
+    }
     if (!body.Select) throw new CannotLower(Object.keys(body)[0])
     return this.select(body.Select)
   }
@@ -143,24 +162,21 @@ class Lowering {
   private fromItem(relation: Ast): Node {
     if (relation.Table) {
       const table = relation.Table
-      if (table.alias?.columns?.length) throw new CannotLower('column aliases')
-      const alias = table.alias ? { alias: { aliasname: identifier(table.alias.name) } } : {}
+      const alias = aliasOf(table.alias)
       // A table-valued function: its rows aren't a table's.
       if (table.args) {
         const call = this.call(table.name, (table.args.args ?? []) as Ast[])
         return { RangeFunction: { functions: [call], ...alias } }
       }
-      const name = objectName(table.name)
-      if (name.length > 2) throw new CannotLower('table name')
-      const location = offsetOf(this.text, firstIdentifier(table.name).span.start)
-      const schema = name.length === 2 ? { schemaname: name[0] } : {}
-      return { RangeVar: { ...schema, relname: name.at(-1), location, ...alias } }
+      const [relname, schemaname, ...more] = objectName(table.name).toReversed()
+      if (more.length > 0) throw new CannotLower('table name')
+      const location = this.offsetOf(firstIdentifier(table.name).span.start)
+      return { RangeVar: { ...(schemaname !== undefined && { schemaname }), relname, location, ...alias } }
     }
     if (relation.Derived) {
       const { subquery, alias, lateral } = relation.Derived
-      if (alias?.columns?.length) throw new CannotLower('column aliases')
-      const subselect: Node = { lateral: lateral === true, subquery: { SelectStmt: this.query(subquery) } }
-      return { RangeSubselect: alias ? { ...subselect, alias: { aliasname: identifier(alias.name) } } : subselect }
+      const subselect = { SelectStmt: this.query(subquery) }
+      return { RangeSubselect: { lateral: lateral === true, subquery: subselect, ...aliasOf(alias) } }
     }
     if (relation.NestedJoin && !relation.NestedJoin.alias)
       return this.tableWithJoins(relation.NestedJoin.table_with_joins)
@@ -169,16 +185,16 @@ class Lowering {
 
   private sortBy(order: Ast): Node {
     if (order.with_fill) throw new CannotLower('with fill')
-    const descending = order.options?.sort === 'Desc'
-    // SQLite sorts `NULL` before every value.
-    const nullsFirst = order.options?.nulls_first ?? !descending
-    return {
-      SortBy: {
-        node: this.expression(order.expr),
-        sortby_dir: descending ? 'SORTBY_DESC' : 'SORTBY_ASC',
-        sortby_nulls: nullsFirst ? 'SORTBY_NULLS_FIRST' : 'SORTBY_NULLS_LAST',
-      },
+    const sort: Node = {
+      node: this.expression(order.expr),
+      sortby_dir: 'SORTBY_ASC',
+      sortby_nulls: 'SORTBY_NULLS_LAST',
     }
+    const descending = order.options?.sort === 'Desc'
+    if (descending) sort.sortby_dir = 'SORTBY_DESC'
+    // SQLite sorts `NULL` before every value.
+    if (order.options?.nulls_first ?? !descending) sort.sortby_nulls = 'SORTBY_NULLS_FIRST'
+    return { SortBy: sort }
   }
 
   private limit(tree: Node, clause: Ast): void {
@@ -207,67 +223,103 @@ class Lowering {
       case 'BinaryOp':
         return this.binary(value)
       case 'IsNull':
+        return { NullTest: { arg: this.expression(value), nulltesttype: 'IS_NULL' } }
       case 'IsNotNull':
-        return {
-          NullTest: { arg: this.expression(value), nulltesttype: kind === 'IsNull' ? 'IS_NULL' : 'IS_NOT_NULL' },
-        }
+        return { NullTest: { arg: this.expression(value), nulltesttype: 'IS_NOT_NULL' } }
+      case 'IsTrue':
+      case 'IsNotTrue':
+      case 'IsFalse':
+      case 'IsNotFalse':
+        return { BooleanTest: { arg: this.expression(value), booltesttype: BOOLEAN_TESTS[kind] } }
       case 'IsDistinctFrom':
-      case 'IsNotDistinctFrom': {
-        const kindOf = kind === 'IsDistinctFrom' ? 'AEXPR_DISTINCT' : 'AEXPR_NOT_DISTINCT'
-        return expression(kindOf, '=', this.expression(value[0]), this.expression(value[1]))
-      }
-      case 'InList': {
-        const items = (value.list as Ast[]).map((e) => this.expression(e))
-        return expression('AEXPR_IN', value.negated ? '<>' : '=', this.expression(value.expr), { List: { items } })
-      }
+        return comparison('AEXPR_DISTINCT', '=', this.expression(value[0]), this.expression(value[1]))
+      case 'IsNotDistinctFrom':
+        return comparison('AEXPR_NOT_DISTINCT', '=', this.expression(value[0]), this.expression(value[1]))
+      case 'InList':
+        return this.inList(value)
       case 'InSubquery': {
         const any = this.sublink('ANY_SUBLINK', value.subquery, this.expression(value.expr))
-        return value.negated ? not(any) : any
+        if (value.negated) return not(any)
+        return any
       }
-      case 'Between': {
-        const bounds = { List: { items: [this.expression(value.low), this.expression(value.high)] } }
-        const kindOf = value.negated ? 'AEXPR_NOT_BETWEEN' : 'AEXPR_BETWEEN'
-        return expression(kindOf, 'BETWEEN', this.expression(value.expr), bounds)
-      }
+      case 'Between':
+        return this.between(value)
       case 'Like':
         return this.like(value)
       case 'Function':
         return this.function(value)
       case 'Exists': {
         const exists = this.sublink('EXISTS_SUBLINK', value.subquery)
-        return value.negated ? not(exists) : exists
+        if (value.negated) return not(exists)
+        return exists
       }
       case 'Subquery':
         return this.sublink('EXPR_SUBLINK', value)
       case 'Cast':
         return this.unknown('cast', [value.expr])
       case 'Collate':
-        return this.unknown('collate', [value.expr])
+        return {
+          CollateClause: {
+            arg: this.expression(value.expr),
+            collname: [{ String: { sval: lastName(value.collation) } }],
+          },
+        }
       case 'Case':
-        return this.unknown('case', casePartsOf(value))
+        return this.case(value)
       case 'Tuple':
-        return this.unknown('row', value)
+        return { RowExpr: { args: (value as Ast[]).map((e) => this.expression(e)) } }
+      // `NOT GLOB`, as the parser reads it.
       case 'RLike':
-        return this.unknown('regexp', [value.expr, value.pattern])
+        return not(callOf('glob', [this.expression(value.expr), this.expression(value.pattern)]))
+      case 'Trim':
+        return callOf('trim', this.expressions([value.expr, ...(value.trim_characters ?? [])]))
+      case 'Substring':
+        return callOf('substr', this.expressions([value.expr, value.substring_from, value.substring_for]))
+      case 'Ceil':
+      case 'Floor':
+        return callOf(kind.toLowerCase(), [this.expression(value.expr)])
       default:
         throw new CannotLower(kind)
     }
+  }
+
+  /** Those of `list` the statement has. */
+  private expressions(list: (Ast | null | undefined)[]): Node[] {
+    const given = list.filter((expr) => expr !== null && expr !== undefined)
+    return given.map((expr) => this.expression(expr))
   }
 
   private unary(value: Ast): Node {
     if (value.op === 'Not') return not(this.expression(value.expr))
     const number = value.expr.Value?.value?.Number
     if (value.op === 'Minus' && number) return this.number(`-${number[0]}`)
+    if (value.op === 'Minus') return comparison('AEXPR_OP', '-', undefined, this.expression(value.expr))
     return this.unknown(value.op, [value.expr])
+  }
+
+  private inList(value: Ast): Node {
+    const operand = this.expression(value.expr)
+    // SQLite compares each as `+item`: a column's value without its affinity or collation.
+    const items = (value.list as Ast[]).map((e) => withoutAffinity(this.expression(e)))
+    if (value.negated) return comparison('AEXPR_IN', '<>', operand, { List: { items } })
+    return comparison('AEXPR_IN', '=', operand, { List: { items } })
+  }
+
+  private between(value: Ast): Node {
+    const operand = this.expression(value.expr)
+    const bounds = { List: { items: [this.expression(value.low), this.expression(value.high)] } }
+    if (value.negated) return comparison('AEXPR_NOT_BETWEEN', 'BETWEEN', operand, bounds)
+    return comparison('AEXPR_BETWEEN', 'BETWEEN', operand, bounds)
   }
 
   private like(value: Ast): Node {
     if (value.any) throw new CannotLower('like any')
-    // `LIKE p ESCAPE e`: the pattern is a call the matcher doesn't evaluate.
-    const pattern = value.escape_char
-      ? this.unknown('like_escape', [value.pattern, value.escape_char])
-      : this.expression(value.pattern)
-    return expression('AEXPR_ILIKE', value.negated ? '!~~*' : '~~*', this.expression(value.expr), pattern)
+    const operand = this.expression(value.expr)
+    let pattern = this.expression(value.pattern)
+    // As Postgres's parser reads `LIKE p ESCAPE e`.
+    if (value.escape_char) pattern = callOf('like_escape', [pattern, this.expression(value.escape_char)])
+    if (value.negated) return comparison('AEXPR_ILIKE', '!~~*', operand, pattern)
+    return comparison('AEXPR_ILIKE', '~~*', operand, pattern)
   }
 
   private value(value: Ast | string): Node {
@@ -283,7 +335,7 @@ class Lowering {
         return { A_Const: { sval: { sval: inner } } }
       case 'Boolean':
         // SQLite's `TRUE` and `FALSE` are the integers 1 and 0.
-        return { A_Const: { ival: { ival: inner ? 1 : 0 } } }
+        return { A_Const: { ival: { ival: Number(inner) } } }
       case 'HexStringLiteral':
         return this.unknown('blob', [])
       default:
@@ -292,22 +344,35 @@ class Lowering {
   }
 
   private number(text: string): Node {
-    const integer = INTEGER.test(text) && Number.isSafeInteger(Number(text))
-    return integer ? { A_Const: { ival: { ival: Number(text) } } } : { A_Const: { fval: { fval: text } } }
+    const isInteger = INTEGER.test(text) && Number.isSafeInteger(Number(text))
+    if (isInteger) return { A_Const: { ival: { ival: Number(text) } } }
+    return { A_Const: { fval: { fval: text } } }
   }
 
   private binary({ left, op, right }: Ast): Node {
     if (op === 'And' || op === 'Or')
       return { BoolExpr: { boolop: `${op.toUpperCase()}_EXPR`, args: [this.expression(left), this.expression(right)] } }
-    const comparison = COMPARISONS[op]
-    if (comparison) return expression('AEXPR_OP', comparison, this.expression(left), this.expression(right))
+    const operator = OPERATORS[op]
+    if (operator) return comparison('AEXPR_OP', operator, this.expression(left), this.expression(right))
+    if (op === 'Glob') return callOf('glob', [this.expression(left), this.expression(right)])
     return this.unknown(op, [left, right])
+  }
+
+  private case({ operand, conditions, else_result }: Ast): Node {
+    const whens = (conditions as Ast[]).map(({ condition, result }) => ({
+      CaseWhen: { expr: this.expression(condition), result: this.expression(result) },
+    }))
+    return caseOf({
+      ...(operand && { arg: this.expression(operand) }),
+      args: whens,
+      ...(else_result && { defresult: this.expression(else_result) }),
+    })
   }
 
   private function(call: Ast): Node {
     if (call.parameters !== 'None' || call.null_treatment || call.within_group?.length) throw new CannotLower('call')
-    if (call.filter) throw new CannotLower('filter')
-    const list = call.args === 'None' ? { args: [] } : call.args.List
+    let list = call.args.List
+    if (call.args === 'None') list = { args: [] }
     // An aggregate's own `ORDER BY` (`json_group_array(x ORDER BY y)`) is the only clause SQLite has there.
     const clauses = (list?.clauses ?? []) as Ast[]
     if (!list || clauses.some((clause) => !clause.OrderBy)) throw new CannotLower('function arguments')
@@ -316,6 +381,7 @@ class Lowering {
     else if (list.duplicate_treatment) throw new CannotLower('function arguments')
     const order = clauses.flatMap((clause) => clause.OrderBy as Ast[])
     if (order.length > 0) node.FuncCall.agg_order = order.map((o) => this.sortBy(o))
+    if (call.filter) node.FuncCall.agg_filter = this.expression(call.filter)
     if (call.over) node.FuncCall.over = this.window(call.over)
     return node
   }
@@ -343,168 +409,64 @@ class Lowering {
   private call(name: Ast[], args: Ast[]): Node {
     const [fn, ...more] = objectName(name)
     if (fn === undefined || more.length > 0) throw new CannotLower('function name')
-    const star = args.length === 1 && args.every((arg) => arg.Unnamed === 'Wildcard')
-    const values = star
-      ? []
-      : args.map((arg) => {
-          if (!arg.Unnamed?.Expr) throw new CannotLower('function argument')
-          return arg.Unnamed.Expr as Ast
-        })
-    const scalar = (fn === 'max' || fn === 'min') && values.length > 1
-    const call: Node = {
-      funcname: [{ String: { sval: scalar ? `sqlite:${fn}` : (AGGREGATES[fn] ?? fn) } }],
-      args: values.map((v) => this.expression(v)),
-    }
-    if (star) call.agg_star = true
-    return { FuncCall: call }
+    const isStar = args.length === 1 && args.every((arg) => arg.Unnamed === 'Wildcard')
+    let values: Node[] = []
+    if (!isStar) values = args.map((arg) => this.argument(arg))
+    const expression = EXPRESSIONS.get(fn)?.(values)
+    if (expression) return expression
+    const call = callOf(calledAs(fn, values.length), values)
+    if (isStar) call.FuncCall.agg_star = true
+    return call
+  }
+
+  private argument(arg: Ast): Node {
+    if (!arg.Unnamed?.Expr) throw new CannotLower('function argument')
+    return this.expression(arg.Unnamed.Expr)
   }
 
   /** A call of a function the catalog doesn't know: the matcher can't evaluate it. */
   private unknown(name: string, args: Ast[]): Node {
-    return {
-      FuncCall: {
-        funcname: [{ String: { sval: `sqlite:${name.toLowerCase()}` } }],
-        args: args.map((a) => this.expression(a)),
-      },
-    }
+    return callOf(
+      `sqlite:${name.toLowerCase()}`,
+      args.map((a) => this.expression(a)),
+    )
   }
 
   private sublink(subLinkType: string, query: Ast, testexpr?: Node): Node {
     // At its opening parenthesis, which the parser doesn't place: the last one before its first keyword.
     const span = firstSpan(query)
     assert(span)
-    const location = this.text.lastIndexOf('(', offsetOf(this.text, span.start))
+    const location = this.text.lastIndexOf('(', this.offsetOf(span.start))
     const link: Node = { subLinkType, subselect: { SelectStmt: this.query(query) }, location }
     if (testexpr) Object.assign(link, { testexpr, operName: [{ String: { sval: '=' } }] })
     return { SubLink: link }
   }
 }
 
+/** The `alias` of an item of a `FROM`, when it has one. */
+function aliasOf(alias: Ast | null | undefined): { alias?: Node } {
+  if (!alias) return {}
+  if (alias.columns?.length) throw new CannotLower('column aliases')
+  return { alias: { aliasname: identifier(alias.name) } }
+}
+
+/** The name the tree gives a call of `fn` with `count` arguments: `max()` and `min()` of several are no aggregates. */
+function calledAs(fn: string, count: number): string {
+  if ((fn === 'max' || fn === 'min') && count > 1) return `sqlite:${fn}`
+  return AGGREGATES.get(fn) ?? fn
+}
+
 /** Clauses of other dialects a SQLite `SELECT` doesn't have. */
-const SELECT_CLAUSES = ['top', 'into', 'prewhere', 'qualify', 'connect_by', 'value_table_mode', 'exclude'].concat([
+const SELECT_CLAUSES = [
+  'top',
+  'into',
+  'prewhere',
+  'qualify',
+  'connect_by',
+  'value_table_mode',
+  'exclude',
   'lateral_views',
   'cluster_by',
   'distribute_by',
   'sort_by',
-])
-
-const SET_OPERATIONS: Record<string, string> = {
-  Union: 'SETOP_UNION',
-  Intersect: 'SETOP_INTERSECT',
-  Except: 'SETOP_EXCEPT',
-}
-
-const JOINS: Record<string, string> = {
-  Join: 'JOIN_INNER',
-  Inner: 'JOIN_INNER',
-  CrossJoin: 'JOIN_INNER',
-  Left: 'JOIN_LEFT',
-  LeftOuter: 'JOIN_LEFT',
-  Right: 'JOIN_RIGHT',
-  RightOuter: 'JOIN_RIGHT',
-  FullOuter: 'JOIN_FULL',
-}
-
-const COMPARISONS: Record<string, string> = { Eq: '=', NotEq: '<>', Lt: '<', LtEq: '<=', Gt: '>', GtEq: '>=' }
-
-/** SQLite's aggregates the lowering calls by the name of the Postgres aggregate meaning the same. */
-const AGGREGATES: Record<string, string> = {
-  total: 'sum',
-  group_concat: 'string_agg',
-  json_group_array: 'json_agg',
-  jsonb_group_array: 'jsonb_agg',
-  json_group_object: 'json_object_agg',
-  jsonb_group_object: 'jsonb_object_agg',
-}
-
-function expression(kind: string, name: string, lexpr: Node, rexpr: Node): Node {
-  return { A_Expr: { kind, name: [{ String: { sval: name } }], lexpr, rexpr } }
-}
-
-function not(node: Node): Node {
-  return { BoolExpr: { boolop: 'NOT_EXPR', args: [node] } }
-}
-
-/** A `CASE`'s operand, conditions with their results, and `ELSE`, in order. */
-function casePartsOf(value: Ast): Ast[] {
-  return [
-    ...(value.operand ? [value.operand] : []),
-    ...(value.conditions as Ast[]).flatMap((c) => [c.condition, c.result]),
-    ...(value.else_result ? [value.else_result] : []),
-  ]
-}
-
-/** Whether serde wrote a field the statement has: an absent one is `null`, `false` or empty. */
-function present(value: unknown): boolean {
-  return value !== null && value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0)
-}
-
-/** A serde enum value: `"Unit"` or `{ Variant: value }`. */
-function variant(node: Ast | string): [string, any] {
-  if (typeof node === 'string') return [node, undefined]
-  const [entry] = Object.entries(node)
-  return entry as [string, any]
-}
-
-/** The table an `INSERT`, `UPDATE` or `DELETE` writes, by name; `undefined` when it writes through a join or a
- *  function. */
-function writeTarget(statement: Ast): { schemaname?: string; relname: string } | undefined {
-  const [kind, write] = variant(statement)
-  const single = (tables: Ast[] | undefined) => {
-    const [only, ...more] = tables ?? []
-    const table = only?.relation?.Table
-    return only && more.length === 0 && !only.joins?.length && table && !table.args ? (table.name as Ast[]) : undefined
-  }
-  let name: Ast[] | undefined
-  if (kind === 'Insert') name = write.table?.TableName as Ast[] | undefined
-  else if (kind === 'Update') name = single([write.table])
-  else if (kind === 'Delete' && !write.tables?.length && !write.using)
-    name = single(write.from?.WithFromKeyword ?? write.from?.WithoutKeyword)
-  const parts = name && objectName(name)
-  if (!parts || parts.length > 2) return undefined
-  const [first, second] = parts
-  if (second !== undefined) return { schemaname: first, relname: second }
-  assert(first !== undefined)
-  return { relname: first }
-}
-
-/** A name as SQLite matches it: ASCII letters in any case are the same. */
-function identifier(ident: Ast | undefined): string {
-  if (typeof ident?.value !== 'string') throw new CannotLower('name')
-  return foldAscii(ident.value)
-}
-
-/** The parts of a dotted name (`main.todos`). */
-function objectName(parts: Ast[]): string[] {
-  return parts.map((part) => identifier(part.Identifier))
-}
-
-/** The last part of a dotted name: `todos` of `main.todos`. */
-function lastName(parts: Ast[]): string {
-  const name = objectName(parts).at(-1)
-  assert(name !== undefined)
-  return name
-}
-
-function firstIdentifier(parts: Ast[]): Ast {
-  const [first] = parts
-  assert(first)
-  return first.Identifier
-}
-
-/** The span of a node's first token: serde writes a node's fields in source order, so it is the first span found. */
-function firstSpan(node: unknown): Span | undefined {
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const span = firstSpan(item)
-      if (span) return span
-    }
-  } else if (node && typeof node === 'object') {
-    if ('span' in node && (node as { span: Span }).span.start) return (node as { span: Span }).span
-    for (const value of Object.values(node)) {
-      const span = firstSpan(value)
-      if (span) return span
-    }
-  }
-  return undefined
-}
+]

@@ -155,11 +155,6 @@ const headings = [
   },
   {
     level: 2,
-    title: '`@telefunc/tanstack-query`',
-    url: '/tanstack-query',
-  },
-  {
-    level: 2,
     title: '`@telefunc/live`',
     url: '/live',
   },
@@ -308,6 +303,11 @@ const headings = [
     level: 2,
     title: '`log`',
     url: '/log',
+  },
+  {
+    level: 2,
+    title: '`maxPayloadSize`',
+    url: '/maxPayloadSize',
   },
   {
     level: 4,

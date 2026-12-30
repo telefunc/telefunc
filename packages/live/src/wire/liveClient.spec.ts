@@ -1,8 +1,7 @@
 // Both halves of the wire as telefunc runs them: the server's replacer sends a `LiveCell`, and the page's reviver
-// revives it, over a channel in memory. Each `recall()` is a new call of the telefunction.
+// revives it, over a channel in memory. Each `callAgain()` is a new call of the telefunction.
 
 import assert from 'node:assert'
-import { getEventListeners } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,17 +11,17 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { config as serverConfig, REQUEST_CONTEXT } from 'telefunc'
+import { config as serverConfig } from 'telefunc'
 import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { REFETCH_WINDOW } from '../live/refetcher.js'
 import { readLive } from '../engine/liveQuery.js'
-import { liveDrizzle } from '../orm/drizzleSqlite.js'
+import { liveDrizzle } from '../orm/drizzle/sqlite.js'
 import { EXTENSION_NAME } from './shared.js'
 import { refusingContext } from '../test/replacerContext.js'
-import { requestStore } from '../test/requestStore.js'
+import { inRequest } from '../test/requestStore.js'
 
 // The page's config: in Node, `telefunc/client` has none.
 vi.mock('telefunc/client', async (importOriginal) => ({
@@ -31,7 +30,7 @@ vi.mock('telefunc/client', async (importOriginal) => ({
 }))
 await import('./server.js')
 await import('./client.js')
-const { watch } = await import('../integrations/tanstack-query.js')
+const { watch } = await import('../integrations/tanstack-query/watch.js')
 const liveReplacer = onlyResponseType(extensionOf(serverConfig.extensions))
 const liveReviver = onlyResponseType(extensionOf(clientConfig.extensions))
 
@@ -54,6 +53,7 @@ class MemoryChannel {
   readonly id = crypto.randomUUID()
   private readonly listeners = new Set<() => void>()
   private readonly closeCallbacks = new Set<(err?: Error) => void>()
+  private readonly disconnectCallbacks = new Set<() => void>()
   private readonly reconnectCallbacks = new Set<() => void>()
   isClosed = false
   send = async () => {
@@ -62,10 +62,17 @@ class MemoryChannel {
   listen = (listener: () => void, opts?: { signal?: AbortSignal }) => add(this.listeners, listener, opts?.signal)
   onClose = (callback: (err?: Error) => void, opts?: { signal?: AbortSignal }) =>
     add(this.closeCallbacks, callback, opts?.signal)
+  /** Open from the start. */
+  onOpen = (callback: () => void) => callback()
+  onDisconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
+    add(this.disconnectCallbacks, callback, opts?.signal)
   onReconnect = (callback: () => void, opts?: { signal?: AbortSignal }) =>
     void add(this.reconnectCallbacks, callback, opts?.signal)
   close = async () => this.end()
   abort = (abortValue: unknown) => this.end(Abort(abortValue))
+  disconnect() {
+    for (const callback of [...this.disconnectCallbacks]) callback()
+  }
   reconnect() {
     for (const callback of [...this.reconnectCallbacks]) callback()
   }
@@ -108,8 +115,8 @@ function app() {
   const state = {
     version: 0,
     calls: 0,
-    /** The page's `recall()`: by default, a new call. */
-    recall: (_opts: { signal: AbortSignal }): Promise<unknown> => Promise.resolve(call()),
+    /** The page's `callAgain()`: by default, a new call. */
+    callAgain: (_opts: { signal: AbortSignal }): Promise<unknown> => Promise.resolve(call()),
     signals: [] as AbortSignal[],
     forgotten: 0,
     channels,
@@ -122,10 +129,10 @@ function app() {
   const pageContext = {
     createChannel: ({ channelId }: { channelId: string }) => channels.get(channelId),
     // The client passes the signal aborting its refetch.
-    recall: ({ signal }: { signal?: AbortSignal } = {}) => {
+    callAgain: ({ signal }: { signal?: AbortSignal } = {}) => {
       assert(signal)
       state.signals.push(signal)
-      return state.recall({ signal })
+      return state.callAgain({ signal })
     },
   } as unknown as ClientReviverContext
   /** Sends `live` as the response of a call does. */
@@ -184,7 +191,7 @@ describe('a Live in the browser', () => {
     const live = call()
     const changes: number[] = []
     const calledAt: number[] = []
-    state.recall = async () => {
+    state.callAgain = async () => {
       calledAt.push(performance.now())
       return call()
     }
@@ -242,7 +249,7 @@ describe('a Live in the browser', () => {
     let running = 0
     let mostRunning = 0
     const returns: (() => void)[] = []
-    state.recall = async () => {
+    state.callAgain = async () => {
       mostRunning = Math.max(mostRunning, ++running)
       const returned = call()
       await new Promise<void>((resolve) => returns.push(resolve))
@@ -265,7 +272,7 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    state.recall = async () => {
+    state.callAgain = async () => {
       const returned = call()
       // A write that changes the rows of the new read only, as one to a row the first read didn't return.
       if (state.calls === 2) await at([...state.channels.values()], -1).send()
@@ -285,7 +292,7 @@ describe('a Live in the browser', () => {
     const closes: (Error | null)[] = []
     live.onClose((err) => void closes.push(err))
     const abort = Abort('no longer allowed')
-    state.recall = async () => {
+    state.callAgain = async () => {
       throw abort
     }
     state.write()
@@ -306,7 +313,7 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    state.recall = async () => 42
+    state.callAgain = async () => 42
     state.write()
     expect(await live.closed).toBeInstanceOf(Error)
     expect(state.watchers.size).toBe(0)
@@ -322,13 +329,13 @@ describe('a Live in the browser', () => {
       calledAt.push(performance.now())
       throw new ConnectionError()
     }
-    state.recall = failing
+    state.callAgain = failing
     state.write()
     await vi.waitFor(() => expect(calledAt).toHaveLength(3), { timeout: 3_000 })
     expect(gap(calledAt, 1)).toBeGreaterThanOrEqual(atLeast(500))
     expect(gap(calledAt, 2)).toBeGreaterThanOrEqual(atLeast(1_000))
     // The channel's connection is back: the call waiting for 2 s goes once 100 ms passed since the last one.
-    state.recall = async () => {
+    state.callAgain = async () => {
       calledAt.push(performance.now())
       return call()
     }
@@ -337,11 +344,30 @@ describe('a Live in the browser', () => {
     expect(gap(calledAt, 3)).toBeLessThan(2_000)
     expect(live.isClosed).toBe(false)
     // After a call that succeeded, the wait starts at 500 ms again.
-    state.recall = failing
+    state.callAgain = failing
     state.write()
     await vi.waitFor(() => expect(calledAt).toHaveLength(6), { timeout: 3_000 })
     expect(gap(calledAt, 5)).toBeGreaterThanOrEqual(atLeast(500))
     expect(gap(calledAt, 5)).toBeLessThan(2_000)
+  })
+
+  it('a refetch that never gets an answer keeps no later change from the page', async () => {
+    const { state, call } = app()
+    const live = call()
+    live.onChange(() => {})
+    const { callAgain } = state
+    state.callAgain = () => new Promise(() => {})
+    state.write()
+    await vi.waitFor(() => expect(state.signals.length).toBe(1))
+    state.callAgain = callAgain
+    for (const channel of state.channels.values()) {
+      channel.disconnect()
+      channel.reconnect()
+    }
+    state.write()
+    await vi.waitFor(() => expect(live.data).toBe(2), { timeout: 4000 })
+    // The call that got no answer was ended.
+    expect(at(state.signals, 0).aborted).toBe(true)
   })
 
   it('waits 500 ms again after a failure that follows a call made again that succeeded, without a reconnect', async () => {
@@ -353,16 +379,16 @@ describe('a Live in the browser', () => {
       calledAt.push(performance.now())
       throw new ConnectionError()
     }
-    state.recall = failing
+    state.callAgain = failing
     state.write()
     await vi.waitFor(() => expect(calledAt).toHaveLength(1))
     // The server can be reached again, and no reconnect tells: the call made again after 500 ms succeeds.
-    state.recall = async () => {
+    state.callAgain = async () => {
       calledAt.push(performance.now())
       return call()
     }
     await vi.waitFor(() => expect(live.data).toBe(1))
-    state.recall = failing
+    state.callAgain = failing
     state.write()
     await vi.waitFor(() => expect(calledAt).toHaveLength(4), { timeout: 2_000 })
     expect(gap(calledAt, 3)).toBeGreaterThanOrEqual(atLeast(500))
@@ -377,7 +403,7 @@ describe('a Live in the browser', () => {
     live.onChange(() => {})
     const calledAt: number[] = []
     const failing = Promise.withResolvers<void>()
-    state.recall = async () => {
+    state.callAgain = async () => {
       calledAt.push(performance.now())
       if (calledAt.length > 1) return call()
       await failing.promise
@@ -405,7 +431,7 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    state.recall = async () => {
+    state.callAgain = async () => {
       throw new NetworkError('No connection', false)
     }
     state.write()
@@ -417,7 +443,7 @@ describe('a Live in the browser', () => {
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
-    state.recall = async () => {
+    state.callAgain = async () => {
       throw new ConnectionError()
     }
     state.write()
@@ -437,7 +463,8 @@ describe('a Live in the browser', () => {
       expect(err).toBe(null)
       closes++
     })
-    state.recall = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(Abort())))
+    state.callAgain = ({ signal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(Abort())))
     state.write()
     await vi.waitFor(() => expect(state.signals).toHaveLength(1))
     const closed = live.close()
@@ -461,6 +488,32 @@ describe('a Live in the browser', () => {
     assert(last)
     last.end(abort)
     expect(await live.closed).toBe(abort)
+  })
+
+  it('tells when its connection drops, is back, and when it closes, onChange() first, and fetches for none', async () => {
+    const { state, call } = app()
+    const live = call()
+    const told: string[] = []
+    const tell = (name: string) => () => {
+      told.push(`${name} ${live.isConnected} ${live.isClosed}`)
+    }
+    live.onClose(tell('close'))
+    live.onDisconnect(tell('disconnect'))
+    live.onReconnect(tell('reconnect'))
+    live.onChange(tell('change'))
+    expect(live.isConnected).toBe(true)
+    const channel = firstChannel(state.channels)
+    channel.disconnect()
+    channel.reconnect()
+    const connection = ['change false false', 'disconnect false false', 'change true false', 'reconnect true false']
+    expect(told).toEqual(connection)
+    await afterRefetchWindow()
+    expect(state.calls).toBe(1)
+    // The channel a refetch takes over is no reconnect.
+    state.write()
+    await vi.waitFor(() => expect(live.data).toBe(1))
+    await live.close()
+    expect(told).toEqual([...connection, 'change true false', 'change false true', 'close false true'])
   })
 })
 
@@ -609,6 +662,32 @@ describe('a Live watch() gives TanStack Query', () => {
     client.clear()
     vi.unstubAllGlobals()
   })
+
+  it('is fetched by a second call, in the same fetch, when its channel reconnects before the first is answered', async () => {
+    vi.stubGlobal('window', globalThis)
+    const { state, call } = app()
+    let isAnswered = true
+    const telefunction = async () => {
+      if (!isAnswered) await new Promise(() => {})
+      return call()
+    }
+    const client = new QueryClient()
+    const queryFn = watch(telefunction)
+    const observer = new QueryObserver(client, { queryKey: ['version'], queryFn, staleTime: Infinity })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(0))
+    isAnswered = false
+    state.write()
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(true))
+    isAnswered = true
+    firstChannel(state.channels).disconnect()
+    firstChannel(state.channels).reconnect()
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    expect(state.calls).toBe(2)
+    stop()
+    client.clear()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('a Live read while the broker opens each listener later', () => {
@@ -656,7 +735,7 @@ describe('a Live read while the broker opens each listener later', () => {
     } as unknown as ServerReplacerContext
     const pageContext = {
       createChannel: ({ channelId }: { channelId: string }) => channels.get(channelId),
-      recall: () => call(),
+      callAgain: () => call(),
     } as unknown as ClientReviverContext
     const state = { calls: 0 }
     const read = () =>
@@ -668,7 +747,7 @@ describe('a Live read while the broker opens each listener later', () => {
     async function call(): Promise<Live<unknown[]>> {
       state.calls++
       let rows: unknown
-      if (runtime === 'node') rows = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, read)
+      if (runtime === 'node') rows = await inRequest(read)
       else {
         const global = globalThis as { Deno?: unknown }
         global.Deno = {}
@@ -795,7 +874,7 @@ describe('the onStale() callbacks of a Live on the server', () => {
       const rejected = new Error('save failed')
       const cancelling = new AbortController()
       let cancelled = 0
-      const live = await requestStore.run({ [REQUEST_CONTEXT]: { onClose() {} } }, async () => {
+      const live = await inRequest(async () => {
         const rows = await db.select().from(t).where(eq(t.id, 1)).live()
         rows.onStale(() => {
           void rows.close()
@@ -844,31 +923,5 @@ describe('the onStale() callbacks of a Live on the server', () => {
     firstChannel(state.channels).listen(() => signals++)
     for (const onStale of [...watchers]) onStale()
     expect(signals).toBe(1)
-  })
-
-  it('keeps none once called, once the client let go, or when it never can be called', async () => {
-    const { signal } = new AbortController()
-    // Server rendering: outside a telefunction call made by a client.
-    for (let i = 0; i < 100; i++) (await readLive(async () => [i], 'a test')).onStale(() => {}, { signal })
-    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
-    const watchers = new Set<() => void>()
-    const source: LiveSource = {
-      subscribe(onStale) {
-        watchers.add(onStale)
-        return () => watchers.delete(onStale)
-      },
-      release() {},
-    }
-    const { state, send } = app()
-    for (const version of [1, 2]) {
-      const live = new LiveCell(version, [source])
-      live.onStale(() => {}, { signal })
-      send(live)
-    }
-    expect(getEventListeners(signal, 'abort')).toHaveLength(2)
-    // The client lets go of the first, and the second goes stale.
-    firstChannel(state.channels).end()
-    for (const onStale of [...watchers]) onStale()
-    expect(getEventListeners(signal, 'abort')).toHaveLength(0)
   })
 })

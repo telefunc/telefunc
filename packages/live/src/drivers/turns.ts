@@ -1,7 +1,7 @@
 export { Turns }
 
 import { createDeferred } from 'telefunc/__internal'
-import type { AppStatement } from '../engine/liveDatabase.js'
+import type { AppStatement } from '../engine/statement.js'
 
 /** The calls on each connection, in order: a call starts once the one before it on its connection ended, so that its
  *  statement is planned as the database runs it, after those before it changed the session (a `SET ROLE`). After a

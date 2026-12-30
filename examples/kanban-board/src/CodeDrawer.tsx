@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { linesOf } from './utils/highlight'
 
 // Minimalist high-level view of the Telefunc code running this board, without public-demo moderation noise.
-const SERVER_CODE = `export { TelefuncDurableObject, worker as default }
+const SERVER_CODE = `export { worker as default }
 export type { Telefunctions }
 
 import { env } from 'cloudflare:workers'
@@ -12,10 +12,10 @@ import { shield } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
 import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
-import * as Y from 'yjs'
 import { z } from 'zod'
 import { tasks } from './schema'
 
@@ -30,16 +30,23 @@ const telefunctions = {
 
   // Realtime room on Durable Objects: avatars, live cursors, and drag previews.
   joinBoard: shield(z.string(), async (boardId) => {
-    const room = await Room.getOrCreate<{}, {}, never, BoardPresence>(\`kanban:\${boardId}\`)
+    const room = await openRoom(boardId)
     Room.allow(room, { presence: true })
-    const me = await room.join({ identity: randomAnimal() })
+    const name = randomAnimal()
+    const me = await room.join({ identity: name, meta: { name, color: colorOf(name) } })
     return { room, me }
   }),
 
-  // Collaborative rich-text editor: return a native Y.Doc directly.
+  // Collaborative rich-text editor: a Yjs document in the board's room, saved to D1.
   openTask: shield(z.string(), async (id) => {
-    const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
-    return new Y.Doc({ guid: \`kanban:\${row.boardId}:\${row.id}\` })
+    const doc = await Doc.open({
+      room: await openRoom(await boardOf(id)),
+      name: id,
+      load: () => loadTaskDoc(id),
+      save: (bytes) => saveTaskDoc(id, bytes),
+    })
+    Doc.allow(doc, { edit: true })
+    return doc
   }),
 
   createTask: shield({ boardId: z.string(), id: z.string().uuid(), task }, async ({ boardId, id, task }) => {
@@ -49,16 +56,20 @@ const telefunctions = {
     await db().update(tasks).set({ status }).where(eq(tasks.id, id))
   }),
   deleteTask: shield(z.string(), async (id) => {
+    await Doc.close({ room: \`kanban:\${await boardOf(id)}\`, name: id })
     await db().delete(tasks).where(eq(tasks.id, id))
   }),
 }
 
+const openRoom = (boardId: string) =>
+  Room.getOrCreate<{}, CaretMeta, never, BoardPresence>(\`kanban:\${boardId}\`)
+
 const telefunc = new Telefunc({ telefunctions })
-class TelefuncDurableObject extends telefunc.TelefuncDurableObject {}
+export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
 const worker = {
   async fetch(request: Request, env: Env) {
-    return (await telefunc.serve({ request, env })) ?? env.ASSETS.fetch(request)
+    return (await telefunc.serve({ request })) ?? env.ASSETS.fetch(request)
   },
 }`
 
@@ -68,7 +79,6 @@ import { watch } from '@telefunc/live/tanstack-query'
 import '@telefunc/live/wire'
 import '@telefunc/room/client'
 import '@telefunc/yjs/client'
-import '@telefunc/yjs/awareness'
 import { createClient } from 'telefunc/client'
 import type { LocalParticipant } from '@telefunc/room'
 import { EditorContent, useEditor } from '@tiptap/react'
@@ -105,7 +115,7 @@ function Board({ boardId }: { boardId: string }) {
 }
 
 function TaskEditor({ taskId, me }: { taskId: string; me: LocalParticipant }) {
-  // Receive the server's native Y.Doc — synced live across tabs and DOs.
+  // A Yjs Y.Doc, synced live across tabs and DOs.
   const { data: doc } = useSuspenseQuery({
     queryKey: ['task-doc', taskId],
     queryFn: () => api.openTask(taskId),
@@ -118,7 +128,7 @@ function TaskEditor({ taskId, me }: { taskId: string; me: LocalParticipant }) {
       StarterKit.configure({ undoRedo: false }),
       Collaboration.configure({ document: doc, field: 'description' }),
       // Everyone's caret, through the board's room.
-      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: { name: me.identity } }),
+      CollaborationCaret.configure({ provider: { awareness: doc.awareness(me) } }),
     ],
   })
 
@@ -153,10 +163,9 @@ function CodeDrawer({ onClose }: { onClose: () => void }) {
           <h2 id="drawer-title">The code behind this board</h2>
           <p>
             Live D1 queries with <code>@telefunc/live</code>, cursors with <code>@telefunc/room</code>, collaborative
-            TipTap editing by returning a native <code>Y.Doc</code> via <code>@telefunc/yjs</code>, and typed RPCs with{' '}
-            <code>shield()</code>.{' '}
+            TipTap editing of a Yjs document with <code>@telefunc/yjs</code>, and typed RPCs with <code>shield()</code>.{' '}
             <a
-              href="https://github.com/telefunc/telefunc/tree/feat/example-kanban-board/examples/kanban-board"
+              href="https://github.com/telefunc/telefunc/tree/main/examples/kanban-board"
               target="_blank"
               rel="noopener noreferrer"
             >
