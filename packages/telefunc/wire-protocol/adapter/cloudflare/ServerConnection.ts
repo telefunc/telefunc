@@ -389,7 +389,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   takenByOperation: boolean
   /** Up to where it has what came on the scope: null until the scope was taken. */
   last: Place | null = null
-  /** The run before `last`'s, which ended: what still comes of it has no answer, so its sender sends it again. */
+  /** The last run the object told has ended: what still comes of it has no answer, so its sender sends it again. */
   private earlierRun: string | null = null
   /** Whether messages came while nobody wanted them, up to the next one. */
   private skipped = false
@@ -441,7 +441,7 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
   pass({ payload, info, id, place }: ScopeMessage): void {
     if (place !== undefined) {
       if (isUpTo(place, this.last)) return
-      this.advance(place)
+      this.last = place
       if (this.missing?.run === place.run && this.missing.at === place.at) this.missing = null
     }
     if (id !== undefined) {
@@ -471,20 +471,16 @@ class ScopeAttempt extends DriverAttempt implements ScopeReceiver {
       this.memory.letGo(bytes)
       if (this.missedBefore(message) === null) this.pass(message)
     }
+    if (this.last !== null && this.last.run !== run) this.earlierRun = this.last.run
   }
 
   /** The object told all it still has up to `place`. */
   reached(place: Place): void {
-    if (!isUpTo(place, this.last)) this.advance(place)
+    if (!isUpTo(place, this.last)) this.last = place
     const { missing } = this
     if (missing === null || missing.at > place.at) return
     this.missing = null
     this.gap()
-  }
-
-  private advance(place: Place): void {
-    if (this.last !== null && this.last.run !== place.run) this.earlierRun = this.last.run
-    this.last = place
   }
 
   /** A replacement socket can open before replay finishes. A new run has lost the old run's messages. */
