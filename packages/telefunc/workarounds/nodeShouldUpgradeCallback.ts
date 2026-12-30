@@ -7,6 +7,7 @@ import type { EventEmitter } from 'node:events'
 import type { IncomingMessage, Server } from 'node:http'
 import type { Http2SecureServer, Http2Server } from 'node:http2'
 import type { Duplex } from 'node:stream'
+import { refuseUpgrade } from '../serve/refuseUpgrade.js'
 import { hasProp } from '../utils/hasProp.js'
 import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
 
@@ -28,9 +29,7 @@ function handleTelefuncUpgrades(
 
   // Node destroys an upgrade before emit() if there is no listener, even with shouldUpgradeCallback.
   const refuseUnclaimed = (_req: IncomingMessage, socket: Duplex) => {
-    if (hasOtherListener()) return
-    socket.once('finish', socket.destroy)
-    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+    if (!hasOtherListener()) refuseUpgrade(socket, '404 Not Found')
   }
   const hasOtherListener = () => server.listeners('upgrade').some((listener) => listener !== refuseUnclaimed)
   server.on('upgrade', refuseUnclaimed)
