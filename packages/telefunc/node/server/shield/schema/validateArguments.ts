@@ -1,4 +1,4 @@
-export { validateArguments, schemaIssues }
+export { validateArguments, schemaIssues, pathKey }
 export type { Issue, Validated }
 
 import type { ShieldIssue } from '../../../../shared/ShieldValidationError.js'
@@ -10,8 +10,8 @@ import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
 import { isStandardSchema } from './assertSchema.js'
 import type { ShieldArg, StandardSchemaV1 } from './StandardSchema.js'
 
-type Issue = ShieldIssue | { argument?: undefined; message: string; path?: PropertyKey[] }
-type Path = [argument: number, ...keys: (string | number)[]]
+type Issue = StandardSchemaV1.Issue & { argument?: number }
+type Path = [argument: number, ...keys: string[]]
 /** What a schema made of a value, or why the value is refused */
 type Validated<Value> = { value: Value; issues?: undefined } | { value?: undefined; issues: Issue[] }
 type MaybePromise<T> = T | Promise<T>
@@ -93,9 +93,8 @@ function addPath(result: StandardSchemaV1.Result<unknown>, path: Path): Validate
   return { issues: issues.map((issue) => issueAt(path, issue)) }
 }
 
-function issueAt([argument, ...path]: Path, issue: StandardSchemaV1.Issue): ShieldIssue {
-  for (const segment of issue.path ?? []) path.push(pathKey(segment))
-  return { argument, path, message: issue.message }
+function issueAt([argument, ...keys]: Path, { path = [], message }: StandardSchemaV1.Issue): Issue {
+  return { argument, path: [...keys, ...path], message }
 }
 
 function pathKey(segment: PropertyKey | StandardSchemaV1.PathSegment): string | number {
@@ -104,6 +103,10 @@ function pathKey(segment: PropertyKey | StandardSchemaV1.PathSegment): string | 
   return String(segment)
 }
 
+/** For the caller, who knows the keys it sent. */
 function schemaIssues(issues: Issue[]): ShieldIssue[] {
-  return issues.filter((issue) => issue.argument !== undefined)
+  return issues.flatMap(({ argument, path = [], message }) => {
+    if (argument === undefined) return []
+    return { argument, path: path.map(pathKey), message }
+  })
 }
