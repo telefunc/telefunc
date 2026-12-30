@@ -110,7 +110,7 @@ function nodePostgres(app: Pool): Clients {
 }
 
 function postgresJs(options: object): Clients {
-  const { host, port, database, user, pass, ssl, path } = options as postgres.ParsedOptions
+  const { host, port, database, user, pass, ssl, path, target_session_attrs } = options as postgres.ParsedOptions
   return {
     key: JSON.stringify(['postgres', host, port, user, database]),
     async open(hooks) {
@@ -130,6 +130,7 @@ function postgresJs(options: object): Clients {
         pass,
         ssl,
         path: path || undefined,
+        target_session_attrs,
         connection: { options: sessionOptions, application_name: 'telefunc', statement_timeout: 12_000 },
         max,
         idle_timeout: idle,
