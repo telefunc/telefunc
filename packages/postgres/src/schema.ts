@@ -45,6 +45,12 @@ create unlogged table telefunc.senders (
   batch bigint not null,
   answers jsonb,
   expires_at bigint not null
+);
+
+-- Postgres empties it when it recovers from a crash or a standby takes over, which can lose the latest numbers.
+create unlogged table telefunc.uptime (
+  is_only boolean primary key default true,
+  since bigint not null
 );`
 
 const collect = `
@@ -99,7 +105,13 @@ const append = `
 create function telefunc.append(frames jsonb, moment bigint, replay_ms bigint default 0) returns jsonb language plpgsql as $$
 declare
   results jsonb;
+  up_since bigint;
 begin
+  select since into up_since from telefunc.uptime;
+  if not found then
+    insert into telefunc.uptime(since) values (moment) on conflict do nothing;
+    select since into up_since from telefunc.uptime;
+  end if;
   -- Replace a refused frame by its answer, which has no lane name.
   if jsonb_path_exists(frames, '$[*].inc') then
     select jsonb_agg(case when value ? 'inc' then coalesce(telefunc.check_frame(value, moment), value)
@@ -114,9 +126,9 @@ begin
 
   with numbered as (
     select f, ordinality, l.id, f->>'kind' as kind, (f->>'keep')::bigint as keep,
-      (f->>'lossy')::boolean as lossy, greatest(moment, l.sent_at) as sent_at,
-      -- Control readers use consecutive numbers to tell when to repair the roster.
-      case when l.lane = 'control' then l.seq else greatest(l.seq, moment - 1) end
+      (f->>'lossy')::boolean as lossy, greatest(moment, l.sent_at, up_since) as sent_at,
+      -- A new lane starts at the time, above what a forgotten one or a crash took. A control lane starts at 1.
+      case when l.lane = 'control' or l.sent_at >= up_since then l.seq else greatest(l.seq, moment - 1) end
         + row_number() over (partition by l.id order by ordinality) as seq,
       l.reliable
     from jsonb_array_elements(frames) with ordinality as input(f, ordinality)

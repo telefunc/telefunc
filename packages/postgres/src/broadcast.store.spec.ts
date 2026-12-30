@@ -39,7 +39,7 @@ for (const { host, version } of stores) {
         await vi.waitFor(() => expect(got).toEqual([new Uint8Array([0, 255])]))
         proxy.hold('toStore')
         const next = await writer.publish(text, 'one')
-        expect(next.seq).toBeGreaterThan(receipt.seq)
+        expect(next.seq).toBe(receipt.seq + 1)
         await proxy.until(() => proxy.waiting('toStore'))
         await writer.publish(binary, bytes)
         await writer.publish(text, 'three')
