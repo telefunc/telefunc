@@ -44,7 +44,8 @@ class PageDoc extends Y.Doc {
     // An edit whose callback leaves is sent first
     await Promise.resolve()
     if (!this.isClosed) await this.disconnect()
-    super.destroy()
+    // After a lost connection, it could open again
+    if (!this.isDestroyed) super.destroy()
   }
 
   /** Closes it here, once its edits are sent. */
@@ -130,8 +131,8 @@ class PageDoc extends Y.Doc {
   /** @internal For good. */
   _close(err: Error | null): void {
     this._carets.disconnected()
-    super.destroy()
     this.closeWith(err)
+    super.destroy()
   }
 
   private closeWith(err: Error | null): void {
