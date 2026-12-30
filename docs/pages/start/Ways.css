@@ -1,0 +1,29 @@
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 24px 0;
+}
+.doc-page .page-content nav.ways a[href] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: var(--dp-radius-lg);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  color: inherit;
+  font-weight: 400;
+  text-decoration: none;
+}
+.doc-page .page-content nav.ways a[href]:hover {
+  background: var(--card);
+}
+.doc-page .page-content nav.ways a[aria-current='page'] {
+  box-shadow: 0 0 0 2px var(--brand);
+}
+.ways span {
+  color: var(--dp-color-info);
+  font-size: 0.9em;
+  line-height: 1.45;
+}

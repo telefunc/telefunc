@@ -18,7 +18,7 @@ const response = await telefunc.serve({
 })
 ```
 
-For the complete code of a server, see <Link href="/install" />.
+For the complete code of a server, see <Link href="/start/object#own-server" />.
 
 `serve()` returns nothing when a request isn't for Telefunc (or `false`, with `req` and `res`). So you can pass it every request, and answer the others yourself.
 
@@ -39,7 +39,7 @@ Live connections work without WebSocket as well: they use Server-Sent Events. On
 
 | Option | What it's for |
 |---|---|
-| `telefunctions` | Your functions, if you use Telefunc <Link href="/install#without-transformer">without a plugin</Link> |
+| `telefunctions` | Your functions, if you use Telefunc <Link href="/start/object">without a plugin</Link> |
 | `client` | The <Link href="/createClient#server-side-rendering">`createClient()`</Link> client that calls them directly while your server renders a page |
 
 Cloudflare has <Link href="/stream/cloudflare#configuration">a few more</Link>.

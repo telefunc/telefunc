@@ -1,0 +1,136 @@
+import { Link } from '@brillout/docpress'
+
+In tRPC, you call functions on your server with their types, and you write no API. Telefunc has the same idea with less around it:
+
+| In tRPC | In Telefunc |
+|---|---|
+| A router | An object of functions |
+| `.query()`, `.mutation()` | A function |
+| `.input(z.string())` | `shield(z.string(), …)` |
+| `ctx` | `getContext()` |
+| `protectedProcedure` | A function that you call first |
+| `throw new TRPCError(…)` | `throw Abort(…)` |
+| `.subscription()` | A generator, or a live query |
+
+## Your router{#router}
+
+```ts ts-only
+// server/appRouter.ts with tRPC
+
+export const appRouter = router({
+  userById: publicProcedure
+    .input(z.string())
+    .query(async ({ input }) => await findUser(input)),
+  userCreate: publicProcedure
+    .input(z.object({ name: z.string() }))
+    .mutation(async ({ input }) => await createUser(input.name)),
+})
+
+export type AppRouter = typeof appRouter
+```
+
+```ts ts-only
+// telefunctions.ts with Telefunc
+// Environment: server
+
+export const telefunctions = {
+  onLoadUser: shield(z.string(), async (id) => await findUser(id)),
+  onCreateUser: shield(z.object({ name: z.string() }), async ({ name }) => await createUser(name)),
+}
+
+export type Telefunctions = typeof telefunctions
+```
+
+Your Zod schemas stay as they are, and a function can take several arguments: `shield(z.string(), z.number(), async (id, count) => …)`.
+
+## Your calls{#calls}
+
+```ts ts-only
+// With tRPC
+
+const trpc = createTRPCClient({
+  router: routerType<AppRouter>(),
+  links: [httpBatchLink({ url: '/trpc' })],
+})
+const user = await trpc.userById.query('42')
+await trpc.userCreate.mutate({ name: 'Alice' })
+```
+
+```ts ts-only
+// With Telefunc
+// Environment: client
+
+const api = createClient<Telefunctions>()
+const user = await api.onLoadUser('42')
+await api.onCreateUser({ name: 'Alice' })
+```
+
+With TanStack Query, use your function as the `queryFn`:
+
+```ts ts-only
+useQuery(trpc.userById.queryOptions('42')) // [!code --]
+useQuery({ queryKey: ['user', '42'], queryFn: () => api.onLoadUser('42') }) // [!code ++]
+```
+
+## Who's allowed{#permissions}
+
+```ts ts-only
+// With tRPC
+
+const protectedProcedure = t.procedure.use(({ ctx, next }) => {
+  if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' })
+  return next({ ctx: { user: ctx.user } })
+})
+```
+
+```ts ts-only
+// With Telefunc
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
+}
+```
+
+Call it first in each function that needs a user. See <Link href="/authentication" /> and <Link href="/permissions" />.
+
+## Your subscriptions{#subscriptions}
+
+Your generator stays the same:
+
+```ts ts-only
+// With tRPC
+
+onPostAdd: publicProcedure.subscription(async function* ({ signal }) {
+  for await (const [post] of on(events, 'add', { signal })) yield post
+})
+
+for await (const post of trpc.onPostAdd.subscribe()) show(post)
+```
+
+```ts ts-only
+// With Telefunc
+
+async *onPostAdd() {
+  const { signal } = getContext()
+  for await (const [post] of on(events, 'add', { signal })) yield post
+}
+
+for await (const post of api.onPostAdd()) show(post)
+```
+
+If the subscription only tells your page to load something again, you don't need it. End the query with <Link href="/live">`.live()`</Link>, and the page stays up to date:
+
+```ts ts-only
+onLoadPosts: async () => await db.select().from(posts).live()
+```
+
+## Move one function at a time
+
+tRPC and Telefunc run side by side, because each has a URL of its own. So start with one function, and move the others when you touch them:
+
+<Link href="/start/object" />

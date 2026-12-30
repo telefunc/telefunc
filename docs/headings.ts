@@ -56,6 +56,11 @@ const headings = [
     url: '/why-telefunc',
   },
   {
+    level: 2,
+    title: 'Coming from tRPC',
+    url: '/trpc',
+  },
+  {
     level: 4,
     title: 'Build an app',
   },
@@ -63,6 +68,12 @@ const headings = [
     level: 2,
     title: 'Get started',
     url: '/start',
+  },
+  {
+    level: 2,
+    title: 'Functions in one object',
+    url: '/start/object',
+    sectionTitles: ['On a server of your own', 'Add-on packages'],
   },
   {
     level: 2,
@@ -239,12 +250,6 @@ const headings = [
     title: 'Integrations',
     titleIcon: iconPlug,
     color: '#ff9d2e',
-  },
-  {
-    level: 2,
-    title: 'Your own backend',
-    url: '/install',
-    sectionTitles: ['Add-on packages'],
   },
   {
     level: 4,
