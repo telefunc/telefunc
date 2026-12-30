@@ -34,6 +34,16 @@ for (const { host, version } of stores) {
       await other.unsubscribe()
     })
 
+    it('releases the listener when the last subscription ends before LISTEN', async () => {
+      const server = backend(pool(host))
+      const listener = await server.connection.listen()
+      const close = vi.spyOn(listener, 'close')
+      const sub = server.subscribe({ key: 'cancel', kind: 'text' }, { deliver() {} }, 'here')
+      await Promise.resolve()
+      await sub.unsubscribe()
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+    })
+
     const options = { host, username: 'postgres', password: 'test' }
     for (const [name, client] of [
       ['postgres.js 3', () => postgres3({ ...options, transform: postgres3.camel })],

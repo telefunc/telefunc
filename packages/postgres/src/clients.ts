@@ -19,7 +19,7 @@ type Clients = {
   open(hooks?: Hooks): Promise<Session>
 }
 
-const POOL_SIZE = 2
+const POOL_SIZE = 4
 
 function clients(app: AppClient): Clients {
   const message = 'Pass a pg.Pool or the sql client returned by postgres() to installPostgres().'

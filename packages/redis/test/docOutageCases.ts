@@ -144,13 +144,16 @@ while (!(await app.exists('done:' + id))) await sleep(10)`,
         await vi.waitFor(() => expect(closes.size).toBe(2), 10_000)
         const told = Object.fromEntries(closes)
         const again = await openAtPage(at.admin, id, 'text')
-        const text = again.getText().toString()
-        await close(again)
-        await at.admin.set(`done:${id}`, '')
-        await elsewhere
-
-        expect(told).toEqual({ page: 'NetworkError', server: 'NetworkError' })
-        expect([again === page, text.includes('milk milk')]).toEqual([true, true])
+        try {
+          expect(told).toEqual({ page: 'NetworkError', server: 'NetworkError' })
+          expect(again === page).toBe(true)
+          // If this server becomes host again, the others answer its request for edits after it opens.
+          await vi.waitFor(() => expect(again.getText().toString()).toContain('milk milk'))
+        } finally {
+          await close(again)
+          await at.admin.set(`done:${id}`, '')
+          await elsewhere
+        }
       }, 60_000)
     }
   })

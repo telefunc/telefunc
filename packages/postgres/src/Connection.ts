@@ -24,12 +24,15 @@ function failure(error: unknown, writing = false): BackendError {
         'GRANT CREATE ON DATABASE your_database TO your_role;\nCREATE SCHEMA telefunc AUTHORIZATION your_role;',
     )
   }
+  // Invalid authorization or database name.
   if (code.startsWith('28') || code === '3D000') return usageError('Check the Postgres database, user and password.')
   if (code === '0A000') return usageError(DIRECT)
   const group = code.slice(0, 2)
+  // Transaction rollback, insufficient resources, lock unavailable, cancellation or read-only transaction.
   if (['40', '53', '55'].includes(group) || code === '57014' || code === '25006') {
     return new BackendError({ code: 'unavailable', outcome: 'not-run', message: 'Postgres is busy or read-only.' })
   }
+  // Connection failures and server shutdown can leave a write's outcome unknown.
   if (code.length === 5 && group !== '08' && group !== '57' && code !== 'EPIPE') {
     return new BackendError({ code: 'failed', outcome: 'not-run', message: `Postgres refused a statement (${code}).` })
   }

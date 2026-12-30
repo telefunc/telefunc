@@ -206,7 +206,7 @@ class Subscriptions {
       this.changed = false
       if (!this.byChannel.size) {
         this.dirty.clear()
-        if (this.listening.size) this.connection.disconnect()
+        this.connection.disconnect()
         break
       }
       try {
@@ -335,8 +335,8 @@ class Subscriptions {
       for (const frame of page.messages) this.deliver(frame, matches.get(frame.id + frame.kind) ?? [])
       if (!page.more) {
         for (const lane of page.lanes) this.finish(lane, matches.get(lane.id + lane.kind) ?? [])
+        return
       }
-      if (!page.more) return
     }
   }
 
