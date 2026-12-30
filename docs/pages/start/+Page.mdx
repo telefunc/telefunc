@@ -37,7 +37,7 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-This is for Next.js 16.4 or later. With an earlier version, use webpack.
+This is for Next.js 16.4 or later. With 16.0 to 16.3, add `--webpack` to `next dev` and `next build`.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -211,10 +211,14 @@ const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
 export default [telefuncMiddleware]
 ```
 
-This is for Solid 2. SolidStart takes the same middleware, wrapped in its `createMiddleware()`.
+This is for Solid 2.
 :::
 
 :::Choice{id="Astro"}
+```shell
+npx astro add node react
+```
+
 ```js
 // astro.config.mjs
 
@@ -252,6 +256,10 @@ Show the component you write in step 3 with `client:load`, so that it runs in th
 :::Choice{id="Vike"}
 For a new app, select Telefunc on [vike.dev/new](https://vike.dev/new), and go on with step 2. In an app you already have:
 
+```shell
+npm install hono @vikejs/hono
+```
+
 ```ts
 // vite.config.ts
 
@@ -287,7 +295,7 @@ export default { fetch: app.fetch }
 :::
 
 :::Choice{id="Angular"}
-Angular builds your app with a compiler of its own, so you list your functions in an object. Follow <Link href="/angular" />, and go on with <Link href="/authentication" />.
+Follow <Link href="/angular" /> instead of the steps below, because Angular builds your app with a compiler of its own. Then go on with <Link href="/authentication" />.
 :::
 
 :::Choice{id="Vite"}
@@ -326,8 +334,7 @@ export default {
 `npm run build` builds your page and your server together. `node .output/server/index.mjs` starts them.
 :::
 
-- **Starting a new app?** [vike.dev/new](https://vike.dev/new) creates one with Telefunc set up.
-- **Is your backend an app of its own,** with Hono, Express or NestJS for example? <Link href="/install">Add Telefunc to your backend</Link>.
+If your backend is an app of its own, with Hono, Express or NestJS for example, <Link href="/install">add Telefunc to your backend</Link>.
 
 ## 2. Write a function for your server {#your-first-function}
 
@@ -378,10 +385,9 @@ export default function TodoList() {
 
   return (
     <form action={add}>
-      <h1>My to-dos</h1>
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
-      <ul style={{ width: 'fit-content', margin: '1em auto', textAlign: 'left' }}>
+      <ul>
         {todos.map((todo, i) => <li key={i}>{todo}</li>)}
       </ul>
     </form>

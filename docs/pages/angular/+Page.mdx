@@ -19,13 +19,16 @@ import { z } from 'zod'
 
 const todos = ['Buy milk']
 
-export const telefunctions = {
-  onLoad: async () => todos,
-  onNewTodo: shield(z.string(), async (text) => {
-    todos.push(text)
-    return todos
-  }),
+async function onLoad() {
+  return todos
 }
+
+const onNewTodo = shield(z.string(), async (text) => {
+  todos.push(text)
+  return onLoad()
+})
+
+export const telefunctions = { onLoad, onNewTodo }
 export type Telefunctions = typeof telefunctions
 ```
 
@@ -126,16 +129,17 @@ import { z } from 'zod'
 import { getSignedInUser } from './getSignedInUser'
 import { db } from './prisma/db'
 
-export const telefunctions = {
-  onLoad: async () => {
-    const user = getSignedInUser()
-    return await db.orm.public.Todo.where({ userId: user.id }).all().live()
-  },
-  onNewTodo: shield(z.string(), async (text) => {
-    const user = getSignedInUser()
-    return await db.orm.public.Todo.create({ text, userId: user.id })
-  }),
+async function onLoad() {
+  const user = getSignedInUser()
+  return await db.orm.public.Todo.where({ userId: user.id }).all().live()
 }
+
+const onNewTodo = shield(z.string(), async (text) => {
+  const user = getSignedInUser()
+  return await db.orm.public.Todo.create({ text, userId: user.id })
+})
+
+export const telefunctions = { onLoad, onNewTodo }
 export type Telefunctions = typeof telefunctions
 ```
 

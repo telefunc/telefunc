@@ -120,10 +120,9 @@ export default function TodoList() {
 
   return (
     <form action={(form) => onNewTodo(String(form.get('text')))}>
-      <h1>My to-dos</h1>
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
-      <ul style={{ width: 'fit-content', margin: '1em auto', textAlign: 'left' }}>
+      <ul>
         {todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}
       </ul>
     </form>

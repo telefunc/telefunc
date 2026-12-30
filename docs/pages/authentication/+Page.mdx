@@ -26,11 +26,17 @@ declare global {
 }
 ```
 
-Later, ask your auth library there. With [Better Auth](https://better-auth.com), for example:
+Save it in the folder with your app's code: `src/`, `app/` in React Router and Nuxt, or the project's folder in Next.js and Vike.
+
+Later, ask your auth library. With [Better Auth](https://better-auth.com), for example:
 
 ```ts ts-only
-const session = await auth.api.getSession({ headers })
-return session?.user ?? null
+import { auth } from './better-auth'
+
+export async function getUser(headers: Headers) {
+  const session = await auth.api.getSession({ headers })
+  return session?.user ?? null
+}
 ```
 
 ## 2. Hand it to your functions
@@ -56,16 +62,16 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-When a Server Component calls your functions, hand it the user there:
+A Server Component can call the same functions. Hand it the user there:
 
 ```tsx ts-only
-// app/page.tsx
+// app/todos/page.tsx
 // Environment: server
 
 import { headers } from 'next/headers'
 import { provideTelefuncContext } from 'telefunc'
-import { getUser } from '../auth'
-import { onLoad } from './TodoList.telefunc'
+import { getUser } from '../../auth'
+import { onLoad } from '../TodoList.telefunc'
 
 export default async function Page() {
   const user = await getUser(await headers())
@@ -155,7 +161,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
-import { getUser } from '../auth'
+import { getUser } from '../../app/auth'
 
 export default defineNitroPlugin(({ h3App }) => {
   const { handler } = h3App
@@ -273,20 +279,32 @@ export default {
 ```
 :::
 
-## 3. Use it in a function
+## 3. Use it in your functions
 
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc'
+import { getContext } from 'telefunc' // [!code ++]
+
+const todos = ['Buy milk']
 
 export async function onLoad() {
-  const { user } = getContext() // [!code highlight]
-  return user ? [`${user.name}: buy milk`] : []
+  const { user } = getContext() // [!code ++]
+  if (!user) return [] // [!code ++]
+  return todos.map((todo) => `${user.name}: ${todo}`) // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  todos.push(text)
+  return onLoad() // [!code highlight]
 }
 ```
 
-Reload your page: the to-do starts with "Test user". The page never says who it is, so nobody can pretend to be someone else.
+:::Choice{id="Angular"}
+In Angular, these two functions are in `src/telefunctions.ts`.
+:::
+
+Reload your page: each to-do starts with "Test user". Your server says who it is, not the page, so nobody can pretend to be someone else.
 
 Next, <Link href="/permissions">let people change only their own to-dos</Link>.
