@@ -1,8 +1,4 @@
-import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/cloudflare'
-
-// A page draws 1 MB at once at most, see `limits.ts`
-config.maxPayloadSize = '1m'
 
 const telefunc = new Telefunc({
   context: (request) => ({ ip: request.headers.get('cf-connecting-ip') ?? 'local' }),

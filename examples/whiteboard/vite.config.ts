@@ -12,6 +12,6 @@ const excalidrawFonts = viteStaticCopy({
 
 export default defineConfig({
   plugins: [react(), telefunc(), cloudflare(), excalidrawFonts],
-  // Excalidraw's `tunnel-rat` imports React without declaring it, so it can get another version
+  // TODO: remove once https://github.com/pmndrs/tunnel-rat/issues/24 is fixed
   resolve: { dedupe: ['react'] },
 })
