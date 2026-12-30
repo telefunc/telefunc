@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ShieldValidationError } from '../../../../shared/ShieldValidationError.js'
 import { assert } from '../../../../utils/assert.js'
 import { toPosixPath } from '../../../../utils/path.js'
+import type { Telefunction } from '../../../server/types.js'
 import { config } from '../../../server/serverConfig.js'
 import { checkCall } from '../../../server/shield/checkCall.js'
 import { ValueShield } from '../../../server/shield/ValueShield.js'
@@ -18,7 +20,7 @@ import { generateShields } from './generateShields.js'
 const telefuncId = { telefunctionName: 'onCall' }
 config.log = { shieldErrors: false }
 
-function check(telefunction: Function, ...args: unknown[]) {
+function check(telefunction: Telefunction, ...args: unknown[]) {
   return checkCall({ telefunction, args, telefuncId, shields: new Map() })
 }
 
@@ -41,18 +43,18 @@ for (const [i, example] of examples.entries()) {
   it(name, async () => {
     const { onCall, default: calls } = await load(file)
     expect((await diagnostics(file)).map(({ text }) => text)).toEqual([])
-    const lists = calls((...args: unknown[]) => args)
+    const lists = await calls((...args: unknown[]) => args)
     for (const args of lists.slice(0, accepted.length)) await check(onCall, ...args)
     for (const args of lists.slice(accepted.length)) await expect(check(onCall, ...args)).rejects.toThrow(ShieldRefusal)
   })
 }
 
-it('lets a page keep undeclared fields when it edits a value of a package', async () => {
+it('checks what a page sends to a value of a package, without its undeclared fields', async () => {
   write(
     'marker.telefunc.ts',
     `import type { TELEFUNC_SHIELDS } from '../node/shared/transformer/shields/compiler/shieldKey.js'
 type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }
-type Data = { user: User; roles?: { name: string }[] }
+type Data = { user: User; roles?: Map<string, { name: string }> }
 type Doc = { readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never } }
 export async function onCall(doc: Doc) {}`,
   )
@@ -63,24 +65,13 @@ export async function onCall(doc: Doc) {}`,
   valueShield.check('ack', undefined)
   expect(() => valueShield.check('ack', 1)).toThrow(ShieldRefusal)
   expect(() => valueShield.check('empty', undefined)).toThrow(ShieldRefusal)
-  const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
-  const previous = {
-    user: guest,
-    roles: [
-      { name: 'a', id: 1 },
-      { name: 'b', id: 2 },
-    ],
-    id: 1,
-  }
-  const edit = (change: object) => valueShield.checkChange('data', { ...previous, ...change }, previous)
-  edit({ user: { ...guest, at: { x: 2 } } })
-  edit({ user: { ...guest, kind: 'host', at: { y: 1 } } })
-  edit({ roles: [{ name: 'c', id: 2 }, { name: 'd' }] })
-  expect(() => edit({ id: 2 })).toThrow(ShieldRefusal)
-  expect(() => edit({ user: { ...guest, isAdmin: true } })).toThrow(ShieldRefusal)
-  expect(() => edit({ roles: [{ name: 'c', id: 3 }] })).toThrow(ShieldRefusal)
-  expect(() => edit({ user: { ...guest, kind: 'host' } })).toThrow(ShieldRefusal)
-  expect(() => valueShield.check('data', previous)).toThrow(ShieldRefusal)
+  const roles = new Map([['a', { name: 'admin', id: 1 }]])
+  const data = { user: { kind: 'guest', at: { x: 1, y: 2 } }, roles, id: 1 }
+  expect(valueShield.check('data', data)).toEqual({
+    user: { kind: 'guest', at: { x: 1 } },
+    roles: new Map([['a', { name: 'admin' }]]),
+  })
+  expect(() => valueShield.check('data', { user: { kind: 'host', at: { x: 1 } } })).toThrow(ShieldRefusal)
 })
 
 describe('types that stop the build', () => {
@@ -155,20 +146,20 @@ it('reads a file again after a type that it imports was edited, broken or fixed'
   write('todo.ts', `export interface Todo { id: number }`)
   write('edited.telefunc.ts', `import type { Todo } from './todo'\nexport async function onSave(todo: Todo) {}`)
   const dependencies: string[] = []
-  const { onSave } = await load('edited.telefunc.ts', dependencies)
+  let api = await load('edited.telefunc.ts', dependencies)
   expect(dependencies).toContain(path.posix.join(app.root, 'todo.ts'))
-  await check(onSave, { id: 1 })
+  await check(api.onSave, { id: 1 })
 
   write('todo.ts', `export interface Todo { id: number; text: string }`)
-  await load('edited.telefunc.ts')
-  await expect(check(onSave, { id: 1 })).rejects.toThrow(ShieldRefusal)
-  await check(onSave, { id: 1, text: 'a' })
+  api = await load('edited.telefunc.ts')
+  await expect(check(api.onSave, { id: 1 })).rejects.toThrow(ShieldRefusal)
+  await check(api.onSave, { id: 1, text: 'a' })
 
   fs.rmSync(path.posix.join(app.root, 'todo.ts'))
   await expect(generate('edited.telefunc.ts')).rejects.toThrow("Cannot find module './todo'")
   write('todo.ts', `export interface Todo { text: string }`)
-  await load('edited.telefunc.ts')
-  await check(onSave, { text: 'a' })
+  api = await load('edited.telefunc.ts')
+  await check(api.onSave, { text: 'a' })
 })
 
 it('watches files that declare global types', async () => {
@@ -177,15 +168,15 @@ it('watches files that declare global types', async () => {
   write('member.ts', 'declare global { interface Member { role: Role } }\nexport {}')
   write('member.telefunc.ts', 'export async function onSave(member: Member) {}')
   const dependencies: string[] = []
-  const { onSave } = await load('member.telefunc.ts', dependencies)
-  await check(onSave, { role: 'user' })
+  let api = await load('member.telefunc.ts', dependencies)
+  await check(api.onSave, { role: 'user' })
   for (const file of ['role.ts', 'member.ts', 'global.d.ts']) {
     expect(dependencies).toContain(path.posix.join(app.root, file))
   }
   expect(dependencies).not.toContain(path.posix.join(app.root, 'member.telefunc.ts'))
   write('role.ts', "declare global { type Role = 'admin' }\nexport {}")
-  await load('member.telefunc.ts')
-  await expect(check(onSave, { role: 'user' })).rejects.toThrow(ShieldRefusal)
+  api = await load('member.telefunc.ts')
+  await expect(check(api.onSave, { role: 'user' })).rejects.toThrow(ShieldRefusal)
 })
 
 it('reads a package again when it regenerates its types', async () => {
@@ -198,20 +189,20 @@ it('reads a package again when it regenerates its types', async () => {
   write(file, "export type Id = 'after'")
   write('user.telefunc.ts', "import type { Id } from 'client'\nexport async function onSave(id: Id) {}")
   const dependencies: string[] = []
-  const { onSave } = await load('user.telefunc.ts', dependencies)
+  await load('user.telefunc.ts', dependencies)
   expect(dependencies).toContain(path.posix.join(app.root, file))
-  await load('user.telefunc.ts')
-  await check(onSave, 'after')
+  let api = await load('user.telefunc.ts')
+  await check(api.onSave, 'after')
   write(file, "export type Id = 'latest'")
-  await load('user.telefunc.ts')
-  await check(onSave, 'latest')
-  await expect(check(onSave, 'after')).rejects.toThrow(ShieldRefusal)
+  api = await load('user.telefunc.ts')
+  await check(api.onSave, 'latest')
+  await expect(check(api.onSave, 'after')).rejects.toThrow(ShieldRefusal)
 })
 
 it('reads a file again that was saved while TypeScript was reading it', async () => {
   write('imported/id.ts', 'export type Id = number')
   write('raced.telefunc.ts', `import type { Id } from './imported/id'\nexport async function onSave(id: Id) {}`)
-  const { onSave } = await load('raced.telefunc.ts')
+  await load('raced.telefunc.ts')
   // TypeScript has read the files once our own types are looked up in the program.
   const read = NamedTypes.load
   vi.spyOn(NamedTypes, 'load').mockImplementationOnce((...args) => {
@@ -220,11 +211,11 @@ it('reads a file again that was saved while TypeScript was reading it', async ()
   })
   onTestFinished(() => void vi.restoreAllMocks())
   write('imported/id.ts', 'export type Id = string')
-  await load('raced.telefunc.ts')
-  await check(onSave, 'a')
-  await load('raced.telefunc.ts')
-  await check(onSave, true)
-  await expect(check(onSave, 'a')).rejects.toThrow(ShieldRefusal)
+  let api = await load('raced.telefunc.ts')
+  await check(api.onSave, 'a')
+  api = await load('raced.telefunc.ts')
+  await check(api.onSave, true)
+  await expect(check(api.onSave, 'a')).rejects.toThrow(ShieldRefusal)
 })
 
 it('reads a telefunc file again that was deleted and comes back', async () => {
@@ -302,11 +293,11 @@ describe('tsconfig.json', () => {
       `import type { User } from './user'\nexport async function onSave(user: User) {}`,
     )
     await load('shop/legacy/signup.telefunc.ts')
-    const { onSave } = await load('shop/src/save.telefunc.ts')
-    await expect(check(onSave, { name: 'Jo' })).rejects.toThrow(ShieldRefusal)
+    let api = await load('shop/src/save.telefunc.ts')
+    await expect(check(api.onSave, { name: 'Jo' })).rejects.toThrow(ShieldRefusal)
     include('src')
-    await load('shop/src/save.telefunc.ts')
-    await check(onSave, { name: 'Jo' })
+    api = await load('shop/src/save.telefunc.ts')
+    await check(api.onSave, { name: 'Jo' })
   })
 
   it('keeps optional and nullable values when the app disables strictNullChecks', async () => {
@@ -332,8 +323,8 @@ describe('tsconfig.json', () => {
     fs.writeFileSync(`${geo}/index.d.ts`, 'declare type Point = { latitude: number }')
     const telefuncFile = `${root}/point.telefunc.ts`
     fs.writeFileSync(telefuncFile, 'export async function onSave(point: Point) {}')
-    const exportList = [{ exportName: 'onSave', localName: null }]
-    expect(await generateShields({ telefuncFile, exportList, app: { root, extensions: [] } })).toContain('latitude')
+    const table = await generateShields({ telefuncFile, app: { root, extensions: [] } })
+    expect(table?.json).toContain('latitude')
   })
 })
 
@@ -358,7 +349,9 @@ it.each([
 ])(
   'honors config.shield from the build for $file (dev $isDev)',
   async ({ file, parameter, isDev, setting, enabled }) => {
-    const src = `const save = async (${parameter}) => {}\nexport { save as onSave }`
+    const src = `const save = async (${parameter}) => id
+export { save as onSave }
+export async function onCopy() { return save('a') }`
     write(file, src)
     onTestFinished(() => void (config.shield = true))
     config.shield = setting
@@ -366,12 +359,15 @@ it.each([
     const transformed = await transformTelefuncFileServerSide(src, id, { root: app.root, isDev })
     config.shield = true
     assert(transformed)
-    const { onSave } = await importCode(transformed.code)
+    const { onSave, onCopy } = await importCode(transformed.code)
     if (enabled) {
       await check(onSave, 1)
+      expect(await onSave(1)).toBe(1)
       await expect(check(onSave, 'a')).rejects.toThrow(ShieldRefusal)
+      await expect(onCopy()).rejects.toThrow(ShieldValidationError)
     } else {
       await check(onSave, 'a')
+      expect(await onCopy()).toBe('a')
     }
   },
 )

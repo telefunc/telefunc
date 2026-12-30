@@ -40,7 +40,7 @@ async function recreated(id: string) {
 async function after(id: string) {
   const head = await getRoomPlane().direct.reads.readHead(id)
   const room = await Room.get(id).then(
-    (got) => ({ name: got.meta.name, closed: got.isClosed }),
+    (got) => ({ name: got?.meta.name, closed: got?.isClosed }),
     (error: unknown) => String(error),
   )
   const participants = await Room.getParticipants(id).then(

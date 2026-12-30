@@ -597,7 +597,7 @@ await ana.leave()`,
         await Room.publish(id, 'missed')
         at.subscriber.to(at.host)
         await vi.waitFor(() => expect(closes).toEqual(['NetworkError']), { timeout: 10_000 })
-        await Room.host(await Room.get(id), run)
+        await Room.host(await Room.getOrCreate(id), run)
         await vi.waitFor(() => expect(ran).toEqual([{}, { score: 7 }]), { timeout: 10_000 })
       } finally {
         config.broadcast = {}
@@ -710,7 +710,7 @@ await visitor.leave()`,
       const at = await rows.reached(store)
       const id = `outage-${i}-quiet`
       await Room.create(id)
-      const view = await Room.get(id)
+      const view = await Room.getOrCreate(id)
       const topics: unknown[] = []
       const stop = view.onChange(() => topics.push(view.snapshot().meta.topic))
       await Room.setMeta(id, { topic: 'before' })
@@ -739,7 +739,7 @@ await visitor.leave()`,
       const id = `outage-${i}-opened`
       await Room.create(id, { meta: { topic: 'before' } })
       const first = await joinedByAnotherServer(at.host, id)
-      const view = await Room.get(id)
+      const view = await Room.getOrCreate(id)
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
         at.subscriber.to('')

@@ -1,4 +1,4 @@
-export { callFromServer }
+export { wrapTelefunction }
 
 import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { addAsyncGeneratorMethods } from '../../../utils/addAsyncGeneratorMethods.js'
@@ -6,14 +6,25 @@ import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { formatIssues } from './ShieldRefusal.js'
-import { validateArguments, type Validated } from './schema/validateArguments.js'
-import type { UserShield } from './userShield.js'
+import type { Validated } from './schema/validateArguments.js'
+import { checkArguments, getTelefunctionType, telefunctionShields, type Shield } from './telefunction.js'
 
-/** Calls a telefunction that has a `shield()` as the server's own code does. */
-function callFromServer({ handler, schemas }: UserShield, args: unknown[]): unknown {
+// The server passes functions and channels directly, without reviving them from a request.
+const fromServer = { has: () => true }
+
+function wrapTelefunction(shield: Shield) {
+  const telefunction = (...args: unknown[]) => callFromServer(shield, args)
+  telefunctionShields.set(telefunction, shield)
+  return telefunction
+}
+
+/** The server's own call starts in the caller's context. */
+function callFromServer(shield: Shield, args: unknown[]) {
+  const { handler, schemas } = shield
   let pending: Promise<unknown>
   try {
-    const validated = validateArguments(schemas, args)
+    const type = getTelefunctionType(shield)?.getShield('args')
+    const validated = checkArguments({ args, schemas, type, isUnchecked: shield.types === false, shielded: fromServer })
     if (!isPromise(validated)) {
       const accepted = getAccepted(validated)
       const result = handler(...accepted)

@@ -149,7 +149,7 @@ describe.runIf(runs)('the value that numbers a room meta update', () => {
         const answer = await replacing
         const unchanged = isDeepStrictEqual(await snapshot(admin), before)
         const commits = write.commits.slice(seeded)
-        const meta = Object.keys((await Room.get(id)).meta)
+        const meta = Object.keys((await Room.get(id))?.meta ?? {})
 
         expect({ answer, unchanged, commits, meta }).toEqual({
           answer: expect.objectContaining({ class: 'RoomError', message: `Room is closed: ${id}` }),
@@ -168,7 +168,7 @@ describe.runIf(runs)('the value that numbers a room meta update', () => {
         await Room.setMeta(id, { seed: 's' })
         write.release()
         const answer = await replacing
-        const meta = Object.keys((await Room.get(id)).meta)
+        const meta = Object.keys((await Room.get(id))?.meta ?? {})
 
         expect({ answer, seqs: write.commits.map(({ seq }) => seq), meta }).toEqual({
           answer: 'resolved',

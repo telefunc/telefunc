@@ -338,7 +338,7 @@ doc.onError(() => toast('Your last change was undone'))
 
 ## Close a document
 
-On the server, `Doc.close()` closes one document for everyone, and `Room.close()` closes a room with all its documents. Both save outstanding changes first. If that fails, they throw, and everything stays open. Wait for them before you delete a row:
+On the server, `Doc.close()` closes one document for everyone, and `Room.close()` closes a room with all its documents. Both save outstanding changes first. If a document can't be saved, they throw and leave it open. Wait for them before you delete a row:
 
 ```ts ts-only
 // Editor.telefunc.ts

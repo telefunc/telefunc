@@ -23,7 +23,7 @@ import {
   type SubjectMessage,
 } from './shared.js'
 
-/** The type of what a page sends for a Subject or an Observable: `shield.refuses('next', value)` checks it. No value has
+/** The type of what a page sends for a Subject or an Observable: `shield.read('next', value)` checks it. No value has
  *  the field: only the types are read, when the server is built. */
 declare module 'rxjs' {
   interface Subject<T> {

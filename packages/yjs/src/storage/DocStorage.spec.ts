@@ -39,3 +39,33 @@ test('an edit made during a save is saved right after it, once the last page lef
   await saving
   expect(saved).toEqual(['Milk', 'Milk, eggs'])
 }, 1_000)
+
+test('a doc that the app deleted stays deleted, also one that was new when it was opened', async () => {
+  const doc = new Y.Doc()
+  let stored: Uint8Array | null = null
+  let isDeleted = false
+  const store = new AppStore({
+    load: () => stored,
+    save(bytes) {
+      stored = bytes
+    },
+  })
+  const storage = new DocStorage(doc, store, {
+    isSaver: () => true,
+    mayStillSave: async () => true,
+    onOutdatedSave() {},
+    onDeleted: () => (isDeleted = true),
+  })
+  const save = async (text: string) => {
+    doc.getText().insert(0, text)
+    storage.changed()
+    await storage.saveNow()
+  }
+
+  await storage.load()
+  await save('Milk')
+  expect(stored).not.toBe(null)
+  stored = null
+  await save('eggs, ')
+  expect({ stored, isDeleted }).toEqual({ stored: null, isDeleted: true })
+}, 1_000)

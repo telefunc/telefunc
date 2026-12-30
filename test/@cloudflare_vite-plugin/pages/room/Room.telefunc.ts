@@ -40,7 +40,7 @@ import { Broadcast, BroadcastChannel, onBug } from 'telefunc'
 import { Room, type RoomOptions } from '@telefunc/room'
 import { getRoomPlane, type CellsBeside, type CellsRead } from '@telefunc/room/backend'
 import { authorityCalls, authorityClocks, type AuthorityCall } from './authorityCalls'
-import { entryOf } from '../../../checked'
+import { entryOf, present } from '../../../checked'
 
 async function onRoomRoundTrip() {
   const id = `telefunction-${crypto.randomUUID()}`
@@ -106,7 +106,7 @@ async function onListen(id: string, page: string) {
 }
 
 async function onPublishFrom(id: string, message: string) {
-  const room = await Room.get(`sessions:${id}`)
+  const room = present(await Room.get(`sessions:${id}`), 'the room')
   await (await room.join()).publish(message)
   await Broadcast.publish(`sessions:${id}`, message)
 }
@@ -117,7 +117,7 @@ async function onReceived(id: string, page: string) {
 
 /** A participant of the page's session shows the page's name as its presence. */
 async function onSetPresence(id: string, page: string) {
-  const room = await Room.get(`sessions:${id}`)
+  const room = present(await Room.get(`sessions:${id}`), 'the room')
   const me = await room.join()
   me.setPresence({ page })
 }
@@ -138,7 +138,7 @@ async function onFollowEmptied(id: string) {
 
 /** The room's one participant joins and leaves. */
 async function onEmpty(id: string) {
-  const room = await Room.get(`emptied:${id}`)
+  const room = present(await Room.get(`emptied:${id}`), 'the room')
   await (await room.join()).leave()
 }
 
@@ -174,7 +174,7 @@ async function onRetainLarge() {
   const member = await room.join()
   const frame = new Uint8Array(3 * 1024 * 1024).map((_, i) => i % 251)
   await member.publishBinary(frame, { retain: true })
-  const late = await Room.get(id)
+  const late = present(await Room.get(id), 'the room')
   const { promise, resolve } = Promise.withResolvers<Uint8Array>()
   late.subscribeBinary((data) => resolve(data))
   const replayed = await promise
@@ -202,7 +202,7 @@ const heldViews = new Map<string, Room>()
 /** A view of a new room, which the page subscribes once another session closed the room. */
 async function onHoldView(id: string) {
   await Room.create(`held:${id}`)
-  heldViews.set(id, await Room.get(`held:${id}`))
+  heldViews.set(id, present(await Room.get(`held:${id}`), 'the room'))
 }
 
 async function onCloseHeld(id: string) {
@@ -227,9 +227,9 @@ async function onMetaKeyOrder() {
   const id = `meta-order:${crypto.randomUUID()}`
   await Room.create(id, { meta: { b: 1, a: 2 } })
   await Room.updateMeta(id, { c: 3, a: 4 })
-  const merged = (await Room.get(id)).meta
+  const merged = present(await Room.get(id), 'the room').meta
   await Room.setMeta(id, { z: 1, y: 2 })
-  const replaced = (await Room.get(id)).meta
+  const replaced = present(await Room.get(id), 'the room').meta
   await Room.close(id)
   return { merged: Object.entries(merged), replaced: Object.entries(replaced) }
 }
@@ -259,7 +259,7 @@ async function onTwoRoutes() {
   const id = `two-routes:${crypto.randomUUID()}`
   const room = await Room.create(id)
   const alice = await room.join({ meta: { name: 'Alice' } })
-  const view = await Room.get(id)
+  const view = present(await Room.get(id), 'the room')
   const aliceHere = view.getParticipant(alice.id)
   if (aliceHere === null) throw new Error(`${id}'s view has no Alice`)
   const heard: Record<'everyTrack' | 'everyMember', string[]> = { everyTrack: [], everyMember: [] }
@@ -339,7 +339,7 @@ async function onJoinRefused() {
   )
   const next = await room.join({ meta: { name: 'next' } })
   await next.leave()
-  const members = (await Room.get(roomId)).count
+  const members = present(await Room.get(roomId), 'the room').count
   await Room.close(roomId)
   return { ...outcome, members, seen }
 }
@@ -420,7 +420,7 @@ async function onMetaUpdateOutcome(length: number) {
   return inNewRoom(async (_room, id) => {
     await Room.setMeta(id, { seed: 's' })
     const told = await outcomeOf(Room.updateMeta(id, { ['k'.repeat(1000)]: 'v'.repeat(length) }))
-    const keys = Object.keys((await Room.get(id)).meta)
+    const keys = Object.keys(present(await Room.get(id), 'the room').meta)
     return { told, keys, nextUpdate: await outcomeOf(Room.updateMeta(id, { n: '1' })) }
   })
 }

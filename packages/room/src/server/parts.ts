@@ -1,13 +1,15 @@
 export { openPart, closePart, roomIncarnationOf }
 
-// What `__internalServer.ts` calls once Room's server code is loaded.
+// What a package built on Room keeps in a room beside its people (`RoomPart`).
 
 import { getRoomPlane } from '../backend/plane.js'
+import { isRoomError } from '../shared/RoomError.js'
 import { assertUsage } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { RoomIncarnationId } from './common/protocol.js'
 import type { PartOwner, RoomPart } from './lifecycle/RoomPart.js'
-import type { RoomReplica } from './RoomReplica.js'
+import { openConfig } from './lanes/lanes.js'
+import { RoomReplica } from './RoomReplica.js'
 import { ServerRoom } from './room.js'
 import * as store from './store/part.js'
 assertIsNotBrowser()
@@ -16,9 +18,20 @@ function openPart(room: unknown, name: string, owner: PartOwner): Promise<RoomPa
   return replicaOf(room).openPart(name, owner)
 }
 
-function closePart(room: unknown, name: string): Promise<void> {
-  const { incarnation } = replicaOf(room)
-  return store.closePart(getRoomPlane().direct, incarnation, name)
+/** Closes the part `name` of the room `id`, unless it can't be saved: it throws then. Without that room, nobody has it
+ *  open. */
+async function closePart(id: string, name: string): Promise<void> {
+  const { direct } = getRoomPlane()
+  const config = openConfig(await direct.reads.readHead(id))
+  if (config === null) return
+  try {
+    await RoomReplica.of(config.inc)?.handInParts(name)
+    await store.savePart(direct, { id, inc: config.inc }, name)
+    await store.closePart(direct, { id, inc: config.inc }, name)
+  } catch (error) {
+    // A room that closed took its parts with it
+    if (!isRoomError(error)) throw error
+  }
 }
 
 function roomIncarnationOf(room: unknown): RoomIncarnationId {

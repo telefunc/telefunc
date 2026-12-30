@@ -6,7 +6,7 @@ import type { Check } from './Check.js'
 import type { Part, Type } from './Type.js'
 
 /** Each object can appear under several types, or contain itself. Visit each pair once. */
-function* walk(type: Type, value: unknown, check?: Check): Generator<Part> {
+function* walk(type: Type, value: unknown, check: Check): Generator<Part> {
   const seen = new Map<Type, Set<unknown>>()
   // Not recursive: a page can nest a value deeper than the call stack is.
   const pending: Part[] = [[type, value]]

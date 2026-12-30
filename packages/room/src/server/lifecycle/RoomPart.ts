@@ -9,15 +9,18 @@ import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '../lanes/LaneSubscription.js'
 import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
-import type { RoomReplica } from '../RoomReplica.js'
 import { PART_SAVE_MS } from '../common/constants.js'
+import { reportRoomError } from '../common/reportRoomError.js'
 import { partCellKey } from '../store/cells.js'
-import { readPart, releasePart, takePart } from '../store/part.js'
+import { answerPart, closePart, readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
 
 /** Why a part ended here: `closePart()`, the room closed, or messages of its lane are gone. */
 type PartEnd = 'closed' | 'room-closed' | 'failed'
+
+/** Every server hears why a part can't be saved, and an ORM's message may hold what it was to save. */
+const REFUSED_MAX_LENGTH = 1_000
 
 /** The package that has a part open here, told what happens to it. */
 interface PartOwner {
@@ -26,6 +29,10 @@ interface PartOwner {
   /** Another server hosts the part, this one does, or nobody. */
   onHostChange(): void
   onParticipantLeft(id: string): void
+  /** A call on this server closes the part: resolves once its host has what was made here. */
+  handIn(): Promise<void>
+  /** This server hosts the part, which is to close: resolves once it is saved, and throws where it can't be. */
+  save(): Promise<void>
   onEnd(cause: PartEnd): void
 }
 
@@ -55,6 +62,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     await withinRoomHorizon(this.lane.ready)
     await this.take(null)
     return this.isOpen
+  }
+
+  /** Closes it on every server, without what this one didn't hand in. */
+  async close(): Promise<void> {
+    await closePart(getRoomPlane().direct, this.replica.incarnation, this.name)
+  }
+
+  async handIn(): Promise<void> {
+    await this.owner.handIn()
   }
 
   /** This server gives the part up: all it did for it is done. */
@@ -157,10 +173,12 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     this.closes ??= closes
     if (closing !== undefined || closes > this.closes) this.endAs('closed')
     else this.hostChanged()
+    this.answerIfAsked()
   }
 
   protected begin(): void {
     this.hostChanged()
+    this.answerIfAsked()
   }
 
   protected end(): void {}
@@ -219,6 +237,21 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   private get target(): CommitTarget {
     const { id: roomId, inc } = this.replica.incarnation
     return { roomId, inc, lane: { kind: 'part', name: this.name } }
+  }
+
+  private answerIfAsked(): void {
+    const { run, record } = this
+    if (run !== null && this.isHost && record?.asked) void this.saveAndAnswer(run).catch(reportRoomError)
+  }
+
+  private async saveAndAnswer({ claim }: PartRun): Promise<void> {
+    let refused: string | null = null
+    try {
+      await this.owner.save()
+    } catch (error) {
+      refused = String(error).slice(0, REFUSED_MAX_LENGTH)
+    }
+    await answerPart(getRoomPlane().direct, this.replica.incarnation, { name: this.name, claim, refused })
   }
 
   private hostChanged(): void {

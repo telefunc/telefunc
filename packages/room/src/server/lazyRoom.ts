@@ -21,6 +21,7 @@ import type {
 import type { StopHost } from './lifecycle/HostRun.js'
 import type { ParticipantInfo } from './roomStatics.js'
 import { loadRoomServer, loadedRoomServer, type RoomServer } from './load.js'
+import { roomIdOf, type RoomOrId } from './roomId.js'
 import { assertUsage } from '../utils/assert.js'
 import { isObject, markHandled } from 'telefunc/__internal'
 import {
@@ -52,9 +53,9 @@ type RoomStatic = {
   host: typeof host
   join: typeof join
   list: typeof list
-  setMeta(id: string, meta: RoomMeta): Promise<void>
-  updateMeta(id: string, meta: RoomMeta): Promise<void>
-  close(id: string): Promise<void>
+  setMeta(room: RoomOrId, meta: RoomMeta): Promise<void>
+  updateMeta(room: RoomOrId, meta: RoomMeta): Promise<void>
+  close(room: RoomOrId): Promise<void>
   removeParticipant: typeof removeParticipant
   publish: typeof publish
   send: typeof send
@@ -93,8 +94,8 @@ function get<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
-async function get(id: string, options?: RoomGetOptions): Promise<Room> {
+>(id: string, options?: RoomGetOptions): Promise<Room<M, P, Pub, Pres> | null>
+async function get(id: string, options?: RoomGetOptions): Promise<Room | null> {
   assertKnownOptions(options, ['tail'], 'Room.get()')
   const tail = options?.tail === true
   return await withStatics((statics) => statics.get(id, tail))
@@ -113,20 +114,20 @@ async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): 
 }
 
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  id: string,
+  room: RoomOrId,
   options: UniqueJoinOptions<P, 'replace'>,
 ): Promise<LocalParticipant<P, Pub, Pres>>
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  id: string,
+  room: RoomOrId,
   options: UniqueJoinOptions<P>,
 ): Promise<LocalParticipant<P, Pub, Pres> | null>
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
-  id: string,
+  room: RoomOrId,
   ...args: JoinArguments<P>
 ): Promise<LocalParticipant<P, Pub, Pres>>
-async function join(id: string, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
+async function join(room: RoomOrId, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)
-  return await withStatics((statics) => statics.join(id, normalized))
+  return await withStatics((statics) => statics.join(roomIdOf(room), normalized))
 }
 
 function list<M extends RoomMeta = RoomMeta>(options?: { prefix?: string }): Promise<RoomInfo<M>[]>
@@ -141,55 +142,55 @@ async function list(options?: { prefix?: string }): Promise<RoomInfo[]> {
   return await withStatics((statics) => statics.list(prefix))
 }
 
-async function removeParticipant(id: string, target: ParticipantRef & { reason?: unknown }): Promise<void> {
+async function removeParticipant(room: RoomOrId, target: ParticipantRef & { reason?: unknown }): Promise<void> {
   const ref = ownParticipantRef(target)
   const { reason } = target
   let ownReason: unknown
   if (reason !== undefined) ownReason = ownMessage(reason)
   const cause = removedCause(ownReason)
-  await withStatics((statics) => statics.removeParticipant(id, ref, cause))
+  await withStatics((statics) => statics.removeParticipant(roomIdOf(room), ref, cause))
 }
 
 /** Not awaited, its failure leaves no unhandled rejection, as `Broadcast.publish()`'s: Redis can
  *  be away. So does `send()`'s. */
-function publish(id: string, data: unknown): Promise<RoomSendReceipt> {
-  return markHandled(publishOwned(id, data))
+function publish(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
+  return markHandled(publishOwned(room, data))
 }
-async function publishOwned(id: string, data: unknown): Promise<RoomSendReceipt> {
+async function publishOwned(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
   // Loaded, the server code encodes the message at the call.
   let message = data
   if (loadedRoomServer() === undefined) message = ownMessage(data)
-  return await withStatics((statics) => statics.publish(id, message))
+  return await withStatics((statics) => statics.publish(roomIdOf(room), message))
 }
 
 /** One receipt for `{ id }`; for `{ identity }`, one per tab it reached,
  *  in the order they were delivered. */
-function send(id: string, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
-function send(id: string, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
-function send(id: string, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
-  return markHandled(sendOwned(id, target, data))
+function send(room: RoomOrId, target: { id: string }, data: unknown): Promise<RoomSendReceipt>
+function send(room: RoomOrId, target: { identity: string }, data: unknown): Promise<RoomSendReceipt[]>
+function send(room: RoomOrId, target: ParticipantRef, data: unknown): Promise<RoomSendReceipt | RoomSendReceipt[]> {
+  return markHandled(sendOwned(room, target, data))
 }
 async function sendOwned(
-  id: string,
+  room: RoomOrId,
   target: ParticipantRef,
   data: unknown,
 ): Promise<RoomSendReceipt | RoomSendReceipt[]> {
   const ref = ownParticipantRef(target)
   const message = ownMessage(data)
-  return await withStatics((statics) => statics.send(id, ref, message))
+  return await withStatics((statics) => statics.send(roomIdOf(room), ref, message))
 }
 
 function getParticipants<P extends ParticipantMeta = ParticipantMeta>(
-  id: string,
+  room: RoomOrId,
   target?: { identity: string },
 ): Promise<ParticipantInfo<P>[]>
-async function getParticipants(id: string, target?: { identity: string }): Promise<ParticipantInfo[]> {
+async function getParticipants(room: RoomOrId, target?: { identity: string }): Promise<ParticipantInfo[]> {
   if (target !== undefined) {
     assertUsage(isObject(target), 'Room.getParticipants() target should be { identity }')
     assertParticipantIdentity(target.identity, 'Room.getParticipants() target identity')
   }
   const identity = target?.identity
-  return await withStatics((statics) => statics.getParticipants(id, identity))
+  return await withStatics((statics) => statics.getParticipants(roomIdOf(room), identity))
 }
 
 function allow<
@@ -248,15 +249,15 @@ const Room: RoomStatic = {
   getOrCreate,
   join,
   list,
-  setMeta: async (id, meta) => {
+  setMeta: async (room, meta) => {
     const owned = ownMetaArgument(meta, 'Room.setMeta() meta')
-    await withStatics((statics) => statics.setMeta(id, owned))
+    await withStatics((statics) => statics.setMeta(roomIdOf(room), owned))
   },
-  updateMeta: async (id, meta) => {
+  updateMeta: async (room, meta) => {
     const owned = ownMetaArgument(meta, 'Room.updateMeta() meta')
-    await withStatics((statics) => statics.updateMeta(id, owned))
+    await withStatics((statics) => statics.updateMeta(roomIdOf(room), owned))
   },
-  close: (id) => withStatics((statics) => statics.close(id)),
+  close: async (room) => withStatics((statics) => statics.close(roomIdOf(room))),
   removeParticipant,
   publish,
   send,

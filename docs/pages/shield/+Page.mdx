@@ -39,7 +39,7 @@ A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`, whether 
 
 The generated checks leave out fields that the type doesn't declare, and refuse non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
 
-<Link href="/install#without-transformer">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise the function accepts no arguments.
+<Link href="/install#without-transformer">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise, a page can't call it with arguments.
 
 ### When a type depends on another argument
 

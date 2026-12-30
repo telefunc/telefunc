@@ -89,7 +89,7 @@ describe.runIf(runs)('a meta replace whose drop of the old generation the store 
       const afterRefusal = await held()
       await Room.updateMeta(id, { merged: true })
       const afterMerge = await held()
-      const meta = (await Room.get(id)).meta
+      const meta = (await Room.get(id))?.meta
       admin.disconnect()
 
       expect({ replaced, afterRefusal, afterMerge, meta }).toEqual({

@@ -35,13 +35,17 @@ export async function channel(value: ClientChannel) {}
 export async function broadcast(value: BroadcastChannel) {}
 export async function document(value: Doc) {}
 export async function pay(value: Reserved) {}
-export async function save(todo: { ids: number[]; constructor?: string }) {}
+export async function save(todo: { ids: number[]; constructor?: string }) { return todo }
+export async function index(values: Record<string, number>) {}
 export async function tag(id: string) {}
 export async function reserve(ticket: Ticket, name?: string) {}
 type Tree = { child?: Tree; a?: string; cb?: () => string } | { child?: Tree; b?: string; cb?: () => string }
-export async function visit(tree: Tree) {}`,
+export async function visit(tree: Tree) {
+  while (tree.child) tree = tree.child
+  return Object.keys(tree)
+}`,
 )
-const { save, tag, reserve, visit, channel, broadcast, document, pay } = await load('calls.telefunc.ts')
+const { save, index, tag, reserve, visit, channel, broadcast, document, pay } = await load('calls.telefunc.ts')
 
 let log: string[]
 beforeEach(() => {
@@ -74,12 +78,12 @@ it('explains a refused call only in the server log', async () => {
 })
 
 it('hides keys and values chosen by the page in production', async () => {
-  const args = '[{"ids":[],"secret-key":"secret-value"}]'
-  await call(save, args)
+  const args = '[{"secret-key":"secret-value"}]'
+  await call(index, args)
   expect(log[0]).toContain('(a key)')
   expect(log[0]).not.toContain('secret')
   environment.isProduction = false
-  await call(save, args)
+  await call(index, args)
   expect(log[1]).toContain('0.secret-key')
   expect(log[1]).toContain('secret-value')
 })
@@ -116,8 +120,12 @@ it('an untyped returned function takes no arguments unless checks are off', asyn
 })
 
 it('reads only own fields of an argument', async () => {
-  expect((await call(save, '[{"ids":[]}]')).statusCode).toBe(200)
-  expect((await call(save, '[{"ids":[],"toString":"a"}]')).statusCode).toBe(422)
+  const todo = { ids: [] }
+  expect(await save(todo)).toBe(todo)
+  const extra = { ids: [], toString: 'a' }
+  expect(await save(extra)).toStrictEqual(todo)
+  expect(extra.toString).toBe('a')
+  expect(await call(save, '[{"ids":[],"toString":"a"}]')).toEqual({ statusCode: 200, body: '{"ret":{"ids":[]}}' })
   expect((await call(save, '[{"ids":[],"constructor":{}}]')).statusCode).toBe(422)
 })
 
@@ -174,20 +182,20 @@ it('refuses imitations of channels and package objects', async () => {
   expect(close).toHaveBeenCalledOnce()
   expect((await call(pay, '["!Reserved:{}"]')).statusCode).toBe(200)
 
-  for (const [onCall, status] of [
+  const cases = [
     [channel, 422],
     [broadcast, 422],
     [document, 200],
     [reserve, 200],
     [pay, 422], // A reserved ticket has a seat.
-  ]) {
-    const name = onCall.name
-    const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${name}"}`)
-    const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${name}"}`)
+  ]
+  for (const [i, [onCall, status]] of cases.entries()) {
+    const callback = JSON.stringify(`!TelefuncFunction:{"channelId":"callback-${i}"}`)
+    const stream = JSON.stringify(`!TelefuncStream:{"channelId":"stream-${i}"}`)
     for (const value of ['{}', `{"subscribe":${callback}}`, stream]) {
-      expect((await call(onCall, `[${value}]`)).statusCode, name).toBe(422)
+      expect((await call(onCall, `[${value}]`)).statusCode, `case ${i}`).toBe(422)
     }
-    expect((await call(onCall, '["!Ticket:{}"]')).statusCode, name).toBe(status)
+    expect((await call(onCall, '["!Ticket:{}"]')).statusCode, `case ${i}`).toBe(status)
   }
 })
 
@@ -195,7 +203,8 @@ it('accepts a callback deep in a union with overlapping members', async () => {
   const nest = (leaf: string) => `[${'{"child":'.repeat(200)}${leaf}${'}'.repeat(200)}]`
   const callback = JSON.stringify('!TelefuncFunction:{"channelId":"leaf"}')
   expect((await call(visit, nest(`{"cb":${callback}}`))).statusCode).toBe(200)
-  expect((await call(visit, nest('{"c":"x"}'))).statusCode).toBe(422)
+  expect(await call(visit, nest('{"a":"x","b":"y","c":"z"}'))).toEqual({ statusCode: 200, body: '{"ret":["a","b"]}' })
+  expect((await call(visit, nest('{"cb":"x"}'))).statusCode).toBe(422)
 })
 
 it('refuses an argument nested deeper than the call stack', async () => {

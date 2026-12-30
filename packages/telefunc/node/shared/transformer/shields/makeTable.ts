@@ -1,5 +1,4 @@
 export { makeTable }
-export type { ShieldTable }
 
 import { assert } from '../../../../utils/assert.js'
 import { getOrCreate } from '../../../../utils/getOrCreate.js'

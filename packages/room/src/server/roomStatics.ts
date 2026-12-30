@@ -49,6 +49,7 @@ import {
 } from './lanes/lanes.js'
 import { ServerRoom } from './room.js'
 import { RoomReplica } from './RoomReplica.js'
+import { closePart, readOpenParts, savePart } from './store/part.js'
 import {
   dropReplacedMetaGenerations,
   readRoomMeta,
@@ -122,12 +123,19 @@ async function createRoom(id: string, options: NormalizedRoomOptions): Promise<R
   return result.room
 }
 
-async function getRoom(id: string, tail: boolean): Promise<Room> {
+async function getRoom(id: string, tail: boolean): Promise<Room | null> {
   // One account of the call's writes: the reap of a lapsed lease that opening the room may do.
   return await getRoomPlane().call(async (store) => {
-    const room = await openRoom(store, await requireRoom(store, id))
-    if (tail) await ServerRoom.handleOf(room).startTail()
-    return room
+    const found = await findRoom(store, id)
+    if (found === null) return null
+    try {
+      const room = await openRoom(store, found)
+      if (tail) await ServerRoom.handleOf(room).startTail()
+      return room
+    } catch (error) {
+      if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null
+      throw error
+    }
   })
 }
 
@@ -287,8 +295,34 @@ async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
 
 async function closeRoom(id: string): Promise<void> {
   assertRoomId(id)
-  const closed = await getRoomPlane().call((store) => closeIncarnation(store, id))
+  const head = await getRoomPlane().direct.reads.readHead(id)
+  if (head === null) return
+  const closed = await closeWithParts({ id, inc: configFromHead(head).inc })
   if (closed !== null) cancelClose(id, closed)
+}
+
+/** Closes each part of the room, then the room, unless a server came to host a part meanwhile: that one closes too.
+ *  Closes nothing where a part can't be saved: it throws then. Returns what `closeIncarnation()` does. */
+async function closeWithParts(room: RoomIncarnationId): Promise<string | null> {
+  const plane = getRoomPlane()
+  const { id, inc } = room
+  try {
+    for (;;) {
+      await RoomReplica.of(inc)?.handInParts()
+      const { names, unchanged } = await readOpenParts(plane.direct, room)
+      if (names.length > 0) {
+        await eachInFlight(names, (name) => savePart(plane.direct, room, name))
+        await eachInFlight(names, (name) => closePart(plane.direct, room, name))
+        continue
+      }
+      const closed = await plane.call((store) => closeIncarnation(store, id, { inc, cells: [unchanged] }))
+      if (closed !== null) return closed
+    }
+  } catch (error) {
+    if (!isRoomError(error)) throw error
+    // Another call is closing it, or did
+    return await plane.call((store) => closeIncarnation(store, id, { inc }))
+  }
 }
 
 /** Its reads and writes, a reap of a lapsed lease among them, are steps of the call

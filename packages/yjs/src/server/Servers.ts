@@ -20,6 +20,10 @@ type Owner = {
   /** The doc on this server may lack an edit, or another server's save. */
   onSaveAgain: () => void
   onCarets: () => void
+  /** Resolves once the host has the edits made here. */
+  handIn: () => Promise<void>
+  /** This server saves the doc, which is to close: throws where it can't. */
+  save: () => Promise<void>
   onEnd: (cause: PartEnd) => void
 }
 
@@ -166,6 +170,11 @@ class Servers implements PartOwner {
     }
   }
 
+  /** Closes the doc on every server. */
+  async close(): Promise<void> {
+    await this.opened.close()
+  }
+
   /** This server has the doc open no more. */
   async leave(): Promise<void> {
     this.hasEnded = true
@@ -230,6 +239,14 @@ class Servers implements PartOwner {
   /** The server that showed their caret may be gone. */
   onParticipantLeft(me: string): void {
     if (this.carets.set([me, 0, null])) this.owner.onCarets()
+  }
+
+  handIn(): Promise<void> {
+    return this.owner.handIn()
+  }
+
+  save(): Promise<void> {
+    return this.owner.save()
   }
 
   onEnd(cause: PartEnd): void {

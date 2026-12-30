@@ -764,7 +764,8 @@ function Room() {
       {scenario('shield', null, 'Shielded publish', async () => {
         const roomId = `e2e-shield:${crypto.randomUUID()}`
         const { room, guest } = await onCreateTypedRoom(roomId)
-        await guest.updateMeta({ name: 'Renamed' })
+        const change = { name: 'Renamed', id: 'another' }
+        await guest.updateMeta(change)
         // @ts-expect-error The meta has no `name`.
         const joinBadError = await refusalName(room.join())
         const me = await room.join({ meta: { name: 'A' } })

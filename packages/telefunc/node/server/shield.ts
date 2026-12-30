@@ -4,10 +4,11 @@ import pc from '@brillout/picocolors'
 import { assertUsage } from '../../utils/assert.js'
 import { isCallable } from '../../utils/isCallable.js'
 import { builtin } from './shield/builtin.js'
-import { callFromServer } from './shield/callFromServer.js'
+import type { Telefunction } from './types.js'
 import { assertSchema, isStandardSchema } from './shield/schema/assertSchema.js'
 import type { InferInputs, InferOutput, InferOutputs, ShieldArg } from './shield/schema/StandardSchema.js'
-import { userShields } from './shield/userShield.js'
+import { wrapTelefunction } from './shield/callFromServer.js'
+import { telefunctionShields } from './shield/telefunction.js'
 
 type TelefunctionReturn = PromiseLike<unknown> | AsyncGenerator<unknown, unknown, never>
 /** What a shielded telefunction returns: a promise, or the async generator of its `async function*`. */
@@ -30,7 +31,7 @@ function shield(...args: unknown[]): Function {
   const schemas = args.slice(0, -1)
   const handler = args.at(-1)
   assertUsage(
-    isCallable(handler) && !isStandardSchema(handler),
+    isCallable<Telefunction>(handler) && !isStandardSchema(handler),
     `[shield()] The last argument should be the telefunction, for example ${pc.code('shield(z.string(), async (name) => {})')}. See https://telefunc.com/shield`,
   )
   assertUsage(
@@ -38,14 +39,11 @@ function shield(...args: unknown[]): Function {
     '[shield()] Pass at least one schema before the telefunction; a telefunction without arguments needs no shield(). See https://telefunc.com/shield',
   )
   assertUsage(
-    !userShields.has(handler),
+    !telefunctionShields.get(handler)?.schemas,
     '[shield()] The telefunction already has a shield(): pass all its schemas to one shield(). See https://telefunc.com/shield',
   )
   assertSchemas(schemas)
-  const userShield = { handler, schemas }
-  const telefunction = (...args: unknown[]) => callFromServer(userShield, args)
-  userShields.set(telefunction, userShield)
-  return telefunction
+  return wrapTelefunction({ handler, schemas })
 }
 
 shield.type = builtin

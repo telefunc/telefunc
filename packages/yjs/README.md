@@ -44,7 +44,6 @@ On the page, `doc` is a Yjs `Y.Doc`:
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
@@ -55,13 +54,13 @@ export async function mountEditor(docId: string) {
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
-  // Call the returned cleanup on unmount to flush pending edits:
-  return () => close(doc)
+  // Call it when the user leaves the document: the last edits are still sent
+  return () => doc.leave()
 }
 ```
 
 A document is read-only on the page unless you allow edits with `Doc.allow()`.
 
-Before you delete a document, call `await Doc.close({ room, name })` to save the last edits and close it for everyone.
+Before you delete a document, call `await Doc.close({ room: 'doc:42', name: 'text' })` with the ID of its room. It saves the last edits and closes the document for everyone. If they can't be saved, it throws, and the document stays open. `Room.close('doc:42')` does the same for all documents of a room, and closes the room too.
 
 See [telefunc.com/yjs](https://telefunc.com/yjs) for carets, permissions, reconnecting and running on multiple servers.
