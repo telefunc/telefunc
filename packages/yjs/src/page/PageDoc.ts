@@ -17,8 +17,8 @@ class PageDoc extends Y.Doc {
   private isReconnecting = false
   /** What it closed with, none while it is open. */
   private closed: { err: Error | null } | null = null
-  /** Ends the page's connection once its edits are sent. None on a server. */
-  private disconnect: (() => Promise<void>) | null = null
+  /** The page's connection, none on a server. */
+  private channel: PageChannel | null = null
   private readonly changeListeners = new Listeners<() => void>()
   private readonly closeListeners = new Listeners<(err: Error | null) => void>()
   private readonly disconnectListeners = new Listeners<() => void>()
@@ -41,16 +41,20 @@ class PageDoc extends Y.Doc {
 
   /** Leaves the doc: it closes here once your edits are sent, and stays open for everyone else. */
   async leave(): Promise<void> {
-    const { isClosed } = this
+    // An edit whose callback leaves is sent first
+    await Promise.resolve()
+    if (!this.isClosed) await this.disconnect()
     super.destroy()
-    if (isClosed) return
-    if (this.disconnect) await this.disconnect()
-    else this._close(null)
+  }
+
+  /** Closes it here, once its edits are sent. */
+  protected async disconnect(): Promise<void> {
+    await this.channel?.close()
   }
 
   /** The same as `leave()`. */
   override destroy(): void {
-    void this.leave()
+    this.leave().catch((error) => this.report(error))
   }
 
   /** `false` while Telefunc reconnects, and once the doc is closed. On a server, `true` until it is closed. */
@@ -70,7 +74,8 @@ class PageDoc extends Y.Doc {
 
   /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or `leave()`, an `Abort` once the page may
    *  not read it any longer, or a `NetworkError` if the connection is gone. After that one, call your telefunction again:
-   *  it returns this same doc, open again. On a server, a `NetworkError` if it missed edits while disconnected. */
+   *  it returns this same doc, open again. An error after `leave()` says that your last edits may be lost. On a server, a
+   *  `NetworkError` if it missed edits while disconnected. */
   readonly onClose = (callback: (err: Error | null) => void, options?: ListenerOptions): (() => void) => {
     if (this.closed && !options?.signal?.aborted) this.call(callback, this.closed.err)
     return this.closeListeners.add(callback, options)
@@ -92,9 +97,9 @@ class PageDoc extends Y.Doc {
   }
 
   /** @internal */
-  _open(channel: PageChannel, disconnect: () => Promise<void>): void {
+  _open(channel: PageChannel): void {
     this._carets.connect(channel)
-    this.disconnect = disconnect
+    this.channel = channel
     this.isReconnecting = false
     this.closed = null
     channel.onDisconnect(

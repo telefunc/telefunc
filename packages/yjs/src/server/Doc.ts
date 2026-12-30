@@ -44,6 +44,14 @@ class Doc extends PageDoc {
     })
   }
 
+  protected override async disconnect(): Promise<void> {
+    try {
+      await ServerDoc.handIn(this[HOME])
+    } finally {
+      if (!this.isClosed) this._close(null)
+    }
+  }
+
   protected override report(error: unknown): void {
     handleCallbackBug(error)
   }

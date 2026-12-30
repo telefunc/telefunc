@@ -44,7 +44,6 @@ On the page, `doc` is a Yjs `Y.Doc`:
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
@@ -55,8 +54,8 @@ export async function mountEditor(docId: string) {
   text.observe(() => render(text.toString()))
   text.insert(0, 'Hello')
 
-  // Call the returned cleanup on unmount to flush pending edits:
-  return () => close(doc)
+  // Call it when the user leaves the document: the last edits are still sent
+  return () => doc.leave()
 }
 ```
 

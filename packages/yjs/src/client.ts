@@ -12,17 +12,12 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
   prefix: DOC_PREFIX,
   revive({ channelId, roomId, guid, update, edits, maxFrameBytes }, context) {
     const channel = context.createChannel({ channelId, maxFrameBytes })
-    let isClosedByPage = false
-    const disconnect = async () => {
-      isClosedByPage = true
-      await channel.close()
-    }
     const lost = takeLost(guid, edits)
     const pageEdits = lost ?? new PageEdits(new PageDoc(roomId, guid), channel, edits)
     const { doc } = pageEdits
     if (!lost || lost.reconnect(channel, edits, update)) {
       Y.applyUpdate(doc, update, channel)
-      doc._open(channel, disconnect)
+      doc._open(channel)
     } else {
       channel.abort(SERVER_FELL_BEHIND)
     }
@@ -32,22 +27,17 @@ const docReviver: ReviverType<DocContract, ClientReviverContext> = {
         if (!pageEdits.doc._carets.receive(message)) pageEdits.receive(message)
       }),
     )
-    channel.onClose(
-      whileHeld(pageEdits, (pageEdits, err) => {
-        if (isClosedByPage) err = null
-        connectionEnded(pageEdits, err)
-      }),
-    )
-    const destroy = whileHeld(doc, (doc) => doc.destroy())
+    channel.onClose(whileHeld(pageEdits, connectionEnded))
+    const leave = whileHeld(doc, (doc) => doc.leave())
 
     return {
       value: doc,
       // Yjs compares docs by identity, as in `new UndoManager(doc)`
       unwrapped: true,
       async close() {
-        // Its connection was lost: no call opens it again
-        if (channel.isClosed) destroy()
-        await disconnect()
+        await leave()
+        // Where the app dropped the doc
+        await channel.close()
       },
       abort: (error) => channel.abort(error.abortValue, error.message),
       onEnd: (callback) => channel.onClose(callback),
