@@ -3,7 +3,7 @@ export { pluginNitro }
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { serverEntryVirtualId } from '@brillout/vite-plugin-server-entry/plugin'
-import type { Plugin, ResolvedConfig } from 'vite'
+import type { Plugin, ResolvedConfig, ViteBuilder } from 'vite'
 import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toPosixPath } from '../../../utils/path.js'
@@ -16,10 +16,16 @@ type AnalogContext = {
   registerTransformFilter(filter: (code: string, id: string) => boolean): void
 }
 
-type AnalogOptions = { workspaceRoot?: string; ssrBuildDir?: string; additionalAPIDirs?: string[] }
+type AnalogOptions = {
+  ssr?: boolean
+  workspaceRoot?: string
+  ssrBuildDir?: string
+  additionalAPIDirs?: string[]
+}
 
 // Nitro runs the server of a Nuxt or Analog app, apart from Vite.
 function pluginNitro(): NitroPlugin[] {
+  let pendingServerBuild: ViteBuilder | undefined
   return [
     {
       name: 'telefunc:pluginNitro',
@@ -48,9 +54,25 @@ function pluginNitro(): NitroPlugin[] {
           addNitroPlugin(nitro, devPlugin)
         },
       },
+      async buildApp(builder) {
+        const { config } = builder
+        if (hasPlugin(config, '@analogjs/vite-plugin-nitro') && getAnalogOptions(config.plugins)?.ssr === false) {
+          pendingServerBuild = builder
+        }
+      },
+      buildStart() {
+        // Analog builds the pages alongside the client when it prerenders routes.
+        if (this.environment.name === 'ssr') pendingServerBuild = undefined
+      },
       generateBundle: {
-        handler({ dir }, bundle) {
+        async handler({ dir }, bundle) {
           const { name, config } = this.environment
+          if (name === 'client' && pendingServerBuild) {
+            const { ssr } = pendingServerBuild.environments
+            assert(ssr)
+            ssr.config.build.rolldownOptions.input = { entry: serverEntryVirtualId }
+            await pendingServerBuild.build(ssr)
+          }
           if (name !== 'ssr') return
           const analog = hasPlugin(config, '@analogjs/vite-plugin-nitro')
           if (analog === false && hasPlugin(config, 'nuxt:server-entry') === false) return
