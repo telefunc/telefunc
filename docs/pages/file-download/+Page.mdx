@@ -93,7 +93,7 @@ The three `saveTo…()` methods return the saved file. A download can be read on
 
 `saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files in every browser, call `saveToDisk({ mode: 'opfs' })`, which collects it on the disk. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
 
-As soon as the call returns, you have the file's `name`, `type`, `size` and `lastModified`. For a stream, they're what you passed to `download()`. `loaded` is the number of bytes so far.
+As soon as the call returns, you can read the `type` and `size`, and the `name` and `lastModified` of a `File` or a stream. A stream's `size` is 0 unless you pass it to `download()`. `loaded` is the number of bytes so far.
 
 {/*
 TODO/after-merge: remove & update TO-DO
