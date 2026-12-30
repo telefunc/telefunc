@@ -270,13 +270,14 @@
 }
 .landing .points {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 28px;
   margin-top: clamp(64px, 7vw, 100px);
 }
 .points li {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  align-items: center;
+  gap: 20px 48px;
 }
 .landing .points h3 {
   font-size: 22px;
@@ -286,21 +287,25 @@
 }
 .landing .points p {
   max-width: 24em;
-  margin: 10px 0 20px;
+  margin-top: 10px;
   font-size: 16px;
   line-height: 1.5;
 }
 .landing .points .code-panel {
-  flex: 1;
   min-height: 0;
 }
-.landing .points pre > code[data-language] {
-  font-size: 13px;
+.landing .points pre [data-line] {
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 1080px) {
   .landing .points {
-    grid-template-columns: minmax(0, 1fr);
     gap: 48px;
+  }
+  .points li {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 860px) {

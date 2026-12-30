@@ -1,8 +1,5 @@
 ```ts ts-only hide-menu
-export async function onInvite(
-  email: string,
-  role: 'admin' | 'member',
-) {
+export async function onInvite(email: string, role: 'admin' | 'member') {
   return await sendInvite(email, role)
 }
 ```

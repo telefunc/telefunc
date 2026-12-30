@@ -85,6 +85,74 @@ Add the <Link href="/channel#new-channel">clock example</Link> with the browser 
 
 The first run writes the types of your Worker, such as `Env`, to `.cloudflare/types`. Add that folder to `include` in your `tsconfig.json`.
 
+## Vike
+
+```shell
+npm install telefunc hono @vikejs/hono
+npm install --save-dev @cloudflare/vite-plugin@1 wrangler
+```
+
+```ts
+// vite.config.ts
+
+import { cloudflare } from '@cloudflare/vite-plugin'
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import vike from 'vike/plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [
+    vike(),
+    react(),
+    telefunc(), // [!code ++]
+    cloudflare({ viteEnvironment: { name: 'ssr' } }),
+  ],
+})
+```
+
+```ts
+// +server.ts
+// Environment: server
+
+import vike from '@vikejs/hono'
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/cloudflare' // [!code highlight]
+
+const app = new Hono()
+const telefunc = new Telefunc()
+
+export const TelefuncDurableObject = telefunc.TelefuncDurableObject // [!code highlight]
+
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+vike(app)
+
+export default { fetch: app.fetch }
+```
+
+```jsonc
+// wrangler.jsonc
+
+{
+  "name": "my-app",
+  "main": "vike:server",
+  "compatibility_date": "2026-12-17",
+  "durable_objects": {
+    "bindings": [
+      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
+  ]
+}
+```
+
+Run `npx vike dev` to develop, and `npx vike build && npx wrangler deploy` to put it online.
+
 ## Context
 
 Tell your functions who's calling, for <Link href="/getContext">`getContext()`</Link>:

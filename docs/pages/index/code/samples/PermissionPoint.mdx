@@ -1,7 +1,7 @@
 ```ts ts-only hide-menu
-export async function onLoad(id: string) {
+export async function onLoadTasks() {
   const { user } = getContext()
-  if (!user || user.team !== id) throw Abort()
-  return await getTasks(id).live()
+  if (!user) throw Abort()
+  return await db.orm.public.Task.where({ team: user.team }).all().live()
 }
 ```

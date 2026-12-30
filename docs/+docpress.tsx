@@ -7,6 +7,16 @@ import iconExpress from './icons/runtime/express.svg'
 import iconBun from './icons/runtime/bun.svg'
 import iconDeno from './icons/runtime/deno.svg'
 import iconCloudflare from './icons/runtime/cloudflare.svg'
+import iconAngular from './pages/index/stack/angular.svg'
+import iconAstro from './pages/index/stack/astro.svg'
+import iconNext from './pages/index/stack/nextdotjs.svg'
+import iconNuxt from './pages/index/stack/nuxt.svg'
+import iconReactRouter from './pages/index/stack/reactrouter.svg'
+import iconSolid from './pages/index/stack/solid.svg'
+import iconSvelte from './pages/index/stack/svelte.svg'
+import iconTanStack from './pages/index/stack/tanstack.svg'
+import iconVike from './pages/index/stack/vike.svg'
+import iconVite from './pages/index/stack/vite.svg'
 import { categories, headings, headingsDetached } from './headings'
 import { PROJECT_VERSION } from './utils/PROJECT_VERSION.js'
 import './theme.css'
@@ -69,16 +79,16 @@ const config: Config = {
   choices: {
     frameworks: {
       choices: [
-        'Vike',
-        'Nuxt',
-        'Solid',
-        'TanStack Start',
-        'SvelteKit',
-        'Astro',
-        'React Router',
-        'Next.js',
-        'Angular',
-        'Vite',
+        { name: 'Vike', icon: iconVike, iconMono: true },
+        { name: 'Nuxt', icon: iconNuxt, iconMono: true },
+        { name: 'Solid', icon: iconSolid, iconMono: true },
+        { name: 'TanStack Start', icon: iconTanStack, iconMono: true },
+        { name: 'SvelteKit', icon: iconSvelte, iconMono: true },
+        { name: 'Astro', icon: iconAstro, iconMono: true },
+        { name: 'React Router', icon: iconReactRouter, iconMono: true },
+        { name: 'Next.js', icon: iconNext, iconMono: true },
+        { name: 'Angular', icon: iconAngular, iconMono: true },
+        { name: 'Vite', icon: iconVite, iconMono: true },
       ],
       default: 'Vike',
     },

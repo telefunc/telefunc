@@ -8,7 +8,7 @@ import TypesPoint from './samples/TypesPoint.mdx'
 const points = [
   {
     title: 'Return everything at once',
-    text: 'A chat, a shared document and an AI summary while it is written, all from one call to your own server.',
+    text: 'A chat room, a shared document and the project’s files, all from one call to your own server.',
     href: '/realtime',
     Code: ReturnPoint,
   },
@@ -31,10 +31,12 @@ function Points() {
     <ul className="points">
       {points.map(({ title, text, href, Code }) => (
         <li key={title}>
-          <h3>
-            <a href={href}>{title}</a>
-          </h3>
-          <p>{text}</p>
+          <div>
+            <h3>
+              <a href={href}>{title}</a>
+            </h3>
+            <p>{text}</p>
+          </div>
           <div className="code-panel">
             <Code />
           </div>

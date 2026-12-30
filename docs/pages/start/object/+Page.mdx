@@ -1,7 +1,4 @@
 import { Link, Tabs } from '@brillout/docpress'
-import { Ways } from '../Ways'
-
-<Ways current="/start/object" />
 
 Write your functions in one object, and give its type to your browser code. You don't need a plugin, and it works with every framework and every backend. If you know tRPC, you know this style: see <Link href="/trpc" />.
 
@@ -71,7 +68,11 @@ import { api } from './api' // [!code highlight:2]
 import { telefunctions } from './telefunctions'
 
 const app = new Hono()
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 app.all('/_telefunc', async (c) => {
   const response = await telefunc.serve({ request: c.req.raw })
@@ -108,7 +109,11 @@ import { Telefunc } from 'telefunc/node'
 import { api } from '../api'
 import { telefunctions } from '../telefunctions'
 
-new Telefunc({ telefunctions, client: api }) // [!code highlight]
+new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 export default defineNuxtPlugin(() => {})
 ```
@@ -124,7 +129,11 @@ import { Telefunc } from 'telefunc/node'
 import { api } from './api' // [!code highlight:2]
 import { telefunctions } from './telefunctions'
 
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
   const response = await telefunc.serve({ request })
@@ -164,7 +173,11 @@ import { Telefunc } from 'telefunc/node'
 import { api } from './api' // [!code highlight:2]
 import { telefunctions } from './telefunctions'
 
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
   const response = await telefunc.serve({ request })
@@ -187,7 +200,11 @@ import { Telefunc } from 'telefunc/node'
 import { api } from './api' // [!code highlight:2]
 import { telefunctions } from './telefunctions'
 
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 export const handle: Handle = async ({ event, resolve }) => {
   const response = await telefunc.serve({ request: event.request })
@@ -210,7 +227,11 @@ import { Telefunc } from 'telefunc/node'
 import { api } from './api' // [!code highlight:2]
 import { telefunctions } from './telefunctions'
 
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 export const onRequest = defineMiddleware(async ({ request }, next) => {
   const response = await telefunc.serve({ request })
@@ -229,7 +250,11 @@ import type { Route } from './+types/_telefunc'
 import { api } from '../api' // [!code highlight:2]
 import { telefunctions } from '../telefunctions'
 
-const telefunc = new Telefunc({ telefunctions, client: api }) // [!code highlight]
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
 
 async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
   const response = await telefunc.serve({ request })
@@ -281,14 +306,24 @@ import type { Telefunctions } from './telefunctions'
 export const api = createClient<Telefunctions>({ url: '/api/telefunc' }) // [!code highlight]
 ```
 
-In a Server Component, call `await telefunctions.onLoad()`.
-:::
+A Server Component calls the function itself:
 
-With `client: api`, your server runs the function directly while it renders a page.
+```tsx ts-only
+// app/page.tsx
+// Environment: server
+
+import { telefunctions } from '@/telefunctions'
+
+export default async function Page() {
+  const todos = await telefunctions.onLoad() // [!code highlight]
+  return <p>{todos.length} to-dos</p>
+}
+```
+:::
 
 ### On a server of your own{#own-server}
 
-If your backend is an app of its own, put `telefunctions.ts` there and serve it there. In `api.ts`, import the type from `'../server/telefunctions'`.
+If your backend is an app of its own, put `telefunctions.ts` there and serve it there:
 
 <Tabs choice={'runtime'} />
 
@@ -412,6 +447,18 @@ export default {
 Keep `server/index.ts` as your Worker. Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, and import `'./server/index.ts'` in `cloudflare.config.ts`.
 :::
 
+Your frontend imports only the type:
+
+```ts ts-only
+// src/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../server/telefunctions' // [!code highlight]
+
+export const api = createClient<Telefunctions>()
+```
+
 If your frontend has a dev server of its own, let it forward the calls to your server. With Vite:
 
 ```ts
@@ -424,28 +471,143 @@ export default defineConfig({
 })
 ```
 
-## 4. Call them{#call}
+## 4. Call them from your component{#call}
 
-```ts ts-only
-// In any component
+<Tabs choice={'uiFrameworks'} />
 
-import { api } from './api'
+:::Choice{#React}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
 
-const todos = await api.onLoad()
-await api.onNewTodo('Send the invoice')
+'use client' // Only in Next.js
+
+import { useEffect, useState } from 'react'
+import { api } from './api' // [!code highlight]
+
+export default function TodoList() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    api.onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await api.onNewTodo(text)) // [!code highlight]
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
+}
 ```
+:::
 
-The other pages import their functions from a file. In your app, they are on `api`:
+:::Choice{#Vue}
+```html
+<!-- TodoList.vue -->
+<!-- Environment: client -->
 
-```ts ts-only
-import { onLoad } from './TodoList.telefunc' // [!code --]
-import { api } from './api' // [!code ++]
+<script setup lang="ts">
+import { ref } from 'vue'
+import { api } from './api' // [!code highlight]
 
-await onLoad() // [!code --]
-await api.onLoad() // [!code ++]
+const text = ref('')
+const todos = ref<string[]>([])
+api.onLoad().then((loaded) => (todos.value = loaded))
+
+async function add() {
+  todos.value = await api.onNewTodo(text.value)
+  text.value = ''
+}
+</script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <ul>
+      <li v-for="todo in todos">{{ todo }}</li>
+    </ul>
+  </form>
+</template>
 ```
+:::
 
-Everything else is the same: <Link href="/authentication">who's signed in</Link>, <Link href="/permissions">permissions</Link>, <Link href="/live">live queries</Link>, <Link href="/room">rooms</Link>.
+:::Choice{#Solid}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+import { createSignal, For } from 'solid-js'
+import { api } from './api' // [!code highlight]
+
+export default function TodoList() {
+  const [text, setText] = createSignal('')
+  const [todos, setTodos] = createSignal<string[]>([])
+  api.onLoad().then((loaded) => setTodos(loaded))
+
+  async function add(event: SubmitEvent) {
+    event.preventDefault()
+    setTodos(await api.onNewTodo(text())) // [!code highlight]
+    setText('')
+  }
+
+  return (
+    <form onSubmit={add}>
+      <input
+        value={text()}
+        onInput={(e) => setText(e.target.value)}
+        placeholder="What needs doing?"
+      />
+      <button>Add</button>
+      <ul>
+        <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
+      </ul>
+    </form>
+  )
+}
+```
+:::
+
+:::Choice{#Svelte}
+```html
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { api } from './api' // [!code highlight]
+
+let text = $state('')
+let todos = $state<string[]>([])
+api.onLoad().then((loaded) => (todos = loaded))
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  todos = await api.onNewTodo(text)
+  text = ''
+}
+</script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <ul>
+    {#each todos as todo}
+      <li>{todo}</li>
+    {/each}
+  </ul>
+</form>
+```
+:::
+
+Show `<TodoList />` on one of your pages. Next, <Link href="/authentication">tell your functions who's signed in</Link>.
 
 ## Add-on packages
 

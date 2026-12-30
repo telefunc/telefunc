@@ -1,21 +1,20 @@
 import { Link, Tabs } from '@brillout/docpress'
-import { Ways } from './Ways'
+import VikePage from './VikePage.mdx'
+import VitePage from './VitePage.mdx'
 
-Your components call functions that run on your server. Telefunc works with the framework you already use: you add it once, and the rest of your app stays as it is.
+Your components call functions that run on your server. You add Telefunc to your app once, and the rest of it stays as it is.
 
-Where would you like to write your functions?
-
-<Ways current="/start" />
+Coming from tRPC, or no plugin? <Link href="/start/object">Write your functions in one object</Link>.
 
 ## 1. Set it up
-
-```shell
-npm install telefunc
-```
 
 <Tabs choice={'frameworks'} />
 
 :::Choice{id="Next.js"}
+```shell
+npm install telefunc
+```
+
 ```ts ts-only
 // next.config.ts
 
@@ -44,6 +43,10 @@ export { handler as GET, handler as POST }
 :::
 
 :::Choice{id="TanStack Start"}
+```shell
+npm install telefunc
+```
+
 ```ts
 // vite.config.ts
 
@@ -78,6 +81,10 @@ export const startInstance = createStart(() => ({
 :::
 
 :::Choice{id="React Router"}
+```shell
+npm install telefunc
+```
+
 ```ts
 // vite.config.ts
 
@@ -120,6 +127,10 @@ export default [
 :::
 
 :::Choice{id="SvelteKit"}
+```shell
+npm install telefunc
+```
+
 ```ts
 // vite.config.ts
 
@@ -149,6 +160,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 :::
 
 :::Choice{id="Nuxt"}
+```shell
+npm install telefunc
+```
+
 ```ts
 // nuxt.config.ts
 
@@ -176,6 +191,10 @@ export default defineEventHandler((event) => {
 :::
 
 :::Choice{id="Solid"}
+```shell
+npm install telefunc
+```
+
 ```ts
 // vite.config.ts
 
@@ -217,6 +236,7 @@ export default [telefuncMiddleware]
 
 :::Choice{id="Astro"}
 ```shell
+npm install telefunc
 npx astro add node react
 ```
 
@@ -250,15 +270,13 @@ export const onRequest = defineMiddleware(async ({ request }, next) => {
   return response ?? next()
 })
 ```
-
-Show the component you write in step 3 with `client:load`, so that it runs in the browser: `<TodoList client:load />`.
 :::
 
 :::Choice{id="Vike"}
-For a new app, select Telefunc on [vike.dev/new](https://vike.dev/new), and go on with step 2. In an app you already have:
+New app? Run `npm create vike@latest -- --react --hono --telefunc`, and go on with step 2.
 
 ```shell
-npm install hono @vikejs/hono
+npm install telefunc hono @vikejs/hono
 ```
 
 ```ts
@@ -293,6 +311,8 @@ vike(app)
 
 export default { fetch: app.fetch }
 ```
+
+This runs on Node.js, Bun and Deno. For Cloudflare, see <Link href="/stream/cloudflare#vike" />.
 :::
 
 :::Choice{id="Angular"}
@@ -303,7 +323,7 @@ Follow <Link href="/angular" /> instead of the steps below, because Angular buil
 Vite builds your page, but it has no server of its own for production. [Nitro](https://nitro.build) adds one:
 
 ```shell
-npm install nitro
+npm install telefunc nitro
 ```
 
 ```ts
@@ -361,7 +381,19 @@ The array stands for your database.
 
 ## 3. Call it from your component
 
+:::Choice{id="Vike"}
+<Tabs choice={'uiFrameworks'} hide={['Svelte']} />
+:::
+
+:::Choice{id="Astro"}
 <Tabs choice={'uiFrameworks'} />
+:::
+
+:::Choice{id="Vite"}
+<Tabs choice={'uiFrameworks'} />
+:::
+
+Import them like any other function:
 
 :::Choice{#React}
 ```tsx ts-only
@@ -499,7 +531,102 @@ async function add(event: SubmitEvent) {
 
 ## 4. Try it
 
-Show `<TodoList />` on one of your pages, start your dev server and add a to-do. Then reload the page: it's still there, because the list is on the server.
+Show it on a page:
+
+:::Choice{id="Vike"}
+<VikePage />
+:::
+
+:::Choice{id="Nuxt"}
+```html
+<!-- app/app.vue -->
+
+<script setup>
+import TodoList from './TodoList.vue'
+</script>
+
+<template>
+  <TodoList />
+</template>
+```
+:::
+
+:::Choice{id="Solid"}
+```tsx
+// src/routes/index.tsx
+
+import TodoList from '../TodoList'
+
+export default function Home() {
+  return <TodoList />
+}
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```tsx
+// src/routes/index.tsx
+
+import { createFileRoute } from '@tanstack/react-router'
+import TodoList from '../TodoList'
+
+export const Route = createFileRoute('/')({ component: TodoList })
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```html
+<!-- src/routes/+page.svelte -->
+
+<script>
+import TodoList from '../TodoList.svelte'
+</script>
+
+<TodoList />
+```
+:::
+
+:::Choice{id="Astro"}
+```astro
+---
+// src/pages/index.astro
+
+import TodoList from '../TodoList'
+---
+
+<TodoList client:load />
+```
+:::
+
+:::Choice{id="React Router"}
+```tsx
+// app/routes/home.tsx
+
+import TodoList from '../TodoList'
+
+export default function Home() {
+  return <TodoList />
+}
+```
+:::
+
+:::Choice{id="Next.js"}
+```tsx
+// app/page.tsx
+
+import TodoList from './TodoList'
+
+export default function Page() {
+  return <TodoList />
+}
+```
+:::
+
+:::Choice{id="Vite"}
+<VitePage />
+:::
+
+Start your dev server and add a to-do. Then reload the page: it's still there, because the list is on the server.
 
 Change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back.
 

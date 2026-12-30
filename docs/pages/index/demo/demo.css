@@ -450,10 +450,26 @@
 .landing .poll-total {
   margin: 0 -24px;
   padding: 11px 24px 0;
-  font-size: 14px;
+  font-size: 16px;
   font-variant-numeric: tabular-nums;
   color: var(--dp-color-muted);
   border-top: 1px solid var(--line);
+}
+.poll-total strong {
+  display: inline-block;
+  margin-right: 5px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+  transform-origin: 0 70%;
+  animation: new-vote 700ms var(--dp-ease-out);
+}
+@keyframes new-vote {
+  25%,
+  45% {
+    color: var(--brand-strong);
+    transform: scale(1.25);
+  }
 }
 /* The rows change places when one gets ahead of another */
 .landing .results {
@@ -620,7 +636,8 @@
     transition: none;
   }
   .stage-hint,
-  .results strong {
+  .results strong,
+  .poll-total strong {
     animation: none;
   }
 }

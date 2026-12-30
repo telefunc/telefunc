@@ -81,7 +81,9 @@ const Ballot = React.forwardRef<HTMLDivElement, BallotProps>(function Ballot({ c
             </button>
           ))}
         </div>
-        <p className="poll-total">{total} votes</p>
+        <p className="poll-total">
+          <strong key={total}>{total}</strong> votes
+        </p>
       </div>
     </Window>
   )

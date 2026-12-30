@@ -1,8 +1,9 @@
 ```ts ts-only hide-menu
-export async function onOpen(id: string) {
-  const chat = await Room.getOrCreate(id)
-  const notes = await Doc.open({ room: chat, name: 'notes' })
-  const summary = summarize(id)
-  return { chat, notes, summary }
+export async function onOpenProject(id: string) {
+  const room = await Room.getOrCreate(id)
+  const me = await room.join()
+  const notes = await Doc.open({ room, name: 'notes' })
+  const files = await db.orm.public.File.where({ projectId: id }).all()
+  return { room, me, notes, files }
 }
 ```
