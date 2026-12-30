@@ -6,34 +6,29 @@ import type {
   ClientReplacerContext,
   ClientReviverContext,
 } from 'telefunc/client'
-import { Observable, Subject, isObservable, config as rxjsConfig } from 'rxjs'
+import { type Observable, type Subject, isObservable, config as rxjsConfig } from 'rxjs'
 import {
   SERIALIZER_PREFIX_OBSERVABLE,
   SERIALIZER_PREFIX_SUBJECT,
-  wireSubject,
+  wireSourceSubject,
+  reviveSubject,
   wireSourceObservable,
-  wireProxyObservable,
+  reviveObservable,
   swallowedErrors,
-  markSwallowed,
+  end,
   isRxSubject,
   type ObservableContract,
   type SubjectContract,
   type ObservableMessage,
   type SubjectMessage,
-  type SubjectMetadata,
-  type ObservableMetadata,
 } from './shared.js'
-import { isObject } from './isObject.js'
 
 // Client-side: only swallow telefunc-originated errors. Non-telefunc errors
 // fall through to rxjs's default (throw), preserving the user's own rxjs
 // error-handling semantics in the browser.
 const prevOnUnhandledError = rxjsConfig.onUnhandledError
 rxjsConfig.onUnhandledError = (err) => {
-  if (isObject(err) && swallowedErrors.has(err)) {
-    swallowedErrors.delete(err)
-    return
-  }
+  if (swallowedErrors.has(err)) return
   if (prevOnUnhandledError) prevOnUnhandledError(err)
   else throw err
 }
@@ -42,39 +37,15 @@ rxjsConfig.onUnhandledError = (err) => {
 
 const subjectReviver: ReviverType<SubjectContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_SUBJECT,
-  revive(metadata, context) {
-    const channel = context.createChannel<SubjectMessage, SubjectMessage>({ channelId: metadata.channelId })
-    const subject = new Subject<unknown>()
-    const wire = wireSubject(subject, channel)
-
-    // Proxy side: Subject is per-request (created here). Propagate abort errors
-    // to local subscribers so the user's `subscribe({ error })` fires.
-    channel.onClose((err) => {
-      if (err) {
-        markSwallowed(err)
-        subject.error(err)
-      }
-    })
-
-    return {
-      value: subject,
-      close: wire.close,
-      abort: wire.abort,
-    }
+  revive({ channelId }, context) {
+    return reviveSubject(context.createChannel<SubjectMessage, SubjectMessage>({ channelId }))
   },
 }
 
 const observableReviver: ReviverType<ObservableContract, ClientReviverContext> = {
   prefix: SERIALIZER_PREFIX_OBSERVABLE,
-  revive(metadata, context) {
-    const channel = context.createChannel<ObservableMessage, ObservableMessage>({ channelId: metadata.channelId })
-    const wire = wireProxyObservable(channel)
-
-    return {
-      value: wire.observable,
-      close: wire.close,
-      abort: wire.abort,
-    }
+  revive({ channelId }, context) {
+    return reviveObservable(context.createChannel<ObservableMessage, ObservableMessage>({ channelId }))
   },
 }
 
@@ -87,24 +58,12 @@ const subjectReplacer: ReplacerType<SubjectContract, ClientReplacerContext> = {
   },
   replace(subject, context) {
     const channel = context.createChannel<SubjectMessage, SubjectMessage>({ ack: false })
-    const metadata: SubjectMetadata = { channelId: channel.id }
-
-    const wire = wireSubject(subject, channel)
-
     // Source side on client: the Subject is owned by this call. If the server
     // aborts, terminate the Subject so local subscribers see the error.
     channel.onClose((err) => {
-      if (err) {
-        markSwallowed(err)
-        subject.error(err)
-      }
+      if (err) end(subject, err)
     })
-
-    return {
-      metadata,
-      close: wire.close,
-      abort: wire.abort,
-    }
+    return wireSourceSubject(subject, channel)
   },
 }
 
@@ -115,14 +74,7 @@ const observableReplacer: ReplacerType<ObservableContract, ClientReplacerContext
   },
   replace(observable, context) {
     const channel = context.createChannel<ObservableMessage, ObservableMessage>({ ack: false })
-    const wire = wireSourceObservable(observable, channel)
-
-    const metadata: ObservableMetadata = { channelId: channel.id }
-    return {
-      metadata,
-      close: wire.close,
-      abort: wire.abort,
-    }
+    return wireSourceObservable(observable, channel)
   },
 }
 

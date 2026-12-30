@@ -103,6 +103,22 @@ function testRxjs(lane: LaneView) {
     })
   })
 
+  test('rxjs: subject — a handover keeps the history, a later subscription sees the end', async () => {
+    await navigate(`${getServerUrl()}/rxjs`)
+
+    await page.click('#test-subject-unsubscribe')
+
+    await autoRetry(async () => {
+      const result = await getResult('#rxjs-result')
+      expect(result).deep.equal({
+        edits: [1, 2],
+        late: 'completed',
+        completed: true,
+        observedAfterThrownAway: false,
+      })
+    })
+  })
+
   test('rxjs: subject echo — server subscribes and echoes back', async () => {
     await navigate(`${getServerUrl()}/rxjs`)
 
@@ -110,8 +126,7 @@ function testRxjs(lane: LaneView) {
 
     await autoRetry(async () => {
       const result = await getResult('#rxjs-result')
-      expect(result.received).toContain('ping')
-      expect(result.received).toContain('echo:ping')
+      expect(result.received).deep.equal(['ping', 'pong', 'echo:ping', 'echo:pong'])
     })
   })
 
@@ -207,6 +222,8 @@ function testRxjs(lane: LaneView) {
       const result = await getResult('#rxjs-result')
       expect(result.received).toContain('before-error')
       expect(result.error).toContain('Internal error')
+      expect(result.late.length).toBe(1)
+      expect(result.late[0]).toContain('Internal error')
     })
   })
 
