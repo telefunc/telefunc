@@ -64,7 +64,7 @@ class Compiler {
   async close(): Promise<void> {
     await this.idle
     // It rejects once TypeScript has crashed.
-    await this.api.close().catch(() => {})
+    await this.untilCrash(this.api.close()).catch(() => {})
   }
 }
 
