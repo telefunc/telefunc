@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Abort, close } from 'telefunc/client'
 import type { ClientChannel } from 'telefunc'
 import {
+  onServerClose,
   onMixedForClose,
   onCloseGen,
   onIdleGen,
@@ -33,6 +34,17 @@ function Close() {
     <div>
       {hydrated && <span id="hydrated" />}
       <pre id="close-result">{result}</pre>
+
+      <button
+        id="test-server-close"
+        onClick={async () => {
+          const values = []
+          for await (const value of onServerClose()) values.push(value)
+          setResult(JSON.stringify({ values }))
+        }}
+      >
+        Server: getContext().close()
+      </button>
 
       <IdleGenerator />
 

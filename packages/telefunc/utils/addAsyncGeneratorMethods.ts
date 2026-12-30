@@ -1,6 +1,5 @@
-export { addAsyncGeneratorMethods }
+export { addAsyncGeneratorMethods, resolveGenerator }
 
-import { assertUsage } from './assert.js'
 import { createDeferred } from './createDeferred.js'
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { objectAssign } from './objectAssign.js'
@@ -60,12 +59,16 @@ function addAsyncGeneratorMethods(
   }
 }
 
-// A call may resolve to another value, which is awaited: only a generator method checks it's a generator
 function resolveGenerator(promise: Promise<unknown>): () => Promise<AsyncGenerator<unknown>> {
   let generator: Promise<AsyncGenerator<unknown>> | undefined
-  return () =>
-    (generator ??= promise.then((value) => {
-      assertUsage(isAsyncGenerator(value), '`for await...of` can only be used for an async generator telefunction')
-      return value
-    }))
+  return () => (generator ??= promise.then(toAsyncGenerator))
+}
+
+/** What a call resolved to, as an async generator. Any other value is given once: Solid iterates over a call's promise,
+ *  because it has `Symbol.asyncIterator`. */
+function toAsyncGenerator(value: unknown): AsyncGenerator<unknown> {
+  if (isAsyncGenerator(value)) return value
+  return (async function* () {
+    yield value
+  })()
 }

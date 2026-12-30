@@ -115,6 +115,44 @@ export async function someTelefunction() {
 ```
 
 
+## `abort()` and `close()`
+
+You can end everything a telefunction returned to the page, even after the telefunction has returned.
+
+Use `abort(value)` to send the page an <Link href="/Abort">`Abort`</Link> with `err.abortValue` set to `value`.
+
+```ts
+// Chat.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+
+export async function onOpenChat() {
+  const { user, abort, onClose } = getContext()
+  onClose(watchBans(user.id, () => abort('You were banned')))
+  return openChat(user)
+}
+```
+
+Use `close()` to end streams normally. It returns a promise that resolves once everything has closed.
+The page still receives pending promises and files.
+If you call `close()` inside the telefunction, let it return without awaiting `close()` so Telefunc can send the result.
+
+```ts
+// Scores.telefunc.ts
+// Environment: server
+
+import { getContext } from 'telefunc'
+
+export async function onWatchScores() {
+  const { close, onClose } = getContext()
+  const timer = setTimeout(close, 10 * 60_000)
+  onClose(() => clearTimeout(timer))
+  return streamScores()
+}
+```
+
+
 ## `onClose()`
 
 The context object includes `onClose()`, see <Link href="/onClose#context-onclose" />.

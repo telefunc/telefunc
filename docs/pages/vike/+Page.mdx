@@ -45,8 +45,7 @@ app.all('/_telefunc', async (c) => {
   return response ?? c.notFound()
 })
 
-const server = serve({ fetch: app.fetch, port: 3000 })
-telefunc.installWebSocket(server)
+serve({ fetch: app.fetch, port: 3000 })
 ```
 
 ## 4. Create a telefunction

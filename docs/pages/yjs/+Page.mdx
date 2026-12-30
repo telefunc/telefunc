@@ -188,7 +188,7 @@ export function Connection({ doc, onReconnect }: { doc: Doc; onReconnect: () => 
 }
 ```
 
-To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link>, and `null` if it was closed.
+To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link> or the call was aborted, and `null` if it was closed.
 
 
 ## Control who can edit
@@ -208,7 +208,7 @@ Doc.allow(doc, {
 })
 ```
 
-Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page.
+Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page. If either function throws `Abort(reason)`, everything the telefunction returned to that page closes with that reason.
 
 A change that the `edit` function refuses, or that is larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>, is undone on the page. To tell the user:
 
@@ -253,7 +253,7 @@ To restore an older version, delete the contents of the open document and insert
 
 ## Run on multiple servers
 
-On a single server, there's nothing to set up. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+On a single server, there's nothing to set up. On multiple Node servers, install the <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link> backend and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 
 ## See also

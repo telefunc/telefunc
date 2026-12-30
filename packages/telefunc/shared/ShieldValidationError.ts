@@ -1,12 +1,19 @@
 export { ShieldValidationError, isShieldValidationError }
+export type { ShieldIssue }
 
 import { markErrorClass } from './markErrorClass.js'
 
+type ShieldIssue = { argument: number; path: (string | number)[]; message: string }
+
 class ShieldValidationError extends Error {
-  constructor(message: string) {
+  /** The issues reported by schemas passed to `shield()`, empty for other refusals. */
+  readonly issues: ShieldIssue[]
+
+  constructor(message: string, issues: ShieldIssue[] = []) {
     super(message)
     Object.setPrototypeOf(this, new.target.prototype)
     this.name = 'ShieldValidationError'
+    this.issues = issues
     Error.captureStackTrace?.(this, ShieldValidationError)
   }
 }

@@ -46,7 +46,7 @@ type Lane = {
   /** Preview on Node only: the server uses the Redis of compose.redis.yaml's stack (`pnpm preview:redis`). */
   redisStack?: boolean
   /** Docker only: the compose stack, compose.yaml's by default. */
-  compose?: 'redis-cluster'
+  compose?: 'redis-cluster' | 'postgres'
   /** How much longer than test-e2e's default the server may take to serve, and each test to run. Default: 40 s outside
    *  Docker, where a test waits out a 60 s timeout (a room's acknowledgement timeout, the `reconnectTimeout` a closed
    *  tab gets on SSE, or a stream's pause lapsing); 0 under Docker. */
@@ -65,10 +65,9 @@ type LaneView = Readonly<
      *  Node preview. Dev serves `/_telefunc` from Vite's middleware, Bun.serve, Deno.serve and Cloudflare Workers hand a
      *  request no socket, and Docker's servers are behind Caddy. */
     canCutWire: boolean
-    /** Redis carries broadcasts across servers: always under Docker, else when `REDIS_URL` is set, except on Cloudflare,
-     *  where Durable Objects carry them. */
+    /** The Redis stacks, or a server with REDIS_URL outside Cloudflare. */
     redis: boolean
-    /** Broadcasts stay in the server's memory: no Redis, and not on Cloudflare, where Durable Objects carry them. */
+    /** The server handles broadcasts on its own. */
     inMemoryBroadcast: boolean
     /** The server learns at once that the page dropped an HTTP request it was answering. Not on Cloudflare's local
      *  runtime: miniflare puts an entry Worker of its own before the app's, and behind it the Durable Object that answers
@@ -82,8 +81,12 @@ type LaneView = Readonly<
 
 function runLane(lane: Lane): void {
   const runtime = lane.runtime ?? 'node'
+  const postgres = lane.compose === 'postgres'
   const redis =
-    lane.server === 'docker' || lane.redisStack === true || (runtime !== 'cloudflare' && Boolean(process.env.REDIS_URL))
+    !postgres &&
+    (lane.server === 'docker' ||
+      lane.redisStack === true ||
+      (runtime !== 'cloudflare' && Boolean(process.env.REDIS_URL)))
   const view: LaneView = {
     ...lane,
     isDev: lane.server === 'dev',
@@ -92,7 +95,7 @@ function runLane(lane: Lane): void {
     transports: lane.channel === 'upgrade' ? ['sse', 'ws'] : [lane.channel],
     canCutWire: lane.server === 'preview' && runtime === 'node',
     redis,
-    inMemoryBroadcast: !redis && runtime !== 'cloudflare',
+    inMemoryBroadcast: !redis && !postgres && runtime !== 'cloudflare',
     seesHttpDisconnect: runtime !== 'cloudflare',
     seesStreamCancel: lane.stream === 'channel' || runtime !== 'cloudflare',
   }
@@ -112,7 +115,8 @@ function runLane(lane: Lane): void {
   }
 
   if (view.inDocker) {
-    const command = view.compose === 'redis-cluster' ? 'pnpm test:docker:redis-cluster' : 'pnpm test:docker'
+    let command = 'pnpm test:docker'
+    if (view.compose) command += ':' + view.compose
     if (!runDocker({ command, additionalTimeout: view.additionalTimeout })) return
   } else {
     runServer(view)
@@ -165,7 +169,6 @@ function runServer(lane: LaneView) {
         log.logText.includes('The user aborted a request') ||
         log.logText.includes('Telefunc call cancelled') ||
         log.logText.includes('ERR_INTERNET_DISCONNECTED') ||
-        log.logText.includes('ERR_ALPN_NEGOTIATION_FAILED') ||
         // A test dropped an SSE stream's connection (wire-sockets.ts).
         log.logText.includes('ERR_INCOMPLETE_CHUNKED_ENCODING') ||
         // workerd's log of a connection that closed while it wrote to it, as a page that left its SSE stream's does:

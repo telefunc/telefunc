@@ -36,7 +36,7 @@ import { unrefTimer } from '../../../utils/unrefTimer.js'
 import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import { ShieldRefusal } from '../../../node/server/shield/ShieldRefusal.js'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { type ShieldIssue, ShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { restoreContext } from '../../../node/server/context/context.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
@@ -899,7 +899,7 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       // The page's `send()` rejects with a `ShieldValidationError`.
       const read = this.readFromPage('data', data)
       if (read) return this.answerAckReq(this.listeners, read.value, seq)
-      return this.sendAckRes(seq, new ShieldRefusal().message, ACK_STATUS.SHIELD_ERROR)
+      return this.sendShieldError(seq)
     })
   }
 
@@ -1275,8 +1275,12 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Answers ack request `seq` with an error where its answer threw `err`; an `Abort` aborts the channel instead. */
   protected answerFailed(seq: number, err: unknown): void {
     if (this.lifecycle.handleCallbackError(err)) return
-    if (err instanceof ShieldRefusal) return this.sendAckRes(seq, err.message, ACK_STATUS.SHIELD_ERROR)
+    if (err instanceof ShieldRefusal) return this.sendShieldError(seq, err.issues)
     this.sendAckRes(seq, `${STATUS_BODY_INTERNAL_SERVER_ERROR} — see server logs`, ACK_STATUS.ERROR)
+  }
+
+  protected sendShieldError(seq: number, issues: ShieldIssue[] = []): void {
+    this.sendAckRes(seq, JSON.stringify(issues), ACK_STATUS.SHIELD_ERROR)
   }
 
   private async answerAckReq<T>(listeners: Listeners<(data: T) => unknown>, data: T, seq: number): Promise<void> {

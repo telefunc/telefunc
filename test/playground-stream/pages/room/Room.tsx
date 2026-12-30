@@ -701,11 +701,15 @@ function Room() {
       {scenario('guard', 'Permissions', 'What a room allows', async () => {
         const roomId = await createRoomId('guard')
         const room = await onOpenGuardedRoom(roomId)
+        const banned = await onOpenGuardedRoom(roomId)
+        const member = await banned.join({ meta: { name: 'Guest' } })
+        let leaveCause: string | undefined
+        member.onLeave((err) => (leaveCause = endOf(err)))
+        const joinError = await refusalOf(banned.join({ meta: { name: 'Banned' } }))
 
         const received: unknown[] = []
         room.subscribe((data) => received.push(data))
-        const joinError = await refusalOf(room.join({ meta: { name: 'Banned' } }))
-        const joinMetaError = await refusalOf(room.join({ meta: { name: 'Eve', status: 'forbidden' } }))
+        const joinMetaError = await refusalOf(room.join({ meta: { name: 'Eve' } }))
         const me = await room.join({ meta: { name: 'Mallory' } })
         const peer = await room.join({ meta: { name: 'Peer' } })
         const inbox: unknown[] = []
@@ -716,7 +720,6 @@ function Room() {
         const sendError = await refusalOf(me.send(peer.id, 'forbidden'))
         await me.updateMeta({ status: 'here' })
         const metaError = await refusalOf(me.updateMeta({ status: 'forbidden' }))
-        const falseError = await refusalOf(me.publish('off topic'))
         const unansweredError = await refusalOf(me.send(peer.id, 'unanswered'))
 
         // Another caller of the room, which may only watch it.
@@ -747,7 +750,7 @@ function Room() {
               trackError,
               sendError,
               metaError,
-              falseError,
+              leaveCause,
               unansweredError,
               leftOut,
               meta: me.meta,
@@ -1219,10 +1222,7 @@ function Room() {
         const me = await room.join({ meta: { name: 'G' } })
         const peer = await room.join({ meta: { name: 'P' } })
         await me.send(peer.id, 'hi')
-        const binaryError = await me.publishBinary(new Uint8Array([1])).then(
-          () => null,
-          (err: Error) => err.message,
-        )
+        const binaryError = await refusalOf(me.publishBinary(new Uint8Array([1])))
         const afterHookAck = await me.publish('after').then(
           (ack) => ack.seq > 0,
           (err: Error) => err.message,

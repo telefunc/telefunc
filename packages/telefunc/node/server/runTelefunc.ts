@@ -11,7 +11,6 @@ import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
 import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
-import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
 import { restoreContext, type Context } from './context/context.js'
@@ -287,7 +286,11 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
 
 function getErrorResponse(err: unknown): HttpResponseParts {
   // Of its arguments, or of what it answered to a call of its function
-  if (err instanceof ShieldRefusal) return { ...shieldValidationError }
+  if (err instanceof ShieldRefusal) {
+    if (err.issues.length === 0) return { ...shieldValidationError }
+    const body = JSON.stringify({ error: STATUS_BODY_SHIELD_VALIDATION_ERROR, issues: err.issues })
+    return { ...shieldValidationError, body }
+  }
   if (err instanceof CallTooLargeError) {
     return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
   }
@@ -373,44 +376,23 @@ async function runTelefunc_(
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
   if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
 
-  {
-    const { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError } =
-      await executeTelefunction(runContext)
-    objectAssign(runContext, {
-      telefunctionReturn,
-      useNodeStream: readable !== undefined,
-      telefunctionHasErrored,
-      telefunctionAborted,
-      telefunctionTopLevelError,
-    })
-  }
+  objectAssign(runContext, { useNodeStream: readable !== undefined })
+  const { result, telefunctionAborted } = await executeTelefunction(runContext)
+  const statusCode = telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS
 
-  if (runContext.telefunctionHasErrored) throw runContext.telefunctionTopLevelError
-
-  {
-    const result = serializeTelefunctionResult(runContext)
-
-    if (result.type === 'streaming') {
-      const contentType =
-        result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
-      return {
-        statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-        contentType,
-        headers: [
-          ['Cache-Control', 'no-cache, no-transform'],
-          ['X-Accel-Buffering', 'no'],
-        ],
-        body: result.body,
-      }
+  if (result.type === 'streaming') {
+    const contentType =
+      result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
+    return {
+      statusCode,
+      contentType,
+      headers: [
+        ['Cache-Control', 'no-cache, no-transform'],
+        ['X-Accel-Buffering', 'no'],
+      ],
+      body: result.body,
     }
-
-    objectAssign(runContext, { httpResponseBody: result.body })
   }
 
-  return {
-    statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-    contentType: 'text/plain',
-    headers: [],
-    body: runContext.httpResponseBody,
-  }
+  return { statusCode, contentType: 'text/plain', headers: [], body: result.body }
 }

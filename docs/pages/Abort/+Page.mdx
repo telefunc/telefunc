@@ -6,7 +6,11 @@ Use `throw Abort()` to implement permissions and other guards, see <Link href="/
 
 > `Abort` is Telefunc's way of identifying expected errors, and passing error data to the client. Other errors (e.g., `throw new Error()`) are treated as unexpected (bugs), see <Link href="/abort-vs-error" />.
 
+Throwing `Abort(reason)` in a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link> closes everything the telefunction returned to that page.
+
 You can also call `throw Abort(someValue)` for implementing `getContext()` wrappers, see <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+
+To abort a call after the telefunction returned, use <Link href="/getContext#abort-and-close">`getContext().abort(value)`</Link>.
 
 ## See also
 

@@ -39,10 +39,7 @@ app.all('/_telefunc', async (c) => {
   return response ?? c.notFound()
 })
 
-const server = serve({ fetch: app.fetch, port: 3000 })
-
-// Enable WebSocket support for streams
-telefunc.installWebSocket(server)
+serve({ fetch: app.fetch, port: 3000 })
 ```
 
 :::
@@ -73,10 +70,7 @@ app.all('/_telefunc', async (req, res, next) => {
   if (!handled) next()
 })
 
-const server = app.listen(3000)
-
-// Enable WebSocket support for streams
-telefunc.installWebSocket(server)
+app.listen(3000)
 ```
 
 > **Performance tip**: prefer `{ req, res }` over `{ request }` when you have access to the raw Node.js objects (Express, raw `http`, Connect-style middleware). The `req`/`res` path reads the request body directly from the Node `Readable` and writes the response straight to the Node `Writable`, skipping the Web Streams conversion layer. Node's Web Streams implementation is slower than its internal streams; see [nodejs/performance#134](https://github.com/nodejs/performance/issues/134).
@@ -185,7 +179,7 @@ Declare the Durable Object in `cloudflare.config.ts` or `wrangler.jsonc`, with a
 | Method | Runtime | Description |
 |---|---|---|
 | `serve(input)` | all | Process a request and return the response. The input shape (`{ request }`, `{ req, res }`, …) and return type vary by runtime — see <Link href="#return" />. |
-| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server (auto-detected with `{ req, res }`; call explicitly with `{ request }`). Idempotent. |
+| `installWebSocket(server)` | Node | Enable WebSocket channels on your HTTP server before its first Telefunc call, which enables them by itself. Idempotent. |
 | `websocket` | Bun | The WebSocket handler — pass it to `Bun.serve({ websocket })`. |
 | `TelefuncDurableObject` | Cloudflare | The Durable Object class to export — see <Link href="/stream/cloudflare" />. |
 

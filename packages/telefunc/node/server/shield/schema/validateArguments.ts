@@ -1,6 +1,7 @@
-export { validateArguments }
-export type { Validated }
+export { validateArguments, schemaIssues, pathKey }
+export type { Issue, Validated }
 
+import type { ShieldIssue } from '../../../../shared/ShieldValidationError.js'
 import { getOwn } from '../../../../utils/getOwn.js'
 import { isPlainObject } from '../../../../utils/isPlainObject.js'
 import { isPromise } from '../../../../utils/isPromise.js'
@@ -9,7 +10,8 @@ import { setOwnProperty } from '../../../../utils/setOwnProperty.js'
 import { isStandardSchema } from './assertSchema.js'
 import type { ShieldArg, StandardSchemaV1 } from './StandardSchema.js'
 
-type Issue = StandardSchemaV1.Issue
+type Issue = StandardSchemaV1.Issue & { argument?: number }
+type Path = [argument: number, ...keys: string[]]
 /** What a schema made of a value, or why the value is refused */
 type Validated<Value> = { value: Value; issues?: undefined } | { value?: undefined; issues: Issue[] }
 type MaybePromise<T> = T | Promise<T>
@@ -29,12 +31,12 @@ function validateArguments(schemas: readonly ShieldArg[], args: unknown[]): Mayb
   })
 }
 
-function validateValue(schema: ShieldArg, value: unknown, path: PropertyKey[]): MaybePromise<Validated<unknown>> {
+function validateValue(schema: ShieldArg, value: unknown, path: Path): MaybePromise<Validated<unknown>> {
   if (isStandardSchema(schema)) {
     const validation = callSchema(schema, value)
     return mapMaybePromise(validation, (result) => addPath(result, path))
   }
-  if (!isPlainObject(value)) return { issues: [{ message: 'Expected an object', path }] }
+  if (!isPlainObject(value)) return { issues: [issueAt(path, { message: 'Expected an object' })] }
   return validateFields(schema, value, path)
 }
 
@@ -51,7 +53,7 @@ function callSchema(schema: StandardSchemaV1, value: unknown): MaybePromise<Stan
 function validateFields(
   schemas: FieldMap,
   object: Record<string, unknown>,
-  path: PropertyKey[],
+  path: Path,
 ): MaybePromise<Validated<unknown>> {
   const fields = Object.entries(schemas)
   const checks = fields.map(([field, schema]) => {
@@ -84,9 +86,27 @@ function isSync<Result>(results: MaybePromise<Result>[]): results is Result[] {
   return !results.some(isPromise)
 }
 
-function addPath(result: StandardSchemaV1.Result<unknown>, path: PropertyKey[]): Validated<unknown> {
+function addPath(result: StandardSchemaV1.Result<unknown>, path: Path): Validated<unknown> {
   const { issues } = result
   if (issues === undefined) return { value: result.value }
-  if (issues.length === 0) return { issues: [{ message: 'Validation failed', path }] }
-  return { issues: issues.map((issue) => ({ message: issue.message, path: [...path, ...(issue.path ?? [])] })) }
+  if (issues.length === 0) return { issues: [issueAt(path, { message: 'Validation failed' })] }
+  return { issues: issues.map((issue) => issueAt(path, issue)) }
+}
+
+function issueAt([argument, ...keys]: Path, { path = [], message }: StandardSchemaV1.Issue): Issue {
+  return { argument, path: [...keys, ...path], message }
+}
+
+function pathKey(segment: PropertyKey | StandardSchemaV1.PathSegment): string | number {
+  if (typeof segment === 'object') segment = segment.key
+  if (typeof segment === 'number' && Number.isFinite(segment)) return segment
+  return String(segment)
+}
+
+/** For the caller, who knows the keys it sent. */
+function schemaIssues(issues: Issue[]): ShieldIssue[] {
+  return issues.flatMap(({ argument, path = [], message }) => {
+    if (argument === undefined) return []
+    return { argument, path: path.map(pathKey), message }
+  })
 }

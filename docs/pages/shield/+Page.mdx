@@ -49,7 +49,7 @@ Mix schemas and built-in types in a plain `{ field: schema }` object, and use `s
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-const Todo = { title: z.string(), image: shield.type.file }
+const Todo = { title: z.string().min(1, 'Enter a title.'), image: shield.type.file }
 type Todo = shield.infer<typeof Todo> // { title: string; image: File }
 
 export const onNewTodo = shield(Todo, async (todo) => {
@@ -60,6 +60,29 @@ export const onNewTodo = shield(Todo, async (todo) => {
 Plain `{ field: schema }` objects and built-in containers drop undeclared fields; whole third-party schemas apply their own object policy.
 
 > Uploaded files arrive as Telefunc's own `File`, so use `shield.type.file` for them rather than Zod's `z.file()`.
+
+
+## Validation errors
+
+If a schema passed to `shield()` rejects an argument of a telefunction, the client receives its messages and paths.
+
+```js
+// CreateTodo.js
+// Environment: client
+
+import { ShieldValidationError } from 'telefunc/client'
+import { onNewTodo } from './CreateTodo.telefunc.js'
+
+try {
+  await onNewTodo({ title: '', image })
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  showErrors(err.issues)
+  // [{ argument: 0, path: ['title'], message: 'Enter a title.' }]
+}
+```
+
+Each issue names the argument (starting at zero) and the path within it. Automatic TypeScript checks leave `issues` empty.
 
 
 ## TypeScript - Automatic

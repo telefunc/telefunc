@@ -132,9 +132,8 @@ type ReceiptReq = { mark: number; demand: Demand | null; sentMs: number | null }
  *  - `OK`: `text` is the serialized ack value.
  *  - `ERROR`: a generic listener/channel error; `text` is the user-facing message.
  *  - `ABORT`: `text` is the serialized abort value.
- *  - `SHIELD_ERROR`: a shield validator rejected the data/ack; `text` is
- *    the validator message. Kept distinct from `ERROR` so the receiving
- *    side can throw `ShieldValidationError`.
+ *  - `SHIELD_ERROR`: a shield refused what the page sent; `text` is the `issues` of
+ *    the `ShieldValidationError` that the page throws, as JSON.
  *  - `OVERFLOW`: the server couldn't hold the page's ack request or its answer, with
  *    no `text`; or a full buffer refused a publish, and `text` says why. The
  *    publisher throws `ChannelOverflowError`. */

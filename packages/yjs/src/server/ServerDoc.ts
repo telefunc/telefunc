@@ -182,10 +182,10 @@ class ServerDoc {
     let everyEdit: Uint8Array | undefined
     for (const page of this.pages) {
       if (senders.has(page)) {
-        if (senders.size > 1) page.sendEdit(messageOf(edits.filter(({ origin }) => origin !== page)))
+        if (senders.size > 1) void page.sendEdit(messageOf(edits.filter(({ origin }) => origin !== page)))
       } else if (edits.length > 0) {
         everyEdit ??= messageOf(edits)
-        page.sendEdit(everyEdit)
+        void page.sendEdit(everyEdit)
       }
       if (carets.length > 0) page.carets?.send(this.carets.forPage(page, carets))
     }
@@ -240,7 +240,7 @@ class ServerDoc {
       return false
     }
     this.pages.add(page)
-    if (snapshot && holdsMore(this.doc, snapshot)) page.sendEdit(editMessage(missingIn(snapshot, this.doc)))
+    if (snapshot && holdsMore(this.doc, snapshot)) void page.sendEdit(editMessage(missingIn(snapshot, this.doc)))
     return true
   }
 

@@ -245,7 +245,7 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. To tell the client why you refuse, `throw Abort(reason)`.
+Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. Return `false` to refuse just that action, or `throw Abort(reason)` to close everything the telefunction returned to that page.
 
 > Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
 
@@ -455,7 +455,7 @@ Use `room.onClose()` to clean up. A room also closes automatically after all par
 
 ## Run on multiple servers
 
-Install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+Install the <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link> backend and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 ## Methods
 
@@ -506,7 +506,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 
 Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
 
-The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason) or your page aborted the call, or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`. When the server lost messages <Link href="/broadcast-config">while it was disconnected from Redis</Link>, or from the room's Durable Object on Cloudflare, `err` is a `NetworkError`: get the room again.
+The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason) or your page aborted the call, or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`. When the server lost messages <Link href="/broadcast-config">while it was disconnected from Redis or Postgres</Link>, or from the room's Durable Object on Cloudflare, `err` is a `NetworkError`: get the room again.
 
 Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (`false` while Telefunc reconnects, and once the room closed: <Link href="/channel#reconnection">show it in React</Link>).
 
@@ -543,7 +543,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ### `Room.allow()` permissions
 
-Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`, or with your `Abort()` if the function throws one.
+Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`. If the function throws `Abort(reason)`, the call rejects with that `Abort` and everything returned with the room closes.
 
 | Permission | Description |
 |---|---|
@@ -591,3 +591,4 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 - <Link href="/room-config" />
 - <Link href="/channel" />
 - <Link href="/redis" />
+- <Link href="/postgres" />

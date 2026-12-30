@@ -23,6 +23,14 @@ function telefuncPlugin(nextConfig: NextConfig): NextConfig {
   )
   return {
     ...nextConfig,
+    // The page calls `/_telefunc`, and Next.js ignores a folder whose name starts with `_`.
+    async rewrites() {
+      const rewrite = { source: '/_telefunc', destination: '/api/telefunc' }
+      const own = (await nextConfig.rewrites?.call(this)) ?? []
+      if (Array.isArray(own)) return [rewrite, ...own]
+      const { afterFiles = [] } = own
+      return { ...own, afterFiles: [rewrite, ...afterFiles] }
+    },
     turbopack: addTurbopackRules(nextConfig.turbopack),
     // Without it, the Pages Router doesn't bundle Telefunc
     transpilePackages: [...transpilePackages, 'telefunc'],

@@ -20,7 +20,7 @@ test('keeps running when a client resets the WebSocket upgrade it refuses', asyn
   const headers = { connection: 'Upgrade', upgrade: 'websocket' }
   const upgrade = request({ host: '127.0.0.1', port, path: '/_telefunc?_telefunc=ws', headers })
   upgrade.on('error', () => {}).end(() => upgrade.socket?.resetAndDestroy())
-  const [, socket] = await once(server, 'upgrade')
-  await once(socket, 'close')
+  const [socket] = await once(server, 'connection')
+  await new Promise<void>((resolve) => socket.once('close', () => resolve()))
   expect(uncaught).toEqual([])
 })

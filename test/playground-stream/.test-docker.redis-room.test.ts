@@ -3,7 +3,7 @@ import {
   testRedisAcrossServers,
   testRedisInstallAgain,
   testRedisOutages,
-  testRedisRoomCrossInstance,
+  testRoomCrossInstance,
   testServerCrash,
 } from './pages/room/e2e-cross-instance'
 import { testRoomMetaReads } from './pages/room/e2e-test'
@@ -16,7 +16,7 @@ runLane({
   channel: 'sse',
   additionalTimeout: 3 * 60_000,
   suites: [
-    testRedisRoomCrossInstance,
+    testRoomCrossInstance,
     testRedisAcrossServers,
     testRedisInstallAgain,
     // Before the tests that restart a container: one that starts changes the host's network, which aborts the page's

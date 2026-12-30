@@ -2,6 +2,8 @@ export { RequestContext }
 export { REQUEST_CONTEXT }
 export type { ResponseAbortSource }
 
+import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
 import { Abort } from '../Abort.js'
 import type { AbortError } from '../Abort.js'
 import { handleCallbackBug } from '../runTelefunc/validateTelefunctionError.js'
@@ -21,6 +23,7 @@ class RequestContext {
   uploadOver: Promise<void> | undefined
   private readonly closeCallbacks: (() => void)[] = []
   private closed = false
+  private closing: Deferred<void> | undefined
   private closeController: AbortController | undefined
   private readonly failedCallbacks: (() => void)[] = []
   private failed = false
@@ -78,11 +81,26 @@ class RequestContext {
     this.closeCallbacks.push(cb)
   }
 
+  abort(value?: unknown): void {
+    if (this.closed) return
+    this.responseAbort.abort(value)
+  }
+
+  close(): Promise<void> {
+    if (this.closing) return this.closing.promise
+    if (this.closed) return Promise.resolve()
+    this.closing = createDeferred()
+    if (this.call === 'released') this.closing.resolve(this.responseAbort.close())
+    return this.closing.promise
+  }
+
   /** Releases the call's own hold once it has answered. */
   markComplete(): void {
     if (this.call === 'released') return
     if (this.call === 'watched') this.abortSignal.removeEventListener('abort', this.onClientGone)
     this.call = 'released'
+    // A close requested inside the telefunction waits for its values to be registered.
+    this.closing?.resolve(this.responseAbort.close())
     this.releasePending()
   }
 
@@ -125,39 +143,48 @@ class RequestContext {
 }
 
 class ResponseAbortSource {
-  private readonly callbacks: ((abortError: AbortError) => void)[] = []
+  private readonly values: ValueLifetime[] = []
   private abortError: AbortError | null = null
 
   constructor(private readonly requestContext: RequestContext) {}
+
+  get aborted(): boolean {
+    return this.abortError !== null
+  }
+
+  async close(): Promise<void> {
+    const closed = new Promise<void>((resolve) => this.requestContext.onClose(resolve))
+    await Promise.all(this.values.map(async (value) => value.close()))
+    await closed
+  }
 
   /** Abort the whole telefunc response with Abort semantics. Fires exactly once. */
   abort(abortValue?: unknown): void {
     if (this.abortError !== null) return
     const abortError = Abort(abortValue)
     this.abortError = abortError
-    for (const cb of this.callbacks) {
+    for (const value of this.values) {
       try {
-        cb(abortError)
+        value.abort(abortError)
       } catch {
         // Internal abort callbacks are silently swallowed
       }
     }
-    this.callbacks.length = 0
+    this.values.length = 0
     this.requestContext.markComplete()
   }
 
-  /** Register a callback fired when the response aborts. Fires exactly once. */
-  onAbort(cb: (abortError: AbortError) => void): void {
+  track(value: ValueLifetime): void {
     if (this.abortError !== null) {
-      cb(this.abortError)
+      value.abort(this.abortError)
       return
     }
-    this.callbacks.push(cb)
+    this.values.push(value)
   }
 
   /** Promise rejected with the Abort error once the response aborts. */
   get errorPromise(): Promise<never> {
-    const error = new Promise<never>((_, reject) => this.onAbort(reject))
+    const error = new Promise<never>((_, reject) => this.track({ abort: reject, close() {} }))
     error.catch(() => {})
     return error
   }

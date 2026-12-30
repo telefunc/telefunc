@@ -38,8 +38,7 @@ import { TAG, countsCredit, isChannelCtrlTag } from '../../wire/tags.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
-import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { makeAbortError, makeBugError, makeShieldError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ClientConnection } from './ClientConnection.js'
 import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
@@ -489,7 +488,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
           pending.reject(makeBugError(text || undefined))
           return
         case ACK_STATUS.SHIELD_ERROR:
-          pending.reject(new ShieldValidationError(text))
+          pending.reject(makeShieldError(JSON.parse(text)))
           return
         case ACK_STATUS.OVERFLOW:
           pending.reject(new ChannelOverflowError(text || ACK_REFUSED_TEXT))

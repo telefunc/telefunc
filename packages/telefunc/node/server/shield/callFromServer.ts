@@ -6,7 +6,7 @@ import { isAsyncGenerator } from '../../../utils/isAsyncGenerator.js'
 import { isPromise } from '../../../utils/isPromise.js'
 import { getRawContext, restoreContext, type Context } from '../context/context.js'
 import { formatIssues } from './ShieldRefusal.js'
-import type { Validated } from './schema/validateArguments.js'
+import { schemaIssues, type Validated } from './schema/validateArguments.js'
 import { checkArguments, getTelefunctionType, telefunctionShields, type Shield } from './telefunction.js'
 
 // The server passes functions and channels directly, without reviving them from a request.
@@ -65,6 +65,6 @@ function readInCallerContext(generator: AsyncGenerator<unknown>, context: Contex
 
 /** Throws what the server's own code gets: it may know why. */
 function getAccepted({ value, issues }: Validated<unknown[]>): unknown[] {
-  if (issues) throw new ShieldValidationError(formatIssues(issues))
+  if (issues) throw new ShieldValidationError(formatIssues(issues), schemaIssues(issues))
   return value
 }

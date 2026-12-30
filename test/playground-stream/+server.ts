@@ -37,7 +37,12 @@ onBug((err) => {
 // The Redis nodes the instances share, for the test routes below.
 let redisNodes = (): Redis[] => (redis ? [redis] : [])
 
-if (process.env.REDIS_CLUSTER_NODES) {
+if (process.env.POSTGRES_URL) {
+  const { installPostgres } = await import('@telefunc/postgres')
+  const { default: pg } = await import('pg')
+  installPostgres(new pg.Pool({ connectionString: process.env.POSTGRES_URL }))
+  console.log(`[INST=${INST}] Postgres backend installed`)
+} else if (process.env.REDIS_CLUSTER_NODES) {
   const nodes = process.env.REDIS_CLUSTER_NODES.split(',').map((entry) => {
     const separator = entry.lastIndexOf(':')
     const host = entry.slice(0, separator)
@@ -161,17 +166,11 @@ export default {
     // Bun.serve refuses a body over 128 MiB by default; the abort page uploads 150 MB.
     ...(tfBun ? { bun: { websocket: tfBun.websocket, maxRequestBodySize: 2 ** 30 } } : {}),
     onCreate(server: { node?: { server?: HttpServer } }) {
-      // srvx wraps the raw `http.Server` as `{ node: { server } }`. Unwrap to
-      // the underlying Node server so the WebSocket upgrade listener can be
-      // installed directly on it. The HTTP request path goes through Hono
-      // normally — the `/_telefunc` route reads `c.req.raw.runtime.node`
-      // to reach the Node primitives when `TELEFUNC_NATIVE` is set.
       const httpServer = server?.node?.server
       if (!httpServer) return
       // Compose's servers behind Caddy: Node's 5 s idle timer destroyed sockets Caddy then wrote to, which is a 502.
       if (process.env.INSTANCE_ID) httpServer.keepAliveTimeout = 60_000
       controlNodeServer(httpServer)
-      tf!.installWebSocket(httpServer)
     },
   },
 }
