@@ -25,6 +25,7 @@ import {
   onUploadProps,
   onUploadIgnored,
   onReturnChannelIgnoringFile,
+  onGreet,
   onTransferFirstFile,
 } from './FileUpload.telefunc'
 
@@ -37,6 +38,16 @@ function FileUpload() {
   useEffect(() => setHydrated(true), [])
 
   const file = (name: string, content: string) => new File([content], name, { type: 'text/plain' })
+
+  async function tooLargeThenSmall(call: (text: string) => Promise<unknown>) {
+    let error: string | null = null
+    try {
+      await call('x'.repeat(5 * 1024 * 1024))
+    } catch (err) {
+      error = String(err)
+    }
+    setResult(JSON.stringify({ error, next: await onGreet() }))
+  }
 
   return (
     <div>
@@ -334,6 +345,16 @@ function FileUpload() {
         }}
       >
         First file's chunks transferred
+      </button>
+
+      <button id="test-too-large" onClick={() => tooLargeThenSmall((text) => onGreet(text))}>
+        Too large, then small
+      </button>
+      <button
+        id="test-too-large-file"
+        onClick={() => tooLargeThenSmall((text) => onUploadFile(file('large.txt', text), text))}
+      >
+        Too large beside a file, then small
       </button>
 
       <pre id="upload-result">{result}</pre>

@@ -9,6 +9,7 @@ export {
   controlLane,
   deliveredOrThrow,
   inboxOf,
+  isMessageLane,
   openConfig,
   configFromHead,
   decodeDemandPage,
@@ -19,7 +20,7 @@ export {
   decodeRoomRecord,
   memberRecordOf,
   dmReplyOf,
-  departureCauseOf,
+  departureOf,
   decodeRoomText,
   encodeDemandPage,
   encodePresenceRelay,
@@ -29,7 +30,7 @@ export {
   publishedBytes,
   withinRoomHorizon,
 }
-export type { CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
+export type { Departure, CommitFitsBeforeWriting, CommitsOf, LaneCommit, SizedCommit }
 
 import { parse } from '@brillout/json-serializer/parse'
 import { stringify } from '@brillout/json-serializer/stringify'
@@ -45,6 +46,7 @@ import type {
   PresenceLane,
   ReplacedCommit,
   RoomHead,
+  RoomSubscriptionSource,
   StaleIncarnation,
 } from '../../backend/contract.js'
 import type { MemberSnapshot, RoomCtrlEnvelope, RoomDmEnvelope, WireLeaveCause } from '../../shared/protocol.js'
@@ -76,7 +78,7 @@ import type { RoomSendReceipt } from '../../types.js'
 import { assert } from '../../utils/assert.js'
 import { ROOM_HORIZON_MS } from '../common/constants.js'
 import { reportDeliveryLost } from '../common/config.js'
-import { memberIdOfCellKey } from '../store/cells.js'
+import { claimOfCellKey, memberIdOfCellKey } from '../store/cells.js'
 
 const roomTextEncoder = new TextEncoder()
 const roomTextDecoder = new TextDecoder()
@@ -84,6 +86,11 @@ const SEMANTIC_LANE = { kind: 'semantic' } as const satisfies LaneId
 const CONTROL_LANE = { kind: 'control' } as const satisfies LaneId
 const DEMAND_LANE = { kind: 'demand' } as const satisfies LaneId
 const PRESENCE_LANE = { kind: 'presence' } as const satisfies PresenceLane
+
+/** The other lanes carry state that a server can read or ask for again. */
+function isMessageLane({ kind }: RoomSubscriptionSource['lane']): boolean {
+  return kind !== 'control' && kind !== 'demand' && kind !== 'presence'
+}
 
 function decodeRoomText(value: Uint8Array): string {
   return roomTextDecoder.decode(value)
@@ -201,7 +208,10 @@ function decodeInboxEnvelope(serialized: string): RoomDmEnvelope | RoomDmAckEnve
   const fields = fieldsOf(parse(serialized), 'An inbox frame')
   if (fields.__r === 'dm-ack') return dmAckEnvelopeOf(fields)
   assert(fields.__r === 'dm', 'An inbox frame of another kind')
-  return dmEnvelopeOf(fields)
+  const dm = dmEnvelopeOf(fields)
+  const claim = optionalText(fields.claim, "A DM's host claim")
+  if (claim !== undefined) dm.claim = claim
+  return dm
 }
 
 /** An ack DM's reply, on its sender's inbox lane or stored until the sender settles it. */
@@ -224,9 +234,21 @@ function dmReplyOf(bytes: Uint8Array): RoomDmAckEnvelope {
   return dmAckEnvelopeOf(fields)
 }
 
-/** A departed member's cause, kept while its leave settles. */
-function departureCauseOf(bytes: Uint8Array): WireLeaveCause {
-  return leaveCauseOf(fieldsOf(decodeRoomRecord(bytes), "A departure's cause"))
+/** A departed member's record, kept while its leave settles: why it left, who took its place
+ *  with its identity, if anybody did, and, where who removed it knew its meta and it wasn't
+ *  too large, its own join. */
+type Departure = { cause: WireLeaveCause; replacedBy?: string; join?: Extract<RoomCtrlEnvelope, { __r: 'join' }> }
+
+function departureOf(bytes: Uint8Array): Departure {
+  const fields = fieldsOf(decodeRoomRecord(bytes), 'A departure')
+  const cause = leaveCauseOf(fieldsOf(fields.cause, "A departure's cause"))
+  const departure: Departure = { cause }
+  const replacedBy = optionalText(fields.replacedBy, "A departure's successor")
+  if (replacedBy !== undefined) departure.replacedBy = replacedBy
+  if (fields.join === undefined) return departure
+  const join = ctrlEnvelopeOf(fields.join)
+  assert(join.__r === 'join', "A departure's join is another event")
+  return { ...departure, join }
 }
 
 /** A member cell's record (`RoomMemberRecord`). */
@@ -296,7 +318,10 @@ type LaneAccepted = (CommitAccepted | ReplacedCommit) & { lost?: string }
 
 /** An accepted commit; a member whose cell the commit required and that left; or the
  *  incarnation ended. */
-type LaneCommit = LaneAccepted | { kind: 'gone'; member: string } | StaleIncarnation | DroppedCommit
+type LaneCommit = LaneAccepted | GoneMember | StaleIncarnation | DroppedCommit
+
+/** A member that left; with `claim`, the room's host, whose run of that claim ended. */
+type GoneMember = { kind: 'gone'; member: string; claim?: string }
 
 /** Commits `payload` on `target`'s lane. An accepted inbox or control commit waits for
  *  its handoff up to the horizon: a server applies its own joins and leaves as it
@@ -310,12 +335,18 @@ async function commitLane(
   opts?: CommitOptions,
 ): Promise<LaneCommit> {
   const result = await store.commitLane(target, payload, opts)
-  // Required cells are member records, so a missing one names the member that left.
-  if (result.kind === 'stale-cell') return { kind: 'gone', member: memberIdOfCellKey(result.key) }
+  if (result.kind === 'stale-cell') return goneMember(target.inc, result.key)
   if (result.kind !== 'accepted' || result.delivery === undefined) return result
   const lost = await handoffLost(target.roomId, result.delivery)
   if (lost === null || target.lane.kind !== 'inbox') return result
   return { ...result, lost }
+}
+
+/** Required cells are member records and claims of the host, whose id is `inc`. */
+function goneMember(inc: string, key: string): GoneMember {
+  const claim = claimOfCellKey(key)
+  if (claim === null) return { kind: 'gone', member: memberIdOfCellKey(key) }
+  return { kind: 'gone', member: inc, claim }
 }
 
 /** A write a call would make, as its size goes: its lane, its payload, and

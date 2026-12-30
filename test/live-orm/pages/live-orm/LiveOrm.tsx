@@ -57,6 +57,7 @@ const LiveList = withFallback(
 
 /** The notes of the first todo, kept fresh by their `Live` alone: no data library. */
 function WatchedList({ orm }: { orm: Orm }) {
+  const [reconnects, setReconnects] = useState(0)
   const [state, setState] = useState({ items: [] as string[], fetches: 0 })
   useEffect(() => {
     const unmount = new AbortController()
@@ -68,11 +69,17 @@ function WatchedList({ orm }: { orm: Orm }) {
       if (unmount.signal.aborted) return void notes.close()
       unmount.signal.addEventListener('abort', () => void notes.close())
       const update = () => setState((s) => ({ items: notes.data, fetches: s.fetches + 1 }))
+      notes.onReconnect(() => setReconnects((n) => n + 1))
       notes.onChange(update)
       update()
     }
   }, [orm])
-  return <List id="watched-notes-of-1" fetches={state.fetches} items={state.items} />
+  return (
+    <>
+      <List id="watched-notes-of-1" fetches={state.fetches} items={state.items} />
+      <span id="watched-notes-of-1-reconnects">{reconnects}</span>
+    </>
+  )
 }
 
 function List({

@@ -45,6 +45,8 @@ export {
   onHiddenSetMeta,
   onJoinUniqueReject,
   onJoinUniqueReplace,
+  onOpenGame,
+  onHandOverGame,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -141,10 +143,11 @@ export {
 import { Buffer } from 'node:buffer'
 import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug } from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
-import { Room, type LeaveCause, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
 import { allowAll } from '../../allow-all'
 import { sleep } from '../../sleep'
+import { endOf } from '../endOf'
 import { redis, whileRedisSubscribersDown } from '../../redis'
 import { cleanupState } from '../../cleanup-state'
 import { byteAt, entryOf, messageOf, numberOf, present, textOf } from '../../../checked'
@@ -636,12 +639,58 @@ async function onJoinUniqueReject(roomId: string) {
 /** Two joins at once with one identity that the newest has, beside one that has it already. */
 async function onJoinUniqueReplace(roomId: string) {
   const options = { identity: 'ann', unique: 'replace' } as const
+  const told: string[] = []
+  const room = await Room.get(roomId)
+  room.onJoin(() => told.push('join'))
+  room.onLeave(() => told.push('leave'))
+  room.onEmpty(() => told.push('empty'))
   const tabs = [await Room.join(roomId, options)]
   tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
-  const causes: LeaveCause[] = []
-  for (const tab of tabs) tab.onLeave((cause) => causes.push(cause))
+  const causes: string[] = []
+  for (const tab of tabs) tab.onLeave((err) => causes.push(endOf(err)))
   const listed = await Room.getParticipants(roomId, { identity: 'ann' })
-  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes }
+  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes, told }
+}
+
+type Score = { score?: number }
+type Game = { runs: number; cleanups: number; hosts: LocalParticipant<Score>[] }
+const games = new Map<string, Game>()
+
+/** Scores the moves it gets, with a bot beside it; the third run fails as it starts. */
+async function runGame(room: Room, host: LocalParticipant<Score>) {
+  const game = entryOf(games, room.id)
+  const run = ++game.runs
+  if (run === 3) throw new Error('game-bug: a run that fails')
+  game.hosts.push(host)
+  await room.join({ identity: `bot-${run}` })
+  host.listen(async () => {
+    const score = (host.meta.score ?? 0) + 1
+    await host.setMeta({ score })
+    return { run, score }
+  })
+  return () => void game.cleanups++
+}
+
+/** The room and its host, as two page loads at once get them. */
+async function onOpenGame(roomId: string) {
+  if (!games.has(roomId)) games.set(roomId, { runs: 0, cleanups: 0, hosts: [] })
+  const [room, other] = await Promise.all([Room.getOrCreate(roomId), Room.getOrCreate(roomId)])
+  const [host, same] = await Promise.all([Room.host(room, runGame), Room.host(other, runGame)])
+  Room.allow(room, { join: true, send: (_from, to) => to.id === host.id })
+  return { room, host, isSame: host.id === same.id }
+}
+
+/** The host leaves, and what the room is then. */
+async function onHandOverGame(roomId: string) {
+  const game = entryOf(games, roomId)
+  const former = game.hosts.at(-1)
+  await former?.leave()
+  const refused = await former?.setMeta({ score: 0 }).then(
+    () => false,
+    () => true,
+  )
+  const bots = (await Room.getParticipants(roomId)).filter(({ identity }) => identity !== null)
+  return { runs: game.runs, cleanups: game.cleanups, refused, bots: bots.length }
 }
 
 async function onHiddenSetMeta(roomId: string, name: string) {
@@ -652,19 +701,19 @@ async function onHiddenLeave(roomId: string) {
   await entryOf(hiddenBots, roomId).leave()
 }
 
-const hiddenAfterPlayers = new Map<string, { cause: LeaveCause | null; closed: boolean; refs: unknown[] }>()
+const hiddenAfterPlayers = new Map<string, { cause: string | null; closed: boolean; refs: unknown[] }>()
 
 /** A hidden member stays after the room's only player left; nothing else holds the room. */
 async function onHiddenAfterPlayers(roomId: string) {
   const room = await Room.create(roomId, { departureTimeout: 500 })
   const bot = await room.join({ hidden: true, meta: { name: 'Bot' } })
-  const state: { cause: LeaveCause | null; closed: boolean; refs: unknown[] } = {
+  const state: { cause: string | null; closed: boolean; refs: unknown[] } = {
     cause: null,
     closed: false,
     refs: [room, bot],
   }
   hiddenAfterPlayers.set(roomId, state)
-  bot.onLeave((cause) => (state.cause = cause))
+  bot.onLeave((err) => (state.cause = endOf(err)))
   room.onClose(() => (state.closed = true))
   const player = await room.join({ meta: { name: 'P' } })
   await player.leave()
@@ -679,7 +728,7 @@ async function onGetHiddenAfterPlayers(roomId: string) {
 async function onCloseRoomWithMember(roomId: string) {
   const room = allowAll(await Room.create(roomId))
   const member = room.getParticipant((await room.join({ meta: { name: 'Gone' } })).id)
-  const { promise: closed, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise: closed, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   await Room.close(roomId)
   await closed
@@ -711,6 +760,8 @@ async function onBackgroundErrors(roomId: string) {
       (err: Error) => err,
     )
     error.message = `room-listener-bug: ${error.message}`
+    // On Cloudflare, a stack keeps the message its error was made with.
+    error.stack = String(error)
     throw error
   })
   const sender = await room.join()
@@ -723,6 +774,8 @@ async function onBackgroundErrors(roomId: string) {
   authority.publish('after-close')
   authority.publishBinary(new Uint8Array([1]))
   authority.send(member.id, 'after-close')
+  authority.setMeta({ name: 'after-close' })
+  authority.updateMeta({ name: 'after-close' })
   const awaited = await authority.publish('after-close').then(
     () => null,
     (err: Error) => err.message,
@@ -743,7 +796,7 @@ async function onCloseWhileSubscribing() {
     Array.from({ length: 10 }, async (_, i) => {
       await Room.create(prefix + i)
       const room = await Room.get(prefix + i)
-      const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+      const { promise, resolve } = Promise.withResolvers<Error | null>()
       room.onClose(resolve)
       room.subscribe(() => {})
       room.subscribeBinary(() => {}, { track: 'cam' })
@@ -813,7 +866,7 @@ async function onRoomOverflow(roomId: string) {
   const room = await Room.get(roomId)
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   const leaves: string[] = []
-  room.onLeave((member, cause) => leaves.push(`${member.meta.name}:${cause.type}`))
+  room.onLeave((member, err) => leaves.push(`${member.meta.name}:${endOf(err)}`))
   overflows.set(roomId, { leaves, refs: [room, speaker] })
   onServerAction(`roomOverflow_${roomId}`, async () => {
     for (let n = 0; n < 16; n++) await speaker.publish(String(n).padEnd(128 * 1024))
@@ -1496,35 +1549,24 @@ async function onJoinAnswering(roomId: string) {
 }
 
 /** Publishes while this server's subscriber connection is up, then while it is dropped and kept down, then once it may
- *  come back: each arrives or is reported, and each one made while the connection was down is reported. */
+ *  come back. */
 async function onSubscriberDropped(roomId: string) {
   const room = allowAll(await Room.get(roomId))
-  let received = 0
-  room.subscribe(() => received++)
+  const received: unknown[] = []
+  room.subscribe((data) => received.push(data))
   const me = await room.join({ meta: { name: 'Publisher' } })
-  let reported = 0
-  const stopReporting = reportOf(roomId, (reason) => (reported += Number.parseInt(reason)))
   let published = 0
-  let publishedWhileDown = 0
-  const publish = async (count: number, whileDown: boolean) => {
+  const publish = async (count: number) => {
     const sent: Promise<unknown>[] = []
     for (let i = 0; i < count; i++) sent.push(me.publish(published + i))
     published += count
-    if (whileDown) publishedWhileDown += count
     await Promise.all(sent)
   }
-  try {
-    await publish(200, false)
-    await whileRedisSubscribersDown(() => publish(200, true))
-    await publish(200, false)
-    // Until each publish arrived or was reported: the subscription is back and has read each lane's start.
-    for (let tries = 1; received + reported < published && tries <= 200; tries++) await sleep(50)
-  } finally {
-    stopReporting()
-  }
-  if (reported === 0)
-    console.log(`subscriber-dropped: the room reported nothing lost: ${JSON.stringify({ published, received })}`)
-  return { published, publishedWhileDown, received, reported }
+  await publish(200)
+  await whileRedisSubscribersDown(() => publish(200))
+  await publish(200)
+  for (let tries = 1; received.length < published && tries <= 200; tries++) await sleep(50)
+  return { received: received.length, inOrder: received.every((data, i) => data === i) }
 }
 
 /** The largest message Telefunc's Redis backend takes from a member, binary and text, and a binary one past it by a
@@ -1683,7 +1725,7 @@ async function onLanesPastRewind(roomId: string) {
     Broadcast.subscribe(onlyHere, () => {}, { signal: entry.signal })
     await Broadcast.publish(onlyHere, 'not on the replica')
     await entry.send()
-    // The rewind takes its record: what it delivered is lost only once a publish of the new history reaches it.
+    // The rewind takes its record.
     atRest.set(roomId, {
       ...entry,
       send: async () => {

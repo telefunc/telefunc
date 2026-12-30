@@ -23,11 +23,11 @@ function addAsyncGeneratorInterface(promise: Promise<unknown>, abortController: 
   // resolvedGen.catch: suppresses unhandledRejection on the monitoring branch only —
   // the rejection still propagates through every awaited path (.next, .return, .throw).
   resolvedGen.catch(() => {})
-  const closeHandlers = new WeakMap<object, () => void>()
-  closeHandlers.set(promise as object, () => {
-    void resolvedGen.then((g) => g.return(undefined)).catch(() => {})
-  })
-  setCloseHandlers(promise, closeHandlers)
+  setCloseHandlers(promise, [
+    () => {
+      void resolvedGen.then((g) => g.return(undefined)).catch(() => {})
+    },
+  ])
 
   addAsyncGeneratorMethods(promise, { getGenerator: () => resolvedGen })
 }

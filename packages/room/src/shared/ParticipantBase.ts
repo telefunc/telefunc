@@ -21,9 +21,7 @@ import { DM_FAILURE, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
-  ownLeaveCause,
   ownDelivered,
-  ownDeliveredCause,
   ownMetaArgument,
   ownMetadata,
   recipientId,
@@ -31,7 +29,7 @@ import {
 } from './arguments.js'
 import { MemberMeta, mergeAttributes, wholeUpdate, type MetaRewinds, type MetaWrite } from './MemberMeta.js'
 import { readPresence } from './readers.js'
-import { localParticipantKey, ownMethods, type LocalBacking } from './participantFields.js'
+import { localParticipantKey, type LocalBacking } from './participantFields.js'
 import type { RoomRemotes } from './RoomView.js'
 import { DEFAULT_TRACK, encodeBinaryFrame, encodeMessageFrame, publicTrack, trackKey, type TrackKey } from './binary.js'
 import type {
@@ -43,9 +41,9 @@ import type {
   ParticipantSeed,
   TrackWatch,
 } from './protocol.js'
+import { leaveError, type LeaveCause } from './leaveCause.js'
 import type {
   BinaryPublishOptions,
-  LeaveCause,
   LocalParticipant,
   ParticipantMeta,
   PresenceState,
@@ -189,7 +187,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     return data
   }
 
-  // Messaging is often fire-and-forget: a usage error throws, and a
+  // Messages and meta writes are often fire-and-forget: a usage error throws, and a
   // failure is a rejection left handled.
   publish(data: unknown, options?: PublishOptions): Promise<ChannelPublishAck> {
     assertPublishOptions(options)
@@ -247,14 +245,14 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
 
   // Concurrent writes can commit out of request order: the participant adopts the
   // sequence-accepted value, as observers do.
-  async setMeta(meta: ParticipantMeta): Promise<void> {
+  setMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'setMeta() meta')
-    await this.writeMeta({ __r: 'req-set-meta', meta: owned })
+    return markHandled(this.writeMeta({ __r: 'req-set-meta', meta: owned }))
   }
 
-  async updateMeta(meta: ParticipantMeta): Promise<void> {
+  updateMeta(meta: ParticipantMeta): Promise<void> {
     const owned = ownMetaArgument(meta, 'updateMeta() meta')
-    await this.writeMeta({ __r: 'req-update-meta', attrs: owned })
+    return markHandled(this.writeMeta({ __r: 'req-update-meta', attrs: owned }))
   }
 
   /** Sends a meta write, unless it leaves the meta as it is and no write of its own is on
@@ -537,7 +535,6 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       }
       return this.watchersIn(union)
     },
-    onPresence: (callback, options) => this.link.remotes.onPresence(callback, options),
   }
 
   /** The participants `watch` names as its room lists them, and how many receive the track. */
@@ -621,17 +618,20 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     fireAll(this.reconnectListeners, [], this.reportError)
   }
 
-  onLeave(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
-    const taking = (cause: LeaveCause) => callback(ownDeliveredCause(cause))
-    if (this.leftCause) return replayToLateListener(taking, [this.leftCause], options, this.reportError)
-    return this.register((this.leaveListeners ??= new Listeners()), taking, options)
+  onLeave(callback: (err: Error | null) => void, options?: ListenerOptions): () => void {
+    return this._onLeaveCause((cause) => callback(leaveError(cause)), options)
+  }
+
+  /** @internal As `onLeave()`, with the cause itself, which the wire carries. */
+  _onLeaveCause(callback: (cause: LeaveCause) => void, options?: ListenerOptions): () => void {
+    if (this.leftCause) return replayToLateListener(callback, [this.leftCause], options, this.reportError)
+    return this.register((this.leaveListeners ??= new Listeners()), callback, options)
   }
 
   /** @internal */
   _onLeft(cause: LeaveCause): void {
     if (this.leftCause) return
-    const ownedCause = ownLeaveCause(cause)
-    this.leftCause = ownedCause
+    this.leftCause = cause
     this._presence = null
     this.releaseDemand()
     // Held ack DMs will never be handled now, so fail their senders instead of hanging them.
@@ -639,7 +639,9 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
     this.pendingInbox = null
     this.pendingInboxBytes = 0
     if (held) for (const entry of held) entry.ackResolve?.(DM_FAILURE.left)
-    fireAll(this.leaveListeners, [ownedCause], this.reportError)
+    // Its `onChange()` listeners see it left before they go.
+    this.tellChanged()
+    fireAll(this.leaveListeners, [cause], this.reportError)
     for (const unlisten of this.listenerCleanups ?? []) unlisten()
   }
 
@@ -663,4 +665,3 @@ function byTrack(a: { track: string }, b: { track: string }): number {
   if (a.track < b.track) return -1
   return 1
 }
-Object.setPrototypeOf(ParticipantBase.prototype, ownMethods)

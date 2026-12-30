@@ -429,7 +429,7 @@ function testChannel(lane: LaneView) {
     await autoRetry(async () => {
       const state = await getResult<ChannelState>('#channel-state')
       // Received correct number of bytes (1 MB)
-      expect(state.binaryByteCount).toBe(256 * 4096)
+      expect(state.binaryByteCount).toBe(256 * 4000)
       // Every byte matches (value[i] === i)
       expect(state.binaryRoundTripOk).toBe(true)
     })

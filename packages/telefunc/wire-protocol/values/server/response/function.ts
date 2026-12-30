@@ -16,10 +16,8 @@ const functionReplacer: ReplacerType<FunctionContract, ServerReplacerContext> = 
     const channel = new FunctionChannel(serializeAnswer)
     registerChannel(channel)
     channel.listen((args) => callReturnedFunction(fn, args, shield))
-    const metadata: FunctionContract['metadata'] = { channelId: channel.id }
-    if (maxFrameBytes) metadata.maxFrameBytes = maxFrameBytes
     return {
-      metadata,
+      metadata: { channelId: channel.id, maxFrameBytes },
       async close() {
         await channel.close()
       },

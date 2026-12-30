@@ -10,7 +10,9 @@ export {
 }
 export type { PendingFrame, PressureLine }
 
+import { getBroadcastConfig } from '../../../node/server/serverConfig.js'
 import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
+import type { Outage } from '../../backend/Outage.js'
 
 type PendingFrame = {
   bytes: number
@@ -27,6 +29,8 @@ type PressureLine<Frame extends PendingFrame = PendingFrame> = {
   lastSentAt: number
   hasDuplicates: boolean
   settledBytes: number
+  /** While its target is away: its frames wait for that, stalled or not. */
+  outage: Outage | null
 }
 
 type Victim<Frame, Line> = { line: Line; entry: Frame }
@@ -144,14 +148,15 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     const first = line.queue.values().next().value
     let joining: Frame | undefined
     if (hasLargeFrame(line) && first?.slot === undefined) joining = first
-    if (this.reliable.bytesWith(entry, joining) <= HARD_QUEUE_BYTES) return true
+    const most = Math.min(HARD_QUEUE_BYTES, getBroadcastConfig().maxMemory)
+    if (this.reliable.bytesWith(entry, joining) <= most) return true
     let holders = 1
     for (const other of this.lines.values()) {
       if (other !== line && this.reliableShare(other) > 0) holders++
     }
     let joiningShare = 0
     if (joining !== undefined) joiningShare = this.reliable.share(joining)
-    return this.reliableShare(line) + joiningShare + entry.bytes <= HARD_QUEUE_BYTES / holders
+    return this.reliableShare(line) + joiningShare + entry.bytes <= most / holders
   }
 
   /** Whether `entry` may replace its slot's waiting frame on `line`: past `QUEUE_BYTES`,
@@ -227,7 +232,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
 
   private updateSettledPressure(line: Line): void {
     let cap: number | undefined
-    if (line.queue.size > 1) cap = line.queue.values().next().value?.settledCap
+    if (line.queue.size > 1 && line.outage === null) cap = line.queue.values().next().value?.settledCap
     if (cap !== undefined && line.settledBytes + line.queued > cap) {
       if (!this.settled.has(line)) {
         this.settled.set(line, { since: Date.now(), grace: hopGrace(cap) })
@@ -299,6 +304,7 @@ class LinkPressure<Frame extends PendingFrame, Line extends PressureLine<Frame>>
     let oldest = Infinity
     for (const line of this.lines.values()) {
       if (line.queued === 0 || hasLargeFrame(line)) continue
+      if (line.outage !== null && !hard) continue
       // A send that advances the queue restarts the stall window.
       let grace = this.settled.get(line)?.grace
       grace ??= hopGrace(line.queue.values().next().value?.settledCap)

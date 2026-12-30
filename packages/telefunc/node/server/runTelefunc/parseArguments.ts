@@ -33,19 +33,20 @@ type ParsedArguments = {
 function parseArguments({ args, telefuncId, requestContext, gcRegistry, reviverContext }: Call): ParsedArguments {
   const shields = new Map<unknown, ValueShield>()
 
-  /** The telefunction gets the value in a wrapper: once it drops that, the value closes, also on the page. */
+  /** Once the telefunction drops the value, it closes on the page too. */
   function reviveArgument(type: RequestType, metadata: Record<string, unknown>) {
     const shield = new ValueShield(telefuncId)
-    const { value, close, abort } = revive(type, metadata, { ...reviverContext, shield })
+    const { value, unwrapped, close, abort } = revive(type, metadata, { ...reviverContext, shield })
     assert(isObjectOrFunction(value))
-    const wrapper = wrapProxy(value)
-    // The request context outlives the call: a closure made here and kept there would hold `shields`, and so each wrapper.
-    const forget = gcRegistry.register(wrapper, close)
+    let handedOut = value
+    if (!unwrapped) handedOut = wrapProxy(value)
+    // The request context outlives the call: a closure made here and kept there would hold `shields`, and so each value.
+    const forget = gcRegistry.register(handedOut, close)
     requestContext.onClose(forget)
     requestContext.onCallFailed(close)
     requestContext.responseAbort.onAbort(abort)
-    shields.set(wrapper, shield)
-    return wrapper
+    shields.set(handedOut, shield)
+    return handedOut
   }
 
   const reviver = createRequestReviver(getServerExtensionTypes().requestTypes, reviveArgument)

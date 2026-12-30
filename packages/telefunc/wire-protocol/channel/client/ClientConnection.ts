@@ -31,7 +31,7 @@ import { HEADER } from '../../wire/header.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
 import { ChannelTable } from './ChannelTable.js'
 import { ReplayBuffer } from './ReplayBuffer.js'
-import { SendQueue, type FrameAt } from './SendQueue.js'
+import { SendQueue, overLimit, type FrameAt } from './SendQueue.js'
 import type { ChannelAttach } from './ChannelAttach.js'
 import type { WireLink } from './WireLink.js'
 import type { LossyPath } from '../LossyStream.js'
@@ -85,6 +85,8 @@ interface MuxConnection {
   replaceWaiting<T>(channel: MuxChannel, seq: number, encodeFrame: SequencedEncoder<T>, data: T): number | null
   /** Throws where a frame of `bytes` is larger than the server accepts from `channel`, as its send would. */
   assertFits(channel: MuxChannel, bytes: number): void
+  /** The most data the server accepts from `channel` in one frame. */
+  maxMessageBytes(channel: MuxChannel): number
   /** The path `channel`'s lossy sends take, null while they can't go on a wire now (`LossyStream`). */
   lossyPath(channel: MuxChannel): LossyPath | null
   sendAckRes(channel: MuxChannel, ackedSeq: number, result: string, status?: AckResultStatus): void
@@ -320,6 +322,10 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     this.sendQueue.assertFits(channel, bytes)
   }
 
+  maxMessageBytes(channel: MuxChannel): number {
+    return this.sendQueue.maxFrameBytesOf(channel) - HEADER
+  }
+
   lossyPath(channel: MuxChannel): LossyPath | null {
     return this.sendQueue.lossyPath(channel)
   }
@@ -331,7 +337,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
       const maxFrameBytes = this.sendQueue.maxFrameBytesOf(channel)
       if (frame.byteLength <= maxFrameBytes) return frame
       // The server ends any wire a larger frame arrives on, so the awaiting send gets an error answer instead.
-      const error = `Channel ack answer too large: ${frame.byteLength} bytes encoded, the server accepts ${maxFrameBytes} at most`
+      const error = `Channel ack answer too large: ${overLimit(frame.byteLength, maxFrameBytes)}`
       return encode.ackRes(ix, seq, ackedSeq, error, ACK_STATUS.ERROR)
     })
     if (sent !== null && ackedSeq === lastSeq) channel._attach.receiveCredit.answered()
@@ -341,7 +347,7 @@ class ClientConnection implements MuxConnection, WireLifecycleOwner {
     return {
       max: this.sendQueue.maxFrameBytesOf(channel),
       bytesOf: (serialized) => HEADER + utf8ByteLength(serialized),
-      what: 'the server accepts in one frame',
+      what: 'config.maxPayloadSize lets a page send',
     }
   }
 
