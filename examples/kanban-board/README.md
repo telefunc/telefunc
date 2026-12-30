@@ -6,7 +6,7 @@ A collaborative Kanban board on [Cloudflare Workers](https://workers.cloudflare.
 - **Explicit typed RPC with [`createClient()`](https://telefunc.com/createClient) and `new Telefunc({ telefunctions })`:** Call server functions defined in `src/worker.ts` directly with full TypeScript inference and no codegen or REST routes.
 - **Runtime input validation with [`shield()`](https://telefunc.com/shield) and Zod:** RPC arguments are validated at the server boundary before any telefunction runs.
 
-Everyone who opens the app gets a board of their own, and shares it with its link. A cron trigger deletes a board a day after someone last opened it or added a task.
+Everyone who opens the app gets a board of their own, and shares it with its link. On Cloudflare, an hourly cron trigger deletes the boards that nobody opened, reset or added a task to for a day.
 
 ## How the code is organized
 
@@ -38,7 +38,7 @@ To run the production build in Wrangler's local runtime (no Cloudflare account n
 pnpm run preview
 ```
 
-Open the local URL Wrangler prints in two tabs. It uses the same local D1 setup.
+Open the local URL Wrangler prints, and its "Share link" in a second tab. It uses the same local D1 setup.
 
 ## Deploy
 
@@ -59,4 +59,4 @@ Open the local URL Wrangler prints in two tabs. It uses the same local D1 setup.
    ```bash
    pnpm run deploy
    ```
-   Open the `workers.dev` URL Wrangler prints in two tabs.
+   Open the `workers.dev` URL Wrangler prints, and its "Share link" in a second tab.
