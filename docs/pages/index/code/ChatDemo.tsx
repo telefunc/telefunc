@@ -92,10 +92,10 @@ function ChatDemo({ example }: { example: ChatExample }) {
   }
 
   return (
-    <div ref={ref} className="code-demo">
+    <div ref={ref} className="windows code-demo">
       <CodePanel ref={windows[YOU]} title="In the browser" code={example.browser}>
         <ChatLabel label="Your screen" />
-        <Messages person={YOU} messages={[opening, ...getVisible(YOU)]} isTyping={isTyping.other} isAnnounced />
+        <Messages person={YOU} messages={[opening, ...getVisible(YOU)]} isTyping={isTyping.other} live="polite" />
         <form className="code-try" onSubmit={submit}>
           <input
             aria-label="Message"
@@ -128,12 +128,12 @@ function ChatLabel({ label }: { label: string }) {
   )
 }
 
-type MessagesProps = { person: number; messages: Message[]; isTyping: boolean; isAnnounced?: boolean }
+type MessagesProps = { person: number; messages: Message[]; isTyping: boolean; live?: 'polite' | 'off' }
 
-function Messages({ person, messages, isTyping, isAnnounced }: MessagesProps) {
+function Messages({ person, messages, isTyping, live = 'off' }: MessagesProps) {
   return (
     <div className="chat">
-      <ul className="chat-messages" role="log" aria-live={getLive(isAnnounced)}>
+      <ul className="chat-messages" role="log" aria-live={live}>
         {messages.map(({ id, from, text }) => (
           <li key={id} data-own={from === person} data-new={id > 0}>
             <p>{text}</p>
@@ -147,10 +147,4 @@ function Messages({ person, messages, isTyping, isAnnounced }: MessagesProps) {
       </span>
     </div>
   )
-}
-
-/** Only one side is read out, since both say the same */
-function getLive(isAnnounced = false) {
-  if (isAnnounced) return 'polite'
-  return 'off'
 }

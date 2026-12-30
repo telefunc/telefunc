@@ -19,12 +19,12 @@ const moreApps = [
 
 /** Two apps to use right here, and two more behind a link */
 function Apps() {
-  const [{ key, action }, setApp] = useState<(typeof apps)[number]>(apps[0])
-  const { name, href } = demos[key]
-  const onChange = (name: string) => setApp((app) => apps.find((other) => demos[other.key].name === name) ?? app)
+  const [current, setCurrent] = useState(0)
+  const { key, action } = apps[current]
+  const { href } = demos[key]
   return (
     <>
-      <Tabs names={apps.map((app) => demos[app.key].name)} current={name} onChange={onChange} />
+      <Tabs names={apps.map((app) => demos[app.key].name)} current={current} onChange={setCurrent} />
       <LiveDemo key={key} demo={key} action={action} />
       <a className="code-more" href={href}>
         See how it’s made

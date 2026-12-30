@@ -9,15 +9,15 @@ type Props = {
   rows: ReactNode[]
   /** The rows from here on came after the page was opened */
   firstNew: number
-  isAnnounced?: boolean
+  live?: 'polite' | 'off'
 }
 
-function Rows({ label, rows, firstNew, isAnnounced }: Props) {
+function Rows({ label, rows, firstNew, live = 'off' }: Props) {
   const first = Math.max(0, rows.length - VISIBLE_ROWS)
   return (
     <>
       <p className="code-label">{label}</p>
-      <ul className="code-rows" role="log" aria-live={getLive(isAnnounced)}>
+      <ul className="code-rows" role="log" aria-live={live}>
         {rows.slice(first).map((row, i) => (
           <li key={first + i} data-new={first + i >= firstNew}>
             {row}
@@ -26,10 +26,4 @@ function Rows({ label, rows, firstNew, isAnnounced }: Props) {
       </ul>
     </>
   )
-}
-
-/** Only one side is read out, since both say the same */
-function getLive(isAnnounced = false) {
-  if (isAnnounced) return 'polite'
-  return 'off'
 }

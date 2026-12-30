@@ -1,9 +1,7 @@
 export { LiveDemo }
 
-import React, { useRef, useState } from 'react'
-import { LATENCY } from '../demo/useSync'
-import { wait } from '../demo/useTeammate'
-import { sendSignal } from '../signal/signal'
+import React, { useRef } from 'react'
+import { TEAMMATE, YOU, useSync } from '../demo/useSync'
 import { CodePanel } from './CodePanel'
 import type { LiveExample } from './examples'
 import { Rows } from './Rows'
@@ -13,27 +11,17 @@ import { useDraft } from './useDraft'
 function LiveDemo({ example }: { example: LiveExample }) {
   const { rows, script } = example.live
   const ref = useRef<HTMLDivElement>(null)
-  const browser = useRef<HTMLDivElement>(null)
-  const server = useRef<HTMLDivElement>(null)
-  const [databaseRows, setDatabaseRows] = useState(rows)
-  const [pageRows, setPageRows] = useState(rows)
-
-  const insert = async (text: string) => {
-    if (!browser.current || !server.current) return
-    setDatabaseRows((before) => [...before, text])
-    sendSignal(server.current, browser.current)
-    await wait(LATENCY)
-    setPageRows((before) => [...before, text])
-  }
+  const { windows, send, getVisible } = useSync<string>()
+  const insert = (text: string) => send(TEAMMATE, text)
   const { onSubmit, input } = useDraft(ref, { script, onSend: insert })
 
   return (
-    <div ref={ref} className="code-demo">
-      <CodePanel ref={browser} title="In the browser" code={example.browser}>
-        <Rows label="Every open page" rows={pageRows} firstNew={rows.length} isAnnounced />
+    <div ref={ref} className="windows code-demo">
+      <CodePanel ref={windows[YOU]} title="In the browser" code={example.browser}>
+        <Rows label="Every open page" rows={[...rows, ...getVisible(YOU)]} firstNew={rows.length} live="polite" />
       </CodePanel>
-      <CodePanel ref={server} title="On your server" code={example.server}>
-        <Rows label="Your database" rows={databaseRows} firstNew={rows.length} />
+      <CodePanel ref={windows[TEAMMATE]} title="On your server" code={example.server}>
+        <Rows label="Your database" rows={[...rows, ...getVisible(TEAMMATE)]} firstNew={rows.length} />
         <form className="code-try" onSubmit={onSubmit}>
           <input aria-label="New todo" maxLength={40} autoComplete="off" placeholder="Someone adds a todo" {...input} />
           <button type="submit">Insert</button>

@@ -12,7 +12,6 @@ type Signal = {
   reach: number
   duration: number
 }
-type Point = { x: number; y: number }
 
 const DURATION = 1100
 const MAX_REACH = 150
@@ -28,33 +27,27 @@ function subscribe(onSignal: (signal: Signal) => void) {
 
 /** Sends a pulse from one element to the other */
 function sendSignal(from: Element, to: Element) {
-  const start = getEdge(from, to)
-  const end = getEdge(to, from)
-  const reach = Math.min(MAX_REACH, getSide(from, to) * 0.4, getSide(to, from) * 0.4)
-  listener?.({ fromX: start.x, fromY: start.y, toX: end.x, toY: end.y, reach, duration: DURATION })
-}
+  if (!listener) return
+  const a = from.getBoundingClientRect()
+  const b = to.getBoundingClientRect()
+  let fromX = a.left + a.width / 2 + window.scrollX
+  let fromY = a.top + a.height / 2 + window.scrollY
+  let toX = b.left + b.width / 2 + window.scrollX
+  let toY = b.top + b.height / 2 + window.scrollY
 
-/** The middle of the side that faces the other element */
-function getEdge(element: Element, other: Element) {
-  const own = element.getBoundingClientRect()
-  const center = getCenter(element)
-  const toward = getCenter(other)
-  if (isBeside(center, toward)) return { x: center.x + (Math.sign(toward.x - center.x) * own.width) / 2, y: center.y }
-  return { x: center.x, y: center.y + (Math.sign(toward.y - center.y) * own.height) / 2 }
-}
-
-function getCenter(element: Element) {
-  const { left, top, width, height } = element.getBoundingClientRect()
-  return { x: left + width / 2 + window.scrollX, y: top + height / 2 + window.scrollY }
-}
-
-/** How long the side is that faces the other element */
-function getSide(element: Element, other: Element) {
-  const { width, height } = element.getBoundingClientRect()
-  if (isBeside(getCenter(element), getCenter(other))) return height
-  return width
-}
-
-function isBeside(a: Point, b: Point) {
-  return Math.abs(b.x - a.x) > Math.abs(b.y - a.y)
+  // Start and end at the middle of the two sides facing each other
+  let side: number
+  if (Math.abs(toX - fromX) > Math.abs(toY - fromY)) {
+    const direction = Math.sign(toX - fromX)
+    fromX += (direction * a.width) / 2
+    toX -= (direction * b.width) / 2
+    side = Math.min(a.height, b.height)
+  } else {
+    const direction = Math.sign(toY - fromY)
+    fromY += (direction * a.height) / 2
+    toY -= (direction * b.height) / 2
+    side = Math.min(a.width, b.width)
+  }
+  const reach = Math.min(MAX_REACH, side * 0.4)
+  listener({ fromX, fromY, toX, toY, reach, duration: DURATION })
 }

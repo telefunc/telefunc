@@ -38,8 +38,14 @@ const features = [
 function Features() {
   return (
     <ul className="features">
-      {features.map((feature) => (
-        <Feature key={feature.name} {...feature} />
+      {features.map(({ name, text, href }) => (
+        <li key={name}>
+          <a href={href}>
+            <strong>{name}</strong>
+            <span className="feature-text">{text}</span>
+            <span className="feature-arrow" aria-hidden="true" />
+          </a>
+        </li>
       ))}
       <li className="feature-soon">
         <strong>Media</strong>
@@ -47,17 +53,5 @@ function Features() {
         <span className="feature-badge">Coming soon</span>
       </li>
     </ul>
-  )
-}
-
-function Feature({ name, text, href }: { name: string; text: string; href: string }) {
-  return (
-    <li>
-      <a href={href}>
-        <strong>{name}</strong>
-        <span className="feature-text">{text}</span>
-        <span className="feature-arrow" aria-hidden="true" />
-      </a>
-    </li>
   )
 }

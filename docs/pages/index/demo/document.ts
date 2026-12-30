@@ -37,7 +37,9 @@ function getDocument(startText: string, edits: Edit[]): Document {
 }
 
 /** What the person changed, given the text and the selection they have now */
-function createEdit(person: number, { chars, text }: Document, newText: string, { from, to }: Selection): Edit {
+function createEdit(person: number, before: Document, newText: string, selection: Selection): Edit {
+  const { chars, text } = before
+  const { from, to } = selection
   let end = 0
   const maxEnd = Math.min(text.length, newText.length - to)
   while (end < maxEnd && text.at(-1 - end) === newText.at(-1 - end)) end++

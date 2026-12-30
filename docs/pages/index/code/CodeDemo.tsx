@@ -9,11 +9,11 @@ import { LiveDemo } from './LiveDemo'
 import './code.css'
 
 function CodeDemo() {
-  const [example, setExample] = useState<Example>(examples[0])
-  const onChange = (name: string) => setExample(examples.find((other) => other.name === name) ?? example)
+  const [current, setCurrent] = useState(0)
+  const example = examples[current]
   return (
     <>
-      <Tabs names={examples.map(({ name }) => name)} current={example.name} onChange={onChange} />
+      <Tabs names={examples.map(({ name }) => name)} current={current} onChange={setCurrent} />
       <ExampleDemo key={example.name} example={example} />
       <a className="code-more" href={example.href}>
         Read the guide

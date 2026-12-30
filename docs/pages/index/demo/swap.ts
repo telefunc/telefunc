@@ -7,8 +7,6 @@ const easing = 'cubic-bezier(0.32, 0.72, 0, 1)'
 const reducedMotion = '(prefers-reduced-motion: reduce)'
 
 type Box = { left: number; top: number; width: number; height: number }
-/** What a window showed before the change */
-type Before = { copy: HTMLElement; box: Box }
 
 /** Replaces the demo in both windows. A card grows into its document, and everything else fades. */
 function swap(stage: Element, change: () => void) {
@@ -24,18 +22,16 @@ function getWindows(stage: Element) {
   return [...stage.querySelectorAll<HTMLElement>('.window')]
 }
 
-function copyBody(element: HTMLElement): Before {
+function copyBody(element: HTMLElement) {
   const body = getBody(element)
   const copy = body.cloneNode(true) as HTMLElement
-  const box = getBox(body, element)
-  Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px` })
-  Object.assign(copy.style, { width: `${box.width}px`, height: `${box.height}px` })
+  Object.assign(copy.style, toPixels(getBox(body, element)))
   copy.classList.add('window-layer')
   copy.inert = true
-  return { copy, box }
+  return copy
 }
 
-async function animate(element: HTMLElement, { copy }: Before) {
+async function animate(element: HTMLElement, copy: HTMLElement) {
   const body = getBody(element)
   element.append(copy)
   const opensDocument = body.matches('.document') && copy.matches('.board')

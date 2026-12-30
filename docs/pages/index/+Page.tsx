@@ -21,7 +21,7 @@ function Page() {
           already have.
         </p>
         <div className="actions">
-          <a className="action action-main" href="/start">
+          <a className="action" href="/start">
             Get started
           </a>
         </div>

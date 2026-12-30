@@ -23,7 +23,7 @@ function DocumentCodeDemo({ example }: { example: DocumentExample }) {
   const ref = useRef<HTMLDivElement>(null)
   const { windows, getEditor } = useDocument(ref, { text: example.text, rounds })
   return (
-    <div ref={ref} className="code-demo">
+    <div ref={ref} className="windows code-demo">
       <CodePanel ref={windows[YOU]} title="In the browser" code={example.browser}>
         <p className="code-label">Your screen</p>
         <div className="code-document">

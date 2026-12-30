@@ -77,7 +77,10 @@ void main() {
     }
     vec2 pulse = getPulse(q, path, uReach[i], uProgress[i]);
     bool isLevel = abs(path.x) > abs(path.y);
-    vec4 direction = vec4(isLevel && path.x > 0.0, isLevel && path.x < 0.0, !isLevel && path.y > 0.0, !isLevel && path.y < 0.0);
+    vec4 direction = vec4(
+      isLevel && path.x > 0.0, isLevel && path.x < 0.0,
+      !isLevel && path.y > 0.0, !isLevel && path.y < 0.0
+    );
     turns = max(turns, direction * pulse.y);
     if (pulse.x <= light) continue;
     light = pulse.x;

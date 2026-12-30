@@ -29,7 +29,7 @@ function Stage() {
   const [isOpened, setIsOpened] = useState(false)
   const stopTour = () => setIsTour(false)
 
-  const { name, hint, Demo } = demos[current]
+  const { hint, Demo } = demos[current]
   const show = (next: number) => {
     if (!ref.current || next === current) return
     swap(ref.current, () => {
@@ -59,10 +59,10 @@ function Stage() {
     >
       <Tabs
         names={demos.map((demo) => demo.name)}
-        current={name}
-        onChange={(name) => {
+        current={current}
+        onChange={(index) => {
           setIsFocused(false)
-          show(demos.findIndex((demo) => demo.name === name))
+          show(index)
         }}
       />
       <p key={hint} className="stage-hint">

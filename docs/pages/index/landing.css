@@ -119,10 +119,6 @@
   text-wrap: balance;
 }
 .actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
   margin-top: 32px;
 }
 .landing .action {
@@ -132,12 +128,7 @@
   padding: 0 22px;
   border-radius: 12px;
   font-weight: 600;
-  color: var(--dp-color-heading);
-  background: var(--panel);
-  box-shadow: 0 0 0 1px var(--line-strong);
-  transition: transform 160ms var(--dp-ease-out), box-shadow 160ms;
-}
-.landing .action-main {
+  transition: transform 160ms var(--dp-ease-out);
   color: #17160c;
   background: var(--brand);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%), 0 8px 24px -8px

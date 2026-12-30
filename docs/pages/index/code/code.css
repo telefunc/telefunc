@@ -1,8 +1,4 @@
 .code-demo {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 130px;
   margin-top: 24px;
 }
 .code-panel {
@@ -307,15 +303,7 @@
     gap: 48px;
   }
 }
-@media (max-width: 1180px) {
-  .code-demo {
-    gap: 78px;
-  }
-}
 @media (max-width: 860px) {
-  .code-demo {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .code-panel {
     min-height: 0;
   }
