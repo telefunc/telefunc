@@ -19,8 +19,13 @@ function pluginBuildEntry(): Plugin[] {
       libraryName: projectInfo.projectName,
     }),
     {
-      name: 'telefunc:pluginBuildEntry:nuxt',
-      apply: 'build',
+      name: 'telefunc:nuxt',
+      configureServer: {
+        handler({ config }) {
+          const hasNuxtRunner = config.plugins.some((plugin) => plugin.name === 'nuxt:vite-node-server')
+          if (hasNuxtRunner) addNitroPlugin(config.root)
+        },
+      },
       writeBundle: {
         handler({ dir }, bundle) {
           const { name, config } = this.environment
@@ -53,14 +58,35 @@ function getServerProductionEntryCode() {
   return importerCode
 }
 
-// Nitro bundles the server separately and drops imports used only for their side effects.
-function addNitroPlugin(root: string, entry: string) {
+function addNitroPlugin(root: string, entry?: string) {
   const require = createRequire(path.join(root, 'package.json'))
   const { tryUseNitro } = require('nuxt/kit')
   const nitro = tryUseNitro()
   if (nitro === undefined) return
   const { options } = nitro
-  options.moduleSideEffects.push(entry)
-  options.virtual['#internal/telefunc'] = `import ${JSON.stringify(entry)}; export default () => {}`
+  if (entry) {
+    // Nitro bundles the server separately and drops imports used only for their side effects.
+    options.moduleSideEffects.push(entry)
+    options.virtual['#internal/telefunc'] = `import ${JSON.stringify(entry)}; export default () => {}`
+  } else {
+    // Nitro plugins can't import #build aliases directly.
+    options.virtual['#internal/telefunc-runner'] = options.virtual['#build/dist/server/runner.mjs']
+    options.virtual['#internal/telefunc'] = nuxtDevPlugin
+  }
   options.plugins.push('#internal/telefunc')
 }
+
+// Nuxt's Nitro worker shares the page's module runner but has no Vite dev server.
+const nuxtDevPlugin = `
+import runner from '#internal/telefunc-runner'
+import { viteNodeFetch } from '#vite-node'
+
+export default () => {
+  globalThis.__TELEFUNC__IS_NON_RUNNABLE_DEV = true
+  globalThis.__TELEFUNC__DYNAMIC_IMPORT = async (id) => {
+    const invalidates = await viteNodeFetch.getInvalidates()
+    runner.moduleCache.invalidateDepTree(invalidates)
+    return runner.executeId(id)
+  }
+}
+`
