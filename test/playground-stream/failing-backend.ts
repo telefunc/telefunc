@@ -97,8 +97,7 @@ class FailingAttempt extends DriverAttempt implements BackendReceiver {
   follow(inner: DriverAttempt): void {
     this.inner = inner
     this.unobserve = inner.onStateChange((state, reason) => this.innerChanged(state, reason))
-    const state = inner.state()
-    if (state !== 'establishing') this.innerChanged(state, undefined)
+    this.innerChanged(inner.state(), undefined)
   }
 
   deliver(payload: BackendPayload, ordering: OrderingInfo): void {
@@ -124,11 +123,11 @@ class FailingAttempt extends DriverAttempt implements BackendReceiver {
     this.transition('ready')
   }
 
-  private innerChanged(state: 'ready' | 'lost' | 'closed', reason: unknown): void {
+  private innerChanged(state: ReturnType<DriverAttempt['state']>, reason: unknown): void {
+    if (state === 'establishing') return
     if (state === 'ready') return this.ready()
-    if (state === 'lost') return this.transition('lost')
-    this.stop()
-    this.transition('closed', reason)
+    if (state === 'closed') this.stop()
+    this.transition(state, reason)
   }
 
   private ready(): void {

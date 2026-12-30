@@ -1,18 +1,8 @@
-export { firstAnswer, onReconnect, ON_RECONNECT }
+export { firstAnswer }
 
 import { NetworkError } from 'telefunc/client'
 import { createDeferred } from 'telefunc/__internal'
 import type { Live } from './live.js'
-
-/** A `Live` in the browser calls back when its channel reconnects, whichever copy of this package made it. */
-const ON_RECONNECT: unique symbol = Symbol.for('@telefunc/live/onReconnect')
-
-type Reconnecting = { [ON_RECONNECT]?(callback: () => void, opts: { signal: AbortSignal }): void }
-
-/** Calls `callback` when the channel of `live` reconnects, until `signal` aborts. */
-function onReconnect(live: Live<unknown> & Reconnecting, callback: () => void, signal: AbortSignal): void {
-  live[ON_RECONNECT]?.(callback, { signal })
-}
 
 /** What `call`, which fetches `live` again, returns. The channel of `live` reconnecting meanwhile, the connection the
  *  call went out on may have died without a word: it's made again beside the first, and the first answer ends the
@@ -55,7 +45,7 @@ async function firstAnswer<T>(
     if (again) end(again)
     void start()
   }
-  if (live) onReconnect(live, startAgain, answered.signal)
+  live?.onReconnect(startAgain, { signal: answered.signal })
   void start()
   return await answer.promise
 }

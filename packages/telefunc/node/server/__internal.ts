@@ -3,6 +3,7 @@ export type { TELEFUNC_SHIELDS } from '../shared/transformer/generateShield/shie
 export type { OrderingInfo } from '../../wire-protocol/backend/driverOrdering.js'
 export { tetherTo, untether } from '../../utils/wrapProxy.js'
 export { invokeChannelListener, soleAnswer } from './context/invokeWithoutContext.js'
+export { withoutContext } from './context/getContext.js'
 export { handleCallbackBug } from './runTelefunc/validateTelefunctionError.js'
 export { isPeerGone } from './runTelefunc/isPeerGone.js'
 export { hostLocal } from '../../wire-protocol/channel/server/ChannelMux.js'
@@ -35,7 +36,7 @@ export type { BroadcastEndOwner, ServerBroadcastEnd } from '../../wire-protocol/
 export type { BroadcastKind } from '../../wire-protocol/wire/payloads.js'
 export type { ChannelPublishAck, ChannelPublishInfo } from '../../wire-protocol/channel/channel.js'
 
-export { publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
+export { isLossy, publishedData } from '../../wire-protocol/channel/broadcastPayload.js'
 export { isChannelOverflowError } from '../../wire-protocol/channel/channelErrors.js'
 export {
   ProtocolViolationError,
@@ -59,10 +60,13 @@ export type {
 export { DriverAttempt, planeKey, servePlane } from '../../wire-protocol/backend/driver.js'
 export { installBackend, backendPlane, type PlaneDefinition } from '../../wire-protocol/backend/install.js'
 export { BackendError } from '../../wire-protocol/backend/BackendError.js'
+export { Outage, RETRY_DELAY_MIN_MS, RETRY_DELAY_MAX_MS } from '../../wire-protocol/backend/Outage.js'
+export { HeardSenders, type MessageId } from '../../wire-protocol/backend/HeardSenders.js'
 export { BackendCall } from '../../wire-protocol/backend/BackendCall.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { SharedSubscriptions } from '../../wire-protocol/backend/SharedSubscriptions.js'
 export { assertDriverOrdering, isOrdering, nextOrdering } from '../../wire-protocol/backend/driverOrdering.js'
+export { getBroadcastConfig } from './serverConfig.js'
 export { reportBroadcastDeliveryLost } from '../../wire-protocol/backend/reportBroadcastDeliveryLost.js'
 export { MemoryBackend } from '../../wire-protocol/backend/MemoryBackend.js'
 export {
@@ -93,28 +97,18 @@ export type {
   CloudflareMember,
   CloudflarePlaneKit,
   CloudflareRegions,
+  MemberPlacement,
+  ServerEnd,
   TelefuncExtensionNamespace,
 } from '../../wire-protocol/adapter/cloudflare/extensions.js'
 export type {
   BroadcastDelivery,
   TelefuncExtensionStub,
 } from '../../wire-protocol/adapter/cloudflare/linkProtocol.js'
+export type { Place } from '../../wire-protocol/adapter/cloudflare/KeptMessages.js'
 export { viewedInvoke } from '../../wire-protocol/adapter/cloudflare/Links.js'
 export type { CallOptions, Invoke, LinkTarget } from '../../wire-protocol/adapter/cloudflare/Links.js'
-export { TransientRetry } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
-export {
-  HolderGrants,
-  Leases,
-  LEASE_CALL_DEADLINE_MS,
-  LEASE_RENEW_EVERY_MS,
-  renewsAfterPause,
-  leaseRegistered,
-} from '../../wire-protocol/adapter/cloudflare/leases.js'
-export type {
-  LeaseOrder,
-  LeaseRegistered,
-  LeaseRemoved,
-} from '../../wire-protocol/adapter/cloudflare/leases.js'
+export { CLOUDFLARE_RETRY_WINDOW_MS } from '../../wire-protocol/adapter/cloudflare/transientRetry.js'
 export {
   blobColumn,
   integerColumn,

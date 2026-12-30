@@ -1,7 +1,7 @@
 export { testLiveOrm }
 
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
-import type { Page } from 'playwright-chromium'
+import type { Page, WebSocketRoute } from 'playwright-chromium'
 import { ORMS } from './databases'
 
 const LISTS = [
@@ -16,7 +16,33 @@ const LISTS = [
 type List = (typeof LISTS)[number]
 type Fetches = Record<List, number>
 
-function testLiveOrm() {
+function testLiveOrm(transport: 'sse' | 'ws') {
+  if (transport === 'ws') {
+    test('a refetch after the session ends announces one reconnect and keeps the list live', async () => {
+      const tab = await getBrowser().newPage()
+      try {
+        let session: WebSocketRoute | undefined
+        await tab.routeWebSocket(/_telefunc/, (socket) => {
+          session ??= socket
+          socket.connectToServer()
+        })
+        await open(tab, `${getServerUrl()}/live-orm/drizzle-sqlite`)
+        await write(tab, 'add-note-to-1', 'before the session ended')
+        await expectList(tab, 'watched-notes-of-1', 'before the session ended')
+        if (!session) throw new Error('No Telefunc socket opened')
+        // The server refused the session. Only a refetch can replace the closed channel.
+        await session.close({ code: 4002, reason: 'text/vnd.telefunc.refusal; kind=frames; cause=8' })
+        const count = () => tab.textContent('#watched-notes-of-1-reconnects')
+        await autoRetry(async () => expect(await count()).toBe('1'))
+        await write(tab, 'add-note-to-1', 'after the session ended')
+        await expectList(tab, 'watched-notes-of-1', 'after the session ended')
+        expect(await count()).toBe('1')
+      } finally {
+        await tab.close()
+      }
+    })
+  }
+
   for (const orm of ORMS) {
     const url = () => `${getServerUrl()}/live-orm/${orm}`
 
@@ -38,9 +64,7 @@ function testLiveOrm() {
       await expectList(page, 'todos-with-notes', `First todo: ${orm} note of 1`)
 
       // A todo from another tab: it sorts after the first two todos, so their list stays.
-      const browser = page.context().browser()
-      if (!browser) throw new Error('The page has no browser: it was opened as a persistent context')
-      const context2 = await browser.newContext()
+      const context2 = await getBrowser().newContext()
       try {
         const page2 = await context2.newPage()
         await open(page2, url())
@@ -93,6 +117,12 @@ function testLiveOrm() {
       await expectList(page, 'returned-notes-of-1', `${orm} from a server job`)
     })
   }
+}
+
+function getBrowser() {
+  const browser = page.context().browser()
+  if (!browser) throw new Error('The page has no browser: it was opened as a persistent context')
+  return browser
 }
 
 /** Opens the page and waits until it is live: each server-rendered list fetched once more in the browser. Then collects

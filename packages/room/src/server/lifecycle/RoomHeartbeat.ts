@@ -1,107 +1,158 @@
 export { RoomHeartbeat }
 
 import { getRoomPlane } from '../../backend/plane.js'
-import type { RoomHead } from '../../backend/contract.js'
-import { unrefTimer } from 'telefunc/__internal'
+import { unrefTimer, type Outage } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
 import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
-import { reapLapsedLeases } from '../store/lease.js'
+import { allSettledOrThrow } from '../store/inFlight.js'
+import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
-import { dropReplacedMetaGenerations } from '../store/meta.js'
 import type { AuthoritySync } from './AuthoritySync.js'
-import type { RoomHosting } from './RoomHosting.js'
+import type { RoomHost } from './RoomHost.js'
+import type { ReplicaLease } from './ReplicaLease.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
 
 type RoomHeartbeatOptions = {
-  /** What it renews at the authority, and redoes where it failed. */
-  hosting: RoomHosting
+  /** What this server checks in with, and redoes where it failed. */
+  replicaLease: ReplicaLease
+  /** Told who runs the room's host, where this server has a part in it. */
+  host: RoomHost
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
   /** Renews what this process told of its demand. */
   demandExchange: DemandExchange
   authority: AuthoritySync
+  /** While messages are held for what a check-in finds, with every lane back. */
+  held: () => Outage | undefined
 }
 
-/** Graceful departures use events; the heartbeat renews this server's lease and its
- *  demand, reaps the lapsed leases whose servers crashed, and reads the roster again once
- *  the control lane is past what the view covers. It runs while the room is open and this
- *  process observes it, owns an inbox, or reports demand. */
+/** Graceful departures use events; the heartbeat checks in with the room, which renews
+ *  this server's lease, and tells its demand again. A check-in is one call: only what it
+ *  finds is acted on, as what this server missed, or what one that crashed left. It runs
+ *  while the room is open and this process observes it, owns an inbox, or reports demand. */
 class RoomHeartbeat {
   private timer: ReturnType<typeof setInterval> | null = null
+  /** The time between two of its beats. */
+  private every = 0
   /** A slow backend must not pile up overlapping ticks. */
   private ticking = false
-  private checkingCoverage = false
+  /** Whether something of the last check-in failed that no beat waits for. */
+  private unfinished = false
+  private retry: ReturnType<typeof setTimeout> | null = null
 
-  private readonly hosting: RoomHosting
-  private readonly incarnation: RoomIncarnation
-  private readonly model: RoomModel
-  private readonly lanePlan: LanePlan
-  private readonly demandExchange: DemandExchange
-  private readonly authority: AuthoritySync
-
-  constructor({ hosting, incarnation, model, lanePlan, demandExchange, authority }: RoomHeartbeatOptions) {
-    this.hosting = hosting
-    this.incarnation = incarnation
-    this.model = model
-    this.lanePlan = lanePlan
-    this.demandExchange = demandExchange
-    this.authority = authority
-  }
+  constructor(private readonly options: RoomHeartbeatOptions) {}
 
   /** Starts or stops the heartbeat by what this process is to the room now. */
   update(): void {
-    const { reporting } = this.demandExchange.outgoingDemand
-    const on = !this.model.closed && (this.lanePlan.observing || this.lanePlan.ownsInbox || reporting)
+    const { demandExchange, model, lanePlan } = this.options
+    const { reporting } = demandExchange.outgoingDemand
+    const on = !model.closed && (lanePlan.observing || lanePlan.ownsInbox || reporting)
     if (on && !this.timer) {
-      this.timer = unrefTimer(setInterval(() => void this.tick().catch(reportRoomError), ROOM_HEARTBEAT_INTERVAL_MS))
+      this.beatEvery(getRoomPlane().checkInMs)
     } else if (!on && this.timer) {
       clearInterval(this.timer)
       this.timer = null
     }
   }
 
+  /** What failed is tried again every `ROOM_HEARTBEAT_INTERVAL_MS`, until a beat leaves nothing to redo.
+   *  While messages are held for it, it goes again as soon as a send would. */
+  sooner(): void {
+    if (this.timer) this.beatEvery(ROOM_HEARTBEAT_INTERVAL_MS)
+    const outage = this.options.held()
+    if (outage === undefined || this.retry !== null) return
+    const again = () => {
+      this.retry = null
+      if (this.options.held() !== undefined) void this.checkInNow()
+    }
+    this.retry = unrefTimer(setTimeout(again, outage.nextDelay()))
+  }
+
+  private beatEvery(ms: number): void {
+    if (this.timer) {
+      if (this.every === ms) return
+      clearInterval(this.timer)
+    }
+    this.every = ms
+    this.timer = unrefTimer(setInterval(() => void this.beat(), ms))
+  }
+
+  private async beat(): Promise<void> {
+    try {
+      await this.tick()
+    } catch (error) {
+      reportRoomError(error)
+      return this.sooner()
+    }
+    const { replicaLease, demandExchange } = this.options
+    if (replicaLease.owes || demandExchange.owes || this.unfinished) return
+    if (this.timer) this.beatEvery(getRoomPlane().checkInMs)
+  }
+
+  /** A check-in between two beats: one that fails is tried again as a beat is. */
+  async checkInNow(): Promise<void> {
+    try {
+      await this.checkIn()
+    } catch (error) {
+      reportRoomError(error)
+      this.sooner()
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.ticking) return
     this.ticking = true
+    sweepLapsedRoomsSoon()
     try {
-      const renewing = Promise.all([this.demandExchange.renew(), this.hosting.maintain()])
-      let reconciling: Promise<RoomHead | null> | null = null
-      if (!this.model.closed) reconciling = this.authority.reconcileMeta(getRoomPlane().direct)
-      const [renewal, reconciled] = await Promise.allSettled([renewing, reconciling])
-      let head: RoomHead | null = null
-      if (reconciled.status === 'fulfilled') head = reconciled.value
-      if (head !== null) {
-        await Promise.all([
-          getRoomPlane().call((store) => dropReplacedMetaGenerations(store, this.incarnation)),
-          getRoomPlane().call((store) => reapLapsedLeases(store, this.incarnation)),
-        ])
-        // Each reads what the reap left.
-        if (!this.checkingCoverage) void this.checkCoverage().catch(reportRoomError)
-        await maintainHold(this.incarnation, head)
-      }
-      sweepLapsedRoomsSoon()
-      for (const result of [renewal, reconciled]) {
-        if (result.status === 'rejected') throw result.reason
-      }
+      await allSettledOrThrow([this.options.demandExchange.renew(), this.checkIn({ beat: true })])
     } finally {
       this.ticking = false
     }
   }
 
-  /** One at a time, beside the ticks: the roster refresh it may wait for can outlast many. */
-  private async checkCoverage(): Promise<void> {
-    this.checkingCoverage = true
+  /** At each beat, once the control lane delivers, for the first time or again after a
+   *  loss, and once a lane ended: what committed before the lane delivered is found as any
+   *  lost event is, and this server's lease may have lapsed meanwhile. Only a beat maintains
+   *  the hold: who just came back to a room past its close still has to hold it. */
+  private async checkIn(opts?: { beat: boolean }): Promise<void> {
+    const { model, authority, host, replicaLease, incarnation } = this.options
+    if (model.closed) return
+    const before = authority.coveredSeq
+    const asksHost = host.isKnown
+    const check = await replicaLease.checkIn(asksHost)
+    if (check === null) {
+      authority.roomClosed()
+      return
+    }
+    if (asksHost) host.told(check.host)
+    // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
+    // server hosted, can outlast several.
+    const beside = [
+      authority.checkCoverage(check.controlSeq, before),
+      getRoomPlane().call((store) => reapLeases(store, incarnation, check.lapsed)),
+      replicaLease.maintain(),
+    ]
+    void this.finish(beside)
+    const work = [authority.checkMeta(check.metaSeq)]
+    if (opts?.beat) work.push(maintainHold(incarnation, check))
+    await allSettledOrThrow(work)
+  }
+
+  private async finish(beside: Promise<unknown>[]): Promise<void> {
     try {
-      await this.authority.checkCoverage()
-    } finally {
-      this.checkingCoverage = false
+      await allSettledOrThrow(beside)
+      this.unfinished = false
+    } catch (error) {
+      reportRoomError(error)
+      this.unfinished = true
+      this.sooner()
     }
   }
 }

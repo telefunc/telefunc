@@ -10,8 +10,8 @@ import { RoomError, isRoomError, participantGoneError, roomClosedError } from '.
 import { assertKnownOptions, type NormalizedJoinOptions, type OwnedParticipantRef } from '../shared/arguments.js'
 import type { MemberSnapshot } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDataEnvelope, RoomIncarnation, RoomIncarnationId } from './common/protocol.js'
+import type { LeaveCause } from '../shared/leaveCause.js'
 import type {
-  LeaveCause,
   LocalParticipant,
   ParticipantMeta,
   RemoteParticipant,
@@ -58,6 +58,7 @@ import {
 import { reportRoomError } from './common/reportRoomError.js'
 import { metaObject } from '../shared/RoomMetaState.js'
 import { closeIncarnation } from './lifecycle/close.js'
+import type { RunHost } from './lifecycle/HostRun.js'
 import { cancelClose } from './lifecycle/hold.js'
 import { repairRoomIndex } from './store/directory.js'
 import { ROOM_ALLOW_USAGE } from './common/constants.js'
@@ -77,6 +78,7 @@ const roomStatics = {
   get: getRoom,
   getOrCreate: getOrCreateRoom,
   allow: allowRoom,
+  host: hostRoom,
   join: joinRoom,
   list: listRooms,
   setMeta: (id: string, meta: RoomMeta) => writeMeta(id, { replace: meta }),
@@ -260,7 +262,7 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
 
 /** The room's meta written in a call of its own, then the drop it left
  *  (`writeRoomMeta()`) in another: the write answers for its own commit, and a drop that
- *  fails is reported and stays pending for the next meta write or the heartbeat. */
+ *  fails is reported and stays pending for the next meta write. */
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   const { inc, dropLeft } = await getRoomPlane().call(async (store) => {
     const room = await requireRoom(store, id)
@@ -270,6 +272,16 @@ async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
     await getRoomPlane()
       .call((store) => dropReplacedMetaGenerations(store, { id, inc }))
       .catch(reportRoomError)
+}
+
+async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
+  assertUsage(ServerRoom.isServerRoom(room), 'Room.host() expects a room obtained from Room.get()/Room.create()')
+  assertUsage(typeof run === 'function', 'Room.host() expects a function that runs the host')
+  const handle = ServerRoom.handleOf(room)
+  await handle.replica.host.standBy(handle, run)
+  const host = handle.remotes.get(handle.replica.incarnation.inc)
+  if (host === null) throw roomClosedError(room.id)
+  return host
 }
 
 async function closeRoom(id: string): Promise<void> {
@@ -306,11 +318,15 @@ async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: Le
       if (ref.kind === 'id') throw roomNotFoundError(id)
       return
     }
+    assertUsage(
+      ref.kind !== 'id' || ref.id !== incarnation.inc,
+      "Room.removeParticipant() can't remove the room's host",
+    )
     // No tab goes while another tab's leave would be refused for its size.
     const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
     const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
     // Each eviction goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, (member) => evictMember(store, incarnation, member.id, cause))
+    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
   })
 }
 
@@ -335,10 +351,13 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 async function publishToRoom(id: string, data: unknown): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
   return await getRoomPlane().call(async (store) => {
-    const config = await requireRoom(store, id)
-    const target = { roomId: id, inc: config.inc, lane: SEMANTIC_LANE }
-    const commit = acceptedOrThrow(id, await commitLane(store, target, record))
-    return { seq: commit.seq, timestamp: commit.timestamp }
+    const step = (store: RoomStore) => requireRoom(store, id)
+    const send = async ({ inc }: RoomIncarnation) => {
+      const target = { roomId: id, inc, lane: SEMANTIC_LANE }
+      const commit = acceptedOrThrow(id, await commitLane(store, target, record))
+      return { seq: commit.seq, timestamp: commit.timestamp }
+    }
+    return await store.sendAfterStep(id, { bytes: () => record.byteLength, step, send })
   })
 }
 
@@ -349,21 +368,27 @@ async function sendToParticipant(
 ): Promise<RoomSendReceipt | RoomSendReceipt[]> {
   // One account of the call's writes: the reap that finding the participant may do, and the sends.
   return await getRoomPlane().call(async (store) => {
-    const incarnation = await requireRoom(store, id)
     const dms = new DmEnvelopes(message)
-    const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
-    if (ref.kind === 'id') {
-      return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+    const step = async (store: RoomStore) => {
+      const incarnation = await requireRoom(store, id)
+      const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
+      return { incarnation, members }
     }
-    const receipts: RoomSendReceipt[] = []
-    // Each send goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, async (member) => {
-      const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
-      // A tab that left since the user's tabs were read is skipped: the
-      // others still get the message.
-      if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
-    })
-    return receipts
+    const send = async ({ incarnation, members }: Awaited<ReturnType<typeof step>>) => {
+      if (ref.kind === 'id') {
+        return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
+      }
+      const receipts: RoomSendReceipt[] = []
+      // Each send goes on after another failed, so the failure is told once every one settled.
+      await eachInFlight(members, async (member) => {
+        const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
+        // A tab that left since the user's tabs were read is skipped: the
+        // others still get the message.
+        if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
+      })
+      return receipts
+    }
+    return await store.sendAfterStep(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })
   })
 }
 
@@ -409,5 +434,5 @@ async function sendDm(
   member: string,
   envelope: Uint8Array,
 ): Promise<LaneCommit> {
-  return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers(member) })
+  return await commitLane(store, inboxOf(room.id, room.inc, member), envelope, { required: hostedMembers([member]) })
 }

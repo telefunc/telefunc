@@ -13,6 +13,7 @@ export {
   memberMetaUpdateOf,
   roomFailureOf,
   ctrlEnvelopeOf,
+  hostRecordOf,
   dmEnvelopeOf,
 }
 
@@ -23,6 +24,8 @@ import { isRecord } from './arguments.js'
 import { freezeMeta } from './freezeMeta.js'
 import { isRoomErrorCode } from './RoomError.js'
 import type {
+  HostHolder,
+  HostRecord,
   MemberMetaUpdate,
   RoomCtrlEnvelope,
   RoomDmEnvelope,
@@ -137,6 +140,7 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
       const identity = optionalText(fields.identity, "A join's identity")
       if (identity !== undefined) join.identity = identity
       if (fields.hidden === true) join.hidden = true
+      if (fields.replaces !== undefined) join.replaces = textListOf(fields.replaces, 'Who a join replaces')
       return join
     }
     case 'leave': {
@@ -179,10 +183,27 @@ function ctrlEnvelopeOf(value: unknown): RoomCtrlEnvelope {
     }
     case 'presence-ask':
       return { __r: tag, instance: textOf(fields.instance, "A presence ask's instance") }
+    case 'host':
+      return { __r: tag, ...hostRecordOf(fields) }
     case 'closed':
       return { __r: tag, ...leaveCauseOf(fields) }
   }
   assert(false, 'A control event of no known kind')
+}
+
+/** Who runs the room's host, as its cell and its event carry it. */
+function hostRecordOf(fields: Record<string | symbol, unknown>): HostRecord {
+  const turn = numberOf(fields.turn, "The host's turn")
+  const joinedAt = numberOf(fields.joinedAt, "The host's join time")
+  if (fields.holder === null) return { turn, joinedAt, holder: null }
+  const { claim, lease, server } = fieldsOf(fields.holder, "The host's holder")
+  const holder: HostHolder = {
+    claim: textOf(claim, "The host's claim"),
+    lease: textOf(lease, "The host's lease"),
+  }
+  const named = optionalText(server, "The host's server")
+  if (named !== undefined) holder.server = named
+  return { turn, joinedAt, holder }
 }
 
 /** A DM, as an inbox lane carries it or a recipient's stub relays it. */

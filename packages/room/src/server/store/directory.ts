@@ -10,7 +10,8 @@ import type { DirectoryEntry, RoomHead } from '../../backend/contract.js'
 import type { RoomPlane } from '../../backend/RoomPlane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { Slice } from '../../shared/Slice.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
+import { leaseTtlMs } from '../common/liveness.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import { configFromHead, openConfig } from '../lanes/lanes.js'
 import { takeOverClose } from '../lifecycle/close.js'
@@ -24,7 +25,7 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 async function listRoom(store: RoomStore, room: RoomIncarnation, expiresAt: number | undefined): Promise<void> {
   const { id, inc, hold } = room
   if (hold === null) return await store.directoryPut(id, inc, Infinity, 0)
-  if (expiresAt === undefined) return await store.directoryPut(id, inc, 0, ROOM_LEASE_TTL_MS)
+  if (expiresAt === undefined) return await store.directoryPut(id, inc, 0, leaseTtlMs())
   await store.directoryPut(id, inc, expiresAt, ROOM_HEARTBEAT_INTERVAL_MS)
 }
 
