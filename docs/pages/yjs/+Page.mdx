@@ -216,6 +216,18 @@ A change that the `edit` function refuses, or that is larger than <Link href="/m
 doc.onError(() => toast('Your last change was undone'))
 ```
 
+### Moderate what people write
+
+To check a change before anyone else sees it, read `after`. It's the document as it would be with the change:
+
+```ts
+Doc.allow(doc, {
+  edit: ({ after }) => !hasBadWord(after.getText('content').toString()),
+})
+```
+
+The function can be asynchronous, for example to ask a moderation service. Changes from other people don't wait for it.
+
 
 ## Close a document
 
