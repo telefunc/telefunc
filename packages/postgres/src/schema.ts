@@ -78,7 +78,7 @@ begin
     order by expires_at limit amount for update skip locked
   );
   delete from telefunc.lanes where id in (
-    select id from telefunc.lanes where (inc is null or name is null) and forget_at <= moment and seq < moment
+    select id from telefunc.lanes where (inc is null or name is null) and forget_at <= moment and seq < moment * 1000
       and (name is null or pg_try_advisory_xact_lock(hashtextextended(name, 1)))
     order by forget_at limit amount for update skip locked
   );
@@ -127,8 +127,9 @@ begin
   with numbered as (
     select f, ordinality, l.id, f->>'kind' as kind, (f->>'keep')::bigint as keep,
       (f->>'lossy')::boolean as lossy, greatest(moment, l.sent_at, up_since) as sent_at,
-      -- A new lane starts at the time, above what a forgotten one or a crash took. A control lane starts at 1.
-      case when l.lane = 'control' or l.sent_at >= up_since then l.seq else greatest(l.seq, moment - 1) end
+      -- A lane starts at the time in microseconds, which no lane's numbers catch up with. So they are above those of a
+      -- forgotten lane, and those a crash took. A control lane starts at 1.
+      case when l.lane = 'control' or l.sent_at >= up_since then l.seq else greatest(l.seq, moment * 1000) end
         + row_number() over (partition by l.id order by ordinality) as seq,
       l.reliable
     from jsonb_array_elements(frames) with ordinality as input(f, ordinality)
@@ -159,8 +160,8 @@ begin
       reliable = l.reliable || coalesce(last.reliable, '{}'),
       retained = coalesce(last.retained, l.retained),
       forget_at = case
-        when l.forget_at > greatest(moment, last.seq) + last.horizon then l.forget_at
-        else greatest(moment, last.seq) + last.horizon * 2 end
+        when l.forget_at > moment + last.horizon then l.forget_at
+        else moment + last.horizon * 2 end
     from last_in_lane last where last.id = l.id
   ), bells as (
     select distinct id, jsonb_array_elements_text(f->'channels') as route from numbered
