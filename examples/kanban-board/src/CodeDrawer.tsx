@@ -3,7 +3,7 @@ export { CodeDrawer }
 import { useEffect, useRef, useState } from 'react'
 import { linesOf } from './utils/highlight'
 
-// Minimalist high-level view of the Telefunc code running this board, without public-demo moderation noise.
+// The Telefunc code of this board at its shortest: without limits, moderation, drag and drop, or styling.
 const SERVER_CODE = `export { worker as default }
 export type { Telefunctions }
 
@@ -17,11 +17,22 @@ import '@telefunc/yjs/server'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
+import { ANIMALS, PRIORITIES, STATUSES, animalColors, type BoardPresence, type CaretMeta } from './board'
 import { tasks } from './schema'
-import { insertTask } from './utils/taskStore'
+import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
 
 type Telefunctions = typeof telefunctions
 const db = () => liveDrizzle(drizzle(env.DB))
+
+const task = z.object({
+  title: z.string().min(1).max(80),
+  description: z.string().max(500),
+  status: z.enum(STATUSES),
+  priority: z.enum(PRIORITIES),
+  assignee: z.string().max(40),
+  tags: z.array(z.string().max(20)).max(5),
+  url: z.string().max(200),
+})
 
 const telefunctions = {
   // Row-precise live SQL: tabs viewing a board refetch automatically on writes.
@@ -33,8 +44,8 @@ const telefunctions = {
   joinBoard: shield(z.string(), async (boardId) => {
     const room = await openRoom(boardId)
     Room.allow(room, { presence: true })
-    const name = randomAnimal()
-    const me = await room.join({ identity: name, meta: { name, color: colorOf(name) } })
+    const name = ANIMALS[Math.floor(Math.random() * ANIMALS.length)]
+    const me = await room.join({ identity: name, meta: { name, ...animalColors(name) } })
     return { room, me }
   }),
 
@@ -43,18 +54,18 @@ const telefunctions = {
     const doc = await Doc.open({
       room: await openRoom(await boardOf(id)),
       name: id,
-      load: () => loadTaskDoc(id),
-      save: (bytes) => saveTaskDoc(id, bytes),
+      load: () => loadTaskDoc(db(), id),
+      save: (bytes) => saveTaskDoc(db(), id, bytes),
     })
     Doc.allow(doc, { edit: true })
     return doc
   }),
 
-  createTask: shield({ boardId: z.string(), id: z.string().uuid(), task }, async ({ boardId, id, task }) => {
+  createTask: shield({ boardId: z.string(), id: z.string(), task }, async ({ boardId, id, task }) => {
     await insertTask(db(), boardId, id, task)
   }),
-  moveTask: shield({ id: z.string(), status: z.enum(STATUSES) }, async ({ id, status }) => {
-    await db().update(tasks).set({ status }).where(eq(tasks.id, id))
+  moveTask: shield({ id: z.string(), status: z.enum(STATUSES), position: z.number() }, async ({ id, ...place }) => {
+    await db().update(tasks).set(place).where(eq(tasks.id, id))
   }),
   deleteTask: shield(z.string(), async (id) => {
     await Doc.close({ room: \`kanban:\${await boardOf(id)}\`, name: id })
@@ -65,6 +76,11 @@ const telefunctions = {
 const openRoom = (boardId: string) =>
   Room.getOrCreate<{}, CaretMeta, never, BoardPresence>(\`kanban:\${boardId}\`)
 
+async function boardOf(id: string) {
+  const [task] = await db().select().from(tasks).where(eq(tasks.id, id))
+  return task.boardId
+}
+
 const telefunc = new Telefunc({ telefunctions })
 export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 
@@ -74,7 +90,9 @@ const worker = {
   },
 }`
 
-const CLIENT_CODE = `import { useEffect, useState, useSyncExternalStore } from 'react'
+const CLIENT_CODE = `export { Board, TaskEditor }
+
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import '@telefunc/room/client'
@@ -85,6 +103,7 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import type { Cursor } from './board'
 import type { Telefunctions } from './worker'
 
 // Fully typed RPC client from the Worker's type alone — no codegen, no API routes.
@@ -104,14 +123,22 @@ function Board({ boardId }: { boardId: string }) {
     staleTime: 'static',
   })
 
-  // Online avatars + live cursors and drag previews via room presence.
+  // Who is online, and where everyone's cursor is.
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
-  const [presence, setPresence] = useState([])
-  useEffect(() => room.onPresence(setPresence), [room])
+  const [cursors, setCursors] = useState<Cursor[]>([])
+  useEffect(() => room.onPresence((people) => setCursors(people.flatMap(({ state }) => state.cursor ?? []))), [room])
 
-  const onPointerMove = (cursor: Cursor) => me.updatePresence({ cursor })
-  const onDragStart = (draggingId: string) => me.updatePresence({ draggingId })
-  const onDragEnd = () => me.updatePresence({ draggingId: undefined })
+  return (
+    <main onPointerMove={({ clientX: x, clientY: y }) => me.updatePresence({ cursor: { x, y } })}>
+      <p>{participants.length} online</p>
+      {tasks.map((task) => (
+        <article key={task.id}>{task.title}</article>
+      ))}
+      {cursors.map(({ x, y }, i) => (
+        <span key={i} className="cursor" style={{ transform: \`translate(\${x}px, \${y}px)\` }} />
+      ))}
+    </main>
+  )
 }
 
 function TaskEditor({ taskId, me }: { taskId: string; me: LocalParticipant }) {

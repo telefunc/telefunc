@@ -9,6 +9,11 @@ import type { Telefunctions } from './worker'
 
 const api = createClient<Telefunctions>()
 
+/** `crypto.randomUUID()` is missing on a page served over plain HTTP. */
+function newTaskId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 function applyPending(base: Task[], ops: Array<(list: Task[]) => Task[]>): Task[] {
   let next = base
   for (const op of ops) next = op(next)
@@ -58,7 +63,7 @@ function useBoard(boardId: string) {
     retryLoad: () => void refetch(),
     tasks,
     createTask(task: TaskInput) {
-      const id = crypto.randomUUID()
+      const id = newTaskId()
       const now = Date.now()
       return optimistic(
         (list) =>

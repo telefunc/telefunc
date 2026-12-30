@@ -2,7 +2,8 @@ export { useBoardDnd, DROP_ANIMATION }
 
 import {
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCenter,
   closestCorners,
   defaultDropAnimationSideEffects,
@@ -40,7 +41,9 @@ function useBoardDnd({
   const [dragOrder, setDragOrder] = useState<Task[] | null>(null)
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    // A short press picks a card up, as a swipe scrolls the board
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 

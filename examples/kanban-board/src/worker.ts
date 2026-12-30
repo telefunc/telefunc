@@ -97,12 +97,15 @@ const telefunctions = {
     return doc
   }),
 
-  createTask: shield({ boardId, id: z.string().uuid(), task }, async ({ boardId, id, task: input }) => {
-    assertCanWrite()
-    assertClean(input.title, input.description, input.assignee, ...input.tags)
-    if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
-    await insertTask(db(), boardId, id, input)
-  }),
+  createTask: shield(
+    { boardId, id: z.string().regex(/^[0-9a-f]{32}$/), task },
+    async ({ boardId, id, task: input }) => {
+      assertCanWrite()
+      assertClean(input.title, input.description, input.assignee, ...input.tags)
+      if (!(await keepBoard(boardId))) throw Abort(BOARD_GONE)
+      await insertTask(db(), boardId, id, input)
+    },
+  ),
 
   editTask: shield({ id: z.string().max(64), task: taskEdit }, async ({ id, task: input }) => {
     assertCanWrite()

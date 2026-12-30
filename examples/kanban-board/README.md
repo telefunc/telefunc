@@ -30,7 +30,7 @@ cd examples/kanban-board/
 pnpm run dev
 ```
 
-Then open http://localhost:3000 in two tabs. `pnpm run dev` creates the local D1 tables.
+Then open http://localhost:3000, and open its "Share link" in a second tab. `pnpm run dev` creates the local D1 tables.
 
 To run the production build in Wrangler's local runtime (no Cloudflare account needed):
 
