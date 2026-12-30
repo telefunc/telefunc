@@ -36,9 +36,9 @@ import type {
   StaleIncarnation,
   SteppedMessage,
 } from '@telefunc/room/backend'
-import { ChannelOverflowError, type BackendReceiver, type DriverAttempt } from 'telefunc/__internal'
+import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
 import type { PostgresBackend } from './PostgresBackend.js'
-import { MAX_BYTES } from './Sends.js'
+import { assertSize, MAX_BYTES } from './Sends.js'
 import { channel } from './Subscriptions.js'
 import { readCells } from './roomSchema.js'
 
@@ -86,18 +86,34 @@ class PostgresRoomDriver implements RoomDriver {
     this.connection = backend.connection
     this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.apply.bind(this))
-    this.signs = new kit.SignRounds(async ({ own, signMs, servers }) => {
-      const statement = `
-        with showing as (
-          insert into telefunc.signs select $1::uuid, telefunc.milliseconds() + $2::bigint where $1 is not null
-          on conflict (server) do update set until = excluded.until
-        )
-        select array_to_json(array(select server from telefunc.signs where until > telefunc.milliseconds()
-          and server in (select jsonb_array_elements_text($3::text::jsonb)::uuid))) as value`
-      const there = await this.connection.query<string[]>(statement, [own, String(signMs), JSON.stringify(servers)])
-      this.connection.collectLater()
-      return new Set(there)
-    })
+    this.signs = new kit.SignRounds(({ own, signMs, servers }) => this.signRound(own, signMs, servers))
+  }
+
+  private route({ roomId, inc, lane }: RoomSubscriptionSource, options: CommitOptions = {}) {
+    const room = encodeURIComponent(roomId)
+    const key = this.kit.encodeLaneKey(lane)
+    const name = channel(room, inc, key)
+    const channels = [name]
+    let member: string | undefined
+    let track: string | undefined
+    if (lane.kind === 'binary' || lane.kind === 'inbox') member = lane.member
+    if (lane.kind === 'binary') {
+      track = lane.track
+      channels.push(channel(room, inc, this.kit.everyTrackLaneKey(lane.member)))
+      channels.push(channel(room, inc, this.kit.everyMemberLaneKey(track)))
+    }
+    return {
+      ...options,
+      kind: 'room' as const,
+      name,
+      channels,
+      room,
+      inc,
+      lane: key,
+      member,
+      track,
+      lossy: options.lossy === true,
+    }
   }
 
   async readHead(roomId: string): Promise<RoomHead | null> {
@@ -219,15 +235,19 @@ class PostgresRoomDriver implements RoomDriver {
 
   private async apply(roomId: string, inc: string, writes: OperationWrites, reads: ReadonlyMap<string, string>) {
     const expect = Array.from(reads, ([key, version]) => ({ key, version: version || null }))
-    const { commit, expiring, ...changes } = writes
-    const plan = { ...changes, expect, expiring: expiring.map((cell) => ({ ...cell, bytes: encode(cell.bytes) })) }
+    const { commit, mutations, expiring, ...changes } = writes
+    const plan = { ...changes, expect, mutations: [...mutations, ...expiring] }
     if (!commit) return this.change(roomId, inc, plan)
     this.assertCommittable(this.kit.OPERATION_COMMIT_LANE, commit)
     const route = this.route({ roomId, inc, lane: this.kit.OPERATION_COMMIT_LANE })
     await Promise.all(this.backend.subscriptions.beforeSend(new Set(route.channels)))
     const frame = { ...route, payload: encode(commit), keep: 0 }
-    return this.backend.subscriptions.handoff(route.name, (token) =>
-      this.change(roomId, inc, { ...plan, commit: { ...frame, token } }),
+    return this.backend.subscriptions.handoff(
+      route.name,
+      (token) => this.change(roomId, inc, { ...plan, commit: { ...frame, token } }),
+      (result) => {
+        if (result.kind === 'done') return result.commit
+      },
     )
   }
 
@@ -243,47 +263,23 @@ class PostgresRoomDriver implements RoomDriver {
     return { ...result, counters: new Map(Object.entries(result.counters)) }
   }
 
-  private route({ roomId, inc, lane }: RoomSubscriptionSource, options: CommitOptions = {}) {
-    const room = encodeURIComponent(roomId)
-    const key = this.kit.encodeLaneKey(lane)
-    const name = channel(room, inc, key)
-    const channels = [name]
-    let member: string | undefined
-    let track: string | undefined
-    if (lane.kind === 'binary' || lane.kind === 'inbox') member = lane.member
-    if (lane.kind === 'binary') {
-      track = lane.track
-      channels.push(channel(room, inc, this.kit.everyTrackLaneKey(lane.member)))
-      channels.push(channel(room, inc, this.kit.everyMemberLaneKey(track)))
-    }
-    return {
-      ...options,
-      kind: 'room' as const,
-      name,
-      channels,
-      room,
-      inc,
-      lane: key,
-      member,
-      track,
-      lossy: options.lossy === true,
-    }
-  }
-
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    this.assertCommittable(target.lane, payload)
     const route = this.route(target, opts)
     const reliable = this.kit.isMessageLane(target.lane) && !opts?.lossy
     if (target.lane.kind !== 'inbox' && target.lane.kind !== 'control') {
       return this.backend.sends.send(route, payload, reliable)
     }
-    return this.backend.subscriptions.handoff(route.name, (token) =>
-      this.backend.sends.send({ ...route, token }, payload, reliable),
+    return this.backend.subscriptions.handoff(
+      route.name,
+      (token) => this.backend.sends.send({ ...route, token }, payload, reliable),
+      (result) => {
+        if (result.kind === 'accepted') return result
+      },
     )
   }
 
   assertCommittable(_lane: LaneId, payload: Uint8Array): void {
-    if (payload.byteLength > MAX_BYTES) throw new ChannelOverflowError(`A Postgres message exceeds ${MAX_BYTES} bytes.`)
+    assertSize(payload.byteLength)
   }
 
   async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
@@ -394,7 +390,9 @@ class PostgresRoomDriver implements RoomDriver {
     )
     if (entries.length <= limit) return { entries }
     entries.pop()
-    return { entries, cursor: encodeURIComponent(entries[limit - 1]?.roomId ?? '') }
+    const last = entries.at(-1)
+    if (!last) throw new Error('Empty directory page before the next entry.')
+    return { entries, cursor: encodeURIComponent(last.roomId) }
   }
 
   directoryDue(): Promise<DirectoryEntry[]> {
@@ -413,5 +411,18 @@ class PostgresRoomDriver implements RoomDriver {
       args,
     )
     return entries.map((entry) => ({ ...entry, roomId: decodeURIComponent(entry.roomId) }))
+  }
+
+  private async signRound(own: string | null, signMs: number, servers: string[]) {
+    const statement = `
+      with showing as (
+        insert into telefunc.signs select $1::uuid, telefunc.milliseconds() + $2::bigint where $1 is not null
+        on conflict (server) do update set until = excluded.until
+      )
+      select array_to_json(array(select server from telefunc.signs where until > telefunc.milliseconds()
+        and server in (select jsonb_array_elements_text($3::text::jsonb)::uuid))) as value`
+    const there = await this.connection.query<string[]>(statement, [own, String(signMs), JSON.stringify(servers)])
+    this.connection.collectLater()
+    return new Set(there)
   }
 }

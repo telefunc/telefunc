@@ -1,7 +1,6 @@
 export { Subscriptions, channel }
 export type { Kind }
 
-import type { CommitAccepted, CommitResult } from '@telefunc/room/backend'
 import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
@@ -32,7 +31,7 @@ type Source = {
   reportGap(): void
 }
 // Last delivered, last reliable, and the end of replay on this connection, in lane sequence numbers.
-type Mark = { seq: number; reliable: number; replay: number; rewound?: true }
+type LaneCursor = { seq: number; reliable: number; replay: number; rewound?: true }
 type Start = { id: string; channels: string[]; seq: number; reliable: Record<string, number> }
 type Lane = { id: string; channels: string[]; seq: number; reliable: number; kind: Kind }
 type Message = OrderingInfo & {
@@ -51,7 +50,7 @@ class Attempt extends DriverAttempt {
   readonly deliveries = new Map<string, Deferred<void>>()
   deadline = performance.now() + getBroadcastConfig().reconnectTimeout
   readonly started = createDeferred()
-  readonly marks = new Map<string, Mark>()
+  readonly marks = new Map<string, LaneCursor>()
 
   constructor(
     readonly source: Source,
@@ -106,7 +105,6 @@ class Attempt extends DriverAttempt {
 
 class Subscriptions {
   private readonly byChannel = new Map<string, Set<Attempt>>()
-  private readonly starting = new Set<Attempt>()
   private readonly listening = new Set<string>()
   private readonly dirty = new Map<string, Set<string>>()
   private syncing = false
@@ -118,22 +116,22 @@ class Subscriptions {
     connection.notify = (route, lane) => {
       if (!this.listening.has(route)) return
       if (lane === 'end') {
-        for (const attempt of this.all()) {
+        for (const attempt of this.on()) {
           if (attempt.source.endChannel === route) attempt.ending = true
         }
-        this.schedule(true)
+        this.channelsChanged()
         return
       }
       if (!Number.isSafeInteger(Number(lane)) || String(Number(lane)) !== lane) return
-      this.ring(lane, route)
+      this.queueRead(lane, route)
       this.schedule()
     }
     connection.disconnected = () => {
       this.generation++
       this.listening.clear()
       this.dirty.clear()
-      for (const attempt of this.all()) attempt.away()
-      this.schedule(true)
+      for (const attempt of this.on()) attempt.away()
+      this.channelsChanged()
     }
   }
 
@@ -141,46 +139,42 @@ class Subscriptions {
     const group = this.byChannel.get(source.channel) ?? new Set<Attempt>()
     this.byChannel.set(source.channel, group)
     const attempt = new Attempt(source, receiver, holder, () => {
-      this.starting.delete(attempt)
       group.delete(attempt)
       if (!group.size) this.byChannel.delete(source.channel)
-      this.schedule(true)
+      this.channelsChanged()
     })
     group.add(attempt)
-    this.starting.add(attempt)
-    this.schedule(true)
+    this.channelsChanged()
     return attempt
   }
 
-  private *all(): Generator<Attempt> {
-    for (const group of this.byChannel.values()) yield* group
-  }
-
-  private *on(channels: Iterable<string>): Generator<Attempt> {
+  private *on(channels: Iterable<string> = this.byChannel.keys()): Generator<Attempt> {
     for (const name of channels) {
       const group = this.byChannel.get(name)
       if (group) yield* group
     }
   }
 
-  /** A local inbox or control commit is handed off once every matching receiver has seen it. */
-  async handoff<T extends CommitResult | { kind: 'done'; commit?: CommitAccepted } | { kind: 'conflict' }>(
+  async handoff<T>(
     route: string,
     send: (token: string) => Promise<T>,
+    commit: (result: T) => { delivery?: Promise<void> } | undefined,
   ): Promise<T> {
     const token = crypto.randomUUID()
     const attempts = [...this.on([route])].filter((attempt) => attempt.state() === 'ready')
-    const waits = attempts.map((attempt) => {
-      const delivery = createDeferred()
-      attempt.deliveries.set(token, delivery)
-      return delivery.promise
-    })
-    const delivery = markHandled(Promise.all(waits).then(() => {}))
-    let accepted: CommitAccepted | undefined
+    async function wait() {
+      const deliveries = attempts.map((attempt) => {
+        const delivery = createDeferred()
+        attempt.deliveries.set(token, delivery)
+        return delivery.promise
+      })
+      await Promise.all(deliveries)
+    }
+    const delivery = markHandled(wait())
+    let accepted
     try {
       const result = await send(token)
-      if (result.kind === 'accepted') accepted = result
-      if (result.kind === 'done') accepted = result.commit
+      accepted = commit(result)
       if (accepted) accepted.delivery = delivery
       return result
     } finally {
@@ -190,21 +184,25 @@ class Subscriptions {
 
   beforeSend(channels: Set<string>): Promise<void>[] {
     const pending = []
-    for (const attempt of this.starting) {
-      if (channels.has(attempt.source.channel)) pending.push(attempt.started.promise)
+    for (const attempt of this.on(channels)) {
+      if (attempt.state() === 'establishing') pending.push(attempt.started.promise)
     }
     return pending
   }
 
   // Multiple notifications for a lane during one read need only one further read.
-  private ring(lane: string, route: string): void {
+  private queueRead(lane: string, route: string): void {
     const routes = this.dirty.get(lane) ?? new Set()
     routes.add(route)
     this.dirty.set(lane, routes)
   }
 
-  private schedule(changed = false): void {
-    this.changed ||= changed
+  private channelsChanged(): void {
+    this.changed = true
+    this.schedule()
+  }
+
+  private schedule(): void {
     if (this.syncing) return
     this.syncing = true
     queueMicrotask(() => void this.sync())
@@ -228,12 +226,12 @@ class Subscriptions {
         const error = failure(reason)
         this.connection.disconnect()
         if (!transient(error)) {
-          for (const attempt of this.all()) attempt.end(error)
+          for (const attempt of this.on()) attempt.end(error)
           break
         }
         outage ??= new Outage()
-        for (const attempt of this.starting) {
-          if (performance.now() >= attempt.deadline) attempt.end(error)
+        for (const attempt of this.on()) {
+          if (attempt.state() === 'establishing' && performance.now() >= attempt.deadline) attempt.end(error)
         }
         this.changed = true
         if (this.byChannel.size) await sleep(outage.nextDelay())
@@ -245,9 +243,11 @@ class Subscriptions {
   private async update(): Promise<void> {
     const session = await this.connection.listen()
     const generation = this.generation
-    const pending = [...this.all()].filter((a) => a.ending || a.state() !== 'ready')
+    const pending = [...this.on()].filter((a) => a.ending || a.state() !== 'ready')
     let deadline = Infinity
-    for (const attempt of this.starting) deadline = Math.min(deadline, attempt.deadline)
+    for (const attempt of pending) {
+      if (attempt.state() === 'establishing') deadline = Math.min(deadline, attempt.deadline)
+    }
     if (!getBroadcastConfig().reconnectTimeout) deadline = Infinity
     await this.changeChannels(session, deadline)
     if (this.generation !== generation || !pending.length) return
@@ -261,7 +261,7 @@ class Subscriptions {
     )
     if (this.generation !== generation) return
     const current = new Set(result.lanes.map((lane) => lane.id))
-    const returning = new Set(pending)
+    const updating = new Set(pending)
     for (const attempt of pending) {
       const end = attempt.source.endChannel
       const state = end && result.rooms?.[end]
@@ -277,24 +277,22 @@ class Subscriptions {
     }
     for (const lane of result.lanes) {
       for (const attempt of this.on(lane.channels)) {
-        if (returning.has(attempt)) this.start(attempt, lane)
+        if (updating.has(attempt)) this.start(attempt, lane)
       }
     }
     for (const attempt of pending) {
-      if (!this.starting.delete(attempt)) continue
-      returning.delete(attempt)
+      if (attempt.state() !== 'establishing') continue
+      updating.delete(attempt)
       attempt.ready()
     }
     if (this.dirty.size) await this.drain(generation)
     if (this.generation !== generation) return
-    for (const attempt of returning) {
-      attempt.ready()
-    }
+    for (const attempt of updating) if (attempt.state() !== 'ready' || attempt.ending) attempt.ready()
   }
 
   private async changeChannels(session: Session, deadline: number): Promise<void> {
     const routes = new Set(this.byChannel.keys())
-    for (const { source } of this.all()) {
+    for (const { source } of this.on()) {
       if (source.endChannel) routes.add(source.endChannel)
     }
     const commands = []
@@ -308,12 +306,12 @@ class Subscriptions {
   private start(attempt: Attempt, lane: Start): void {
     const { channel, kind } = attempt.source
     if (attempt.state() === 'establishing') {
-      // A holder switching between a track and a wildcard may let the old source go as soon as this one is ready.
+      // A wildcard can replace a track as soon as it is ready.
       for (const prior of this.on(lane.channels)) {
         if (prior.holder !== attempt.holder || prior.state() !== 'ready' || prior.source.kind !== kind) continue
         const mark = prior.marks.get(lane.id) ?? { seq: 0, reliable: 0, replay: 0 }
         attempt.marks.set(lane.id, { ...mark })
-        if (mark.seq < lane.seq) this.ring(lane.id, channel)
+        if (mark.seq < lane.seq) this.queueRead(lane.id, channel)
         return
       }
       attempt.marks.set(lane.id, { seq: lane.seq, reliable: lane.reliable[kind] ?? 0, replay: 0 })
@@ -327,41 +325,51 @@ class Subscriptions {
     }
     if (attempt.state() !== 'ready') mark.replay = lane.seq
     attempt.marks.set(lane.id, mark)
-    this.ring(lane.id, channel)
+    this.queueRead(lane.id, channel)
   }
 
   private async drain(generation: number): Promise<void> {
     const dirty = new Map(this.dirty)
     this.dirty.clear()
     for (;;) {
-      const requests = new Map<string, { id: string; kind: Kind; route: string; after_seq: number; replay: number }>()
-      for (const [id, channels] of dirty) {
-        for (const attempt of this.on(channels)) {
-          if (this.starting.has(attempt)) continue
-          const { kind } = attempt.source
-          const key = id + kind
-          const mark = attempt.marks.get(id)
-          const previous = requests.get(key)
-          const after = mark?.seq ?? 0
-          if (!previous || after < previous.after_seq) {
-            requests.set(key, { id, kind, route: attempt.source.channel, after_seq: after, replay: mark?.replay ?? 0 })
-          }
-        }
-      }
+      const requests = this.requests(dirty)
       if (!requests.size) return
       const page = await this.connection.query<Page>(readPage, [JSON.stringify([...requests.values()])])
       if (generation !== this.generation) return
-      const matches = new Map<string, Attempt[]>()
-      for (const lane of page.lanes) {
-        const attempts = [...this.on(lane.channels)].filter((a) => a.source.kind === lane.kind && !this.starting.has(a))
-        matches.set(lane.id + lane.kind, attempts)
-      }
-      for (const frame of page.messages) this.deliver(frame, matches.get(frame.id + frame.kind) ?? [])
-      if (!page.more) {
-        for (const lane of page.lanes) this.finish(lane, matches.get(lane.id + lane.kind) ?? [])
-        return
+      this.deliverPage(page)
+      if (!page.more) return
+    }
+  }
+
+  private requests(dirty: Map<string, Set<string>>) {
+    const requests = new Map<string, { id: string; kind: Kind; route: string; after_seq: number; replay: number }>()
+    for (const [id, channels] of dirty) {
+      for (const attempt of this.on(channels)) {
+        if (attempt.state() === 'establishing') continue
+        const { kind } = attempt.source
+        const key = id + kind
+        const mark = attempt.marks.get(id)
+        const previous = requests.get(key)
+        const after = mark?.seq ?? 0
+        if (!previous || after < previous.after_seq) {
+          requests.set(key, { id, kind, route: attempt.source.channel, after_seq: after, replay: mark?.replay ?? 0 })
+        }
       }
     }
+    return requests
+  }
+
+  private deliverPage(page: Page) {
+    const matches = new Map<string, Attempt[]>()
+    for (const lane of page.lanes) {
+      const attempts = [...this.on(lane.channels)].filter(
+        (a) => a.source.kind === lane.kind && a.state() !== 'establishing',
+      )
+      matches.set(lane.id + lane.kind, attempts)
+    }
+    for (const frame of page.messages) this.deliver(frame, matches.get(frame.id + frame.kind) ?? [])
+    if (page.more) return
+    for (const lane of page.lanes) this.finish(lane, matches.get(lane.id + lane.kind) ?? [])
   }
 
   private deliver(frame: Message, attempts: Attempt[]): void {

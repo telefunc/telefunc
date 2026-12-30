@@ -98,9 +98,7 @@ declare
   counters jsonb := '{}';
   name text;
 begin
-  for item in select value from jsonb_array_elements(changes->'mutations')
-    union all select value from jsonb_array_elements(changes->'expiring')
-  loop
+  for item in select value from jsonb_array_elements(changes->'mutations') loop
     name := item->>'key';
     if item->>'bytes' is null then
       delete from telefunc.cells where inc = scope and digest = md5(name) and key = name and not expiring;

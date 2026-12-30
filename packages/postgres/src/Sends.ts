@@ -1,4 +1,4 @@
-export { Sends, MAX_BYTES }
+export { Sends, MAX_BYTES, assertSize }
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
@@ -38,6 +38,10 @@ type Budget = { bytes: number; messages: Set<Kept> }
 
 const publish = 'select telefunc.publish($1, $2, $3::text::jsonb, $4, $5, $6::text::jsonb) as value'
 
+function assertSize(size: number): void {
+  if (size > MAX_BYTES) throw new ChannelOverflowError(`Telefunc's Postgres backend takes at most ${MAX_BYTES} bytes.`)
+}
+
 class Sends {
   private number = 0
   private readonly waiting: Waiting[] = []
@@ -58,8 +62,7 @@ class Sends {
     reliable: boolean,
   ): Promise<CommitResult> {
     const size = Buffer.byteLength(payload)
-    if (size > MAX_BYTES)
-      throw new ChannelOverflowError(`Telefunc's Postgres backend takes at most ${MAX_BYTES} bytes.`)
+    assertSize(size)
     const bytes = this.hold(size)
     const answer = createDeferred<CommitResult>()
     const frame = { ...route, payload: Buffer.from(payload).toString('base64'), keep: 0 }
