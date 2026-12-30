@@ -242,11 +242,13 @@ class PostgresRoomDriver implements RoomDriver {
     if (!commit) return this.change(roomId, inc, plan)
     this.assertCommittable(this.kit.OPERATION_COMMIT_LANE, commit)
     const route = this.route({ roomId, inc, lane: this.kit.OPERATION_COMMIT_LANE })
-    await this.backend.subscriptions.beforeSend(route.channels)
     const frame = { ...route, payload: encode(commit), keep: 0 }
     return this.backend.subscriptions.handoff(
       route.name,
-      (token) => this.change(roomId, inc, { ...plan, commit: { ...frame, token } }),
+      async (token) => {
+        await this.backend.subscriptions.beforeSend(route.channels)
+        return this.change(roomId, inc, { ...plan, commit: { ...frame, token } })
+      },
       (result) => {
         if (result.kind === 'done') return result.commit
       },
