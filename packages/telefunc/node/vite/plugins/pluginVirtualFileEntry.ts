@@ -16,13 +16,11 @@ function pluginVirtualFileEntry(): Plugin[] {
       // Nuxt disables HMR on its SSR server, so Vite skips updates to import.meta.glob().
       perEnvironmentWatchChangeDuringDev: true,
       watchChange(id, { event }) {
-        if (event === 'update') return
         const { environment } = this
-        const hmrDisabled = environment.config.server.hmr === false
-        if (environment.mode === 'dev' && hmrDisabled && isTelefuncFilePath(id)) {
-          const entry = environment.moduleGraph.getModuleById(resolvedId)
-          if (entry) environment.moduleGraph.invalidateModule(entry)
-        }
+        if (environment.mode !== 'dev' || environment.config.server.hmr !== false) return
+        if (event === 'update' || !isTelefuncFilePath(id)) return
+        const entry = environment.moduleGraph.getModuleById(resolvedId)
+        if (entry) environment.moduleGraph.invalidateModule(entry)
       },
       // A compiled chunk called page.telefunc.js would match the glob on the next build.
       outputOptions: {
