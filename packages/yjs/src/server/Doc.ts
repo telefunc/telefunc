@@ -1,7 +1,7 @@
 export { Doc, PERMISSIONS }
 export type { DocHome }
 
-import { closePart, roomIncarnationOf } from '@telefunc/room/__internal/server'
+import { closePart, roomIncarnationOf, type RoomOrId } from '@telefunc/room/__internal/server'
 import type { Room } from '@telefunc/room'
 import { Abort } from 'telefunc'
 import { handleCallbackBug } from 'telefunc/__internal'
@@ -87,11 +87,9 @@ class Doc extends PageDoc {
 
   /** Closes a doc for everyone who has it open, and saves what isn't saved yet. `room` is its room or the room's ID.
    *  `save` doesn't run after it: await it before you delete what you stored. */
-  static async close({ room, name }: { room: DocName['room'] | string; name: string }): Promise<void> {
+  static async close({ room, name }: { room: RoomOrId; name: string }): Promise<void> {
     assertName(name)
-    let roomId = room
-    if (typeof roomId !== 'string') roomId = roomId.id
-    await closePart(roomId, name)
+    await closePart(room, name)
   }
 }
 

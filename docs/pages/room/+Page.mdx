@@ -461,7 +461,7 @@ Install <Link href="/redis">the Redis backend</Link> and configure <Link href="/
 
 ### `Room.*`
 
-Server-side.
+Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
 
 | Method | Description |
 |---|---|
@@ -470,14 +470,14 @@ Server-side.
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
 | `Room.host(room, run)` | Run `run(room, host)` on <Link href="#run-a-game-loop-or-a-bot-on-the-server">one server at a time</Link>. Returns the host. |
-| `Room.join(id, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.join(room, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
-| `Room.setMeta(id, meta)` / `Room.updateMeta(id, meta)` | Replace / update the room's `meta`. |
-| `Room.getParticipants(id, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
-| `Room.publish(id, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
-| `Room.send(id, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
-| `Room.removeParticipant(id, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
-| `Room.close(id)` | Close a room. |
+| `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replace / update the room's `meta`. |
+| `Room.getParticipants(room, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
+| `Room.publish(room, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
+| `Room.send(room, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
+| `Room.removeParticipant(room, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
+| `Room.close(room)` | Close a room. |
 
 Pass `meta` and the timeouts from <Link href="/room-config" /> in the room options.
 
