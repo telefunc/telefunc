@@ -28,18 +28,19 @@ class ValueShield {
     return this.types.some((type) => type.getShield(name) !== undefined)
   }
 
-  /** When editing a value, keep the fields only the server can set. */
-  check<T>(name: string, value: T, previous?: unknown): T {
-    const result = this.read(name, value, previous)
+  /** `value` without the fields that its type doesn't declare. Throws if the type is wrong. */
+  check<T>(name: string, value: T): T {
+    const result = this.read(name, value)
     if (!result) throw new ShieldRefusal()
     return result.value
   }
 
-  /** A refused message is logged even when the page doesn't wait for an answer. */
-  read<T>(name: string, value: T, previous?: unknown): { value: T } | null {
+  /** As `check()`, but `null` if the type is wrong, for what the page sends without waiting for an answer: the log says
+   *  why. */
+  read<T>(name: string, value: T): { value: T } | null {
     const type = this.getType(name)
     if (!type) return { value }
-    const result = readValue(type, value, undefined, previous)
+    const result = readValue(type, value)
     if (!(result instanceof Mismatch)) return { value: result }
     const subject = `the \`${name}\` of a value`
     logRefusal(this.telefuncId, { subject, value, issues: [result.toIssue()] })

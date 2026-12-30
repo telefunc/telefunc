@@ -219,15 +219,15 @@ class RoomWrites {
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const sender = this.memberSender(member.id)
     const proposed = metaAfter(sender.meta, write)
-    const meta = freezeMeta(member.shield.check('meta', proposed, sender.meta))
+    const meta = freezeMeta(member.shield.check('meta', proposed))
     if (rule !== null) await rule(sender, meta)
     if (meta === proposed) return write
     if (hasKey(write, 'replace')) return { replace: meta }
-    // A merge writes only the keys it changed. An omitted key that existed is a deletion.
     const merge: ParticipantMeta = {}
-    for (const key of Object.keys(write.merge)) {
-      if (Object.hasOwn(meta, key)) merge[key] = meta[key]
-      else if (Object.hasOwn(sender.meta, key)) merge[key] = undefined
+    for (const [key, value] of Object.entries(write.merge)) {
+      // Removes the key
+      if (value === undefined) merge[key] = undefined
+      else if (Object.hasOwn(meta, key)) merge[key] = meta[key]
     }
     return { merge }
   }

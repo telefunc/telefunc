@@ -698,7 +698,6 @@ function testRoom(lane: LaneView) {
   testRoomGuard()
   testRoomScenario<{
     guest: object
-    joined: object
     okAck: boolean
     joinBadError: string | null
     metaBadError: string | null
@@ -709,7 +708,6 @@ function testRoom(lane: LaneView) {
     tooLarge: boolean
   }>('shield', 'room: the declared types are shielded at runtime', (r) => {
     expect(r.guest).deep.equal({ name: 'Renamed', id: 'u1' })
-    expect(r.joined).deep.equal({ name: 'Renamed' })
     expect(r.okAck).toBe(true)
     expect(r.joinBadError).toBe('ShieldValidationError')
     expect(r.metaBadError).toBe('ShieldValidationError')

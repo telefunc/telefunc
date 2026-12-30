@@ -13,8 +13,7 @@ import type {
   InboxMessage,
 } from '../shared/protocol.js'
 import { CLIENT_ROOM_BUG_MESSAGE, publishAck, roomResultValue } from '../shared/errors.js'
-import type { ParticipantMeta } from '../types.js'
-import { fieldsOf, memberMetaUpdateOf, metaOf, numberOf, textOf } from '../shared/readers.js'
+import { fieldsOf, memberMetaUpdateOf, numberOf, textOf } from '../shared/readers.js'
 import type { ClientParticipant } from './ClientParticipant.js'
 
 /** A DM to `participant`, delivered; one whose sender awaits its answer is
@@ -42,7 +41,7 @@ type PageRequest = Exclude<RoomStubRequest | ParticipantStubRequest, { __r: 'dm-
 /** What the server answers each kind of request with: a join's member, a meta
  *  write's update, a publish's place. */
 type RequestAnswers = {
-  'req-join': { id: string; joinedAt: number; meta?: ParticipantMeta }
+  'req-join': { id: string; joinedAt: number }
   'req-set-meta': MemberMetaUpdate
   'req-update-meta': MemberMetaUpdate
   'req-publish': ChannelPublishAck
@@ -81,12 +80,12 @@ async function sendFrame(
 }
 
 /** A join's answer: the member it made. */
-function joinedMember(value: unknown): RequestAnswers['req-join'] {
+function joinedMember(value: unknown): { id: string; joinedAt: number } {
   const fields = fieldsOf(value, "A join's answer")
-  const id = textOf(fields.id, "A joined member's id")
-  const joinedAt = numberOf(fields.joinedAt, "A joined member's time")
-  if (fields.meta === undefined) return { id, joinedAt }
-  return { id, joinedAt, meta: metaOf(fields.meta, "A joined member's meta") }
+  return {
+    id: textOf(fields.id, "A joined member's id"),
+    joinedAt: numberOf(fields.joinedAt, "A joined member's time"),
+  }
 }
 
 /** A meta write's answer: the member's meta at the write's seq, whole or as the write merged it

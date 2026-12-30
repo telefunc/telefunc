@@ -48,12 +48,12 @@ for (const [i, example] of examples.entries()) {
   })
 }
 
-it('lets a page keep undeclared fields when it edits a value of a package', async () => {
+it('checks what a page sends to a value of a package, without its undeclared fields', async () => {
   write(
     'marker.telefunc.ts',
     `import type { TELEFUNC_SHIELDS } from '../node/shared/transformer/shields/compiler/shieldKey.js'
 type User = { kind: 'guest'; at: { x: number } } | { kind: 'host'; at: { y: number } }
-type Data = { user: User; roles?: { name: string }[] }
+type Data = { user: User; roles?: Map<string, { name: string }> }
 type Doc = { readonly [TELEFUNC_SHIELDS]: { data: Data; ack: void; empty: never } }
 export async function onCall(doc: Doc) {}`,
   )
@@ -64,32 +64,13 @@ export async function onCall(doc: Doc) {}`,
   valueShield.check('ack', undefined)
   expect(() => valueShield.check('ack', 1)).toThrow(ShieldRefusal)
   expect(() => valueShield.check('empty', undefined)).toThrow(ShieldRefusal)
-  const guest = { kind: 'guest', at: { x: 1 }, id: 1 }
-  const previous = {
-    user: guest,
-    roles: [
-      { name: 'a', id: 1 },
-      { name: 'b', id: 2 },
-    ],
-    id: 1,
-  }
-  const edit = (change: object) => valueShield.check('data', { ...previous, ...change }, previous)
-  expect(edit({ user: { ...guest, at: { x: 2 } } }).user).toEqual({ ...guest, at: { x: 2 } })
-  const host = { kind: 'host', at: { y: 1 } }
-  expect(edit({ user: host }).user).toEqual({ ...host, id: 1 })
-  const roles = [{ name: 'c', id: 2 }, { name: 'd' }]
-  expect(edit({ roles }).roles).toEqual([
-    { name: 'c', id: 1 },
-    { name: 'd', id: 2 },
-  ])
-  expect(edit({ id: 2 })).toEqual(previous)
-  expect(edit({ user: { ...guest, isAdmin: true } })).toEqual(previous)
-  expect(edit({ roles: [{ name: 'c', id: 3 }] }).roles).toEqual([{ name: 'c', id: 1 }])
-  expect(() => edit({ user: { ...guest, kind: 'host' } })).toThrow(ShieldRefusal)
-  expect(valueShield.check('data', previous)).toEqual({
+  const roles = new Map([['a', { name: 'admin', id: 1 }]])
+  const data = { user: { kind: 'guest', at: { x: 1, y: 2 } }, roles, id: 1 }
+  expect(valueShield.check('data', data)).toEqual({
     user: { kind: 'guest', at: { x: 1 } },
-    roles: [{ name: 'a' }, { name: 'b' }],
+    roles: new Map([['a', { name: 'admin' }]]),
   })
+  expect(() => valueShield.check('data', { user: { kind: 'host', at: { x: 1 } } })).toThrow(ShieldRefusal)
 })
 
 describe('types that stop the build', () => {

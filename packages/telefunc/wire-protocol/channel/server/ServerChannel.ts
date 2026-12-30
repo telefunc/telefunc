@@ -878,9 +878,8 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
       this.holdWhile(bytes, () => {
         const data = parsePeerText(text) as ChannelData<ClientToServer>
         // The page waits for no answer that could tell it: the log does.
-        const read = this._shield?.read('data', data)
-        if (read === null) return undefined
-        return this.callListeners(this.listeners, read?.value ?? data)
+        const read = this.readFromPage('data', data)
+        if (read) return this.callListeners(this.listeners, read.value)
       })
     } finally {
       this.selfTime.recordSince(t0)
@@ -893,9 +892,9 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
     const data = parsePeerText(text) as ChannelData<ClientToServer>
     return this.answerHeld(seq, bytes, async () => {
       // The page's `send()` rejects with a `ShieldValidationError`.
-      const read = this._shield?.read('data', data)
-      if (read === null) return this.sendAckRes(seq, new ShieldRefusal().message, ACK_STATUS.SHIELD_ERROR)
-      return this.answerAckReq(this.listeners, read?.value ?? data, seq)
+      const read = this.readFromPage('data', data)
+      if (read) return this.answerAckReq(this.listeners, read.value, seq)
+      return this.sendAckRes(seq, new ShieldRefusal().message, ACK_STATUS.SHIELD_ERROR)
     })
   }
 
@@ -991,9 +990,15 @@ class ServerChannel<ClientToServer = unknown, ServerToClient = unknown>
 
   /** Resolves `pending` with the page's answer, unless it's of the wrong type. */
   private settleAck(pending: PendingAck<ServerToClient>, parsed: ChannelAck<ServerToClient>): void {
-    const read = this._shield?.read('ack', parsed)
-    if (read === null) pending.reject(new ShieldRefusal())
-    else pending.resolve(read?.value ?? parsed)
+    const read = this.readFromPage('ack', parsed)
+    if (read) pending.resolve(read.value)
+    else pending.reject(new ShieldRefusal())
+  }
+
+  /** `null` if it's of the wrong type. */
+  private readFromPage<T>(name: 'data' | 'ack', value: T): { value: T } | null {
+    if (!this._shield) return { value }
+    return this._shield.read(name, value)
   }
 
   /** @internal Handles disconnection from the current wire. A later RECONCILE may have moved the channel already. */
