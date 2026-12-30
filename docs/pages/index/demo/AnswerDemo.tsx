@@ -36,11 +36,11 @@ function AnswerDemo({ onEnd }: DemoProps) {
     setIsAnswering(false)
   }
   const { isPressed, press } = usePress()
-  const askOnce = async (signal: AbortSignal) => {
+  const askOnce = async () => {
     if (isAnswering) return wait(3000)
     if (asked.current > 0) return 'end'
     await press()
-    if (!signal.aborted && asked.current === 0) await ask(TEAMMATE)
+    if (asked.current === 0) await ask(TEAMMATE)
     await wait(4000)
   }
   useTeammate(ref, askOnce, onEnd)

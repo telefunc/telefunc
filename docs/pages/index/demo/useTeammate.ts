@@ -18,7 +18,7 @@ type DemoProps = {
   /** Called when the teammate has shown everything */
   onEnd: () => void
 }
-type Act = (signal: AbortSignal) => Promise<'end' | void>
+type Act = () => Promise<'end' | void>
 
 type Options = {
   /** Whether the teammate waits until the visitor's mouse rests */
@@ -30,6 +30,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
   const isActive = useActive(ref)
   const latest = useRef({ act, onEnd })
   latest.current = { act, onEnd }
+  const running = useRef(Promise.resolve())
 
   useEffect(() => {
     const element = ref.current
@@ -44,10 +45,12 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
       element.addEventListener(event, touch, { signal: events.signal })
     }
     const play = async () => {
+      // What began before the demo left the screen ends first
+      await running.current
       await wait(START_PAUSE)
       while (!events.signal.aborted) {
         if (!isPolite || isWatching()) {
-          const result = await latest.current.act(events.signal)
+          const result = await latest.current.act()
           if (result !== 'end') continue
           while (!isWatching()) await wait(500)
           if (!events.signal.aborted) latest.current.onEnd()
@@ -55,7 +58,7 @@ function useTeammate(ref: RefObject<Element | null>, act: Act, onEnd: () => void
         await wait(300)
       }
     }
-    play()
+    running.current = play()
     return () => events.abort()
   }, [isActive, ref])
 }
@@ -71,6 +74,10 @@ function usePress() {
   return { isPressed, press }
 }
 
-function wait(ms: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms))
+/** Longer while the browser shows another tab */
+async function wait(ms: number) {
+  await new Promise((resolve) => setTimeout(resolve, ms))
+  while (document.hidden) {
+    await new Promise((resolve) => document.addEventListener('visibilitychange', resolve, { once: true }))
+  }
 }
