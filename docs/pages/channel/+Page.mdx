@@ -285,7 +285,7 @@ The listener receives `{ key, seq, timestamp }` as its second argument. The publ
 
 Broadcast delivers to subscribers on the same server by default. To publish across servers, see <Link href="/stream/scale#broadcast" />.
 
-The receipt's `seq` orders publishes for a key, including text and binary. Use it to spot gaps.
+`seq` goes up by 1 with each message of a key, text and binary together. When it skips, a message may be missing.
 
 > With Redis, <Link href="/postgres">Postgres</Link> or on Cloudflare, a server that was disconnected receives the messages it missed, within the <Link href="/broadcast-config">replay limits</Link> (except `lossy` ones). See <Link href="/redis#errors">Redis errors</Link> or <Link href="/postgres#errors">Postgres errors</Link> for failed publishes, and <Link href="/stream/cloudflare#delivery-guarantees" /> for Cloudflare delivery.
 
