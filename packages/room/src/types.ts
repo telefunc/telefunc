@@ -403,8 +403,7 @@ type Room<
   ): () => void
 } & RoomShield<Pub, Pres>
 
-/** Your returnable participant handle, returned by `join()`. An interface,
- *  so a package can add the methods it defines. */
+/** Your returnable participant handle, returned by `join()`. */
 interface LocalParticipant<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,

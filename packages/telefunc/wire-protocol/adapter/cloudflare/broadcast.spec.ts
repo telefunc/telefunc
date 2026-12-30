@@ -19,7 +19,6 @@ import { ConnectedServers, SERVER_LEFT, type ServerHello, type ServerSocket } fr
 import { KeptMessages, type Place } from './KeptMessages.js'
 import { SERVERS_EXTENSION, type ServerMethods } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
-import { sessionOf } from './serverNames.js'
 import type {
   BroadcastDelivery,
   BroadcastForwardRequest,

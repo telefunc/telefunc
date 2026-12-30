@@ -15,7 +15,7 @@ import { PresenceExchange } from './lanes/PresenceExchange.js'
 import { RoomDemand } from './lanes/RoomDemand.js'
 import { PublishedTracks } from './lanes/PublishedTracks.js'
 import { PageIndex, type PageEnd } from './lanes/PageIndex.js'
-import { DM_FAILURE } from '../shared/errors.js'
+import { DM_FAILURE, roomClosedError } from '../shared/errors.js'
 import { joinedMember, joinOf, leaveCauseFromWire, leaveCauseToWire, watchStates } from '../shared/protocol.js'
 import type { MemberMetaUpdate, MemberWants, RoomChangeEvent, SenderStamp } from '../shared/protocol.js'
 import type { RoomConfigRecord, RoomDmAckEnvelope, RoomIncarnation } from './common/protocol.js'
@@ -28,6 +28,8 @@ import {
   type ServerModelOwner,
 } from '../shared/RoomModel.js'
 import type { LeaveCause } from '../shared/leaveCause.js'
+import { readPresence } from '../shared/readers.js'
+import type { PresenceState } from '../types.js'
 import { AuthoritySync, type AuthorityChange, type AuthoritySyncOwner } from './lifecycle/AuthoritySync.js'
 import { PendingDmAcks } from './PendingDmAcks.js'
 import { reportRoomError } from './common/reportRoomError.js'
@@ -43,6 +45,8 @@ import { eachInFlight } from './store/inFlight.js'
 import { dropDmReply, takeDmReplies } from './store/dmReplies.js'
 import { MissedDeliveries } from './lifecycle/MissedDeliveries.js'
 import { RoomHost } from './lifecycle/RoomHost.js'
+import { RoomPart, type PartOwner } from './lifecycle/RoomPart.js'
+import { RoomParts } from './lifecycle/RoomParts.js'
 import { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import type { StoredRoomMeta } from './store/meta.js'
 import {
@@ -140,6 +144,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private readonly replicaLease: ReplicaLease
   /** This server's part in running the room's host (`Room.host()`). */
   readonly host: RoomHost
+  /** What packages keep in the room, as far as it is open here. */
+  private readonly parts: RoomParts
   /** In-flight `send(…, { ack: true })`s; a leave of either end, or a
    *  close, fails the ones it strands. */
   private readonly acks = new PendingDmAcks()
@@ -171,11 +177,15 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     owned: this.owners,
   }
 
+  /** What failed is done again at the next check-in, which comes sooner. */
+  private readonly onFailed = () => this.heartbeat.sooner()
+
   private constructor({ incarnation, stored, seed }: RoomReplicaOptions) {
     this.incarnation = incarnation
-    const onFailed = () => this.heartbeat.sooner()
+    const { onFailed } = this
     this.replicaLease = new ReplicaLease({ incarnation, onFailed })
     this.host = new RoomHost({ replica: this, lease: this.replicaLease.lease, onFailed })
+    this.parts = new RoomParts(this.replicaLease)
     this.model = new RoomModel({
       roomId: incarnation.id,
       meta: stored.entries,
@@ -216,6 +226,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.heartbeat = new RoomHeartbeat({
       replicaLease: this.replicaLease,
       host: this.host,
+      parts: this.parts,
       incarnation,
       model,
       lanePlan,
@@ -276,8 +287,12 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     // A server-side room is its own page while it is served.
     if (served) this.placeAtPage(handle.local)
     else this.leavePage(handle.local)
+    this.syncRoles()
+  }
+
+  private syncRoles(): void {
     const roles = this.roles
-    roles.observed = false
+    roles.observed = this.parts.isAnyOpen
     roles.listened = false
     roles.presenceListened = false
     roles.tailHeld = false
@@ -303,6 +318,46 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.handleChanged(handle)
     this.disown(member, handle)
     this.lanePlan.memberReleased(member)
+  }
+
+  /** Opens the part `name` here for `owner`, null while the part is being closed. */
+  async openPart(name: string, owner: PartOwner): Promise<RoomPart | null> {
+    if (this.model.closed) throw roomClosedError(this.incarnation.id)
+    const part = new RoomPart({ replica: this, lease: this.replicaLease.lease, onFailed: this.onFailed, name, owner })
+    this.parts.add(part)
+    this.partsChanged()
+    let isOpen = false
+    try {
+      isOpen = await part.open()
+    } finally {
+      if (!isOpen) await part.leave()
+    }
+    if (!isOpen) return null
+    return part
+  }
+
+  /** `RoomParts.handIn()` */
+  async handInParts(name?: string): Promise<void> {
+    await this.parts.handIn(name)
+  }
+
+  /** The part is open here no more. */
+  partLeft(part: RoomPart): void {
+    if (this.parts.remove(part)) this.partsChanged()
+  }
+
+  private partsChanged(): void {
+    this.syncRoles()
+    this.lanePlan.syncLanes()
+  }
+
+  /** Whether the end at the page `key` names that holds `member` may show `member`'s
+   *  presence, whatever it is now, as the app's rule decides. */
+  allowsPresence(key: string, member: string): boolean {
+    const serialized = this.model.entry(member)?.presence
+    let presence: PresenceState = {}
+    if (serialized) presence = readPresence(serialized)
+    return this.pages.endHolding(key, member)?.allowsPresence?.(member, presence) === true
   }
 
   /** Whether this server has a page or a participant of the room, other than those of the
@@ -454,6 +509,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       for (const [id, owner] of this.owners) owner.metaRewound(id)
       for (const stub of this.stubs) stub.relayEvent({ __r: 'rewound' })
       this.host.rewound()
+      this.parts.rewound()
       return
     }
     const relay = () => this.relayControl(event, lane?.body ?? (() => unorderedEventBody(event)))
@@ -712,6 +768,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     if (ctrl.__r === 'demand-ask') return this.demandExchange.onAsk(ctrl)
     if (ctrl.__r === 'presence-ask') return this.presenceExchange.onAsk(ctrl)
     if (ctrl.__r === 'host') return this.host.told(ctrl)
+    if (ctrl.__r === 'part') return this.parts.told(ctrl.name, ctrl)
     // The read lists the member already, unless it left since.
     if (ctrl.__r === 'join' && read) return
     this.applyControl(ctrl, { seq: info.seq, body: () => orderedBody(serialized, info) })
@@ -823,6 +880,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     else removedFrom = []
     this.acks.settleMember(id, DM_FAILURE.left) // strand no waiter on a gone sender or recipient
     this.presenceExchange.forget(id)
+    this.parts.memberLeft(id)
     this.pages.memberChanged(id)
     this.lanePlan.attributionChanged()
     for (const handle of this.receivers) handle.local.replay.forgetMember(id)
@@ -860,6 +918,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     this.missed = null
     replicasHere().delete(this.incarnation.inc)
     for (const stub of [...this.stubs]) stub.end.endGapped()
+    this.parts.endAs('failed')
     // The host stays in the room, for another server to run.
     const members = [...this.owners.keys()].filter((id) => id !== this.incarnation.inc)
     this.model.applyClosed({ type: 'disconnected', error: messagesLostError() })
@@ -871,6 +930,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   /** The room closed. Runs once, after the `closed` event has been applied and relayed. */
   private teardown(): void {
     this.acks.settleAll(DM_FAILURE.roomClosed) // no recipient will reply now
+    this.parts.endAs('room-closed')
     this.roster.clear()
     this.incomingDemand.close()
     this.publishedTracks.clear()

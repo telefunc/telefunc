@@ -62,7 +62,13 @@ import {
   type CommitChannels,
   type CommitRoute,
 } from './commands/keys.js'
-import { LANE_PAGE_SIZE, REDIS_COMMANDS, assertCommittable, type CommitInput } from './commands/commands.js'
+import {
+  LANE_PAGE_SIZE,
+  PUBLISH_MAX_BYTES,
+  REDIS_COMMANDS,
+  assertCommittable,
+  type CommitInput,
+} from './commands/commands.js'
 import { decodeLaneOrder, laneWhere, type LaneRecord, type StartRead, type Starts } from './ordering/orderRecord.js'
 import { assert } from './assert.js'
 import { OutgoingMessage } from './ordering/messageId.js'
@@ -90,6 +96,7 @@ type RedisRoomDriverOptions = { connection: RedisConnection; kit: RoomPlaneKit }
  *  keyed and paged by Room's `kit`. */
 class RedisRoomDriver implements RoomDriver {
   readonly signs: RedisServerSigns
+  readonly maxMessageBytes = PUBLISH_MAX_BYTES
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
   /** By room, its last message with a step before it (`sendAfterStep()`): settled once that one is on its way. */

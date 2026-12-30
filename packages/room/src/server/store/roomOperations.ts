@@ -7,6 +7,7 @@ import { STORE_DM_REPLY } from './dmReplies.js'
 import { RELEASE_HOST, TAKE_HOST } from './host.js'
 import { DROP_LEASE, END_LEASE, HOLD_VIEWS, REMOVE_LEASE, REMOVE_VIEW } from './lease.js'
 import { JOIN, LEAVE } from './members.js'
+import { ANSWER_PART, ASK_PART, CLOSE_PART, RELEASE_PART, TAKE_PART } from './part.js'
 import { SET_MEMBER_CONNECTION, SET_MEMBER_META, SET_ROOM_META } from './meta.js'
 
 const OPERATIONS = {
@@ -23,6 +24,11 @@ const OPERATIONS = {
   storeDmReply: STORE_DM_REPLY,
   takeHost: TAKE_HOST,
   releaseHost: RELEASE_HOST,
+  takePart: TAKE_PART,
+  releasePart: RELEASE_PART,
+  askPart: ASK_PART,
+  answerPart: ANSWER_PART,
+  closePart: CLOSE_PART,
 }
 
 type OperationName = keyof typeof OPERATIONS

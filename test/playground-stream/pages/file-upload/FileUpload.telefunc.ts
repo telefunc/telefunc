@@ -275,7 +275,7 @@ const onReturnChannelIgnoringFile = async (_file: File) => {
 
 const onIgnoreFile = async (_file: File) => 'ignored'
 
-const onGreet = async () => 'hello'
+const onGreet = async (name = 'you') => `hello ${name}`
 
 /** Reads `first`, detaching each chunk's buffer as an app handing it to a worker does, then sums `second`'s bytes. */
 const onTransferFirstFile = async (first: File, second: File) => {

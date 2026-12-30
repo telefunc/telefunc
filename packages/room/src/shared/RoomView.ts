@@ -174,11 +174,6 @@ class RoomRemotes {
     return value
   }
 
-  onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
-    const deliver = deliverChanges(() => this.presence(), callback)
-    return this.state.onPresence(deliver, options, this.adder)
-  }
-
   /** The member's entry of `presence()`, the same object until its
    *  participant or its presence changes. */
   private presenceOf(entry: MemberEntry, serialized: string): ParticipantPresence {
@@ -402,7 +397,9 @@ class RoomView {
   }
 
   onPresence(callback: (presence: readonly ParticipantPresence[]) => void, options?: ListenerOptions): () => void {
-    return this._remotes.onPresence(callback, options)
+    const remotes = this._remotes
+    const deliver = deliverChanges(() => remotes.presence(), callback)
+    return remotes.state.onPresence(deliver, options, remotes.adder)
   }
 }
 

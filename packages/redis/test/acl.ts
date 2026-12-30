@@ -135,7 +135,7 @@ async function calls(tag = ''): Promise<Record<string, string>> {
     }
     stop()
   })
-  await call('Room.host', async () => Room.host(await Room.get(id), () => {}))
+  await call('Room.host', async () => Room.host(await Room.getOrCreate(id), () => {}))
   await call('Room.setMeta', () => Room.setMeta(id, { a: '1' }))
   await call('Room.updateMeta', () => Room.updateMeta(id, { b: '2' }))
   await call('Room.publish', () => Room.publish(id, 'hi'))

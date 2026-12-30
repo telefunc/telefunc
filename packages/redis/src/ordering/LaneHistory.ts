@@ -4,7 +4,7 @@ export type { LaneFrame, LaneRoute, Replay }
 import type { OrderingInfo } from 'telefunc/__internal'
 import { HeardSenders, unrefTimer } from 'telefunc/__internal'
 import { assert } from '../assert.js'
-import { isSameId, nameOf, NO_MESSAGE, type MessageId } from './messageId.js'
+import { isSameId, nameOf, type MessageId } from './messageId.js'
 import { NO_START, type LaneRecord, type LaneStart } from './orderRecord.js'
 
 /** A frame as its route decoded it: its lane key on the route's channel (`''` on a

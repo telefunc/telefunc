@@ -16,6 +16,10 @@ export {
   endedLeaseCellKey,
   hostedMembers,
   HOST_CELL_KEY,
+  PARTS_CELL_KEY,
+  PART_CELL_PREFIX,
+  partCellKey,
+  partNameOf,
   hostClaimCellKey,
   claimOfCellKey,
   holdsClaims,
@@ -124,6 +128,16 @@ function claimOfCellKey(key: string): string | null {
 /** Whether the host's runs of `claims` go on, as an operation finds it. */
 function holdsClaims(tx: OperationTx, claims: string[]): boolean {
   return claims.every((claim) => tx.cell(hostClaimCellKey(claim)) !== undefined)
+}
+/** Written each time a server comes to host a part of the room. */
+const PARTS_CELL_KEY = 'parts'
+/** Who hosts a part of the room (`part.ts`), there from its first host on. */
+const PART_CELL_PREFIX = 'part:'
+function partCellKey(name: string): string {
+  return PART_CELL_PREFIX + encodeURIComponent(name)
+}
+function partNameOf(key: string): string {
+  return decodeURIComponent(key.slice(PART_CELL_PREFIX.length))
 }
 /** A member's mark under its lease, written and removed with its record,
  *  so the lease's cleaner finds it. */

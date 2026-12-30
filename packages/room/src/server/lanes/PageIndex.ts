@@ -4,6 +4,7 @@ export type { PageEnd, PageMembers }
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
 import type { LeaveCause } from '../../shared/leaveCause.js'
+import type { PresenceState } from '../../types.js'
 import type { BinaryWants } from './binaryWants.js'
 import type { DemandReport } from './DemandReport.js'
 import { getOrCreate } from 'telefunc/__internal'
@@ -24,6 +25,8 @@ interface PageEnd {
   selfSuppressed(): Iterable<string>
   /** Whether `member` is one of `selfSuppressed()`. */
   suppresses(member: string): boolean
+  /** Whether the app's rule lets `member`, whom it holds, show `presence`. */
+  allowsPresence?(member: string, presence: PresenceState): boolean
   /** It is at a page with these members from now on. */
   atPage?(page: PageMembers): void
   /** Its page's last participant of the room was removed, with `cause`. */
@@ -129,6 +132,12 @@ class PageIndex {
   /** The member joined, or left. */
   memberChanged(member: string): void {
     for (const page of this.heldAt.get(member) ?? []) this.reportAgain(page, member)
+  }
+
+  /** The end that holds the member at the page `key` names. */
+  endHolding(key: string, member: string): PageEnd | undefined {
+    for (const end of this.pageOfKey.get(key)?.ends ?? []) if (end.holds(member)) return end
+    return undefined
   }
 
   /** The pages holding the member now. */

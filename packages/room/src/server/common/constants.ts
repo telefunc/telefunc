@@ -20,6 +20,9 @@ export {
   ROOM_DEPARTING_RECORD_MS,
   ROOM_DEPARTING_RECORD_MAX_BYTES,
   ROOM_CLOSE_LEASE_MS,
+  PART_SAVE_MS,
+  PART_ANSWER_MS,
+  PART_CLOSING_MS,
   ROOM_LAPSE_AFTER_CLOSE_MS,
   ROOM_UNRENEWED_LAPSE_MS,
   ROOM_ALLOW_USAGE,
@@ -70,6 +73,13 @@ const ROOM_DEPARTING_RECORD_MS = 120_000
 const ROOM_DEPARTING_RECORD_MAX_BYTES = 4 * 1024 * 1024
 // A close's lease, which another server takes over once it lapses.
 const ROOM_CLOSE_LEASE_MS = 15_000
+// How long a save of what a part holds may take.
+const PART_SAVE_MS = 30_000
+// How long a close waits for a part's host to say whether it saved, which it does within `PART_SAVE_MS`.
+const PART_ANSWER_MS = PART_SAVE_MS + 5_000
+// How long the close of a part waits for its host, which may be saving, then loads and saves
+// once more, or stopped without a word.
+const PART_CLOSING_MS = 3 * PART_SAVE_MS + 5_000
 /** How long past an unheld room's close its head lapses: the close that
  *  server's timer starts lands well before. */
 const ROOM_LAPSE_AFTER_CLOSE_MS = 5_000

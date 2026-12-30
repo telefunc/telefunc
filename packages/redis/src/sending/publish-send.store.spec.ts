@@ -8,7 +8,7 @@
 //   before its commit's first write.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { BackendError } from 'telefunc'
+import { BackendError, config } from 'telefunc'
 import { Room } from '@telefunc/room'
 import { cellSelection } from '@telefunc/room/backend'
 import { atPage } from '../../test/page.js'
@@ -22,6 +22,8 @@ afterEach(() => vi.restoreAllMocks())
 
 /** Over the 28 MiB the Redis backend commits at most (packages/redis/src/commands/commands.ts). */
 const LARGE = 'x'.repeat(29 * 1024 * 1024)
+// A page may send it, so that the store's size check is what refuses it.
+config.maxPayloadSize = '32m'
 
 /** From here on, counts the reads of `member`'s record by id: the store lookup `Room.send()` makes, and a participant's
  *  `send()` to a participant outside its view. */

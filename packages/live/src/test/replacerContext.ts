@@ -22,7 +22,7 @@ export function refusingContext(isRoot: boolean) {
     },
     responseState: unused,
     page: 'the page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
     isRoot,
   }
   return { context, createChannel }

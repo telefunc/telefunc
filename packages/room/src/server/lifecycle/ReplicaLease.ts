@@ -1,6 +1,5 @@
 export { ReplicaLease }
 
-import type { ServerBroadcastEnd } from 'telefunc/__internal'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -12,15 +11,19 @@ import { RoomLease } from '../store/RoomLease.js'
 import { evictMember } from '../store/members.js'
 assertIsNotBrowser()
 
+/** What holds the room open: a page's stub end, or what `RoomParts` holds it by. */
+type View = { readonly id: string }
+
 /** What this process hosts in a room incarnation under its lease: the members its
- *  handles join and the pages' views. The heartbeat calls `checkIn()`, which
- *  renews the lease, then `maintain()`, which redoes what failed. */
+ *  handles join, the pages' views, and that of the parts open here (`RoomParts`). The
+ *  heartbeat calls `checkIn()`, which renews the lease, then `maintain()`, which redoes
+ *  what failed. */
 class ReplicaLease {
   readonly lease = new RoomLease()
   private readonly incarnation: RoomIncarnation
   /** Each stub end's latest view write, from its attach or a rewrite, to the key it
    *  wrote, null if it failed; its removal comes after it. */
-  private readonly views = new Map<ServerBroadcastEnd, Promise<string | null>>()
+  private readonly views = new Map<View, Promise<string | null>>()
   /** A view write failed, or the lease hosting the views was lost:
    *  `maintain()` writes them again. */
   private viewsLost = false
@@ -40,12 +43,12 @@ class ReplicaLease {
   }
 
   /** The stub's page attached: its view is written. */
-  hostView(end: ServerBroadcastEnd): void {
+  hostView(end: View): void {
     this.views.set(end, viewKey(this.writeViews([end]), 0))
   }
 
   /** The stub's page detached: its view is removed, after its write. */
-  async dropView(end: ServerBroadcastEnd): Promise<void> {
+  async dropView(end: View): Promise<void> {
     const view = this.views.get(end)
     this.views.delete(end)
     try {
@@ -62,10 +65,10 @@ class ReplicaLease {
     this.onFailed()
   }
 
-  /** Checks in with the room, which renews the lease. */
-  async checkIn(asksHost: boolean): Promise<RoomCheck | null> {
+  /** Checks in with the room, which renews the lease and answers the cells `asked`. */
+  async checkIn(asked: string[]): Promise<RoomCheck | null> {
     const { id, created } = this.lease
-    const check = await checkIn(getRoomPlane().direct, this.incarnation, { id, created, asksHost })
+    const check = await checkIn(getRoomPlane().direct, this.incarnation, { id, created }, asked)
     if (check !== null && created && !check.kept) {
       this.lease.lost(id)
       this.viewsLost = true
@@ -89,7 +92,7 @@ class ReplicaLease {
     await keys
   }
 
-  private async writeViewsAfter(earlier: Promise<unknown>, ends: ServerBroadcastEnd[]): Promise<string[]> {
+  private async writeViewsAfter(earlier: Promise<unknown>, ends: View[]): Promise<string[]> {
     await earlier
     return this.writeViews(ends)
   }
@@ -113,7 +116,7 @@ class ReplicaLease {
   }
 
   /** The stub ends' views' keys, in order; none and the views lost if the write failed. */
-  private async writeViews(ends: ServerBroadcastEnd[]): Promise<string[]> {
+  private async writeViews(ends: View[]): Promise<string[]> {
     try {
       return await holdViews(
         getRoomPlane().direct,

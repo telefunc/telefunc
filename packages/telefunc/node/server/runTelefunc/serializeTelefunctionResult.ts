@@ -5,7 +5,7 @@ import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
 import { createReplacer, createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
-import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
+import { getMaxMessageFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -43,7 +43,7 @@ function serializeTelefunctionResult(
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
-  const values = new ResponseValues(runContext, getAdapterMaxFrameBytes())
+  const values = new ResponseValues(runContext, getMaxMessageFrameBytes())
   const replacer = createStreamingReplacer(
     (value) => values.contextFor(value),
     (replaced) => values.onReplaced(replaced),
@@ -106,7 +106,7 @@ class ResponseValues {
 
   constructor(
     run: ResponseValuesRun,
-    private readonly maxFrameBytes: number | undefined,
+    private readonly maxFrameBytes: number,
   ) {
     this.run = run
     const { telefunctionName, telefuncFilePath, serverConfig } = run
@@ -243,7 +243,7 @@ class ResponseValues {
 
 /** Returns `answerCall()`: it runs the page's calls of a function that the response of `run` holds, and serializes
  *  what the function answers. The page can hold the function for hours, so what the telefunction returned isn't kept. */
-function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | undefined) {
+function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number) {
   const { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig } = run
   const kept = { telefunctionName, telefuncFilePath, streamTransport, useNodeStream, serverConfig }
   const { request, signal } = run.requestContext
@@ -265,7 +265,7 @@ function createFunctionCaller(run: ResponseValuesRun, maxFrameBytes: number | un
 }
 
 /** Serializes what a returned function answered, and starts what the answer carries. */
-function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number | undefined): string {
+function serializeAnswer(run: ResponseValuesRun, maxFrameBytes: number): string {
   const values = new ResponseValues(run, maxFrameBytes)
   const typesInAnswers = getServerExtensionTypes().responseTypes.filter((type) => type.inAnswers)
   const replacer = createReplacer(

@@ -64,6 +64,7 @@ import { OPERATION_COMMIT_LANE, beforeOperation } from '../backend/operation.js'
 
 /** Authority calls from a session DO use its ordered line. Other callers use the authority stub. */
 class CloudflareRoomDriver implements RoomDriver {
+  readonly maxMessageBytes = CLOUDFLARE_MESSAGE_MAX_BYTES
   /** Half an hour: a room's authority hears from a server's connection when the server is
    *  gone. A check-in is for what neither of them could tell, as when both died at once. */
   readonly checkInMs = 30 * 60_000
@@ -292,6 +293,10 @@ const CLOUDFLARE_ROW_MAX_BYTES = 8 * 1024 * 1024 + 34
  *  cell 98 besides the departing record, whose size `departingMeta()` limits. */
 const CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES = 132
 const CLOUDFLARE_PAYLOAD_MAX_BYTES = CLOUDFLARE_ROW_MAX_BYTES - CLOUDFLARE_ROW_BESIDES_PAYLOAD_MAX_BYTES
+
+/** Workers RPC refuses a call of over 32 MiB, and a message goes from its session to the
+ *  room and on to the other sessions with what says where to. */
+const CLOUDFLARE_MESSAGE_MAX_BYTES = 31 * 1024 * 1024
 
 /** `call`, with the authority's refusal of a row over the limit as
  *  `ChannelOverflowError`: its transaction rolled back, so the call wrote nothing. */

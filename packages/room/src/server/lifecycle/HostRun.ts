@@ -2,7 +2,6 @@ export { HostRun }
 export type { RunHost, StopHost }
 
 import { handleCallbackBug, withoutContext } from 'telefunc/__internal'
-import { getRoomPlane } from '../../backend/plane.js'
 import type { MemberSnapshot } from '../../shared/protocol.js'
 import type { LocalParticipant, Room } from '../../types.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -22,12 +21,13 @@ type RunHost = (room: Room, host: LocalParticipant) => StopHost | Promise<StopHo
 class HostRun {
   /** Each write of the run requires it in the store (`store/host.ts`). */
   readonly claim = crypto.randomUUID()
+  /** The host as the runs before it left it. */
+  saved: MemberSnapshot | undefined
   private readonly app: RunHost
   private readonly room: ServerRoom
   private readonly handle: RoomHandle
   private readonly host: ServerLocalParticipant
   private cleanup: StopHost = undefined
-  private hideSign: (() => void) | undefined
   private ended = false
 
   constructor(replica: RoomReplica, app: RunHost) {
@@ -37,9 +37,9 @@ class HostRun {
     this.host = this.handle.holdHost()
   }
 
-  /** Runs the app's function; `saved` is the host as the runs before it left it. */
-  async start(saved: MemberSnapshot | undefined): Promise<void> {
-    this.hideSign = getRoomPlane().signs?.show()
+  /** Runs the app's function. */
+  async start(): Promise<void> {
+    const { saved } = this
     if (saved !== undefined) this.host._acceptMeta({ seq: saved.metaSeq, meta: saved.meta })
     this.cleanup = await withoutContext(this.app, this.room, this.host)
     // It ended while the app was still starting it.
@@ -49,7 +49,6 @@ class HostRun {
   end(): void {
     if (this.ended) return
     this.ended = true
-    this.hideSign?.()
     this.stop()
   }
 

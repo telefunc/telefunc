@@ -2,6 +2,7 @@ export {
   holdMember,
   letGoOfMember,
   holdsMember,
+  roomOfHeld,
   heldConnection,
   heldConnectionChanged,
   heldPresence,
@@ -53,6 +54,11 @@ function letGoOfMember(member: ClientParticipant): void {
 
 function holdsMember(id: string): boolean {
   return heldMembers.has(id)
+}
+
+/** The room of participant `id`, while this page holds it. */
+function roomOfHeld(id: string): string | undefined {
+  return heldMembers.get(id)?._roomId
 }
 
 function heldConnection(id: string): boolean | null {

@@ -9,11 +9,15 @@ import type { DemandExchange } from '../lanes/DemandExchange.js'
 import { sweepLapsedRoomsSoon } from '../store/directory.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { allSettledOrThrow } from '../store/inFlight.js'
+import { HOST_CELL_KEY } from '../store/cells.js'
+import { hostRecordIn } from '../store/host.js'
+import { partRecordIn } from '../store/part.js'
 import { reapLeases } from '../store/lease.js'
 import { maintainHold } from './hold.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { AuthoritySync } from './AuthoritySync.js'
 import type { RoomHost } from './RoomHost.js'
+import type { RoomParts } from './RoomParts.js'
 import type { ReplicaLease } from './ReplicaLease.js'
 import type { LanePlan } from '../lanes/LanePlan.js'
 assertIsNotBrowser()
@@ -23,6 +27,8 @@ type RoomHeartbeatOptions = {
   replicaLease: ReplicaLease
   /** Told who runs the room's host, where this server has a part in it. */
   host: RoomHost
+  /** Told who hosts each part of the room open here. */
+  parts: RoomParts
   incarnation: RoomIncarnation
   model: RoomModel
   lanePlan: LanePlan
@@ -126,12 +132,14 @@ class RoomHeartbeat {
     if (model.closed) return
     const before = authority.coveredSeq
     const asksHost = host.isKnown
-    const check = await replicaLease.checkIn(asksHost)
+    const parts = this.options.parts.known
+    const asked = parts.map(({ cellKey }) => cellKey)
+    if (asksHost) asked.push(HOST_CELL_KEY)
+    const check = await replicaLease.checkIn(asked)
     if (check === null) {
       authority.roomClosed()
       return
     }
-    if (asksHost) host.told(check.host)
     // Beside the beats, which renew the lease: the roster read, and the removal of all a stopped
     // server hosted, can outlast several.
     const beside = [
@@ -140,6 +148,9 @@ class RoomHeartbeat {
       replicaLease.maintain(),
     ]
     void this.finish(beside)
+    // After the coverage, which finds a failover: a record of before it counts as newer then
+    if (asksHost) host.told(hostRecordIn(check.cells.get(HOST_CELL_KEY)))
+    for (const part of parts) part.told(partRecordIn(check.cells.get(part.cellKey)))
     const work = [authority.checkMeta(check.metaSeq)]
     if (opts?.beat) work.push(maintainHold(incarnation, check))
     await allSettledOrThrow(work)

@@ -1,7 +1,7 @@
 export { RoomServers }
 
 import type { CloudflareExtensionKit, ServerEnd, SqlStore } from 'telefunc/__internal'
-import type { CommitTarget } from '../backend/contract.js'
+import { cellSelection, type CommitTarget } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import { publicHead, type StoredHead } from '../backend/semantics.js'
 import type { RoomIncarnation } from '../server/common/protocol.js'
@@ -10,16 +10,18 @@ import { DEMAND_LANE, encodeDemandPage, openConfig } from '../server/lanes/lanes
 import {
   HOST_CELL_KEY,
   LEASE_CELL_PREFIX,
+  PART_CELL_PREFIX,
   lastIdOfCellKey,
   leaseMemberCellPrefix,
   leaseViewCellPrefix,
 } from '../server/store/cells.js'
 import { hostRecordIn } from '../server/store/host.js'
+import { releasesOf } from '../server/store/part.js'
 import { serverOfLease } from '../server/store/RoomLease.js'
 import type { RoomOperationRequest } from '../server/store/roomOperations.js'
 import { leaveCauseToWire } from '../shared/protocol.js'
 import { routeScope } from './routes.js'
-import { cellKeys, hasCell, heldCell, readListedRoomId, readLiveHead } from './storage.js'
+import { cellKeys, hasCell, heldCell, readListedRoomId, readLiveHead, storedCells } from './storage.js'
 
 /** How long a server has to connect again before it is asked, and how long after that. */
 const RECONNECT_MS = 5_000
@@ -34,10 +36,10 @@ type RoomServersOptions = {
   commitLane(target: CommitTarget, payload: Uint8Array): Promise<unknown>
 }
 
-/** Who is gone of the servers that host people, pages or the host of a room, found out by its
- *  authority: a server is there while its connection is, and one without is asked until it
- *  connects or is gone. What a server hosted is under its leases, whose ids name it, so no
- *  list of servers is kept beside them. */
+/** Who is gone of the servers that host people, pages, parts or the host of a room, found
+ *  out by its authority: a server is there while its connection is, and one without is asked
+ *  until it connects or is gone. What a server hosted is under its leases, whose ids name it,
+ *  so no list of servers is kept beside them. */
 class RoomServers {
   private readonly options: RoomServersOptions
   /** When the servers without a connection are asked next, null while there is none. */
@@ -110,6 +112,9 @@ class RoomServers {
     for (const key of cellKeys(sql, inc, leaseViewCellPrefix(lease))) {
       requests.push({ name: 'removeView', args: { key, hold } })
     }
+    for (const args of releasesOf(this.parts(inc), [lease])) {
+      requests.push({ name: 'releasePart', args })
+    }
     requests.push({ name: 'dropLease', args: { id: lease, host: inc } })
     return requests
   }
@@ -131,7 +136,12 @@ class RoomServers {
   private hosts(inc: string, lease: string): boolean {
     const { sql } = this.options
     if (hasCell(sql, inc, leaseMemberCellPrefix(lease)) || hasCell(sql, inc, leaseViewCellPrefix(lease))) return true
-    return hostRecordIn(heldCell(sql, inc, HOST_CELL_KEY))?.holder?.lease === lease
+    if (hostRecordIn(heldCell(sql, inc, HOST_CELL_KEY))?.holder?.lease === lease) return true
+    return releasesOf(this.parts(inc), [lease]).length > 0
+  }
+
+  private parts(inc: string): ReadonlyMap<string, Uint8Array> {
+    return storedCells(this.options.sql, inc, cellSelection({ prefix: PART_CELL_PREFIX }), Date.now()).cells
   }
 
   private openRoom(): RoomIncarnation | null {

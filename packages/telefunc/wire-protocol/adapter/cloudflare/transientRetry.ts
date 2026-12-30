@@ -2,7 +2,6 @@ export {
   CLOUDFLARE_RETRY_WINDOW_MS,
   TransientRetry,
   isOverloaded,
-  isRetryable,
   isAnswer,
   isAway,
   carriedError,

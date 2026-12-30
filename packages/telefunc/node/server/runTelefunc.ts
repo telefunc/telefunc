@@ -9,6 +9,7 @@ import { hasProp } from '../../utils/hasProp.js'
 import type { Context } from './context/context.js'
 import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
 import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
@@ -30,6 +31,7 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
@@ -44,7 +46,7 @@ type StreamReadableWeb = ReadableStream
 /** The HTTP Response of a telefunction remote call HTTP Request */
 type HttpResponse = {
   /** HTTP Response Status Code */
-  statusCode: 200 | 400 | 403 | 409 | 422 | 500
+  statusCode: 200 | 400 | 403 | 409 | 413 | 422 | 500
   /** HTTP Response Body (only for non-streaming responses, throws for streaming — use `pipe()` or `getReadableWebStream()` instead) */
   body: string
   /** HTTP Response Headers */
@@ -83,6 +85,8 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
   err?: unknown
 }
 
@@ -272,15 +276,23 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    response = { ...serverError, err }
+    response = getErrorResponse(err)
   } finally {
     // A call that answers without a value ends the live values it was passed as arguments.
     if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return response
+  if (!requestContext.uploadOver) return response
+  return { ...response, uploadOver: requestContext.uploadOver }
+}
+
+function getErrorResponse(err: unknown): HttpResponseParts {
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
 }
 
 async function runTelefunc_(

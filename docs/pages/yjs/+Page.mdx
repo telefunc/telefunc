@@ -3,7 +3,7 @@ import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
 <TelefuncStreamBeta />
 
-The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) `Y.Doc` from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
+The `@telefunc/yjs` integration lets you return a [Yjs](https://yjs.dev) document from a telefunction and sync it across browsers and servers — with no separate WebSocket server or custom client provider.
 
 <PoweredByTelefuncStream pkg="yjs" />
 
@@ -11,7 +11,7 @@ The `@telefunc/yjs` integration lets you return a native [Yjs](https://yjs.dev) 
 ## Install
 
 ```bash
-npm install @telefunc/yjs yjs y-protocols
+npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
 That's it.
@@ -21,209 +21,231 @@ That's it.
 
 ## Example: collaborative editor
 
-Use `doc.guid` to identify the shared document. Every client that opens the same `guid` stays in sync.
+A document lives in a <Link href="/room">room</Link>. Open it there, and say how your app loads and saves it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
+import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
 import { Abort, getContext } from 'telefunc'
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  return new Y.Doc({ guid: `doc:${docId}` })
+  const room = await Room.getOrCreate(`doc:${docId}`)
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId), // null until the first save
+    save: (bytes) => db.docs.updateBytes(docId, bytes), // Your app already created the row
+  })
+  Doc.allow(doc, { edit: true })
+  return { doc }
 }
 ```
+
+On the page, `doc` is a Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
 
 export async function mountEditor(docId: string) {
-  const doc = await onOpenDoc(docId)
+  const { doc } = await onOpenDoc(docId)
   const text = doc.getText('content')
 
   render(text.toString())
   text.observe(() => render(text.toString()))
-  text.insert(0, 'Hello')
+  helloButton.onclick = () => text.insert(0, 'Hello ')
 
-  // Return a cleanup callback for component unmount:
-  return () => close(doc)
+  // Call it when the user leaves the document: the last edits are still sent
+  return () => doc.leave()
 }
 ```
 
-Create a new `Y.Doc` in each call.
+Everyone who opens the same `name` in the same room gets the same document. One room can hold many documents, such as the cards of a board, but always open a document in the same room.
+
+Your server runs `save` about two seconds after an edit and when the last user leaves. It gets the whole document, so one row per document is enough. Leave out `load` and `save` for a document that may be gone once nobody has it open.
 
 
-## Show carets and pointers
+## Example: TipTap with carets
 
-To show who has the document open, install <Link href="/room">`@telefunc/room`</Link>, join a room and return `me` with the document:
+To show who is writing where, `onOpenDoc()` also joins the <Link href="/room">room</Link> and returns `me`:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
-import { Room } from '@telefunc/room'
-import { Abort, getContext } from 'telefunc'
-
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
   if (!user || !(await canOpen(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
   const room = await Room.getOrCreate(`doc:${docId}`)
-  Room.allow(room, { presence: true })
-  const me = await room.join({ identity: user.id, meta: { name: user.name, color: user.color } })
-  return { doc, me }
+  const doc = await Doc.open({
+    room,
+    name: 'text',
+    load: () => db.docs.getBytes(docId),
+    save: (bytes) => db.docs.updateBytes(docId, bytes),
+  })
+  Doc.allow(doc, { edit: true })
+  Room.allow(room, { presence: true }) // [!code ++]
+  const me = await room.join({ meta: { name: user.name, color: user.color } }) // [!code ++]
+  return { doc } // [!code --]
+  return { doc, me } // [!code ++]
 }
 ```
 
-`me.awareness(doc)` is the document's Yjs `Awareness`, which editors use to show carets. The page shares it as its presence, which needs `presence: true` in <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>. Use it for mouse pointers too, as often as they move:
+Pass `me` to `doc.awareness()`: it returns a Yjs `Awareness`, which editors know how to show. The name and color beside a caret come from the participant's `meta`.
 
-```ts
-// Editor.ts
-// Environment: client
-
-import '@telefunc/yjs/awareness' // Adds me.awareness()
-
-const awareness = me.awareness(doc)
-awareness.setLocalStateField('user', me.meta)
-awareness.setLocalStateField('pointer', { x: 0.4, y: 120 })
-awareness.on('change', () => renderPeople(awareness.getStates()))
-```
-
-One room can serve many documents: on a board, join the board's room once and call `me.awareness(doc)` for each card that is open.
-
-> If you <Link href="/room#create-and-join-a-room">type the room's presence</Link>, add `awareness?: AwarenessPresence` to it, imported from `@telefunc/yjs/awareness`, and make its other fields optional. What a user shows in all their open documents counts toward the 4 KiB of their presence.
-
-
-## Load and save documents
-
-Load what you saved before returning the document, and save each update:
-
-```ts
-// Editor.telefunc.ts
-// Environment: server
-
-import * as Y from 'yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
-  for (const update of await db.docUpdates.list(docId)) Y.applyUpdate(doc, update)
-  doc.on('update', (update) => db.docUpdates.add(docId, update))
-  return doc
-}
-```
-
-> The same edit may be saved more than once. Yjs ignores the copies when you load them.
-
-
-## Example: TipTap
-
-Pass `doc` and `me.awareness(doc)` directly into [TipTap](https://tiptap.dev)'s collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
+[TipTap](https://tiptap.dev) takes the document and its awareness in the collaboration extensions (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-collaboration`, `@tiptap/extension-collaboration-caret`):
 
 ```tsx
 // RichEditor.tsx
 // Environment: client
 
-import { useSuspenseQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import '@telefunc/yjs/awareness'
+import { close } from 'telefunc/client'
 import { onOpenDoc } from './Editor.telefunc'
+import { Connection } from './Connection'
 
-// Render it inside <Suspense>, with key={docId}
+type Session = Awaited<ReturnType<typeof onOpenDoc>>
+
+// Render it with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
-  const {
-    data: { doc, me },
-  } = useSuspenseQuery({
-    queryKey: ['doc', docId],
-    queryFn: () => onOpenDoc(docId),
-    staleTime: 'static', // Never refetch: it would open the document again
-    gcTime: 0,
-  })
+  const [session, setSession] = useState<Session | null>(null)
+  const opening = useRef<Promise<Session>>(undefined)
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({ undoRedo: false }),
-      Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({ provider: { awareness: me.awareness(doc) }, user: me.meta }),
-    ],
-  })
+  // To open the document, and to reconnect
+  async function open() {
+    opening.current = onOpenDoc(docId)
+    setSession(await opening.current)
+  }
 
-  return <EditorContent editor={editor} />
+  useEffect(() => {
+    void open()
+    return () => void opening.current?.then(close) // When the user leaves
+  }, [])
+
+  if (!session) return <p>Opening…</p>
+  return <Editor {...session} onReconnect={open} />
+}
+
+function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void }) {
+  const awareness = doc.awareness(me)
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit.configure({ undoRedo: false }), // Yjs brings its own
+        Collaboration.configure({ document: doc }),
+        CollaborationCaret.configure({ provider: { awareness } }),
+      ],
+    },
+    [awareness],
+  )
+
+  return (
+    <>
+      <Connection doc={doc} onReconnect={onReconnect} />
+      <EditorContent editor={editor} />
+    </>
+  )
 }
 ```
 
-[TanStack Query](https://tanstack.com/query) drops the document about a second after the editor unmounts. Close it then, so that the user goes offline:
 
-```ts
-// queryClient.ts
+## Reconnect
+
+Telefunc reconnects by itself, and the user can go on writing meanwhile.
+
+When your server restarts, or the user is offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>, the document closes. Call your telefunction again to go on with the same document, with what the user wrote meanwhile:
+
+```tsx
+// Connection.tsx
 // Environment: client
 
-import { QueryClient } from '@tanstack/react-query'
-import { close } from 'telefunc/client'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { NetworkError } from 'telefunc/client'
+import type { Doc } from '@telefunc/yjs'
 
-export const queryClient = new QueryClient()
+export function Connection({ doc, onReconnect }: { doc: Doc; onReconnect: () => void }) {
+  const [reason, setReason] = useState<Error | null>(null)
+  useEffect(() => doc.onClose(setReason), [doc])
+  const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
+  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
+  if (isClosed && reason instanceof NetworkError) return <button onClick={onReconnect}>Reconnect</button>
+  if (isClosed) return <p>This document was closed.</p>
+  if (!isConnected) return <p>You're offline</p>
+  return null
+}
+```
 
-queryClient.getQueryCache().subscribe(({ type, query }) => {
-  const { data } = query.state
-  if (type === 'removed' && query.queryKey[0] === 'doc' && data) void close(data)
+To learn why a document closed, use `doc.onClose()`. Its callback gets a `NetworkError` if the connection is gone, an `Abort` if the user <Link href="#control-who-can-edit">may not read it any longer</Link>, and `null` if it was closed.
+
+
+## Control who can edit
+
+A page can read the document you return. It can edit it only if you allow it:
+
+```ts
+Doc.allow(doc, { edit: user.canEdit })
+```
+
+Pass functions to check while the document is open:
+
+```ts
+Doc.allow(doc, {
+  edit: () => canEdit(user, docId),
+  read: () => canOpen(user, docId),
 })
 ```
 
+Your server runs `edit` before it applies a change, and `read` before it sends one. Once `read` returns `false`, the document closes on that page.
 
-## Read-only documents
+A change that the `edit` function refuses, or that is larger than <Link href="/maxPayloadSize">`config.maxPayloadSize`</Link>, is undone on the page. To tell the user:
 
-Wrap a `Y.Doc` with `readOnly()` on the server when a user may view live updates without modifying the document. The server ignores any updates sent from that client.
+```ts
+doc.onError(() => toast('Your last change was undone'))
+```
 
-> `readOnly(doc)` marks that instance for future calls too. For different permissions, return separate instances with the same `guid`.
+
+## Close a document
+
+On a page, `doc.leave()` closes the document for that page only. On your server, `Doc.close()` closes it for everyone, and `Room.close()` closes a room with all its documents. Both save what isn't saved yet, and `save` doesn't run again after them. If a document can't be saved, they throw and leave it open. So close a document before you delete it:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
 
-import * as Y from 'yjs'
-import { readOnly } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenDoc(docId: string) {
+export async function onDeleteDoc(docId: string) {
   const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
+  if (!user || !(await canDelete(user, docId))) throw Abort()
 
-  const doc = new Y.Doc({ guid: `doc:${docId}` })
-  return { doc: user.canEdit ? doc : readOnly(doc), canEdit: user.canEdit }
+  await Doc.close({ room: `doc:${docId}`, name: 'text' })
+  await db.docs.delete(docId)
 }
 ```
+
+On connected pages, `doc.isClosed` becomes `true` and `doc.onClose()` gets `null`.
+
+To restore an older version, delete the contents of the open document and insert the old version. A page that was offline brings its edits back when it opens the same name again.
 
 
 ## Run on multiple servers
 
-On a single server, documents with the same `guid` synchronize automatically across connected clients. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
-
-
-## Lifecycle
-
-Call <Link href="/close">`close()`</Link> on the returned value when leaving a document to flush pending edits and take the user offline.
-
-The document emits `destroy` once it no longer syncs: after `close()`, or after the user was offline for longer than <Link href="/channel-config">`reconnectTimeout`</Link>. Call the telefunction again to reopen it.
+On a single server, there's nothing to set up. On multiple Node servers, install <Link href="/redis">the Redis backend</Link> and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 
 ## See also
 
-- <Link href="/stream" />
 - <Link href="/room" />
+- <Link href="/close" />
 - <Link href="/stream/scale" />

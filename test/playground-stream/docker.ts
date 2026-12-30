@@ -39,6 +39,7 @@ function runDocker({ command = 'pnpm test:docker', additionalTimeout = 0 } = {})
         t.includes('multiple streaming values') ||
         t.includes('the server responded with a status of 500') ||
         t.includes('the server responded with a status of 422') ||
+        t.includes('the server responded with a status of 413') ||
         t.includes('[telefunc:channel-error]') ||
         t.includes('Error: server-listener-bug') ||
         t.includes('Unexpected generator error') ||

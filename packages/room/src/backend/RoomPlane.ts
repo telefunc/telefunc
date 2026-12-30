@@ -10,7 +10,6 @@ import {
 import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
-import { assert } from '../utils/assert.js'
 import { RoomStore, roomReads } from './RoomStore.js'
 
 type RoomPlaneOptions = { driver: RoomDriver }
@@ -34,11 +33,14 @@ class RoomPlane {
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
   readonly signs: ServerSigns | undefined
+  /** `RoomDriver.maxMessageBytes`. */
+  readonly maxMessageBytes: number
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
   constructor({ driver }: RoomPlaneOptions) {
     this.driver = driver
     this.signs = driver.signs
+    this.maxMessageBytes = driver.maxMessageBytes
     this.direct = new RoomStore(driver, roomReads(driver))
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }

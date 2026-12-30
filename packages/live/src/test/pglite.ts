@@ -25,7 +25,9 @@ export async function servedPGlite(
     await server.stop()
     await pglite.close()
   }
-  return { pglite, url: `postgres://postgres@${server.getServerConn()}/postgres`, stop }
+  // The next database can get the same port. Give its clients a distinct target so they load its own catalog.
+  const url = `postgres://postgres@${server.getServerConn()}/postgres?application_name=${crypto.randomUUID()}`
+  return { pglite, url, stop }
 }
 
 async function dataOfEmpty(): Promise<File | Blob> {

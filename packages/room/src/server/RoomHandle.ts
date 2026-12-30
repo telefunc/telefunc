@@ -511,7 +511,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
    *  besides the package fields', or its standing by to run the room's host. */
   isObserved(): boolean {
     if (this.stubs.size > 0 || this.localParticipants.size > 0) return true
-    return this.state.ownListenerCount > 0 || this.replica.host.standsBy(this)
+    return this.state.ownListenerCount > 0 || this.replica.host.isFor(this)
   }
 
   /** Runs the package fields on the handle's view while it is observed,

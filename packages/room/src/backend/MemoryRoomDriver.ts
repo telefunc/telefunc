@@ -359,6 +359,7 @@ class EndedAttempt extends DriverAttempt {
 }
 
 class MemoryRoomDriver implements RoomDriver {
+  readonly maxMessageBytes = Infinity
   private readonly rooms = new Map<string, RoomRecord>()
   /** The ids of the rooms whose head names an incarnation, which are the listing, in
    *  code point order, so a page reads only its own ids. The first list sorts them,

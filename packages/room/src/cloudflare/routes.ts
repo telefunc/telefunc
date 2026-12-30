@@ -27,13 +27,13 @@ function laneRoute(scope: string): BroadcastRoute<'binary'> {
   return { key: ROOM_CLOUDFLARE_PREFIX + scope, kind: 'binary' }
 }
 
-/** A binary lane's commits keep their order on the links: only a non-retained lossy one
- *  is its lane's `slot`, which can replace an older one; any other is its `barrier`,
- *  which passes none. */
+/** The commits of a binary lane or a part's keep their order on the links: only a
+ *  non-retained lossy binary one is its lane's `slot`, which can replace an older one; any
+ *  other is its `barrier`, which passes none. */
 type LaneSlot = { slot?: string; barrier?: string }
 
 function laneSlot(inc: string, lane: LaneId, opts?: CommitOptions): LaneSlot {
-  if (lane.kind !== 'binary') return {}
+  if (lane.kind !== 'binary' && lane.kind !== 'part') return {}
   const scope = routeScope(inc, encodeLaneKey(lane))
   const key = laneRoute(scope).key
   if (isLossyCommit(lane, opts)) return { slot: key }
