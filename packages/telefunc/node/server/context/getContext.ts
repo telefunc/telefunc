@@ -18,7 +18,7 @@ const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
 /** Set where `getContext()` throws: in listeners, and in functions that a telefunction returned. */
 const WITHHELD_CONTEXT: unique symbol = Symbol.for('telefunc.withheldContext')
 
-function getContext<Context extends object = Telefunc.Context>(): Context & TelefuncBuiltins {
+function getContext<Context extends object = Telefunc.Context>(): Context & Omit<TelefuncBuiltins, keyof Context> {
   const raw = getRawContext()
   assertUsage(
     !raw?.[WITHHELD_CONTEXT],
@@ -32,10 +32,20 @@ function getContext<Context extends object = Telefunc.Context>(): Context & Tele
   assert(isObject(providedContext))
 
   const reqCtx = raw[REQUEST_CONTEXT] as RequestContext | undefined
-  if (!reqCtx) return { onClose: () => {}, signal: new AbortController().signal, ...providedContext }
+  if (!reqCtx) {
+    return {
+      abort() {},
+      async close() {},
+      onClose() {},
+      signal: new AbortController().signal,
+      ...providedContext,
+    }
+  }
 
   let signal: AbortSignal | undefined
   return {
+    abort: (value?: unknown) => reqCtx.abort(value),
+    close: () => reqCtx.close(),
     onClose: (cb: () => void) => reqCtx.onClose(() => restoreContext(raw, cb)),
     get signal() {
       return signal ?? reqCtx.signal
@@ -48,6 +58,10 @@ function getContext<Context extends object = Telefunc.Context>(): Context & Tele
 }
 
 type TelefuncBuiltins = {
+  /** End this call with an Abort on the page, see https://telefunc.com/getContext */
+  abort: (value?: unknown) => void
+  /** Gracefully close everything this call returned to the page, see https://telefunc.com/getContext */
+  close: () => Promise<void>
   /** Register a callback that fires when the request lifecycle ends for any reason
    *  (response sent, stream complete, or client disconnect). Fires exactly once. */
   onClose: (cb: () => void) => void

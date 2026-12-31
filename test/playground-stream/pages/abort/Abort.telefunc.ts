@@ -1,4 +1,5 @@
 export {
+  onServerAbort,
   onSlowAIGenerator,
   onSlowStreamForAbort,
   onSlowNormalTelefunc,
@@ -9,9 +10,16 @@ export {
 
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { getContext } from 'telefunc'
+import { Channel, getContext } from 'telefunc'
 import { cleanupState } from '../../cleanup-state'
 import { sleep } from '../../sleep'
+
+async function onServerAbort() {
+  const { abort } = getContext()
+  const channel = new Channel<never, never>()
+  channel.onOpen(() => abort('banned'))
+  return channel.client
+}
 
 /** Past what an abort takes to reach the server on a loaded machine; a generator's finally runs once it ends. */
 const TOKEN_MS = 3_000

@@ -245,7 +245,7 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. To tell the client why you refuse, `throw Abort(reason)`.
+Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. Return `false` to refuse just that action, or `throw Abort(reason)` to close everything the telefunction returned to that page.
 
 > Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
 
@@ -543,7 +543,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ### `Room.allow()` permissions
 
-Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`, or with your `Abort()` if the function throws one.
+Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`. If the function throws `Abort(reason)`, the call rejects with that `Abort` and everything returned with the room closes.
 
 | Permission | Description |
 |---|---|

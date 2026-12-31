@@ -425,12 +425,15 @@ async function onMetaUpdateOutcome(length: number) {
   })
 }
 
-/** What a `Room.send()` by id with `length` characters of data told: its commit hands the message on and keeps no
- *  row of it. */
+/** What a `Room.send()` by id with `length` characters of data told, and the lengths its recipient got: its commit
+ *  hands the message on and keeps no row of it. */
 async function onSendOutcome(length: number) {
   return inNewRoom(async (room, id) => {
     const recipient = await room.join()
-    return { told: await outcomeOf(Room.send(id, { id: recipient.id }, 'v'.repeat(length))) }
+    const received: number[] = []
+    recipient.listen((data) => received.push(String(data).length))
+    const told = await outcomeOf(Room.send(id, { id: recipient.id }, 'v'.repeat(length)))
+    return { told, received }
   })
 }
 

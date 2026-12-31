@@ -68,7 +68,8 @@ class Doc extends PageDoc {
     return doc
   }
 
-  /** Says what the page you return `doc` to may do. Call it before you return `doc`. */
+  /** Says what the page you return `doc` to may do. Call it before you return `doc`.
+   *  Throwing `Abort(reason)` in a rule closes everything the telefunction returned to that page. */
   static allow(doc: Doc, { edit, read }: DocPermissions): void {
     assertUsage(
       edit === undefined || typeof edit === 'boolean' || typeof edit === 'function',
