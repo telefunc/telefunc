@@ -57,6 +57,7 @@ const config: Config = {
   tocProgress: true,
   version: PROJECT_VERSION,
   url: 'https://telefunc.com',
+  banner: 'https://telefunc.com/telefunc.png',
   tagline: 'Build realtime apps with simple functions.',
   logo,
 
