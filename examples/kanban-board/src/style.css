@@ -1055,6 +1055,16 @@ button {
   margin-right: auto;
 }
 
+.app .room-notice {
+  inset: auto 0 16px;
+  &:not(:has(button)) {
+    pointer-events: none;
+  }
+}
+.app:has(.toast) .room-notice {
+  bottom: 72px;
+}
+
 .toast {
   position: fixed;
   bottom: 20px;
