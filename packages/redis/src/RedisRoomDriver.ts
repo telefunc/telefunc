@@ -342,10 +342,9 @@ class RedisRoomDriver implements RoomDriver {
 
   /** Each of the source's lanes' last commit, read once its SUBSCRIBE is
    *  acknowledged, by the lane key its frames carry on a fan-in channel and `''`
-   *  on another; `'ended'` once the room's stored head says the source's
-   *  incarnation ended (closed, lapsed or replaced), null once no stored head says
-   *  so. `on`: a former master to read them from. */
-  private readStarts(source: RoomSubscriptionSource, on?: RedisClient): Promise<Starts | 'ended' | null> {
+   *  on another; null once no stored head names the source's incarnation.
+   *  `on`: a former master to read them from. */
+  private readStarts(source: RoomSubscriptionSource, on?: RedisClient): Promise<Starts | null> {
     const { roomId, inc, lane } = source
     if (lane.kind === 'binary-all') return this.memberLaneStarts(roomId, inc, lane.member, on)
     if (lane.kind === 'binary-track') return this.trackLaneStarts(roomId, inc, lane.track, on)
@@ -465,7 +464,8 @@ class RedisRoomDriver implements RoomDriver {
         if (dropped === false) return
         cursor = next
         if (keys.length > 0) {
-          dropping = call.write(() => this.connection.run(REDIS_COMMANDS.dropPage, { roomId, inc, keys }))
+          const page = { roomId, inc, keys, kit: this.kit }
+          dropping = call.write(() => this.connection.run(REDIS_COMMANDS.dropPage, page))
         } else {
           dropping = undefined
         }
@@ -541,14 +541,16 @@ class RedisRoomDriver implements RoomDriver {
     inc: string,
     member: string,
     on?: RedisClient,
-  ): Promise<Starts | 'ended' | null> {
+  ): Promise<Starts | null> {
     const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
+    let ended = false
     let cursor = '0'
     do {
       const page = await this.connection.run(REDIS_COMMANDS.memberLaneStarts, { roomId, inc, member, cursor }, on)
-      if (page === null || page === 'ended') return page
+      if (page === null) return null
       authority = this.sameAuthority(authority, page)
+      ended = page.ended
       cursor = page.read.cursor
       // Its member's order hash also holds its inbox lane, which an
       // every-track channel doesn't carry.
@@ -556,22 +558,19 @@ class RedisRoomDriver implements RoomDriver {
         if (this.kit.decodeLaneKey(laneKey).kind === 'binary') starts.set(laneKey, start)
       }
     } while (cursor !== '0')
-    return { authority, starts }
+    return { authority, ended, starts }
   }
 
-  private async trackLaneStarts(
-    roomId: string,
-    inc: string,
-    track: string,
-    on?: RedisClient,
-  ): Promise<Starts | 'ended' | null> {
+  private async trackLaneStarts(roomId: string, inc: string, track: string, on?: RedisClient): Promise<Starts | null> {
     const starts = new Map<string, LaneRecord>()
     let authority: string | null = null
+    let ended = false
     let cursor = '0'
     do {
       const page = await this.connection.run(REDIS_COMMANDS.trackLanes, { roomId, inc, track, cursor }, on)
-      if (page === null || page === 'ended') return page
+      if (page === null) return null
       authority = this.sameAuthority(authority, page)
+      ended = page.ended
       cursor = page.read.cursor
       if (page.read.lanes.length === 0) continue
       const marks = await this.connection.run(
@@ -579,14 +578,15 @@ class RedisRoomDriver implements RoomDriver {
         { roomId, inc, lanes: page.read.lanes, kit: this.kit },
         on,
       )
-      if (marks === null || marks === 'ended') return marks
+      if (marks === null) return null
       authority = this.sameAuthority(authority, marks)
+      ended = marks.ended
       for (const [i, laneKey] of page.read.lanes.entries()) {
         const mark = marks.read[i]
         if (mark !== undefined && mark !== null) starts.set(laneKey, mark)
       }
     } while (cursor !== '0')
-    return { authority, starts }
+    return { authority, ended, starts }
   }
 }
 

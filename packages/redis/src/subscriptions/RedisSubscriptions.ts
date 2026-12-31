@@ -5,7 +5,6 @@ import type { BackendReceiver } from 'telefunc/__internal'
 import {
   DriverAttempt,
   createDeferred,
-  getBroadcastConfig,
   getOrCreate,
   heldFrameBytes,
   markHandled,
@@ -51,10 +50,10 @@ type FrameShape = {
 }
 
 /** Each of an attempt's lanes' last commit, by the lane key its frames carry on a fan-in
- *  channel and `''` on another, and the history that says so. For a Room source: `'ended'`
- *  once its room's stored head says its incarnation ended, null once no stored head says
- *  so. `on`: a former master (`followMoves`) to read them from. */
-type ReadStarts = (on?: RedisClient) => Promise<Starts | 'ended' | null>
+ *  channel and `''` on another, and the history that says so. For a Room source: null once
+ *  no stored head names its incarnation. `on`: a former master (`followMoves`) to read
+ *  them from. */
+type ReadStarts = (on?: RedisClient) => Promise<Starts | null>
 
 /** How an attempt orders its frames: each a commit, placed on its lane from where
  *  `ReadStarts` reads the lane starts, or, for `'relay'`, a payload alone, published in
@@ -554,7 +553,7 @@ class RedisSubscriptions {
   private async confirm(attempt: RedisAttempt, { id, socket }: ConnectedSocket): Promise<Replay | void> {
     const { ordering } = attempt
     if (ordering === 'relay') return attempt.confirmRelays()
-    let starts: Starts | 'ended' | null
+    let starts: Starts | null
     let loss: Loss | null = null
     try {
       starts = await ordering()
@@ -576,10 +575,9 @@ class RedisSubscriptions {
     if (!this.isCurrent(id)) return
     this.readRetryDelay = RETRY_DELAY_MIN_MS
     this.readFailureReported = false
-    if (starts !== null && starts !== 'ended') return attempt.markReady(starts, loss)
-    // Ended, as its head says or before it was ready; with no head saying so
-    // after a loss, Redis may have lost it.
-    if (starts === 'ended' || attempt.establishing) return attempt.end()
+    if (starts !== null) return attempt.replay(starts, loss)
+    // With no head naming it after a loss, Redis may have lost it.
+    if (attempt.establishing) return attempt.end()
     attempt.fail(new Error(`subscribeLane: the incarnation of '${attempt.channel}' is not open`))
   }
 
@@ -759,19 +757,17 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   }
 
   /** After a loss, before it is ready: holds what its lanes missed with the frames that
-   *  already reached the new subscription, which `markReady` hands on in their order, each
-   *  once. Returns what its lanes missed that it can't bring. `ended`: nothing follows, so it hands on all itself. */
-  async catchUp(starts: Starts | 'ended'): Promise<Loss | null> {
+   *  already reached the new subscription, which `replay` hands on in their order, each
+   *  once. Returns what its lanes missed that it can't bring. */
+  async catchUp(starts: Starts): Promise<Loss | null> {
     const { readKept } = this
     if (readKept === null || this.state() !== 'away') return null
-    if (starts === 'ended') {
-      await this.deliverLast(readKept)
-      return null
-    }
+    const outlasted = performance.now() - this.awaySince > keptMsMax()
+    // The records of its lanes may be gone by then, also of one it never heard.
+    if (starts.ended && outlasted) return 'gapped'
     let loss: Loss | null = null
     const history = historyOf(starts.authority)
     const records = new Map(starts.starts)
-    const outlasted = performance.now() - this.awaySince > keptMsMax()
     for (const laneKey of this.lanes.keys()) {
       if (records.has(laneKey)) continue
       // Its order went with Redis's data.
@@ -785,28 +781,6 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     }
     await Promise.all([...records].map(([laneKey, record]) => catchUpLane(laneKey, record)))
     return loss
-  }
-
-  /** Its room closed meanwhile, which took its lanes' records: what Redis still keeps of its lane goes out before it
-   *  ends. It can't tell which lanes a channel of many missed, nor what a longer cut did. */
-  private async deliverLast(readKept: ReadKept): Promise<void> {
-    const outlasted = performance.now() - this.awaySince > getBroadcastConfig().reconnectTimeout
-    if (this.frames.fanIn || outlasted) return this.tellGap()
-    const lane = this.laneOf('')
-    const { before, frames } = await readKept('', lane.place)
-    if (this.state() !== 'away') return
-    if (before !== null && before.place > lane.place) return this.tellGap()
-    const missed = this.framesOf('', frames)
-    const last = missed.at(-1)
-    if (last === undefined || lane.follows === null) return
-    const start = { ...last, reliable: { place: last.place, timestamp: last.info.timestamp } }
-    const early = [...this.takeEarly(), ...missed]
-    lane.establish(this, { start, early, resuming: true, history: lane.follows })
-  }
-
-  private tellGap(): void {
-    this.reportGap()
-    this.transition('gapped')
   }
 
   /** Holds what a lane missed that stands at `record` in `history` now. Kept messages after `record` reach
@@ -865,10 +839,12 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   /** Its lanes start at `starts`; a lane missing from them has no commit yet. A first
    *  establish promises nothing from before it is ready. After a loss, each lane goes on
-   *  from what it delivered, and its consumers are told of any loss first. */
-  *markReady({ authority, starts }: Starts, loss: Loss | null): Replay {
+   *  from what it delivered, and its consumers are told of any loss first. Where its
+   *  incarnation ended, the attempt ends after what it missed. */
+  *replay({ authority, starts, ended }: Starts, loss: Loss | null): Replay {
     if (!this.awaitsConfirmation()) return
     const resuming = this.state() === 'away'
+    if (ended && (this.establishing || this.readKept === null)) return this.end()
     const now = historyOf(authority)
     this.history = now
     const early = this.takeEarlyByLane()
@@ -879,15 +855,16 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     if (loss !== null || (kept && this.passedBySend)) this.reportGap()
     if (loss !== null) this.transition(loss)
     if (resuming && !kept && this.orderReplaced(starts)) this.transition('gapped')
-    this.transition('ready')
+    if (!ended) this.transition('ready')
     this.passedBySend = false
     this.earlyOverflow = false
     for (const laneKey of lanes) {
       // A consumer may close the lane.
-      if (this.state() !== 'ready') return
+      if (this.state() === 'closed') return
       const start = starts.get(laneKey)
       yield* this.laneOf(laneKey).replay(this, { start, early: early.get(laneKey) ?? [], resuming, history: now })
     }
+    if (ended) this.end()
   }
 
   /** Whether a failover put other commits in the places of those a lane delivered. */
@@ -1099,7 +1076,7 @@ type MasterMove = {
  *  resynced, each lane got all its record holds there. */
 async function lostNothing({ attempt, readStarts, old, history }: MasterMove): Promise<Starts | null> {
   const here = await readStarts()
-  if (here === null || here === 'ended') return null
+  if (here === null || here.ended) return null
   if (historyOf(here.authority) === history) return here
   if (old === null) return null
   if (old.master) {
@@ -1112,7 +1089,7 @@ async function lostNothing({ attempt, readStarts, old, history }: MasterMove): P
   const replica = await old.replicaReader()
   if (replica === null) return null
   const there = await readStarts(replica)
-  if (there === null || there === 'ended' || historyOf(there.authority) !== history) return null
+  if (there === null || there.ended || historyOf(there.authority) !== history) return null
   if (!attempt.holds(there.starts, here.starts)) return null
   return here
 }
