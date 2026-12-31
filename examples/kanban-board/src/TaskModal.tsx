@@ -182,7 +182,7 @@ function TaskModal({
               <span className="modal__collab-label">Editing live</span>
               <div className="avatars">
                 {editors.slice(0, 4).map(({ id, name, color, ink }) => (
-                  <span key={id} className="avatar avatar--sm" style={{ background: color, color: ink }} title={name}>
+                  <span key={id} className="avatar" style={{ background: color, color: ink }} title={name}>
                     {initials(name)}
                   </span>
                 ))}

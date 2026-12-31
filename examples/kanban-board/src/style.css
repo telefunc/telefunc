@@ -8,6 +8,7 @@
   --danger: light-dark(#b91c1c, #ff8989);
   --danger-soft: light-dark(#fef2f2, #38181a);
   --radius-control: 9px;
+  --radius-card: 10px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --mono: ui-monospace, monospace;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23888888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -58,13 +59,6 @@ button {
   transform: scale(0.97);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .button--subtle:hover {
-    border-color: var(--border-strong);
-    background: var(--shade);
-  }
-}
-
 .button--subtle {
   color: var(--quiet);
   box-shadow: var(--shadow);
@@ -72,6 +66,8 @@ button {
 
 @media (hover: hover) and (pointer: fine) {
   .button--subtle:hover {
+    border-color: var(--border-strong);
+    background: var(--shade);
     color: var(--text);
   }
 }
@@ -172,8 +168,8 @@ button {
 .avatar {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   margin-left: -5px;
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--panel);
@@ -283,8 +279,8 @@ button {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 0 8px 8px;
-  border-radius: 18px;
+  padding: 0 var(--card-gap) var(--card-gap);
+  border-radius: calc(var(--radius-card) + var(--card-gap));
   background: var(--well);
 }
 
@@ -338,7 +334,7 @@ button {
 .column__cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--card-gap);
   min-height: 40px;
 }
 
@@ -368,7 +364,7 @@ button {
   position: relative;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: var(--panel);
   box-shadow: var(--shadow);
   cursor: grab;
@@ -393,7 +389,7 @@ button {
   position: absolute;
   inset: 0;
   border: 1px dashed var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--well) 55%, var(--panel));
 }
 
@@ -648,6 +644,7 @@ button {
 /* Dialogs */
 
 .modal {
+  width: min(480px, calc(100vw - 32px));
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -685,25 +682,18 @@ button {
   }
 }
 
-.modal {
-  width: min(480px, calc(100vw - 32px));
-}
-
 .modal form {
   display: grid;
   gap: 14px;
   padding: 16px 18px 18px;
 }
 
+/* Hairlines across the whole dialog, under the title and over the buttons. */
 .modal__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-}
-
-/* Hairlines across the whole dialog, under the title and over the buttons. */
-.modal__header {
   margin: -16px -18px 0;
   padding: 12px 18px;
   border-bottom: 1px solid var(--line);
@@ -735,19 +725,13 @@ button {
   white-space: nowrap;
 }
 
-.avatar--sm {
-  width: 22px;
-  height: 22px;
-  font-size: 9.5px;
-}
-
-/* Collaborative TipTap rich-text editors with remote selections and labeled carets */
-
+.modal label,
 .modal__field {
   display: grid;
   gap: 6px;
 }
 
+.modal label,
 .modal__label {
   color: var(--quiet);
   font-size: 12px;
@@ -755,17 +739,25 @@ button {
   font-weight: 550;
 }
 
-.editor {
+.editor,
+.modal input,
+.modal textarea,
+.modal select {
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--text);
 }
 
-.editor:focus-within {
+.editor:focus-within,
+.modal input:focus,
+.modal textarea:focus,
+.modal select:focus {
   outline: 2px solid var(--ring);
   outline-offset: -1px;
 }
+
+/* Collaborative TipTap rich-text editors with remote selections and labeled carets */
 
 .editor--loading {
   min-height: 127px;
@@ -921,24 +913,11 @@ button {
   font-weight: 600;
 }
 
-.modal label {
-  display: grid;
-  gap: 6px;
-  color: var(--quiet);
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 550;
-}
-
 .modal input,
 .modal textarea,
 .modal select {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--panel);
-  color: var(--text);
   font-size: 14px;
   font-weight: 400;
 }
@@ -956,13 +935,6 @@ button {
 
 .modal textarea {
   resize: none;
-}
-
-.modal input:focus,
-.modal textarea:focus,
-.modal select:focus {
-  outline: 2px solid var(--ring);
-  outline-offset: -1px;
 }
 
 .modal input:disabled,

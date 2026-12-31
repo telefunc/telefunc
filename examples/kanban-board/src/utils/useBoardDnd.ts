@@ -1,4 +1,4 @@
-export { useBoardDnd, dropAnimation }
+export { useBoardDnd, dropAnimation, cardGap }
 
 import {
   KeyboardSensor,
@@ -16,8 +16,8 @@ import {
 import { useState } from 'react'
 import { STATUSES, moveTo, type Place, type Status, type Task } from '../board'
 
-// The gap between cards in .column__cards.
-const gap = 8
+const cardGap = 8
+
 // Enter opens the card.
 const keyboardCodes = { start: ['Space'], cancel: ['Escape'], end: ['Space'] }
 
@@ -121,7 +121,7 @@ function indexAt(status: Status, heldId: string, top: number): number {
   let index = 0
   for (const slot of column.querySelectorAll<HTMLElement>('.slot')) {
     if (slot.dataset.task === heldId) continue
-    const step = slot.offsetHeight + gap
+    const step = slot.offsetHeight + cardGap
     if (top < edge + step / 2) break
     edge += step
     index++
@@ -155,7 +155,7 @@ const nextPlace: KeyboardCoordinateGetter = (event, { active, currentCoordinates
 
 function stepOver(slot: Element | null): number {
   if (slot === null) return 0
-  return slot.getBoundingClientRect().height + gap
+  return slot.getBoundingClientRect().height + cardGap
 }
 
 function stepTo(from: HTMLElement, to: Element | null): number {

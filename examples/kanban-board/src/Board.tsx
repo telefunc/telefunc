@@ -20,13 +20,15 @@ import { TaskCard } from './TaskCard'
 import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
 import { cursorAt } from './utils/cursorAt'
-import { dropAnimation, useBoardDnd } from './utils/useBoardDnd'
+import { cardGap, dropAnimation, useBoardDnd } from './utils/useBoardDnd'
 import { useFlipCards } from './utils/useFlipCards'
 import { useOthersDrags } from './utils/useOthersDrags'
 
 type Filter = 'board' | Status
 type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
 type Notice = { message: string; undo?: () => void }
+
+const boardStyle: React.CSSProperties & { '--card-gap': string } = { '--card-gap': `${cardGap}px` }
 
 function Board({ boardId }: { boardId: string }) {
   const board = useBoard(boardId)
@@ -177,7 +179,7 @@ function Board({ boardId }: { boardId: string }) {
                 </button>
               </div>
             ) : (
-              <div ref={area} className={`board board--${columns.length === 1 ? 'single' : 'all'}`}>
+              <div ref={area} style={boardStyle} className={`board board--${columns.length === 1 ? 'single' : 'all'}`}>
                 {columns.map((status) => (
                   <Column
                     key={status}
