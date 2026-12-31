@@ -100,7 +100,7 @@ class Game {
       const artist = this.playersHere().find((player) => !haveDrawn.has(player.id))
       if (!artist) return
       haveDrawn.add(artist.id)
-      this.show({ round })
+      this.state.round = round
       await this.playTurn(artist)
     }
   }
@@ -111,7 +111,9 @@ class Game {
     this.word = ''
     this.shapes = []
     this.lines = []
-    this.show({ turn: this.state.turn + 1, artist: artist.id, hint: '' })
+    this.state.turn++
+    this.state.artist = artist.id
+    this.state.hint = ''
 
     const word = await this.chooseWord(artist)
     if (this.isAway(artist)) return
@@ -162,7 +164,8 @@ class Game {
     this.pictures = []
     this.usedWords.clear()
     for (const player of this.players.values()) player.score = 0
-    this.show({ round: 1, ready: [] })
+    this.state.round = 1
+    this.state.ready = []
   }
 
   // The computer, which plays while you are alone
@@ -386,13 +389,14 @@ class Game {
 
   /** Changes what everyone sees. */
   private show(changes: Partial<GameState>): void {
+    Object.assign(this.state, changes)
     // The artist stays on the list until the turn ends, also after leaving.
     const players = new Set(this.playersHere())
-    const artist = this.players.get(changes.artist ?? this.state.artist)
+    const artist = this.players.get(this.state.artist)
     if (artist) players.add(artist)
-    const update = { ...changes, players: [...players].map((player) => ({ ...player })) }
-    Object.assign(this.state, update)
-    this.send(this.host.updateMeta(update))
+    this.state.players = [...players]
+    // A phase and its artist must reach everyone together, even if the previous write failed.
+    this.send(this.host.setMeta(this.state))
   }
 
   private line(type: Line['type'], player: Player, text = ''): Line {
