@@ -53,7 +53,7 @@ export async function onLoad() {
 export async function onNewTodo(text: string) {
   const { user } = getContext()
   if (!user) throw Abort()
-  return await db.orm.public.Todo.create({ userId: user.id, text })
+  await db.orm.public.Todo.create({ userId: user.id, text })
 }
 ```
 :::
@@ -119,7 +119,7 @@ export async function onNewTodo(text: string) {
 'use client' // Only in Next.js
 
 import { useEffect, useState } from 'react'
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
   const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
@@ -133,7 +133,12 @@ export default function TodoList() {
     return () => void loading.then((live) => live.close())
   }, [])
 
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+  return (
+    <>
+      <button onClick={() => onNewTodo('Buy coffee')}>Add</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </>
+  )
 }
 ```
 :::
@@ -145,7 +150,7 @@ export default function TodoList() {
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 const todos = ref<{ id: number; text: string }[]>([])
 let loading: ReturnType<typeof onLoad>
@@ -160,6 +165,7 @@ onUnmounted(() => loading.then((live) => live.close()))
 </script>
 
 <template>
+  <button @click="onNewTodo('Buy coffee')">Add</button>
   <ul>
     <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
   </ul>
@@ -173,7 +179,7 @@ onUnmounted(() => loading.then((live) => live.close()))
 // Environment: client
 
 import { createSignal, For, onSettled } from 'solid-js'
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
   const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
@@ -188,11 +194,14 @@ export default function TodoList() {
   })
 
   return (
-    <ul>
-      <For each={todos()} keyed={(todo) => todo.id}>
-        {(todo) => <li>{todo().text}</li>}
-      </For>
-    </ul>
+    <>
+      <button onClick={() => onNewTodo('Buy coffee')}>Add</button>
+      <ul>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => <li>{todo().text}</li>}
+        </For>
+      </ul>
+    </>
   )
 }
 ```
@@ -205,7 +214,7 @@ export default function TodoList() {
 
 <script lang="ts">
 import { onMount } from 'svelte'
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 let todos = $state<{ id: number; text: string }[]>([])
 
@@ -219,6 +228,7 @@ onMount(() => {
 })
 </script>
 
+<button onclick={() => onNewTodo('Buy coffee')}>Add</button>
 <ul>
   {#each todos as todo (todo.id)}
     <li>{todo.text}</li>
@@ -233,11 +243,12 @@ onMount(() => {
 // Environment: client
 
 import { afterNextRender, Component, DestroyRef, inject, signal } from '@angular/core'
-import { onLoad } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 @Component({
   selector: 'todo-list',
   template: `
+    <button (click)="add()">Add</button>
     <ul>
       @for (todo of todos(); track todo.id) {
         <li>{{ todo.text }}</li>
@@ -247,6 +258,10 @@ import { onLoad } from './TodoList.telefunc'
 })
 export class TodoList {
   todos = signal<{ id: number; text: string }[]>([])
+
+  async add() {
+    await onNewTodo('Buy coffee')
+  }
 
   constructor() {
     const destroyRef = inject(DestroyRef)
@@ -263,7 +278,7 @@ export class TodoList {
 ```
 :::
 
-Open the page in two tabs, and add a to-do in one of them. It shows up in both.
+Open two tabs. Click **Add** in one. Both lists show “Buy coffee”.
 
 If your server renders the list, see <Link href="/ssr#live-queries" />.
 
