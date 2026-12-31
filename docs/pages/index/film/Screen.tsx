@@ -139,12 +139,16 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
   const { viewer, isInHand } = scene
   const { value, carets } = scene.text
   const ref = useRef<HTMLTextAreaElement>(null)
+  const written = useRef<string>(undefined)
   const isWriter = isInHand && carets[0]?.person === viewer
 
   useEffect(() => {
-    // Not while the visitor writes in it: the browser keeps their caret, and what they can undo
-    if (ref.current && ref.current.value !== value) ref.current.value = value
-  }, [value])
+    const field = ref.current
+    if (!field || field.value === value) return
+    // What the visitor wrote last is ahead of the film. Set again, it would also lose their caret and what they can undo.
+    if (isInHand && field.value === written.current) return
+    field.value = value
+  }, [value, isInHand])
   useEffect(() => {
     if (!isWriter || !matchMedia('(hover: hover)').matches) return
     ref.current?.focus({ preventScroll: true })
@@ -152,6 +156,7 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
 
   const write = ({ currentTarget }: SyntheticEvent<HTMLTextAreaElement>) => {
     if (currentTarget.scrollHeight > currentTarget.clientHeight) document.execCommand('undo')
+    written.current = currentTarget.value
     actions.write(viewer, currentTarget.value)
   }
   // On their own screen, a visitor has the browser's caret
