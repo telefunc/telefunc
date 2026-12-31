@@ -73,7 +73,7 @@ Your function only runs with a text that fits the schema. TypeScript knows that 
 
 Before you call the function, check the form with the same schema. Zod gives you a list of *issues*, each with the message you wrote in the schema.
 
-In your `TodoList` component, replace `add()` and show the message below the Add button:
+In your `TodoList` component, replace `add()` and show the message below the Add button. If you wrote your functions in <Link href="/start/object">one object</Link>, call `api.onNewTodo(result.data)`:
 
 <Tabs choice={'uiFrameworks'} />
 
@@ -302,6 +302,8 @@ export const onRename = shield(z.int(), Text, async (id, text) => {
 })
 ```
 :::
+
+If you wrote your functions in one object, add `onRename` to it, and call `api.onRename(id, text)`.
 
 ## Other schema libraries
 
