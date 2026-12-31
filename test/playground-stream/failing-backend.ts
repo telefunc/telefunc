@@ -257,7 +257,8 @@ function holdReadsOf({ reads }: RoomPlane['direct']): void {
   reads.readCellPages = (roomId, inc, prefix, beside) =>
     heldCellPages(readCellPages(roomId, inc, prefix, beside), takeHold(roomId, prefix))
   reads.readRetained = async (roomId, inc, lane) => {
-    const hold = lane.kind === 'binary' ? retainedHolds.find((hold) => hold.roomId === roomId) : undefined
+    let hold: RetainedReadsHold | undefined
+    if (lane.kind === 'binary') hold = retainedHolds.find((entry) => entry.roomId === roomId)
     if (hold !== undefined) {
       hold.waiting++
       await hold.released

@@ -954,7 +954,7 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
   return 'windowBytes'
 }
 
-// Workers RPC pipelines takes. Only a failed opening proves the write never reached the object.
+// Workers RPC pipelines takes. A failed opening, or a refusal here before the call, proves the write never ran.
 async function linkFailure(target: string, end: LinkStub, error: unknown): Promise<unknown> {
   if (error instanceof CallTimedOut || !isAway(error)) return error
   if (contextEnded(error)) return notConnected(target, error)
