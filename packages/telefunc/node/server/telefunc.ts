@@ -1,9 +1,10 @@
-export { serve, serveDurableObject, serveNode, telefunc }
+export { nodeAdapter, serve, serveDurableObject, serveNode, telefunc }
 export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
 import { Telefunc, composeContext } from './context/getContext.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
+import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
 import { isObject } from '../../utils/isObject.js'
 import { createNodeHttpRequest, normalizeHeaders } from '../../utils/createNodeHttpRequest.js'
@@ -20,6 +21,8 @@ import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import { assertTelefunctions, type Telefunctions } from './runTelefunc/telefunctions.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import pc from '@brillout/picocolors'
+
+const nodeAdapter = getGlobalObject<{ onFirstCall?: () => void }>('node/server/telefunc.ts', {})
 
 type HttpRequestResolved = {
   request: Request
@@ -95,6 +98,7 @@ async function runRequest(
   httpRequest: HttpRequest,
   { response, gcRegistry }: { response?: Writable; gcRegistry?: GcRegistry } = {},
 ): Promise<HttpResponse> {
+  nodeAdapter.onFirstCall?.()
   const httpRequestResolved = {
     ...resolveHttpRequest(httpRequest, response),
     telefunctions: httpRequest.telefunctions,

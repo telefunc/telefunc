@@ -55,6 +55,8 @@ function pluginDev(): Plugin[] {
               // environment with a custom WS handler — registering the Node.js
               // upgrade listener would steal WS upgrades from Cloudflare's handler.
               const { Telefunc } = await import('../../../serve/node.js')
+              // With a proxy, wait for a call that Telefunc answers here.
+              if (server.config.server.proxy) return
               new Telefunc().installWebSocket(server.httpServer)
             }
           }

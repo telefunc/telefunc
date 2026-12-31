@@ -512,6 +512,9 @@ describe('SSE→WS switch', () => {
     expect(credit.msgWindow).toBe(CREDIT_MSG_WINDOW_INITIAL)
     expect(credit.limits().msgLimit, 'the held messages were consumed').toBe(10 + CREDIT_MSG_WINDOW_INITIAL)
 
+    // The clock stands still: a slow machine would make these messages look slow.
+    const now = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(now)
     deliverAndDemand(2)
     await settle()
     expect(credit.msgWindow, 'the frames that come as they arrive grow it').toBeGreaterThan(CREDIT_MSG_WINDOW_INITIAL)
@@ -542,6 +545,9 @@ describe('SSE→WS switch', () => {
     h.probe.deliver(encode.committed())
     h.pushOld(encode.fin())
     await settle()
+    // The clock stands still: a slow machine would make these messages look slow.
+    const now = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(now)
     // A frame comes as it arrives, then the held frames' listeners settle, within the sender's round.
     deliver(1)
     settleListeners(10)
