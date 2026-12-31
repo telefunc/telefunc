@@ -9,6 +9,10 @@
   border-radius: 16px;
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
+.features .picture {
+  content-visibility: auto;
+  aspect-ratio: 320 / 152;
+}
 .features .room-grid {
   fill: #ffffff24;
 }

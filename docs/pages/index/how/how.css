@@ -2,6 +2,11 @@
   --scale: 1;
   height: auto;
 }
+.how .screen {
+  content-visibility: auto;
+  /* The bar and the body */
+  contain-intrinsic-height: 316px;
+}
 .how .screen-body {
   height: 276px;
   padding-top: 12px;
