@@ -249,7 +249,7 @@
     animation: wait 1ms 100ms backwards;
   }
   .hero + .film > * {
-    animation: appear 700ms 500ms backwards, wait 1ms 100ms backwards;
+    animation: appear 450ms 120ms backwards, wait 1ms 100ms backwards;
   }
 
   /* The button sends a wave, too */
