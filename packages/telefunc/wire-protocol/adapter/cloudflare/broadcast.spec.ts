@@ -1171,7 +1171,7 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       subscriber()
       const why =
         "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'. " +
-        'The message may have been sent.'
+        'The message may have been sent: sending it again can deliver it twice.'
       expect({ late: await late, heard }).toEqual({ late: why, heard: ['one', 'two'] })
     })
 

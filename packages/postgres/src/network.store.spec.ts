@@ -56,7 +56,7 @@ for (const { host, version } of stores) {
         await proxy.until(() => proxy.waiting('toClient'))
         proxy.to('')
         await expect(sent).rejects.toMatchObject({
-          message: expect.stringContaining('The message may have been sent.'),
+          message: expect.stringContaining('The message may have been sent:'),
         })
       } finally {
         proxy.close()
@@ -97,7 +97,8 @@ it('releases waiting publishes when a Postgres.js listener stops answering', asy
     proxy.hold('toClient')
     server.subscribe(route, { deliver() {} }, 'waiting')
     await expect(server.publish(route, 'blocked')).rejects.toMatchObject({
-      message: expect.not.stringContaining('The message may have been sent.'),
+      code: 'unreachable',
+      message: expect.not.stringContaining('The message may have been sent:'),
     })
     proxy.flow('toClient')
     config.broadcast = {}

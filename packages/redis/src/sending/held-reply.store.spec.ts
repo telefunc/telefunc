@@ -21,7 +21,7 @@ function told(error: unknown) {
   return {
     name: error.name,
     code: 'code' in error ? String(error.code) : 'none',
-    uncertain: error.message.endsWith('The message may have been sent.'),
+    uncertain: error.message.includes('The message may have been sent:'),
     held: error.message.includes(HELD),
   }
 }
@@ -220,7 +220,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
 
       // The start read sets the key's mark where none is, so it may have run.
       expect(reports.map(told)).toMatchObject([{ name: 'BackendError', code: 'unreachable', held: true }])
-      expect(reports[0]).toMatchObject({ message: expect.stringContaining('The call may have taken effect.') })
+      expect(reports[0]).toMatchObject({ message: expect.stringContaining('The call may have taken effect:') })
     }, 60_000)
 
     for (const between of [[], ['B']]) {

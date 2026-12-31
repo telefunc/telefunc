@@ -48,7 +48,7 @@ function told(error: unknown) {
   return {
     name: error.name,
     code: 'code' in error ? String(error.code) : 'none',
-    uncertain: error.message.endsWith('The call may have taken effect.'),
+    uncertain: error.message.includes('The call may have taken effect:'),
   }
 }
 

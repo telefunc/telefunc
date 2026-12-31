@@ -4,7 +4,7 @@ export type { RunStep }
 import { NotRunError, Outage } from 'telefunc/__internal'
 import type { RoomDriver } from './contract.js'
 
-type RunStep = <T>(kind: 'read' | 'write', step: () => Promise<T>) => Promise<T>
+type RunStep = <T>(kind: 'read' | 'write' | 'once', step: () => Promise<T>) => Promise<T>
 
 function whileAway(driver: RoomDriver, mode: 'wait' | 'once'): RunStep {
   let until: number | undefined
@@ -14,6 +14,7 @@ function whileAway(driver: RoomDriver, mode: 'wait' | 'once'): RunStep {
       try {
         return await step()
       } catch (cause) {
+        if (kind === 'once') throw driver.failure?.(cause, 'write') ?? cause
         const error = driver.failure?.(cause, kind) ?? cause
         if (mode === 'once' || !(error instanceof NotRunError) || driver.stopped) throw error
         if (error.code === 'denied' || error.code === 'failed') throw error

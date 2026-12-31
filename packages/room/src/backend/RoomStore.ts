@@ -93,7 +93,7 @@ class RoomStore {
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     assertHeadNextWellFormed(next)
     const exchange = () => this.driver.compareExchangeHead(roomId, expected, next)
-    if (expected.form === 'finalize') return exchange()
+    if (expected.form === 'finalize') return this.run('once', exchange)
     return this.run('write', exchange)
   }
 
@@ -108,7 +108,7 @@ class RoomStore {
 
   // The transport can repeat a message with the same id. A second commit here would give it a new one.
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    const result = await this.driver.commitLane(target, payload, opts)
+    const result = await this.run('once', () => this.driver.commitLane(target, payload, opts))
     if (result.kind === 'accepted') assertDriverOrdering(result)
     return result
   }
@@ -117,23 +117,25 @@ class RoomStore {
     this.driver.assertCommittable(lane, payload, kept)
   }
 
-  runOperation<N extends OperationName>(
+  async runOperation<N extends OperationName>(
     roomId: string,
     inc: string,
     operation: OperationOf<N>,
     args: OperationArgs[N],
   ): Promise<OperationResult<OperationValue[N]>> {
-    return this.run('write', async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
+    const result = await this.run('write', () => this.driver.runOperation(roomId, inc, operation, args))
+    return checkedOperation(result)
   }
 
-  runJoin(
+  async runJoin(
     roomId: string,
     inc: string,
     join: OperationOf<'join'>,
     args: OperationArgs['join'],
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>> {
-    return this.run('write', async () => checkedOperation(await this.driver.runJoin(roomId, inc, join, args, options)))
+    const result = await this.run('write', () => this.driver.runJoin(roomId, inc, join, args, options))
+    return checkedOperation(result)
   }
 
   dropIncarnation(roomId: string, inc: string): Promise<void> {

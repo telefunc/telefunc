@@ -5,6 +5,7 @@ import type { JoinOperationOptions, OperationTx, RoomOperation } from '../../bac
 import type { Departure, SizedCommit } from '../lanes/lanes.js'
 import { OPERATION_COMMIT_LANE } from '../../backend/operation.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
+import { getRoomPlane } from '../../backend/plane.js'
 import { isOpenIncarnation } from '../../backend/semantics.js'
 import {
   joinOf,
@@ -221,7 +222,10 @@ async function evictMember(store: RoomStore, room: RoomIncarnation, member: Remo
     afterHoldChange(room, delta.after(left.counters))
   } catch (error) {
     // A room that closed under the eviction ended the member with everyone else.
-    if (isOpenIncarnation(await store.reads.readHead(room.id), room.inc)) throw error
+    const head = await getRoomPlane().direct.reads.readHead(room.id).catch(() => {
+      throw error
+    })
+    if (isOpenIncarnation(head, room.inc)) throw error
   }
 }
 

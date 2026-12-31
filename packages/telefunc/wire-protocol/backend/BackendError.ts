@@ -28,8 +28,9 @@ class BackendError extends Error {
 markErrorClass(BackendError, 'BackendError')
 
 function unansweredWrite(kind: 'call' | 'message', code: BackendErrorCode, message: string): BackendError {
-  if (kind === 'message') return new BackendError({ code, message: message + ' The message may have been sent.' })
-  return new BackendError({ code, message: message + ' The call may have taken effect.' })
+  let warning = 'The call may have taken effect: check before you repeat it.'
+  if (kind === 'message') warning = 'The message may have been sent: sending it again can deliver it twice.'
+  return new BackendError({ code, message: `${message} ${warning}` })
 }
 
 // The store didn't run the call, so it can go again.
