@@ -85,12 +85,8 @@ class LaneHistory {
   }
 
   /** `route` is ready as `ready` says. What its start covers was published before a first
-   *  subscription; one that resumes brings what the lane missed. */
-  establish(route: LaneRoute, ready: LaneReady): void {
-    replayInOrder([this.replay(route, ready)])
-  }
-
-  /** Pauses before each frame so another lane sharing its sequence can go first. */
+   *  subscription; one that resumes brings what the lane missed. Pauses before each frame
+   *  so another lane sharing its sequence can go first. */
   *replay(route: LaneRoute, { start = NO_START, early, resuming, history }: LaneReady): Replay {
     if (this.follows === null) {
       this.follows = history
