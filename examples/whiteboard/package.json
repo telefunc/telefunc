@@ -6,7 +6,7 @@
     "dev": "cf dev --port 3000",
     "build": "cf build",
     "preview": "cf build && vite preview --port 3000",
-    "deploy": "cf deploy"
+    "deploy": "cf deploy --durable-objects-code-update-mode immediate"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

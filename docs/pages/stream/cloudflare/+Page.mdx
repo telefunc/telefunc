@@ -81,7 +81,13 @@ Add your page as `index.html`, next to `vite.config.ts`:
 </html>
 ```
 
-Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to put it online.
+Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop.
+
+Put it online, with your new functions for everyone at once:
+
+```shell
+npx cf deploy --durable-objects-code-update-mode immediate
+```
 
 For the types of your Worker, such as `Env`, add `.cloudflare/types` to `include` in your `tsconfig.json`.
 
@@ -143,7 +149,9 @@ export default { fetch: app.fetch }
   "durable_objects": {
     "bindings": [
       { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ]
+    ],
+    // Everyone gets your new functions right after a deploy
+    "code_update_strategy": { "mode": "immediate" }
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }

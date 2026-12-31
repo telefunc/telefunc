@@ -13,6 +13,8 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
   ],
+  // Everyone gets the new functions right after a deploy
+  "durable_objects": { "code_update_strategy": { "mode": "immediate" } },
   // Deletes old boards every hour
   "triggers": { "crons": ["0 * * * *"] },
   "d1_databases": [

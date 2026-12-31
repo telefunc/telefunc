@@ -6,7 +6,7 @@
     "dev": "vite dev --port 3000",
     "build": "vite build",
     "preview": "vite build && vite preview --port 3000",
-    "deploy": "cf deploy"
+    "deploy": "cf deploy --durable-objects-code-update-mode immediate"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
