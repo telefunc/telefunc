@@ -1,7 +1,7 @@
 export { bodyOf, statementsOfBody, tablesReadBy, tablesReadByBody, tablesWrittenBy, setsSettings }
 export type { FunctionBody }
 
-import { parsePlPgSQLSync } from 'libpg-query'
+import { parsePlPgSQLSync } from '#libpg-query'
 import { readsOfCalls, writesOfCalls, union, type Catalog, type Table } from '../../../core/catalog.js'
 import { namesOf, tablesIn, walk, type Node, type RangeVar } from '../../../core/tree.js'
 import type { TableSet } from '../../../core/vocabulary.js'

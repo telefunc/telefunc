@@ -168,24 +168,21 @@ async function onTelefuncRequest(c: Context): Promise<Response | Request | null>
   })
 }
 
-/** Lets a test close all the Node server's connections, and drop or swallow the page's next WebSocket upgrade: before
- *  Telefunc's own upgrade listener, so a socket it destroys is one Telefunc's listener then leaves alone. */
+/** Lets a test close the server's connections or drop the next WebSocket before Telefunc takes it. */
 function controlNodeServer(httpServer: HttpServer) {
   control.nodeServer = httpServer
-  const isTelefunc = ({ url }: IncomingMessage) => url === '/_telefunc' || Boolean(url?.startsWith('/_telefunc?'))
-  // The listener only watches Telefunc handshakes, so other Upgrade requests go to the HTTP request handler.
-  Reflect.set(httpServer, 'shouldUpgradeCallback', isTelefunc)
-  httpServer.on('upgrade', (req, socket) => {
-    if (!isTelefunc(req)) return
+  Reflect.set(httpServer, 'shouldUpgradeCallback', (req: IncomingMessage) => {
+    if (!req.url?.startsWith('/_telefunc?')) return false
+    const { socket } = req
     const action = control.nextWebSocket
     control.nextWebSocket = null
     if (action === 'drop') {
       socket.destroy()
-      return
+      return false
     }
     trackWireSocket(socket)
-    // Nothing the server writes reaches the page, so its upgrade gets no answer, as behind a proxy that passes the
-    // upgrade on and loses what the server answers.
+    // Nothing the server writes reaches the page, as behind a proxy that loses the answer.
     if (action === 'swallow') socket.write = () => true
+    return true
   })
 }
