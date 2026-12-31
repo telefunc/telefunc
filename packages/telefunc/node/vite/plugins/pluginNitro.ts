@@ -9,7 +9,6 @@ import { hasProp } from '../../../utils/hasProp.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { getExtensions } from '../../shared/extensionImports.js'
 import { TELEFUNC_FILE_RE, TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
-import vitest from '../../angular/vitest.js'
 
 const JSX_FILE_RE = /\.[jt]sx$/
 
@@ -43,7 +42,7 @@ function pluginNitro(): NitroPlugin[] {
           const options = getAnalogOptions(config.plugins)
           if (options === undefined) return
           if (command === 'build') addAnalogPluginDir(options, config.root)
-          return { oxc: { include: [TELEFUNC_SCRIPT_RE, JSX_FILE_RE] }, ...vitest }
+          return { oxc: { include: [TELEFUNC_SCRIPT_RE, JSX_FILE_RE] } }
         },
       },
       configureServer: {
