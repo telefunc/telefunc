@@ -28,9 +28,10 @@ export async function onNewTodo(text: string) {
   return onLoad()
 }
 
-export async function onDeleteTodo(id: number) { // [!code ++:6]
+export async function onDeleteTodo(id: number) { // [!code ++:7]
   const user = getSignedInUser()
-  const deleted = await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
+  const mine = db.orm.public.Todo.where({ id, userId: user.id })
+  const deleted = await mine.deleteFirst()
   if (!deleted) throw Abort()
   return onLoad()
 }

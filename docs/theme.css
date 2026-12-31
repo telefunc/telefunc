@@ -152,7 +152,12 @@ html:root.dark {
 }
 
 /* The tabs above a code block already show these choices */
-.choice-tabs + .choice-group-container .choice-select__list:not([data-choice-group='pkgManager'], [data-choice-group='codeLang']) {
+.choice-tabs
+  + .choice-group-container
+  .choice-select__list:not(
+    [data-choice-group='pkgManager'],
+    [data-choice-group='codeLang']
+  ) {
   display: none;
 }
 

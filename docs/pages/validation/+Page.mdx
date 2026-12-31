@@ -47,7 +47,8 @@ export const onNewTodo = shield(Text, async (text) => { // [!code ++]
 
 export async function onDeleteTodo(id: number) {
   const user = getSignedInUser()
-  const deleted = await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
+  const mine = db.orm.public.Todo.where({ id, userId: user.id })
+  const deleted = await mine.deleteFirst()
   if (!deleted) throw Abort()
   return onLoad()
 }
