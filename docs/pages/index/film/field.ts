@@ -36,7 +36,7 @@ function createField(
   const opened = performance.now()
   let screens: Box[] = []
   let arrows: Arrow[] = []
-  let stamps = canvas
+  let stamps = createStamps(1)
   let scale = 1
   let isResting = false
 
