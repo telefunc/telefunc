@@ -134,6 +134,7 @@ function getFilmScene(time: number, viewer: Person): Scene {
 
 /** What a visitor finds when they take over */
 function getFilmState(time: number) {
+  if (time > RESET) return { order: OPENING, isOpen: false, isAsked: false }
   const order = moves.reduce((before, move) => {
     if (time < move.from) return before
     return move.order
