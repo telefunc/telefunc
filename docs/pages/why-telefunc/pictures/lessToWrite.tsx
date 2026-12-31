@@ -13,7 +13,7 @@ const lessToWrite = {
   Scene,
   duration: 6.4,
   label:
-    'The same button, written twice. With an HTTP API it takes a type, a request, a second type, a route and a check: 33 lines in 3 files. With Telefunc it takes one function: 14 lines in 2 files.',
+    'The same button, written twice. With an HTTP API it takes a request, a schema, a route and a check: 33 lines in 3 files. With Telefunc it takes one function: 14 lines in 2 files.',
 }
 
 type Lines = [indent: number, length: number][]
@@ -70,9 +70,8 @@ const telefunction: Lines = [
 const http = layOut(
   [[...component, ...request], type, route],
   [
-    { name: 'Type', from: 10, to: 10 },
-    { name: 'Request', from: 11, to: 17 },
-    { name: 'Type', from: 20, to: 21 },
+    { name: 'Request', from: 10, to: 17 },
+    { name: 'Schema', from: 20, to: 21 },
     { name: 'Route', from: 24, to: 25 },
     { name: 'Check', from: 26, to: 29 },
   ],

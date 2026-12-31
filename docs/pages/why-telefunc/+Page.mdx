@@ -7,7 +7,7 @@ import { lessToWrite } from './pictures/lessToWrite'
 import { twoSystems } from './pictures/twoSystems'
 import { yourServer } from './pictures/yourServer'
 
-Most live apps end up with two backends: an API for calls, and a second system for everything that changes while you look at it. With Telefunc, both are the same thing: a function on your server.
+A live app often ends up with two systems: an API for calls, and a second one for everything that changes while you look at it. With Telefunc, both are the same thing: a function on your server.
 
 <Prompt />
 
@@ -15,7 +15,7 @@ Most live apps end up with two backends: an API for calls, and a second system f
 
 <WithPicture picture={twoSystems}>
 
-An API answers once. To keep a list up to date after that, an app adds a WebSocket server, channels, and code that decides who hears about which change. A chat needs its own, and so does a text that two people edit.
+A request gets the list as it is now. To keep it up to date after that, an app adds a connection for updates, channels, and code that decides who hears about which change. A chat needs its own code, and so does a text that two people edit.
 
 With Telefunc, the function that loads the list also keeps it up to date. A room, a shared document and an AI's answer are also things that a function can return.
 
@@ -25,7 +25,7 @@ With Telefunc, the function that loads the list also keeps it up to date. A room
 
 <WithPicture picture={lessToWrite}>
 
-With an HTTP API, one button is a route, a request, a type on each side and a check of what comes in. Your agent writes all five, you read all five, and they have to agree.
+With an HTTP API, one button is a request, a schema, a route and a check of what comes in. Your agent writes all four, you read all four, and they have to agree.
 
 With Telefunc it's one function. TypeScript connects it to your page, and the same types check what the page sends.
 
@@ -45,7 +45,7 @@ If you ever leave, your functions stay. They're ordinary async functions that a 
 
 <WithPicture picture={checked}>
 
-An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, nobody can write until you allow it.
+An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
 
 </WithPicture>
 
@@ -55,11 +55,11 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 **tRPC?** It has typed calls and subscriptions too. It leaves the rest to you: which change concerns which page, who's in a room, and texts that people edit together. If your app only needs calls, it's a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
 
-**Server Actions?** They're made for saving something, in React. Next.js runs them one after another, so they aren't for loading data. Telefunc works the same way in every framework, and its functions can also load data and keep it up to date.
+**Server Actions?** They're made for saving something, in React. In Next.js, a page sends them one after another, so they aren't for loading data. Telefunc's functions also load data and keep it up to date, and they work the same way in every framework.
 
 **Convex?** Its live queries read from its own database, which it can also host for you. Choose it when you want to start without a server and a database of your own. Choose Telefunc when you want to keep yours.
 
-**Ably?** It runs the realtime part as a service. Your server sends each change to it, and your pages connect to it. Choose it when you don't want to run that part yourself.
+**Ably?** It runs the realtime part as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
 
 **REST or GraphQL?** Choose one of them when <Link href="/schemaless">people you don't know</Link> build on your API. Telefunc is for your own pages.
 
@@ -99,7 +99,7 @@ console.log(todo.text)
 The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
 
 ```js
-// TodoList.telefunc.ts, as the browser gets it
+// TodoList.telefunc.ts, as the browser gets it (shortened)
 // Environment: client
 
 import { __remoteTelefunctionCall } from 'telefunc/client'
