@@ -95,7 +95,6 @@
   color: var(--dp-color-muted);
   background: var(--panel);
   pointer-events: none;
-  transition: opacity 0.2s ease;
 }
 .live-demo-app[data-loaded='true'] .live-demo-loading {
   opacity: 0;
