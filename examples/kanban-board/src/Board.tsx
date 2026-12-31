@@ -1,9 +1,15 @@
 export { Board }
 
 import { DndContext, DragOverlay, useDroppable } from '@dnd-kit/core'
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import {
+  SortableContext,
+  defaultAnimateLayoutChanges,
+  useSortable,
+  verticalListSortingStrategy,
+  type AnimateLayoutChanges,
+} from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { STATUSES, STATUS_LABELS, LIMITS, type Peer, type Status, type Task, type TaskInput } from './board'
 import { Connection, RoomBar } from './RoomBar'
 import { newBoard } from './utils/openBoard'
@@ -13,7 +19,7 @@ import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
 import { cursorAt } from './utils/cursorAt'
 import { dropAnimation, useBoardDnd } from './utils/useBoardDnd'
-import { useFlipCards } from './utils/useFlipCards'
+import { settle, useFlipCards } from './utils/useFlipCards'
 
 type Filter = 'board' | Status
 type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
@@ -43,7 +49,7 @@ function Board({ boardId }: { boardId: string }) {
     onFinish: () => joined?.me.updatePresence({ draggingId: undefined, drag: undefined }),
   })
 
-  const { registerCard, showDrags } = useFlipCards(board.tasks, dnd.activeId, filter)
+  const { registerCard, registerColumn, showDrags } = useFlipCards(dnd.displayedTasks, dnd.activeId, filter)
   const columns = filter === 'board' ? STATUSES : [filter]
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
   const editingTask = editing?.taskId
@@ -161,6 +167,7 @@ function Board({ boardId }: { boardId: string }) {
                     onDelete={(task) => void runAction(() => board.deleteTask(task))}
                     editingByTask={editingByTask}
                     registerCard={registerCard}
+                    registerColumn={registerColumn}
                   />
                 ))}
                 {joined && <RemoteCursors joined={joined} columns={columns} showDrags={showDrags} />}
@@ -209,6 +216,7 @@ function Column({
   onDelete,
   editingByTask,
   registerCard,
+  registerColumn,
 }: {
   status: Status
   tasks: Task[]
@@ -219,8 +227,13 @@ function Column({
   onDelete: (task: Task) => void
   editingByTask: ReadonlyMap<string, Peer[]>
   registerCard: (id: string, el: HTMLElement | null) => void
+  registerColumn: (status: Status, el: HTMLElement | null) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status })
+  // The same list until its cards change: dnd-kit doesn't slide the cards of a new one.
+  const cards = tasks.map((task) => task.id).join()
+  const ids = useMemo(() => cards.split(',').filter(Boolean), [cards])
+  const cardsRef = useCallback((el: HTMLElement | null) => registerColumn(status, el), [registerColumn, status])
   return (
     <section
       ref={setNodeRef}
@@ -243,8 +256,8 @@ function Column({
           </svg>
         </button>
       </header>
-      <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-        <div className="column__cards">
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        <div ref={cardsRef} className="column__cards">
           {!isLoaded
             ? Array.from({ length: 4 }, (_, i) => (
                 <div key={i} className="card card--skeleton" aria-hidden>
@@ -270,6 +283,9 @@ function Column({
   )
 }
 
+/** The cards also slide where one's own drag enters or leaves their column. */
+const animateLayoutChanges: AnimateLayoutChanges = (args) => defaultAnimateLayoutChanges({ ...args, wasDragging: true })
+
 function SortableCard({
   task,
   editors,
@@ -283,7 +299,11 @@ function SortableCard({
   onDelete: (task: Task) => void
   registerCard: (id: string, el: HTMLElement | null) => void
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+    animateLayoutChanges,
+    transition: settle,
+  })
   const combinedRef = useCallback(
     (el: HTMLElement | null) => {
       setNodeRef(el)
