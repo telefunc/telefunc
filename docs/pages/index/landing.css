@@ -13,8 +13,14 @@
   --edge: rgb(255 255 255 / 12%);
   --surface: #141517;
 }
+/* As wide as the top bar */
+@media (width > 1015px) {
+  .landing-page {
+    --gutter: 16px;
+  }
+}
 .landing {
-  max-width: calc(1200px + 2 * var(--gutter));
+  max-width: calc(1280px + 2 * var(--gutter));
   margin-inline: auto;
   padding-inline: var(--gutter);
   font-size: 16px;
