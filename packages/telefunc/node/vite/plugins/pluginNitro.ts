@@ -22,7 +22,6 @@ type AnalogContext = {
 type AnalogOptions = {
   ssr?: boolean
   workspaceRoot?: string
-  ssrBuildDir?: string
   additionalAPIDirs?: string[]
 }
 
@@ -110,8 +109,7 @@ function getNitroPluginSource(modules: string[]) {
 function addAnalogPluginDir(options: AnalogOptions, root = process.cwd()) {
   const workspace = options.workspaceRoot ?? process.cwd()
   const project = path.relative(workspace, root)
-  const ssr = options.ssrBuildDir ?? path.resolve(workspace, 'dist', project, 'ssr')
-  const dir = '/' + toPosixPath(path.relative(workspace, ssr)) + '/telefunc'
+  const dir = '/' + toPosixPath(path.join('dist', project, 'ssr/telefunc'))
   options.additionalAPIDirs ??= []
   options.additionalAPIDirs.push(dir)
 }
