@@ -427,9 +427,12 @@
   z-index: 4;
   top: 0;
   left: 0;
+  pointer-events: none;
   will-change: transform;
 }
 .pointer svg {
+  position: relative;
+  z-index: 1;
   display: block;
   fill: var(--person);
   stroke: #fff;
@@ -444,7 +447,6 @@
 }
 .pointer span {
   position: absolute;
-  top: 17px;
   /* It stays on the screen */
   left: min(13px, calc(100cqw - var(--x) - 52px));
   padding: 2px 8px;

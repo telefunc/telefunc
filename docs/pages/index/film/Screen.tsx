@@ -316,7 +316,7 @@ function PointerMark({
       <svg width="18" height="20" viewBox="0 0 18 20" style={{ scale: String(1 - 0.14 * Number(isDown)) }}>
         <path d="M2 1.8 15.6 9.4 9.3 11 6.4 17.2Z" />
       </svg>
-      <span style={{ opacity: Number(isNamed) }}>{people[person]}</span>
+      <span style={{ opacity: Number(isNamed), top: Math.min(17, HEIGHT - 24 - place.y) }}>{people[person]}</span>
     </div>
   )
 }
