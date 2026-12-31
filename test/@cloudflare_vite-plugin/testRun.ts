@@ -962,7 +962,10 @@ function testRoomStorage() {
 
   test("Room: a Room.send() of a message over the store's row limit goes through, as its commit keeps no row of it", async () => {
     await openRoomPage()
-    expect(await outcomeAt('send-outcome', ROW_LIMIT_BYTES)).deep.equal({ told: 'resolved' })
+    expect(await outcomeAt('send-outcome', ROW_LIMIT_BYTES)).deep.equal({
+      told: 'resolved',
+      received: [ROW_LIMIT_BYTES],
+    })
   })
 
   test('Room: a read of cells reads the cell each reference names beside its cell, by key and on every page of a prefix read', async () => {

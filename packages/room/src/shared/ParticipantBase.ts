@@ -17,7 +17,7 @@ import { Abort } from 'telefunc/client'
 import { assert, assertUsage } from '../utils/assert.js'
 import { ROOM_PRESENCE_MAX_BYTES } from './constants.js'
 import { fireAll, makeDisposer, replayToLateListener, type ListenerOptions } from './disposer.js'
-import { DM_FAILURE, participantLeftError } from './errors.js'
+import { DM_FAILURE, messagesDroppedError, participantLeftError } from './errors.js'
 import {
   assertKnownOptions,
   assertPublishOptions,
@@ -135,6 +135,7 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
    *  carries the resolver of its reply. */
   private pendingInbox: Fifo<HeldDm> | null = null
   private pendingInboxBytes = 0
+  private droppedReported = false
   /** Its meta writes the room hasn't answered yet. */
   private metaWrites = 0
   private _presence: OwnPresence | null = null
@@ -380,8 +381,16 @@ abstract class ParticipantBase<Link extends MemberLink = MemberLink> implements 
       const dropped = pending.shift()
       assert(dropped !== undefined)
       this.pendingInboxBytes -= dropped.bytes
-      dropped.ackResolve?.(DM_FAILURE.overflow)
+      if (dropped.ackResolve) dropped.ackResolve(DM_FAILURE.overflow)
+      else this.reportDropped()
     }
+  }
+
+  /** Once per participant: each further message would report the same. */
+  private reportDropped(): void {
+    if (this.droppedReported) return
+    this.droppedReported = true
+    this.reportError(messagesDroppedError())
   }
 
   /** `from`/`fromMeta` come from the wire envelope; upgrades to the live
