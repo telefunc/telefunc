@@ -7,14 +7,8 @@ function Hero() {
   return (
     <header className="hero">
       <Light />
-      <h1>
-        <span>Build realtime apps </span>
-        <span>with simple functions</span>
-      </h1>
-      <p>
-        Telefunc is an open-source TypeScript library for live data, shared documents and AI answers, in the app you
-        already have.
-      </p>
+      <h1>Realtime Functions.</h1>
+      <p>Defined on the server, live on every screen.</p>
       <a className="action" href="/start">
         <span>
           Get started

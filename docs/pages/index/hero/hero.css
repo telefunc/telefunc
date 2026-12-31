@@ -8,18 +8,15 @@
   text-align: center;
 }
 .hero h1 {
-  font-size: clamp(28px, min(8.6vw, 7.4vh), 72px);
+  font-size: clamp(34px, min(10.4vw, 11vh), 104px);
   line-height: 1.04;
-  letter-spacing: -0.045em;
-}
-.hero h1 span {
-  display: block;
+  letter-spacing: -0.05em;
 }
 .landing .hero p {
   max-width: 36em;
   margin-top: clamp(20px, 3.2vh, 32px);
-  font-size: clamp(16px, 1.45vw, 20px);
-  line-height: 1.45;
+  font-size: clamp(17px, 1.8vw, 26px);
+  line-height: 1.4;
   text-wrap: balance;
 }
 
@@ -218,14 +215,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hero :is(h1 span, p, .action) {
+  .hero :is(h1, p, .action) {
     animation: arrive 900ms var(--delay, 0ms) var(--dp-ease-out) backwards;
   }
-  .hero h1 span + span {
-    --delay: 60ms;
-  }
   .hero p {
-    --delay: 120ms;
+    --delay: 80ms;
   }
   .hero .action {
     --delay: 160ms;
