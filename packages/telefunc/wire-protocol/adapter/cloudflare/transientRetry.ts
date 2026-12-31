@@ -36,9 +36,9 @@ type ErrorMarks = {
 type CarriedError = { error: unknown; marks: ErrorMarks }
 
 /** A call that was never sent: its caller had stopped wanting it, its deadline had
- *  passed, or its target was paused for the overload that is its `cause`. */
+ *  passed, its target was paused for overload, or the connection never opened. */
 class CallNotSent extends Error {
-  readonly reason: 'unwanted' | 'past its deadline' | 'paused'
+  readonly reason: 'unwanted' | 'past its deadline' | 'paused' | 'not connected'
   constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
     const message = `A call to the Durable Object '${target}' was not sent: ${reason}`
     if (cause === undefined) super(message, {})

@@ -83,8 +83,10 @@ class CloudflareRoomDriver implements RoomDriver {
 
   failure(error: unknown, kind: 'read' | 'write'): unknown {
     const message = "Telefunc can't reach the room's Durable Object."
-    if (error instanceof CallNotSent && error.reason === 'paused')
-      return new NotRunError({ code: 'unavailable', message })
+    if (error instanceof CallNotSent) {
+      if (error.reason === 'paused') return new NotRunError({ code: 'unavailable', message })
+      if (error.reason === 'not connected') return new NotRunError({ code: 'unreachable', message })
+    }
     if (!isAway(error)) return error
     if (kind === 'read') return new NotRunError({ code: 'unreachable', message })
     return unansweredWrite('call', 'unreachable', message)
