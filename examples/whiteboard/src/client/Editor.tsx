@@ -4,27 +4,18 @@ import '@excalidraw/excalidraw/index.css'
 import { Excalidraw, MainMenu, getCommonBounds, restoreAppState, zoomToFitBounds } from '@excalidraw/excalidraw'
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
-import { useEffect, useState } from 'react'
-import { collaborate } from './collaborate'
+import { type ReactNode, useEffect, useState } from 'react'
+import { Pointers } from './Pointers'
 import { dragToDrawLines } from './dragToDrawLines'
 import { Invite } from './Invite'
 import { recall, remember } from './memory'
-import { startNewBoard, type Session } from './useSession'
+import type { Session } from './useSession'
 import { useTheme } from './useTheme'
 
-const plusIcon = (
-  <svg viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
-    <path d="M10 4v12M4 10h12" />
-  </svg>
-)
-
-function Editor({ session }: { session: Session }) {
+function Editor({ session, connection }: { session: Session; connection: ReactNode }) {
   const [editor, setEditor] = useState<ExcalidrawImperativeAPI | null>(null)
   const theme = useTheme()
 
-  useEffect(() => {
-    if (editor) return collaborate(editor, session)
-  }, [editor, session])
   useEffect(() => {
     if (editor) return dragToDrawLines(editor)
   }, [editor])
@@ -32,7 +23,7 @@ function Editor({ session }: { session: Session }) {
 
   return (
     <>
-      <Invite session={session} editor={editor} />
+      <Invite session={session} editor={editor} connection={connection} />
       <main className="drawing">
         <Excalidraw
           excalidrawAPI={setEditor}
@@ -57,12 +48,10 @@ function Editor({ session }: { session: Session }) {
           <MainMenu>
             <MainMenu.DefaultItems.SearchMenu />
             <MainMenu.DefaultItems.SaveAsImage />
-            <MainMenu.Item icon={plusIcon} onSelect={startNewBoard}>
-              New board
-            </MainMenu.Item>
             <MainMenu.DefaultItems.Help />
           </MainMenu>
         </Excalidraw>
+        {editor && <Pointers editor={editor} session={session} />}
       </main>
     </>
   )

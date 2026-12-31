@@ -2,6 +2,7 @@ body {
   overscroll-behavior: none;
 }
 .drawing {
+  position: relative;
   height: calc(100dvh - var(--bar));
 }
 #root .excalidraw {
@@ -11,7 +12,14 @@ body {
 #root .UserList,
 #root .UserList__wrapper,
 #root .UserList-Wrapper,
-#root .HintViewer {
+#root .HintViewer,
+.excalidraw .HelpDialog__header {
+  display: none;
+}
+
+/* Insert image and both crop shortcuts stay listed even with images disabled. */
+.HelpDialog__island--tools
+  .HelpDialog__shortcut:is(:nth-child(10), :nth-child(21), :nth-child(22)) {
   display: none;
 }
 
@@ -30,11 +38,52 @@ body {
   filter: none;
 }
 
-#root .room-notice {
-  top: calc(var(--bar) + 82px);
+#root .excalidraw .Toast {
+  bottom: 20px;
 }
 @media (max-width: 370px) {
   .room-bar .people-button .room-face:nth-child(n + 2) {
     display: none;
+  }
+}
+
+#root .follow-mode {
+  --color-primary-hover: var(--follow);
+  --color-primary-light: white;
+}
+.pointers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: var(--zIndex-svgLayer);
+  pointer-events: none;
+  & .selection {
+    position: absolute;
+    outline: 1.5px solid;
+    outline-offset: 4px;
+  }
+}
+.cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  &[data-down='true']::before {
+    content: '';
+    position: absolute;
+    inset: -12px auto auto -12px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid;
+  }
+  & span {
+    position: absolute;
+    top: 14px;
+    left: 10px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: white;
+    white-space: nowrap;
+    font: 600 12px / 1.4 var(--ui);
   }
 }

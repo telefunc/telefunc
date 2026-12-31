@@ -17,15 +17,15 @@ import { isNewer } from '../isNewer'
 import { LIMITS } from '../limits'
 import type { Person, Presence } from '../people'
 import { glide } from './glide'
-import { glidePointers } from './glidePointers'
+import { glidePointers, type Peers } from './glidePointers'
 import type { Session } from './useSession'
 
 const SEND_EVERY_MS = 33
 
 /** Makes an Excalidraw editor live: its elements are a `Y.Doc`, and the people on it a room. */
-function collaborate(editor: ExcalidrawImperativeAPI, session: Session): () => void {
+function collaborate(editor: ExcalidrawImperativeAPI, session: Session, show: (peers: Peers) => void): () => void {
   const stopElements = shareElements(editor, session)
-  const stopPeople = sharePeople(editor, session)
+  const stopPeople = sharePeople(editor, session, show)
   return () => {
     stopElements()
     stopPeople()
@@ -191,26 +191,28 @@ function isInUse({ id }: ExcalidrawElement, appState: AppState): boolean {
 }
 
 /** Shows where others point and what they selected, and tells them the same of you. */
-function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
+function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session, show: (peers: Peers) => void) {
   let people: readonly ParticipantPresence<Person, never, Presence>[] = []
-  const pointers = glidePointers((collaborators) => editor.updateScene({ collaborators }))
+  const pointers = glidePointers(show)
 
   function showPeople() {
+    const peers: Peers = new Map()
     const collaborators = new Map<SocketId, Collaborator>()
     for (const { participant, state } of people) {
       const { id, meta } = participant
-      const color = { background: meta.color, stroke: meta.color }
-      const person = { id, username: meta.name, color, isCurrentUser: id === me.id }
-      // By name, as another page could add a field that Excalidraw shows, such as `avatarUrl`
-      const shown = {
-        pointer: state?.pointer,
-        button: state?.button,
-        selectedElementIds: state?.selectedElementIds,
+      const person = { id, username: meta.name, isCurrentUser: id === me.id }
+      if (person.isCurrentUser || state === null) {
+        collaborators.set(id as SocketId, person)
+        continue
       }
-      if (person.isCurrentUser) collaborators.set(id as SocketId, person)
-      else collaborators.set(id as SocketId, { ...shown, ...person })
+      const { pointer, button, selectedElementIds } = state
+      peers.set(id, { ...meta, pointer, button, selectedElementIds })
+      let laser
+      if (pointer?.tool === 'laser') laser = { ...pointer, renderCursor: false, laserColor: meta.color }
+      collaborators.set(id as SocketId, { ...person, pointer: laser, button })
     }
-    pointers.moveTo(collaborators)
+    editor.updateScene({ collaborators })
+    pointers.moveTo(peers)
   }
 
   /** Shows what the person you follow sees. */
@@ -231,6 +233,7 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
     }),
 
     editor.onChange((_elements, appState) => {
+      pointers.refresh()
       if (appState.userToFollow !== following) {
         following = appState.userToFollow
         if (following) follow()

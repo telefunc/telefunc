@@ -1,19 +1,20 @@
 export { glidePointers }
+export type { Peers }
 
-import type { Collaborator, SocketId } from '@excalidraw/excalidraw/types'
+import type { Person, Presence } from '../people'
 import { glide } from './glide'
 
-type Collaborators = Map<SocketId, Collaborator>
+type Peers = Map<string, Person & Presence>
 
 /** Moves people's pointers at display rate, as their positions arrive about 30 times a second. */
-function glidePointers(show: (collaborators: Collaborators) => void) {
-  let target: Collaborators = new Map()
-  let shown: Collaborators = new Map()
+function glidePointers(show: (peers: Peers) => void) {
+  let target: Peers = new Map()
+  let shown: Peers = new Map()
   const motion = glide(step)
 
   function step(share: number) {
     let moving = false
-    const next: Collaborators = new Map()
+    const next: Peers = new Map()
     for (const [id, person] of target) {
       const from = shown.get(id)?.pointer
       const to = person.pointer
@@ -32,9 +33,12 @@ function glidePointers(show: (collaborators: Collaborators) => void) {
   }
 
   return {
-    moveTo(collaborators: Collaborators) {
-      target = collaborators
+    moveTo(peers: Peers) {
+      target = peers
       motion.start()
+    },
+    refresh() {
+      if (target.size > 0) motion.start()
     },
     stop: motion.stop,
   }

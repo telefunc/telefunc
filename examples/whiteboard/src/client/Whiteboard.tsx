@@ -21,18 +21,17 @@ function Whiteboard() {
   }
   return (
     <Suspense fallback={opening}>
-      <Editor session={session} />
-      <Status doc={session.doc} problem={problem} isOpening={isOpening} reopen={reopen} />
+      <Editor session={session} connection={<Status doc={session.doc} isOpening={isOpening} reopen={reopen} />} />
     </Suspense>
   )
 }
 
-type StatusProps = { doc: Session['doc']; problem?: string; isOpening: boolean; reopen: () => void }
+type StatusProps = { doc: Session['doc']; isOpening: boolean; reopen: () => void }
 
-function Status({ doc, problem, isOpening, reopen }: StatusProps) {
+function Status({ doc, isOpening, reopen }: StatusProps) {
   const isConnected = useSyncExternalStore(doc.onChange, () => doc.isConnected)
   const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
   if (isConnected) return null
-  if (isClosed) return <Connection retry={reopen} busy={isOpening} message={problem ?? 'Connection lost'} />
+  if (isClosed) return <Connection retry={reopen} busy={isOpening} message="Connection lost" />
   return <Connection />
 }
