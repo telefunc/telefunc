@@ -384,14 +384,16 @@ button {
   opacity: 0;
 }
 
+.card:is(.card--held, .card--ghost) {
+  box-shadow: var(--shadow-lifted);
+}
+
 .card--held {
   z-index: 40;
-  box-shadow: var(--shadow-lifted);
 }
 
 .card--ghost {
   cursor: grabbing;
-  box-shadow: var(--shadow-lifted);
 }
 
 .card--skeleton {
