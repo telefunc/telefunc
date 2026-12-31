@@ -4,6 +4,7 @@ export type { ServerHello, ServerSocket }
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assert } from '../../../utils/assert.js'
+import type { OrderingInfo } from '../../backend/driverOrdering.js'
 import type { MemberPlacement, ServerEnd } from './extensions.js'
 import type { KeptMessages, Place } from './KeptMessages.js'
 import type { MissedAfter, TakenScopes } from './ServerConnection.js'
@@ -40,6 +41,7 @@ type ServersOwner = {
   serverEnded(server: string, end: ServerEnd): void
 }
 
+type Attachment = { connection: string; bucket: string; scopes: string[]; last?: OrderingInfo }
 type AttachedScopes = { names: string[]; characters: number }
 
 type Connected = {
@@ -72,6 +74,9 @@ class ConnectedServers {
   /** A disconnected session's scopes until its first miss or the end of its wait. */
   private readonly cutOff = new Map<string, Connected['scopes']>()
   private readonly marks: MissedMarks
+  /** What `remember()` got last. One server's socket, that of `holder`, keeps it while this object sleeps. */
+  last: OrderingInfo | undefined
+  private holder: Connected | undefined
 
   constructor(host: ServerSocketHost, owner: ServersOwner) {
     this.host = host
@@ -85,6 +90,10 @@ class ConnectedServers {
       const attached = attachmentOf(socket)
       if (attached === null) continue
       const connected = this.add({ ...attached, socket, scopes: new Map(), openedAt: 0 })
+      if (attached.last !== undefined) {
+        this.last = attached.last
+        this.holder = connected
+      }
       for (const scope of attached.scopes) this.addScope(connected, scope, 'attached')
     }
     for (const row of sql.exec('SELECT connection, scope FROM telefunc_server_scope').toArray()) {
@@ -108,7 +117,7 @@ class ConnectedServers {
     const connected = this.add({ connection, bucket, socket, scopes: new Map(), openedAt })
     const attached = attachedScopes(connected)
     if (scope !== null) this.placeScope(connected, scope, attached)
-    attach(connected, attached.names)
+    this.attach(connected, attached.names)
     if (earlier !== undefined && serverOf(earlier.connection) !== serverOf(connection)) {
       this.owner.serverEnded(serverOf(earlier.connection), 'gone')
     }
@@ -165,7 +174,7 @@ class ConnectedServers {
       }
       this.placeScope(connected, scope, attached)
     }
-    attach(connected, attached.names)
+    this.attach(connected, attached.names)
     return refused
   }
 
@@ -181,8 +190,15 @@ class ConnectedServers {
       connected.scopes.delete(scope)
       this.removeTaker(connection, scope)
     }
-    attach(connected, attachedScopes(connected).names)
+    this.attach(connected, attachedScopes(connected).names)
     return true
+  }
+
+  /** Keeps `last` while this object sleeps, as long as a server is connected. */
+  remember(last: OrderingInfo): void {
+    this.last = last
+    const holder = this.holder ?? this.servers.values().next().value
+    if (holder !== undefined) this.attach(holder, attachedScopes(holder).names)
   }
 
   /** The session Durable Objects that take one of `scopes`, each once. */
@@ -289,15 +305,22 @@ class ConnectedServers {
     this.servers.delete(sessionOf(connection))
     for (const scope of scopes.keys()) this.removeTaker(connection, scope)
     if ([...scopes.values()].includes('stored')) this.deleteStored(connection)
+    if (this.holder?.connection !== connection) return
+    this.holder = undefined
+    if (this.last !== undefined) this.remember(this.last)
+  }
+
+  private attach(connected: Connected, scopes: string[]): void {
+    const { socket, connection, bucket } = connected
+    const attachment: Attachment = { connection, bucket, scopes }
+    this.holder ??= connected
+    if (this.holder === connected) attachment.last = this.last
+    socket.serializeAttachment(attachment)
   }
 
   private deleteStored(connection: string): void {
     this.host.storage.sql.exec('DELETE FROM telefunc_server_scope WHERE connection = ?', connection)
   }
-}
-
-function attach({ socket, connection, bucket }: Connected, scopes: string[]): void {
-  socket.serializeAttachment({ connection, bucket, scopes })
 }
 
 function attachedScopes({ scopes }: Connected): AttachedScopes {
@@ -312,7 +335,7 @@ function attachedScopes({ scopes }: Connected): AttachedScopes {
 }
 
 /** What `attach()` left with a socket; null once this object gave its connection up. */
-function attachmentOf(socket: ServerSocket): { connection: string; bucket: string; scopes: string[] } | null {
+function attachmentOf(socket: ServerSocket): Attachment | null {
   const value = socket.deserializeAttachment()
   if (value === null) return null
   assert(hasProp(value, 'connection', 'string') && hasProp(value, 'bucket', 'string'))
