@@ -5,7 +5,7 @@ import type { Point } from './places'
 import type { Person } from './scene'
 import { clamp, lerp } from './time'
 
-/** How far a hand moves for each arrowhead */
+/** How far a hand moves for each signal */
 const STEP = 34
 /** As fast as someone usually drags a card, in pixels a second */
 const FAST = 420
@@ -26,12 +26,12 @@ function createTrail(from: Person) {
   }
 }
 
-/** One arrowhead, at the height of what happened: the stronger, the larger */
+/** At the height of what happened: the stronger, the larger */
 function spark(at: number, from: Person, place: Point, strength: number): Signal {
   return { at, from, place, strength, reach: 30 + 75 * strength }
 }
 
-/** The logo's three arrowheads, as high as the screens */
-function burst(at: number, from: Person, place: Point): Signal[] {
-  return [1, 0.7, 0.42].map((strength, i) => ({ at: at + 0.09 * i, from, place, strength, reach: EVERYWHERE }))
+/** One for the whole lane */
+function burst(at: number, from: Person, place: Point): Signal {
+  return { at, from, place, strength: 1, reach: EVERYWHERE }
 }

@@ -148,7 +148,7 @@ class Hand {
   private land(person: Person, id: CardId) {
     this.landed = { person, id, at: this.time }
     const { column, row } = this.getSlotOf(id)
-    this.send(burst(this.time, person, inCard(column, row)))
+    this.send([burst(this.time, person, inCard(column, row))])
   }
 
   leave() {
@@ -163,13 +163,13 @@ class Hand {
     const end = this.text.length
     this.caret = { person, start: end, end }
     this.scroll = 0
-    this.send(burst(this.time, person, places.margin))
+    this.send([burst(this.time, person, places.margin)])
   }
 
   closeCard(person: Person) {
     this.isOpen = false
     this.caret = undefined
-    this.send(burst(this.time, person, places.margin))
+    this.send([burst(this.time, person, places.margin)])
   }
 
   private get text() {

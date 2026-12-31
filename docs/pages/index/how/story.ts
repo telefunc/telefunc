@@ -31,9 +31,9 @@ function answer(at: number, y: number): Signal {
 
 const call = burst(CALL, 0, { w: 0.5, x: 0, y: 48 })
 const examples = [
-  { name: 'onLoad', signals: [...call, ...tasks.map(({ at }, i) => answer(at, 154 + i * 44))] },
-  { name: 'onNews', signals: [...call, ...words.map(({ at }) => answer(at, 198))] },
-  { name: 'onChat', signals: [...call, answer(joined, 154), ...messages.map(({ at }, i) => answer(at, 198 + i * 44))] },
+  { name: 'onLoad', signals: [call, ...tasks.map(({ at }, i) => answer(at, 154 + i * 44))] },
+  { name: 'onNews', signals: [call, ...words.map(({ at }) => answer(at, 198))] },
+  { name: 'onChat', signals: [call, answer(joined, 154), ...messages.map(({ at }, i) => answer(at, 198 + i * 44))] },
 ]
 const LENGTH = DURATION * examples.length
 

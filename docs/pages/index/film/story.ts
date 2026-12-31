@@ -316,7 +316,7 @@ function getAllSignals(): Signal[] {
       }
     }
   }
-  for (const { person, card, to, order } of moves) all.push(...burst(to, person, getPlace(order, card)))
+  for (const { person, card, to, order } of moves) all.push(burst(to, person, getPlace(order, card)))
   for (const { person, line, text, from, to } of writings) {
     let written = 0
     for (let time = from; time <= to; time += 1 / 60) {
@@ -325,7 +325,7 @@ function getAllSignals(): Signal[] {
       written = length
     }
   }
-  all.push(...burst(selection.deleted, MIA, places.sentence), ...burst(ASKED, BEN, places.ask))
+  all.push(burst(selection.deleted, MIA, places.sentence), burst(ASKED, BEN, places.ask))
   for (const i of ANSWER.split(' ').keys()) {
     const line = Math.floor(i / 7)
     all.push(spark(getWordTime(i), BEN, { w: 0.5, x: 0, y: 236 + 20 * line }, 0.6))
