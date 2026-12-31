@@ -189,7 +189,9 @@ export default function TodoList() {
 
   return (
     <ul>
-      <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
+      <For each={todos()} keyed={(todo) => todo.id}>
+        {(todo) => <li>{todo.text}</li>}
+      </For>
     </ul>
   )
 }

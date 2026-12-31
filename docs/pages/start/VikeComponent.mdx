@@ -1,9 +1,8 @@
 import { Tabs } from '@gemstack/docpress'
 import ReactComponent from './component/React.mdx'
 import VueComponent from './component/Vue.mdx'
-import SolidComponent from './component/Solid.mdx'
 
-<Tabs choice={'uiFrameworks'} hide={['Svelte', 'Angular']} />
+<Tabs choice={'uiFrameworks'} hide={['Solid', 'Svelte', 'Angular']} />
 
 :::Choice{#React}
 <ReactComponent />
@@ -11,8 +10,4 @@ import SolidComponent from './component/Solid.mdx'
 
 :::Choice{#Vue}
 <VueComponent />
-:::
-
-:::Choice{#Solid}
-<SolidComponent />
 :::

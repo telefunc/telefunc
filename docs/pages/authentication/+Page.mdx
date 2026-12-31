@@ -341,7 +341,7 @@ export async function onNewTodo(text: string) {
 ```
 :::
 
-Reload your page: your list is still there. Let `getUser()` return `null`, and reload: it's empty.
+Reload your page: your list is still there, because it belongs to user `1`. Change the `id` in `auth.ts` to `'2'` and reload: this user has no to-dos yet.
 
 ## 4. Sign people in{#sign-people-in}
 

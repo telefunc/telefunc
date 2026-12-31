@@ -7,6 +7,7 @@ import VueComponent from './component/Vue.mdx'
 import AstroComponent from './AstroComponent.mdx'
 import AstroPage from './AstroPage.mdx'
 import VikeComponent from './VikeComponent.mdx'
+import VikeConfig from './VikeConfig.mdx'
 import VikePage from './VikePage.mdx'
 import ViteComponent from './ViteComponent.mdx'
 import ViteConfig from './ViteConfig.mdx'
@@ -24,8 +25,8 @@ Already have one? Go to <Link href="#set-it-up">step 2</Link>.
 
 :::Choice{id="Vike"}
 ```shell
-# Or --vue, --solid
-npm create vike@latest my-app -- --react --hono --telefunc
+# Or --vue
+npm create vike@latest my-app -- --react
 cd my-app
 npm install
 ```
@@ -368,27 +369,11 @@ export const onRequest = defineMiddleware(async ({ request }, next) => {
 :::
 
 :::Choice{id="Vike"}
-Did you create your app in step 1? Telefunc is in it. Go to <Link href="#your-first-function">step 3</Link>.
-
 ```shell
 npm install telefunc hono @vikejs/hono
 ```
 
-```ts
-// vite.config.ts
-
-import { telefunc } from 'telefunc/vite' // [!code ++]
-import vike from 'vike/plugin'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    vike(),
-    // The plugin of your UI framework stays here
-    telefunc(), // [!code ++]
-  ],
-})
-```
+<VikeConfig />
 
 ```ts
 // +server.ts

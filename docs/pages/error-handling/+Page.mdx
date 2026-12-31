@@ -121,7 +121,7 @@ async function remove(id: number) {
 // TodoList.tsx
 // Environment: client
 
-import { createSignal, For } from 'solid-js'
+import { createSignal, For, onSettled } from 'solid-js'
 import { NetworkError } from 'telefunc/client' // [!code ++]
 import { Text } from './Todo'
 import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
@@ -130,7 +130,10 @@ export default function TodoList() {
   const [text, setText] = createSignal('')
   const [message, setMessage] = createSignal('')
   const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
-  onLoad().then((loaded) => setTodos(loaded))
+
+  onSettled(() => {
+    onLoad().then((loaded) => setTodos(loaded))
+  })
 
   async function add(event: SubmitEvent) {
     event.preventDefault()

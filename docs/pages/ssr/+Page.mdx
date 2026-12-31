@@ -73,7 +73,9 @@ export default function TodoList() {
   const todos = createMemo(() => onLoad()) // [!code highlight]
   return (
     <ul>
-      <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
+      <For each={todos()} keyed={(todo) => todo.id}>
+        {(todo) => <li>{todo.text}</li>}
+      </For>
     </ul>
   )
 }
@@ -374,7 +376,9 @@ export default function TodoList() {
   }))
   return (
     <ul>
-      <For each={todos.data}>{(todo) => <li>{todo.text}</li>}</For>
+      <For each={todos.data} keyed={(todo) => todo.id}>
+        {(todo) => <li>{todo.text}</li>}
+      </For>
     </ul>
   )
 }

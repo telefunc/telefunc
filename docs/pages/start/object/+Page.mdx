@@ -606,13 +606,16 @@ async function add() {
 // TodoList.tsx
 // Environment: client
 
-import { createSignal, For } from 'solid-js'
+import { createSignal, For, onSettled } from 'solid-js'
 import { api } from './api' // [!code highlight]
 
 export default function TodoList() {
   const [text, setText] = createSignal('')
   const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
-  api.onLoad().then((loaded) => setTodos(loaded))
+
+  onSettled(() => {
+    api.onLoad().then((loaded) => setTodos(loaded))
+  })
 
   async function add(event: SubmitEvent) {
     event.preventDefault()
@@ -629,7 +632,9 @@ export default function TodoList() {
       />
       <button>Add</button>
       <ul>
-        <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => <li>{todo.text}</li>}
+        </For>
       </ul>
     </form>
   )

@@ -4,7 +4,7 @@ const frameworkKey = 'docpress:choice:frameworks'
 const uiFrameworkKey = 'docpress:choice:uiFrameworks'
 
 const uiFrameworks: Record<string, string[]> = {
-  Vike: ['React', 'Vue', 'Solid'],
+  Vike: ['React', 'Vue'],
   Nuxt: ['Vue'],
   Solid: ['Solid'],
   'TanStack Start': ['React'],
