@@ -1,7 +1,7 @@
 export { START, LENGTH, signals, getFilmScene, getFilmState, getAi, getSignUps, getOther, ASKED, RELEASED }
 
 import type { Signal } from './field'
-import { type Point, getSlot, inCard, places } from './places'
+import { type Point, getSlot, inCard, places, toPixels } from './places'
 import {
   ANSWER,
   BEN,
@@ -16,6 +16,7 @@ import {
   getRows,
 } from './scene'
 import { clamp, glide, lerp, spring, typed } from './time'
+import { burst, createTrail, spark } from './trail'
 
 // The film: two people get a release out. Everything on the screen is computed from the film's time, in seconds.
 
@@ -298,22 +299,44 @@ function getSignUps(time: number): Scene['signUps'] {
   }
 }
 
+/** As wide as a screen is on a desktop */
+const WIDTH = 384
 const signals = getAllSignals()
 
-function getAllSignals() {
+/** What people do is what goes from one screen to the other: how they move, each letter, and each change */
+function getAllSignals(): Signal[] {
   const all: Signal[] = []
-  const send = (at: number, from: Person, place: Point, strength = 1) => all.push({ at, from, place, strength })
-  // The light arrives on the other screen as the card there starts to move
-  for (const { person, from } of moves) send(from - 0.2, person, getPointer(from, person).place)
-  // While both write, their waves take turns
-  for (const [i, at] of [6.45, 7.5, 8.55, 9.55].entries()) {
-    const { person, line } = writings[1 - (i % 2)]
-    send(at, person, { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] }, 0.6)
+  for (const person of [BEN, MIA] as const) {
+    const follow = createTrail(person)
+    for (const [from, to] of legs[person]) {
+      for (let time = from; time < to; time += 1 / 60) {
+        const { place, isDown } = getPointer(time, person)
+        const { x, y } = toPixels(place, WIDTH)
+        if (isTogether(time)) all.push(...follow(time, x, y, isDown))
+      }
+    }
   }
-  send(selection.deleted, MIA, { w: 0.5, x: 0, y: places.lines[0] })
-  send(ASKED - 0.05, BEN, places.ask)
-  for (const { at } of signUps.filter((_, i) => i % 3 === 0)) send(at - 0.1, BEN, { w: 0.5, x: 0, y: 180 })
+  for (const { person, card, to, order } of moves) all.push(...burst(to, person, getPlace(order, card)))
+  for (const { person, line, text, from, to } of writings) {
+    let written = 0
+    for (let time = from; time <= to; time += 1 / 60) {
+      const { length } = typed(text, from, to, time)
+      if (length > written) all.push(spark(time, person, { w: 0, x: 28 + 7 * length, y: places.lines[line] }, 0.6))
+      written = length
+    }
+  }
+  all.push(...burst(selection.deleted, MIA, places.sentence), ...burst(ASKED, BEN, places.ask))
+  for (const i of ANSWER.split(' ').keys()) {
+    const line = Math.floor(i / 7)
+    all.push(spark(getWordTime(i), BEN, { w: 0.5, x: 0, y: 236 + 20 * line }, 0.6))
+  }
+  for (const { at, people } of signUps) all.push(spark(at, BEN, { w: 0.9, x: 0, y: 270 }, 0.4 + 0.2 * people))
   return all.sort((a, b) => a.at - b.at)
+}
+
+/** Whether both look at the same page, and see what the other one does */
+function isTogether(time: number) {
+  return Math.abs(getOpened(time, BEN) - getOpened(time, MIA)) < 0.5
 }
 
 function mix(from: Point, to: Point, progress: number): Point {

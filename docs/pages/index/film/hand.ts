@@ -2,9 +2,10 @@ export { Hand }
 
 import type { Signal } from './field'
 import { type Point, ROWS, getNearestSlot, getSlot, inCard, keepInside, places, toPixels } from './places'
-import { type CardId, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
+import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'
 import { clamp } from './time'
+import { burst, createTrail, spark } from './trail'
 
 /** How stiff the springs are: of what someone holds, of what makes room, and of what the other screen shows */
 const HELD = 60
@@ -38,7 +39,7 @@ class Hand {
   private pointer: { person: Person; x: number; y: number; isDown: boolean } | undefined
   private bodies: Record<CardId, Body>[]
   private landed: { person: Person; id: CardId; at: number } | undefined
-  private lastSignal = 0
+  private trails = [createTrail(BEN), createTrail(MIA)]
 
   constructor(
     filmTime: number,
@@ -76,12 +77,12 @@ class Hand {
   move(person: Person, x: number, y: number) {
     const { grip, pointer } = this
     this.pointer = { person, x, y, isDown: false }
+    this.send(this.trails[person](this.time, x, y, grip !== undefined))
     if (!grip || !pointer) return
     const card = keepInside(x - grip.dx, y - grip.dy, this.width)
     const place = { x: card.x + grip.dx, y: card.y + grip.dy }
     this.pointer = { person, ...place, isDown: true }
     grip.distance += Math.hypot(place.x - pointer.x, place.y - pointer.y)
-    this.send(person, { w: 0, x, y }, 0.6, 0.9)
     this.put(grip.id, card.x, card.y)
   }
 
@@ -147,7 +148,7 @@ class Hand {
   private land(person: Person, id: CardId) {
     this.landed = { person, id, at: this.time }
     const { column, row } = this.getSlotOf(id)
-    this.send(person, inCard(column, row), 1)
+    this.send(burst(this.time, person, inCard(column, row)))
   }
 
   leave() {
@@ -162,13 +163,13 @@ class Hand {
     const end = this.text.length
     this.caret = { person, start: end, end }
     this.scroll = 0
-    this.send(person, places.margin, 1)
+    this.send(burst(this.time, person, places.margin))
   }
 
   closeCard(person: Person) {
     this.isOpen = false
     this.caret = undefined
-    this.send(person, places.margin, 1)
+    this.send(burst(this.time, person, places.margin))
   }
 
   private get text() {
@@ -179,7 +180,8 @@ class Hand {
     this.texts[this.openId] = text
     this.pointer = undefined
     const line = text.slice(0, this.caret?.end).split('\n').length - 1
-    this.send(person, { w: 0.4, x: 0, y: places.lines[0] + 27 * line }, 0.6, 0.9)
+    const place = { w: 0.4, x: 0, y: places.lines[0] + 27 * line - this.scroll }
+    this.send([spark(this.time, person, place, 0.6)])
   }
 
   /** Where the visitor writes, what they have selected, and how far they have scrolled the text */
@@ -258,11 +260,8 @@ class Hand {
     return [{ person: pointer.person, place: { w: 0, x, y }, isDown, isNamed: !this.caret, opacity: 1 }]
   }
 
-  private send(person: Person, place: Point, strength: number, pause = 0) {
-    if (this.time - this.lastSignal < pause) return
-    this.lastSignal = this.time
-    this.signals = this.signals.filter(({ at }) => this.time - at < 2)
-    this.signals.push({ at: this.time, from: person, place, strength })
+  private send(signals: Signal[]) {
+    this.signals = this.signals.filter(({ at }) => this.time - at < 2).concat(signals)
   }
 }
 

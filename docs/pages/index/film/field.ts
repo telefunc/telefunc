@@ -17,8 +17,8 @@ const COLORS = 17
 const STAMP = 18
 
 type Field = { draw(): void; stop(): void }
-/** A change that goes from one screen to the other, at a time in seconds */
-type Signal = { at: number; from: 0 | 1; place: Point; strength: number }
+/** An arrowhead of light that goes from one screen to the other, at a time in seconds */
+type Signal = { at: number; from: 0 | 1; place: Point; strength: number; reach: number }
 type Box = { left: number; top: number; right: number; bottom: number; scale: number }
 type Arrow = { x: number; y: number; mark: number }
 
@@ -137,14 +137,14 @@ function getScreens(canvas: HTMLCanvasElement): Box[] {
 }
 
 /** The way of a change from one screen to the other, which are beside or above each other */
-function getWave({ from, place, strength }: Signal, seconds: number, [first, second]: Box[]): Wave {
+function getWave({ from, place, strength, reach }: Signal, seconds: number, [first, second]: Box[]): Wave {
   const back = 1 - 2 * from
   if (second.left > first.right) {
     const y = first.top + (BAR + place.y) * first.scale
     const x = [first.right, second.left][from]
-    return { x, y, dx: back, dy: 0, length: second.left - first.right, strength, seconds }
+    return { x, y, dx: back, dy: 0, length: second.left - first.right, strength, reach, seconds }
   }
   const x = lerp(first.left, first.right, place.w) + place.x * first.scale
   const y = [first.bottom, second.top][from]
-  return { x, y, dx: 0, dy: back, length: second.top - first.bottom, strength, seconds }
+  return { x, y, dx: 0, dy: back, length: second.top - first.bottom, strength, reach, seconds }
 }

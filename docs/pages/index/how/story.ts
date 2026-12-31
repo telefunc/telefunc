@@ -3,6 +3,7 @@ export type { Scene }
 
 import type { Signal } from '../film/field'
 import { glide, spring } from '../film/time'
+import { burst, spark } from '../film/trail'
 
 const DURATION = 6.6
 const CHANGE = 0.3
@@ -25,14 +26,14 @@ const messages = [
 ]
 
 function answer(at: number, y: number): Signal {
-  return { at, from: 1, place: { w: 0.5, x: 0, y }, strength: 1 }
+  return spark(at, 1, { w: 0.5, x: 0, y }, 1)
 }
 
-const call: Signal = { at: CALL, from: 0, place: { w: 0.5, x: 0, y: 48 }, strength: 1 }
+const call = burst(CALL, 0, { w: 0.5, x: 0, y: 48 })
 const examples = [
-  { name: 'onLoad', signals: [call, ...tasks.map(({ at }, i) => answer(at, 154 + i * 44))] },
-  { name: 'onNews', signals: [call, ...words.map(({ at }) => answer(at, 198))] },
-  { name: 'onChat', signals: [call, answer(joined, 154), ...messages.map(({ at }, i) => answer(at, 198 + i * 44))] },
+  { name: 'onLoad', signals: [...call, ...tasks.map(({ at }, i) => answer(at, 154 + i * 44))] },
+  { name: 'onNews', signals: [...call, ...words.map(({ at }) => answer(at, 198))] },
+  { name: 'onChat', signals: [...call, answer(joined, 154), ...messages.map(({ at }, i) => answer(at, 198 + i * 44))] },
 ]
 const LENGTH = DURATION * examples.length
 
