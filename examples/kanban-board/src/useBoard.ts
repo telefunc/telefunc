@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
 import { createClient } from 'telefunc/client'
-import type { Status, Task, TaskEditInput, TaskInput } from './board'
+import { moveTo, type Place, type Task, type TaskEditInput, type TaskInput } from './board'
 import type { Telefunctions } from './worker'
 
 const api = createClient<Telefunctions>()
@@ -64,7 +64,7 @@ function useBoard(boardId: string) {
     isLoaded: confirmed !== undefined,
     isLoadError: isLoadingError,
     isRefetchError,
-    retryLoad: () => void refetch(),
+    refetch,
     tasks,
     createTask(task: TaskInput) {
       const id = newTaskId()
@@ -84,13 +84,10 @@ function useBoard(boardId: string) {
         (list) => list.map((t) => (t.id === id ? { ...t, ...task } : t)),
         () => api.editTask({ boardId, id, task }),
       ),
-    moveTask: ({ id }: Task, status: Status, position: number) =>
+    moveTask: (place: Place) =>
       optimistic(
-        (list) =>
-          list
-            .map((t) => (t.id === id ? { ...t, status, position } : t))
-            .sort((a, b) => a.position - b.position || a.createdAt - b.createdAt),
-        () => api.moveTask({ boardId, id, status, position }),
+        (list) => moveTo(list, place),
+        () => api.moveTask({ boardId, ...place }),
       ),
     deleteTask: ({ id }: Task) =>
       optimistic(

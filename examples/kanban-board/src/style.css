@@ -299,16 +299,9 @@ button {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* With its border as far around the cards as they are apart */
-  padding: 0 7px 7px;
-  border: 1px solid transparent;
+  padding: 0 8px 8px;
   border-radius: 18px;
   background: var(--well);
-}
-
-.column--over {
-  border-color: var(--border-strong);
-  background: var(--hover);
 }
 
 .column__header {
@@ -397,8 +390,7 @@ button {
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  /* A card dropped or let go in the middle of a slide ends it */
-  transition: opacity 140ms ease, transform 200ms ease-out;
+  transition: opacity 140ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -408,16 +400,23 @@ button {
   }
 }
 
-.card--slot {
-  border-style: dashed;
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--well) 55%, var(--card));
-  box-shadow: none;
+.slot {
+  position: relative;
 }
 
-.card--slot > * {
+/* Where a held card will be */
+.slot:has(> .card--held, > .card--away)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--well) 55%, var(--card));
+}
+
+.card--away {
   opacity: 0;
-  pointer-events: none;
+  transition: none;
 }
 
 .card--held {
@@ -1123,7 +1122,7 @@ button {
     scroll-padding: 12px;
     padding: 12px;
   }
-  .board-scroll:has(.card--slot) {
+  .board-scroll:has(.card--away) {
     scroll-snap-type: none;
   }
   .column {

@@ -10,11 +10,12 @@ export {
   LIMITS,
   COLLAPSE_WHITESPACE,
   HTTP_URL,
+  moveTo,
   guestColors,
   initials,
   linkHost,
 }
-export type { Status, Priority, Task, TaskInput, TaskEditInput, Cursor, BoardPresence, CaretMeta, Peer }
+export type { Status, Priority, Task, Place, TaskInput, TaskEditInput, Cursor, Drag, BoardPresence, CaretMeta, Peer }
 
 import { guests, colors } from './guests'
 
@@ -61,15 +62,20 @@ type Task = TaskInput & {
   createdAt: number
 }
 
+/** Where a card is on the board. */
+type Place = Pick<Task, 'id' | 'status' | 'position'>
+
 /** Pointer position: `x` encodes column index plus 0..1 width fraction, `y` is CSS pixels from the column top. */
 type Cursor = { x: number; y: number }
 
-/** Ephemeral room presence shared per participant: live cursor, dragged card, and active issue editor. */
+/** Where a drop would put a card. `grab` is the point within the card that the pointer holds, until it's dropped. */
+type Drag = Place & { grab?: Cursor }
+
+/** Ephemeral room presence shared per participant: live cursor, moved cards, and active issue editor. */
 type BoardPresence = {
   cursor?: Cursor
-  draggingId?: string
-  /** The grab point within the card, or where it landed while the live query catches up. */
-  drag?: { grab: Cursor } | Pick<Task, 'id' | 'status' | 'position'>
+  /** The card in the hand, and the dropped ones that aren't saved yet. */
+  drags?: Drag[]
   editing?: { taskId: string }
 }
 
@@ -78,6 +84,15 @@ type CaretMeta = { name: string; color: string; ink: string }
 
 /** One connected participant with its display colors. */
 type Peer = { id: string; name: string; color: string; ink: string }
+
+/** The tasks in their order once a card is at `place`. */
+function moveTo(tasks: Task[], { id, status, position }: Place): Task[] {
+  const moved = tasks.map((task) => {
+    if (task.id !== id) return task
+    return { ...task, status, position }
+  })
+  return moved.sort((a, b) => a.position - b.position || a.createdAt - b.createdAt)
+}
 
 function guestColors(name: string) {
   const index = Math.max(0, guests.indexOf(name))

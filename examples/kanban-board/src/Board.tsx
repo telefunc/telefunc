@@ -1,16 +1,18 @@
 export { Board }
 
-import { DndContext, DragOverlay, useDroppable } from '@dnd-kit/core'
-import {
-  SortableContext,
-  defaultAnimateLayoutChanges,
-  useSortable,
-  verticalListSortingStrategy,
-  type AnimateLayoutChanges,
-} from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
+import { DndContext, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/core'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { STATUSES, STATUS_LABELS, LIMITS, type Peer, type Status, type Task, type TaskInput } from './board'
+import {
+  STATUSES,
+  STATUS_LABELS,
+  LIMITS,
+  moveTo,
+  type Drag,
+  type Peer,
+  type Status,
+  type Task,
+  type TaskInput,
+} from './board'
 import { Connection, RoomBar } from './RoomBar'
 import { newBoard } from './utils/openBoard'
 import { usePeople, RemoteCursors, useEditingByTask, useRoom, type Joined, type RoomStatus } from './Presence'
@@ -19,7 +21,8 @@ import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
 import { cursorAt } from './utils/cursorAt'
 import { dropAnimation, useBoardDnd } from './utils/useBoardDnd'
-import { settle, useFlipCards } from './utils/useFlipCards'
+import { useFlipCards } from './utils/useFlipCards'
+import { useOthersDrags } from './utils/useOthersDrags'
 
 type Filter = 'board' | Status
 type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
@@ -37,20 +40,33 @@ function Board({ boardId }: { boardId: string }) {
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
 
   const grab = useRef({ x: 0.5, y: 0.5 })
+  const drags = useRef<Drag[]>([])
+  const othersDrags = useOthersDrags(joined, board.tasks, board.refetch)
+  const tasks = useMemo(() => [...othersDrags.values()].reduce(moveTo, board.tasks), [board.tasks, othersDrags])
   const dnd = useBoardDnd({
-    tasks: board.tasks,
-    onStart: (id) => {
+    tasks,
+    onHold: (place, byPointer) => {
+      if (!byPointer) return tell(place.id, place)
       const cursor = cursorAt(area.current, lastPointer.current)
-      if (cursor) joined?.me.updatePresence({ cursor, draggingId: id, drag: { grab: grab.current } })
+      if (cursor) joined?.me.updatePresence({ cursor })
+      tell(place.id, { ...place, grab: grab.current })
     },
-    onMove: (task, status, position) => {
-      joined?.me.updatePresence({ draggingId: undefined, drag: { id: task.id, status, position } })
-      void runAction(() => board.moveTask(task, status, position))
+    onDrop: async (place) => {
+      tell(place.id, place)
+      await runAction(() => board.moveTask(place))
+      if (drags.current.includes(place)) tell(place.id)
     },
-    onFinish: () => joined?.me.updatePresence({ draggingId: undefined, drag: undefined }),
+    onCancel: tell,
   })
 
-  const { registerCard, registerColumn, showDrags } = useFlipCards(dnd.displayedTasks, dnd.activeId, filter)
+  /** Shows the others where a card is that this page moves. Without a `drag`, it's where the database has it. */
+  function tell(id: string, drag?: Drag) {
+    drags.current = drags.current.filter((other) => other.id !== id)
+    if (drag) drags.current.push(drag)
+    joined?.me.updatePresence({ drags: drags.current })
+  }
+
+  const holdCard = useFlipCards(area, dnd.displayedTasks, filter)
   const columns = filter === 'board' ? STATUSES : [filter]
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
   const editingTask = editing?.taskId
@@ -91,7 +107,7 @@ function Board({ boardId }: { boardId: string }) {
             roomStatus={room.status}
             onRetryRoom={room.retry}
             isBoardLoadError={board.isRefetchError}
-            onRetryBoard={board.retryLoad}
+            onRetryBoard={() => void board.refetch()}
           />
         }
       />
@@ -149,16 +165,14 @@ function Board({ boardId }: { boardId: string }) {
             if (cursor) joined?.me.updatePresence({ cursor })
           }}
           onPointerLeave={() => {
-            if (dnd.activeId === null) {
-              joined?.me.updatePresence({ cursor: undefined, draggingId: undefined, drag: undefined })
-            }
+            if (!dnd.activeTask) joined?.me.updatePresence({ cursor: undefined })
           }}
         >
           <DndContext {...dnd.dndProps} autoScroll={{ interval: 16 }}>
             {board.isLoadError ? (
               <div className="board-error" role="alert">
                 <span>Couldn't load the board. Check your connection and try again.</span>
-                <button type="button" className="button button--subtle" onClick={board.retryLoad}>
+                <button type="button" className="button button--subtle" onClick={() => void board.refetch()}>
                   Retry
                 </button>
               </div>
@@ -174,11 +188,10 @@ function Board({ boardId }: { boardId: string }) {
                     onNewTask={() => setEditing({ taskId: undefined, status })}
                     onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
                     editingByTask={editingByTask}
-                    registerCard={registerCard}
-                    registerColumn={registerColumn}
+                    othersDrags={othersDrags}
                   />
                 ))}
-                {joined && <RemoteCursors joined={joined} columns={columns} showDrags={showDrags} />}
+                {joined && <RemoteCursors joined={joined} columns={columns} holdCard={holdCard} />}
               </div>
             )}
             <DragOverlay dropAnimation={dropAnimation()}>
@@ -242,8 +255,7 @@ function Column({
   onNewTask,
   onEdit,
   editingByTask,
-  registerCard,
-  registerColumn,
+  othersDrags,
 }: {
   status: Status
   tasks: Task[]
@@ -252,21 +264,11 @@ function Column({
   onNewTask: () => void
   onEdit: (task: Task) => void
   editingByTask: ReadonlyMap<string, Peer[]>
-  registerCard: (id: string, el: HTMLElement | null) => void
-  registerColumn: (status: Status, el: HTMLElement | null) => void
+  othersDrags: ReadonlyMap<string, Drag>
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: status })
-  // The same list until its cards change: dnd-kit doesn't slide the cards of a new one.
-  const cards = tasks.map((task) => task.id).join()
-  const ids = useMemo(() => cards.split(',').filter(Boolean), [cards])
-  const cardsRef = useCallback((el: HTMLElement | null) => registerColumn(status, el), [registerColumn, status])
+  const { setNodeRef } = useDroppable({ id: status })
   return (
-    <section
-      ref={setNodeRef}
-      className={`column${isOver ? ' column--over' : ''}`}
-      data-status={status}
-      aria-label={STATUS_LABELS[status]}
-    >
+    <section ref={setNodeRef} className="column" data-status={status} aria-label={STATUS_LABELS[status]}>
       <header className="column__header">
         <span className={`status-dot status-dot--${status}`} />
         {STATUS_LABELS[status]}
@@ -282,76 +284,65 @@ function Column({
           </svg>
         </button>
       </header>
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-        <div ref={cardsRef} className="column__cards">
-          {!isLoaded
-            ? Array.from({ length: 4 }, (_, i) => (
-                <div key={i} className="card card--skeleton" aria-hidden>
-                  <div className="skeleton skeleton--code" />
-                  <div className="skeleton skeleton--title" />
-                  <div className="skeleton skeleton--desc" />
-                </div>
-              ))
-            : tasks.map((task) => (
-                <SortableCard
-                  key={task.id}
-                  task={task}
-                  editors={editingByTask.get(task.id)}
-                  onEdit={onEdit}
-                  registerCard={registerCard}
-                />
-              ))}
-          {isEmptyBoard && <p className="empty">Add your first task with the + above.</p>}
-        </div>
-      </SortableContext>
+      <div className="column__cards">
+        {!isLoaded
+          ? Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="card card--skeleton" aria-hidden>
+                <div className="skeleton skeleton--code" />
+                <div className="skeleton skeleton--title" />
+                <div className="skeleton skeleton--desc" />
+              </div>
+            ))
+          : tasks.map((task) => (
+              <BoardCard
+                key={task.id}
+                task={task}
+                editors={editingByTask.get(task.id)}
+                isHeld={othersDrags.get(task.id)?.grab !== undefined}
+                onEdit={onEdit}
+              />
+            ))}
+        {isEmptyBoard && <p className="empty">Add your first task with the + above.</p>}
+      </div>
     </section>
   )
 }
 
-/** The cards also slide where one's own drag enters or leaves their column. */
-const animateLayoutChanges: AnimateLayoutChanges = (args) => defaultAnimateLayoutChanges({ ...args, wasDragging: true })
-
-function SortableCard({
+/** A card in its slot, which stays in the list while the card is in someone's hand. */
+function BoardCard({
   task,
   editors,
+  isHeld,
   onEdit,
-  registerCard,
 }: {
   task: Task
   editors: readonly Peer[] | undefined
+  /** In someone else's hand. */
+  isHeld: boolean
   onEdit: (task: Task) => void
-  registerCard: (id: string, el: HTMLElement | null) => void
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: task.id,
-    animateLayoutChanges,
-    transition: settle,
-  })
-  const combinedRef = useCallback(
-    (el: HTMLElement | null) => {
-      setNodeRef(el)
-      registerCard(task.id, el)
-    },
-    [setNodeRef, registerCard, task.id],
-  )
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id })
+  let className = 'card'
+  if (isHeld) className = 'card card--held'
+  if (isDragging) className = 'card card--away'
   return (
-    <article
-      ref={combinedRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`card${isDragging ? ' card--slot' : ''}`}
-      aria-label={`${task.code}: ${task.title}`}
-      onClick={() => onEdit(task)}
-      {...attributes}
-      {...listeners}
-      onKeyDown={(event) => {
-        listeners?.onKeyDown(event)
-        if (event.key !== 'Enter' || event.target !== event.currentTarget || isDragging) return
-        event.preventDefault()
-        onEdit(task)
-      }}
-    >
-      <TaskCard task={task} editors={editors} />
-    </article>
+    <div ref={setNodeRef} className="slot" data-task={task.id}>
+      <article
+        className={className}
+        aria-label={`${task.code}: ${task.title}`}
+        onClick={() => onEdit(task)}
+        {...attributes}
+        {...listeners}
+        onKeyDown={(event) => {
+          listeners?.onKeyDown(event)
+          if (event.key !== 'Enter' || event.target !== event.currentTarget || isDragging) return
+          event.preventDefault()
+          onEdit(task)
+        }}
+      >
+        <TaskCard task={task} editors={editors} />
+      </article>
+    </div>
   )
 }
 

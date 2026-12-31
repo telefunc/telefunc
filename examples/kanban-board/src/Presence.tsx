@@ -4,10 +4,10 @@ export type { Joined, RoomStatus }
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import '@telefunc/room/client'
-import { STATUSES, type CaretMeta, type Cursor, type Peer, type Status } from './board'
+import { STATUSES, type CaretMeta, type Cursor, type Drag, type Peer, type Status } from './board'
 import { api } from './useBoard'
 import { recall, remember } from './utils/memory'
-import type { Drag } from './utils/useFlipCards'
+import { dragsOf } from './utils/useOthersDrags'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
 type RoomStatus = 'connecting' | 'reconnecting' | 'connected' | 'error'
@@ -141,8 +141,8 @@ function usePeople(joined?: Joined) {
 }
 
 type RemoteMeta = CaretMeta & { isConnected: boolean }
-type Box = { left: number; top: number; width: number; first: Cursor }
-type Motion = { draggingId?: string; grab?: Cursor; cursor: Cursor; x: number; y: number; initialized: boolean }
+type Box = { left: number; top: number; width: number }
+type Motion = { drags: Drag[]; cursor: Cursor; x: number; y: number; initialized: boolean }
 
 function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: number; y: number } | null {
   const index = Math.min(STATUSES.length - 1, Math.floor(cursor.x * STATUSES.length))
@@ -158,15 +158,14 @@ function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: numb
 function RemoteCursors({
   joined,
   columns,
-  showDrags,
+  holdCard,
 }: {
   joined: Joined
   columns: readonly Status[]
-  showDrags: (drags: Map<string, Drag>) => void
+  holdCard: (id: string, pointer: Cursor, grab: Cursor) => void
 }) {
   const [remotes, setRemotes] = useState<Map<string, RemoteMeta>>(new Map())
   const overlay = useRef<HTMLDivElement>(null)
-  const drops = useRef(new Map<string, Drag>())
   const motionsRef = useRef(new Map<string, Motion>())
   const elsRef = useRef(new Map<string, HTMLDivElement>())
 
@@ -186,11 +185,8 @@ function RemoteCursors({
       const next: Partial<Record<Status, Box>> = {}
       for (const column of board.querySelectorAll<HTMLElement>(':scope > [data-status]')) {
         const { offsetLeft: left, offsetTop: top, offsetWidth: width } = column
-        const cards = column.querySelector<HTMLElement>('.column__cards')
-        if (cards === null) continue
-        const first = { x: cards.offsetLeft, y: cards.offsetTop }
         const status = STATUSES.find((value) => value === column.dataset.status)
-        if (status) next[status] = { left, top, width, first }
+        if (status) next[status] = { left, top, width }
       }
       boxes = next
       schedule()
@@ -200,8 +196,6 @@ function RemoteCursors({
       const dt = Math.min(32, Math.max(0, now - last))
       last = now
       const alpha = 1 - Math.exp(-dt / CURSOR_SMOOTHING_MS)
-      const drags = new Map(drops.current)
-      drops.current.clear()
       for (const [id, motion] of motionsRef.current) {
         const el = elsRef.current.get(id)
         if (!el) continue
@@ -222,13 +216,10 @@ function RemoteCursors({
           schedule()
         }
         el.style.transform = `translate3d(${motion.x}px, ${motion.y}px, 0)`
-        const { draggingId, grab, x, y } = motion
-        if (draggingId && grab && grab.x >= 0 && grab.x <= 1 && grab.y >= 0 && grab.y <= 1) {
-          const status = STATUSES[Math.floor(motion.cursor.x * STATUSES.length)]
-          drags.set(draggingId, { x, y, grab, status })
+        for (const { id, grab } of motion.drags) {
+          if (grab && grab.x >= 0 && grab.x <= 1 && grab.y >= 0 && grab.y <= 1) holdCard(id, motion, grab)
         }
       }
-      showDrags(drags)
     }
 
     measure()
@@ -239,31 +230,16 @@ function RemoteCursors({
       for (const { participant, state } of entries) {
         if (participant.id === joined.me.id || !state.cursor) continue
         const existing = motionsRef.current.get(participant.id)
-        let draggingId
-        if (participant.isConnected) draggingId = state.draggingId
-        const drag = state.drag
-        let grab
-        if (drag && typeof drag === 'object') {
-          if ('grab' in drag) grab = drag.grab
-          else if (
-            existing?.draggingId === drag.id &&
-            STATUSES.includes(drag.status) &&
-            Number.isFinite(drag.position)
-          ) {
-            const box = boxes[drag.status]
-            if (box) drops.current.set(drag.id, { ...box.first, status: drag.status, position: drag.position })
-          }
-        }
+        let drags: Drag[] = []
+        if (participant.isConnected) drags = dragsOf(state)
         if (existing) {
-          existing.draggingId = draggingId
-          existing.grab = grab
+          existing.drags = drags
           existing.cursor = state.cursor
         } else {
           const initial = project(state.cursor, boxes)
           motionsRef.current.set(participant.id, {
             cursor: state.cursor,
-            draggingId,
-            grab,
+            drags,
             x: initial?.x ?? 0,
             y: initial?.y ?? 0,
             initialized: initial !== null,
@@ -283,10 +259,9 @@ function RemoteCursors({
       if (frame !== undefined) cancelAnimationFrame(frame)
       unsubscribe()
       motionsRef.current.clear()
-      showDrags(new Map())
       setRemotes(new Map())
     }
-  }, [joined, shownColumns, showDrags])
+  }, [joined, shownColumns, holdCard])
 
   return (
     <div ref={overlay} className="cursors" aria-hidden>
