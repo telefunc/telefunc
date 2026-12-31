@@ -59,7 +59,7 @@ export async function mountEditor(docId: string) {
 }
 ```
 
-A document is read-only on the page unless you allow edits with `Doc.allow()`.
+A document is read-only on the page unless you allow edits with `Doc.allow()`. If a rule throws `Abort(reason)`, everything the telefunction returned to that page closes with that reason.
 
 Before you delete a document, call `await Doc.close({ room: 'doc:42', name: 'text' })` with the ID of its room. It saves the last edits and closes the document for everyone. If they can't be saved, it throws, and the document stays open. `Room.close('doc:42')` does the same for all documents of a room, and closes the room too.
 

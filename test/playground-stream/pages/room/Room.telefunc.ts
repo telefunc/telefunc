@@ -295,7 +295,7 @@ async function onCreateTypedRoom(roomId: string) {
   return { room, guest: await room.join({ meta: user }) }
 }
 
-/** Each rule refuses with an `Abort()` what is forbidden, and `publish` answers `false` for what is off topic. */
+/** A ban ends the call. Other refusals leave the room open. */
 async function onOpenGuardedRoom(roomId: string) {
   const room = present(await Room.get(roomId), 'the room')
   Room.allow(room, {
@@ -303,18 +303,14 @@ async function onOpenGuardedRoom(roomId: string) {
       if (member.meta.name === 'Banned') throw Abort(`blocked join of ${member.meta.name}`)
       return true
     },
-    publish: (from, data) => {
-      if (data === 'forbidden') throw Abort(`blocked publish from ${from.meta.name}`)
-      return data !== 'off topic'
-    },
+    publish: (_from, data) => data !== 'forbidden',
     // @ts-expect-error A JavaScript rule may forget to answer.
-    send: (from, _to, data) => {
-      if (data === 'forbidden') throw Abort(`blocked send from ${from.meta.name}`)
-      if (data !== 'unanswered') return true
+    send: (_from, _to, data) => {
+      if (data !== 'unanswered') return data !== 'forbidden'
     },
     meta: async (from, meta) => {
-      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta && from.meta.status}`)
-      return true
+      if (from.meta === null) return meta.name !== 'Eve'
+      return from.meta.status !== 'here' || meta.status !== 'forbidden'
     },
     presence: (_from, presence) => presence.status !== 'forbidden',
   })
@@ -1404,7 +1400,7 @@ async function onOpenRecordingGuardRoom(roomId: string) {
         track,
       })
       if (data === 'slow') await new Promise((resolve) => setTimeout(resolve, 100))
-      if (data instanceof Uint8Array) throw Abort('no frames')
+      if (data instanceof Uint8Array) return false
       return true
     },
     send: (from, to) => {

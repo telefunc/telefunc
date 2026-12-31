@@ -153,8 +153,12 @@ function YjsDemo() {
         if (err instanceof Abort) abortValue = err.abortValue
       })
       await reader.setRights({ read: false })
-      await reader.pushFromServer()
-      await waitFor(() => reader.doc.isClosed)
+      try {
+        await reader.pushFromServer()
+      } catch (err) {
+        if (!(err instanceof Abort)) throw err
+      }
+      await waitFor(() => reader.doc.isClosed && reader.room.isClosed)
       const readerText = reader.doc.getText('content').toString()
       const { length } = errors
       setResult(JSON.stringify({ textAfterRefusal, errors: length, serverText, readerText, abortValue }))

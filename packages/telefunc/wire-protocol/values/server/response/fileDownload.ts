@@ -9,11 +9,7 @@ const fileDownloadReplacer: StreamingReplacerType<FileDownloadResponseContract, 
   prefix: SERIALIZER_PREFIX_FILE_DOWNLOAD,
   detect: isFileDownload,
   replace: (value, context) => {
-    const {
-      metadata: streamMetadata,
-      close,
-      abort,
-    } = context.sendStream(() => fileDownloadReplacer.createProducer(value))
+    const { metadata: streamMetadata, abort } = context.sendStream(() => fileDownloadReplacer.createProducer(value))
     const internal = getFileDownloadInternal(value)
     const metadata = {
       ...streamMetadata,
@@ -22,7 +18,7 @@ const fileDownloadReplacer: StreamingReplacerType<FileDownloadResponseContract, 
       lastModified: internal.lastModified,
       ...(internal.size !== undefined && internal.size >= 0 ? { size: internal.size } : {}),
     }
-    return { metadata, close, abort }
+    return { metadata, close() {}, abort }
   },
   createProducer: (value) => createStreamProducer(getFileDownloadInternal(value).stream),
 }

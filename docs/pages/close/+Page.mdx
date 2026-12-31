@@ -73,6 +73,8 @@ function Clock() {
 
 ## How to close
 
+On the server, use <Link href="/getContext#abort-and-close">`getContext().close()`</Link> to close everything a telefunction returned to the page.
+
 From the client, you can manually close a stream early with <Link href="#close"><code>close()</code></Link> — or simply stop reading: `break` out of a `for await`, `reader.cancel()` a `ReadableStream`, or `channel.close()` a channel.
 
 There's one catch-all API, `close()`, plus several <Link href="/stream">per-stream-primitive</Link> APIs.

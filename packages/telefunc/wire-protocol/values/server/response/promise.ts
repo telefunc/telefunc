@@ -13,7 +13,9 @@ const promiseReplacer: StreamingReplacerType<PromiseContract, ServerReplacerCont
   detect: (value): value is Promise<unknown> => isPromise(value),
   replace: (value, context) => {
     const { metadata, close, abort } = context.sendStream(() => createPromiseProducer(value))
-    return { metadata: isPendingCall(value) ? { ...metadata, call: true } : metadata, close, abort }
+    // It ends by itself
+    if (!isPendingCall(value)) return { metadata, close() {}, abort }
+    return { metadata: { ...metadata, call: true }, close, abort }
   },
   createProducer: createPromiseProducer,
 }
@@ -34,8 +36,7 @@ function createPromiseProducer(value: Promise<unknown>): StreamingProducer {
       if (!isPendingCall(value) || !isAsyncGenerator(result)) {
         return { done: false, value: textEncoder.encode(stringify(result)) }
       }
-      if (isCancelled) return { done: true, value: undefined }
-      generator = asyncGeneratorReplacer.createProducer(result)
+      if (!isCancelled) generator = asyncGeneratorReplacer.createProducer(result)
       // An empty chunk, which no value serializes to, tells the page that the generator's chunks follow
       return { done: false, value: new Uint8Array(0) }
     },
