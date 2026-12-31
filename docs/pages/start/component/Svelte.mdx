@@ -6,7 +6,7 @@
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 let text = $state('')
-let todos = $state<string[]>([])
+let todos = $state<{ id: number; text: string }[]>([])
 onLoad().then((loaded) => (todos = loaded))
 
 async function add(event: SubmitEvent) {
@@ -20,8 +20,8 @@ async function add(event: SubmitEvent) {
   <input bind:value={text} placeholder="What needs doing?" />
   <button>Add</button>
   <ul>
-    {#each todos as todo}
-      <li>{todo}</li>
+    {#each todos as todo (todo.id)}
+      <li>{todo.text}</li>
     {/each}
   </ul>
 </form>

@@ -457,14 +457,14 @@ Next to your component, create a file whose name ends with `.telefunc.ts`. Every
 // TodoList.telefunc.ts
 // Environment: server
 
-const todos = ['Buy milk']
+const todos = [{ id: 1, text: 'Buy milk' }]
 
 export async function onLoad() {
   return todos
 }
 
 export async function onNewTodo(text: string) {
-  todos.push(text)
+  todos.push({ id: todos.length + 1, text })
   return todos
 }
 ```

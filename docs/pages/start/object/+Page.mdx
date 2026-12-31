@@ -15,14 +15,14 @@ npm install telefunc zod
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-const todos = ['Buy milk']
+const todos = [{ id: 1, text: 'Buy milk' }]
 
 async function onLoad() {
   return todos
 }
 
 const onNewTodo = shield(z.string(), async (text) => { // [!code highlight]
-  todos.push(text)
+  todos.push({ id: todos.length + 1, text })
   return todos
 })
 
@@ -521,7 +521,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api' // [!code highlight]
 
 export default function TodoList() {
-  const [todos, setTodos] = useState<string[]>([])
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
   useEffect(() => {
     api.onLoad().then(setTodos)
   }, [])
@@ -536,7 +536,7 @@ export default function TodoList() {
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
       <ul>
-        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+        {todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}
       </ul>
     </form>
   )
@@ -554,7 +554,7 @@ import { ref } from 'vue'
 import { api } from './api' // [!code highlight]
 
 const text = ref('')
-const todos = ref<string[]>([])
+const todos = ref<{ id: number; text: string }[]>([])
 api.onLoad().then((loaded) => (todos.value = loaded))
 
 async function add() {
@@ -568,7 +568,7 @@ async function add() {
     <input v-model="text" placeholder="What needs doing?" />
     <button>Add</button>
     <ul>
-      <li v-for="todo in todos">{{ todo }}</li>
+      <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
     </ul>
   </form>
 </template>
@@ -585,7 +585,7 @@ import { api } from './api' // [!code highlight]
 
 export default function TodoList() {
   const [text, setText] = createSignal('')
-  const [todos, setTodos] = createSignal<string[]>([])
+  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
   api.onLoad().then((loaded) => setTodos(loaded))
 
   async function add(event: SubmitEvent) {
@@ -603,7 +603,7 @@ export default function TodoList() {
       />
       <button>Add</button>
       <ul>
-        <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
+        <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
       </ul>
     </form>
   )
@@ -620,7 +620,7 @@ export default function TodoList() {
 import { api } from './api' // [!code highlight]
 
 let text = $state('')
-let todos = $state<string[]>([])
+let todos = $state<{ id: number; text: string }[]>([])
 api.onLoad().then((loaded) => (todos = loaded))
 
 async function add(event: SubmitEvent) {
@@ -634,8 +634,8 @@ async function add(event: SubmitEvent) {
   <input bind:value={text} placeholder="What needs doing?" />
   <button>Add</button>
   <ul>
-    {#each todos as todo}
-      <li>{todo}</li>
+    {#each todos as todo (todo.id)}
+      <li>{todo.text}</li>
     {/each}
   </ul>
 </form>
@@ -657,8 +657,8 @@ import { api } from './api' // [!code highlight]
       <input #text placeholder="What needs doing?" />
       <button>Add</button>
       <ul>
-        @for (todo of todos.value(); track $index) {
-          <li>{{ todo }}</li>
+        @for (todo of todos.value(); track todo.id) {
+          <li>{{ todo.text }}</li>
         }
       </ul>
     </form>

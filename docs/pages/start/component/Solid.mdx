@@ -7,7 +7,7 @@ import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
   const [text, setText] = createSignal('')
-  const [todos, setTodos] = createSignal<string[]>([])
+  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
   onLoad().then((loaded) => setTodos(loaded))
 
   async function add(event: SubmitEvent) {
@@ -25,7 +25,7 @@ export default function TodoList() {
       />
       <button>Add</button>
       <ul>
-        <For each={todos()}>{(todo) => <li>{todo}</li>}</For>
+        <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
       </ul>
     </form>
   )

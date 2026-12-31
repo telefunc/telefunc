@@ -78,7 +78,7 @@ import { onLoad } from '../TodoList.telefunc'
 export default async function Page() {
   const user = await getUser(await headers())
   const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
-  return <ul>{todos.map((todo, i) => <li key={i}>{todo}</li>)}</ul>
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
 }
 ```
 
@@ -290,26 +290,83 @@ export default {
 
 ## 3. Use it in your functions
 
+Read and write your database with the user's ID. The table of to-dos has a numeric `id` that the database gives each row, the `userId` of its owner and a `text`:
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getContext } from 'telefunc' // [!code ++]
-
-const todos = ['Buy milk']
+import { Abort, getContext } from 'telefunc'
+import { db } from './prisma/db'
 
 export async function onLoad() {
-  const { user } = getContext() // [!code ++]
-  if (!user) return [] // [!code ++]
-  return todos.map((todo) => `${user.name}: ${todo}`) // [!code highlight]
+  const { user } = getContext() // [!code highlight]
+  if (!user) return []
+  return await db.orm.public.Todo.where({ userId: user.id }).all()
 }
 
 export async function onNewTodo(text: string) {
-  todos.push(text)
-  return onLoad() // [!code highlight]
+  const { user } = getContext() // [!code highlight]
+  if (!user) throw Abort()
+  await db.orm.public.Todo.create({ userId: user.id, text })
+  return onLoad()
 }
 ```
+:::
 
-Reload your page: each to-do starts with "Test user". Your server says who it is, not the page, so nobody can pretend to be someone else.
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { Abort, getContext } from 'telefunc'
+import { db } from './db'
+import { todos } from './schema'
+
+export async function onLoad() {
+  const { user } = getContext() // [!code highlight]
+  if (!user) return []
+  return await db.select().from(todos).where(eq(todos.userId, user.id))
+}
+
+export async function onNewTodo(text: string) {
+  const { user } = getContext() // [!code highlight]
+  if (!user) throw Abort()
+  await db.insert(todos).values({ userId: user.id, text })
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+import { db } from './db'
+
+export async function onLoad() {
+  const { user } = getContext() // [!code highlight]
+  if (!user) return []
+  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+}
+
+export async function onNewTodo(text: string) {
+  const { user } = getContext() // [!code highlight]
+  if (!user) throw Abort()
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  return onLoad()
+}
+```
+:::
+
+`db` comes from the setup of your ORM. If you wrote your functions in <Link href="/start/object">one object</Link>, change them there, and keep `shield()` around `onNewTodo()`.
+
+Reload your page and add a to-do: it belongs to the test user. Your server says who it is, not the page, so nobody can pretend to be someone else.
 
 Next, <Link href="/permissions">let people change only their own to-dos</Link>.

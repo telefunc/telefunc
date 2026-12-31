@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
-  const [todos, setTodos] = useState<string[]>([])
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
   useEffect(() => {
     onLoad().then(setTodos)
   }, [])
@@ -23,7 +23,7 @@ export default function TodoList() {
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
       <ul>
-        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+        {todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}
       </ul>
     </form>
   )

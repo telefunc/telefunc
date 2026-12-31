@@ -12,8 +12,8 @@ import { onLoad, onNewTodo } from './TodoList.telefunc'
       <input #text placeholder="What needs doing?" />
       <button>Add</button>
       <ul>
-        @for (todo of todos.value(); track $index) {
-          <li>{{ todo }}</li>
+        @for (todo of todos.value(); track todo.id) {
+          <li>{{ todo.text }}</li>
         }
       </ul>
     </form>

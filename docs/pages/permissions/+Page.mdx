@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Anyone can call your functions, even without opening your page. Give each to-do an owner, and let people see and change only their own.
+Anyone can call your functions, even without opening your page. So each one checks who's calling, and lets people see and change only their own to-dos.
 
 ## Write the check once{#getcontext-wrapping}
 
@@ -19,55 +19,76 @@ export function getSignedInUser() {
 }
 ```
 
-## Give each to-do an owner
-
-Replace `TodoList.telefunc.ts`. The user's ID comes from your server, never from the browser:
-
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { getSignedInUser } from './getSignedInUser'
-
-const todos: { id: string; userId: string; text: string }[] = []
-
-export async function onLoad() {
-  const user = getSignedInUser()
-  return todos.filter((todo) => todo.userId === user.id).map((todo) => todo.text) // [!code highlight]
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  todos.push({ id: crypto.randomUUID(), userId: user.id, text }) // [!code highlight]
-  return onLoad()
-}
-```
-
-`onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page. Your component stays as it is.
-
-If you wrote your functions in <Link href="/start/object">one object</Link>, change them there, and keep `shield()` around `onNewTodo()`.
-
-With a database, the user's ID goes into the query:
+In `TodoList.telefunc.ts`, each function starts with it:
 
 <Tabs choice={'orms'} />
 
 :::Choice{#Prisma}
 ```ts ts-only
-await db.orm.public.Todo.where({ userId: user.id }).all()
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code highlight]
+  return await db.orm.public.Todo.where({ userId: user.id }).all()
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code highlight]
+  await db.orm.public.Todo.create({ userId: user.id, text })
+  return onLoad()
+}
 ```
 :::
 
 :::Choice{#Drizzle}
 ```ts ts-only
-await db.select().from(todos).where(eq(todos.userId, user.id))
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
+import { todos } from './schema'
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code highlight]
+  return await db.select().from(todos).where(eq(todos.userId, user.id))
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code highlight]
+  await db.insert(todos).values({ userId: user.id, text })
+  return onLoad()
+}
 ```
 :::
 
 :::Choice{#Kysely}
 ```ts ts-only
-await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code highlight]
+  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code highlight]
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  return onLoad()
+}
 ```
 :::
+
+The user's ID comes from your server, never from the browser, so each person gets only their own to-dos. `onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page.
 
 ## Send people to your login page
 
@@ -90,30 +111,61 @@ Import it in a component that every page shows: `import './signedOut'`.
 
 ## Check what they're asking for
 
-To delete a to-do, the browser sends its ID. So `onLoad()` returns the IDs too, and `onDeleteTodo()` checks that the to-do is theirs:
+To delete a to-do, the browser sends its ID, and it can send any ID. So the query looks for the owner too:
 
+:::Choice{#Prisma}
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
 import { Abort } from 'telefunc'
 
-export async function onLoad() {
+export async function onDeleteTodo(id: number) {
   const user = getSignedInUser()
-  const mine = todos.filter((todo) => todo.userId === user.id)
-  return mine.map(({ id, text }) => ({ id, text })) // [!code highlight]
-}
-
-export async function onDeleteTodo(id: string) {
-  const user = getSignedInUser()
-  const index = todos.findIndex((todo) => todo.id === id && todo.userId === user.id)
-  if (index === -1) throw Abort() // [!code highlight]
-  todos.splice(index, 1)
+  const mine = db.orm.public.Todo.where({ id, userId: user.id }) // [!code highlight]
+  const deleted = await mine.deleteFirst()
+  if (!deleted) throw Abort()
   return onLoad()
 }
 ```
+:::
 
-Import `onDeleteTodo` next to `onNewTodo`. If you wrote your functions in one object, add `onDeleteTodo: shield(z.string(), async (id) => { … })` to it instead, and call `api.onDeleteTodo(id)`.
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { and } from 'drizzle-orm'
+import { Abort } from 'telefunc'
+
+export async function onDeleteTodo(id: number) {
+  const user = getSignedInUser()
+  const mine = and(eq(todos.id, id), eq(todos.userId, user.id)) // [!code highlight]
+  const deleted = await db.delete(todos).where(mine).returning()
+  if (deleted.length === 0) throw Abort()
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Abort } from 'telefunc'
+
+export async function onDeleteTodo(id: number) {
+  const user = getSignedInUser()
+  const mine = db.deleteFrom('todos').where('id', '=', id).where('userId', '=', user.id) // [!code highlight]
+  const { numDeletedRows } = await mine.executeTakeFirst()
+  if (numDeletedRows === 0n) throw Abort()
+  return onLoad()
+}
+```
+:::
+
+Import `onDeleteTodo` next to `onNewTodo`. If you wrote your functions in one object, add `onDeleteTodo: shield(z.number(), async (id) => { … })` to it instead, and call `api.onDeleteTodo(id)`.
 
 Show a button next to each to-do:
 
@@ -121,9 +173,7 @@ Show a button next to each to-do:
 
 :::Choice{#React}
 ```tsx ts-only
-const [todos, setTodos] = useState<{ id: string; text: string }[]>([])
-
-async function remove(id: string) {
+async function remove(id: number) {
   setTodos(await onDeleteTodo(id)) // [!code highlight]
 }
 
@@ -137,9 +187,7 @@ async function remove(id: string) {
 
 :::Choice{#Vue}
 ```ts ts-only
-const todos = ref<{ id: string; text: string }[]>([])
-
-async function remove(id: string) {
+async function remove(id: number) {
   todos.value = await onDeleteTodo(id) // [!code highlight]
 }
 ```
@@ -153,9 +201,7 @@ async function remove(id: string) {
 
 :::Choice{#Solid}
 ```tsx ts-only
-const [todos, setTodos] = createSignal<{ id: string; text: string }[]>([])
-
-async function remove(id: string) {
+async function remove(id: number) {
   setTodos(await onDeleteTodo(id)) // [!code highlight]
 }
 
@@ -171,9 +217,7 @@ async function remove(id: string) {
 
 :::Choice{#Svelte}
 ```ts ts-only
-let todos = $state<{ id: string; text: string }[]>([])
-
-async function remove(id: string) {
+async function remove(id: number) {
   todos = await onDeleteTodo(id) // [!code highlight]
 }
 ```
@@ -189,7 +233,7 @@ async function remove(id: string) {
 
 :::Choice{#Angular}
 ```ts ts-only
-async remove(id: string) {
+async remove(id: number) {
   this.todos.set(await onDeleteTodo(id)) // [!code highlight]
 }
 ```

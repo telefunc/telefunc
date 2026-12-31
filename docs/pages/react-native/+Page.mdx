@@ -28,12 +28,12 @@ import { shield } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
 import { z } from 'zod'
 
-const todos = ['Buy milk']
+const todos = [{ id: 1, text: 'Buy milk' }]
 
 const telefunctions = {
   onLoad: async () => todos,
   onNewTodo: shield(z.string(), async (text) => {
-    todos.push(text)
+    todos.push({ id: todos.length + 1, text })
     return todos
   }),
 }
@@ -66,14 +66,14 @@ import type { Telefunctions } from './server'
 const api = createClient<Telefunctions>({ url: 'http://192.168.1.20:3000/_telefunc' })
 
 export default function App() {
-  const [todos, setTodos] = useState<string[]>([])
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
   useEffect(() => {
     api.onLoad().then(setTodos)
   }, [])
 
   return (
     <View>
-      {todos.map((todo, i) => <Text key={i}>{todo}</Text>)}
+      {todos.map((todo) => <Text key={todo.id}>{todo.text}</Text>)}
     </View>
   )
 }

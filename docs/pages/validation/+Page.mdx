@@ -26,16 +26,46 @@ export const Text = z.string()
 
 In `TodoList.telefunc.ts`, wrap `onNewTodo()` in <Link href="/shield">`shield()`</Link> and pass the schema first:
 
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
 ```ts ts-only
 import { shield } from 'telefunc' // [!code ++]
 import { Text } from './Todo' // [!code ++]
 
 export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
   const user = getSignedInUser()
-  todos.push({ id: crypto.randomUUID(), userId: user.id, text })
+  await db.orm.public.Todo.create({ userId: user.id, text })
   return onLoad()
 })
 ```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+import { shield } from 'telefunc' // [!code ++]
+import { Text } from './Todo' // [!code ++]
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.insert(todos).values({ userId: user.id, text })
+  return onLoad()
+})
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+import { shield } from 'telefunc' // [!code ++]
+import { Text } from './Todo' // [!code ++]
+
+export const onNewTodo = shield(Text, async (text) => { // [!code highlight]
+  const user = getSignedInUser()
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  return onLoad()
+})
+```
+:::
 
 Your function only runs with a text that fits the schema. TypeScript knows that `text` is a string, and its spaces are already trimmed.
 
@@ -231,17 +261,47 @@ Each issue has the `message` and the `path` of the field, here `['name']`. Its `
 
 Pass one schema for each argument, in the same order:
 
+:::Choice{#Prisma}
 ```ts ts-only
 import { z } from 'zod'
 
-export const onRename = shield(z.uuid(), Text, async (id, text) => {
+export const onRename = shield(z.int(), Text, async (id, text) => {
   const user = getSignedInUser()
-  const todo = todos.find((todo) => todo.id === id && todo.userId === user.id)
-  if (!todo) throw Abort()
-  todo.text = text
+  const mine = db.orm.public.Todo.where({ id, userId: user.id })
+  const renamed = await mine.updateFirst({ text })
+  if (!renamed) throw Abort()
   return onLoad()
 })
 ```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+import { z } from 'zod'
+
+export const onRename = shield(z.int(), Text, async (id, text) => {
+  const user = getSignedInUser()
+  const mine = and(eq(todos.id, id), eq(todos.userId, user.id))
+  const renamed = await db.update(todos).set({ text }).where(mine).returning()
+  if (renamed.length === 0) throw Abort()
+  return onLoad()
+})
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+import { z } from 'zod'
+
+export const onRename = shield(z.int(), Text, async (id, text) => {
+  const user = getSignedInUser()
+  const mine = db.updateTable('todos').where('id', '=', id).where('userId', '=', user.id)
+  const { numUpdatedRows } = await mine.set({ text }).executeTakeFirst()
+  if (numUpdatedRows === 0n) throw Abort()
+  return onLoad()
+})
+```
+:::
 
 ## Other schema libraries
 

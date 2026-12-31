@@ -7,7 +7,7 @@ import { ref } from 'vue'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 const text = ref('')
-const todos = ref<string[]>([])
+const todos = ref<{ id: number; text: string }[]>([])
 onLoad().then((loaded) => (todos.value = loaded))
 
 async function add() {
@@ -21,7 +21,7 @@ async function add() {
     <input v-model="text" placeholder="What needs doing?" />
     <button>Add</button>
     <ul>
-      <li v-for="todo in todos">{{ todo }}</li>
+      <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
     </ul>
   </form>
 </template>
