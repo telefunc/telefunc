@@ -508,10 +508,11 @@
   .film-picture {
     padding: 8px;
   }
-  /* Between the screens */
+  /* Between the screens, with no arrow behind it */
   .landing .film-pause {
     top: calc(50% - 22px);
     right: 8px;
+    background: radial-gradient(closest-side, #050505 60%, transparent);
   }
   .screens {
     --scale: 0.75;
