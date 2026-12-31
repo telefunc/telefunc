@@ -1,0 +1,33 @@
+# `@telefunc/postgres`
+
+Use Postgres to share [broadcasts](https://telefunc.com/channel#broadcast) and [rooms](https://telefunc.com/room) across your Telefunc servers. This also works for [collaborative documents](https://telefunc.com/yjs) and [live queries](https://telefunc.com/live).
+
+For voice, video or a high volume of messages, use [Redis](https://telefunc.com/redis).
+
+## Install
+
+```bash
+npm install @telefunc/postgres pg
+```
+
+Call `installPostgres()` with your existing pool in each server entry before using Broadcast or Room.
+
+```ts
+import pg from 'pg'
+import { installPostgres } from '@telefunc/postgres'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+installPostgres(pool)
+```
+
+With [Postgres.js](https://github.com/porsager/postgres), install `@telefunc/postgres` and `postgres` and pass your SQL client.
+
+```ts
+import postgres from 'postgres'
+import { installPostgres } from '@telefunc/postgres'
+
+const sql = postgres(process.env.DATABASE_URL)
+installPostgres(sql)
+```
+
+See the [Postgres guide](https://telefunc.com/postgres) for connection requirements, restart recovery, errors and limits.

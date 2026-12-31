@@ -14,20 +14,20 @@ Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on 
 import { config } from 'telefunc'
 
 config.broadcast = {
-  reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis or a Durable Object (ms)
-  maxMemory: '64m',          // About how much memory messages can use: this server's with Redis, a key's on Cloudflare (at most '32m' there)
+  reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis, Postgres or a Durable Object (ms)
+  maxMemory: '64m',          // About how much memory messages can use: this server's with Redis or Postgres, a key's on Cloudflare (at most '32m' there)
   maxKeyMemory: '4m',        // The same for one key: once for its text messages, once for its binary messages
   onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
 }
 ```
 
-> A server that is disconnected from Redis, or from a key's Durable Object on Cloudflare, for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and in half of `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>, where `maxKeyMemory` is for the room's messages, for each track of each participant, and for the private messages to each participant.
+A server that is disconnected from Redis or <Link href="/postgres">Postgres</Link>, or from a key's Durable Object on Cloudflare, for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and in half of `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>, where `maxKeyMemory` is for the room's messages, for each track of each participant, and for the private messages to each participant.
 
 > On Cloudflare, the Durable Object keeps messages in memory, so if it restarts while your server still needs those messages, the affected room or channel closes.
 
-Broadcast uses your installed backend, such as <Link href="/redis" />, and works on one server by default. Use <Link href="#custom-transports">`transport`</Link> for a custom broadcast broker. To use Room alongside it, install <Link href="/redis" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>.
+Broadcast works on one server by default. To share broadcasts and rooms across servers, install <Link href="/redis" />, <Link href="/postgres" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>. For Broadcast alone, you can also use a <Link href="#custom-transports">custom transport</Link>.
 
-> If messages are lost for good, the affected page channels and room views on that server close with a `NetworkError`. For a room, the callback you pass to `room.onClose()` receives the error. For `Broadcast.subscribe()` on the server, use `onDeliveryLost` to refresh state. By default, Telefunc logs the loss.
+If messages are lost for good, the affected page channels and room views on that server close with a `NetworkError`. For a room, the callback you pass to `room.onClose()` receives the error. For `Broadcast.subscribe()` on the server, use `onDeliveryLost` to refresh state. By default, Telefunc logs the loss.
 
 <ConfigWhereServer />
 
@@ -52,4 +52,4 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 
 - <Link href="/stream/scale" />
 - <Link href="/channel" />
-- <Link href="/redis" />
+- <Link href="/room" />

@@ -29,8 +29,9 @@ class MemoryBackend implements BroadcastDriver {
   /** The order of each key subscribed here; an unsubscribed key's next
    *  publish starts above `broadcastHighest`. */
   private readonly broadcastOrder = new Map<string, OrderingInfo>()
-  /** The highest `seq` and `timestamp` a Broadcast publish was given. */
-  private readonly broadcastHighest: OrderingInfo = { seq: 0, timestamp: 0 }
+  /** The highest `seq` and `timestamp` a Broadcast publish was given. It starts at the time in
+   *  microseconds, above every `seq` from before a restart of the server. */
+  private readonly broadcastHighest: OrderingInfo = { seq: Date.now() * 1000, timestamp: 0 }
   private readonly broadcastSubs: Record<BroadcastKind, Subscribers> = { text: new Map(), binary: new Map() }
   /** Publishes from listeners, waiting for the ones before them, in publish
    *  order, and what `afterQueued()` queued. */

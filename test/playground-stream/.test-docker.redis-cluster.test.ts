@@ -1,8 +1,8 @@
 import { runLane } from './lane'
 import {
-  testRedisBroadcastCrossInstance,
+  testBroadcastCrossInstance,
   testRedisClusterReshard,
-  testRedisRoomCrossInstance,
+  testRoomCrossInstance,
 } from './pages/room/e2e-cross-instance'
 import { testRoomMetaReads } from './pages/room/e2e-test'
 
@@ -13,5 +13,5 @@ runLane({
   channel: 'sse',
   compose: 'redis-cluster',
   additionalTimeout: 5 * 60_000,
-  suites: [testRedisRoomCrossInstance, testRedisBroadcastCrossInstance, testRedisClusterReshard, testRoomMetaReads],
+  suites: [testRoomCrossInstance, testBroadcastCrossInstance, testRedisClusterReshard, testRoomMetaReads],
 })

@@ -786,20 +786,21 @@ local authority, refusal = tf_authority()
 if not authority then return refusal end
 `
 
-// A Room start read's authority and head check, which goes on only where the stored head
-// names the incarnation ARGV[1] open. It replies 'ended' where the head names it otherwise
-// or among those it replaced (closed, lapsed or recreated), and nil where it
-// doesn't, as after Redis lost its data.
+// A Room start read's authority and head check. `ended`: 1 where the stored head names the
+// incarnation ARGV[1] closed or lapsed, or among those it replaced, whose lanes' last
+// commits Redis keeps as long as their messages (`DROP_PAGE_LUA`). It replies nil where no
+// head names it, as after Redis lost its data.
 const ROOM_START_LUA = `${HEAD_PRELUDE}${AUTHORITY_LUA}
 local stored = tf_head(redis.call('GET', KEYS[1]), KEYS[1])
-local head = tf_live(stored, tf_now())
-if not head or head.state ~= 'open' or head.inc ~= ARGV[1] then
-  if not stored then return false end
-  if stored.inc == ARGV[1] then return 'ended' end
+if not stored then return false end
+local ended = 0
+if stored.inc ~= ARGV[1] then
   for _, inc in ipairs(stored.ended or {}) do
-    if inc == ARGV[1] then return 'ended' end
+    if inc == ARGV[1] then ended = 1 end
   end
-  return false
+  if ended == 0 then return false end
+elseif stored.state ~= 'open' or not tf_live(stored, tf_now()) then
+  ended = 1
 end
 `
 
@@ -808,21 +809,21 @@ end
 // reported ready, and its frames start after its lane's last commit.
 //   KEYS: [1]=head [2]=order: the order hash of an inbox or binary lane's member, or
 //   another lane's own key ARGV: [1]=inc [2]=an inbox or binary lane's key, or ''
-//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, the lane's order
-//   record or '' before its first commit}
+//   Reply: nil as ROOM_START_LUA's, else {authority, ended, the lane's order record or
+//   '' before its first commit}
 const LANE_START_LUA = `${ROOM_START_LUA}
 local mark
 if ARGV[2] == '' then mark = redis.call('GET', KEYS[2]) else mark = redis.call('HGET', KEYS[2], ARGV[2]) end
-return {authority, mark or ''}
+return {authority, ended, mark or ''}
 `
 
 // A page of a member's lanes' last commits, inbox included, read as LANE_START_LUA reads
 // one lane's, for its every-track subscription.
 //   KEYS: [1]=head [2]=the member's order hash ARGV: [1]=inc [2]=HSCAN
-//   cursor Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next
-//   cursor, {lane key, order record, ...}}}
+//   cursor Reply: nil as ROOM_START_LUA's, else {authority, ended, {next cursor,
+//   {lane key, order record, ...}}}
 const MEMBER_LANE_STARTS_LUA = `${ROOM_START_LUA}
-return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
+return {authority, ended, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
 // A page of a track's binary lanes that have a commit, read as LANE_START_LUA reads one lane,
@@ -830,7 +831,7 @@ return {authority, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SI
 // messages Redis may still keep.
 //   KEYS: [1]=head [2]=the track's lane set [3]=the lanes of who left
 //   ARGV: [1]=inc [2]=SSCAN cursor [3]=what a lane key of the track ends with
-//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {next cursor, {lane key, ...}},
+//   Reply: nil as ROOM_START_LUA's, else {authority, ended, {next cursor, {lane key, ...}},
 //   {lane key, ...}}
 const TRACK_LANES_LUA = `${ROOM_START_LUA}
 local left = {}
@@ -839,18 +840,18 @@ if ARGV[2] == '0' then
     if string.sub(lane, -#ARGV[3]) == ARGV[3] then left[#left + 1] = lane end
   end
 end
-return {authority, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
+return {authority, ended, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
 `
 
 // Each binary lane's last commit, '' for one whose member's order is gone, read as LANE_START_LUA
-// reads one lane's: a close since the lanes were listed takes every order.
+// reads one lane's.
 //   KEYS: [1]=head [2..]=each lane's member's order hash
 //   ARGV: [1]=inc [2..]=the lane keys, in KEYS's order
-//   Reply: 'ended' or nil as ROOM_START_LUA's, else {authority, {mark, ...}}
+//   Reply: nil as ROOM_START_LUA's, else {authority, ended, {mark, ...}}
 const LANE_MARKS_LUA = `${ROOM_START_LUA}
 local marks = {}
 for i = 2, #KEYS do marks[i - 1] = redis.call('HGET', KEYS[i], ARGV[i]) or '' end
-return {authority, marks}
+return {authority, ended, marks}
 `
 
 // Read once SUBSCRIBE is acknowledged: a key's frames start after its last publish.
@@ -873,15 +874,21 @@ return {authority, raw}
 // another head may come after a turn that named it. Each answers 1 where it dropped, 0
 // where the head names the incarnation.
 
-// Drops a page of the incarnation's keys, which the manifest lists.
-//   KEYS: [1]=head [2..]=the page's keys
-//   ARGV: [1]=inc
+// Drops a page of the incarnation's keys, which the manifest lists. Those that tell what each
+// lane last carried stay as long as its messages, for a server that missed the end.
+//   KEYS: [1]=head [2..n]=the keys to drop [n+1..]=the keys that stay for a while
+//   ARGV: [1]=inc [2]=n [3]=how long they stay
 // UNLINK takes a key of any type.
-const DROP_PAGE_LUA = `${HEAD_PRELUDE}
+const DROP_PAGE_LUA = `${ALLOWED_LUA}${HEAD_PRELUDE}
 ${headReadLua('KEYS[1]')}
-local head = tf_live_head(raw_head, KEYS[1], tf_now())
+local now = tf_now()
+local head = tf_live_head(raw_head, KEYS[1], now)
 if head and head.inc == ARGV[1] then return 0 end
-redis.call('UNLINK', unpack(KEYS, 2))
+local last = tonumber(ARGV[2])
+local deadline = string.format('%.0f', now + tonumber(ARGV[3]))
+for i = last + 1, #KEYS do tf_allowed('PEXPIREAT', KEYS[i], deadline) end
+if last >= 2 then redis.call('UNLINK', unpack(KEYS, 2, last)) end
+for i = last + 1, #KEYS do redis.call('PEXPIREAT', KEYS[i], deadline) end
 return 1
 `
 
@@ -1782,13 +1789,13 @@ const REDIS_COMMANDS = {
       const { key, field } = laneOrder(prefix, source, source.laneKey)
       return { keys: [headKey(prefix, source.roomId), key], argv: [source.inc, field ?? ''] }
     },
-    parse: (reply, { roomId, laneKey }): Starts | 'ended' | null => {
+    parse: (reply, { roomId, laneKey }): Starts | null => {
       if (reply === null) return null
-      if (isEnded(reply)) return 'ended'
-      const [authority, record] = twoOf(bytesList(reply))
+      const [authority, ended, mark] = list(reply)
+      const record = bytes(mark)
       const starts = new Map<string, LaneRecord>()
       if (record.byteLength > 0) starts.set('', decodeLaneOrder(record, laneWhere(roomId, laneKey)))
-      return { authority: authority.toString(), starts }
+      return { authority: bytes(authority).toString(), ended: number(ended) === 1, starts }
     },
   }),
   memberLaneStarts: command({
@@ -1803,16 +1810,12 @@ const REDIS_COMMANDS = {
     parse: (
       reply,
       { roomId },
-    ):
-      | StartRead<{
-          cursor: string
-          starts: Array<[string, LaneRecord]>
-        }>
-      | 'ended'
-      | null => {
+    ): StartRead<{
+      cursor: string
+      starts: Array<[string, LaneRecord]>
+    }> | null => {
       if (reply === null) return null
-      if (isEnded(reply)) return 'ended'
-      const [authority, page] = twoOf(list(reply))
+      const [authority, ended, page] = list(reply)
       const [cursor, fields] = twoOf(list(page))
       const starts: Array<[string, LaneRecord]> = []
       eachPair(list(fields), 0, (lane, record) => {
@@ -1821,6 +1824,7 @@ const REDIS_COMMANDS = {
       })
       return {
         authority: bytes(authority).toString(),
+        ended: number(ended) === 1,
         read: { cursor: bytes(cursor).toString(), starts },
       }
     },
@@ -1833,12 +1837,15 @@ const REDIS_COMMANDS = {
       keys: [headKey(prefix, roomId), trackLanesKey(prefix, roomId, inc, track), leftLanesKey(prefix, roomId, inc)],
       argv: [inc, cursor, `:${encodeURIComponent(track)}`],
     }),
-    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | 'ended' | null => {
+    parse: (reply): StartRead<{ cursor: string; lanes: string[] }> | null => {
       if (reply === null) return null
-      if (isEnded(reply)) return 'ended'
-      const [authority, page, left] = list(reply)
+      const [authority, ended, page, left] = list(reply)
       const [cursor, lanes] = twoOf(list(page))
-      return { authority: text(authority), read: { cursor: text(cursor), lanes: [...texts(lanes), ...texts(left)] } }
+      return {
+        authority: text(authority),
+        ended: number(ended) === 1,
+        read: { cursor: text(cursor), lanes: [...texts(lanes), ...texts(left)] },
+      }
     },
   }),
   laneMarks: command({
@@ -1864,12 +1871,12 @@ const REDIS_COMMANDS = {
       ],
       argv: [inc, ...lanes],
     }),
-    parse: (reply, { roomId, lanes }): StartRead<Array<LaneRecord | null>> | 'ended' | null => {
+    parse: (reply, { roomId, lanes }): StartRead<Array<LaneRecord | null>> | null => {
       if (reply === null) return null
-      if (isEnded(reply)) return 'ended'
-      const [authority, records] = twoOf(list(reply))
+      const [authority, ended, records] = list(reply)
       return {
         authority: bytes(authority).toString(),
+        ended: number(ended) === 1,
         read: list(records).map((record, i) => {
           const mark = bytes(record)
           if (mark.byteLength === 0) return null
@@ -1897,7 +1904,7 @@ const REDIS_COMMANDS = {
       if (record.byteLength > 0) {
         starts.set('', decodeBroadcastOrder(record, kind, `the Broadcast key '${key}'`))
       }
-      return { authority: authority.toString(), starts }
+      return { authority: authority.toString(), ended: false, starts }
     },
   }),
   keptAfter: command({
@@ -1927,10 +1934,23 @@ const REDIS_COMMANDS = {
     writes: true,
     script: scriptOf(DROP_PAGE_LUA),
     numberOfKeys: null,
-    invoke: (prefix, { roomId, inc, keys }: RoomInc & { keys: readonly string[] }) => ({
-      keys: [headKey(prefix, roomId), ...keys],
-      argv: [inc],
-    }),
+    invoke: (prefix, { roomId, inc, keys, kit }: RoomInc & { keys: readonly string[]; kit: RoomPlaneKit }) => {
+      const drop = [headKey(prefix, roomId)]
+      const keep: string[] = []
+      const order = orderKey(prefix, roomId, inc, '')
+      const member = memberOrderKey(prefix, roomId, inc, '')
+      const track = trackLanesKey(prefix, roomId, inc, '')
+      const left = leftLanesKey(prefix, roomId, inc)
+      const tellsWhatWasMissed = (key: string) => {
+        if (key.startsWith(order)) return kit.isMessageLane(kit.decodeLaneKey(key.slice(order.length)))
+        return key === left || key.startsWith(member) || key.startsWith(track)
+      }
+      for (const key of keys) {
+        if (tellsWhatWasMissed(key)) keep.push(key)
+        else drop.push(key)
+      }
+      return { keys: [...drop, ...keep], argv: [inc, String(drop.length), String(keptMsMax())] }
+    },
     parse: (reply) => reply === 1,
   }),
   dropIncarnation: command({
@@ -2313,13 +2333,6 @@ function countsArgv(counts: readonly CellCount[]): string[] {
 function besideArgv(beside: CellsBeside | undefined): [string, string, string, string] {
   if (beside === undefined) return ['', '', '', '']
   return ['1', beside.of, beside.reference, beside.target]
-}
-
-/** A start read's reply once the stored head says its incarnation ended:
- *  closed, lapsed or replaced. */
-function isEnded(reply: unknown): boolean {
-  if (Buffer.isBuffer(reply)) return reply.toString() === 'ended'
-  return reply === 'ended'
 }
 
 /** A copy, as a request may go past the call: while the client connects, on a

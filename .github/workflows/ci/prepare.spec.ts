@@ -60,6 +60,18 @@ describe('prepare()', () => {
         },
         {
           "groups": null,
+          "jobCmd": "pnpm run test:postgres-stores",
+          "jobName": "Postgres stores",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": null,
+        },
+        {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Vite",
           "jobSetups": [
@@ -210,6 +222,9 @@ describe('prepare()', () => {
               ".test-preview.channel.deno.test.ts",
               ".test-preview.room.deno.test.ts",
             ],
+            "Docker, Postgres": [
+              ".test-docker.postgres.test.ts",
+            ],
             "Docker, Redis": [
               ".test-docker.redis-room.test.ts",
               ".test-docker.redis-cluster.test.ts",
@@ -319,6 +334,14 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/playground-stream/.test-docker.binary-inline.ws.test.ts",
+            },
+            {
+              "localConfig": {
+                "ci": {
+                  "job": "Playground Stream",
+                },
+              },
+              "testFilePath": "test/playground-stream/.test-docker.postgres.test.ts",
             },
             {
               "localConfig": {
