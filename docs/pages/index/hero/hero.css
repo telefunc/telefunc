@@ -1,48 +1,302 @@
 .hero {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
   /* On a laptop and on a phone, the first view shows both screens of the film */
-  padding: clamp(18px, 4.6vh, 76px) 0 clamp(22px, 4vh, 56px);
+  padding: clamp(20px, 3.4vh, 72px) 0 clamp(24px, 3.4vh, 48px);
   text-align: center;
 }
 .hero h1 {
-  max-width: 10.6em;
-  font-size: clamp(34px, min(8.6vw, 7.4vh), 72px);
+  font-size: clamp(28px, min(8.6vw, 7.4vh), 72px);
   line-height: 1.02;
   letter-spacing: -0.045em;
 }
-.hero p {
+.hero h1 span {
+  display: block;
+}
+.landing .hero p {
   max-width: 36em;
   margin-top: clamp(12px, 2vh, 24px);
   font-size: clamp(16px, 1.45vw, 20px);
   line-height: 1.45;
   text-wrap: balance;
 }
+
+/* As high as the hero, and the same again behind the film: its middle is the film's upper edge */
+.light {
+  --rim: 247 224 24;
+  --core: 247 224 24;
+  --halo: 247 214 24;
+  --arrow: 23 22 12 / 30%;
+  --lit: 23 22 12;
+  --beam: rgb(247 224 24 / 90%);
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 50%;
+  width: 100cqw;
+  height: 200%;
+  overflow: clip;
+  translate: -50%;
+  pointer-events: none;
+}
+:root.dark .light {
+  --rim: 255 222 50;
+  --core: 247 214 24;
+  --halo: 214 140 10;
+  --arrow: 255 244 200 / 22%;
+  --lit: 247 224 24;
+  --beam: rgb(247 200 24 / 22%);
+}
+.light::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+      min(42cqw, 560px) 5%,
+      rgb(var(--rim) / 90%),
+      rgb(var(--rim) / 30%) 50%,
+      transparent
+    ),
+    radial-gradient(
+      max(34cqw, 260px) 24%,
+      rgb(var(--core) / 85%),
+      rgb(var(--core) / 62%) 25%,
+      rgb(var(--core) / 32%) 50%,
+      rgb(var(--core) / 10%) 75%,
+      transparent
+    ),
+    radial-gradient(
+      max(52cqw, 420px) 50%,
+      rgb(var(--halo) / 62%),
+      rgb(var(--halo) / 48%) 22%,
+      rgb(var(--halo) / 27%) 45%,
+      rgb(var(--halo) / 10%) 68%,
+      rgb(var(--halo) / 2.5%) 86%,
+      transparent
+    );
+}
+:root.dark .light::before {
+  opacity: 0.5;
+}
+/* The arrows point from the middle to both sides: a change goes to everyone */
+.light-side {
+  position: absolute;
+  inset: 0 0 0 50%;
+  mask: radial-gradient(
+    max(50cqw, 400px) 50% at 0 50%,
+    black 30%,
+    rgb(0 0 0 / 50%) 62%,
+    transparent
+  );
+}
+.light-side:first-child {
+  inset: 0 50% 0 0;
+  scale: -1 1;
+}
+.light-side i {
+  --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.6 8.4 15.4 13l-4.8 4.6'/%3E%3C/svg%3E");
+  position: absolute;
+  inset: 0;
+  /* None behind the text */
+  mask: var(--tile) 0 calc(50% + 13px),
+    radial-gradient(min(420px, 60cqw) 21% at 0 21%, transparent 72%, black);
+  mask-composite: intersect;
+}
+.light-side i::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(var(--arrow));
+}
+/* A wave of light, and the arrows in it: the logo's three arrowheads. It waits behind the middle. */
+.light-side::before,
+.light-side i::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 900px;
+  background: linear-gradient(56deg, var(--heads)) top / 100% 50% no-repeat,
+    linear-gradient(124deg, var(--heads)) bottom / 100% 50% no-repeat;
+  opacity: var(--wave-opacity, 0);
+  translate: var(--wave-place, -840px);
+  transition: var(--wave-transition, opacity 300ms, translate 0s 300ms);
+}
+.light-side::before {
+  --heads: transparent 300px, var(--beam) 640px, transparent 700px;
+}
+.light-side i::after {
+  --heads:
+    transparent 270px, rgb(var(--lit) / 35%) 370px, transparent 385px,
+    transparent 400px, rgb(var(--lit) / 65%) 510px, transparent 525px,
+    transparent 540px, rgb(var(--lit)) 660px, transparent 690px;
+}
+
 .landing .action {
-  --base: var(--ink);
-  margin-top: clamp(18px, 2.8vh, 34px);
-  padding: 0 26px;
-  border-radius: 13px;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 50px;
-  color: var(--ink);
-  background: var(--brand);
-  box-shadow: inset 0 0 0 1.5px var(--ink), 0 4px 0 var(--base);
-  transition: transform 120ms var(--dp-ease-out), box-shadow 120ms
-    var(--dp-ease-out);
+  --face: var(--ink);
+  --label: #fff;
+  --base: #000;
+  --rim: rgb(255 255 255 / 16%);
+  --arrows: var(--brand);
+  position: relative;
+  margin-top: clamp(20px, 3vh, 32px);
+  padding-bottom: 4px;
+  border-radius: 14px;
+  -webkit-tap-highlight-color: transparent;
 }
 :root.dark .landing .action {
+  --face: var(--brand);
+  --label: var(--ink);
   --base: #a08a00;
+  --rim: rgb(255 255 255 / 60%);
+  --arrows: var(--ink);
 }
+.action::before {
+  content: '';
+  position: absolute;
+  inset: 8px 0 0;
+  border-radius: inherit;
+  background: var(--base);
+}
+.action span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 17px 0 26px;
+  border-radius: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 52px;
+  letter-spacing: -0.01em;
+  color: var(--label);
+  background: var(--face);
+  box-shadow: inset 0 1px 0 var(--rim);
+  transition: transform 260ms var(--dp-ease-out);
+}
+.action svg {
+  width: 18px;
+  height: 14px;
+  fill: none;
+  stroke: var(--arrows);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.action path {
+  transition: transform 320ms var(--dp-ease-out), opacity 200ms;
+}
+.action path:not(:last-child) {
+  opacity: 0;
+}
+/* The arrow becomes the logo */
 @media (hover: hover) {
-  .landing .action:hover {
-    transform: translateY(-1px);
-    box-shadow: inset 0 0 0 1.5px var(--ink), 0 5px 0 var(--base);
+  .action:hover span {
+    transform: translateY(-2px);
+  }
+  .action:hover path:nth-child(1) {
+    opacity: 0.35;
+  }
+  .action:hover path:nth-child(2) {
+    opacity: 0.65;
+    transform: translateX(4.5px);
+  }
+  .action:hover path:nth-child(3) {
+    transform: translateX(9px);
   }
 }
-.landing .action:active {
+.action:active span {
   transform: translateY(3px);
-  box-shadow: inset 0 0 0 1.5px var(--ink), 0 1px 0 var(--base);
+  transition-duration: 80ms;
+}
+.landing .action:focus-visible {
+  border-radius: 14px;
+  outline: 2.5px solid var(--dp-color-heading);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero :is(h1 span, p, .action) {
+    animation: arrive 900ms var(--delay, 0ms) var(--dp-ease-out) backwards;
+  }
+  .hero h1 span + span {
+    --delay: 60ms;
+  }
+  .hero p {
+    --delay: 120ms;
+  }
+  .hero .action {
+    --delay: 160ms;
+  }
+  .light::before {
+    animation: sunrise 1200ms 100ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .light-side::before,
+  .light-side i::after {
+    animation: wave 1400ms 150ms cubic-bezier(0.35, 0.1, 0.6, 1);
+  }
+  .light-side i::before {
+    animation: appear 700ms 500ms backwards;
+  }
+  /* The film is a dark screen first, and then its picture comes on */
+  .hero + .film {
+    animation: rise 1100ms var(--dp-ease-out) backwards;
+  }
+  /* The browser paints the text first, and what can't be seen yet right after it */
+  .light {
+    animation: wait 1ms 100ms backwards;
+  }
+  .hero + .film > * {
+    animation: appear 700ms 500ms backwards, wait 1ms 100ms backwards;
+  }
+
+  /* The button sends a wave, too */
+  .hero:has(.action:is(:hover, :focus-visible)) .light {
+    --wave-opacity: 1;
+    --wave-place: 50cqw;
+    --wave-transition: translate 1400ms cubic-bezier(0.35, 0.1, 0.6, 1);
+  }
+}
+/* The text is there from the first moment, and the light reaches it */
+@keyframes arrive {
+  from {
+    opacity: 0.16;
+    transform: translateY(18px);
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(40px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wait {
+  from {
+    visibility: hidden;
+  }
+}
+@keyframes sunrise {
+  from {
+    opacity: 0;
+    transform: scaleY(0.3);
+  }
+}
+@keyframes wave {
+  from {
+    opacity: 0;
+  }
+  32%,
+  to {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(calc(840px + 50cqw));
+  }
 }
