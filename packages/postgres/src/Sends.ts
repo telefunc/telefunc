@@ -2,7 +2,7 @@ export { Sends, MAX_BYTES, assertSize }
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
-  BackendError,
+  type BackendError,
   NotRunError,
   unansweredWrite,
   ChannelOverflowError,
@@ -13,7 +13,7 @@ import {
   type Deferred,
 } from 'telefunc/__internal'
 import type { CommitResult } from '@telefunc/room/backend'
-import { failure, transient, type Connection } from './Connection.js'
+import { transient, type Connection } from './Connection.js'
 import type { Kind, Subscriptions } from './Subscriptions.js'
 
 const MAX_BYTES = 28 * 1024 * 1024
@@ -33,6 +33,7 @@ type Waiting = {
   answer: Deferred<CommitResult>
   madeAt: number
   until?: number
+  firstError?: NotRunError
 }
 
 type Kept = { key: string; token: string; bytes: number; until: number }
@@ -80,6 +81,7 @@ class Sends {
   }
 
   private async flush(): Promise<void> {
+    const evicted: string[] = []
     while (this.waiting.length) {
       const first = this.waiting[0]
       if (!first) break
@@ -87,7 +89,6 @@ class Sends {
       let count = 0
       const channels = new Set<string>()
       for (const item of this.waiting) {
-        if (first.until !== item.until) break
         if (first.reliable !== item.reliable || (count && bytes + item.bytes > 1024 * 1024)) break
         for (const route of item.frame.channels) channels.add(route)
         bytes += item.bytes
@@ -96,24 +97,22 @@ class Sends {
       const batch = this.waiting.splice(0, count)
       try {
         await this.subscriptions.beforeSend(channels)
-        const results = await this.publish(batch, first)
+        const results = await this.publish(batch, first.reliable, evicted)
+        if (!results) continue
         for (const [i, result] of results.entries()) batch[i]?.answer.resolve(result)
       } catch (error) {
         for (const item of batch) item.answer.reject(error)
       }
+      evicted.length = 0
       this.waitingBytes.release(bytes)
     }
     this.busy = false
   }
 
-  private async publish(batch: Waiting[], { reliable, madeAt, until }: Waiting): Promise<CommitResult[]> {
+  private async publish(batch: Waiting[], reliable: boolean, evicted: string[]): Promise<CommitResult[] | void> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
     let unanswered: BackendError | undefined
-    if (until === undefined && this.outage && reconnectTimeout && performance.now() >= this.outage.expiresAt(madeAt)) {
-      throw failure(null)
-    }
-    const evicted: string[] = []
     if (reliable && reconnectTimeout) this.keep(batch, evicted)
     const frames = JSON.stringify(batch.map((item) => item.frame))
     const args = [this.connection.server, number, frames, String(reconnectTimeout), JSON.stringify(evicted)]
@@ -125,14 +124,38 @@ class Sends {
         this.connection.collectLater()
         return results
       } catch (error) {
-        if (!(error instanceof BackendError)) throw error
-        if (!(error instanceof NotRunError)) unanswered ??= error
+        if (!transient(error) || !reliable) throw unanswered ?? error
         this.outage ??= new Outage()
-        const left = (until ?? this.outage.expiresAt(madeAt)) - performance.now()
-        if (!transient(error) || !reliable || left <= 0) throw unanswered ?? error
-        await sleep(Math.min(this.outage.nextDelay(), left))
+        const outage = this.outage
+        if (!unanswered && error instanceof NotRunError) return this.retry(batch, outage, error)
+        // Postgres may have committed the statement. Only the same batch number can recover its answers.
+        unanswered ??= error
+        const until = Math.min(...batch.map((item) => item.until ?? outage.expiresAt(item.madeAt)))
+        const left = until - performance.now()
+        if (left <= 0) throw unanswered
+        await sleep(Math.min(outage.nextDelay(), left))
       }
     }
+  }
+
+  private async retry(batch: Waiting[], outage: Outage, error: NotRunError): Promise<void> {
+    const now = performance.now()
+    let next = Infinity
+    const retry = []
+    for (const item of batch) {
+      item.firstError ??= error
+      const until = item.until ?? outage.expiresAt(item.madeAt)
+      if (until <= now) {
+        item.answer.reject(item.firstError)
+        this.waitingBytes.release(item.bytes)
+      } else {
+        retry.push(item)
+        next = Math.min(next, until)
+      }
+    }
+    if (!retry.length) return
+    this.waiting.unshift(...retry)
+    await sleep(Math.min(outage.nextDelay(), next - now))
   }
 
   // The newest messages fit first. A message leaves both budgets when either one fills.
@@ -140,6 +163,7 @@ class Sends {
     const { reconnectTimeout, maxMemory, maxKeyMemory } = getBroadcastConfig()
     const now = performance.now()
     for (const { frame, bytes } of batch) {
+      if (frame.keep) continue
       const size = bytes - WaitingBytes.overhead + 128
       if (size > maxKeyMemory || size > maxMemory) continue
       const key = frame.name + frame.kind
