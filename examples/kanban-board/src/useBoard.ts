@@ -69,11 +69,13 @@ function useBoard(boardId: string) {
     createTask(task: TaskInput) {
       const id = newTaskId()
       const now = Date.now()
+      let code = 'SL-…'
+      if (tasks.some((row) => row.code.startsWith('TF-'))) code = 'TF-…'
       return optimistic(
         (list) =>
           list.some((row) => row.id === id)
             ? list
-            : [...list, { ...task, id, boardId, code: 'TF-…', position: now, createdAt: now }],
+            : [...list, { ...task, id, boardId, code, position: now, createdAt: now }],
         () => api.createTask({ boardId, id, task }),
       )
     },

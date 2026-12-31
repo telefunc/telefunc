@@ -75,7 +75,7 @@ function starterTasks(boardId: string): Task[] {
   return launch.map(([status, title, assignee, priority, tag, description = ''], i) => ({
     boardId,
     id: crypto.randomUUID(),
-    code: `TF-${101 + i}`,
+    code: `SL-${101 + i}`,
     title,
     description,
     status,

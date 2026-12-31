@@ -12,7 +12,7 @@ import { newTaskDoc, readTaskText } from './taskDoc'
 
 type TaskDb = ReturnType<typeof liveDrizzle<ReturnType<typeof drizzle>>>
 
-/** Atomically enforces the per-board task cap and allocates the next `TF-<n>` code in a single D1 statement. */
+/** Atomically enforces the per-board task cap and allocates the board’s next code in a single D1 statement. */
 async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskInput): Promise<void> {
   const now = Date.now()
   const inserted = await db.all<{ id: string }>(sql`
@@ -20,11 +20,11 @@ async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskIn
     SELECT
       ${id},
       ${boardId},
-      'TF-' || (
+      CASE WHEN MAX(code GLOB 'TF-[0-9]*') THEN 'TF-' ELSE 'SL-' END || (
         COALESCE(
           MAX(
             CASE
-              WHEN code GLOB 'TF-[0-9]*' AND NOT SUBSTR(code, 4) GLOB '*[^0-9]*'
+              WHEN code GLOB '[A-Z][A-Z]-[0-9]*' AND NOT SUBSTR(code, 4) GLOB '*[^0-9]*'
               THEN CAST(SUBSTR(code, 4) AS INTEGER)
             END
           ),
