@@ -836,7 +836,8 @@ button {
   min-height: 92px;
   max-height: 220px;
   overflow-y: auto;
-  padding: 8px 10px;
+  /* Room for the name over a caret in the first line */
+  padding: 18px 10px 8px;
   font-size: 14px;
   line-height: 1.5;
   outline: none;
