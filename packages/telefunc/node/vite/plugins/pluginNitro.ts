@@ -7,6 +7,7 @@ import type { Plugin, ResolvedConfig, ViteBuilder } from 'vite'
 import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toPosixPath } from '../../../utils/path.js'
+import { getExtensions } from '../../shared/extensionImports.js'
 import { TELEFUNC_FILE_RE, TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
 import vitest from '../../angular/vitest.js'
 
@@ -84,8 +85,7 @@ function pluginNitro(): NitroPlugin[] {
           if (chunk === undefined) return
           assert(dir)
           const entry = toPosixPath(path.resolve(dir, chunk.fileName))
-          // Nitro drops imports used only for their side effects.
-          const source = `import * as entry from ${JSON.stringify(entry)}; export default () => entry`
+          const source = getNitroPluginSource([entry, ...getExtensions(config.root).server])
           if (analog) {
             this.emitFile({ type: 'asset', fileName: 'telefunc/plugins/telefunc.mjs', source })
             return
@@ -97,6 +97,13 @@ function pluginNitro(): NitroPlugin[] {
       },
     },
   ]
+}
+
+// Nitro drops imports used only for their side effects.
+function getNitroPluginSource(modules: string[]) {
+  const names = modules.map((_, i) => `module${i}`)
+  const imports = modules.map((id, i) => `import * as ${names[i]} from ${JSON.stringify(id)};`)
+  return [...imports, `export default () => [${names.join(', ')}]`].join('\n')
 }
 
 // Analog scans each additional API directory for Nitro plugins, relative to the workspace.
