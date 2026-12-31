@@ -344,8 +344,13 @@
     gap: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .stack {
+    display: grid;
+    grid-template-columns: minmax(26%, max-content) 1fr;
+  }
   .stack > div {
-    grid-template-columns: 26% 1fr;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     padding-block: 12px;
     font-size: 14px;
   }
@@ -354,11 +359,16 @@
     height: 16px;
   }
   .stack dt {
+    padding-right: 8px;
     line-height: 44px;
   }
   .landing .stack a {
     gap: 8px;
-    height: 44px;
+    min-height: 44px;
+    height: auto;
+    padding-right: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .landing .comparison table,
   .landing .comparison thead th {
