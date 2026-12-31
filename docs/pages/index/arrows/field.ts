@@ -6,7 +6,7 @@ import { type Beam, type Wave, getBeam, getLook } from './light'
 import { getMark } from './mark'
 import { type Moment, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
-import { type Swell, createGlow, createOpening, createSend, getSwell } from './swell'
+import { type Swell, createSwell } from './swell'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
@@ -29,12 +29,11 @@ type Field = {
 }
 type FieldWindow = { draw(): void; close(): void }
 type Picture = { element: Element; getMoment: () => Moment; isResting: boolean }
-/** Where arrows are. `getPlace` tells how much room one has there, and how visible it is without any light. */
+/** Where arrows are. `getPlace` tells how much room one has there, how visible it is at rest, and the light that passes. */
 type Area = {
   box: Box
   ink: Ink
-  waves: Wave[]
-  getPlace(x: number, y: number): { room: number; rest: number; mark: number }
+  getPlace(x: number, y: number): { room: number; rest: number; mark: number; beam: Beam }
 }
 
 function createField(): Field {
@@ -50,13 +49,12 @@ function createField(): Field {
     const target = { x: 0, y: 0, strength: 0 }
     let press: { x: number; y: number; at: number } | undefined
     let swell: Swell | undefined
-    if (!isStill.matches) swell = createOpening(canvas)
+    const hero = page.querySelector('.hero')
     let scale = 1
     let cell = CELL
     let middle = 0
     let inks = new Map<Element, Ink>()
     let frame = 0
-    const getGlow = createGlow()
 
     const resize = () => {
       const { clientWidth, clientHeight } = canvas
@@ -89,24 +87,19 @@ function createField(): Field {
       return light
     }
 
-    const drawArrows = ({ box, ink, waves, getPlace }: Area, now: number) => {
+    const drawArrows = ({ box, ink, getPlace }: Area, now: number) => {
       context.save()
-      clipTo(context, box, scale)
+      context.setTransform(scale, 0, 0, scale, 0, 0)
+      context.beginPath()
+      context.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+      context.clip()
       for (let y = getFirst(cell / 2, box.top, cell); y < box.bottom + cell; y += cell) {
         for (let x = getFirst(middle, box.left, cell); x < box.right + cell; x += cell) {
-          const { room, rest, mark } = getPlace(x, y)
+          const { room, rest, mark, beam } = getPlace(x, y)
           if (room === 0) continue
           const light = getLight(x, y, now)
-          let beam = STILL
-          let part = 1
-          if (waves.length > 0) beam = getBeam(x, y, waves)
-          if (swell) {
-            const passing = getSwell(swell, x, y, now)
-            part = passing.part
-            if (passing.strength > beam.strength) beam = passing
-          }
           const look = getLook(rest + (ink.lightAlpha - rest) * light, mark, light, beam)
-          const alpha = look.alpha * room * part
+          const alpha = look.alpha * room
           if (alpha < 0.004) continue
           const [dx, dy] = [look.dx * look.scale * scale, look.dy * look.scale * scale]
           context.setTransform(dx, dy, -dy, dx, x * scale, y * scale)
@@ -114,15 +107,6 @@ function createField(): Field {
           ink.stamp(context, look.color)
         }
       }
-      context.restore()
-    }
-    /** The light of a swell, behind the arrows */
-    const drawGlow = (box: Box, ink: Ink, now: number) => {
-      if (!swell) return
-      context.save()
-      clipTo(context, box, scale)
-      context.globalCompositeOperation = 'destination-over'
-      context.drawImage(getGlow(swell, ink.glow, now), 0, 0, innerWidth, innerHeight)
       context.restore()
     }
 
@@ -134,13 +118,12 @@ function createField(): Field {
       picture.isResting = waves.length === 0
       const ink = getInk(picture.element)
       const { box: gap, getEdge } = getGap(screens)
-      const now = performance.now()
-      const box = picture.element.getBoundingClientRect()
-      context.resetTransform()
-      context.clearRect(box.left * scale, box.top * scale, box.width * scale, box.height * scale)
-      const getPlace = (x: number, y: number) => ({ room: getEdge(x, y), rest: 0.2 * ink.alpha, mark: 0 })
-      drawArrows({ box: gap, ink, waves, getPlace }, now)
-      drawGlow(box, ink, now)
+      context.setTransform(scale, 0, 0, scale, 0, 0)
+      context.clearRect(gap.left, gap.top, gap.right - gap.left, gap.bottom - gap.top)
+      const getPlace = (x: number, y: number) => {
+        return { room: getEdge(x, y), rest: 0.2 * ink.alpha, mark: 0, beam: getBeam(x, y, waves) }
+      }
+      drawArrows({ box: gap, ink, getPlace }, performance.now())
     }
     const draw = (now: number) => {
       const { clientWidth, clientHeight } = canvas
@@ -148,20 +131,20 @@ function createField(): Field {
       const ink = getInk(canvas)
       const lines = getBoxes(page, TEXTS, clientHeight, getLines)
       const contents = [...lines, ...getBoxes(page, BLOCKS, clientHeight, getRow)]
-      // Behind the headline, the arrows are seen only in the light.
-      const [hero] = getBoxes(page, '.hero', clientHeight, getRow)
+      const heroBottom = hero?.getBoundingClientRect().bottom ?? 0
       let shift = DRIFT * scrollY
       if (isStill.matches) shift = 0
       const getPlace = (x: number, y: number) => {
         const room = getRoom(x, y, contents)
-        if (room === 0 || (hero && y < hero.bottom)) return { room, rest: 0, mark: 0 }
+        // Behind the headline, the arrows are seen only in the light.
+        if (y < heroBottom) return { room, rest: 0, mark: 0, beam: swell?.getBeam(x, y, now) ?? STILL }
         const mark = getMark(x - shift, y, clientWidth, clientHeight)
-        return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark }
+        return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark, beam: STILL }
       }
-      context.resetTransform()
-      context.clearRect(0, 0, canvas.width, canvas.height)
-      drawArrows({ box, ink, waves: [], getPlace }, now)
-      drawGlow(box, ink, now)
+      context.setTransform(scale, 0, 0, scale, 0, 0)
+      context.clearRect(0, 0, clientWidth, clientHeight)
+      swell?.drawGlow(context, ink.glow, now)
+      drawArrows({ box, ink, getPlace }, now)
       for (const picture of pictures) {
         picture.isResting = false
         drawPicture(picture)
@@ -175,7 +158,7 @@ function createField(): Field {
       pointer.y += (target.y - pointer.y) * 0.12
       pointer.strength += (target.strength - pointer.strength) * 0.08
       if (press && now - press.at > 1000 * RIPPLE_SECONDS) press = undefined
-      if (swell && now > swell.end) swell = undefined
+      if (swell?.isOver(now)) swell = undefined
       draw(now)
       const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
       if (press || swell || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
@@ -195,12 +178,13 @@ function createField(): Field {
       press = { x: clientX, y: clientY, at: performance.now() }
       wake()
     }
-    const send = ({ target }: Event) => {
-      if (isStill.matches || swell || !(target instanceof Element)) return
-      const button = target.closest('.action')
-      if (!button) return
-      swell = createSend(button)
+    const sweep = () => {
+      if (isStill.matches || swell || !hero) return
+      swell = createSwell(hero)
       wake()
+    }
+    const send = ({ target }: Event) => {
+      if (target instanceof Element && target.closest('.action')) sweep()
     }
     const hidePointer = () => {
       target.strength = 0
@@ -219,7 +203,7 @@ function createField(): Field {
     theme.observe(document.documentElement, { attributeFilter: ['class'] })
     const size = new ResizeObserver(resize)
     size.observe(canvas)
-    wake()
+    sweep()
     return () => {
       cancelAnimationFrame(frame)
       events.abort()
@@ -242,11 +226,4 @@ function createField(): Field {
 /** The first of the places `origin`, `origin + step`, … that is at `from` or right before it */
 function getFirst(origin: number, from: number, step: number) {
   return origin + Math.floor((from - origin) / step) * step
-}
-
-function clipTo(context: CanvasRenderingContext2D, { left, top, right, bottom }: Box, scale: number) {
-  context.setTransform(scale, 0, 0, scale, 0, 0)
-  context.beginPath()
-  context.rect(left, top, right - left, bottom - top)
-  context.clip()
 }

@@ -1,121 +1,94 @@
-export { createGlow, createOpening, createSend, getSwell }
+export { createSwell }
 export type { Swell }
 
-import { smooth } from '../film/time'
+import { clamp, smooth } from '../film/time'
 import type { Beam } from './light'
 
-/** The logo's three arrowheads, on their way from a place to both sides */
+/** A sweep of light behind the headline, and in it the logo's three arrowheads, to both sides */
 type Swell = {
-  x: number
-  y: number
-  start: number
-  end: number
-  /** In pixels a second */
-  speed: number
-  /** How far from its start it is seen, or everywhere, with no arrows ahead of it yet */
-  reach: number | 'everywhere'
-  /** How long the light behind its tip is */
-  tail: number
+  isOver(now: number): boolean
+  /** The light on an arrow */
+  getBeam(x: number, y: number, now: number): Beam
+  /** The light behind the arrows. It is soft, so a small picture is enough. */
+  drawGlow(context: CanvasRenderingContext2D, color: string, now: number): void
 }
 
+const SECONDS = 1.9
 /** How far an arrowhead's arms stay behind its tip, as in the logo */
 const SLOPE = 0.62
 const HEADS = [1, 0.65, 0.35]
-const HEAD_GAP = 130
+const HEAD_GAP = 140
+/** How long the light behind the tip is */
+const TAIL = 460
+/** How soft its front is */
+const FRONT = 130
 /** How many pixels of the page one of the light's has */
 const GLOW_SIZE = 8
 
-type Pen = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
-
-/** The first one: it leaves the arrows behind it */
-function createOpening({ clientWidth, clientHeight }: Element): Swell {
-  const [x, y] = [clientWidth / 2, clientHeight * 0.42]
+/** It starts at the middle of the hero's lower edge, where the film hides it. */
+function createSwell(hero: Element): Swell {
   const start = performance.now()
-  const speed = 1000
-  const tail = getTail()
-  const seconds = (x + SLOPE * (clientHeight - y) + tail) / speed
-  return { x, y, start, end: start + 1000 * seconds, speed, reach: 'everywhere', tail }
-}
+  const { left, width, bottom, height } = hero.getBoundingClientRect()
+  const [x, y] = [left + width / 2, bottom]
+  const reach = Math.max(innerWidth / 2, 400)
+  const getAge = (now: number) => (now - start) / SECONDS / 1000
+  // It answers at once, and slows down on its way.
+  const getTip = (now: number) => Math.sin((clamp(getAge(now)) * Math.PI) / 2) * (reach + 2 * HEAD_GAP + TAIL)
 
-/** The one of a button */
-function createSend(button: Element): Swell {
-  const { left, top, width, height } = button.getBoundingClientRect()
-  const start = performance.now()
-  const [x, y] = [left + width / 2, top + height / 2]
-  return { x, y, start, end: start + 1500, speed: 1100, reach: 760, tail: getTail() }
-}
-
-/** Short enough that the page is never all yellow */
-function getTail() {
-  return Math.min(420, 0.35 * innerWidth)
-}
-
-/** The light on an arrow, and how much of the arrow is there */
-function getSwell({ start, speed, reach, ...from }: Swell, x: number, y: number, now: number): Beam & { part: number } {
-  const [dx, dy] = [x - from.x, y - from.y]
-  const behind = getTip(start, speed, now) - Math.abs(dx) - SLOPE * Math.abs(dy)
-  let strength = 0
-  for (const [i, head] of HEADS.entries()) {
-    const inHead = behind - HEAD_GAP * i
-    strength = Math.max(strength, head * smooth(0, 24, inHead) * (1 - smooth(40, 96, inHead)))
-  }
-  // The arrows to its left point left while they are lit.
-  let way = 1
-  if (dx < 0) way = -1
-  if (reach === 'everywhere') return { strength: 0.9 * strength, dx: 1, dy: 0, part: smooth(0, 90, behind) }
-  const far = smooth(0.4 * reach, reach, Math.hypot(dx, 1.4 * dy))
-  return { strength: 0.9 * strength * (1 - far), dx: way, dy: 0, part: 1 }
-}
-
-/** The light that it travels in. It is soft, so a small picture is enough. */
-function createGlow() {
-  const canvas = new OffscreenCanvas(1, 1)
+  const canvas = new OffscreenCanvas(Math.ceil(innerWidth / GLOW_SIZE), Math.ceil(bottom / GLOW_SIZE))
   const pen = canvas.getContext('2d')
-  return ({ x, y, start, end, speed, reach, tail }: Swell, color: string, now: number) => {
-    if (!pen) return canvas
-    canvas.width = Math.ceil(innerWidth / GLOW_SIZE)
-    canvas.height = Math.ceil(innerHeight / GLOW_SIZE)
+  const drawGlow = (context: CanvasRenderingContext2D, color: string, now: number) => {
+    if (!pen) return
+    const tip = getTip(now)
+    const normal = 1 + SLOPE ** 2
+    pen.resetTransform()
+    pen.clearRect(0, 0, canvas.width, canvas.height)
     pen.scale(1 / GLOW_SIZE, 1 / GLOW_SIZE)
-    const tip = getTip(start, speed, now)
-    pen.globalAlpha = 1 - smooth(start + 0.55 * (end - start), end, now)
-    fillAround(pen, x, y, tip - tail, tip, [
-      [0, 'transparent'],
-      [0.7, '#000'],
-      [1, 'transparent'],
-    ])
-    pen.globalAlpha = 1
+    pen.translate(x, y)
+    pen.globalCompositeOperation = 'source-over'
+    for (const way of [-1, 1]) {
+      const [dx, dy] = [way / normal, -SLOPE / normal]
+      const band = pen.createLinearGradient(
+        dx * (tip - TAIL),
+        dy * (tip - TAIL),
+        dx * (tip + FRONT),
+        dy * (tip + FRONT),
+      )
+      band.addColorStop(0, 'transparent')
+      band.addColorStop(TAIL / (TAIL + FRONT), '#000')
+      band.addColorStop(1, 'transparent')
+      pen.fillStyle = band
+      pen.fillRect(0, 0, way * innerWidth, -y)
+    }
+    // Only near the place it comes from
     pen.globalCompositeOperation = 'source-in'
-    if (reach !== 'everywhere') {
-      const near = pen.createRadialGradient(0, 0, 0, 0, 0, reach)
-      near.addColorStop(0.1, '#000')
-      near.addColorStop(1, 'transparent')
-      pen.fillStyle = near
-      pen.save()
-      pen.translate(x, y)
-      pen.scale(1, 1 / 1.9)
-      pen.fillRect(-2 * innerWidth, -4 * innerHeight, 4 * innerWidth, 8 * innerHeight)
-      pen.restore()
-    }
+    pen.scale(reach, height)
+    const near = pen.createRadialGradient(0, 0, 0, 0, 0, 1)
+    near.addColorStop(0.3, '#000')
+    near.addColorStop(0.62, 'rgb(0 0 0 / 50%)')
+    near.addColorStop(1, 'transparent')
+    pen.fillStyle = near
+    pen.fillRect(-9, -9, 18, 18)
     pen.fillStyle = color
-    pen.fillRect(0, 0, innerWidth, innerHeight)
-    return canvas
+    pen.fillRect(-9, -9, 18, 18)
+    context.drawImage(canvas, 0, 0, canvas.width * GLOW_SIZE, canvas.height * GLOW_SIZE)
   }
-}
 
-function getTip(start: number, speed: number, now: number) {
-  return (speed * Math.max(0, now - start)) / 1000
-}
-
-/** Fills the page with a gradient from one distance to the other. The lines of one distance are arrowheads to both sides. */
-function fillAround(pen: Pen, x: number, y: number, from: number, to: number, stops: [place: number, color: string][]) {
-  const length = 1 + SLOPE ** 2
-  for (const way of [-1, 1]) {
-    for (const height of [-1, 1]) {
-      const [dx, dy] = [way / length, (height * SLOPE) / length]
-      const gradient = pen.createLinearGradient(x + dx * from, y + dy * from, x + dx * to, y + dy * to)
-      for (const [place, color] of stops) gradient.addColorStop(place, color)
-      pen.fillStyle = gradient
-      pen.fillRect(x, y, way * innerWidth, height * innerHeight)
-    }
+  return {
+    isOver: (now) => getAge(now) > 1,
+    getBeam(arrowX, arrowY, now) {
+      const [dx, dy] = [arrowX - x, arrowY - y]
+      const behind = getTip(now) - Math.abs(dx) - SLOPE * Math.abs(dy)
+      let strength = 0
+      for (const [i, head] of HEADS.entries()) {
+        const inHead = behind - HEAD_GAP * i
+        strength = Math.max(strength, head * smooth(0, 24, inHead) * (1 - smooth(40, 100, inHead)))
+      }
+      // The arrows to its left point left while they are lit.
+      let way = 1
+      if (dx < 0) way = -1
+      return { strength: strength * (1 - smooth(0.3, 1, Math.hypot(dx / reach, dy / height))), dx: way, dy: 0 }
+    },
+    drawGlow,
   }
 }

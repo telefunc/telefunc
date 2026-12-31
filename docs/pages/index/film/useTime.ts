@@ -22,8 +22,7 @@ type Film = {
 function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isHeld = false }: Film) {
   const [time, setTime] = useState(start)
   const [isPaused, setIsPaused] = useState(false)
-  // Both screens are in view
-  const isActive = useActive(ref, 0.7)
+  const isActive = useActive(ref, 0.01)
 
   useEffect(() => {
     const moment = new URLSearchParams(location.search).get('film')
