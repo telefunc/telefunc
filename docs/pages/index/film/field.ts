@@ -3,7 +3,7 @@ export type { Field, Signal }
 
 import { type Look, type Wave, WAVE_SECONDS, getLook, getMark } from './light'
 import type { Point } from './places'
-import { clamp, lerp } from './time'
+import { lerp } from './time'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
@@ -11,7 +11,6 @@ const CELL = 26
 const EDGE = 10
 /** The name above a screen */
 const BAR = 40
-const INTRO = 1500
 /** How many colors there are from ink to light */
 const COLORS = 17
 /** The side of an arrow's stamp */
@@ -31,8 +30,6 @@ function createField(
   // A WebGL canvas makes the browser wait for the graphics card in every frame.
   const context = canvas.getContext('2d')
   if (!context) return
-  const still = matchMedia('(prefers-reduced-motion: reduce)')
-  const opened = performance.now()
   let screens: Box[] = []
   let arrows: Arrow[] = []
   let stamps = createStamps(1)
@@ -57,21 +54,12 @@ function createField(
     const lit = signals.filter(({ at }) => time >= at && time < at + WAVE_SECONDS)
     // Nothing moves until the next signal
     if (isResting && lit.length === 0) return
-    let intro = clamp((performance.now() - opened) / INTRO)
-    if (still.matches) intro = 1
-    isResting = lit.length === 0 && intro === 1
-
-    const { clientWidth, clientHeight } = canvas
+    isResting = lit.length === 0
     const waves = lit.map((signal) => getWave(signal, time - signal.at, screens))
-    // The first wave of light spreads from under the headline, and leaves the arrows behind it
-    let spread = Infinity
-    if (intro < 1) spread = intro * (Math.hypot(clientWidth, clientHeight) * 0.75 + 420)
     context.resetTransform()
     context.clearRect(0, 0, canvas.width, canvas.height)
     for (const { x, y, mark } of arrows) {
-      const fromMiddle = Math.hypot(x - clientWidth / 2, (y - clientHeight * 0.42) * 1.25)
-      const look = getLook(x, y, mark, waves, spread - fromMiddle)
-      if (look.alpha < 0.01) continue
+      const look = getLook(x, y, mark, waves)
       context.globalAlpha = look.alpha
       place(context, x, y, scale, look)
       const color = Math.round(look.light * (COLORS - 1)) * stamps.height

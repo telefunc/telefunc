@@ -38,11 +38,9 @@ function getMark(x: number, y: number, width: number, height: number) {
   return smooth(0, 0.2, part) * (1 - smooth(0.45, 0.65, part)) * (1 - (2 - head) * 0.34)
 }
 
-/** How an arrow looks while the waves pass it. `passed` is how far the first light of the page is behind it. */
-function getLook(x: number, y: number, mark: number, waves: Wave[], passed: number): Look {
-  const isThere = smooth(0, 90, passed)
-  let light = 0.75 * isThere * Math.exp(-Math.max(passed - 60, 0) / 120)
-  let growth = 0
+/** How an arrow looks while the waves pass it */
+function getLook(x: number, y: number, mark: number, waves: Wave[]): Look {
+  let light = 0
   let [left, up, down] = [0, 0, 0]
   for (const wave of waves) {
     const along = (x - wave.x) * wave.dx + (y - wave.y) * wave.dy
@@ -55,15 +53,13 @@ function getLook(x: number, y: number, mark: number, waves: Wave[], passed: numb
     left = Math.max(left, -wave.dx * turn)
     up = Math.max(up, -wave.dy * turn)
     down = Math.max(down, wave.dy * turn)
-    if (own <= light) continue
-    light = own
-    growth = own
+    light = Math.max(light, own)
   }
   return {
-    alpha: lerp(INK * (0.2 + 1.3 * mark), 1, light) * isThere,
+    alpha: lerp(INK * (0.2 + 1.3 * mark), 1, light),
     light: smooth(0, 0.3, light),
     // The arrows of the mark are larger, so it lies in front of the others
-    scale: 0.84 + 0.36 * mark + 0.45 * growth,
+    scale: 0.84 + 0.36 * mark + 0.45 * light,
     angle: Math.PI * left + (Math.PI / 2) * (down - up),
   }
 }
