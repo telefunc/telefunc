@@ -632,11 +632,14 @@ class Links {
   private goAgain(line: Line, entry: Entry, lasting: Lasting): void {
     const now = performance.now()
     const until = entry.options?.retryUntil ?? Infinity
-    if (now >= until) return this.rejectEntry(entry, unreachableError(line.target.name, true))
+    line.outage ??= new Outage()
+    if (now >= until) {
+      this.expire(line)
+      return this.rejectEntry(entry, unreachableError(line.target.name, true))
+    }
     lasting.mayHaveRun = true
     const before = line.again.findLastIndex((other) => (other.lasting?.number ?? 0) < lasting.number)
     line.again.splice(before + 1, 0, entry)
-    line.outage ??= new Outage()
     // Replies can arrive out of order. An earlier frame can bring the next attempt forward.
     const pending = line.retry
     if (pending && (before >= 0 || pending.at <= until)) return
@@ -645,20 +648,23 @@ class Links {
     const at = Math.min(next, until)
     const retry = () => {
       line.retry = undefined
-      this.expire(line)
+      this.expire(line, line.again[0])
       this.pump(line)
     }
     line.retry = { timer: setTimeout(retry, Math.ceil(at - now)), at }
   }
 
   /** Rejects what waited for its target as long as it may. */
-  private expire(line: Line): void {
+  private expire(line: Line, retry?: Entry): void {
     const { outage, target } = line
     if (outage === null) return
-    for (const entry of [...waitingOf(line)]) {
+    const now = performance.now()
+    for (const entry of waitingOf(line)) {
       const { lasting } = entry
-      if (entry.options?.retryUntil !== undefined) continue
-      if (lasting === undefined || outage.expiresAt(lasting.madeAt) > performance.now()) continue
+      if (!lasting) continue
+      const until = entry.options?.retryUntil
+      if (until !== undefined && entry === retry) continue
+      if ((until ?? outage.expiresAt(lasting.madeAt)) > now) continue
       this.shift(line, entry)
       this.rejectEntry(entry, unreachableError(target.name, lasting.mayHaveRun))
     }
