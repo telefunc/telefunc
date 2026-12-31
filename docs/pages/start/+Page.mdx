@@ -116,11 +116,14 @@ npm install telefunc
 ```ts ts-only
 // next.config.ts
 
-import withTelefunc from 'telefunc/next'
+import type { NextConfig } from 'next'
+import withTelefunc from 'telefunc/next' // [!code ++]
 
-export default withTelefunc({
-  // Your Next.js settings
-})
+const nextConfig: NextConfig = {
+  // Your settings stay here
+}
+
+export default withTelefunc(nextConfig) // [!code ++]
 ```
 
 ```ts ts-only
