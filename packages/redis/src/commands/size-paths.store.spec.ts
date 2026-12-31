@@ -10,9 +10,7 @@ import { Room } from '@telefunc/room'
 import {
   cellSelection,
   getRoomPlane,
-  type CommitOptions,
   type CommitResult,
-  type CommitTarget,
   type OperationResult,
   type OperationArgs,
   type OperationName,
@@ -75,51 +73,43 @@ async function acknowledged(
   const bob = await room.join({ meta: { name: 'bob' } })
   alice.listen(reply)
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const { direct } = getRoomPlane()
-  const commit = direct.commitLane.bind(direct)
+  const { commitLane } = RedisRoomDriver.prototype
   const frameHeld = Promise.withResolvers<void>()
   const carried = Promise.withResolvers<{ bytes: string; settled: unknown }>()
   let sender: unknown = 'pending'
   const settledSender = () => until(async () => sender !== 'pending', 30_000)
-  vi.spyOn(direct, 'commitLane').mockImplementation(
-    async (target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> => {
-      if (target.lane.kind !== 'inbox' || target.lane.member !== bob.id) return commit(target, payload, opts)
-      const bytes = Buffer.from(payload).toString()
-      if (frame === 'lost') {
-        carried.resolve({ bytes, settled: 'lost' })
-        return { kind: 'stale-cell', key: 'the row lost the frame' }
-      }
-      await frameHeld.promise
-      return commit(target, payload, opts).then(
-        (result) => {
-          carried.resolve({ bytes, settled: result.kind === 'accepted' ? 'committed' : result.kind })
-          return result
-        },
-        (error: unknown) => {
-          carried.resolve({ bytes, settled: told(error) })
-          throw error
-        },
-      )
-    },
-  )
-  if (sendFails) {
-    // The DM's own commit goes through the call's store, which reaches the driver.
-    const driverCommit = RedisRoomDriver.prototype.commitLane
-    vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
-      this: RedisRoomDriver,
-      target: CommitTarget,
-      payload: Uint8Array,
-      opts?: CommitOptions,
-    ): Promise<CommitResult> {
-      const committed = await driverCommit.call(this, target, payload, opts)
-      if (target.lane.kind !== 'inbox' || target.lane.member !== alice.id || committed.kind !== 'accepted')
-        return committed
-      // Fails once the reply's frame was committed.
+  vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
+    this: RedisRoomDriver,
+    ...args: Parameters<RedisRoomDriver['commitLane']>
+  ): Promise<CommitResult> {
+    const [target, payload] = args
+    if (target.lane.kind !== 'inbox' || target.lane.member !== bob.id) {
+      const committed = await commitLane.call(this, ...args)
+      if (!sendFails || target.lane.kind !== 'inbox' || target.lane.member !== alice.id) return committed
+      if (committed.kind !== 'accepted') return committed
       await carried.promise
       await sleep(200)
       throw new Error('Test: the send fails after its reply')
-    })
-  }
+    }
+    const bytes = Buffer.from(payload).toString()
+    if (frame === 'lost') {
+      carried.resolve({ bytes, settled: 'lost' })
+      return { kind: 'stale-cell', key: 'the row lost the frame' }
+    }
+    await frameHeld.promise
+    return commitLane.call(this, ...args).then(
+      (result) => {
+        let settled = 'committed'
+        if (result.kind !== 'accepted') settled = result.kind
+        carried.resolve({ bytes, settled })
+        return result
+      },
+      (error: unknown) => {
+        carried.resolve({ bytes, settled: told(error) })
+        throw error
+      },
+    )
+  })
   const run = RedisRoomDriver.prototype.runOperation
   const storeHeld = Promise.withResolvers<void>()
   vi.spyOn(RedisRoomDriver.prototype, 'runOperation').mockImplementation(async function <N extends OperationName>(
@@ -193,18 +183,20 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   vi.spyOn(console, 'error').mockImplementation(() => {})
   // A first DM, so bob's inbox has a seq of its own to skip past.
   await alice.send(bob.id, 'before')
-  const { direct } = getRoomPlane()
-  const commit = direct.commitLane.bind(direct)
-  vi.spyOn(direct, 'commitLane').mockImplementation(
-    async (target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> => {
-      const isReply =
-        target.lane.kind === 'inbox' &&
-        target.lane.member === bob.id &&
-        Buffer.from(payload.subarray(0, 16)).toString() === '{"__r":"dm-ack",'
-      return isReply ? { kind: 'stale-cell', key: 'the row lost the frame' } : commit(target, payload, opts)
-    },
-  )
-  const { reads } = direct
+  const { commitLane } = RedisRoomDriver.prototype
+  vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
+    this: RedisRoomDriver,
+    ...args: Parameters<RedisRoomDriver['commitLane']>
+  ): Promise<CommitResult> {
+    const [target, payload] = args
+    const isReply =
+      target.lane.kind === 'inbox' &&
+      target.lane.member === bob.id &&
+      Buffer.from(payload.subarray(0, 16)).toString() === '{"__r":"dm-ack",'
+    if (isReply) return { kind: 'stale-cell', key: 'the row lost the frame' }
+    return commitLane.call(this, ...args)
+  })
+  const { reads } = getRoomPlane().direct
   const pages = reads.readCellPages.bind(reads)
   let repliesRead = false
   vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix, beside) => {
