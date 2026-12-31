@@ -375,6 +375,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     // Text ingestion comes up before any stub exists.
     try {
       await store.ready(this.replica.tailChanged(this))
+      this.tail?.startLease()
     } catch (error) {
       this.tailExpired()
       throw error
