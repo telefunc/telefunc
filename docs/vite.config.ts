@@ -2,6 +2,8 @@ import type { Plugin, UserConfig } from 'vite'
 
 const config: UserConfig = {
   plugins: [linkLlmsTxt()],
+  // All icons of a row come with the page
+  build: { assetsInlineLimit: 8192 },
 }
 export default config
 
