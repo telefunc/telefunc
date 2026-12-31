@@ -1,0 +1,21 @@
+import { Link } from '@brillout/docpress'
+import { ConfigWhereServer } from '../../components'
+
+**Environment**: server  
+**Type**: `boolean | { dev?: boolean; prod?: boolean }{:ts}`  
+**Default**: `true{:ts}`
+
+Whether Telefunc <Link href="/shield">checks</Link> what the client sends by the TypeScript types of your telefunctions.
+
+For example, if you already validate the arguments yourself:
+
+```ts
+// Environment: server
+
+import { config } from 'telefunc'
+
+// Don't check arguments by their TypeScript types
+config.shield = false
+```
+
+<ConfigWhereServer />

@@ -20,7 +20,7 @@ Find the dependency that installs the other version:
 npm ls telefunc
 ```
 
-With pnpm, run `pnpm why telefunc`.
+> With pnpm, run `pnpm why telefunc`.
 
 Update that dependency to a version that uses the same Telefunc version as your app.
 
@@ -34,6 +34,6 @@ If there isn't one, set `overrides` in the `package.json` at the root of your pr
 }
 ```
 
-The value `$telefunc` stands for the version of `telefunc` that this `package.json` depends on. If it doesn't depend on `telefunc`, write the version instead.
+> The value `$telefunc` stands for the version of `telefunc` that this `package.json` depends on. If it doesn't depend on `telefunc`, write the version instead.
 
-With pnpm, set [pnpm's `overrides`](https://pnpm.io/settings/dependency-resolution#overrides) instead.
+> With pnpm, set [pnpm's `overrides`](https://pnpm.io/settings/dependency-resolution#overrides) instead.

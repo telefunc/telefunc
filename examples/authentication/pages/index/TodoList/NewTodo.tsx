@@ -19,8 +19,8 @@ function NewTodo({ onTodoListUpdate }: { onTodoListUpdate: (todoItems: TodoItem[
       <button
         type="button"
         onClick={async () => {
-          const todoItems = await onClear()
-          onTodoListUpdate(todoItems)
+          await onClear()
+          onTodoListUpdate([])
           focusInput()
         }}
       >

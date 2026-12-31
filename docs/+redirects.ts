@@ -1,44 +1,18 @@
 export { redirects }
 
+import type { Config } from 'vike/types'
 import type { HeadingsURL } from './headings'
+import { checkType } from './utils/checkType'
 
-// A redirect's target must be an existing page
-type Target = HeadingsURL | `${HeadingsURL}#${string}`
+// Use TypeScript to check whether redirect targets point to an existing page
+type RemoveHash<T extends string> = T extends `${infer Path}#${string}` ? Path : T
+type RedirectsURL = RemoveHash<(typeof redirects)[keyof typeof redirects]>
+checkType<HeadingsURL>(0 as any as RedirectsURL)
 
 const redirects = {
-  '/remix': '/start',
-  '/next': '/start',
-  '/angular': '/start',
-  '/server-integration': '/authentication',
-  '/httpHeaders': '/config#headers',
+  '/remix': '/react-router',
+  '/httpHeaders': '/headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
-  '/initial-page-data': '/best-practices#ssr',
-  '/transformer': '/how-it-works',
-  '/RPC': '/schemaless#rpc',
-  '/RPC-vs-GraphQL-REST': '/schemaless',
-  '/event-based': '/best-practices',
-  '/abort-vs-error': '/error-handling#error-flows',
-  '/form-validation': '/validation',
-  '/multiple-clients': '/createClient',
   '/tanstack-query': '/live#tanstack-query',
-  '/room-config': '/room-methods#timeouts',
-  '/telefuncUrl': '/config#telefuncurl',
-  '/headers': '/config#headers',
-  '/fetch': '/config#fetch',
-  '/maxPayloadSize': '/config#maxpayloadsize',
-  '/shield-config': '/config#shield',
-  '/log': '/config#log',
-  '/disableNamingConvention': '/config#disablenamingconvention',
-  '/root': '/best-practices#keep-it-next-to-its-component',
-  '/telefuncFiles': '/start/object',
-  '/vite-plugin': '/start',
-  '/webpack-plugin': '/start',
-  '/babel-plugin': '/start/object',
-  '/nuxt': '/start',
-  '/svelte-kit': '/start',
-  '/react-router': '/start',
-  '/vike': '/start',
-  '/install': '/start/object',
-  '/initial-data': '/best-practices#ssr',
-} satisfies Record<string, Target>
+} as const satisfies Config['redirects']

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Link } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
 
 export { ReadingRecommendation }
 

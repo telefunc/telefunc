@@ -1,63 +1,22 @@
 export { config as default }
 
-import type { Config } from '@gemstack/docpress'
+import type { Config } from '@brillout/docpress'
 import logo from './icons/telefunc.svg'
 import iconNode from './icons/runtime/node.svg'
 import iconExpress from './icons/runtime/express.svg'
 import iconBun from './icons/runtime/bun.svg'
 import iconDeno from './icons/runtime/deno.svg'
 import iconCloudflare from './icons/runtime/cloudflare.svg'
-import iconAngular from './pages/index/stack/angular.svg'
-import iconAstro from './pages/index/stack/astro.svg'
-import iconNext from './pages/index/stack/nextdotjs.svg'
-import iconNuxt from './pages/index/stack/nuxt.svg'
-import iconReactRouter from './pages/index/stack/reactrouter.svg'
-import iconSolid from './pages/index/stack/solid.svg'
-import iconSvelte from './pages/index/stack/svelte.svg'
-import iconTanStack from './pages/index/stack/tanstack.svg'
-import iconVike from './pages/index/stack/vike.svg'
-import iconVite from './pages/index/stack/vite.svg'
 import { categories, headings, headingsDetached } from './headings'
 import { PROJECT_VERSION } from './utils/PROJECT_VERSION.js'
-import './theme.css'
-
-const headHtml = `<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
-<style>
-@font-face {
-  font-family: 'Instrument Sans';
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('/fonts/instrument-sans.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-weight: 400 700;
-  font-display: swap;
-  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
-}
-html:root {
-  --dp-font-sans: 'Instrument Sans', 'Inter Fallback', sans-serif;
-  --dp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-/* Phones: code stays readable, and long lines scroll */
-@media (width <= 820px) {
-  html .doc-page pre { --code-font-scale: 0.9; }
-}
-/* Tablets: the logo on the left, the menu on the right */
-@media (450px < width <= 1016px) {
-  html .nav-head-content > :is(.nav-head-logo, .nav-head-start) { flex-grow: 1; }
-  html .nav-head-content > .nav-head-menu-toggle { padding-right: 20px; }
-}
-</style>`
 
 const config: Config = {
-  headHtml,
   name: 'Telefunc',
   darkMode: true,
   tocProgress: true,
   version: PROJECT_VERSION,
   url: 'https://telefunc.com',
-  tagline: 'Build realtime apps with simple functions.',
+  tagline: 'Remote Functions.',
   logo,
 
   github: 'https://github.com/telefunc/telefunc',
@@ -76,22 +35,8 @@ const config: Config = {
 
   umamiId: 'd03d0873-19dc-42c4-a250-cf8500171a9e',
 
+  // Globally-synced runtime toggle (used by /Telefunc).
   choices: {
-    frameworks: {
-      choices: [
-        { name: 'Vike', icon: iconVike, iconMono: true },
-        { name: 'Nuxt', icon: iconNuxt, iconMono: true },
-        { name: 'Solid', icon: iconSolid, iconMono: true },
-        { name: 'TanStack Start', icon: iconTanStack, iconMono: true },
-        { name: 'SvelteKit', icon: iconSvelte, iconMono: true },
-        { name: 'Astro', icon: iconAstro, iconMono: true },
-        { name: 'React Router', icon: iconReactRouter, iconMono: true },
-        { name: 'Next.js', icon: iconNext, iconMono: true },
-        { name: 'Angular', icon: iconAngular, iconMono: true },
-        { name: 'Vite', icon: iconVite, iconMono: true },
-      ],
-      default: 'Vike',
-    },
     runtime: {
       choices: [
         { name: 'Node', icon: iconNode },
@@ -101,22 +46,6 @@ const config: Config = {
         { name: 'Cloudflare', icon: iconCloudflare },
       ],
       default: 'Node',
-    },
-    uiFrameworks: {
-      choices: ['React', 'Vue', 'Solid', 'Svelte', 'Angular'],
-      default: 'React',
-    },
-    orms: {
-      choices: ['Prisma', 'Drizzle', 'Kysely'],
-      default: 'Prisma',
-    },
-    databases: {
-      choices: ['Postgres', 'SQLite', 'Cloudflare D1'],
-      default: 'Postgres',
-    },
-    schemas: {
-      choices: ['Zod', 'Valibot', 'ArkType'],
-      default: 'Zod',
     },
   },
 

@@ -15,5 +15,4 @@ const onNewTodo = shield(TodoItemShield, async function (todoItemNew): Promise<T
 async function onClear() {
   const user = getUser()
   TodoModel.deleteAll(user.id)
-  return TodoModel.getAll(user.id)
 }

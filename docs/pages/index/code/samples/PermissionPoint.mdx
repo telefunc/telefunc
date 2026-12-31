@@ -1,7 +1,0 @@
-```ts ts-only hide-menu
-export async function onLoadTasks() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  return await db.orm.public.Task.where({ team: user.team }).all().live()
-}
-```

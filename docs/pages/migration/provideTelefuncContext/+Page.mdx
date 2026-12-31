@@ -1,4 +1,4 @@
-import { Link } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
 
 When using `provideTelefuncContext()`, you must now call your telefunction inside the `provideTelefuncContext()` callback:
 
@@ -10,6 +10,8 @@ const { todoItems } = await onLoadTodoItems() // [!code --]
 // @docpress-replace todoItemsDedupe todoItems
 const { todoItemsDedupe } = await provideTelefuncContext(context, () => onLoadTodoItems()) // [!code ++]
 ```
+
+See: <Link href="/provideTelefuncContext" />
 
 ## See also
 

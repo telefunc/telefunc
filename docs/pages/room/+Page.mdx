@@ -1,8 +1,11 @@
-import { Link, RepoLink } from '@gemstack/docpress'
+import { Link, RepoLink, Warning } from '@brillout/docpress'
+import { TelefuncStreamBeta } from '../../components'
 
-Use a room to show who's on a page, let people chat or share their cursors. Everyone who opens the same room sees the same participants.
+**Environment**: server & client.
 
-You can see one running in the <Link href="/demos/kanban">Kanban demo</Link>.
+<TelefuncStreamBeta />
+
+Use `Room` for chat, game lobbies, and collaboration. A room gives you a participant list, group and private messages, and audio and video tracks.
 
 ## Install
 
@@ -10,34 +13,32 @@ You can see one running in the <Link href="/demos/kanban">Kanban demo</Link>.
 npm install @telefunc/room
 ```
 
-If you use Telefunc without a plugin, as with React Native, also <Link href="/start/object#add-on-packages">import the package yourself</Link>.
+> Telefunc's plugin loads Room from your app's `package.json`. If you use another dependency layout, add `import '@telefunc/room/client'` to your client entry. On Cloudflare, follow the <Link href="/stream/cloudflare#setup">Workers setup</Link> and add `import '@telefunc/room/server'` to the Worker entry if the plugin can't discover it.
 
 ## Create and join a room
 
-Open the room on the server, say what the page can do in it, and return it:
+Return a room from a telefunction:
 
-```ts ts-only
+```ts
 // Lobby.telefunc.ts
 // Environment: server
 
 import { Room } from '@telefunc/room'
 
 type RoomMeta = { topic?: string }
-type MemberMeta = { name: string }
+type MemberMeta = { name: string; status?: string }
 type Message = { text: string }
 type Presence = { cursor?: { x: number; y: number } }
 
 export async function onGetLobby() {
-  const room = await Room.getOrCreate<
-    RoomMeta, MemberMeta, Message, Presence
-  >('lobby')
-  Room.allow(room, { join: true, publish: true, presence: true, meta: true })
+  const room = await Room.getOrCreate<RoomMeta, MemberMeta, Message, Presence>('lobby')
+  Room.allow(room, { join: true, publish: true, meta: true })
   return room
 }
 ```
 
-```ts
-// Lobby.ts
+```js
+// Lobby.js
 // Environment: client
 
 import { onGetLobby } from './Lobby.telefunc'
@@ -49,164 +50,363 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Open the page in a second tab, and the first one prints `Alice hello` again.
+Call `join()` to participate, or just subscribe to watch. `Room.allow()` <Link href="#control-who-can-join-and-post">says what the page may do</Link>: here, join, publish and choose its own metadata. For a working app, see <RepoLink path="/examples/room" />.
 
-The four types describe your room. The <Link href="/shield#typescript-automatic">Telefunc plugin</Link> makes your server check what the browser sends against them. Here, nobody can join without a `name`.
+> Use <Link href="/install">Telefunc's server setup</Link> on a server that keeps connections open.
 
-## Show who's here
+## Show who's in the room
 
-```tsx
-// Lobby.tsx
+Use `room.snapshot()` for the current participants and `room.onChange()` to update the view. In React:
+
+```jsx
+// Lobby.jsx
 // Environment: client
 
 import { useSyncExternalStore } from 'react'
-import type { onGetLobby } from './Lobby.telefunc'
 
-type Lobby = Awaited<ReturnType<typeof onGetLobby>>
-
-export function Members({ room }: { room: Lobby }) {
+function Members({ room }) {
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
   return (
     <ul>
       {participants.map((p) => (
-        <li key={p.id}>
-          {p.meta.name}
-          {!p.isConnected && ' (reconnecting)'}
-        </li>
+        <li key={p.id}>{p.meta.name}{p.isConnected ? '' : ' (reconnecting)'}</li>
       ))}
     </ul>
   )
 }
 ```
 
-Read the list with `room.snapshot()` and follow it with `room.onChange()`. Someone who loses their connection stays in the list while Telefunc <Link href="/channel#reconnection">reconnects</Link>.
+Snapshots show participant fields as of the read. Compare participants by `id`. A participant stays in the list while reconnecting. Use `room.onJoin()` and `room.onLeave()` for individual events.
 
-## Show everyone's cursor
+> A listener returns a function that removes it. Pass `{ signal }` after the callback to remove several listeners with one `AbortController`. In server listeners, use values captured from the telefunction's `getContext()` call.
 
-Use the `me` you got from `room.join()` to share the latest cursor position with `updatePresence()`:
+## Update your name or status
+
+```js
+// Lobby.js
+// Environment: client
+
+await me.updateMeta({ status: 'away' })
+await me.setMeta({ name: 'Alice', status: 'online' })
+```
+
+Use `updateMeta()` to change selected fields (`undefined` removes an optional field) and `setMeta()` to replace them. Set the room's own metadata with `Room.setMeta()` or `Room.updateMeta()` on the server, and read it with `room.meta`.
+
+Let a page choose its metadata, when it joins and later, with `meta: true` in `Room.allow()`.
+
+## Send a message to everyone
+
+Subscribe on the room to see everyone's messages, or on a participant to see their messages:
+
+```js
+// Lobby.js
+// Environment: client
+
+const follow = (member) => member.subscribe(({ text }) => showMessage(member.meta.name, text))
+for (const member of room.getParticipants()) follow(member)
+room.onJoin(follow)
+
+await me.publish({ text: 'hello' })
+```
+
+> Join with `selfDelivery: false` to skip your own publishes. To read default-track messages and binary frames in a loop, use `for await (const { type, data, info } of room.messages())`.
+
+Use a named track for updates with their own audience, such as a game's moves. Where only the latest value matters, set `lossy: true`:
+
+```js
+// Match.js
+// Environment: client
+
+room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'ship' })
+onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
+```
+
+> A replaced publish shares the newer publish's result. On Cloudflare, a lossy publish dropped before commit rejects with `RoomError` code `PUBLISH_DROPPED`.
+
+For cursors and selections, use <Link href="#show-cursors-and-selections">presence</Link>.
+
+## Show cursors and selections
+
+Share fast-changing state, such as your cursor, selection or typing status, with `me.updatePresence()`. Call it as often as you like: the room sends the latest value about 30 times a second. Let a page share it with `presence: true` in `Room.allow()`.
 
 ```js
 // Board.js
 // Environment: client
 
-board.addEventListener('pointermove', ({ clientX, clientY }) => {
-  me.updatePresence({ cursor: { x: clientX, y: clientY } })
-})
-
-room.onPresence((people) => {
-  const others = people.filter(({ participant }) => participant.id !== me.id)
-  drawCursors(others.map(({ participant, state }) => [participant.meta.name, state.cursor]))
-})
+board.addEventListener('pointermove', (e) => me.updatePresence({ cursor: { x: e.clientX, y: e.clientY } }))
+board.addEventListener('pointerleave', () => me.updatePresence({ cursor: undefined }))
+room.onPresence((presence) => drawCursors(presence))
 ```
 
-Call it on every move: the room sends the latest value about 30 times a second. It works just as well for a selection, or for "Ana is typing".
+Your listener gets the presence available on this page as `{ participant, state }` entries, then updates as participants' presence, metadata or connection changes. Entries follow the participant list. Presence changes don't fire `room.onChange()`.
 
-## Decide what people can do{#control-who-can-join-and-post}
+Follow one participant with `participant.onPresence()` to receive just their updates. While they reconnect, use `isConnected` to dim their cursor:
 
-A page can do only what you allow. In an app with accounts, join on the server, so that nobody can pretend to be someone else:
+```jsx
+// Board.jsx
+// Environment: client
 
-```ts ts-only
-// Chat.telefunc.ts
-// Environment: server
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
-import { Abort, getContext } from 'telefunc'
-import { Room } from '@telefunc/room'
+function Cursors({ room }) {
+  const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
+  return participants.map((participant) => <Cursor key={participant.id} participant={participant} />)
+}
 
-export async function onJoinChat(roomId: string) {
-  const { user } = getContext()
-  if (!user || !(await canRead(user, roomId))) throw Abort()
-
-  const room = await Room.getOrCreate(roomId)
-  Room.allow(room, {
-    presence: true,
-    publish: (_from, message) => !isSpam(message),
-  })
-  const me = await room.join({ identity: user.id, meta: { name: user.name } })
-  return { room, me }
+function Cursor({ participant }) {
+  const [state, setState] = useState(null)
+  useEffect(() => participant.onPresence(setState), [participant])
+  if (!state?.cursor) return null
+  return <Arrow name={participant.meta.name} dimmed={!participant.isConnected} {...state.cursor} />
 }
 ```
 
-Check permissions with `identity`, which your server sets. Give the page `meta: true` only if it can choose its own details, both when it joins and when it changes them.
+Use `updatePresence()` to change selected fields (`undefined` removes an optional field), `setPresence()` to replace them, and `setPresence(null)` to remove your presence.
 
-Each <Link href="/room-methods#room-allow-permissions">permission</Link> can be `true` or a function that returns `true` to allow the action.
+Your own entry is included (skip `participant.id === me.id` to hide your own cursor). Read it with `me.presence`.
+
+> Share up to 4 KiB per participant, serialized. Larger values throw.
+
+## Check the types
+
+Pass your types to `Room.get()`, `Room.create()` or `Room.getOrCreate()`, as in <Link href="#create-and-join-a-room">the first example</Link>. What a page sends is checked against them, just like telefunction arguments (see <Link href="/shield" />): the messages it publishes, its presence and its metadata. A page can't join without the metadata your type requires.
 
 ## Send a private message
 
-Add `send: true` to `Room.allow()`, then pick someone from the people in the room:
+Use `me.send()` with a participant or its ID, and let a page send with `send: true` in `Room.allow()`. The recipient reads it with `me.listen()`:
 
-```ts
-// Lobby.ts
+```js
+// Lobby.js
 // Environment: client
 
 me.listen((message, { from }) => showPrivateMessage(from?.meta.name, message))
-
 const other = room.getParticipants().find((p) => p.id !== me.id)
-if (other) await me.send(other, 'Shall we start?')
+if (other) await me.send(other, 'Meet me in the lobby')
 ```
 
-To get an answer back, pass `{ ack: true }`. It's whatever the other side's `listen()` callback returns:
+Pass `{ ack: true }` to wait for a reply. The recipient's listener returns the reply. Other listeners can observe by returning `undefined`.
 
 ```js
 // Game.js
 // Environment: client
 
-// The other player
-me.listen((move) => {
-  if (isLegal(move)) return 'ok'
-  return 'illegal'
-})
+// Receiver
+me.listen((move) => (isLegal(move) ? 'ok' : 'illegal'))
 
-// You
-const answer = await me.send(opponent, { move: 'e4' }, { ack: true })
+// Sender
+const other = room.getParticipants().find((p) => p.id !== me.id)
+if (other) console.log(await me.send(other, { move: 'e4' }, { ack: true }))
 ```
+
+> Private messages are delivered at most once. Use <Link href="#roomerror">`RoomError.code`</Link> to handle an unanswered send.
 
 ## Send from the server
 
-```ts ts-only
+Publish to an existing room from a telefunction.
+
+```ts
 // Announcements.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onAnnounceWinner(roomId: string, userId: string) {
+export async function onAnnounceWinner(userId: string) {
   if (!getContext().user?.isModerator) throw Abort()
-  await Room.publish(roomId, { text: 'The match is over.' })
-  await Room.send(roomId, { identity: userId }, { text: 'You won!' })
+  await Room.publish('lobby', { text: 'The match is over.' })
+  await Room.send('lobby', { identity: userId }, { text: 'You won!' })
 }
 ```
 
-`identity` is the one your server gave to `room.join()`. The browser gets the messages in `room.subscribe()` and `me.listen()`, with `from` set to `null`.
+The client receives these through `room.subscribe()` and `me.listen()` respectively, with `info.from` set to `null`. Send to one participant with `{ id }` or to everyone with the same identity using `{ identity }`.
 
-## Keep the chat history
+## Control who can join and post
 
-Save each message in `publish`, and return the latest ones with the room:
+Check who can see the room in the telefunction that returns it, and say what its page may do with `Room.allow()`. What you leave out is refused. To set a trusted `identity`, join on the server and return both the room and the participant:
 
-```ts ts-only
+```ts
+// Chat.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+import { Room } from '@telefunc/room'
+
+export async function onJoinChat(roomId: string) {
+  const { user } = getContext()
+  if (!(await canRead(user, roomId))) throw Abort()
+  const room = await Room.getOrCreate(roomId)
+  Room.allow(room, {
+    presence: true,
+    publish: (from, message) => !isSpam(message),
+    send: async (from, to) => to.identity !== null && (await areFriends(user.id, to.identity)),
+  })
+  const me = await room.join({ identity: user.id, meta: { name: user.name } })
+  return { room, me }
+}
+```
+
+Allow an action with `true`, or with a function that returns `true` for what you allow. Here, the page can't join under another name or change its own, because `join` and `meta` are left out. Return `false` to refuse just that action, or `throw Abort(reason)` to close everything the telefunction returned to that page.
+
+> Permissions are for pages. Your server code needs none: it can always call `room.join()`, `Room.publish()` and `Room.send()`, and act as a participant it joined.
+
+<Warning>Use the server-set `identity` to check permissions. Clients choose their `meta` when you allow `meta`.</Warning>
+
+To change what someone may do while they're connected, look it up in the function: `publish: () => speakers.has(user.id)`. Use `onAfterJoin()`, `onAfterPublish()` and `onAfterSend()` to act on completed operations.
+
+## Remove a participant
+
+```ts
+// Moderation.telefunc.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+import { Room } from '@telefunc/room'
+
+export async function onRemove(roomId: string, participantId: string) {
+  if (!getContext().user.isModerator) throw Abort()
+  await Room.removeParticipant(roomId, { id: participantId, reason: 'be nice' })
+}
+```
+
+```js
+// Lobby.js
+// Environment: client
+
+import { Abort } from 'telefunc/client'
+import { onRemove } from './Moderation.telefunc'
+
+// Removed participant
+me.onLeave((err) => {
+  if (err instanceof Abort) showBanner(err.abortValue)
+})
+
+// Moderator
+async function removeParticipant(target) {
+  await onRemove(room.id, target.id)
+}
+```
+
+Pass `{ identity, reason }` to remove all of a user's participants. Their `me.onLeave()` gets an `Abort` with the `reason` as its `abortValue`. To keep a user out, check access before returning a room from any telefunction.
+
+## Run a game loop or a bot on the server
+
+With `Room.host()`, one server at a time runs your loop. If that server stops, another one that called `Room.host()` for the room runs it within seconds:
+
+```ts
+// Game.telefunc.ts
+// Environment: server
+
+import { Room, type LocalParticipant } from '@telefunc/room'
+import { createGame, type GameState } from './game'
+
+export async function onJoinGame(gameId: string) {
+  const room = await Room.getOrCreate(`game:${gameId}`)
+  const host = await Room.host(room, runGame)
+  Room.allow(room, { join: true, send: (from, to) => to.id === host.id })
+  return { room, host }
+}
+
+function runGame(room: Room, host: LocalParticipant<Partial<GameState>>) {
+  const game = createGame(host.meta)
+  host.listen((move, { from }) => from && game.move(from.id, move))
+  const tick = setInterval(() => host.publish(game.state(), { track: 'state', lossy: true }), 50)
+  const save = setInterval(() => host.setMeta(game.state()), 1000)
+  return () => {
+    clearInterval(tick)
+    clearInterval(save)
+  }
+}
+```
+
+Players join with `const me = await room.join()` and send their moves with `await me.send(host, move, { ack: true })`. The `host` stays the same whichever server runs it, and isn't in the participant list.
+
+Save what the next server needs with `host.setMeta()`: it goes on from `host.meta`, which is `{}` in a new game. The function you return stops the loop. To hand the game to another server, for example before a deploy, call `host.leave()`.
+
+A bot that shouldn't appear in the participant list joins with `hidden: true`.
+
+## Stream audio or video
+
+Publish frames as `Uint8Array` and subscribe to the tracks you show.
+
+```js
+// Video.js
+// Environment: client
+
+encodeCamera((frame, isKeyframe) => {
+  me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
+})
+
+room.subscribeBinary((frame, { from, meta }) => {
+  if (from?.id) showVideo(from.id, frame, meta)
+}, { track: 'camera' })
+```
+
+Use another track, such as `'mic'`, for audio. With `lossy: true`, viewers that fall behind skip to the latest frame. If decoding depends on earlier frames, include a frame number in `meta` and restart the decoder at the next keyframe after a gap.
+
+To encode only while someone is watching, read `me.demand` and follow it with `me.onChange()`:
+
+```js
+// Video.js
+// Environment: client
+
+const updateCamera = () => setCameraActive(me.demand.some(({ track }) => track === 'camera'))
+updateCamera()
+me.onChange(updateCamera)
+```
+
+Each entry gives the track, its `watchers`, and a `watcherCount` that includes viewers who did not join. The array stays the same until its contents change, so React can read it with `useSyncExternalStore(me.onChange, () => me.demand)`.
+
+> For large video calls or audiences, use a WebRTC media server (SFU) for the video and Room for chat and signaling. See [telefunc#449](https://github.com/telefunc/telefunc/issues/449).
+
+## Give late joiners the current state
+
+Set `retain: true` to share the latest state with late subscribers, such as a game phase or the last keyframe on a track:
+
+```js
+// Match.js
+// Environment: client
+
+await me.publish({ phase: 'voting' }, { retain: true })
+```
+
+The room keeps its last retained room-wide message and each participant's last retained publish per track while its publisher remains in the room.
+
+## Load chat history
+
+Save each message before you allow it, and return the history with the room:
+
+```ts
 // Chat.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room, type RoomMeta, type ParticipantMeta } from '@telefunc/room'
-import { z } from 'zod'
 
-const ChatMessage = z.object({ id: z.string(), text: z.string().max(2000) })
-type ChatMessage = z.infer<typeof ChatMessage>
+type ChatMessage = { id: string; text: string }
+
+function isChatMessage(data: unknown): data is ChatMessage {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    'id' in data &&
+    typeof data.id === 'string' &&
+    'text' in data &&
+    typeof data.text === 'string'
+  )
+}
 
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
-  if (!user || !(await canRead(user, roomId))) throw Abort()
-
+  if (!(await canRead(user, roomId))) throw Abort()
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
   Room.allow(room, {
-    publish: async (_from, message) => {
-      const { success, data } = ChatMessage.safeParse(message)
-      if (!success) return false
-      await db.messages.insert({ ...data, roomId, authorId: user.id })
+    publish: async (from, message, { track }) => {
+      if (track !== null || !isChatMessage(message)) return false
+      await db.messages.insert({ ...message, roomId, authorId: from.identity })
       return true
     },
   })
-  const history = await db.messages.latest(roomId, 50)
+  const history = await db.messages.latest(roomId, 50) // oldest first
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
   return { room, me, history }
 }
@@ -218,137 +418,179 @@ export async function onJoinChat(roomId: string) {
 
 import { onJoinChat } from './Chat.telefunc'
 
-const { room, me, history } = await onJoinChat('general')
-
-const messages = new Map(history.map((message) => [message.id, message]))
-render(messages)
+const { room, me, history } = await onJoinChat('chat')
+const shown = new Set(history.map((message) => message.id))
+for (const message of history) render(message)
 room.subscribe((message) => {
-  messages.set(message.id, message)
-  render(messages)
+  if (shown.has(message.id)) return
+  shown.add(message.id)
+  render(message)
 })
 
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
 
-<Link href="/room-methods#tail">`tail: true`</Link> keeps the messages that arrive while the history loads, for up to a minute. One of them can be in the history too, which is why messages have an `id`.
+With `tail: true`, the room holds new messages while history loads (up to 60 seconds). If the telefunction returns within that window, the client gets another 60 seconds to call `room.subscribe()`, within the <Link href="/channel-config">channel memory budget</Link>. Give messages stable IDs so the client displays each one once, even if it is also in the history. Messages your server publishes don't go through `publish`: save them where you publish them.
 
-## Remove someone
+## Leave a room
 
-```ts ts-only
-// Moderation.telefunc.ts
+Call `await me.leave()`. Use `me.onLeave()` for your own participant and `room.onLeave()` for the roster.
+
+## Close a room
+
+```ts
+// Lobby.telefunc.ts
 // Environment: server
 
 import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
-export async function onRemove(roomId: string, userId: string) {
+export async function onCloseLobby() {
   if (!getContext().user?.isModerator) throw Abort()
-  await db.bans.insert({ roomId, userId })
-  await Room.removeParticipant(roomId, { identity: userId, reason: 'Please be nice.' })
+  await Room.close('lobby')
 }
 ```
 
-```js
-// Chat.js
-// Environment: client
+Use `room.onClose()` to clean up. A room also closes automatically after all participants leave and no page has it open. Set the timeouts in <Link href="/room-config" />.
 
-import { Abort } from 'telefunc/client'
+## Run on multiple servers
 
-me.onLeave((err) => {
-  if (err instanceof Abort) showBanner(err.abortValue)
-})
-```
-
-To keep someone out, check the ban in `canRead()` before returning the room.
-
-## Leave or close a room{#close-a-room}
-
-- **Leave:** `await me.leave()`, or close the tab.
-- **Close it for everyone:** `await Room.close('lobby')` on the server.
-
-A room also closes by itself when nobody uses it. You can <Link href="/room-methods#timeouts">change how long that takes</Link>.
-
-## Run a game or a bot on the server
-
-Use `Room.host()` to run a game on one server at a time. If that server stops, another one that called `Room.host()` for the room takes over.
-
-```ts ts-only
-// Game.telefunc.ts
-// Environment: server
-
-import { Room, type LocalParticipant } from '@telefunc/room'
-import { createGame, type GameState } from './engine'
-
-export async function onJoinGame(gameId: string) {
-  const room = await Room.getOrCreate(`game:${gameId}`)
-  const host = await Room.host(room, runGame)
-  Room.allow(room, {
-    join: true,
-    send: (_from, to) => to.id === host.id,
-  })
-  return { room, host }
-}
-
-function runGame(_room: Room, host: LocalParticipant<Partial<GameState>>) {
-  const game = createGame(host.meta)
-  host.listen((move, { from }) => {
-    if (from) game.move(from.id, move)
-  })
-  const tick = setInterval(() => {
-    host.publish(game.state(), { track: 'state', lossy: true })
-  }, 50)
-  const save = setInterval(() => host.setMeta(game.state()), 1000)
-  return () => {
-    clearInterval(tick)
-    clearInterval(save)
-  }
-}
-```
-
-Save what the next server needs with `host.setMeta()`. Each run starts with `host.meta`, an empty object for a new game. Return a function to stop the timers when the run ends.
-
-```ts
-// Game.ts
-// Environment: client
-
-import { onJoinGame } from './Game.telefunc'
-
-const { room, host } = await onJoinGame(gameId)
-room.subscribe(drawGame, { track: 'state' })
-
-const me = await room.join()
-onKeyPress((key) => me.send(host.id, { key }))
-```
-
-Players send moves to the same `host.id` whichever server runs the game. The `state` track carries the board, and `lossy: true` lets a slow player skip to the newest one.
-
-The host stays out of the participant list.
-
-## Stream audio or video
-
-```js
-// Video.js
-// Environment: client
-
-encodeCamera((frame, isKeyframe) => {
-  me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
-})
-
-room.subscribeBinary((frame, { from, meta }) => {
-  if (from) showVideo(from.id, frame, meta)
-}, { track: 'camera' })
-```
-
-Someone who falls behind skips to the latest frame, and someone who joins later starts with the last keyframe, because of `retain`.
-
-## Put it online
-
-On one server, there's nothing to set up. With several, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
+Install the <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link> backend and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 Room calls wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for the store to come back.
 
+## Methods
+
+### `Room.*`
+
+Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
+
+| Method | Description |
+|---|---|
+| `Room.create(id, options?)` | Create a room. Throws if it exists. |
+| `Room.get(id, { tail? }?)` | Get a room by ID, or `null` if it doesn't exist. |
+| `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
+| `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
+| `Room.host(room, run)` | Run `run(room, host)` on <Link href="#run-a-game-loop-or-a-bot-on-the-server">one server at a time</Link>. Returns the host. |
+| `Room.join(room, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
+| `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replace / update the room's `meta`. |
+| `Room.getParticipants(room, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
+| `Room.publish(room, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
+| `Room.send(room, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
+| `Room.removeParticipant(room, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
+| `Room.close(room)` | Close a room. |
+
+Pass `meta` and the timeouts from <Link href="/room-config" /> in the room options.
+
+When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
+
+> Pass `tail: true` to `Room.get()` or `Room.getOrCreate()` to hold recent room messages for up to 60 seconds while preparing the response. Return the room before those 60 seconds expire to give the client another 60 seconds for its first `subscribe()`. Held messages count toward the <Link href="/channel-config">channel memory budget</Link> (`config.channel.maxMemory` and `config.channel.maxChannelMemory`): when it runs out, the room drops the oldest ones and logs it.
+
+### `room`
+
+| Method | Description |
+|---|---|
+| `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a <Link href="#run-a-game-loop-or-a-bot-on-the-server">hidden participant</Link>. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
+| `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`; `cb` gets the new snapshot. |
+| `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
+| `getParticipants()` | The participants. |
+| `getParticipant(id)` | One participant, or `null`. |
+| `getParticipants({ hidden: true })` | Server-side: the hidden participants. |
+| `onJoin(cb)` / `onLeave(cb)` | Someone joined / left: `cb(participant)` / `cb(participant, err)`. |
+| `subscribe(cb, { track? }?)` | Receive messages sent without a track or on the selected track. |
+| `subscribeBinary(cb, { track? }?)` | Receive `Uint8Array` frames from all tracks or the selected track. |
+| `messages({ signal? }?)` | Read default-track messages and all binary frames with `for await`. Each item has `{ type, data, info }`. |
+| `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | The page's connection to the room dropped / is back. |
+| `onClose(cb)` | Call `cb(err)` when the room closes or the page's view ends. |
+
+Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
+
+The `err` of `onClose()` and each `onLeave()` is `null` when the room closed or they left, an `Abort` when they were removed (`err.abortValue` is the reason) or your page aborted the call, or a <Link href="/channel#errors">connection error</Link>. On a page, removing its last participant also closes its view, with that `Abort`. When the server lost messages <Link href="/broadcast-config">while it was disconnected from Redis or Postgres</Link>, or from the room's Durable Object on Cloudflare, `err` is a `NetworkError`: get the room again.
+
+Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (`false` while Telefunc reconnects, and once the room closed: <Link href="/channel#reconnection">show it in React</Link>).
+
+> The room stays current in the browser while connected. On the server, it stays current while you listen or have joined. Call `Room.get()` for a fresh snapshot.
+
+### `me`
+
+| Method | Description |
+|---|---|
+| `publish(message, { track?, lossy?, retain? }?)` | Send to everyone. With `lossy: true`, name a track. |
+| `publishBinary(data, { track?, meta?, retain?, lossy? }?)` | Send binary to everyone. Without `track`, on the track `'main'`. |
+| `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
+| `listen(cb)` | Receive private messages: `cb(message, { from })`; return a value to reply. |
+| `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
+| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
+| `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
+| `leave()` | Wait for your earlier messages and metadata changes to go through, then leave the room. |
+| `onLeave(cb)` | Call `cb(err)` when you leave, <Link href="#room">as `room.onClose()` gets it</Link>. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
+
+Properties: `id`, `meta`, `identity`, `selfDelivery`, `isConnected`, `presence`, and `demand` (one `{ track, watchers, watcherCount }` per watched track).
+
+### Other participants
+
+| Method | Description |
+|---|---|
+| `subscribe(cb, { track? }?)` | Receive this participant's messages sent without a track or on the selected track. |
+| `subscribeBinary(cb, { track? }?)` | Receive this participant's frames from all tracks or the selected track. |
+| `onChange(cb)` / `onLeave(cb)` | This participant's `meta` or connection changed / this participant left: `cb(err)`. |
+| `onPresence(cb)` | Receive this participant's state or `null`, then updates until they leave. |
+| `onDisconnect(cb)` / `onReconnect(cb)` | This participant's connection dropped / is back. |
+
+Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isConnected` (`false` while their page can't be reached, and once they left).
+
+### `Room.allow()` permissions
+
+Each permission is `true`, or the function below, which returns `true` to allow the call. A refused call rejects with `RoomError` code `NOT_ALLOWED`. If the function throws `Abort(reason)`, the call rejects with that `Abort` and everything returned with the room closes.
+
+| Permission | Description |
+|---|---|
+| `join(member)` | `room.join()`. |
+| `publish(from, message, { track })` | `me.publish()` and `me.publishBinary()`, `track` being `null` for a message on no track. |
+| `send(from, to, message)` | `me.send()`. |
+| `meta(from, meta)` | `room.join({ meta })` with nonempty metadata, `me.setMeta()` and `me.updateMeta()`. `meta` is the whole new metadata, `from.meta` the current one, or `null` when they join. |
+| `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
+
+Listening, replying to a private message, clearing your presence and leaving need no permission.
+
+The hooks run for your server's participants too:
+
+| Hook | Description |
+|---|---|
+| `onAfterJoin(member, { joinedAt })` | After a join. |
+| `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |
+| `onAfterSend(from, to, message, { seq, timestamp })` | After a private message. |
+
+### `RoomError`
+
+Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the server or `@telefunc/room/client` in the browser.
+
+| `code` | Why |
+|---|---|
+| `ROOM_NOT_FOUND` / `ROOM_EXISTS` | The room is missing / already exists. |
+| `ROOM_CLOSING` / `ROOM_CLOSED` | The room is closing / closed. |
+| `NOT_ALLOWED` | The telefunction that returned the room doesn't <Link href="#control-who-can-join-and-post">allow the call</Link>. |
+| `NOT_A_PARTICIPANT` | The participant didn't join through this connection. |
+| `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
+| `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
+| `MESSAGE_LOST` | A private message couldn't reach its recipient. |
+| `PUBLISH_DROPPED` | Cloudflare dropped a lossy publish before commit. |
+| `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
+| `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
+| `DM_NO_LISTENER` | The recipient stopped listening. |
+| `DM_INBOX_OVERFLOW` | The recipient's pending messages exceeded the inbox limit. |
+| `DM_TIMEOUT` | The recipient didn't answer in time. |
+| `DM_TWO_REPLIES` | Two listeners returned a reply. |
+| `DM_HANDLER_THREW` | The recipient's listener threw. |
+| `DM_RECIPIENT_WENT_AWAY` | The recipient went away before replying. |
+
 ## See also
 
-- <Link href="/room-methods" />
-- <RepoLink path="/examples/room" />
-- <Link href="/yjs" />
+- <Link href="/room-config" />
+- <Link href="/channel" />
+- <Link href="/redis" />
+- <Link href="/postgres" />

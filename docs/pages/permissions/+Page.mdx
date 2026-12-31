@@ -1,250 +1,121 @@
-import { Link, Tabs } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
 
-Anyone can call your functions, even without opening your page. So each one checks who's calling, and lets people see and change only their own to-dos.
+## Basics
 
-## Write the check once{#getcontext-wrapping}
+Permissions are implemented by using `throw Abort()` and `return`:
 
-<Link href="/getContext">`getContext()`</Link> gives you the user you found in <Link href="/authentication" />. If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
-
-```ts ts-only
-// getSignedInUser.ts
+```ts
+// TodoItem.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+export { onTextChange }
 
-export function getSignedInUser() {
+import { getContext, Abort } from 'telefunc'
+
+async function onTextChange(id: string, text: string) {
   const { user } = getContext()
-  if (!user) throw Abort('signed-out')
+  if (!user) {
+    // Return `notLoggedIn: true` so that the frontend can redirect the user to the login page
+    return { notLoggedIn: true }
+  }
+
+  const todoItem = await Todo.findOne({ id })
+  if (!todoItem) {
+    // `throw Abort()` corresponds to "403 Forbidden" of classical APIs
+    throw Abort()
+  }
+
+  // You can easily programmatically implement advanced permissions such
+  // as "only allow the author or admins to modify a to-do item".
+  if (todoItem.authorId !== user.id && !user.isAdmin) {
+    throw Abort()
+  }
+  await todoItem.update({ text })
+}
+```
+
+In general, use `throw Abort()` upon permission denials but, sometimes, the frontend needs to know why the telefunction call failed:
+in this example `{ notLoggedIn: true }` is returned instead of `throw Abort()` so that the frontend can perform a redirection:
+
+```tsx
+// TodoItem.tsx
+// Environment: client
+
+import { onTextChange } from './TodoItem.telefunc'
+
+async function onChange(id: string, text: string) {
+  const res = await onTextChange(id, text)
+  if (res?.notLoggedIn) {
+    // Redirect user to login page
+    window.location.href = '/login'
+  }
+}
+
+function TodoItem({ id, text }: { id: string; text: string }) {
+  return (
+    <input
+      input="text"
+      value={text}
+      onChange={async (ev) => await onChange(id, ev.target.value)}
+    />
+  )
+}
+```
+
+> You can use the same `getContext()` and `throw Abort()` pattern <Link href="/stream#authorization">to protect streams</Link>.
+
+
+## `getContext()` wrapping
+
+To implement permission logic once and re-use it, you can define a `getContext()` wrapper:
+
+```ts
+// components/TodoItem.telefunc.ts
+// Environment: server
+
+export { onTextChange }
+
+import { getUser } from '../auth/getUser'
+
+function onTextChange(id: string, text: string) {
+  const user = getUser()
+  /* ... */
+}
+```
+
+```ts
+// auth/getUser.ts
+// Environment: server
+
+// Note that getUser() isn't a telefunction: it's a wrapper around getContext()
+export { getUser }
+
+import { getContext, Abort } from 'telefunc'
+
+function getUser() {
+  const { user } = getContext()
+  if (!user) {
+    throw Abort({ notLoggedIn: true })
+  }
   return user
 }
 ```
 
-In `TodoList.telefunc.ts`, each function starts with it:
-
-<Tabs choice={'orms'} />
-
-:::Choice{#Prisma}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { getSignedInUser } from './getSignedInUser'
-import { db } from './prisma/db'
-
-export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
-  return await db.orm.public.Todo.where({ userId: user.id }).all()
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
-  await db.orm.public.Todo.create({ userId: user.id, text })
-  return onLoad()
-}
-```
-:::
-
-:::Choice{#Drizzle}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { eq } from 'drizzle-orm'
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-import { todos } from './schema'
-
-export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
-  return await db.select().from(todos).where(eq(todos.userId, user.id))
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
-  await db.insert(todos).values({ userId: user.id, text })
-  return onLoad()
-}
-```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
-  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
-  await db.insertInto('todos').values({ userId: user.id, text }).execute()
-  return onLoad()
-}
-```
-:::
-
-The user's ID comes from your server, never from the browser, so each person gets only their own to-dos. `onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page.
-
-## Send people to your login page
-
-One <Link href="/onAbort">`onAbort()`</Link> handles `'signed-out'` for every call:
-
-```ts ts-only
-// signedOut.ts
+```ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'
 
 onAbort((err) => {
-  if (err.abortValue === 'signed-out') {
+  if (err.abortValue.notLoggedIn) {
+    // Redirect user to login page
     window.location.href = '/login'
   }
 })
 ```
 
-Import it in a component that every page shows: `import './signedOut'`.
+## See also
 
-## Check what they're asking for
-
-To delete a to-do, the browser sends its ID, and it can send any ID. So the query looks for the owner too:
-
-:::Choice{#Prisma}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { Abort } from 'telefunc'
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ id, userId: user.id }) // [!code highlight]
-  const deleted = await mine.deleteFirst()
-  if (!deleted) throw Abort()
-  return onLoad()
-}
-```
-:::
-
-:::Choice{#Drizzle}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { and } from 'drizzle-orm'
-import { Abort } from 'telefunc'
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = and(eq(todos.id, id), eq(todos.userId, user.id)) // [!code highlight]
-  const deleted = await db.delete(todos).where(mine).returning()
-  if (deleted.length === 0) throw Abort()
-  return onLoad()
-}
-```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { Abort } from 'telefunc'
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = db.deleteFrom('todos').where('id', '=', id).where('userId', '=', user.id) // [!code highlight]
-  const { numDeletedRows } = await mine.executeTakeFirst()
-  if (numDeletedRows === 0n) throw Abort()
-  return onLoad()
-}
-```
-:::
-
-Import `onDeleteTodo` next to `onNewTodo`. If you wrote your functions in one object, add `onDeleteTodo: shield(z.number(), async (id) => { … })` to it instead, and call `api.onDeleteTodo(id)`.
-
-Show a button next to each to-do:
-
-<Tabs choice={'uiFrameworks'} />
-
-:::Choice{#React}
-```tsx ts-only
-async function remove(id: number) {
-  setTodos(await onDeleteTodo(id)) // [!code highlight]
-}
-
-{todos.map((todo) => (
-  <li key={todo.id}>
-    {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
-  </li>
-))}
-```
-:::
-
-:::Choice{#Vue}
-```ts ts-only
-async function remove(id: number) {
-  todos.value = await onDeleteTodo(id) // [!code highlight]
-}
-```
-
-```html
-<li v-for="todo in todos" :key="todo.id">
-  {{ todo.text }} <button type="button" @click="remove(todo.id)">Delete</button>
-</li>
-```
-:::
-
-:::Choice{#Solid}
-```tsx ts-only
-async function remove(id: number) {
-  setTodos(await onDeleteTodo(id)) // [!code highlight]
-}
-
-<For each={todos()}>
-  {(todo) => (
-    <li>
-      {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
-    </li>
-  )}
-</For>
-```
-:::
-
-:::Choice{#Svelte}
-```ts ts-only
-async function remove(id: number) {
-  todos = await onDeleteTodo(id) // [!code highlight]
-}
-```
-
-```html
-{#each todos as todo (todo.id)}
-  <li>
-    {todo.text} <button type="button" onclick={() => remove(todo.id)}>Delete</button>
-  </li>
-{/each}
-```
-:::
-
-:::Choice{#Angular}
-```ts ts-only
-async remove(id: number) {
-  this.todos.set(await onDeleteTodo(id)) // [!code highlight]
-}
-```
-
-```html
-@for (todo of todos.value(); track todo.id) {
-  <li>
-    {{ todo.text }} <button type="button" (click)="remove(todo.id)">Delete</button>
-  </li>
-}
-```
-:::
-
-Next, <Link href="/validation">check what people send</Link>.
+ - <Link href="/onAbort" />
+ - <Link href="/Abort" />
+ - <Link href="/getContext" />

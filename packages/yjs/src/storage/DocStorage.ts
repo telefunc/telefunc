@@ -7,7 +7,7 @@ import type { AppStore } from './AppStore.js'
 
 const SAVE_AFTER_MS = 2_000
 const TRY_AGAIN_AT_MOST_MS = 60_000
-/** For a load, for a save, and for `Doc.close()` to save before it closes. */
+/** For a load, for a save, and for the last save of a doc that closed. */
 const TIME_LIMIT_MS = 30_000
 
 type Owner = {
@@ -91,12 +91,6 @@ class DocStorage {
 
   /** The doc is to close: saves at once what isn't saved, and throws where that fails, to be saved later. */
   async trySave(): Promise<void> {
-    await raceTimeout(this.saveLastEdits(), TIME_LIMIT_MS, () => {
-      throw new Error('[@telefunc/yjs] Doc.open() save took over 30 seconds')
-    })
-  }
-
-  private async saveLastEdits(): Promise<void> {
     do {
       await Promise.all(this.late)
       this.hurry()

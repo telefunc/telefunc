@@ -1,62 +1,51 @@
-import { Link } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
+import { ConfigWhereServer, TelefuncStreamBeta } from '../../components'
 
 **Environment**: server.
 
-When a server reconnects to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order, if they are still kept there. With Postgres and Redis, Telefunc also sends the reliable messages it queued during the outage.
+<TelefuncStreamBeta />
 
-Room calls wait up to `reconnectTimeout` for the store to come back.
-
-To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
+Set how <Link href="/channel#broadcast">Broadcast</Link> reaches subscribers on your other servers.
 
 ```ts
-// server.ts
+// /server/index.ts
 // Environment: server
 
 import { config } from 'telefunc'
 
-config.broadcast.reconnectTimeout = 120_000
-```
-
-| Setting | Default | What it limits |
-|---|---|---|
-| `reconnectTimeout` | `60_000` | How long to keep messages and wait to send (ms) |
-| `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
-| `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
-
-In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and
-each participant's incoming private messages. On Redis, a key can take up to twice `maxKeyMemory`. A restart of a
-Durable Object clears the messages it kept, and so does a crash of Postgres.
-
-## Know when messages were missed
-
-If a server can't recover all the messages, the affected room or broadcast channel closes with a `NetworkError`. Get it again from your telefunction.
-
-For `Broadcast.subscribe()` on the server, Telefunc logs the loss by default. To refresh your own data, set this callback:
-
-```ts
-// server.ts
-// Environment: server
-
-import { config } from 'telefunc'
-
-config.broadcast.onDeliveryLost = ({ key, reason }) => {
-  console.warn(key, reason)
-  refresh(key)
+config.broadcast = {
+  reconnectTimeout: 60_000,  // Deliver what a server missed while disconnected from Redis, Postgres or a Durable Object (ms)
+  maxMemory: '64m',          // About how much memory messages can use: this server's with Redis or Postgres, a key's on Cloudflare (at most '32m' there)
+  maxKeyMemory: '4m',        // The same for one key: once for its text messages, once for its binary messages
+  onDeliveryLost: ({ key, reason }) => console.warn(`Missed messages for ${key}: ${reason}`),
 }
 ```
 
-## Use your own broker{#custom-transports}
+When a server reconnects to Redis, <Link href="/postgres">Postgres</Link> or a Durable Object on Cloudflare
+within `reconnectTimeout`, it receives the messages it missed in order, as long as they fit in `maxMemory` and
+`maxKeyMemory` and are still available. With Redis and Postgres, Telefunc also sends the reliable messages it queued
+while disconnected.
 
-Set `config.broadcast.transport` to carry broadcasts over something else. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare.
+Calls to <Link href="/room">rooms</Link> wait up to `reconnectTimeout` for the store to come back. In a room,
+`maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each
+participant's incoming private messages. On Redis, a key can take up to twice `maxKeyMemory`.
+
+> On Cloudflare, the Durable Object keeps messages in memory, so if it restarts while your server still needs those messages, the affected room or channel closes.
+
+Broadcast works on one server by default. To share broadcasts and rooms across servers, install <Link href="/redis" />, <Link href="/postgres" /> or the <Link href="/stream/cloudflare">Cloudflare adapter</Link>. For Broadcast alone, you can also use a <Link href="#custom-transports">custom transport</Link>.
+
+If messages are lost for good, the affected page channels and room views on that server close with a `NetworkError`. For a room, the callback you pass to `room.onClose()` receives the error. For `Broadcast.subscribe()` on the server, use `onDeliveryLost` to refresh state. By default, Telefunc logs the loss.
+
+<ConfigWhereServer />
+
+## Custom transports
 
 ```ts ts-only
-type Receipt = { seq: number; timestamp: number }
-type Listener<T> = (payload: T, info: Receipt) => void
 type BroadcastTransport = {
-  send(key: string, payload: string): Receipt | Promise<Receipt>
-  listen(key: string, onMessage: Listener<string>): BroadcastUnsubscribe
-  sendBinary(key: string, payload: Uint8Array): Receipt | Promise<Receipt>
-  listenBinary(key: string, onMessage: Listener<Uint8Array>): BroadcastUnsubscribe
+  send(key: string, payload: string): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
+  listen(key: string, onMessage: (payload: string, info: { seq: number; timestamp: number }) => void): BroadcastUnsubscribe
+  sendBinary(key: string, payload: Uint8Array): { seq: number; timestamp: number } | Promise<{ seq: number; timestamp: number }>
+  listenBinary(key: string, onMessage: (payload: Uint8Array, info: { seq: number; timestamp: number }) => void): BroadcastUnsubscribe
 }
 type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
 ```
@@ -69,3 +58,5 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 ## See also
 
 - <Link href="/stream/scale" />
+- <Link href="/channel" />
+- <Link href="/room" />

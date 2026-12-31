@@ -1,6 +1,13 @@
-import { Link } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
+import { TelefuncStreamBeta, PoweredByTelefuncStream } from '../../components'
 
-Return an [RxJS](https://rxjs.dev) `Observable` from your server, and the browser gets an `Observable`. Pass one as an argument, and it goes the other way.
+<TelefuncStreamBeta />
+
+The `@telefunc/rxjs` integration lets you pass [RxJS](https://rxjs.dev) `Observable` and `Subject` instances directly between client and server — in both directions, and every RxJS operator works across the boundary.
+
+> **Automatic runtime type validation**: all values sent from the client to the server are validated <Link href="/shield#typescript-automatic">against your TypeScript types</Link> at runtime (no need for Zod).
+
+<PoweredByTelefuncStream pkg="rxjs" />
 
 ## Install
 
@@ -8,11 +15,16 @@ Return an [RxJS](https://rxjs.dev) `Observable` from your server, and the browse
 npm install @telefunc/rxjs rxjs
 ```
 
-If you use Telefunc without a plugin, as with React Native, also <Link href="/start/object#add-on-packages">import the package yourself</Link>.
+That's it.
 
-## From your server to the browser
+> The Telefunc bundler plugin (Vite, webpack, Next.js; client-only for Babel) detects `@telefunc/rxjs` in your dependencies and registers it automatically. Where no Telefunc bundler plugin compiles your server (e.g. with <Link href="/nestjs">NestJS</Link>) or your client, register it manually — `import '@telefunc/rxjs/server'` in your server entry and `import '@telefunc/rxjs/client'` in your client entry.
 
-```ts ts-only
+
+## Example: live stock ticker
+
+The server pushes prices every second. The client filters and limits them locally with standard RxJS operators.
+
+```ts
 // StockPrice.telefunc.ts
 // Environment: server
 
@@ -30,7 +42,6 @@ export async function onStockPrice(symbol: string) {
 // Environment: client
 
 import { filter, take } from 'rxjs'
-import { onStockPrice } from './StockPrice.telefunc'
 
 const price$ = await onStockPrice('AAPL')
 price$.pipe(
@@ -39,22 +50,53 @@ price$.pipe(
 ).subscribe(p => updateChart(p))
 ```
 
-When the browser unsubscribes, your server stops too. In a component, unsubscribe as you always do.
 
-## From the browser to your server
+## Example: collaborative editor
 
-```ts ts-only
+Return a shared `Subject` to multiple clients and it multicasts among them: when one client emits with `next()`, every other client's subscribers receive the value through the server. The emitting client's own subscribers receive it locally too — the server doesn't echo a client's `next()` back to that same client.
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+import { Subject } from 'rxjs'
+
+const edits = new Subject<{ userId: string; text: string }>()
+
+export async function onJoinEditor() {
+  return edits
+}
+```
+
+```tsx
+// Editor.tsx
+// Environment: client
+
+const edits = await onJoinEditor()
+
+edits.subscribe(edit => applyEdit(edit))
+edits.next({ userId: 'alice', text: 'Hello' })
+```
+
+> A module-level `Subject` is local to one server. For multiple servers, see <Link href="/stream/scale" />.
+
+
+
+## Example: click heatmap (client → server)
+
+Pass an Observable as a telefunction argument. The server subscribes and processes the stream — a pattern useful for telemetry, analytics, or any client-driven event stream.
+
+```ts
 // Heatmap.telefunc.ts
 // Environment: server
 
 import { Observable, bufferTime, filter } from 'rxjs'
 
 export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }>) {
-  const subscription = clicks$.pipe(
+  clicks$.pipe(
     bufferTime(5000),
     filter(batch => batch.length > 0)
   ).subscribe(batch => saveHeatmapBatch(batch))
-  return { stop: async () => subscription.unsubscribe() }
 }
 ```
 
@@ -63,44 +105,39 @@ export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }
 // Environment: client
 
 import { fromEvent, map } from 'rxjs'
-import { onTrackClicks } from './Heatmap.telefunc'
 
 const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
   map(e => ({ x: e.clientX, y: e.clientY }))
 )
-const { stop } = await onTrackClicks(clicks$)
-stopButton.onclick = () => stop()
+await onTrackClicks(clicks$)
 ```
 
-## Between browsers
 
-Give each browser a `Subject` to send with, and pass what it sends on to everyone. The server adds who it's from:
+## Example: live cursors
+
+A shared Subject multicasts cursor positions among all connected users. The server attaches the user identity from context.
 
 ```ts
 // Whiteboard.telefunc.ts
 // Environment: server
 
 import { Subject } from 'rxjs'
-import { Abort, getContext } from 'telefunc'
+import { getContext } from 'telefunc'
 
 const cursors = new Subject<{ userId: string; x: number; y: number }>()
 
 export async function onCursors() {
   const { user, onClose } = getContext()
-  if (!user) throw Abort()
-
   const input = new Subject<{ x: number; y: number }>()
   const sub = input.subscribe(pos => cursors.next({ ...pos, userId: user.id }))
-  onClose(() => sub.unsubscribe())
-  return { cursors: cursors.asObservable(), input }
+  onClose(() => sub.unsubscribe()) // release the per-client subscription on disconnect
+  return { cursors: cursors.asObservable(), input } // browsers only listen to `cursors`
 }
 ```
 
 ```tsx
 // Whiteboard.tsx
 // Environment: client
-
-import { onCursors } from './Whiteboard.telefunc'
 
 const { cursors, input } = await onCursors()
 
@@ -111,33 +148,55 @@ document.addEventListener('mousemove', e => {
 })
 ```
 
-The browser gets an RxJS `Subject` for `input` and can call `next()` right away. Returning `cursors.asObservable()` lets it listen without writing to other people's cursors. Use <Link href="/close">`close(input)`</Link> to complete the browser's subject.
 
-The shared `Subject` lives in your server's memory. With several servers, use a <Link href="/room">room</Link> or a <Link href="/channel#new-broadcastchannel">broadcast</Link>.
+## Example: Angular
 
-## Use it with Angular
+Angular uses RxJS extensively. With `@telefunc/rxjs`, telefunctions return Observables directly — pipe them into templates with `| async`, use them in services, or compose them with the rest of your RxJS code.
 
-Angular's `rxResource()` turns the `Observable` into a signal, and unsubscribes when the component goes away:
+```ts
+// Dashboard.telefunc.ts
+// Environment: server
 
-```ts ts-only
-// dashboard.ts
-// Environment: client
+import { interval, map } from 'rxjs'
 
-import { Component } from '@angular/core'
-import { rxResource } from '@angular/core/rxjs-interop'
-import { defer, switchAll } from 'rxjs'
-import { onMetrics } from './Dashboard.telefunc'
-
-@Component({
-  selector: 'app-dashboard',
-  template: `CPU: {{ metrics.value()?.cpu }}%`,
-})
-export class Dashboard {
-  metrics = rxResource({ stream: () => defer(() => onMetrics()).pipe(switchAll()) })
+export async function onMetrics() {
+  return interval(1000).pipe(
+    map(() => ({ cpu: getCpu(), memory: getMemory() }))
+  )
 }
 ```
+
+The `| async` pipe subscribes and auto-unsubscribes when the component is destroyed:
+
+```ts
+// dashboard.component.ts
+// Environment: client
+
+export class DashboardComponent {
+  metrics$!: Observable<{ cpu: number; memory: number }>
+
+  async ngOnInit() {
+    this.metrics$ = await onMetrics()
+  }
+}
+```
+
+```html
+<!-- dashboard.component.html -->
+<!-- Environment: client -->
+
+@if (metrics$ | async; as m) {
+  CPU: {{ m.cpu }}% — Memory: {{ m.memory }}MB
+}
+```
+
+
+## Lifecycle
+
+Unsubscribing stops data flow immediately. The underlying <Link href="/channel">channel</Link> is cleaned up <Link href="/close#when-to-close">automatically via GC</Link>, or immediately if you use <Link href="/close">`close()`</Link>.
+
 
 ## See also
 
 - <Link href="/stream" />
-- <Link href="/close" />
+- <Link href="/channel" />

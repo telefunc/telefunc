@@ -1,13 +1,13 @@
-import { Link, FileAdded } from '@gemstack/docpress'
+import { Link, FileAdded } from '@brillout/docpress'
 
-Your `.telefunc.ts` files should only export functions:
+Your `.telefunc.js` files should only export functions:
 
-```ts ts-only
+```ts
 // components/NewsletterForm.telefunc.ts
 
 // ✅ Exporting a function
 export async function onNewSubscription(email: string) {
-  if (!isValidEmail.test(email)) return { invalidEmail: true }
+  if (isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
@@ -17,31 +17,40 @@ export const isValidEmail = /^\S+@\S+\.\S+$/
 
 ## Why
 
-Every export in a `.telefunc.ts` file is a function that the browser can call. Put shared values in a separate file so you can import them on both sides.
+The idea of `.telefunc.js` files is to be a simple (and minimal!) bridge between the frontend and backend — nothing more, nothing less.
+
+> See <Link href="/event-based" /> which explains how to efficiently use Telefunc.
+
+Thus, we recommend against defining other kinds of logic inside them, as it conflates the purpose of `.telefunc.js` files, making your code harder to understand and maintain.
+
 
 ## Solution
 
-Move non-function exports outside your `.telefunc.ts` file:
+Move non-function exports outside your `.telefunc.js` file:
 
-```ts ts-only
+```ts
 // components/NewsletterForm.telefunc.ts
 
-import { isValidEmail } from './NewsletterForm/validation' // [!code ++]
+// @docpress-replace isValidEmail2 isValidEmail
+import { isValidEmail2 } from './NewsletterForm/validation'// [!code ++]
 
 export async function onNewSubscription(email: string) {
-  if (!isValidEmail.test(email)) return { invalidEmail: true }
+  if (isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
+
+export const isValidEmail = /^\S+@\S+\.\S+$/// [!code --]
 ```
 
 <FileAdded>
-```ts ts-only
+```ts
 // components/NewsletterForm/validation.ts
 
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 </FileAdded>
 
+
 ## See also
 
-<Link href="/best-practices" />
+<Link href="/event-based" />

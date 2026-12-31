@@ -190,7 +190,7 @@ type ChannelConfigResolved = {
 
 /** Telefunc Server Configuration */
 type ConfigUser = {
-  /** See https://telefunc.com/best-practices#naming-convention */
+  /** See https://telefunc.com/event-based#naming-convention */
   disableNamingConvention?: boolean
   /** @deprecated `config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
   telefuncFiles?: string[]

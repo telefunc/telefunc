@@ -1,91 +1,161 @@
-import { Link } from '@gemstack/docpress'
+import { Link } from '@brillout/docpress'
 
-When a call fails, `await onNewTodo(text)` throws in the browser, as a local function would. What you do depends on why it failed.
+> This page is about handling: bugs, expected errors, and network errors.
+>
+> - To block unauthorized access, see: <Link href="/permissions" />
+> - To handle invalid `<form>` values, see: <Link href="/form-validation" />
+> - To install error tracking, see: <Link href="/onBug" />
 
-## The user can fix it: return a message
 
-An invitation that has expired isn't a failure of your code. Return what the user should know, like any other value:
+## Bugs
 
-```ts ts-only
-// Invitation.telefunc.ts
-// Environment: server
-
-export async function onAccept(code: string) {
-  const invitation = await findInvitation(code)
-  if (!invitation) return { error: 'This invitation has expired.' } // [!code highlight]
-  return { team: await joinTeam(invitation) }
-}
-```
-
-```ts ts-only
-// Environment: client
-
-const { error, team } = await onAccept(code)
-if (team) openTeam(team)
-else showMessage(error)
-```
-
-## The user may not do it: `throw Abort()`{#abort}
-
-<Link href="/Abort">`throw Abort()`</Link> is a hard stop for the whole telefunction. The code after it doesn't run, everything the telefunction gave to the page closes, such as a stream or a room, and the browser gets the value you pass:
-
-```ts ts-only
-// getSignedInUser.ts
-// Environment: server
-
-import { Abort, getContext } from 'telefunc'
-
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out') // [!code highlight]
-  return user
-}
-```
+If a telefunction has a bug:
 
 ```ts
-// Environment: client
+// hello.telefunc.ts
+// Environment: server
 
-import { Abort } from 'telefunc/client'
+export { hello }
 
-try {
-  await onLoad()
-} catch (err) {
-  if (err instanceof Abort) console.log(err.abortValue) // 'signed-out'
+async function hello(name: string) {
+  // Typo => syntax error => it should be `name` instead of `namee`
+  return 'Hello ' + namee
 }
 ```
 
-With <Link href="/onAbort">`onAbort()`</Link>, you handle it once for all calls.
+Then a telefunction call throws an error:
 
-## It's a bug: do nothing
+```html
+<!-- index.html -->
+<!-- Environment: client -->
 
-Every other error is a bug in your code. Your server logs it, and the browser only learns that something went wrong, so no secret gets out. To send bugs to a service such as Sentry, use <Link href="/onBug">`onBug()`</Link>.
+<html>
+  <body>
+    <script type="module">
+      import { hello } from './hello.telefunc.js'
 
-## The connection fails: try again
+      try {
+        await hello('Eva')
+        console.log("I'm never printed")
+      } catch(err) {
+        console.log(err.message) // Prints 'Internal Server Error'
+        // E.g. show a popup "Something went wrong. Try again (later)."
+        // ...
+      }
+    </script>
+  </body>
+</html>
+```
 
-If the browser can't reach your server, the call throws a `NetworkError`. A form can show a message for that:
+> To avoid leaking sensitive information, Telefunc doesn't send the original `Error` object to the frontend.
 
-```ts ts-only
-// Environment: client
 
-import { NetworkError } from 'telefunc/client'
+## Expected Errors
 
-try {
-  await onNewTodo(text)
-  showMessage('Saved.')
-} catch (err) {
-  if (err instanceof NetworkError) showMessage('No connection. Try again in a moment.')
-  else showMessage('Something went wrong. Try again later.')
+An error thrown by a telefunction doesn't have to be a bug — it can be expected.
+
+For example:
+ - An authentication library throwing an error if the user isn't logged in.
+ - A validation library throwing an error upon invalid data.
+
+In this situation, you can:
+ 1. Propagate the error to the frontend, or
+ 2. handle the error on the server-side.
+
+<br/>
+
+**1. Propagate the error to the frontend.**
+
+You can propagate error information to the frontend like this:
+
+```ts
+import { validate } from 'some-library'
+
+function onFormSubmit(data) {
+  try {
+    validate(data)
+  } catch (err) {
+    return {
+      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
+    }
+  }
 }
 ```
 
-## All errors{#error-flows}
+You can also use `throw Abort(someValue)`:
 
-| On your server | In the browser |
-|---|---|
-| `return { error }` | The object you returned |
-| `throw Abort(value)` | Throws an `Abort`, with your value in `err.abortValue` |
-| An argument <Link href="/validation">doesn't fit</Link>, so your function doesn't run | Throws a `ShieldValidationError`. If a schema refused it, `err.issues` has its messages |
-| Any other error | Throws an `Error` without details |
-| The browser can't reach your server | Throws a `NetworkError` |
+```ts
+import { validate } from 'some-library'
+import { Abort } from 'telefunc'
 
-Next, <Link href="/realtime">keep the list in sync across tabs</Link>.
+function onFormSubmit(data) {
+  try {
+    validate(data)
+  } catch (err) {
+    throw Abort({
+      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
+    })
+  }
+}
+```
+
+In general, we recommend using `return { someValue }` instead of `throw Abort(someValue)`, see explanation at <Link href="/form-validation#throw-abort-somevalue" doNotInferSectionTitle={true} />.
+
+> You must catch the error and use `throw Abort(someValue)` because Telefunc doesn't send the original `Error` object to the frontend (in order to avoid leaking sensitive information).
+
+See also: <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+
+<br/>
+
+**2. Handle the error on the server-side.**
+
+Register an <Link href="/onBug"><code>onBug()</code></Link> hook — it's called whenever a telefunction throws a bug (any error that isn't `Abort()`):
+
+```ts
+// server.ts
+// Environment: server
+
+import { onBug } from 'telefunc'
+
+onBug((err) => {
+  // Error handling (e.g. report to Sentry, Bugsnag, ...)
+})
+```
+
+> With the low-level <Link href="/serve">`serve()`</Link>, the error is also exposed at `httpResponse.err`.
+
+
+## Network Errors
+
+If the user's browser can't connect to your server:
+
+```html
+<!-- index.html -->
+<!-- Environment: client -->
+
+<html>
+  <body>
+    <script type="module">
+      import { hello } from './hello.telefunc.js'
+      import { NetworkError } from 'telefunc/client'
+
+      try {
+        await hello('Eva')
+      } catch(err) {
+        if (err instanceof NetworkError) {
+          // There is a network problem:
+          //  - the user isn't connected to the internet, or
+          //  - your server is down.
+          console.log(err.message) // Prints 'No Server Connection'
+        }
+      }
+    </script>
+  </body>
+</html>
+```
+
+
+## See also
+
+- <Link href="/onBug" />
+- <Link href="/abort-vs-error" />

@@ -1,7 +1,7 @@
 export { RoomPart }
 export type { PartOwner, PartEnd }
 
-import type { BackendListener, BackendSubscription } from 'telefunc/__internal'
+import { raceTimeout, type BackendListener, type BackendSubscription } from 'telefunc/__internal'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { CommitTarget } from '../../backend/contract.js'
@@ -249,7 +249,9 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   private async saveAndAnswer({ claim }: PartRun): Promise<void> {
     let refused: string | null = null
     try {
-      await this.owner.save()
+      await raceTimeout(this.owner.save(), PART_SAVE_MS, () => {
+        throw new Error('It took over 30 seconds')
+      })
     } catch (error) {
       refused = String(error).slice(0, REFUSED_MAX_LENGTH)
     }

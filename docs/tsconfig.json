@@ -5,7 +5,7 @@
     "target": "ES2022",
     "moduleResolution": "Bundler",
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
-    "types": ["@gemstack/docpress/types"],
+    "types": ["@brillout/docpress/types"],
     "esModuleInterop": true,
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
