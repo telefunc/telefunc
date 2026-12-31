@@ -23,8 +23,9 @@ const OPENING: Order = [['login', 'invoices'], ['search', 'notes'], ['pricing']]
 const ANSWER = 'Version 2 finds anything twice as fast, and you can invite your whole team by email.'
 const bars = [0.34, 0.46, 0.4, 0.55, 0.49, 0.6, 0.52, 0.66, 0.58, 0.7, 0.62, 0.74]
 
-type Caret = { person: Person; at: number; isBlinking?: boolean; isNamed?: boolean }
-type Pointer = { person: Person; place: Point; isDown: boolean; opacity: number }
+/** What someone has selected in the text. Without a selection, `start` and `end` are where they write. */
+type Caret = { person: Person; start: number; end: number; isBlinking?: boolean; isNamed?: boolean }
+type Pointer = { person: Person; place: Point; isDown: boolean; isNamed: boolean; opacity: number }
 
 /** Everything that one of the two people sees at a moment */
 type Scene = {
@@ -33,7 +34,7 @@ type Scene = {
   cards: Record<CardId, { place: Point; lift: number; tilt: number; received: number }>
   /** The open card, and how far it has grown into its document: from 0 to 1 */
   open: { id: CardId; progress: number }
-  lines: { text: string; caret?: Caret }[]
+  text: { value: string; carets: Caret[] }
   ai: {
     isPressed: boolean
     opened: number /** For how long it has been thinking */

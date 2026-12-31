@@ -15,10 +15,16 @@ import { Hand } from './hand'
 import type { CardId, Person, Scene } from './scene'
 
 /** How long the visitor can stay still before the film goes on, in ms */
-const IDLE = 20_000
+const IDLE = 45_000
 const IDLE_OUTSIDE = 2500
 /** How long everything takes to go back to its place, in ms */
 const SETTLE = 900
+
+/** From where they started to where they are */
+function getSelection({ selectionStart, selectionEnd, selectionDirection }: HTMLTextAreaElement): [number, number] {
+  if (selectionDirection === 'backward') return [selectionEnd, selectionStart]
+  return [selectionStart, selectionEnd]
+}
 
 /** Columns and rows */
 const ways: Record<string, [number, number]> = {
@@ -37,8 +43,8 @@ type Actions = {
   touch(event: SyntheticEvent): void
   leave(): void
   close(person: Person, event: SyntheticEvent): void
-  edit(person: Person, event: MouseEvent): void
-  write(person: Person, line: number, input: HTMLInputElement): void
+  focus(person: Person, event: SyntheticEvent): void
+  write(person: Person, text: string): void
   ask(event: MouseEvent): void
   press(person: Person, id: CardId, event: KeyboardEvent): void
 }
@@ -50,6 +56,8 @@ function useHand({ begin, end }: Options) {
   const [isRunning, setIsRunning] = useState(false)
   const used = useRef(0)
   const isInside = useRef(false)
+  /** Whose text field has the focus */
+  const writer = useRef<Person>(0)
   /** The film's time, until the visitor has done something */
   const startedAt = useRef<number>(undefined)
   const latest = useRef({ begin, end })
@@ -71,9 +79,12 @@ function useHand({ begin, end }: Options) {
       }
       if (hand.current) {
         if (left > 0) hand.current.reset()
+        if (left > 0 && document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur()
         // Without motion, everything is at its place at once
         let passed = Math.min(0.05, (now - last) / 1000)
         if (isStill) passed = 1
+        const field = document.activeElement
+        if (field instanceof HTMLTextAreaElement) hand.current.select(writer.current, ...getSelection(field))
         hand.current.step(passed)
       }
       last = now
@@ -121,8 +132,11 @@ function useHand({ begin, end }: Options) {
       touch: (event) => void take(event),
       leave: () => use()?.leave(),
       close: (person, event) => take(event).closeCard(person),
-      edit: (person, event) => take(event).edit(person, getPlace(event)[1]),
-      write: (person, line, input) => use()?.write(person, line, input.value, input.selectionEnd ?? input.value.length),
+      focus(person, event) {
+        writer.current = person
+        take(event)
+      },
+      write: (person, text) => use()?.write(person, text),
       ask: (event) => take(event).ask(),
       press(person, id, event) {
         if (event.key === 'Enter') take(event).openCard(person, id)

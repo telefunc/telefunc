@@ -2,7 +2,19 @@ export { START, LENGTH, signals, getFilmScene, getFilmState, getAi, getSignUps, 
 
 import type { Signal } from './field'
 import { type Point, getSlot, inCard, places } from './places'
-import { ANSWER, BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
+import {
+  ANSWER,
+  BEN,
+  type CardId,
+  type Caret,
+  MIA,
+  OPENING,
+  type Order,
+  type Person,
+  type Scene,
+  cards,
+  getRows,
+} from './scene'
 import { clamp, glide, lerp, spring, typed } from './time'
 
 // The film: two people get a release out. Everything on the screen is computed from the film's time, in seconds.
@@ -52,7 +64,10 @@ const writings: Writing[] = [
   { person: MIA, line: 1, text: 'Search is now twice as fast.', clicked: 6.1, from: 6.4, to: 8.8 },
 ]
 
-const ASKED = 10.8
+/** Mia selects the second sentence of the first line, and deletes it */
+const selection = { start: 18, from: 9.45, to: 10.2, deleted: 10.55 }
+
+const ASKED = 11.2
 
 /** The first people sign up after the release, and then the line grows into the chart */
 const RELEASED = 19.75
@@ -73,8 +88,8 @@ const legs: Record<Person, Leg[]> = {
     [3.05, 3.95, inCard(1, 1), 0],
     [4.5, 5.3, inCard(1, 0, 0.75), 16],
     [6.15, 6.9, places.thirdLine, -14],
-    [9.95, 10.65, places.ask, 18],
-    [11.4, 12.3, places.margin, -30],
+    [10.15, 10.95, places.ask, 18],
+    [11.8, 12.7, places.margin, -30],
     [15.4, 16.2, places.back, 34],
     [16.6, 17.4, inCard(1, 0), -14],
     [17.65, 18.55, inCard(2, 2), 0],
@@ -85,7 +100,9 @@ const legs: Record<Person, Leg[]> = {
     [1.5, 2.45, inCard(2, 1), 0],
     [3.95, 4.85, inCard(1, 0, 0.3), 24],
     [5.35, 6, places.secondLine, 12],
-    [9.2, 10, places.corner, -24],
+    [8.95, 9.35, places.sentence, 6],
+    [9.45, 10.2, places.sentenceEnd, 0],
+    [10.85, 11.55, places.corner, -14],
     [14.75, 15.5, places.back, 30],
     [15.9, 16.7, places.middle, 26],
   ],
@@ -107,7 +124,7 @@ function getFilmScene(time: number, viewer: Person): Scene {
     viewer,
     cards: getCards(time, viewer),
     open: { id: 'notes', progress: opened },
-    lines: getLines(time, viewer),
+    text: getText(time, viewer),
     ai: { ...getAi(getVisible(time, BEN, viewer)), isPressed: viewer === BEN && getAi(time).isPressed },
     signUps: getSignUps(time),
     pointers: [{ ...otherPointer, opacity: otherPointer.opacity * together }, getPointer(time, viewer)],
@@ -121,7 +138,7 @@ function getFilmState(time: number) {
     return move.order
   }, OPENING)
   const isOpen = visits.some(({ opened, closed }) => time > opened && time < closed)
-  return { order, isOpen, lines: getLines(time, BEN).map(({ text }) => text), isAsked: isOpen && time > ASKED }
+  return { order, isOpen, isAsked: isOpen && time > ASKED }
 }
 
 function getOther(person: Person): Person {
@@ -168,14 +185,21 @@ function getPointer(time: number, person: Person) {
     place = mix(place, next, progress)
     place = { ...place, y: place.y - bow * Math.sin(Math.PI * progress) }
   }
+  const isSelecting = person === MIA && time > selection.from - 0.1 && time < selection.to + 0.1
   const isDragging = moves.some((move) => move.person === person && time > move.from - 0.14 && time < move.to + 0.06)
   const isClicking = getClicks(person).some((click) => time > click - 0.04 && time < click + 0.13)
   // It's only there for what its person does with it
   const opacity = legs[person].map(([from, to]) => clamp((time - from + 0.3) * 6) * clamp((to + 0.6 - time) * 4))
   // While they write, their caret has the name
   const { clicked, to } = writings[person]
-  const isWriting = clamp((time - clicked) * 11) - clamp((time - to - 0.2) * 5)
-  return { person, place, isDown: isDragging || isClicking, opacity: Math.max(...opacity) * (1 - isWriting) }
+  const isWriting = clamp((time - clicked) * 11) - clamp((time - to - 0.05) * 8)
+  return {
+    person,
+    place,
+    isDown: isDragging || isSelecting || isClicking,
+    isNamed: hasNamedCaret(person, time) === false,
+    opacity: Math.max(...opacity) * (1 - isWriting),
+  }
 }
 
 function getClicks(person: Person) {
@@ -191,22 +215,51 @@ function getOpened(time: number, person: Person) {
   return spring(time - opened, 10) - spring(time - closed, 12)
 }
 
-function getLines(time: number, viewer: Person) {
-  const lines: Scene['lines'] = [
-    { text: cards.find(({ id }) => id === 'notes')?.text ?? '' },
-    { text: '' },
-    { text: '' },
-  ]
-  for (const { person, line, text, clicked, from, to } of writings) {
+function getText(time: number, viewer: Person): Scene['text'] {
+  const text = cards.find(({ id }) => id === 'notes')?.text ?? ''
+  const lines = [text, '', '']
+  for (const { person, line, text, from, to } of writings) {
+    lines[line] = typed(text, from, to, getVisible(time, person, viewer))
+  }
+  const { start, from, to, deleted } = selection
+  const now = getVisible(time, MIA, viewer)
+  if (now > deleted) lines[0] = text.slice(0, start)
+
+  const carets: Caret[] = []
+  for (const { person, line, clicked, from, to } of writings) {
     const now = getVisible(time, person, viewer)
     if (now < clicked) continue
-    const written = typed(text, from, to, now)
+    const at = lines.slice(0, line + 1).join('\n').length
     const isTyping = now > from && now < to
-    const isBlinking = isTyping === false && now % 1 > 0.55
-    const caret = { person, at: written.length, isBlinking, isNamed: now < to + 0.4 }
-    lines[line] = { text: written, caret }
+    carets[person] = {
+      person,
+      start: at,
+      end: at,
+      isBlinking: !isTyping && getBlink(now),
+      isNamed: hasNamedCaret(person, now),
+    }
   }
-  return lines
+  if (now > from) {
+    // Mia's caret goes along with her pointer
+    const end = Math.round(lerp(start, text.length, glide((now - from) / (to - from))))
+    carets[MIA] = { person: MIA, start, end, isNamed: true }
+  }
+  if (now > deleted) {
+    carets[MIA] = { person: MIA, start, end: start, isBlinking: getBlink(now), isNamed: hasNamedCaret(MIA, now) }
+  }
+  return { value: lines.join('\n'), carets }
+}
+
+/** Whether someone's name is at their caret, and not at their pointer */
+function hasNamedCaret(person: Person, time: number) {
+  const { clicked, to } = writings[person]
+  if (person === MIA) return time > clicked && time < selection.deleted + 0.5
+  return time > clicked && time < to + 0.4
+}
+
+/** Whether a resting caret is hidden */
+function getBlink(time: number) {
+  return time % 1.06 > 0.53
 }
 
 function getAi(time: number, text = ANSWER): Scene['ai'] {
@@ -254,9 +307,11 @@ function getAllSignals() {
     all.push({ at: to - 0.02, from: person, place: getPointer(to, person).place, reach: 150 })
   }
   for (const { person, line, from, to } of writings) {
-    const place = { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] + 13 }
+    const place = { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] }
     for (let at = from; at < to; at += 0.4) all.push({ at, from: person, place, reach: 17 })
   }
+  for (const at of [selection.from, selection.from + 0.35, selection.deleted])
+    all.push({ at, from: MIA, place: { w: 0.5, x: 0, y: places.lines[0] }, reach: 17 })
   all.push({ at: ASKED - 0.05, from: BEN, place: places.ask, reach: 60 })
   for (let i = 0; i < ANSWER.split(' ').length; i += 3)
     all.push({ at: getWordTime(i), from: 'middle', place: { w: 0.5, x: 0, y: 258 }, reach: 70 })

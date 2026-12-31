@@ -211,30 +211,53 @@
   border-width: 0 0 1.5px 1.5px;
   transform: translateY(-1px) rotate(45deg);
 }
-.landing .sheet-text p {
+/* The text field lies on its text: the same letters at the same places */
+.note {
   position: absolute;
+  top: 92px;
+  right: 28px;
   left: 28px;
-  font-size: 15.5px;
-  line-height: 26px;
-  white-space: nowrap;
-  color: var(--text);
 }
-.landing .sheet-text input {
-  position: absolute;
-  left: 28px;
-  width: calc(100cqw - 56px);
-  height: 26px;
+.film .note :is(.note-text, textarea) {
+  display: block;
+  width: 100%;
+  height: 108px;
+  margin: 0;
   padding: 0;
   border: 0;
-  outline: 0;
-  font: inherit;
-  font-size: 15.5px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 27px;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
   color: var(--text);
-  background: none;
-  caret-color: var(--brand);
 }
-.landing .sheet-text input::placeholder {
-  color: #63656b;
+.film .note textarea {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: 0;
+  resize: none;
+  user-select: text;
+  color: transparent;
+  background: none;
+  caret-color: var(--heading);
+}
+.film .note textarea::selection {
+  color: transparent;
+  background: rgb(247 224 24 / 32%);
+}
+.note mark {
+  /* As high as its line */
+  padding-block: 3.5px;
+  border-radius: 2px;
+  color: inherit;
+  background: color-mix(in srgb, var(--person) 55%, transparent);
+}
+.note mark[data-own='true'] {
+  background: rgb(247 224 24 / 32%);
 }
 [data-person='Ben'] {
   --person: #2f6fed;
@@ -242,25 +265,30 @@
 [data-person='Mia'] {
   --person: #7a4ff0;
 }
+/* It takes no room, so the letters stay where they are */
 .caret {
   position: relative;
-  display: inline-block;
+}
+.caret::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -1px;
   width: 2px;
-  height: 20px;
-  margin-left: 1px;
-  vertical-align: -4px;
+  height: 21px;
+  border-radius: 1px;
   background: var(--person);
 }
-.caret[data-own='true'] {
+.caret[data-own='true']::before {
   background: var(--heading);
 }
-.caret[data-own='true'][data-blinking='true'] {
+.caret[data-own='true'][data-blinking='true']::before {
   opacity: 0;
 }
 .caret b {
   position: absolute;
-  bottom: 100%;
-  left: 0;
+  bottom: calc(100% - 1px);
+  left: -1px;
   padding: 1px 6px;
   border-radius: 5px 5px 5px 0;
   font-size: 11px;
@@ -269,6 +297,7 @@
   line-height: 16px;
   color: #fff;
   background: var(--person);
+  transition: opacity 160ms;
 }
 .caret[data-own='true'] b {
   display: none;

@@ -29,7 +29,11 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isH
     const moment = new URLSearchParams(location.search).get('film')
     if (moment) {
       // For pictures of the film, one moment after the other
-      window.showFilmAt = (time) => setTime(time % length)
+      const others = window.showFilmAt
+      window.showFilmAt = (time) => {
+        others?.(time)
+        setTime(time % length)
+      }
       setTime(Number(moment) % length)
       setIsPaused(true)
       return

@@ -29,8 +29,8 @@ class Hand {
   private isOpen: boolean
   private open: Spring[]
   private signUps: Scene['signUps']
-  private lines: Record<string, string[]> = {}
-  private caret: { person: Person; line: number; at: number } | undefined
+  private texts: Partial<Record<CardId, string>> = {}
+  private caret: { person: Person; start: number; end: number } | undefined
   private askedAt = NEVER
   private answer: string | undefined
   private grip: Grip | undefined
@@ -44,12 +44,12 @@ class Hand {
     private width: number,
     scenes: Scene[],
   ) {
-    const { order, isOpen, lines, isAsked } = getFilmState(filmTime)
+    const { order, isOpen, isAsked } = getFilmState(filmTime)
     this.order = order
     this.isOpen = isOpen
     this.open = scenes.map(({ open }) => ({ at: open.progress, speed: 0 }))
     this.signUps = scenes[0].signUps
-    this.lines.notes = lines
+    this.texts.notes = scenes[0].text.value
     if (isAsked) this.askedAt = 0
     if (isAsked) this.time = filmTime - ASKED
     this.bodies = scenes.map((scene) => {
@@ -137,12 +137,10 @@ class Hand {
   openCard(person: Person, id: CardId) {
     this.openId = id
     this.isOpen = true
-    this.lines[id] ??= [cards.find((card) => card.id === id)?.text ?? '', '', '']
-    // The visitor goes on in the first empty line
-    const empty = this.lines[id].indexOf('')
-    let line = this.lines[id].length - 1
-    if (empty !== -1) line = empty
-    this.caret = { person, line, at: this.lines[id][line].length }
+    this.pointer = undefined
+    this.texts[id] ??= `${cards.find((card) => card.id === id)?.text}\n`
+    const end = this.text.length
+    this.caret = { person, start: end, end }
     this.send(person, places.margin, 150)
   }
 
@@ -152,25 +150,27 @@ class Hand {
     this.send(person, places.margin, 150)
   }
 
-  /** Puts the caret at the end of the line that is at `y` */
-  edit(person: Person, y: number) {
-    const line = places.lines.findIndex((top) => y > top - 6 && y < top + 32)
-    const isThere = this.caret?.person === person && this.caret.line === line
-    if (line === -1 || isThere) return
-    this.caret = { person, line, at: this.lines[this.openId][line].length }
+  private get text() {
+    return this.texts[this.openId] ?? ''
   }
 
-  write(person: Person, line: number, text: string, at: number) {
-    this.lines[this.openId][line] = text
-    this.caret = { person, line, at }
-    this.send(person, { w: 0.3, x: 0, y: places.lines[line] + 13 }, 17, 0.12)
+  write(person: Person, text: string) {
+    this.texts[this.openId] = text
+    this.pointer = undefined
+    const line = text.slice(0, this.caret?.end).split('\n').length - 1
+    this.send(person, { w: 0.4, x: 0, y: places.lines[0] + 27 * line }, 17, 0.12)
+  }
+
+  /** Where the visitor writes, and what they have selected */
+  select(person: Person, start: number, end: number) {
+    this.caret = { person, start, end }
   }
 
   ask() {
     const isAnswering = this.time > this.askedAt && this.time - this.askedAt < 5
     if (isAnswering) return
     this.askedAt = this.time
-    this.answer = summarize(this.lines[this.openId])
+    this.answer = summarize(this.text)
   }
 
   /** Goes on by some seconds */
@@ -215,11 +215,7 @@ class Hand {
       viewer,
       cards: Object.fromEntries(all) as Scene['cards'],
       open: { id: this.openId, progress: this.open[viewer].at },
-      lines: (this.lines[this.openId] ?? []).map((text, line) => {
-        const { caret } = this
-        if (caret?.line !== line) return { text }
-        return { text, caret: { ...caret, isNamed: true } }
-      }),
+      text: { value: this.text, carets: this.getCarets() },
       ai: getAi(this.time - this.askedAt + ASKED, this.answer),
       signUps: this.signUps,
       pointers: this.getPointers(viewer),
@@ -227,12 +223,17 @@ class Hand {
     }
   }
 
+  private getCarets() {
+    if (!this.caret) return []
+    return [{ ...this.caret, isNamed: true }]
+  }
+
   private getPointers(viewer: Person) {
     const { pointer } = this
     // On their own screen, the visitor has their real pointer
     if (!pointer || pointer.person === viewer) return []
     const { x, y, isDown } = pointer
-    return [{ person: pointer.person, place: { w: 0, x, y }, isDown, opacity: 1 }]
+    return [{ person: pointer.person, place: { w: 0, x, y }, isDown, isNamed: !this.caret, opacity: 1 }]
   }
 
   private send(person: Person, place: Point, reach: number, pause = 0) {
@@ -244,8 +245,8 @@ class Hand {
 }
 
 /** The first sentence of each line */
-function summarize(lines: string[]) {
-  const sentences = lines.map((line) => line.split(/(?<=[.!?])\s/)[0])
+function summarize(text: string) {
+  const sentences = text.split('\n').map((line) => line.split(/(?<=[.!?])\s/)[0])
   return sentences.filter((sentence) => sentence !== '').join(' ')
 }
 

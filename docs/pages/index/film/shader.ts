@@ -100,7 +100,7 @@ void main() {
   float mark = getMark(center);
   float ink = uInk.a * (0.2 + 1.3 * mark);
   light = max(light, 0.75 * first);
-  float alpha = mix(ink, strength, light) * isThere;
+  float alpha = mix(ink, strength, light) * isThere * smoothstep(0.0, 0.7, abs(flip));
   vColor = vec4(mix(uInk.rgb, uLight.rgb, smoothstep(0.0, 0.4, light)) * alpha, alpha);
   vLocal = corners[gl_VertexID % 6] * (chevron + 2.0);
   // The chevrons of the mark are larger, so it lies in front of the others

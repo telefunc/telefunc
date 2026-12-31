@@ -1,8 +1,8 @@
 export { Screen }
 
-import React, { type CSSProperties, type KeyboardEvent } from 'react'
+import React, { type CSSProperties, Fragment, type KeyboardEvent, type SyntheticEvent, useEffect, useRef } from 'react'
 import { CARD_HEIGHT, HEIGHT, places, toLength, toTransform } from './places'
-import { type Pointer, type Scene, bars, cards, people } from './scene'
+import { type Caret, type Person, type Pointer, type Scene, bars, cards, people } from './scene'
 import { clamp, lerp } from './time'
 import type { Actions } from './useHand'
 
@@ -81,7 +81,7 @@ function Mark({ color, style }: { color: string; style?: CSSProperties }) {
 
 /** The card grows into its document: one surface, with the title and the mark on it */
 function Sheet({ scene, actions, isCopy }: Props) {
-  const { viewer, open, lines, isInHand } = scene
+  const { viewer, open } = scene
   const { id, progress } = open
   if (progress < 0.002) return null
   const { place } = scene.cards[id]
@@ -97,7 +97,6 @@ function Sheet({ scene, actions, isCopy }: Props) {
   return (
     <div
       className="sheet"
-      onClick={(event) => actions.edit(viewer, event)}
       onKeyDown={closeWithKey}
       style={{
         left: toLength(place.w * near, (place.x + INSET) * near),
@@ -123,55 +122,90 @@ function Sheet({ scene, actions, isCopy }: Props) {
         color={card?.color ?? ''}
         style={{ top: lerp(10, 78, progress), left: lerp(10, 28, progress), width: lerp(22, 40, progress) }}
       />
-      <div className="sheet-text" style={{ opacity: text, transform: `translateY(${10 * (1 - text)}px)` }}>
-        {lines.map((line, i) => {
-          const write = (input: HTMLInputElement) => actions.write(viewer, i, input)
-          const isWriting = isInHand && line.caret?.person === viewer
-          if (isWriting) return <OwnLine key={id} index={i} text={line.text} onWrite={write} />
-          return <Line key={i} index={i} viewer={viewer} line={line} />
-        })}
-      </div>
+      <Note key={id} scene={scene} actions={actions} isCopy={isCopy} opacity={text} />
       {id === 'notes' && <Ai ai={scene.ai} opacity={text} isCopy={isCopy} onAsk={actions.ask} />}
     </div>
   )
 }
 
-function Line({ index, viewer, line }: { index: number; viewer: number; line: Scene['lines'][number] }) {
-  const { text, caret } = line
-  const style = { top: places.lines[index] }
-  if (!caret) return <p style={style}>{text}</p>
-  const { person, at, isBlinking, isNamed } = caret
+const LINES = 4
+
+/** A text field, and over the same letters what the other person writes and selects */
+function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) {
+  const { viewer, isInHand } = scene
+  const { value, carets } = scene.text
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const isWriter = isInHand && carets[0]?.person === viewer
+
+  useEffect(() => {
+    // Not while the visitor writes in it: the browser keeps their caret, and what they can undo
+    if (ref.current && ref.current.value !== value) ref.current.value = value
+  }, [value])
+  useEffect(() => {
+    if (!isWriter || !matchMedia('(hover: hover)').matches) return
+    ref.current?.focus({ preventScroll: true })
+  }, [isWriter])
+
+  const write = ({ currentTarget }: SyntheticEvent<HTMLTextAreaElement>) => {
+    if (currentTarget.scrollHeight > currentTarget.clientHeight) document.execCommand('undo')
+    actions.write(viewer, currentTarget.value)
+  }
+  // On their own screen, a visitor has the browser's caret
+  let shown = carets
+  if (isWriter) shown = []
   return (
-    <p style={style}>
-      {text.slice(0, at)}
-      <i className="caret" data-person={people[person]} data-own={person === viewer} data-blinking={isBlinking}>
-        <b style={{ opacity: Number(isNamed) }}>{people[person]}</b>
-      </i>
-      {text.slice(at)}
-    </p>
+    <div className="note" style={{ opacity, transform: `translateY(${10 * (1 - opacity)}px)` }}>
+      <NoteText value={value} carets={shown} viewer={viewer} />
+      <textarea
+        ref={ref}
+        aria-label="Text"
+        rows={LINES}
+        tabIndex={Number(isCopy) * -1}
+        spellCheck={false}
+        defaultValue={value}
+        onPointerDown={actions.touch}
+        onFocus={(event) => actions.focus(viewer, event)}
+        onInput={write}
+      />
+    </div>
   )
 }
 
-type OwnLineProps = { index: number; text: string; onWrite: (input: HTMLInputElement) => void }
-function OwnLine({ index, text, onWrite }: OwnLineProps) {
+function NoteText({ value, carets, viewer }: Scene['text'] & { viewer: Person }) {
+  const ends = carets.flatMap(({ start, end }) => [start, end])
+  const cuts = [...new Set([0, ...ends, value.length])].sort((a, b) => a - b)
   return (
-    <input
-      ref={focusWithMouse}
-      style={{ top: places.lines[index] }}
-      defaultValue={text}
-      aria-label="Text"
-      placeholder="Write here"
-      maxLength={36}
-      spellCheck={false}
-      onChange={(event) => onWrite(event.target)}
-      onSelect={(event) => onWrite(event.currentTarget)}
-    />
+    <div className="note-text" aria-hidden="true">
+      {cuts.map((from, i) => {
+        const part = value.slice(from, cuts[i + 1] ?? from)
+        const owner = carets.find(({ start, end }) => from >= Math.min(start, end) && from < Math.max(start, end))
+        return (
+          <Fragment key={i}>
+            {carets.map(
+              (caret) => caret.end === from && <CaretMark key={caret.person} caret={caret} viewer={viewer} />,
+            )}
+            {owner && (
+              <mark data-person={people[owner.person]} data-own={owner.person === viewer}>
+                {part}
+              </mark>
+            )}
+            {!owner && part}
+          </Fragment>
+        )
+      })}
+      {/* The last line is there, also when it's empty */}
+      {'\u200b'}
+    </div>
   )
 }
 
-/** On a phone, the keyboard would cover the other screen */
-function focusWithMouse(input: HTMLInputElement | null) {
-  if (matchMedia('(hover: hover)').matches) input?.focus({ preventScroll: true })
+function CaretMark({ caret, viewer }: { caret: Caret; viewer: Person }) {
+  const { person, isBlinking, isNamed } = caret
+  return (
+    <i className="caret" data-person={people[person]} data-own={person === viewer} data-blinking={isBlinking}>
+      <b style={{ opacity: Number(isNamed) }}>{people[person]}</b>
+    </i>
+  )
 }
 
 type AiProps = { ai: Scene['ai']; opacity: number; isCopy?: boolean; onAsk: Actions['ask'] }
@@ -255,7 +289,10 @@ function SignUps({ signUps, onTouch }: { signUps: Scene['signUps']; onTouch: Act
   )
 }
 
-function PointerMark({ pointer: { person, place, isDown, opacity }, isOwn }: { pointer: Pointer; isOwn: boolean }) {
+function PointerMark({
+  pointer: { person, place, isDown, isNamed, opacity },
+  isOwn,
+}: { pointer: Pointer; isOwn: boolean }) {
   return (
     <div
       className="pointer"
@@ -266,7 +303,7 @@ function PointerMark({ pointer: { person, place, isDown, opacity }, isOwn }: { p
       <svg width="18" height="20" viewBox="0 0 18 20" style={{ scale: String(1 - 0.14 * Number(isDown)) }}>
         <path d="M2 1.8 15.6 9.4 9.3 11 6.4 17.2Z" />
       </svg>
-      <span>{people[person]}</span>
+      <span style={{ opacity: Number(isNamed) }}>{people[person]}</span>
     </div>
   )
 }

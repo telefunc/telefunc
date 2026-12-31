@@ -10,7 +10,8 @@ const PADDING = 12
 const GAP = 8
 const COLUMNS = 3
 const FIRST_ROW = 44
-const lines = [94, 128, 162]
+/** The middle of each line of the text */
+const lines = [106, 133, 160]
 
 const places = {
   lines,
@@ -19,8 +20,11 @@ const places = {
   margin: { w: 0.7, x: 0, y: 92 },
   today: { w: 1, x: -40, y: 292 },
   back: { w: 0, x: 44, y: 28 },
-  secondLine: { w: 0, x: 30, y: lines[1] + 14 },
-  thirdLine: { w: 0, x: 30, y: lines[2] + 14 },
+  secondLine: { w: 0, x: 30, y: lines[1] },
+  thirdLine: { w: 0, x: 30, y: lines[2] },
+  /** The second sentence of the first line */
+  sentence: { w: 0, x: 153, y: lines[0] },
+  sentenceEnd: { w: 0, x: 314, y: lines[0] },
   ask: { w: 0, x: 118, y: 294 },
 }
 
