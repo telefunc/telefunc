@@ -148,3 +148,22 @@ body {
 .excalidraw:not(.theme--dark) canvas.interactive {
   filter: brightness(0.85) saturate(2);
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  #invite {
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 140ms ease-out, transform 140ms ease-out, display 140ms
+      allow-discrete, overlay 140ms allow-discrete;
+  }
+
+  #invite:popover-open {
+    opacity: 1;
+    transform: none;
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+}
