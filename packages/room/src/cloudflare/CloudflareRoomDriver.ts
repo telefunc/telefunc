@@ -45,6 +45,7 @@ import type {
 } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
+  WaitingBytes,
   unansweredWrite,
   CallNotSent,
   NotRunError,
@@ -75,6 +76,7 @@ class CloudflareRoomDriver implements RoomDriver {
   readonly checkInMs = 30 * 60_000
   /** A room's authority does, on its alarm. */
   readonly closesUnheld = true
+  readonly waitingBytes = new WaitingBytes()
   readonly independent = true
   private readonly kit: CloudflarePlaneKit
 

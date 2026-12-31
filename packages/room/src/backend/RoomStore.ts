@@ -4,6 +4,7 @@ import {
   BackendError,
   ChannelOverflowError,
   NotRunError,
+  WaitingBytes,
   assertDriverOrdering,
   getBroadcastConfig,
   raceTimeout,
@@ -153,12 +154,11 @@ class RoomStore {
         this.until ??= probe.expiresAt(this.madeAt)
         if (this.until <= performance.now()) throw error
         const bytes = this.bytes
-        if (bytes && plane.waiting && plane.waiting + bytes > getBroadcastConfig().maxMemory) {
+        if (bytes && driver.waitingBytes && !driver.waitingBytes.tryHold(bytes)) {
           throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
         }
-        plane.waiting += bytes
         const retry = await probe.wait(this.until)
-        plane.waiting -= bytes
+        if (bytes) driver.waitingBytes?.release(bytes)
         if (!retry) throw error
       }
     }
@@ -170,7 +170,7 @@ class RoomStore {
     message: { bytes: number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
   ): Promise<Sent> {
     const { turns } = this.plane
-    this.bytes = message.bytes + 8192
+    this.bytes = message.bytes + WaitingBytes.overhead
     const step = message.step()
     const turn: Promise<void> = Promise.allSettled([step, turns.get(room)]).then(() => {
       if (turns.get(room) === turn) turns.delete(room)

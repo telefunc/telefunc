@@ -6,8 +6,8 @@ import {
   NotRunError,
   ChannelOverflowError,
   createDeferred,
-  getBroadcastConfig,
   Outage,
+  WaitingBytes,
   markHandled,
   raceTimeout,
   unrefTimer,
@@ -64,12 +64,9 @@ type Line = {
   away: Outage | null
 }
 
-/** What a waiting send takes beyond its message, its promises and callbacks, measured and rounded up. A participant's
- *  publish takes the most. */
-const WAITING_SEND_OVERHEAD_BYTES = 8 * 1024
 /** How long a send waits for our own new subscriptions on its channels. */
 const NEW_SUBSCRIPTION_WAIT_MS = 60_000
-/** The most a package takes, `WAITING_SEND_OVERHEAD_BYTES` counted for each message: 100 small messages or so,
+/** The most a package takes, `WaitingBytes.overhead` counted for each message: 100 small messages or so,
  *  as Redis serves nobody else while it runs one. */
 const PACKAGE_MAX_BYTES = 1024 * 1024
 
@@ -91,7 +88,7 @@ class WaitingSends {
   /** On a Cluster, by queue: what waits for the answer of the one, or the package, on its way. */
   private readonly turns = new Map<string, Waiting[]>()
   private sendsMade = 0
-  private heldBytes = 0
+  readonly waitingBytes = new WaitingBytes()
   private outageReported = false
 
   constructor(private readonly connection: RedisConnection) {}
@@ -131,14 +128,10 @@ class WaitingSends {
     return this.connection.subscriptions.establishingOn(channel).length > 0
   }
 
-  /** One send may wait alone, whatever its size. */
   private hold(waiting: Waiting): boolean {
-    if (this.heldBytes > 0 && this.heldBytes + waiting.bytes > getBroadcastConfig().maxMemory) {
-      waiting.reject(overflowError())
-      return false
-    }
-    this.heldBytes += waiting.bytes
-    return true
+    if (this.waitingBytes.tryHold(waiting.bytes)) return true
+    waiting.reject(overflowError())
+    return false
   }
 
   private join(waiting: Waiting): void {
@@ -159,13 +152,13 @@ class WaitingSends {
 
   private leave(line: Line, waiting: Waiting): void {
     line.sends.splice(line.sends.indexOf(waiting), 1)
-    this.heldBytes -= waiting.bytes
+    this.waitingBytes.release(waiting.bytes)
   }
 
   /** The first `count` of `sends`, which wait no longer. */
   private take(sends: Waiting[], count: number): Waiting[] {
     const taken = sends.splice(0, count)
-    for (const { bytes } of taken) this.heldBytes -= bytes
+    for (const { bytes } of taken) this.waitingBytes.release(bytes)
     return taken
   }
 
@@ -403,7 +396,7 @@ class WaitingSend<Result> {
     this.number = number
     this.madeAt = madeAt
     this.place = send.place()
-    this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
+    this.bytes = send.bytes() + WaitingBytes.overhead
     this.answer = this.settled.promise
     if (failure !== null) this.failed(failure)
   }

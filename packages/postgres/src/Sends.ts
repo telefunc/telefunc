@@ -9,14 +9,13 @@ import {
   createDeferred,
   getBroadcastConfig,
   Outage,
+  WaitingBytes,
   type Deferred,
 } from 'telefunc/__internal'
 import type { CommitResult } from '@telefunc/room/backend'
 import { failure, transient, type Connection } from './Connection.js'
 import type { Kind, Subscriptions } from './Subscriptions.js'
 
-// Count framing, keys and the promise while a send is pending.
-const PENDING_OVERHEAD = 8192
 const MAX_BYTES = 28 * 1024 * 1024
 type Frame = {
   name: string
@@ -48,7 +47,7 @@ function assertSize(size: number): void {
 class Sends {
   private number = 0
   private readonly waiting: Waiting[] = []
-  private held = 0
+  readonly waitingBytes = new WaitingBytes()
   private busy = false
   private outage?: Outage
   private readonly kept: Budget = { bytes: 0, messages: new Set() }
@@ -67,7 +66,9 @@ class Sends {
   ): Promise<CommitResult> {
     const size = Buffer.byteLength(payload)
     assertSize(size)
-    const bytes = this.hold(size, route.kind)
+    const bytes = size + WaitingBytes.overhead
+    if (!this.waitingBytes.tryHold(bytes))
+      throw new ChannelOverflowError('Pending sends exceed config.broadcast.maxMemory. Await each publish.')
     const answer = createDeferred<CommitResult>()
     const frame = { ...route, payload: Buffer.from(payload).toString('base64'), keep: 0 }
     this.waiting.push({ frame, bytes, reliable, answer, until, madeAt: performance.now() })
@@ -76,16 +77,6 @@ class Sends {
       queueMicrotask(() => void this.flush())
     }
     return answer.promise
-  }
-
-  private hold(size: number, kind: Kind): number {
-    const bytes = size + PENDING_OVERHEAD
-    const waiting = kind !== 'room' || this.outage
-    if (waiting && this.held && this.held + bytes > getBroadcastConfig().maxMemory) {
-      throw new ChannelOverflowError('Pending sends exceed config.broadcast.maxMemory. Await each publish.')
-    }
-    this.held += bytes
-    return bytes
   }
 
   private async flush(): Promise<void> {
@@ -110,7 +101,7 @@ class Sends {
       } catch (error) {
         for (const item of batch) item.answer.reject(error)
       }
-      this.held -= bytes
+      this.waitingBytes.release(bytes)
     }
     this.busy = false
   }
@@ -149,7 +140,7 @@ class Sends {
     const { reconnectTimeout, maxMemory, maxKeyMemory } = getBroadcastConfig()
     const now = performance.now()
     for (const { frame, bytes } of batch) {
-      const size = bytes - PENDING_OVERHEAD + 128
+      const size = bytes - WaitingBytes.overhead + 128
       if (size > maxKeyMemory || size > maxMemory) continue
       const key = frame.name + frame.kind
       const route = this.keys.get(key) ?? { bytes: 0, messages: new Set<Kept>() }

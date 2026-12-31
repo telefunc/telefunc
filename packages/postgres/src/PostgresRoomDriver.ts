@@ -75,6 +75,7 @@ class PostgresRoomDriver implements RoomDriver {
   readonly checkInMs = 10_000
   readonly maxMessageBytes = MAX_BYTES
   readonly signs: NonNullable<RoomDriver['signs']>
+  readonly waitingBytes
   private readonly operations
   private readonly connection
 
@@ -82,6 +83,7 @@ class PostgresRoomDriver implements RoomDriver {
     private readonly backend: PostgresBackend,
     private readonly kit: RoomPlaneKit,
   ) {
+    this.waitingBytes = backend.sends.waitingBytes
     this.connection = backend.connection
     this.operations = new kit.PlannedOperations(this, this.apply.bind(this))
     this.signs = new kit.SignRounds(({ own, signMs, servers }) => this.signRound(own, signMs, servers))

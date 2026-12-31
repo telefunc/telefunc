@@ -23,7 +23,6 @@ const laneSources: SourceRules<RoomSubscriptionSource> = {
 
 class RoomPlane {
   readonly turns = new Map<string, Promise<void>>()
-  waiting = 0
   outage?: Recovery
   // Heartbeats and sweeps try each step once and come back on their own schedule.
   readonly direct: RoomStore

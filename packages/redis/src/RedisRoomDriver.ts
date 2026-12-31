@@ -88,9 +88,11 @@ class RedisRoomDriver implements RoomDriver {
   readonly maxMessageBytes = PUBLISH_MAX_BYTES
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
+  readonly waitingBytes
   private readonly operations
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
+    this.waitingBytes = connection.sends.waitingBytes
     this.connection = connection
     this.signs = new kit.SignRounds((round) => connection.run(REDIS_COMMANDS.serverSigns, round))
     this.operations = new kit.PlannedOperations(this, this.applyOperation.bind(this))

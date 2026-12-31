@@ -58,7 +58,7 @@ export type {
 import type { PlannedOperations } from './PlannedOperations.js'
 import type { SignRounds } from './SignRounds.js'
 import type { reportLaneLost } from '../server/common/config.js'
-import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
+import type { OrderingInfo, PlaneKey, SubscriptionDriver, WaitingBytes } from 'telefunc/__internal'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
@@ -416,6 +416,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readonly stopped?: boolean
   /** One authority can be unreachable while another is serving calls. */
   readonly independent?: boolean
+  readonly waitingBytes?: WaitingBytes
   /** A failure the store reports outside its usual replies. */
   failure?(error: unknown, kind: 'read' | 'write'): unknown
   /** This server's name, which its leases and its demand carry, undefined where it can't
