@@ -22,7 +22,7 @@ type Film = {
 function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isHeld = false }: Film) {
   const [time, setTime] = useState(start)
   const [isPaused, setIsPaused] = useState(false)
-  const isActive = useActive(ref, 0.01)
+  const isInView = useActive(ref)
 
   useEffect(() => {
     const moment = new URLSearchParams(location.search).get('film')
@@ -44,7 +44,7 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isH
   }, [still, length])
 
   useEffect(() => {
-    if (!isActive || isPaused || isHeld) return
+    if (!isInView || isPaused || isHeld) return
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
       // After a pause of the browser, the film goes on where it was
@@ -54,7 +54,7 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isH
       frame = requestAnimationFrame(play)
     })
     return () => cancelAnimationFrame(frame)
-  }, [length, isActive, isPaused, isHeld])
+  }, [length, isInView, isPaused, isHeld])
 
-  return { time, setTime, isPaused, setIsPaused, toggle: () => setIsPaused(!isPaused) }
+  return { time, setTime, isPaused, setIsPaused, isInView, toggle: () => setIsPaused(!isPaused) }
 }

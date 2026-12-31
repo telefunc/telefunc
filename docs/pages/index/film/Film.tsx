@@ -2,7 +2,6 @@ export { Film }
 
 import React, { useRef, useState } from 'react'
 import { useArrows } from '../arrows/useArrows'
-import { useActive } from '../useActive'
 import { PauseButton } from './PauseButton'
 import { Screen } from './Screen'
 import { BEN, MIA } from './scene'
@@ -17,9 +16,8 @@ const DESCRIPTION =
 /** Two people in one app. It plays by itself, until a visitor takes something into their hand. */
 function Film() {
   const ref = useRef<HTMLDivElement>(null)
-  const isInView = useActive(ref, 0.01)
   const [isInHand, setIsInHand] = useState(false)
-  const { time, setTime, isPaused, setIsPaused } = useTime(ref, {
+  const { time, setTime, isPaused, setIsPaused, isInView } = useTime(ref, {
     start: START,
     still: START,
     length: LENGTH,
