@@ -86,14 +86,16 @@ function firstView({ boardId, doc }: Session): ExcalidrawInitialDataState {
   const view = zoomToFitBounds({
     appState,
     bounds: getCommonBounds(visible),
-    ...fit(innerWidth),
+    ...fit(appState),
   })
   return { elements, appState: view.appState }
 }
 
-function fit(width: number) {
+function fit({ width, height }: { width: number; height: number }) {
   let viewportZoomFactor = 0.8
   if (width <= 768) viewportZoomFactor = 0.97
+  // On a phone held sideways, leave room for both toolbars.
+  if (height < 500) viewportZoomFactor = Math.max(0.1, 1 - 136 / height)
   return { fitToViewport: true, viewportZoomFactor, maxZoom: 1.25 }
 }
 
@@ -104,7 +106,7 @@ function useRememberView(editor: ExcalidrawImperativeAPI | null, { boardId }: Se
     const stopResizing = editor.onChange((elements, view) => {
       if (width === view.width) return
       width = view.width
-      if (elements.length > 0 && !view.userToFollow) editor.scrollToContent(elements, fit(width))
+      if (elements.length > 0 && !view.userToFollow) editor.scrollToContent(elements, fit(view))
     })
     const stopSaving = editor.onScrollChange((scrollX, scrollY, zoom) => {
       remember(`view:${boardId}`, JSON.stringify({ width, scrollX, scrollY, zoom }))
