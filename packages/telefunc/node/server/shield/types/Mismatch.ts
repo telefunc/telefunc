@@ -3,10 +3,12 @@ export { Mismatch }
 import { isProduction } from '../../../../utils/isProduction.js'
 import { getTypeName } from './getTypeName.js'
 
+type ChosenKey = { key: string; logged: string }
+
 /** Why a value isn't of its type, and where in it */
 class Mismatch {
   /** From the inside out */
-  private readonly path: PropertyKey[] = []
+  private readonly path: (PropertyKey | ChosenKey)[] = []
 
   /** Without `expected`, there should be no value. A `message` says it better than the two. */
   constructor(
@@ -23,8 +25,10 @@ class Mismatch {
 
   /** The same for a key that the page chose: it can hold a secret, as a value can. */
   atUnknownKey(key: string): this {
-    if (isProduction()) return this.at('(a key)')
-    return this.at(key)
+    let logged = key
+    if (isProduction()) logged = '(a key)'
+    this.path.push({ key, logged })
+    return this
   }
 
   toIssue() {
