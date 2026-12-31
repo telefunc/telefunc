@@ -17,7 +17,36 @@ Telefunc Stream is in beta, so an update can change its API.
 
 ## Values one after the other{#async-generator}
 
-Write an `async function*`, and `yield` each value when you have it:
+Send the server time once a second with `yield`:
+
+```ts
+// Clock.telefunc.ts
+// Environment: server
+
+export async function* onClock() {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    yield new Date()
+  }
+}
+```
+
+```ts
+// Clock.ts
+// Environment: client
+
+import { onClock } from './Clock.telefunc'
+
+for await (const time of onClock()) {
+  console.log(time.toISOString())
+}
+```
+
+Open the page. Three timestamps appear in the browser console, one second apart.
+
+### Stop an answer
+
+Pass the call's `signal` to your AI client:
 
 ```ts ts-only
 // AiChat.telefunc.ts
@@ -33,7 +62,7 @@ export async function* onAsk(question: string): AsyncGenerator<string> {
 }
 ```
 
-Read them with `for await`:
+Call `return()` to stop the stream:
 
 ```tsx
 // AiChat.tsx
