@@ -1,38 +1,23 @@
 export { LiveDemo }
 
 import React, { useEffect, useState } from 'react'
-import { DemoPicture } from './DemoPicture'
 import { demos } from './demos'
 import './LiveDemo.css'
 
-type Props = {
-  demo: keyof typeof demos
-  /** What the visitor does first, such as "Draw on it". With it, the demo starts on a click. */
-  action?: string
-}
-
 /** A deployed demo in a window */
-function LiveDemo({ demo: key, action }: Props) {
+function LiveDemo({ demo: key }: { demo: keyof typeof demos }) {
   const demo = demos[key]
-  const [isStarted, setIsStarted] = useState(!action)
   return (
     <figure className="live-demo">
       <div className="live-demo-window">
         <div className="live-demo-bar">
-          {action && <span>{demo.name}</span>}
-          {!action && <DemoTabs current={demo.href} />}
+          <DemoTabs current={demo.href} />
           <a className="live-demo-open" href={demo.url} target="_blank" rel="noopener">
             Open your own<span> in a new tab</span>
           </a>
         </div>
         <div className="live-demo-screen">
-          {action && <DemoPicture demo={demo} />}
-          {isStarted && <Screen name={demo.name} url={demo.url} />}
-          {!isStarted && (
-            <button type="button" className="live-demo-start" onClick={() => setIsStarted(true)}>
-              <span>{action}</span>
-            </button>
-          )}
+          <Screen name={demo.name} url={demo.url} />
         </div>
       </div>
       <figcaption>{demo.hint}</figcaption>

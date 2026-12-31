@@ -1,14 +1,5 @@
 export { demos }
-export type { Demo }
 
-import boardDark from './pictures/board-dark.webp'
-import boardLight from './pictures/board-light.webp'
-import gameDark from './pictures/game-dark.webp'
-import gameLight from './pictures/game-light.webp'
-import kanbanDark from './pictures/kanban-dark.webp'
-import kanbanLight from './pictures/kanban-light.webp'
-import pairDark from './pictures/pair-dark.webp'
-import pairLight from './pictures/pair-light.webp'
 import boardDarkPoster from './screencasts/board-dark.webp'
 import boardDarkVideo from './screencasts/board-dark.mp4'
 import boardLightPoster from './screencasts/board-light.webp'
@@ -35,7 +26,6 @@ type Demo = {
   url: string
   /** Under the running app */
   hint: string
-  picture: { light: string; dark: string }
   /** Two people use it, a few seconds in a loop */
   video: { light: string; dark: string }
   /** Its first frame */
@@ -48,7 +38,6 @@ const demos = {
     href: '/demos/whiteboard',
     url: 'https://telefunc-whiteboard.nitedani.workers.dev/',
     hint: 'Press Share, and open the link in a second tab or on your phone.',
-    picture: { light: boardLight, dark: boardDark },
     video: { light: boardLightVideo, dark: boardDarkVideo },
     poster: { light: boardLightPoster, dark: boardDarkPoster },
   },
@@ -57,7 +46,6 @@ const demos = {
     href: '/demos/kanban',
     url: 'https://telefunc-kanban-board.nitedani.workers.dev/',
     hint: 'Press Share, and open the link in a second tab or on your phone.',
-    picture: { light: kanbanLight, dark: kanbanDark },
     video: { light: kanbanLightVideo, dark: kanbanDarkVideo },
     poster: { light: kanbanLightPoster, dark: kanbanDarkPoster },
   },
@@ -66,7 +54,6 @@ const demos = {
     href: '/demos/drawing-game',
     url: 'https://telefunc-drawing-game.nitedani.workers.dev/',
     hint: 'Press Share to invite friends. They can join in the middle of a round.',
-    picture: { light: gameLight, dark: gameDark },
     video: { light: gameLightVideo, dark: gameDarkVideo },
     poster: { light: gameLightPoster, dark: gameDarkPoster },
   },
@@ -75,7 +62,6 @@ const demos = {
     href: '/demos/pair-programming',
     url: 'https://telefunc-pair-programming.nitedani.workers.dev/',
     hint: 'Press Share, and open the link in a second tab or on your phone.',
-    picture: { light: pairLight, dark: pairDark },
     video: { light: pairLightVideo, dark: pairDarkVideo },
     poster: { light: pairLightPoster, dark: pairDarkPoster },
   },
