@@ -172,6 +172,8 @@
   font-weight: 500;
 }
 .landing .comparison thead th {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   height: 64px;
   font-size: 18px;
   font-weight: 600;
