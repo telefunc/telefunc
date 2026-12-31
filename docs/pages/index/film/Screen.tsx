@@ -89,6 +89,13 @@ function Sheet({ scene, actions, isCopy }: Props) {
   const card = cards.find((other) => other.id === id)
   const near = 1 - progress
   const text = clamp(progress * 2.2 - 1.2)
+  // On the card it's above the title and in the document below it: it changes sides while it can't be seen
+  const markStyle = {
+    opacity: clamp(1 - 7 * progress) + clamp(5 * progress - 4),
+    top: lerp(10, 78, progress),
+    left: lerp(10, 28, progress),
+    width: lerp(22, 40, progress),
+  }
   const titleStyle = {
     transform: `translate(${lerp(10, 28, progress)}px, ${lerp(21, 38, progress)}px) scale(${lerp(0.5, 1, progress)})`,
   }
@@ -122,10 +129,7 @@ function Sheet({ scene, actions, isCopy }: Props) {
         Board
       </button>
       <strong style={titleStyle}>{card?.title}</strong>
-      <Mark
-        color={card?.color ?? ''}
-        style={{ top: lerp(10, 78, progress), left: lerp(10, 28, progress), width: lerp(22, 40, progress) }}
-      />
+      <Mark color={card?.color ?? ''} style={markStyle} />
       <Note key={id} scene={scene} actions={actions} isCopy={isCopy} opacity={text} />
       {id === 'notes' && <Ai ai={scene.ai} opacity={text} isCopy={isCopy} onAsk={actions.ask} />}
     </div>
