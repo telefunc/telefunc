@@ -118,6 +118,9 @@
   }
 
   .cm-ySelectionCaret {
+    display: inline-block;
+    height: 1.2em;
+    vertical-align: text-bottom;
     border-width: 0 1px;
   }
 

@@ -39,7 +39,13 @@ function useLines({ room }: Session, problemId: string): ReadonlyMap<string, num
       for (const { participant, state } of people) {
         if (state.place?.problemId === problemId) next.set(participant.id, state.place.line)
       }
-      setLines(next)
+      setLines((previous) => {
+        if (previous.size !== next.size) return next
+        for (const [id, line] of next) {
+          if (previous.get(id) !== line) return next
+        }
+        return previous
+      })
     })
   }, [room, problemId])
   return lines

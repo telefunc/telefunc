@@ -74,7 +74,47 @@ function shareLine(me: Session['me'], problemId: string) {
     const isPlaced = me.presence?.place?.problemId === problemId
     if (!view.hasFocus && !isPlaced) return
     const { number: line } = state.doc.lineAt(state.selection.main.head)
+    if (isPlaced && me.presence?.place?.line === line) return
     me.setPresence({ place: { problemId, line } })
+  })
+}
+
+/** CodeMirror replaces the widget on each move. Carry its position over to the next one.
+ *  The actual selection stays attached to the text, including across line breaks. */
+function glideCarets() {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  type Place = { left: number; top: number; offset: number; animation?: Animation }
+  let previous = new Map<string, Place>()
+  return EditorView.updateListener.of(({ view, transactions }) => {
+    if (transactions.length === 0 || reduced.matches) return
+    view.requestMeasure({
+      key: glideCarets,
+      read() {
+        const carets = view.contentDOM.querySelectorAll<HTMLElement>('.cm-ySelectionCaret')
+        return Array.from(carets, (el) => ({ el, left: el.offsetLeft, top: el.offsetTop }))
+      },
+      write(carets) {
+        const next = new Map<string, Place>()
+        for (const { el, left, top } of carets) {
+          const key = el.style.backgroundColor
+          const old = previous.get(key)
+          const place: Place = { left, top, offset: 0 }
+          next.set(key, place)
+          if (old === undefined || old.top !== top) continue
+          if (old.left === left) {
+            next.set(key, old)
+            continue
+          }
+          const progress = old.animation?.effect?.getComputedTiming().progress ?? 1
+          place.offset = old.left - left + old.offset * (1 - progress)
+          place.animation = el.animate([{ transform: `translateX(${place.offset}px)` }, { transform: 'none' }], {
+            duration: Math.min(150, 65 + Math.abs(place.offset)),
+            easing: 'ease-out',
+          })
+        }
+        previous = next
+      },
+    })
   })
 }
 
@@ -101,6 +141,7 @@ function Editor({ session, problem, leaderLine, target, onArrive, onRun, onMove,
       extensions: [
         Prec.highest(keymap.of([{ key: 'Mod-Enter', run }])),
         EXTENSIONS,
+        glideCarets(),
         carets.current.of([]),
         typescript.of([]),
         EditorView.updateListener.of(({ state, transactions }) => {
