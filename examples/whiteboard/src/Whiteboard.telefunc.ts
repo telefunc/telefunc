@@ -45,11 +45,12 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
 
 /** Each guest is one person, also when two people come at the same moment. */
 async function joinAsGuest(room: BoardRoom, preferred?: string) {
-  const taken = new Set(room.getParticipants().flatMap((person) => [person.identity, person.meta.name]))
+  const people = room.getParticipants()
+  const names = new Set(people.map((person) => person.meta.name))
   for (const [i, guest] of guests.entries()) {
-    if (taken.has(guest)) continue
+    if (names.has(guest) || people.some((person) => person.identity === guest)) continue
     let name = guest
-    if (preferred && !taken.has(preferred)) name = preferred
+    if (preferred && !names.has(preferred)) name = preferred
     const meta = { name, color: colors[i % colors.length] }
     const me = await room.join({ identity: guest, unique: 'reject', meta })
     if (me) return me
