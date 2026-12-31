@@ -81,16 +81,16 @@ class TransientRetry {
     return error.cause ?? this.lastError ?? error
   }
 
-  /** How long to wait before the next attempt after an attempt failed with `error`;
-   *  `null` where none is made: a failure Cloudflare marks `.overloaded`, or doesn't mark
-   *  `.retryable`, the last attempt, or past the window. */
+  // A waiting room can also retry a socket whose object restarted. Overload always pauses it.
   delayAfter(error: unknown): number | null {
     this.failures++
     this.lastError = error
-    if (this.expired || !isRetryable(error)) return null
+    if (this.expired || isOverloaded(error)) return null
+    const waiting = this.stillStarting?.()
+    if (!isRetryable(error) && !(waiting && isAway(error))) return null
     const pause = TRANSIENT_BACKOFF_MS[this.failures - 1]
     if (pause !== undefined) return pause * Math.random()
-    if (this.stillStarting?.()) return LONGEST_PAUSE_MS
+    if (waiting) return LONGEST_PAUSE_MS
     return null
   }
 }

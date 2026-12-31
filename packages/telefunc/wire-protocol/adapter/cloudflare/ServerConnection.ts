@@ -261,7 +261,10 @@ class ServerConnection {
     if (this.retry === null) this.openedInWindow = false
     this.retry ??= new TransientRetry(() => {
       if (this.options.extension === null || !getBroadcastConfig().reconnectTimeout) return false
-      return this.wanted().some((attempt) => attempt.state() === 'establishing')
+      return this.wanted().some((attempt) => {
+        if (attempt.state() === 'establishing') return true
+        return attempt.state() === 'away' && !attempt.outlasted()
+      })
     })
     return this.retry
   }
