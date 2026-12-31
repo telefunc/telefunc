@@ -1,7 +1,7 @@
 export { CLOSE, getBoxes, getLines, getRoom }
 
 import { smooth } from '../film/time'
-import type { Box } from './window'
+import type { Box } from './picture'
 
 /** How close to a text the arrows fade away */
 const CLOSE = 34
