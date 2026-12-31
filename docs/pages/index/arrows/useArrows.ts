@@ -2,19 +2,19 @@ export { useArrows }
 
 import { type RefObject, useContext, useEffect, useRef } from 'react'
 import { FieldContext } from './Background'
-import type { FieldPicture } from './field'
-import type { Signal } from './picture'
+import type { FieldWindow } from './field'
+import type { Signal } from './window'
 
-/** Between the two screens of a picture, the page's arrows light up where a change travels. */
+/** Shows the page's arrows in a dark picture. Between its two screens, they light up where a change travels. */
 function useArrows(ref: RefObject<HTMLElement | null>, time: number, signals: Signal[]) {
   const field = useContext(FieldContext)
   const latest = useRef({ time, signals })
   latest.current = { time, signals }
-  const added = useRef<FieldPicture>(undefined)
+  const opened = useRef<FieldWindow>(undefined)
   useEffect(() => {
     if (!ref.current || !field) return
-    added.current = field.add(ref.current, () => latest.current)
-    return () => added.current?.remove()
+    opened.current = field.open(ref.current, () => latest.current)
+    return () => opened.current?.close()
   }, [ref, field])
-  useEffect(() => added.current?.draw(), [time])
+  useEffect(() => opened.current?.draw(), [time])
 }

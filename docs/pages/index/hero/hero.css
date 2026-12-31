@@ -28,7 +28,7 @@
   --core: 255 208 0;
   --halo: 255 178 40;
   position: absolute;
-  z-index: -2;
+  z-index: -3;
   top: 0;
   left: 50%;
   width: 100cqw;
@@ -173,6 +173,12 @@
   .light {
     animation: wait 1ms 100ms backwards;
   }
+  .hero + .film {
+    animation: shade 700ms backwards;
+  }
+  .hero + .film::before {
+    animation: appear 700ms backwards;
+  }
   .hero + .film > * {
     animation: rise 1100ms 100ms var(--dp-ease-out) backwards;
   }
@@ -188,6 +194,16 @@
   from {
     opacity: 0;
     transform: translateY(40px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes shade {
+  from {
+    box-shadow: none;
   }
 }
 @keyframes wait {

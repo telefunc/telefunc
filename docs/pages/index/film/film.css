@@ -1,4 +1,4 @@
-/* The screens are dark in both themes. Between them is the page, with its arrows. */
+/* Dark in both themes, as in a cinema. The page's arrows are between the screens and this darkness. */
 .film {
   --panel: #17181b;
   --panel-sunken: rgb(255 255 255 / 4%);
@@ -12,9 +12,26 @@
   --muted: #8f9197;
   --heading: #f5f5f3;
   position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  color: var(--text);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 50px 90px -50px
+    rgb(20 20 12 / 60%);
+}
+.film::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 50% 80% at 50% 45%, #191914, #070708 80%);
 }
 .film * {
   box-sizing: border-box;
+}
+.film-picture {
+  position: relative;
+  padding: 28px 48px;
 }
 .screens {
   /* Smaller as a whole where there's less room, as a picture */
@@ -32,11 +49,10 @@
   transform-origin: 0 0;
 }
 .screen {
-  border-radius: 16px;
+  border-radius: 14px;
   color: var(--text);
   background: var(--panel);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 40px 70px -40px
-    rgb(20 20 12 / 70%);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 30px 60px -20px #000;
 }
 .screen-bar {
   display: flex;
@@ -457,15 +473,15 @@
 
 .landing .film-pause {
   position: absolute;
+  right: 0;
   bottom: 0;
-  left: calc(50% - 22px);
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   border: 0;
   border-radius: 50%;
-  color: var(--dp-color-muted);
+  color: rgb(255 255 255 / 60%);
   background: none;
   cursor: pointer;
   transition: color 160ms, background 160ms;
@@ -484,11 +500,14 @@
   border-color: transparent transparent transparent currentColor;
 }
 .landing .film-pause:hover {
-  color: var(--dp-color-heading);
-  background: var(--edge);
+  color: #fff;
+  background: rgb(255 255 255 / 10%);
 }
 
 @media (max-width: 1160px) {
+  .film-picture {
+    padding: 24px;
+  }
   .screens {
     --scale: 0.8;
     gap: calc(130px / var(--scale));
@@ -500,10 +519,17 @@
   }
 }
 @media (max-width: 700px) {
+  .film {
+    border-radius: 20px;
+  }
+  .film-picture {
+    padding: 8px;
+  }
+  /* Between the screens, with no arrow behind it */
   .landing .film-pause {
     top: calc(50% - 22px);
-    right: 0;
-    left: auto;
+    right: 8px;
+    background: radial-gradient(closest-side, #050505 60%, transparent);
   }
   .screens {
     --scale: 0.75;

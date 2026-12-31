@@ -1,7 +1,7 @@
 export { LENGTH, STILL, CALL, TRAVEL, tasks, words, members, messages, joined, getScene, glow, enter }
 export type { Scene }
 
-import type { Signal } from '../arrows/picture'
+import type { Signal } from '../arrows/window'
 import { glide, spring } from '../film/time'
 import { burst, space, spark } from '../film/trail'
 
