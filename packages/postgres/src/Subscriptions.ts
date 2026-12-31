@@ -172,7 +172,7 @@ class Subscriptions {
       this.channelsChanged()
     })
     group.add(attempt)
-    if (source.once) this.retry?.resolve()
+    if (source.kind === 'room') this.retry?.resolve()
     this.channelsChanged()
     return attempt
   }
