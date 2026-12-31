@@ -1,32 +1,17 @@
-export {
-  START,
-  STILL,
-  LENGTH,
-  signals,
-  getFilmScene,
-  getFilmState,
-  getLight,
-  getAi,
-  getSignUps,
-  getOther,
-  ASKED,
-  RELEASED,
-}
+export { START, LENGTH, signals, getFilmScene, getFilmState, getAi, getSignUps, getOther, ASKED, RELEASED }
 
 import type { Signal } from './field'
 import { type Point, getSlot, inCard, places } from './places'
-import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, answer, cards, getRows } from './scene'
+import { ANSWER, BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { clamp, glide, lerp, spring, typed } from './time'
 
 // The film: two people get a release out. Everything on the screen is computed from the film's time, in seconds.
 
-const LENGTH = 26.8
+const LENGTH = 27.2
 /** Where the page opens */
 const START = 0.45
-/** The frame for those who don't want things to move */
-const STILL = 8
 /** How much later the other person sees something */
-const LAG = 0.07
+const LAG = 0.14
 
 /** Someone drags a card. The others make room once it lies there. */
 type Move = { person: Person; card: CardId; from: number; to: number; order: Order }
@@ -38,60 +23,71 @@ const moves: Move[] = [
     to: 2.45,
     order: [['login', 'invoices'], ['notes'], ['pricing', 'search']],
   },
-  { person: BEN, card: 'login', from: 2.2, to: 3.2, order: [['invoices'], ['notes', 'login'], ['pricing', 'search']] },
+  {
+    person: BEN,
+    card: 'login',
+    from: 3.05,
+    to: 3.95,
+    order: [['invoices'], ['notes', 'login'], ['pricing', 'search']],
+  },
   {
     person: BEN,
     card: 'notes',
-    from: 17.3,
-    to: 18.2,
+    from: 17.65,
+    to: 18.55,
     order: [['invoices'], ['login'], ['pricing', 'search', 'notes']],
   },
 ]
 
 /** Each opens the card on their own screen, and closes it again */
 const visits = [
-  { opened: 5, closed: 15.95 },
-  { opened: 4.55, closed: 15.25 },
+  { opened: 5.45, closed: 16.35 },
+  { opened: 5, closed: 15.65 },
 ]
 
 /** What each person writes */
 type Writing = { person: Person; line: number; text: string; clicked: number; from: number; to: number }
 const writings: Writing[] = [
-  { person: BEN, line: 2, text: 'Invite your team by email.', clicked: 6.15, from: 6.5, to: 9.1 },
-  { person: MIA, line: 1, text: 'Search is now twice as fast.', clicked: 5.6, from: 5.95, to: 8.5 },
+  { person: BEN, line: 2, text: 'Invite your team by email.', clicked: 7, from: 7.35, to: 9.7 },
+  { person: MIA, line: 1, text: 'Search is now twice as fast.', clicked: 6.1, from: 6.4, to: 8.8 },
 ]
 
-const ASKED = 10.4
-const words = answer.map((_, i) => 11.5 + i * 0.17 + 0.05 * Math.sin(i * 7))
+const ASKED = 10.8
 
-const RELEASED = 19
-/** People sign up, slowly at first */
-const signUps = Array.from({ length: 20 }, (_, i) => ({ at: 19.6 + 4.9 * Math.pow(i / 19, 0.72), people: 1 + (i % 3) }))
+/** The first people sign up after the release, and then the line grows into the chart */
+const RELEASED = 19.75
+const signUps = [
+  { at: 19, people: 1 },
+  { at: 19.35, people: 2 },
+  ...Array.from({ length: 18 }, (_, i) => ({ at: 20.3 + 4.8 * Math.pow(i / 17, 0.72), people: 1 + (i % 3) })),
+]
+
+/** Behind the chart, the board is as it was. Then the chart goes back into its line, and the film starts again. */
+const RESET = 25.7
 
 /** One way of the pointer, in a slight arc */
 type Leg = [from: number, to: number, place: Point, bow: number]
 const legs: Record<Person, Leg[]> = {
   [BEN]: [
-    [1.05, 1.95, inCard(0, 0), 18],
-    [2.2, 3.2, inCard(1, 1), 0],
-    [3.9, 4.8, inCard(1, 0, 0.75), 16],
-    [5.3, 6.05, places.thirdLine, -14],
-    [9.45, 10.25, places.ask, 18],
-    [11, 12, places.margin, -30],
-    [15, 15.8, places.back, 34],
-    [16.2, 17.05, inCard(1, 0), -14],
-    [17.3, 18.2, inCard(2, 2), 0],
-    [18.7, 19.7, places.aside, 20],
+    [2.35, 2.9, inCard(0, 0), 14],
+    [3.05, 3.95, inCard(1, 1), 0],
+    [4.5, 5.3, inCard(1, 0, 0.75), 16],
+    [6.15, 6.9, places.thirdLine, -14],
+    [9.95, 10.65, places.ask, 18],
+    [11.4, 12.3, places.margin, -30],
+    [15.4, 16.2, places.back, 34],
+    [16.6, 17.4, inCard(1, 0), -14],
+    [17.65, 18.55, inCard(2, 2), 0],
+    [19.1, 19.65, places.today, 12],
   ],
   [MIA]: [
     [0.5, 1.25, inCard(1, 0), 20],
     [1.5, 2.45, inCard(2, 1), 0],
-    [3.4, 4.35, inCard(1, 0, 0.3), 24],
-    [4.95, 5.5, places.secondLine, 12],
-    [8.8, 9.7, places.corner, -24],
-    [14.4, 15.1, places.back, 30],
-    [15.6, 16.5, places.middle, 26],
-    [19, 19.9, places.margin, 20],
+    [3.95, 4.85, inCard(1, 0, 0.3), 24],
+    [5.35, 6, places.secondLine, 12],
+    [9.2, 10, places.corner, -24],
+    [14.75, 15.5, places.back, 30],
+    [15.9, 16.7, places.middle, 26],
   ],
 }
 const resting: Record<Person, Point> = { [BEN]: places.middle, [MIA]: places.corner }
@@ -112,7 +108,7 @@ function getFilmScene(time: number, viewer: Person): Scene {
     cards: getCards(time, viewer),
     open: { id: 'notes', progress: opened },
     lines: getLines(time, viewer),
-    ai: getAi(getVisible(time, BEN, viewer)),
+    ai: { ...getAi(getVisible(time, BEN, viewer)), isPressed: viewer === BEN && getAi(time).isPressed },
     signUps: getSignUps(time),
     pointers: [{ ...otherPointer, opacity: otherPointer.opacity * together }, getPointer(time, viewer)],
   }
@@ -142,6 +138,8 @@ function getCard(time: number, viewer: Person, id: CardId) {
   let place = getPlace(OPENING, id)
   let lift = 0
   let tilt = 0
+  let received = 0
+  if (time > RESET) return { place, lift, tilt, received }
   for (const { person, card, from, to, order } of moves) {
     const now = getVisible(time, person, viewer)
     const next = getPlace(order, id)
@@ -151,10 +149,11 @@ function getCard(time: number, viewer: Person, id: CardId) {
     }
     const progress = (now - from) / (to - from)
     lift += spring(now - from + 0.12, 24) - spring(now - to - 0.06, 16)
+    if (person !== viewer && now > to) received = 1 - clamp((now - to) / 0.7)
     tilt += 2.6 * Math.sin(Math.PI * glide(progress)) * Math.sign(next.w - place.w)
     place = mix(place, next, glide(progress))
   }
-  return { place, lift, tilt }
+  return { place, lift, tilt, received }
 }
 
 function getPlace(order: Order, id: CardId) {
@@ -171,16 +170,18 @@ function getPointer(time: number, person: Person) {
   }
   const isDragging = moves.some((move) => move.person === person && time > move.from - 0.14 && time < move.to + 0.06)
   const isClicking = getClicks(person).some((click) => time > click - 0.04 && time < click + 0.13)
-  // The pointer goes away while its person types
-  const { from, to } = writings[person]
-  const opacity = 1 - clamp((time - from) * 8) + clamp((time - to - 0.2) * 5)
-  return { person, place, isDown: isDragging || isClicking, opacity }
+  // It's only there for what its person does with it
+  const opacity = legs[person].map(([from, to]) => clamp((time - from + 0.3) * 6) * clamp((to + 0.6 - time) * 4))
+  // While they write, their caret has the name
+  const { clicked, to } = writings[person]
+  const isWriting = clamp((time - clicked) * 11) - clamp((time - to - 0.2) * 5)
+  return { person, place, isDown: isDragging || isClicking, opacity: Math.max(...opacity) * (1 - isWriting) }
 }
 
 function getClicks(person: Person) {
   const { opened, closed } = visits[person]
   const clicks = [opened - 0.05, closed - 0.05, writings[person].clicked]
-  if (person === BEN) clicks.push(ASKED)
+  if (person === BEN) clicks.push(ASKED, RELEASED)
   return clicks
 }
 
@@ -201,50 +202,66 @@ function getLines(time: number, viewer: Person) {
     if (now < clicked) continue
     const written = typed(text, from, to, now)
     const isTyping = now > from && now < to
-    const caret = { person, at: written.length, isBlinking: isTyping === false && now % 1 > 0.55 }
+    const isBlinking = isTyping === false && now % 1 > 0.55
+    const caret = { person, at: written.length, isBlinking, isNamed: now < to + 0.4 }
     lines[line] = { text: written, caret }
   }
   return lines
 }
 
-function getAi(time: number): Scene['ai'] {
+function getAi(time: number, text = ANSWER): Scene['ai'] {
   return {
     isPressed: time > ASKED - 0.04 && time < ASKED + 0.12,
     opened: spring(time - ASKED - 0.1, 9),
-    isThinking: time > ASKED + 0.35 && time < words[0],
-    words: words.map((from) => clamp((time - from) / 0.3)),
+    thinking: getThinking(time - ASKED - 0.35, getWordTime(0) - ASKED - 0.35),
+    words: text.split(' ').map((text, i) => ({ text, shown: clamp((time - getWordTime(i)) / 0.3) })),
   }
 }
 
-function getSignUps(time: number) {
-  const past = signUps.filter(({ at }) => at < time)
-  const count = past.reduce((sum, { people }) => sum + people, 128)
+function getThinking(time: number, length: number) {
+  if (time > 0 && time < length) return time
+}
+
+/** When a word of the answer comes */
+function getWordTime(i: number) {
+  return ASKED + 1.1 + i * 0.14 + 0.04 * Math.sin(i * 7)
+}
+
+function getSignUps(time: number): Scene['signUps'] {
+  const again = glide((time - RESET - 0.15) / 0.7)
+  const past = signUps.filter(({ at }) => at < time && again < 0.7)
   const latest = past.at(-1)
   let bump = 0
   if (latest) bump = Math.exp(-(time - latest.at) * 9)
   const height = past.reduce((sum, { at }) => sum + spring(time - at, 11), 0) / signUps.length
-  return { count, bump, today: lerp(0.12, 1, height), opened: spring(time - RELEASED, 7.5) }
-}
-
-/** The film gets dark at its end, and starts again */
-function getLight(time: number) {
-  return Math.min(clamp(time / 0.4), clamp((LENGTH - time) / 0.4))
+  return {
+    count: past.reduce((sum, { people }) => sum + people, 128),
+    // It changes to the first count while nobody can read it
+    fade: clamp(Math.abs(again - 0.7) * 5),
+    bump,
+    today: lerp(0.12, 1, height),
+    opened: spring(time - RELEASED, 7.5) * (1 - again),
+  }
 }
 
 const signals = getAllSignals()
 
 function getAllSignals() {
   const all: Signal[] = []
+  // The light arrives on the other screen as the card there starts to move
   for (const { person, from, to } of moves) {
-    for (let at = from + 0.06; at < to; at += 0.2)
-      all.push({ at, from: person, y: getPointer(at, person).place.y, reach: 58 })
-    all.push({ at: to + 0.08, from: person, y: getPointer(to, person).place.y, reach: 150 })
+    all.push({ at: from - 0.1, from: person, place: getPointer(from, person).place, reach: 80 })
+    all.push({ at: to - 0.02, from: person, place: getPointer(to, person).place, reach: 150 })
   }
   for (const { person, line, from, to } of writings) {
-    for (let at = from; at < to; at += 0.42) all.push({ at, from: person, y: places.lines[line], reach: 46 })
+    const place = { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] + 13 }
+    for (let at = from; at < to; at += 0.4) all.push({ at, from: person, place, reach: 17 })
   }
-  for (const at of words.filter((_, i) => i % 3 === 0)) all.push({ at, from: 'middle', y: 300, reach: 90 })
-  for (const { at } of signUps.filter((_, i) => i % 2 === 0)) all.push({ at, from: 'middle', y: 190, reach: 150 })
+  all.push({ at: ASKED - 0.05, from: BEN, place: places.ask, reach: 60 })
+  for (let i = 0; i < ANSWER.split(' ').length; i += 3)
+    all.push({ at: getWordTime(i), from: 'middle', place: { w: 0.5, x: 0, y: 258 }, reach: 70 })
+  for (const { at } of signUps.filter((_, i) => i < 2 || i % 2 === 0))
+    all.push({ at: at - 0.05, from: 'middle', place: { w: 0.5, x: 0, y: 180 }, reach: 130 })
   return all.sort((a, b) => a.at - b.at)
 }
 

@@ -2,15 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Whiteboard</title>
     <meta name="description" content="A whiteboard to draw on together." />
     <meta name="robots" content="noindex" />
     <link rel="icon" type="image/svg+xml" href="/telefunc.svg" />
     <script src="/setup.js"></script>
+    <link rel="stylesheet" href="/room.css" />
   </head>
   <body>
-    <div id="root"><p class="message">Opening the board…</p></div>
+    <div id="root"><div class="opening" role="status"><img src="/telefunc.svg" width="36" height="36" alt="Opening…" /></div></div>
     <script type="module" src="./src/client/main.tsx"></script>
   </body>
 </html>

@@ -212,7 +212,7 @@ function TaskModal({
                 <div className="editor editor--single editor--loading">
                   {isLoading && problem === undefined && (
                     <p className="modal__status" role="status">
-                      Connecting to live editor…
+                      Opening task…
                     </p>
                   )}
                 </div>
@@ -325,7 +325,7 @@ function TaskModal({
             value={displayTagsText}
             disabled={isDisabled}
             onChange={(event) => setEdited((prev) => ({ ...prev, tagsText: event.target.value }))}
-            placeholder="ux, d1"
+            placeholder="Design, Store"
           />
           <span className={tags.length > MAX_TAGS ? 'hint hint--error' : 'hint'}>
             Comma-separated, {tags.length}/{MAX_TAGS}

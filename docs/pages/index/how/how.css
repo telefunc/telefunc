@@ -1,3 +1,6 @@
+.screens.how {
+  --height: 333px;
+}
 .code-side .screen-body {
   height: 292px;
   padding-top: 20px;
@@ -13,7 +16,8 @@
   border: 0;
   border-radius: 0;
   font-family: var(--dp-font-mono);
-  font-size: 14px;
+  /* The longest line fits into any width */
+  font-size: min(14px, calc((100cqw - 32px) / 24.4));
   line-height: 27px;
   white-space: pre;
   color: #e6e6e3;
@@ -65,9 +69,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-@media (max-width: 860px) {
-  .landing .film .code-line {
-    padding: 0 14px;
-    font-size: 11.5px;
+@media (max-width: 700px) {
+  .screens.how {
+    --height: calc(666px + var(--gap));
   }
 }

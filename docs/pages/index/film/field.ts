@@ -1,12 +1,16 @@
 export { createField }
 export type { Field, Signal }
 
+import type { Point } from './places'
 import { MAX_SIGNALS, fragmentShader, vertexShader } from './shader'
+import { lerp } from './time'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
+/** The name above a screen */
+const BAR = 40
 /** How long the light of a signal is seen, in seconds */
-const DURATION = 1.1
+const DURATION = 0.75
 const FADE = 1.4
 const INTRO = 1500
 const ink = [1, 1, 0.96, 0.2]
@@ -14,8 +18,8 @@ const light = [1, 0.89, 0.09, 0.95]
 
 type Field = { draw(): void; stop(): void }
 /** Light that runs through the arrows at a time in seconds: from one screen to the other, or from between them to both */
-type Signal = { at: number; from: 0 | 1 | 'middle'; y: number; reach: number }
-type Box = { left: number; top: number; right: number; bottom: number }
+type Signal = { at: number; from: 0 | 1 | 'middle'; place: Point; reach: number }
+type Box = { left: number; top: number; right: number; bottom: number; scale: number }
 
 /** Draws the arrows as they are at the film's time */
 function createField(
@@ -50,6 +54,7 @@ function createField(
   const opened = performance.now()
   let screens: Box[] = []
   let chevrons = 0
+  let isResting = false
 
   const resize = () => {
     const { clientWidth, clientHeight } = canvas
@@ -58,6 +63,7 @@ function createField(
     canvas.height = Math.round(clientHeight * scale)
     gl.viewport(0, 0, canvas.width, canvas.height)
     screens = getScreens(canvas)
+    isResting = false
 
     // Every chevron covers the same pixels of its cell, and one column is in the middle
     const cell = Math.round(CELL * scale) / scale
@@ -78,6 +84,9 @@ function createField(
     const { time, signals } = getMoment()
     progress.fill(-1)
     const lit = signals.filter(({ at }) => time >= at && time < at + DURATION * FADE)
+    // Nothing moves until the next signal
+    if (isResting && lit.length === 0) return
+    isResting = lit.length === 0 && performance.now() - opened > INTRO
     const running = lit.flatMap((signal) => getPaths(signal, screens))
     // The newest ones, when there are too many
     for (const [i, { path, signal }] of running.slice(-MAX_SIGNALS).entries()) {
@@ -106,15 +115,22 @@ function getScreens(canvas: HTMLCanvasElement): Box[] {
   const screens = canvas.parentElement?.querySelectorAll('.screen') ?? []
   return [...screens].map((screen) => {
     const { left, top, right, bottom } = screen.getBoundingClientRect()
-    return { left: left - origin.left, top: top - origin.top, right: right - origin.left, bottom: bottom - origin.top }
+    return {
+      left: left - origin.left,
+      top: top - origin.top,
+      right: right - origin.left,
+      bottom: bottom - origin.top,
+      scale: (right - left) / screen.clientWidth,
+    }
   })
 }
 
 /** The ways of a signal between the screens, which are beside or above each other */
 function getPaths(signal: Signal, [first, second]: Box[]) {
   const isBeside = second.left > first.right
-  const y = first.top + 44 + signal.y
-  const x = (first.left + first.right) / 2
+  const { place } = signal
+  const x = lerp(first.left, first.right, place.w) + place.x * first.scale
+  const y = first.top + (BAR + place.y) * first.scale
   let ends = [first.right, y, second.left, y]
   if (isBeside === false) ends = [x, first.bottom, x, second.top]
   const [x0, y0, x1, y1] = ends

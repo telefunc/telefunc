@@ -4,9 +4,10 @@ import { DndContext, DragOverlay, useDroppable } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { STATUSES, STATUS_LABELS, type Peer, type Status, type Task, type TaskInput } from './board'
-import { CodeDrawer } from './CodeDrawer'
-import { Avatars, RemoteCursors, useEditingByTask, useRoom, type Joined, type RoomStatus } from './Presence'
+import { STATUSES, STATUS_LABELS, LIMITS, type Peer, type Status, type Task, type TaskInput } from './board'
+import { Connection, RoomBar } from './RoomBar'
+import { newBoard } from './utils/openBoard'
+import { usePeople, RemoteCursors, useEditingByTask, useRoom, type Joined, type RoomStatus } from './Presence'
 import { TaskCard } from './TaskCard'
 import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
@@ -17,24 +18,13 @@ import { useFlipCards } from './utils/useFlipCards'
 type Filter = 'board' | Status
 type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
 
-function Board({
-  boardId,
-  theme,
-  onToggleTheme,
-  onNewBoard,
-}: {
-  boardId: string
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  onNewBoard: () => void
-}) {
+function Board({ boardId }: { boardId: string }) {
   const board = useBoard(boardId)
   const room = useRoom(boardId)
   const joined = room.joined
   const editingByTask = useEditingByTask(joined)
   const [filter, setFilter] = useState<Filter>('board')
   const [editing, setEditing] = useState<Editing>()
-  const [isCodeOpen, setIsCodeOpen] = useState(false)
   const [notice, setNotice] = useState<string>()
   const area = useRef<HTMLDivElement>(null)
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
@@ -77,18 +67,18 @@ function Board({
 
   return (
     <div className="app">
-      <Header
+      <BoardHeader
+        joined={joined}
+        name={board.name}
+        onRename={(name) => void runAction(() => board.rename(name))}
+        onReset={() => void runAction(board.resetBoard, 'Board reset')}
+      />
+      <LiveStatus
         joined={joined}
         roomStatus={room.status}
         onRetryRoom={room.retry}
-        isBoardLoaded={board.isLoaded}
-        isBoardLoadError={board.isLoadError || board.isRefetchError}
+        isBoardLoadError={board.isRefetchError}
         onRetryBoard={board.retryLoad}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        onNewBoard={onNewBoard}
-        onOpenCode={() => setIsCodeOpen(true)}
-        onReset={() => void runAction(board.resetBoard, 'Demo tasks restored.')}
       />
       <nav className="view-bar" aria-label="Columns">
         <div className="tabs" role="tablist">
@@ -101,14 +91,19 @@ function Board({
               className="tab"
               onClick={() => setFilter(value)}
             >
-              {value === 'board' ? 'Board' : STATUS_LABELS[value]}
+              {value === 'board' && 'All'}
+              {value !== 'board' && STATUS_LABELS[value]}
             </button>
           ))}
         </div>
         <div className="view-bar__end">
-          <span className="issue-count">{board.isLoaded ? `${shownCount} issues` : '\u00a0'}</span>
+          <span className="task-count">
+            {board.isLoaded && `${shownCount} task`}
+            {board.isLoaded && shownCount !== 1 && 's'}
+          </span>
           <button
             type="button"
+            aria-label="New task"
             className="button button--primary"
             onClick={() => setEditing({ taskId: undefined, status: filter === 'board' ? 'backlog' : filter })}
           >
@@ -195,7 +190,6 @@ function Board({
           onClose={() => setEditing((current) => (current === editing ? undefined : current))}
         />
       )}
-      {isCodeOpen && <CodeDrawer onClose={() => setIsCodeOpen(false)} />}
       {notice && (
         <div className="toast" role="status">
           {notice}
@@ -269,7 +263,7 @@ function Column({
                   registerCard={registerCard}
                 />
               ))}
-          {isEmptyBoard && <p className="empty">This board is empty. Add a task, or press Reset for the demo tasks.</p>}
+          {isEmptyBoard && <p className="empty">Add your first task with the + above.</p>}
         </div>
       </SortableContext>
     </section>
@@ -312,171 +306,88 @@ function SortableCard({
   )
 }
 
-function Header({
-  joined,
-  roomStatus,
-  onRetryRoom,
-  isBoardLoaded,
-  isBoardLoadError,
-  onRetryBoard,
-  theme,
-  onToggleTheme,
-  onNewBoard,
-  onOpenCode,
-  onReset,
-}: {
-  joined: Joined | undefined
-  roomStatus: RoomStatus
-  onRetryRoom: () => void
-  isBoardLoaded: boolean
-  isBoardLoadError: boolean
-  onRetryBoard: () => void
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  onNewBoard: () => void
-  onOpenCode: () => void
+type TitleProps = {
+  name: string
+  onRename: (name: string) => void
   onReset: () => void
-}) {
-  const [copied, setCopied] = useState(false)
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(location.href)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      prompt('Copy this link:', location.href)
-    }
-  }
+}
+
+function BoardHeader({ joined, ...props }: TitleProps & { joined?: Joined }) {
+  const title = <BoardTitle {...props} />
+  const link = new URL(location.href)
+  link.searchParams.delete('theme')
   return (
-    <header className="header">
-      <div className="header__group">
-        <img src="/telefunc.svg" width="22" height="22" alt="" className="brand-logo" />
-        <span className="brand">Telefunc</span>
-        <span className="separator" aria-hidden>
-          /
-        </span>
-        <button type="button" className="button button--subtle" onClick={copyLink}>
-          {copied ? 'Copied' : 'Share link'}
-        </button>
-        <button type="button" className="button button--ghost" onClick={onNewBoard}>
-          New board
-        </button>
-      </div>
-      <div className="header__group header__group--end">
-        <div className="presence">
-          <LiveStatus
-            joined={joined}
-            roomStatus={roomStatus}
-            isBoardLoaded={isBoardLoaded}
-            isBoardLoadError={isBoardLoadError}
-            onRetryRoom={onRetryRoom}
-            onRetryBoard={onRetryBoard}
-          />
-          {joined ? (
-            <Avatars joined={joined} />
-          ) : roomStatus !== 'error' ? (
-            <span className="avatar avatar--placeholder" aria-hidden />
-          ) : null}
-        </div>
-        <span className="divider" aria-hidden />
-        <button type="button" className="button button--subtle" onClick={onOpenCode}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-            <path
-              d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Code
-        </button>
-        <button type="button" className="button button--subtle" onClick={onReset}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-            <path
-              d="M3 8a5 5 0 1 0 1.4-3.5L3 6M3 3v3h3"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Reset
-        </button>
+    <RoomBar
+      title={title}
+      people={usePeople(joined)}
+      link={link.href}
+      access="Anyone with the link can edit this board."
+    />
+  )
+}
+
+function BoardTitle({ name, onRename, onReset }: TitleProps) {
+  const [editing, setEditing] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
+  if (editing)
+    return (
+      <input
+        autoFocus
+        aria-label="Board name"
+        defaultValue={name}
+        maxLength={LIMITS.name}
+        onFocus={(event) => event.target.select()}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.currentTarget.value = name
+          if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+        }}
+        onBlur={(event) => {
+          const value = event.target.value.trim()
+          if (value && value !== name) onRename(value)
+          setEditing(false)
+        }}
+      />
+    )
+  return (
+    <>
+      <button className="board-title" popoverTarget="board-menu">
+        <span>{name}</span>
+        <svg viewBox="0 0 24 24" aria-hidden>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div id="board-menu" className="room-menu" ref={menu} popover="auto" onClick={() => menu.current?.hidePopover()}>
+        <button onClick={() => setEditing(true)}>Rename board</button>
+        <button onClick={newBoard}>New board</button>
         <button
-          type="button"
-          className="icon-button icon-button--bordered"
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          onClick={onToggleTheme}
+          onClick={() => {
+            if (confirm('Replace all tasks on this board with the original tasks?')) onReset()
+          }}
         >
-          {theme === 'dark' ? (
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-              <circle cx="8" cy="8" r="3" fill="currentColor" />
-              <path
-                d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
-          ) : (
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-              <path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z" fill="currentColor" />
-            </svg>
-          )}
+          Reset board
         </button>
       </div>
-    </header>
+    </>
   )
 }
 
 function LiveStatus({
   joined,
   roomStatus,
-  isBoardLoaded,
   isBoardLoadError,
   onRetryRoom,
   onRetryBoard,
 }: {
   joined: Joined | undefined
   roomStatus: RoomStatus
-  isBoardLoaded: boolean
   isBoardLoadError: boolean
   onRetryRoom: () => void
   onRetryBoard: () => void
 }) {
   const subscribe = useCallback((onChange: () => void) => joined?.me.onChange(onChange) ?? (() => {}), [joined])
   const isConnected = useSyncExternalStore(subscribe, () => joined?.me.isConnected ?? false)
-  const hadConnection = useRef(false)
-  if (isBoardLoaded && roomStatus === 'connected' && isConnected) hadConnection.current = true
-
-  if (roomStatus === 'error') {
-    return (
-      <>
-        <span className="live live--error">Disconnected</span>
-        <button type="button" className="button button--subtle live__retry" onClick={onRetryRoom}>
-          Retry
-        </button>
-      </>
-    )
-  }
-
-  if (isBoardLoadError) {
-    return (
-      <>
-        <span className="live live--error">{isBoardLoaded ? 'Refresh failed' : 'Load failed'}</span>
-        <button type="button" className="button button--subtle live__retry" onClick={onRetryBoard}>
-          Retry
-        </button>
-      </>
-    )
-  }
-
-  const isLive = isBoardLoaded && roomStatus === 'connected' && isConnected
-  const isOffline = hadConnection.current && !isConnected
-  return (
-    <span className={`live${isLive ? ' live--on' : isOffline ? ' live--off' : ''}`}>
-      {isLive ? 'Live' : isOffline ? 'Offline' : 'Connecting'}
-    </span>
-  )
+  if (roomStatus === 'error') return <Connection message="Connection lost" retry={onRetryRoom} />
+  if (isBoardLoadError) return <Connection message="Refresh failed" retry={onRetryBoard} />
+  if (joined && isConnected === false) return <Connection />
+  return null
 }

@@ -4,24 +4,24 @@ export type { Point }
 /** A place on a screen: a part of its width, and pixels */
 type Point = { w: number; x: number; y: number }
 
-const HEIGHT = 384
-const CARD_HEIGHT = 74
+const HEIGHT = 328
+const CARD_HEIGHT = 64
 const PADDING = 12
 const GAP = 8
 const COLUMNS = 3
-const FIRST_ROW = 48
-const lines = [116, 154, 192]
+const FIRST_ROW = 44
+const lines = [94, 128, 162]
 
 const places = {
   lines,
-  middle: { w: 0.44, x: 0, y: 262 },
-  corner: { w: 0.86, x: 0, y: 262 },
-  aside: { w: 0.62, x: 0, y: 118 },
+  middle: { w: 0.44, x: 0, y: 226 },
+  corner: { w: 0.82, x: 0, y: 58 },
   margin: { w: 0.7, x: 0, y: 92 },
+  today: { w: 1, x: -40, y: 292 },
   back: { w: 0, x: 44, y: 28 },
-  secondLine: { w: 0, x: 116, y: lines[1] + 12 },
-  thirdLine: { w: 0, x: 148, y: lines[2] + 14 },
-  ask: { w: 0, x: 118, y: 344 },
+  secondLine: { w: 0, x: 30, y: lines[1] + 14 },
+  thirdLine: { w: 0, x: 30, y: lines[2] + 14 },
+  ask: { w: 0, x: 118, y: 294 },
 }
 
 /** The top left corner of a card */
@@ -36,7 +36,7 @@ function getSlot(column: number, row: number): Point {
 /** Where someone takes the card */
 function inCard(column: number, row: number, part = 0.6): Point {
   const slot = getSlot(column + part, row)
-  return { ...slot, y: slot.y + 38 }
+  return { ...slot, y: slot.y + 34 }
 }
 
 function toLength(w: number, x: number) {

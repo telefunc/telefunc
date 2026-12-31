@@ -199,7 +199,8 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
     const collaborators = new Map<SocketId, Collaborator>()
     for (const { participant, state } of people) {
       const { id, meta } = participant
-      const person = { id, username: meta.name, isCurrentUser: id === me.id }
+      const color = { background: meta.color, stroke: meta.color }
+      const person = { id, username: meta.name, color, isCurrentUser: id === me.id }
       // By name, as another page could add a field that Excalidraw shows, such as `avatarUrl`
       const shown = {
         pointer: state?.pointer,
@@ -220,6 +221,7 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
     editor.updateScene(zoomToFitBounds({ appState, bounds: followed.state.view, fitToViewport: true }))
   }
 
+  let following = editor.getAppState().userToFollow
   const stops = [
     pointers.stop,
     room.onPresence((next) => {
@@ -227,8 +229,12 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session) {
       showPeople()
       follow()
     }),
-    editor.onUserFollow(follow),
+
     editor.onChange((_elements, appState) => {
+      if (appState.userToFollow !== following) {
+        following = appState.userToFollow
+        if (following) follow()
+      }
       const selected = Object.entries(appState.selectedElementIds).slice(0, LIMITS.selection)
       const before = me.presence?.selectedElementIds
       if (

@@ -23,8 +23,9 @@ function spring(seconds: number, stiffness: number) {
 
 /** The part of `text` that is there at `time`. Some letters come faster than others, as from a hand. */
 function typed(text: string, from: number, to: number, time: number) {
-  const position = clamp((time - from) / (to - from)) * text.length
-  const unevenness = 0.7 * Math.sin(Math.floor(position) * 12.9898) * Math.sin(Math.floor(position) * 4.1)
   if (time >= to) return text
-  return text.slice(0, Math.max(0, Math.round(position + unevenness)))
+  const position = clamp((time - from) / (to - from)) * text.length
+  const written = Math.floor(position)
+  const pause = Math.abs(Math.sin(written * 12.9898) * Math.sin(written * 4.1))
+  return text.slice(0, written + Number(position - written > pause))
 }

@@ -3,24 +3,45 @@ export { useTime }
 import { type RefObject, useEffect, useState } from 'react'
 import { useActive } from '../useActive'
 
+declare global {
+  interface Window {
+    showFilmAt?: (time: number) => void
+  }
+}
+
 type Film = {
   start: number
   /** The moment for those who don't want things to move */
   still: number
   length: number
-  isPaused?: boolean
+  /** While a visitor uses it */
+  isHeld?: boolean
 }
 
 /** A film's time in seconds, which only passes while someone sees it. `?film=12.4` shows that moment. */
-function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isPaused = false }: Film) {
+function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isHeld = false }: Film) {
   const [time, setTime] = useState(start)
-  const isActive = useActive(ref)
+  const [isPaused, setIsPaused] = useState(false)
+  // Both screens are in view
+  const isActive = useActive(ref, 0.7)
 
   useEffect(() => {
     const moment = new URLSearchParams(location.search).get('film')
-    if (moment) return setTime(Number(moment) % length)
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return setTime(still)
-    if (!isActive || isPaused) return
+    if (moment) {
+      // For pictures of the film, one moment after the other
+      window.showFilmAt = (time) => setTime(time % length)
+      setTime(Number(moment) % length)
+      setIsPaused(true)
+      return
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTime(still)
+      setIsPaused(true)
+    }
+  }, [still, length])
+
+  useEffect(() => {
+    if (!isActive || isPaused || isHeld) return
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
       // After a pause of the browser, the film goes on where it was
@@ -30,7 +51,7 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isP
       frame = requestAnimationFrame(play)
     })
     return () => cancelAnimationFrame(frame)
-  }, [still, length, isActive, isPaused])
+  }, [length, isActive, isPaused, isHeld])
 
-  return [time, setTime] as const
+  return { time, setTime, isPaused, toggle: () => setIsPaused(!isPaused) }
 }

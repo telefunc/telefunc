@@ -1,35 +1,6 @@
-export { GUEST_NAMES }
 export type { Person, Presence }
 
-/** Names until people choose their own. Each starts with another letter, which their avatar shows. */
-const GUEST_NAMES = [
-  'Badger',
-  'Camel',
-  'Dolphin',
-  'Eagle',
-  'Fox',
-  'Gecko',
-  'Heron',
-  'Ibex',
-  'Jaguar',
-  'Koala',
-  'Lynx',
-  'Moose',
-  'Newt',
-  'Otter',
-  'Puffin',
-  'Quail',
-  'Raven',
-  'Seal',
-  'Tiger',
-  'Urchin',
-  'Vole',
-  'Wombat',
-  'Yak',
-  'Zebra',
-]
-
-type Person = { name: string }
+type Person = { name: string; color: string }
 
 /** What everyone sees of a person while they're on the board. */
 type Presence = {

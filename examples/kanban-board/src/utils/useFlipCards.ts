@@ -16,6 +16,8 @@ type Place = Pick<Task, 'status' | 'position'> & {
   held?: boolean
   slide?: { animation: Animation; from: Cursor }
 }
+// The gap between cards in .column__cards.
+const gap = 8
 const settle = { duration: 200, easing: 'ease-out' }
 
 /** Keep the actual card under the remote pointer, even when React moves it to a new column. */
@@ -106,14 +108,14 @@ function arrange(places: Map<string, Place>, held: Map<string, Drag>) {
       x = drag.x
       y = drag.y
       for (const [otherId, other] of places) {
-        if (otherId !== id && other.status === drag.status && other.position < drag.position) y += other.height + 6
+        if (otherId !== id && other.status === drag.status && other.position < drag.position) y += other.height + gap
       }
     } else {
       for (const [otherId, other] of held) {
         const moving = places.get(otherId)
         if (moving === undefined) continue
         // Close the old gap and open one at the pointer or the position chosen by the author.
-        const space = moving.height + 6
+        const space = moving.height + gap
         if (card.status === moving.status && card.top > moving.top) y -= space
         if (card.status !== other.status) continue
         if ('grab' in other) {

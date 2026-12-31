@@ -8,13 +8,13 @@ const NO = false
 const tools = ['Telefunc', 'tRPC', 'Convex']
 const rows: { name: string; answers: boolean[] }[] = [
   { name: 'Call your server like a function', answers: [YES, YES, YES] },
-  { name: 'Pages follow your data by themselves', answers: [YES, NO, YES] },
+  { name: 'Pages update when your data changes', answers: [YES, NO, YES] },
   { name: 'Chat, live cursors, who’s online', answers: [YES, NO, YES] },
   { name: 'Several people edit one document', answers: [YES, NO, YES] },
-  { name: 'Your own database and ORM', answers: [YES, YES, NO] },
-  { name: 'Runs inside your own app', answers: [YES, YES, NO] },
-  { name: 'TypeScript types check what comes in', answers: [YES, NO, NO] },
-  { name: 'Hosts everything for you', answers: [NO, NO, YES] },
+  { name: 'Keep your own database', answers: [YES, YES, NO] },
+  { name: 'Runs on your own server', answers: [YES, YES, NO] },
+  { name: 'Input checks from your TypeScript types', answers: [YES, NO, NO] },
+  { name: 'A hosted backend', answers: [NO, NO, YES] },
 ]
 
 function Comparison() {
@@ -23,7 +23,7 @@ function Comparison() {
       <table>
         <thead>
           <tr>
-            <td />
+            <td>What’s included</td>
             {tools.map((tool) => (
               <th key={tool} scope="col">
                 {tool}

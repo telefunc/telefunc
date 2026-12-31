@@ -86,9 +86,9 @@ void main() {
     strength = mix(uLight.a, 1.0, smoothstep(50.0, 120.0, uReach[i]));
   }
 
-  float halfTurn = getLead(turns.y, turns.x);
-  float quarterTurn = getLead(turns.z, turns.w) - getLead(turns.w, turns.z);
-  float angle = 3.14159 * (halfTurn + 0.5 * quarterTurn);
+  // Between two opposite ways they flip, so they never point aside
+  float angle = 1.5708 * getLead(max(turns.z, turns.w), max(turns.x, turns.y));
+  float flip = 1.0 - 2.0 * getLead(max(turns.y, turns.w), max(turns.x, turns.z));
   vec2 turn = vec2(cos(angle), sin(angle));
 
   // The first wave of light spreads from under the headline, and leaves the chevrons behind it
@@ -105,7 +105,8 @@ void main() {
   vLocal = corners[gl_VertexID % 6] * (chevron + 2.0);
   // The chevrons of the mark are larger, so it lies in front of the others
   float scale = 0.84 + 0.36 * mark + 0.7 * light * smoothstep(uLight.a, 1.0, strength);
-  vec2 turned = vec2(vLocal.x * turn.x - vLocal.y * turn.y, vLocal.x * turn.y + vLocal.y * turn.x);
+  vec2 flipped = vec2(vLocal.x * flip, vLocal.y);
+  vec2 turned = vec2(flipped.x * turn.x - flipped.y * turn.y, flipped.x * turn.y + flipped.y * turn.x);
   gl_Position = vec4((center + turned * scale) / uSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }`
 

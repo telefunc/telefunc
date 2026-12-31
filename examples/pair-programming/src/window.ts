@@ -1,4 +1,4 @@
-export { useIsNarrow, switchTheme }
+export { useIsNarrow }
 
 import { useSyncExternalStore } from 'react'
 
@@ -12,17 +12,4 @@ function useIsNarrow(): boolean {
 function subscribe(onChange: () => void): () => void {
   NARROW.addEventListener('change', onChange)
   return () => NARROW.removeEventListener('change', onChange)
-}
-
-/** `theme.js` applies the choice on the next visit. */
-function switchTheme(): void {
-  const { dataset } = document.documentElement
-  const isDark = getComputedStyle(document.documentElement).colorScheme === 'dark'
-  const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches && !dataset.theme
-  let theme = 'dark'
-  if (isDark || prefersDark) theme = 'light'
-  dataset.theme = theme
-  try {
-    localStorage.setItem('theme', theme)
-  } catch {}
 }
