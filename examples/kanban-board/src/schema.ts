@@ -23,6 +23,7 @@ const tasks = sqliteTable('tasks', {
   yjsState: text('yjs_state').notNull().default(''),
   position: real('position').notNull(),
   createdAt: integer('created_at').notNull(),
+  deletedAt: integer('deleted_at'),
 })
 
 type Card = [Status, string, string, Priority, string, string?]

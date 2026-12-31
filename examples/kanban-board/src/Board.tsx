@@ -23,6 +23,7 @@ import { settle, useFlipCards } from './utils/useFlipCards'
 
 type Filter = 'board' | Status
 type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
+type Notice = { message: string; undo?: () => void }
 
 function Board({ boardId }: { boardId: string }) {
   const board = useBoard(boardId)
@@ -31,7 +32,7 @@ function Board({ boardId }: { boardId: string }) {
   const editingByTask = useEditingByTask(joined)
   const [filter, setFilter] = useState<Filter>('board')
   const [editing, setEditing] = useState<Editing>()
-  const [notice, setNotice] = useState<string>()
+  const [notice, setNotice] = useState<Notice>()
   const area = useRef<HTMLDivElement>(null)
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
 
@@ -56,19 +57,25 @@ function Board({ boardId }: { boardId: string }) {
     ? (board.tasks.find((t) => t.id === editing.taskId) ?? editing.fallbackTask)
     : undefined
 
-  useEffect(() => {
-    if (!notice) return
-    const timer = setTimeout(() => setNotice(undefined), 4000)
-    return () => clearTimeout(timer)
-  }, [notice])
+  const closeNotice = useCallback(() => setNotice(undefined), [])
 
-  async function runAction(action: () => Promise<void>, successMessage?: string) {
+  async function runAction(action: () => Promise<void>) {
     try {
       await action()
-      if (successMessage) setNotice(successMessage)
     } catch (err) {
-      setNotice(errorMessage(err))
+      setNotice({ message: errorMessage(err) })
     }
+  }
+
+  async function resetBoard() {
+    await board.resetBoard()
+    setNotice({ message: 'Board reset' })
+  }
+
+  async function deleteTask(task: Task) {
+    await board.deleteTask(task)
+    const undo = () => void runAction(() => board.restoreTask(task))
+    setNotice({ message: `${task.code} deleted`, undo })
   }
 
   return (
@@ -77,7 +84,7 @@ function Board({ boardId }: { boardId: string }) {
         joined={joined}
         name={board.name}
         onRename={(name) => void runAction(() => board.rename(name))}
-        onReset={() => void runAction(board.resetBoard, 'Board reset')}
+        onReset={() => void runAction(resetBoard)}
         status={
           <LiveStatus
             joined={joined}
@@ -166,7 +173,6 @@ function Board({ boardId }: { boardId: string }) {
                     isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
                     onNewTask={() => setEditing({ taskId: undefined, status })}
                     onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
-                    onDelete={(task) => void runAction(() => board.deleteTask(task))}
                     editingByTask={editingByTask}
                     registerCard={registerCard}
                     registerColumn={registerColumn}
@@ -193,16 +199,36 @@ function Board({ boardId }: { boardId: string }) {
           joined={joined}
           editors={editingTask && editingByTask.get(editingTask.id)}
           onSave={(input) => (editingTask ? board.editTask(editingTask, input) : board.createTask(input as TaskInput))}
-          onDelete={editingTask && (() => board.deleteTask(editingTask))}
-          onDismissedError={setNotice}
+          onDelete={editingTask && (() => deleteTask(editingTask))}
+          onDismissedError={(message) => setNotice({ message })}
           // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
           onClose={() => setEditing((current) => (current === editing ? undefined : current))}
         />
       )}
-      {notice && (
-        <div className="toast" role="status">
-          {notice}
-        </div>
+      {notice && <Toast notice={notice} onClose={closeNotice} />}
+    </div>
+  )
+}
+
+function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+  const { message, undo } = notice
+  useEffect(() => {
+    const timer = setTimeout(onClose, 6000)
+    return () => clearTimeout(timer)
+  }, [notice, onClose])
+  return (
+    <div className="toast" role="status">
+      {message}
+      {undo && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose()
+            undo()
+          }}
+        >
+          Undo
+        </button>
       )}
     </div>
   )
@@ -215,7 +241,6 @@ function Column({
   isEmptyBoard,
   onNewTask,
   onEdit,
-  onDelete,
   editingByTask,
   registerCard,
   registerColumn,
@@ -226,7 +251,6 @@ function Column({
   isEmptyBoard: boolean
   onNewTask: () => void
   onEdit: (task: Task) => void
-  onDelete: (task: Task) => void
   editingByTask: ReadonlyMap<string, Peer[]>
   registerCard: (id: string, el: HTMLElement | null) => void
   registerColumn: (status: Status, el: HTMLElement | null) => void
@@ -274,7 +298,6 @@ function Column({
                   task={task}
                   editors={editingByTask.get(task.id)}
                   onEdit={onEdit}
-                  onDelete={onDelete}
                   registerCard={registerCard}
                 />
               ))}
@@ -292,13 +315,11 @@ function SortableCard({
   task,
   editors,
   onEdit,
-  onDelete,
   registerCard,
 }: {
   task: Task
   editors: readonly Peer[] | undefined
   onEdit: (task: Task) => void
-  onDelete: (task: Task) => void
   registerCard: (id: string, el: HTMLElement | null) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -322,8 +343,14 @@ function SortableCard({
       onClick={() => onEdit(task)}
       {...attributes}
       {...listeners}
+      onKeyDown={(event) => {
+        listeners?.onKeyDown(event)
+        if (event.key !== 'Enter' || event.target !== event.currentTarget || isDragging) return
+        event.preventDefault()
+        onEdit(task)
+      }}
     >
-      <TaskCard task={task} editors={editors} onEdit={onEdit} onDelete={onDelete} />
+      <TaskCard task={task} editors={editors} />
     </article>
   )
 }

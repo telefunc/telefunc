@@ -19,6 +19,9 @@ import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { useCallback, useRef, useState } from 'react'
 import { STATUSES, type Status, type Task } from '../board'
 
+// Enter opens the card.
+const keyboardCodes = { start: ['Space'], cancel: ['Escape'], end: ['Space'] }
+
 function dropAnimation(): DropAnimation | null {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
   return {
@@ -47,7 +50,7 @@ function useBoardDnd({
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     // A short press picks a card up, as a swipe scrolls the board
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes }),
   )
 
   const displayedTasks = dragOrder ?? tasks

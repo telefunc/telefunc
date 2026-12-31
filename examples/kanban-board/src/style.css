@@ -559,42 +559,6 @@ button {
   background: #71717a;
 }
 
-.card__actions {
-  position: absolute;
-  top: 12px;
-  right: 11px;
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 140ms var(--ease-out);
-}
-
-.card__actions .icon-button {
-  width: 24px;
-  height: 24px;
-}
-
-.card:has(.card__actions):focus-within .card__top-end {
-  opacity: 0;
-}
-
-.card:focus-within .card__actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .card:has(.card__actions):hover .card__top-end {
-    opacity: 0;
-  }
-
-  .card:hover .card__actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
 .card__title {
   margin-top: 8px;
   font-size: 16px;
@@ -1089,9 +1053,14 @@ button {
   bottom: 20px;
   left: 50%;
   z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: max-content;
   max-width: calc(100vw - 32px);
-  padding: 9px 14px;
-  border-radius: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 12px;
   background: var(--primary);
   color: var(--primary-text);
   box-shadow: var(--shadow-lifted);
@@ -1103,6 +1072,16 @@ button {
     opacity: 0;
     transform: translate(-50%, 10px) scale(0.96);
   }
+}
+
+.toast button {
+  height: 40px;
+  margin-right: -16px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font-weight: 650;
 }
 
 @media (prefers-reduced-motion: reduce) {

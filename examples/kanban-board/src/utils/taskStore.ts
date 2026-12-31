@@ -43,7 +43,7 @@ async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskIn
       ${now}
     FROM tasks
     WHERE board_id = ${boardId}
-    HAVING COUNT(*) < ${MAX_TASKS}
+    HAVING COUNT(*) - COUNT(deleted_at) < ${MAX_TASKS}
     RETURNING id
   `)
   if (inserted.length === 0) {

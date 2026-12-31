@@ -7,13 +7,9 @@ import { PRIORITY_LABELS, guestColors, initials, linkHost, type Peer, type Task 
 const TaskCard = memo(function TaskCard({
   task,
   editors,
-  onEdit,
-  onDelete,
 }: {
   task: Task
   editors?: readonly Peer[]
-  onEdit?: (task: Task) => void
-  onDelete?: (task: Task) => void
 }) {
   const host = task.url ? linkHost(task.url) : ''
   return (
@@ -60,37 +56,6 @@ const TaskCard = memo(function TaskCard({
           <span className={`priority priority--${task.priority}`}>{PRIORITY_LABELS[task.priority]}</span>
         </div>
       </div>
-      {onEdit && onDelete && (
-        // Stop pointer-down propagation so hover action buttons do not trigger card drag or edit.
-        <div className="card__actions" onPointerDown={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Edit ${task.code}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onEdit(task)
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-              <path d="M11 2.5l2.5 2.5L5.5 13H3v-2.5z" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Delete ${task.code}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDelete(task)
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-          </button>
-        </div>
-      )}
       <div className="card__title">{task.title}</div>
       {task.description && <p className="card__description">{task.description}</p>}
       <div className="card__footer">

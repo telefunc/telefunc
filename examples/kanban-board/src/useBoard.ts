@@ -97,6 +97,11 @@ function useBoard(boardId: string) {
         (list) => list.filter((t) => t.id !== id),
         () => api.deleteTask({ boardId, id }),
       ),
+    restoreTask: ({ id }: Task) =>
+      optimistic(
+        (list) => list,
+        () => api.restoreTask({ boardId, id }),
+      ),
     resetBoard: () =>
       optimistic(
         (list) => list,

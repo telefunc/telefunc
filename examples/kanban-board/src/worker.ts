@@ -8,7 +8,7 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
-import { and, eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
+import { and, eq, getTableColumns, isNull, lt, notInArray } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import {
@@ -57,7 +57,7 @@ const personName = z.string().trim().min(1).max(LIMITS.person).refine(isClean)
 const person = z.strictObject({ name: personName, color: z.string(), ink: z.literal('#fff') })
 
 // Exclude the documents from board list reads; `openTask` loads them on demand.
-const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
+const { yjsState: _yjsState, deletedAt: _deletedAt, ...boardColumns } = getTableColumns(tasks)
 
 const telefunctions = {
   // Everyone gets a board of their own, and shares it with its link.
@@ -87,7 +87,7 @@ const telefunctions = {
     db()
       .select(boardColumns)
       .from(tasks)
-      .where(eq(tasks.boardId, boardId))
+      .where(and(eq(tasks.boardId, boardId), isNull(tasks.deletedAt)))
       .orderBy(tasks.position, tasks.createdAt, tasks.id)
       .live(),
   ),
@@ -136,7 +136,7 @@ const telefunctions = {
     const edited = await db()
       .update(tasks)
       .set(input)
-      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+      .where(and(taskOf(boardId, id), isNull(tasks.deletedAt)))
       .returning({ id: tasks.id })
     if (edited.length === 0) throw Abort('This task was deleted or reset.')
   }),
@@ -145,19 +145,24 @@ const telefunctions = {
     { boardId, id: z.string().max(64), status: z.enum(STATUSES), position: z.number().finite() },
     async ({ boardId, id, status, position }) => {
       await assertBoardWritable(boardId)
-      await db()
-        .update(tasks)
-        .set({ status, position })
-        .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+      await db().update(tasks).set({ status, position }).where(taskOf(boardId, id))
     },
   ),
 
   deleteTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
     await assertBoardWritable(boardId)
     await closeTaskDocs(boardId, [id])
-    await db()
-      .delete(tasks)
-      .where(and(eq(tasks.id, id), eq(tasks.boardId, boardId)))
+    await db().update(tasks).set({ deletedAt: Date.now() }).where(taskOf(boardId, id))
+  }),
+
+  restoreTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
+    await assertBoardWritable(boardId)
+    const restored = await db()
+      .update(tasks)
+      .set({ deletedAt: null })
+      .where(taskOf(boardId, id))
+      .returning({ id: tasks.id })
+    if (restored.length === 0) throw Abort('This task was deleted or reset.')
   }),
 
   resetBoard: shield(boardId, async (boardId) => {
@@ -184,8 +189,11 @@ function guestName(room: Awaited<ReturnType<typeof openRoom>>) {
   return guests.find((guest) => taken.has(guest) === false) ?? `Guest ${room.count + 1}`
 }
 
+const taskOf = (boardId: string, id: string) => and(eq(tasks.id, id), eq(tasks.boardId, boardId))
+
 async function boardOf(taskId: string): Promise<string | undefined> {
-  const [task] = await db().select({ boardId: tasks.boardId }).from(tasks).where(eq(tasks.id, taskId))
+  const isTask = and(eq(tasks.id, taskId), isNull(tasks.deletedAt))
+  const [task] = await db().select({ boardId: tasks.boardId }).from(tasks).where(isTask)
   return task?.boardId
 }
 
