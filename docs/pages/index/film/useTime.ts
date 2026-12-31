@@ -4,12 +4,6 @@ import { type RefObject, useEffect, useState } from 'react'
 import type { MotionPreference } from '../../../components/Picture/play'
 import { useActive } from '../useActive'
 
-declare global {
-  interface Window {
-    showFilmAt?: (time: number) => void
-  }
-}
-
 type Film = MotionPreference & {
   start: number
   /** The moment for those who don't want things to move */
@@ -19,7 +13,7 @@ type Film = MotionPreference & {
   isHeld?: boolean
 }
 
-/** A film's time in seconds, which only passes while someone sees it. `?film=12.4` shows that moment. */
+/** A film's time in seconds, which only passes while someone sees it. */
 function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, reducedMotion, isHeld = false }: Film) {
   const [time, setTime] = useState(start)
   const [isPaused, setIsPaused] = useState(false)
@@ -27,21 +21,9 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, red
 
   useEffect(() => {
     if (reducedMotion === undefined) return
-    const moment = new URLSearchParams(location.search).get('film')
-    if (moment) {
-      // For pictures of the film, one moment after the other
-      const others = window.showFilmAt
-      window.showFilmAt = (time) => {
-        others?.(time)
-        setTime(time % length)
-      }
-      setTime(Number(moment) % length)
-      setIsPaused(true)
-      return
-    }
     if (reducedMotion) setTime(still)
     setIsPaused(reducedMotion)
-  }, [still, length, reducedMotion])
+  }, [still, reducedMotion])
 
   useEffect(() => {
     if (!isInView || isPaused || isHeld) return
