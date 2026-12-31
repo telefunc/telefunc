@@ -16,7 +16,7 @@ function starterBoard(): Uint8Array {
   const elements = doc.getMap<BoardElement>('elements')
   const add = (shape: Partial<BoardElement>) => {
     const n = elements.size + 1
-    const id = `trail-${n}`
+    const id = shape.id ?? `trail-${n}`
     elements.set(
       id,
       BoardElement.parse({
@@ -45,7 +45,7 @@ function starterBoard(): Uint8Array {
       }),
     )
   }
-  function label(x: number, y: number, text: string, size = 24, strokeColor = ink) {
+  function label(x: number, y: number, text: string, size = 24, strokeColor = ink, style: Partial<BoardElement> = {}) {
     add({
       type: 'text',
       x,
@@ -62,6 +62,7 @@ function starterBoard(): Uint8Array {
       textAlign: 'left',
       verticalAlign: 'top',
       containerId: null,
+      ...style,
     })
   }
   function line(x: number, y: number, points: [number, number][], style: Partial<BoardElement> = {}) {
@@ -82,6 +83,7 @@ function starterBoard(): Uint8Array {
     })
   }
   function tree(x: number, y: number) {
+    const groupIds = [`tree-${x}`]
     line(
       x,
       y,
@@ -89,7 +91,7 @@ function starterBoard(): Uint8Array {
         [0, 0],
         [0, 20],
       ],
-      { strokeColor: pine },
+      { groupIds, strokeColor: pine },
     )
     line(
       x,
@@ -101,7 +103,7 @@ function starterBoard(): Uint8Array {
         [18, 0],
         [0, 0],
       ],
-      { strokeColor: pine, backgroundColor: '#96f2d7' },
+      { groupIds, strokeColor: pine, backgroundColor: '#96f2d7' },
     )
   }
   function stop(x: number, y: number) {
@@ -132,7 +134,7 @@ function starterBoard(): Uint8Array {
       [222, 0],
       [0, 0],
     ],
-    { backgroundColor: '#d0bfff', strokeColor: '#6741d9' },
+    { backgroundColor: '#d0bfff', strokeColor: '#6741d9', groupIds: ['mountain'] },
   )
   line(
     179,
@@ -146,7 +148,7 @@ function starterBoard(): Uint8Array {
       [12, -5],
       [0, 0],
     ],
-    { backgroundColor: '#fff', strokeColor: '#6741d9' },
+    { backgroundColor: '#fff', strokeColor: '#6741d9', groupIds: ['mountain'] },
   )
   label(122, -70, 'North ridge', 24, '#6741d9')
 
@@ -156,8 +158,23 @@ function starterBoard(): Uint8Array {
   tree(240, 128)
   tree(282, 105)
   tree(326, 130)
-  add({ type: 'ellipse', x: -110, y: 4, width: 226, height: 102, backgroundColor: '#a5d8ff', strokeColor: water })
-  label(-65, 36, 'Pine Lake', 27, water)
+  add({
+    type: 'ellipse',
+    id: 'lake',
+    x: -110,
+    y: 4,
+    width: 226,
+    height: 102,
+    backgroundColor: '#a5d8ff',
+    strokeColor: water,
+    boundElements: [{ type: 'text', id: 'lake-name' }],
+  })
+  label(-58, 38, 'Pine Lake', 27, water, {
+    id: 'lake-name',
+    containerId: 'lake',
+    textAlign: 'center',
+    verticalAlign: 'middle',
+  })
   line(
     -262,
     128,
