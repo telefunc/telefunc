@@ -106,14 +106,7 @@ class Connection {
 
   private async connect(): Promise<Session> {
     const pool = await this.commands()
-    if (!this.installed) {
-      await pool.execute(schema)
-      // A retry can distinguish a lost first request from a database crash that erased its answer.
-      await pool.execute(
-        'insert into telefunc.senders values ($1, 0, null, telefunc.milliseconds() + 60000) on conflict do nothing',
-        [this.server],
-      )
-    }
+    if (!this.installed) await pool.execute(schema)
     const probe = 'tf_' + crypto.randomUUID().replaceAll('-', '')
     const heard = createDeferred()
     let ended = false

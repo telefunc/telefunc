@@ -36,7 +36,7 @@ type Waiting = {
 type Kept = { key: string; token: string; bytes: number; until: number }
 type Budget = { bytes: number; messages: Set<Kept> }
 
-const publish = 'select telefunc.publish($1, $2, $3::text::jsonb, $4, $5, $6::text::jsonb) as value'
+const publish = 'select telefunc.publish($1, $2, $3::text::jsonb, $4, $5::text::jsonb) as value'
 
 function assertSize(size: number): void {
   if (size > MAX_BYTES) throw new ChannelOverflowError(`Telefunc's Postgres backend takes at most ${MAX_BYTES} bytes.`)
@@ -138,12 +138,10 @@ class Sends {
     const evicted: string[] = []
     if (reliable && reconnectTimeout) this.keep(batch, evicted)
     const frames = JSON.stringify(batch.map((item) => item.frame))
-    const args = [this.connection.server, number, frames, String(reconnectTimeout)]
-    const drop = JSON.stringify(evicted)
+    const args = [this.connection.server, number, frames, String(reconnectTimeout), JSON.stringify(evicted)]
     for (;;) {
       try {
-        const params = [...args, String(uncertain), drop]
-        const results = await this.connection.query<CommitResult[] | null>(publish, params, true)
+        const results = await this.connection.query<CommitResult[] | null>(publish, args, true)
         if (!results)
           throw new BackendError({
             code: 'failed',

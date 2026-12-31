@@ -178,7 +178,7 @@ begin
 end $$;`
 
 const publish = `
-create function telefunc.publish(sender uuid, number bigint, frames jsonb, replay_ms bigint, retry boolean, evicted jsonb)
+create function telefunc.publish(sender uuid, number bigint, frames jsonb, replay_ms bigint, evicted jsonb)
 returns jsonb language plpgsql as $$
 declare
   last_send telefunc.senders;
@@ -186,11 +186,9 @@ declare
   lock_id bigint;
 begin
   perform set_config('synchronous_commit', 'off', true);
-  if not retry then
-    insert into telefunc.senders values (sender, 0, null, 0) on conflict do nothing;
-  end if;
+  insert into telefunc.senders values (sender, 0, null, 0) on conflict do nothing;
   select * into last_send from telefunc.senders where server = sender for update;
-  if not found or last_send.batch > number then return null; end if;
+  if last_send.batch > number then return null; end if;
   if last_send.batch = number then return last_send.answers; end if;
 
   for lock_id in
