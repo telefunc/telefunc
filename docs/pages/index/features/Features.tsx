@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createPicture, play } from '../../../components/Picture/play'
 import { Channels, Files, LiveQueries, Rooms, SharedDocuments, Streams } from './Pictures'
 import { duration } from './story'
-import { duration as talk } from './voice'
+import { voiceDuration } from './voice'
 import './features.css'
 
 const features = [
@@ -26,7 +26,7 @@ const features = [
   { Scene: Streams, seconds: duration, name: 'Streams', text: 'Show an AI answer as it’s written.', href: '/stream' },
   {
     Scene: Channels,
-    seconds: talk,
+    seconds: voiceDuration,
     name: 'Channels',
     text: 'Send updates both ways between browser and server.',
     href: '/channel',

@@ -2,7 +2,7 @@ export { yourServer }
 
 import React from 'react'
 import { Arrows, type SceneProps } from '../../../components/Picture/Parts'
-import { move as at, pulse, returns } from '../../../components/Picture/motion'
+import { pulse, returns, translate } from '../../../components/Picture/motion'
 import { glide } from '../../index/film/time'
 import { Page } from './Parts'
 
@@ -68,7 +68,7 @@ function Database({ move }: SceneProps) {
         <g
           {...move((time) => ({
             opacity: returns(time, WRITE),
-            transform: at(0, -20 * glide((time - 0.5) / 0.1) + 20 * glide((time - WRITE - 0.1) / 0.6)),
+            transform: translate(0, -20 * glide((time - 0.5) / 0.1) + 20 * glide((time - WRITE - 0.1) / 0.6)),
           }))}
         >
           <Disc />

@@ -1,4 +1,4 @@
-export { START, LENGTH, signals, getFilmScene, getFilmState, getAi, getSignUps, getOther, ASKED, RELEASED }
+export { START, LENGTH, signals, getFilmScene, getFilmState, getAi, getSignUps, ASKED }
 
 import type { Signal } from '../arrows/picture'
 import { type Point, getSlot, inCard, places, toPixels } from './places'

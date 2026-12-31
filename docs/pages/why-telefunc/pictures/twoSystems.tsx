@@ -2,7 +2,7 @@ export { twoSystems }
 
 import React, { type ReactNode } from 'react'
 import { Arrows, type SceneProps } from '../../../components/Picture/Parts'
-import { appear, move as at, pulse, returns } from '../../../components/Picture/motion'
+import { appear, pulse, returns, translate } from '../../../components/Picture/motion'
 import { glide } from '../../index/film/time'
 import { FunctionSign, Page, Task } from './Parts'
 
@@ -127,7 +127,7 @@ function OldPart({ move, x, y, width, height, light, children }: OldPartProps) {
           const merged = glide((time - MERGE) / 0.8)
           return {
             opacity: glide((time - 0.35) / 0.5) - glide((time - MERGE - 0.35) / 0.4),
-            transform: at((middle.x - x) * merged, (middle.y - y) * merged),
+            transform: translate((middle.x - x) * merged, (middle.y - y) * merged),
           }
         })}
       >

@@ -1,4 +1,4 @@
-export { bars, duration, words }
+export { bars, voiceDuration, words }
 
 import { returns } from '../../../components/Picture/motion'
 
@@ -26,7 +26,7 @@ const answer = say(question.end + 0.2, [
 ])
 const words = { question: question.words, answer: answer.words }
 const syllables = [...question.syllables, ...answer.syllables]
-const duration = answer.end + 0.5
+const voiceDuration = answer.end + 0.5
 
 function say(start: number, speech: Speech) {
   const syllables: Syllable[] = []

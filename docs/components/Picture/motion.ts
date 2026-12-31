@@ -1,11 +1,11 @@
-export { move, pulse, signal, appear, returns }
+export { translate, pulse, signal, appear, returns }
 export type { Motion }
 
 import { glide } from '../../pages/index/film/time'
 
 type Motion = (time: number) => { transform?: string; opacity?: number }
 
-function move(x: number, y: number) {
+function translate(x: number, y: number) {
   return `translate(${x}px, ${y}px)`
 }
 

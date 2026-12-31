@@ -2,7 +2,7 @@ export { createField }
 export type { Field, FieldWindow }
 
 import { type Box, getBoxes, getLines, getNear, getRoom, getRow } from './boxes'
-import { type Beam, type Wave, getBeam, getLook } from './light'
+import { type Beam, getBeam, getLook } from './light'
 import { getMark } from './mark'
 import { type Moment, type Screen, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'

@@ -11,7 +11,7 @@ const STEP = 34
 const FAST = 420
 /** Larger than a screen is high */
 const EVERYWHERE = 1000
-/** At most three flashes a second are safe to look at: https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold */
+/** Minimum spacing of ordinary arrowheads from one sender, in seconds */
 const HEADWAY = 0.42
 
 /** Turns the movement of someone's hand into signals. The faster it moves, the closer and stronger they are. */

@@ -2,7 +2,7 @@ export { checked }
 
 import React, { type ReactNode } from 'react'
 import { Check, type SceneProps } from '../../../components/Picture/Parts'
-import { appear, move as at, pulse } from '../../../components/Picture/motion'
+import { appear, pulse, translate } from '../../../components/Picture/motion'
 import { glide } from '../../index/film/time'
 import { FunctionSign, Page } from './Parts'
 
@@ -40,12 +40,12 @@ function Scene({ move }: SceneProps) {
       <Gate move={move} />
 
       <g transform={`translate(64 ${lanes.right})`}>
-        <g {...move((time) => ({ opacity: isThere(time), transform: at(accepted(time), 0) }))}>
+        <g {...move((time) => ({ opacity: isThere(time), transform: translate(accepted(time), 0) }))}>
           <Value width={66}>Buy milk</Value>
         </g>
       </g>
       <g transform={`translate(47 ${lanes.wrong})`}>
-        <g {...move((time) => ({ opacity: isThere(time), transform: at(turnedBack(time), 0) }))}>
+        <g {...move((time) => ({ opacity: isThere(time), transform: translate(turnedBack(time), 0) }))}>
           <Value width={32}>42</Value>
         </g>
       </g>

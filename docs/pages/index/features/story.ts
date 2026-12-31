@@ -1,6 +1,6 @@
 export { duration, orders, rooms, typing, answer, transfer }
 
-import { appear, move, pulse } from '../../../components/Picture/motion'
+import { appear, translate, pulse } from '../../../components/Picture/motion'
 import { glide } from '../film/time'
 
 const duration = 3.2
@@ -20,7 +20,7 @@ const orders = {
     const press = pulse(time, 0.76, 1)
     return {
       opacity: pulse(time, 0.12, 0.98),
-      transform: `${move(41 * (1 - approach), 38 * (1 - approach))} scale(${1 - press * 0.16})`,
+      transform: `${translate(41 * (1 - approach), 38 * (1 - approach))} scale(${1 - press * 0.16})`,
     }
   },
   bag: (time: number) => ({ transform: `scale(${1 - 0.1 * pulse(time, 0.78, 1)})` }),
@@ -43,7 +43,7 @@ const rooms = {
     const arc = 4 * across * (1 - across)
     return {
       opacity: joined(time),
-      transform: move(
+      transform: translate(
         30 * glide(time / 0.71) - 62 * across + 32 * back,
         12 * glide(time / 0.71) - 24 * arc - 12 * back,
       ),
@@ -51,9 +51,12 @@ const rooms = {
   },
   ben(time: number) {
     const follow = glide((time - 0.46) / 0.94) - glide((time - 1.78) / 1.1)
-    return { transform: move(24 * follow, -15 * follow) }
+    return { transform: translate(24 * follow, -15 * follow) }
   },
-  leo: (time: number) => ({ opacity: pulse(time, 0, 1.91), transform: move(-24 * glide((time - 1.72) / 0.74), 0) }),
+  leo: (time: number) => ({
+    opacity: pulse(time, 0, 1.91),
+    transform: translate(-24 * glide((time - 1.72) / 0.74), 0),
+  }),
   arrival: (time: number) => appear(joined(time)),
   departure: (time: number) => appear(pulse(time, 0, 1.91)),
 }
@@ -72,7 +75,7 @@ function typing(text: string, widths: number[], start: number) {
     for (const [i, { at }] of letters.entries()) {
       x += widths[i] * (1 - erase + glide((time - at) / 0.38))
     }
-    return { transform: move(x, 0) }
+    return { transform: translate(x, 0) }
   }
   return { letters, caret }
 }
@@ -87,7 +90,7 @@ const answer = [
   const at = 0.68 + i * 0.36
   function enter(time: number) {
     const opacity = 1 - glide(time / 0.48) + glide((time - at) / 0.4)
-    return { opacity, transform: move(0, 8 * (1 - opacity)) }
+    return { opacity, transform: translate(0, 8 * (1 - opacity)) }
   }
   return { word, x, y, enter, light: (time: number) => ({ opacity: pulse(time, at, at + 0.3) }) }
 })
@@ -103,7 +106,7 @@ const transfer = {
     const arc = 1 - (2 * sent - 1) ** 4
     return {
       opacity: glide((time - 0.4) / 0.36) - glide((time - 2.3) / 0.28),
-      transform: `${move(168 * sent, -27 * arc)} scale(${1 - 0.54 * arc})`,
+      transform: `${translate(168 * sent, -27 * arc)} scale(${1 - 0.54 * arc})`,
     }
   },
   target: (time: number) => ({ opacity: pulse(time, 0.05, 1.88) }),
