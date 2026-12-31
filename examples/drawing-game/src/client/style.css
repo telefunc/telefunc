@@ -127,7 +127,7 @@
     grid-template-columns: minmax(0, var(--drawing)) var(--sidebar);
     grid-template-rows: var(--header) auto var(--tools);
   }
-  @media (width < 64rem) {
+  @media (width < 48rem), (width < 64rem) and (height > 40rem) {
     .game-table {
       --gap: 12px;
       --tools: 146px;
