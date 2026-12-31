@@ -26,7 +26,6 @@ function channel(...parts: string[]): string {
 
 type Kind = 'text' | 'binary' | 'room'
 type Source = {
-  once?: boolean
   channel: string
   endChannel?: string
   wildcard?: boolean
@@ -66,7 +65,7 @@ class Attempt extends DriverAttempt {
     super()
     // Connection setup or a read for another subscription may already be in progress.
     let ms = getBroadcastConfig().reconnectTimeout
-    if (source.once) ms = 0
+    if (source.kind === 'room' && ms) ms = Math.max(1000, ms)
     this.deadline = performance.now() + ms
     if (ms) void markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
     else void markHandled(this.started.promise)
@@ -308,7 +307,7 @@ class Subscriptions {
     if (!getBroadcastConfig().reconnectTimeout) return Infinity
     let deadline = Infinity
     for (const attempt of attempts) {
-      if (attempt.isStarting() && !attempt.source.once) deadline = Math.min(deadline, attempt.deadline)
+      if (attempt.isStarting()) deadline = Math.min(deadline, attempt.deadline)
     }
     return deadline
   }

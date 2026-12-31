@@ -77,7 +77,6 @@ class CloudflareRoomDriver implements RoomDriver {
   /** A room's authority does, on its alarm. */
   readonly closesUnheld = true
   readonly waitingBytes = new WaitingBytes()
-  readonly independent = true
   private readonly kit: CloudflarePlaneKit
 
   constructor(kit: CloudflarePlaneKit) {

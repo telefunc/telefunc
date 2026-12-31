@@ -6,7 +6,8 @@ import {
   NotRunError,
   WaitingBytes,
   assertDriverOrdering,
-  getBroadcastConfig,
+  RETRY_DELAY_MIN_MS,
+  RETRY_DELAY_MAX_MS,
   raceTimeout,
 } from 'telefunc/__internal'
 import type {
@@ -27,7 +28,6 @@ import type {
   RoomDriver,
 } from './contract.js'
 import type { RoomPlane } from './RoomPlane.js'
-import { Recovery } from './Recovery.js'
 import { ROOM_HORIZON_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
 
@@ -86,36 +86,20 @@ class RoomReads {
 class RoomStore {
   readonly reads: RoomReads
 
-  private readonly madeAt = performance.now()
-  private until?: number
   private bytes = 0
 
   constructor(
     private readonly driver: RoomDriver,
     private readonly plane: RoomPlane,
+    private readonly until?: number,
   ) {
     this.reads = new RoomReads(driver, this.run.bind(this))
   }
 
-  // The preceding write may have waited in the transport or on a command-specific refusal.
-  waitedFor(error: unknown): void {
-    if (!(error instanceof BackendError)) return
-    if (error.code === 'unreachable' || error.code === 'unavailable')
-      this.until ??= this.madeAt + getBroadcastConfig().reconnectTimeout
-  }
-
-  get lastTry(): boolean {
-    return this.until !== undefined && this.until <= performance.now()
-  }
-
-  // A subscription has its own recovery. Never retry a rejected readiness promise.
+  // Give a subscription at least one second to start after the final lookup.
   async ready(promise: Promise<void>): Promise<void> {
-    const { reconnectTimeout } = getBroadcastConfig()
     let ms = ROOM_HORIZON_MS
-    if (reconnectTimeout && this !== this.plane.direct) {
-      this.until ??= this.plane.outage?.expiresAt(this.madeAt) ?? performance.now() + reconnectTimeout
-      ms = Math.max(0, Math.ceil(this.until - performance.now()))
-    }
+    if (this.until !== undefined) ms = Math.max(1000, Math.ceil(this.until - performance.now()))
     try {
       await raceTimeout(promise, ms, () => {
         throw new BackendError({ code: 'unreachable', message: "The room's subscription couldn't reach the store." })
@@ -127,39 +111,27 @@ class RoomStore {
   }
 
   async run<T>(kind: 'read' | 'write' | 'once', step: () => Promise<T>): Promise<T> {
-    const { driver, plane } = this
-    const outage = plane.outage
-    // An earlier write in the same queue may already have made the last try.
-    if (outage && this !== plane.direct && getBroadcastConfig().reconnectTimeout) {
-      this.until ??= outage.expiresAt(this.madeAt)
-      if (this.until <= performance.now()) throw outage.error
-    }
-    let probe: Recovery | undefined
-    let local: Recovery | undefined
+    const { driver, until } = this
+    let first: NotRunError | undefined
+    let delay = RETRY_DELAY_MIN_MS
     for (;;) {
       try {
-        const answer = await step()
-        if (plane.outage) plane.answered()
-        return answer
+        return await step()
       } catch (cause) {
         if (kind === 'once') throw driver.failure?.(cause, 'write') ?? cause
         const error = driver.failure?.(cause, kind) ?? cause
-        if (driver.stopped || (error instanceof NotRunError && error.code !== 'unreachable')) plane.answered()
-        probe?.settle(false)
-        if (this === plane.direct || !(error instanceof NotRunError) || driver.stopped) throw error
+        if (until === undefined || !(error instanceof NotRunError)) throw error
         if (error.code === 'denied' || error.code === 'failed') throw error
-        // A refusal of one command or a failed link to one Durable Object says nothing about another.
-        if (error.code === 'unreachable' && !driver.independent) probe = plane.outage ??= new Recovery(error)
-        else probe = local ??= new Recovery(error)
-        this.until ??= probe.expiresAt(this.madeAt)
-        if (this.until <= performance.now()) throw error
-        const bytes = this.bytes
-        if (bytes && driver.waitingBytes && !driver.waitingBytes.tryHold(bytes)) {
+        first ??= error
+        const left = until - performance.now()
+        if (left <= 0 || driver.stopped) throw first
+        const { bytes } = this
+        if (bytes && driver.waitingBytes && !driver.waitingBytes.tryHold(bytes))
           throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
-        }
-        const retry = await probe.wait(this.until)
+        const ms = Math.min(left, delay + Math.random() * delay)
+        await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
         if (bytes) driver.waitingBytes?.release(bytes)
-        if (!retry) throw error
+        delay = Math.min(delay * 2, RETRY_DELAY_MAX_MS / 2)
       }
     }
   }

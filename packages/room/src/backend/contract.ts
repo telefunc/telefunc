@@ -383,8 +383,6 @@ type RoomSubscriptionSource = {
    *  or to unsubscribe it, so a driver that registers the inbox in that
    *  operation sends no registration of its own. */
   registeredBy?: 'operation'
-  // A lookup got through on the call's last try. Start the inbox once, without another wait.
-  once?: boolean
 }
 
 /** Who is there, one sign of life per server for all its rooms: for a backend that isn't
@@ -414,8 +412,6 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readonly checkInMs?: number
   /** The app ended its client, so waiting for it would never help. */
   readonly stopped?: boolean
-  /** One authority can be unreachable while another is serving calls. */
-  readonly independent?: boolean
   readonly waitingBytes?: WaitingBytes
   /** A failure the store reports outside its usual replies. */
   failure?(error: unknown, kind: 'read' | 'write'): unknown

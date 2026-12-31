@@ -297,7 +297,6 @@ class PostgresRoomDriver implements RoomDriver {
     return this.backend.subscriptions.subscribe(
       {
         kind: route.kind,
-        once: source.once,
         channel: route.name,
         endChannel: endChannel(route.room, inc),
         wildcard: lane.kind === 'binary-track' || lane.kind === 'binary-all',

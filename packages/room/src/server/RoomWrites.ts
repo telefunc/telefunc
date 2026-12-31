@@ -8,7 +8,6 @@ import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import {
-  BackendError,
   type ChannelPublishAck,
   type ServerBroadcastEnd,
   handleCallbackBug,
@@ -100,7 +99,7 @@ class RoomWrites {
   private readonly pendingWrites = new Map<string, Set<Promise<unknown>>>()
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
    *  its meta writes, and its lane key for a binary lane. */
-  private readonly publishTurns = new Map<string, Promise<void | BackendError>>()
+  private readonly publishTurns = new Map<string, Promise<void>>()
 
   private readonly owner: PermissionsOwner
   private readonly incarnation: RoomIncarnation
@@ -134,8 +133,7 @@ class RoomWrites {
   async writeMetaInOrder(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     const { id } = member
     const store = getRoomPlane().call()
-    const writing = this.inCallOrder(`meta:${id}`, async (_, previous) => {
-      store.waitedFor(previous)
+    const writing = this.inCallOrder(`meta:${id}`, async () => {
       const admitted = await this.admitMeta(member, write)
       const args = { id, write: admitted, claims: this.claims }
       const { update, event } = await setMemberMeta(store, this.incarnation, args)
@@ -174,6 +172,7 @@ class RoomWrites {
    *  after-hook runs once it answered. */
   private async publish(input: PublishInput): Promise<ChannelPublishAck> {
     const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
+    const store = getRoomPlane().call()
     const publishing = this.inCallOrder(key, async (sent) => {
       const { sender, stamp } = await this.admitPublish(input.actor, from, message, track)
       let payload: Uint8Array
@@ -188,7 +187,7 @@ class RoomWrites {
       const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
       const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
       // There is no lookup here. The transport alone retries the message with its original id.
-      const committing = this.commit(getRoomPlane().direct, target, payload, opts)
+      const committing = this.commit(store, target, payload, opts)
       sent()
       return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
     })
@@ -215,12 +214,9 @@ class RoomWrites {
   }
 
   // Leave waits for commits. A hook or a private reply can itself depend on leave.
-  async waitForWrites(id: string, store: RoomStore): Promise<void> {
+  async waitForWrites(id: string): Promise<void> {
     const writes = this.pendingWrites.get(id)
-    if (!writes) return
-    for (const result of await Promise.allSettled(writes)) {
-      if (result.status === 'rejected') store.waitedFor(result.reason)
-    }
+    if (writes) await Promise.allSettled(writes)
   }
 
   private async writeBeforeLeave<T>(id: string, call: Promise<T>): Promise<T> {
@@ -237,18 +233,13 @@ class RoomWrites {
   /** A member's publishes on one lane leave in call order: each starts once the one
    *  before it was sent to the backend (its rule ran and its commit went out) or failed,
    *  never waiting on that commit's answer, which the backend keeps in sending order. */
-  private async inCallOrder<T>(
-    key: string,
-    publish: (sent: () => void, previous: void | BackendError) => Promise<T>,
-  ): Promise<T> {
+  private async inCallOrder<T>(key: string, publish: (sent: () => void) => Promise<T>): Promise<T> {
     const previous = this.publishTurns.get(key)
-    const turn = createDeferred<void | BackendError>()
+    const turn = createDeferred()
     this.publishTurns.set(key, turn.promise)
     try {
-      return await publish(turn.resolve, await previous)
-    } catch (error) {
-      if (error instanceof BackendError) turn.resolve(error)
-      throw error
+      await previous
+      return await publish(turn.resolve)
     } finally {
       turn.resolve()
       if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)

@@ -2,6 +2,7 @@ export { RoomPlane }
 
 import {
   SharedSubscriptions,
+  getBroadcastConfig,
   type BackendListener,
   type BackendSubscription,
   type SourceRules,
@@ -9,7 +10,6 @@ import {
 import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
-import type { Recovery } from './Recovery.js'
 import { RoomStore } from './RoomStore.js'
 
 const laneSources: SourceRules<RoomSubscriptionSource> = {
@@ -23,7 +23,6 @@ const laneSources: SourceRules<RoomSubscriptionSource> = {
 
 class RoomPlane {
   readonly turns = new Map<string, Promise<void>>()
-  outage?: Recovery
   // Heartbeats and sweeps try each step once and come back on their own schedule.
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
@@ -49,12 +48,8 @@ class RoomPlane {
 
   // A public call waits for the store to come back, with one timeout for all its steps.
   call(): RoomStore {
-    return new RoomStore(this.driver, this)
-  }
-
-  answered(): void {
-    this.outage?.settle(true)
-    this.outage = undefined
+    const until = Math.floor(performance.now()) + getBroadcastConfig().reconnectTimeout
+    return new RoomStore(this.driver, this, until)
   }
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {

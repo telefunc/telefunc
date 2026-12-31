@@ -99,10 +99,6 @@ class RedisRoomDriver implements RoomDriver {
     this.kit = kit
   }
 
-  get independent(): boolean {
-    return isCluster(this.connection.client)
-  }
-
   get stopped(): boolean {
     return this.connection.hasEnded
   }
@@ -307,7 +303,6 @@ class RedisRoomDriver implements RoomDriver {
     if (this.kit.isMessageLane(source.lane)) readKept = (laneKey, after) => this.readKept(source, laneKey, after)
     return this.connection.subscriptions.subscribe({
       channel: channelKey(prefix, source.roomId, source.inc, this.kit.encodeLaneKey(source.lane)),
-      once: source.once,
       invalidationChannel: incarnationInvalidationChannel(prefix, source.roomId, source.inc),
       frames: {
         fanIn,

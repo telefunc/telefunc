@@ -14,13 +14,9 @@ import type { PresenceExchange } from './PresenceExchange.js'
 import type { PageIndex } from './PageIndex.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import type { RoomModel } from '../../shared/RoomModel.js'
+import type { RoomSubscriptionSource } from '../../backend/contract.js'
 import { reportRoomError } from '../common/reportRoomError.js'
-import {
-  LaneSubscription,
-  type LaneAddress,
-  type LaneSubscriptionOwner,
-  type Registration,
-} from './LaneSubscription.js'
+import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from './LaneSubscription.js'
 import { BinaryLanes, type PairShape } from './BinaryLanes.js'
 import { Slice } from '../../shared/Slice.js'
 import type { LaneHolder } from '../lifecycle/replay.js'
@@ -270,9 +266,9 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   /** A member this instance admits gets its inbox, which the member's join registers, or
    *  its own subscription for the room's host, which no join brings here; returns its
    *  readiness, none where the room closed. */
-  memberOwned(member: string, once: boolean): Promise<void> | undefined {
+  memberOwned(member: string): Promise<void> | undefined {
     if (member === this.incarnation.inc) this.openInbox(member)
-    else this.openInbox(member, { registeredBy: 'operation', once })
+    else this.openInbox(member, 'operation')
     this.syncLanes()
     return this.inbox.get(member)?.ready
   }
@@ -651,10 +647,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
     return count !== undefined && count > ROOM_MEMBER_NAMED_LANES_MAX
   }
 
-  private openInbox(member: string, registration?: Registration): void {
+  private openInbox(member: string, registeredBy?: RoomSubscriptionSource['registeredBy']): void {
     if (this.model.closed || !this.roles.owned.has(member)) return
     const address = { kind: 'inbox', member } as const
-    getOrCreate(this.inbox, member, () => new LaneSubscription({ owner: this, address })).start(registration)
+    getOrCreate(this.inbox, member, () => new LaneSubscription({ owner: this, address })).start(registeredBy)
   }
 
   private closeInbox(member: string): void {
@@ -692,10 +688,10 @@ class LanePlan implements LaneSubscriptionOwner, WantsIndexOwner {
   subscribeLane(
     address: LaneAddress,
     listener: BackendListener<Uint8Array>,
-    registration?: Registration,
+    registeredBy?: RoomSubscriptionSource['registeredBy'],
   ): BackendSubscription {
     const { id: roomId, inc } = this.incarnation
-    return getRoomPlane().subscribeLane({ roomId, inc, lane: address, ...registration }, listener)
+    return getRoomPlane().subscribeLane({ roomId, inc, lane: address, registeredBy }, listener)
   }
 
   /** `LaneSubscriptionOwner`: what a lane carries goes to the replica, the

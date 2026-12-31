@@ -68,7 +68,6 @@ type ReadKept = (laneKey: string, after: number) => Promise<KeptAfter>
 /** Where an attempt's frames arrive, what they carry, how it orders
  *  them, and whom it delivers to. */
 type RedisAttemptOptions = {
-  once?: boolean
   broadcastKey?: string
   channel: string
   /** A Room lane's incarnation channel: a message on it means the incarnation was dropped. */
@@ -670,10 +669,8 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
    *  either, for the sends waiting on it. */
   readonly firstReady: Promise<void> = this.firstReadiness.promise
   private readonly frames: FrameShape
-  private readonly once: boolean
 
   constructor({
-    once,
     owner,
     broadcastKey,
     channel,
@@ -687,7 +684,6 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
     holder,
   }: Omit<RedisAttemptOptions, 'holder'> & { owner: RedisSubscriptions; holder: Holder }) {
     super()
-    this.once = once === true
     this.owner = owner
     this.broadcastKey = broadcastKey
     this.channel = channel
@@ -712,7 +708,7 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
 
   get noRetry(): boolean {
     if (!this.establishing || this.invalidationChannel === null) return false
-    return this.once || getBroadcastConfig().reconnectTimeout === 0
+    return getBroadcastConfig().reconnectTimeout === 0
   }
 
   async unsubscribe(): Promise<void> {

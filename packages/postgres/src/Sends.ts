@@ -110,7 +110,7 @@ class Sends {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
     let unanswered: BackendError | undefined
-    if (this.outage && reconnectTimeout > 0 && performance.now() >= (until ?? this.outage.expiresAt(madeAt))) {
+    if (until === undefined && this.outage && reconnectTimeout && performance.now() >= this.outage.expiresAt(madeAt)) {
       throw failure(null)
     }
     const evicted: string[] = []
