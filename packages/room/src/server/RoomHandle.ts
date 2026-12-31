@@ -373,7 +373,12 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   async startTail(store: RoomStore): Promise<void> {
     this.tail = new TailHold({ owner: this })
     // Text ingestion comes up before any stub exists.
-    await store.ready(this.replica.tailChanged(this))
+    try {
+      await store.ready(this.replica.tailChanged(this))
+    } catch (error) {
+      this.tailExpired()
+      throw error
+    }
   }
 
   /** The tail's lease expired, or the room closed. */
