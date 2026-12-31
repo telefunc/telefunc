@@ -21,7 +21,7 @@ config.broadcast.reconnectTimeout = 120_000
 | `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
 | `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
 
-In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. With Redis, missed messages must fit in half that budget. A restart of a Durable Object clears the messages it kept, and so does a crash of Postgres.
+In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. On Redis, a key can take up to twice `maxKeyMemory`. A restart of a Durable Object clears the messages it kept, and so does a crash of Postgres.
 
 ## Know when messages were missed
 

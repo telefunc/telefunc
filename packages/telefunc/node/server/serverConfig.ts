@@ -112,8 +112,8 @@ type BroadcastConfigUser = {
   /**
    * About how much memory a broadcast key's text messages can use, and its binary
    * messages, each within `maxMemory`. In a room: its messages, each track of each
-   * participant, and the private messages to each participant. With Redis, the messages
-   * a server missed must fit in half this amount.
+   * participant, and the private messages to each participant. On Redis, a key can take
+   * up to twice this amount.
    *
    * https://telefunc.com/broadcast-config
    *
