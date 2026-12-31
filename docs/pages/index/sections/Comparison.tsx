@@ -7,14 +7,14 @@ const NO = false
 
 const tools = ['Telefunc', 'tRPC', 'Convex', 'Ably']
 const rows = [
+  { name: 'Runs inside your app', answers: [YES, YES, NO, NO] },
+  { name: 'Keeps your database and ORM', answers: [YES, YES, NO, YES] },
+  { name: 'Live queries on your database', answers: [YES, NO, NO, NO] },
   { name: 'Typed server calls', answers: [YES, YES, YES, NO] },
-  { name: 'Input checks from type annotations', answers: [YES, NO, NO, NO] },
-  { name: 'Live database updates', answers: [YES, NO, YES, YES] },
-  { name: 'See who’s online', answers: [YES, NO, YES, YES] },
-  { name: 'Edit text together', answers: [YES, NO, YES, NO] },
-  { name: 'Works without a database', answers: [YES, YES, NO, YES] },
-  { name: 'Self-hosting', answers: [YES, YES, YES, NO] },
-  { name: 'Hosted realtime service', answers: [NO, NO, YES, YES] },
+  { name: 'Input checks from your types', answers: [YES, NO, NO, NO] },
+  { name: 'Presence, rooms and cursors', answers: [YES, NO, YES, YES] },
+  { name: 'Text editing together', answers: [YES, NO, YES, NO] },
+  { name: 'Hosted for you', answers: [NO, NO, YES, YES] },
 ]
 
 function Comparison() {

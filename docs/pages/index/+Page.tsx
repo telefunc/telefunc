@@ -21,7 +21,9 @@ function Page() {
         <Film />
         <Screencasts />
         <section>
-          <h2>How it compares</h2>
+          <h2>
+            How it compares. <span>Telefunc is a library: your server and your database stay yours.</span>
+          </h2>
           <Comparison />
           <div className="next">
             <CopyPrompt />
