@@ -1,11 +1,12 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import { NotIn, OnlyIn } from '../../../components/TodoFolder'
 import AngularComponent from './AngularComponent.mdx'
 import AngularRoutes from './AngularRoutes.mdx'
 import AngularServer from './AngularServer.mdx'
 import Client from './Client.mdx'
 import Functions from './Functions.mdx'
 
-Write your functions in one object, and give its type to your browser. It needs no plugin, and works with every framework and every backend.
+Write your functions in one object, and give its type to your browser. It needs no plugin.
 
 Coming from tRPC? See <Link href="/trpc" />.
 
@@ -454,7 +455,9 @@ export default {
 Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, with `./server/index.ts` as your Worker.
 :::
 
-In your frontend, import only the type:
+In your frontend, import only the type, and let its dev server pass the calls on:
+
+<NotIn framework="Angular">
 
 ```ts ts-only
 // src/api.ts
@@ -465,8 +468,6 @@ import type { Telefunctions } from '../server/telefunctions' // [!code highlight
 
 export const api = createClient<Telefunctions>()
 ```
-
-Let your frontend's dev server pass the calls on, for example Vite's:
 
 ```ts
 // vite.config.ts
@@ -479,6 +480,38 @@ export default defineConfig({
   },
 })
 ```
+
+</NotIn>
+
+<OnlyIn framework="Angular">
+
+```ts ts-only
+// src/app/api.ts
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import type { Telefunctions } from '../../server/telefunctions' // [!code highlight]
+
+export const api = createClient<Telefunctions>()
+```
+
+```json
+// proxy.conf.json
+
+{
+  "/_telefunc": { "target": "http://localhost:3000", "ws": true }
+}
+```
+
+```json
+// angular.json
+
+"serve": {
+  "options": { "proxyConfig": "proxy.conf.json" }, // [!code ++]
+}
+```
+
+</OnlyIn>
 
 ## 4. Call them from your component{#call}
 
@@ -632,7 +665,7 @@ async function add(event: SubmitEvent) {
 <AngularComponent />
 :::
 
-Show `<TodoList />` on a page, start your app and add a to-do. Reload the page: it's still there.
+Show the component on a page, start your app and add a to-do. Reload the page: it's still there.
 
 ## Follow the other guides{#guides}
 
@@ -642,27 +675,27 @@ They write functions in `.telefunc.ts` files. Yours go into the object, and you 
 // In a guide
 
 // TodoList.telefunc.ts
-export async function onDeleteTodo(id: number) {
-  await deleteTodo(id)
+export async function onNewTodo(text: string) {
+  await db.todos.insert({ text })
 }
 
 // In your component
-import { onDeleteTodo } from './TodoList.telefunc'
-await onDeleteTodo(1)
+import { onNewTodo } from './TodoList.telefunc'
+await onNewTodo('Buy milk')
 ```
 
 ```ts ts-only
 // In your app
 
 // telefunctions.ts
-const onDeleteTodo = shield(z.number(), async (id) => {
-  await deleteTodo(id)
+const onNewTodo = shield(z.string(), async (text) => {
+  await db.todos.insert({ text })
 })
-export const telefunctions = { onLoad, onNewTodo, onDeleteTodo }
+export const telefunctions = { onNewTodo }
 
 // In your component
 import { api } from './api'
-await api.onDeleteTodo(1)
+await api.onNewTodo('Buy milk')
 ```
 
 Next, <Link href="/authentication">tell your functions who's signed in</Link>.
