@@ -1,58 +1,58 @@
 export { Page }
 
 import React from 'react'
-import { Apps } from './apps/Apps'
-import { CodeDemo } from './code/CodeDemo'
-import { Points } from './code/Points'
-import { Stage } from './demo/Stage'
-import { Features } from './Features'
-import { SignalField } from './signal/SignalField'
-import { Stack } from './Stack'
+import { Film } from './film/Film'
+import { HowItWorks } from './how/HowItWorks'
+import { Comparison } from './sections/Comparison'
+import { Features } from './sections/Features'
+import { Screencasts } from './sections/Screencasts'
+import { Stack } from './sections/Stack'
 import './landing.css'
 
 function Page() {
   return (
     <div className="landing">
-      <SignalField />
       <header className="hero">
         <h1>Build realtime apps with simple functions</h1>
         <p>
           Telefunc is an open-source TypeScript library for live data, shared documents and AI answers, in the app you
           already have.
         </p>
-        <div className="actions">
-          <a className="action" href="/start">
-            Get started
-          </a>
-        </div>
+        <a className="action" href="/start">
+          Get started
+        </a>
       </header>
-      <Stage />
-      <section className="section">
-        <h2>
-          Try a real app. <span>Each of these is made with Telefunc.</span>
-        </h2>
-        <Apps />
+      <Film />
+      <Screencasts />
+      <section>
+        <h2>How it compares</h2>
+        <Comparison />
+        <a className="more" href="/why-telefunc">
+          Why Telefunc?
+        </a>
       </section>
-      <section className="section">
+      <section>
         <h2>
-          Everything realtime, in one library. <span>Use what your app needs.</span>
+          Everything realtime. <span>Use what your app needs.</span>
         </h2>
         <Features />
       </section>
-      <section className="section">
-        <h2>
-          It’s just a function. <span>Write it on your server, import it in the browser, and call it.</span>
-        </h2>
-        <CodeDemo />
-        <Points />
-      </section>
-      <section className="section">
+      <section>
         <h2>
           Works with your stack. <span>Keep your framework, your database and your hosting.</span>
         </h2>
         <Stack />
       </section>
-      <footer className="landing-footer">
+      <section>
+        <h2>
+          It’s just a function. <span>Write it on your server, import it in the browser, and call it.</span>
+        </h2>
+        <HowItWorks />
+      </section>
+      <p className="llms-txt">
+        For AI agents: <a href="/llms.txt">llms.txt</a> lists all pages of these docs.
+      </p>
+      <footer>
         <span>Open source, MIT license</span>
         <nav aria-label="Project">
           <a href="/start">Docs</a>

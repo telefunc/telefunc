@@ -47,11 +47,6 @@ const headings = [
   },
   {
     level: 2,
-    title: 'How it works',
-    url: '/how-it-works',
-  },
-  {
-    level: 2,
     title: 'Why Telefunc?',
     url: '/why-telefunc',
   },

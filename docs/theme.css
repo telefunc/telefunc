@@ -200,3 +200,10 @@ html:root.dark {
     background: var(--card);
   }
 }
+
+/* The last line of every page, for AI agents */
+.doc-page .page-content .llms-txt {
+  margin-top: 56px;
+  font-size: 14px;
+  color: var(--dp-color-muted);
+}
