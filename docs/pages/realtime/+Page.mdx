@@ -198,14 +198,17 @@ export default function TodoList() {
     return () => void loading.then((live) => live.close())
   }, [])
 
-  async function add(form: FormData) {
-    const text = Text.safeParse(form.get('text'))
+  async function add(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const text = Text.safeParse(new FormData(form).get('text'))
     if (!text.success) {
       setMessage(text.error.issues[0].message)
       return
     }
     try {
       await onNewTodo(text.data) // [!code ++]
+      form.reset()
       setMessage('')
     } catch (err) {
       if (err instanceof NetworkError) setMessage('No connection. Try again.')
@@ -214,7 +217,7 @@ export default function TodoList() {
   }
 
   return (
-    <form action={add}>
+    <form onSubmit={add}>
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
       <p role="status">{message}</p>
