@@ -86,7 +86,6 @@ class RoomStore {
 
   async run<T>(kind: 'read' | 'write' | 'once', step: () => Promise<T>): Promise<T> {
     const { driver, until } = this
-    let first: NotRunError | undefined
     let delay = RETRY_DELAY_MIN_MS
     for (;;) {
       try {
@@ -96,9 +95,8 @@ class RoomStore {
         const error = driver.failure?.(cause, kind) ?? cause
         if (until === undefined || !(error instanceof NotRunError)) throw error
         if (error.code === 'denied' || error.code === 'failed') throw error
-        first ??= error
         const left = until - performance.now()
-        if (left <= 0) throw first
+        if (left <= 0) throw error
         const release = this.hold?.()
         const ms = Math.min(left, delay + Math.random() * delay)
         await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
