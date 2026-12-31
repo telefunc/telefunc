@@ -141,13 +141,16 @@ export default function TodoList() {
     onLoad().then(setTodos)
   }, [])
 
-  async function add(form: FormData) {
-    const text = Text.safeParse(form.get('text')) // [!code ++:7]
+  async function add(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const text = Text.safeParse(new FormData(form).get('text')) // [!code ++:8]
     if (!text.success) {
       setMessage(text.error.issues[0].message)
       return
     }
     setTodos(await onNewTodo(text.data))
+    form.reset()
     setMessage('')
   }
 
@@ -156,7 +159,7 @@ export default function TodoList() {
   }
 
   return (
-    <form action={add}>
+    <form onSubmit={add}>
       <input name="text" placeholder="What needs doing?" />
       <button>Add</button>
       <p role="status">{message}</p> {/* [!code ++] */}
