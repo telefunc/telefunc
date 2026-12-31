@@ -46,6 +46,7 @@ npx prisma db init
 ```shell
 npm install drizzle-orm better-sqlite3
 npm install --save-dev drizzle-kit @types/better-sqlite3
+# With Angular, also set "externalDependencies": ["better-sqlite3"] in the build options of angular.json
 ```
 
 ```ts ts-only
@@ -84,6 +85,7 @@ npx drizzle-kit push --dialect=sqlite --schema=src/schema.ts --url=app.db
 ```shell
 npm install kysely better-sqlite3
 npm install --save-dev @types/better-sqlite3
+# With Angular, also set "externalDependencies": ["better-sqlite3"] in the build options of angular.json
 ```
 
 ```ts ts-only

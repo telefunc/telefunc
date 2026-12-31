@@ -773,7 +773,8 @@ import { TodoList } from '../TodoList'
 
 @Component({
   imports: [TodoList],
-  template: '<todo-list />',
+  // Loads the list in the browser
+  template: '@defer { <todo-list /> }',
 })
 export default class HomePage {}
 ```
