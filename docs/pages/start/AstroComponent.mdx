@@ -1,0 +1,31 @@
+import { Tabs } from '@brillout/docpress'
+import ReactComponent from './component/React.mdx'
+import VueComponent from './component/Vue.mdx'
+import SolidComponent from './component/Solid.mdx'
+import SvelteComponent from './component/Svelte.mdx'
+
+<Tabs choice={'uiFrameworks'} hide={['Angular']} />
+
+:::Choice{#React}
+<ReactComponent />
+
+If your app doesn't have React yet, run `npx astro add react`.
+:::
+
+:::Choice{#Vue}
+<VueComponent />
+
+If your app doesn't have Vue yet, run `npx astro add vue`.
+:::
+
+:::Choice{#Solid}
+<SolidComponent />
+
+If your app doesn't have Solid yet, run `npx astro add solid`.
+:::
+
+:::Choice{#Svelte}
+<SvelteComponent />
+
+If your app doesn't have Svelte yet, run `npx astro add svelte`.
+:::

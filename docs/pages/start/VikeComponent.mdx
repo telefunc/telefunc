@@ -1,0 +1,18 @@
+import { Tabs } from '@brillout/docpress'
+import ReactComponent from './component/React.mdx'
+import VueComponent from './component/Vue.mdx'
+import SolidComponent from './component/Solid.mdx'
+
+<Tabs choice={'uiFrameworks'} hide={['Svelte', 'Angular']} />
+
+:::Choice{#React}
+<ReactComponent />
+:::
+
+:::Choice{#Vue}
+<VueComponent />
+:::
+
+:::Choice{#Solid}
+<SolidComponent />
+:::

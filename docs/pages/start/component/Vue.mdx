@@ -1,0 +1,28 @@
+```html
+<!-- TodoList.vue -->
+<!-- Environment: client -->
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+const text = ref('')
+const todos = ref<string[]>([])
+onLoad().then((loaded) => (todos.value = loaded))
+
+async function add() {
+  todos.value = await onNewTodo(text.value)
+  text.value = ''
+}
+</script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <ul>
+      <li v-for="todo in todos">{{ todo }}</li>
+    </ul>
+  </form>
+</template>
+```

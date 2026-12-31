@@ -1,0 +1,31 @@
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+'use client' // Only in Next.js
+
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [todos, setTodos] = useState<string[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text)) // [!code highlight]
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo, i) => <li key={i}>{todo}</li>)}
+      </ul>
+    </form>
+  )
+}
+```
