@@ -1,4 +1,4 @@
-export { createTrail, spark, burst }
+export { createTrail, spark, burst, space }
 
 import type { Signal } from './field'
 import type { Point } from './places'
@@ -11,6 +11,8 @@ const STEP = 34
 const FAST = 420
 /** Larger than a screen is high */
 const EVERYWHERE = 1000
+/** At most three flashes a second are safe to look at: https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold */
+const HEADWAY = 0.42
 
 /** Turns the movement of someone's hand into signals. The faster it moves, the closer and stronger they are. */
 function createTrail(from: Person) {
@@ -28,10 +30,20 @@ function createTrail(from: Person) {
 
 /** At the height of what happened: the stronger, the larger */
 function spark(at: number, from: Person, place: Point, strength: number): Signal {
-  return { at, from, place, strength, reach: 30 + 75 * strength }
+  return { at, from, place, strength, reach: 34 + 80 * strength, isHead: false }
 }
 
-/** One for the whole lane */
+/** As high as the screens */
 function burst(at: number, from: Person, place: Point): Signal {
-  return { at, from, place, strength: 1, reach: EVERYWHERE }
+  return { at, from, place, strength: 1, reach: EVERYWHERE, isHead: true }
+}
+
+/** Gives an arrowhead to the first signal and to those that come long enough after the one before */
+function space() {
+  const heads = [-Infinity, -Infinity]
+  return (signal: Signal): Signal => {
+    const isHead = signal.isHead || signal.at - heads[signal.from] >= HEADWAY
+    if (isHead) heads[signal.from] = signal.at
+    return { ...signal, isHead }
+  }
 }

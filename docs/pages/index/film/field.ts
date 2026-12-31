@@ -1,7 +1,7 @@
 export { createField }
 export type { Field, Signal }
 
-import { type Wave, WAVE_SECONDS, getLight, smooth } from './light'
+import { type Wave, WAVE_SECONDS, getLook, getMark } from './light'
 import type { Point } from './places'
 import { lerp } from './time'
 
@@ -15,16 +15,12 @@ const BAR = 40
 const COLORS = 17
 /** The side of an arrow's stamp */
 const STAMP = 18
-/** How much of an arrow is seen without light, and with all of it */
-const DIM = 0.09
-const BRIGHT = 0.72
 
 type Field = { draw(): void; stop(): void }
 /** What someone did at a time in seconds, on its way to the other screen */
-type Signal = { at: number; from: 0 | 1; place: Point; strength: number; reach: number }
+type Signal = { at: number; from: 0 | 1; place: Point; strength: number; reach: number; isHead: boolean }
 type Box = { left: number; top: number; right: number; bottom: number; scale: number }
-/** It points from the screen `from` to the other one. */
-type Arrow = { x: number; y: number; from: 0 | 1; dx: number; dy: number }
+type Arrow = { x: number; y: number; mark: number }
 
 /** Draws the arrows as they are at the film's time */
 function createField(
@@ -62,12 +58,14 @@ function createField(
     const waves = lit.map((signal) => getWave(signal, time - signal.at, screens))
     context.resetTransform()
     context.clearRect(0, 0, canvas.width, canvas.height)
-    for (const { x, y, from, dx, dy } of arrows) {
-      const light = getLight(x, y, from, waves)
-      const size = scale * lerp(0.9, 1.1, light)
-      context.setTransform(dx * size, dy * size, -dy * size, dx * size, x * scale, y * scale)
-      context.globalAlpha = lerp(DIM, BRIGHT, light)
-      const color = Math.round(smooth(0, 0.35, light) * (COLORS - 1)) * stamps.height
+    const isBeside = screens[1].left > screens[0].right
+    for (const { x, y, mark } of arrows) {
+      const look = getLook(x, y, mark, waves)
+      const size = look.scale * look.way * scale
+      const [dx, dy] = [Number(isBeside) * size, Number(!isBeside) * size]
+      context.setTransform(dx, dy, -dy, dx, x * scale, y * scale)
+      context.globalAlpha = look.alpha
+      const color = Math.round(look.light * (COLORS - 1)) * stamps.height
       context.drawImage(stamps, color, 0, stamps.height, stamps.height, -STAMP / 2, -STAMP / 2, STAMP, STAMP)
     }
   }
@@ -97,33 +95,29 @@ function createStamps(scale: number) {
   return stamps
 }
 
-/** Two lanes: one half of the arrows points to one screen, the other half to the other. Every arrow covers the same
- *  pixels of its cell. */
+/** Every arrow covers the same pixels of its cell. One column and one row are in the middle between the screens. */
 function getArrows({ clientWidth, clientHeight }: HTMLCanvasElement, scale: number, [first, second]: Box[]) {
   const arrows: Arrow[] = []
   if (!second) return arrows
   const cell = Math.round(CELL * scale) / scale
-  const isBeside = second.left > first.right
-  const middle = getMiddle(first, second)
-  const [left, top] = [middle.x, middle.y].map((at) => Math.round(at * scale) / scale)
-  // One column or row is in the middle between the screens, and none is between the lanes.
-  let [column, row, dx, dy] = [left + cell / 2, top, 0, 1]
-  if (isBeside) [column, row, dx, dy] = [left, top + cell / 2, 1, 0]
-  for (let x = column % cell; x < clientWidth - EDGE; x += cell) {
+  const middle = Math.round((clientWidth / 2) * scale) / scale
+  let row = cell / 2
+  if (second.top > first.bottom) row = Math.round(((first.bottom + second.top) / 2) * scale) / scale
+  for (let x = middle % cell; x < clientWidth - EDGE; x += cell) {
     for (let y = row % cell; y < clientHeight - EDGE; y += cell) {
       if (x < EDGE || y < EDGE) continue
-      const side = (x - left) * dy + (y - top) * dx
-      if (side < 0) arrows.push({ x, y, from: 0, dx, dy })
-      else arrows.push({ x, y, from: 1, dx: -dx, dy: -dy })
+      let mark = getMark(x, y, clientWidth, clientHeight)
+      // Between the screens, only what someone does is seen.
+      if (isBetween(x, y, first, second)) mark = 0
+      arrows.push({ x, y, mark })
     }
   }
   return arrows
 }
 
-/** Of the space between the screens, which are beside or above each other */
-function getMiddle(first: Box, second: Box) {
-  if (second.left > first.right) return { x: (first.right + second.left) / 2, y: (first.top + first.bottom) / 2 }
-  return { x: (first.left + first.right) / 2, y: (first.bottom + second.top) / 2 }
+function isBetween(x: number, y: number, first: Box, second: Box) {
+  if (second.left > first.right) return x > first.right - CELL && x < second.left + CELL
+  return y > first.bottom - CELL && y < second.top + CELL
 }
 
 /** Whether a screen is in front of all of the arrow */
@@ -148,22 +142,16 @@ function getScreens(canvas: HTMLCanvasElement): Box[] {
   })
 }
 
-/** The way of a change through its lane. It starts as high in the lane as it happened on the screen. */
-function getWave({ from, place, strength, reach }: Signal, seconds: number, [first, second]: Box[]): Wave {
+/** The way of a change from one screen to the other, which are beside or above each other */
+function getWave({ from, place, strength, reach, isHead }: Signal, seconds: number, [first, second]: Box[]): Wave {
   const back = 1 - 2 * from
-  const { x, y } = getMiddle(first, second)
-  const wave = { from, strength, reach, seconds }
+  const wave = { from, strength, reach, isHead, seconds }
   if (second.left > first.right) {
-    const start = [first.top, y][from] + ((BAR + place.y) * first.scale) / 2
-    return {
-      ...wave,
-      x: [first.right, second.left][from],
-      y: start,
-      dx: back,
-      dy: 0,
-      length: second.left - first.right,
-    }
+    const y = first.top + (BAR + place.y) * first.scale
+    const x = [first.right, second.left][from]
+    return { ...wave, x, y, dx: back, dy: 0, length: second.left - first.right }
   }
-  const start = [first.left, x][from] + (lerp(0, first.right - first.left, place.w) + place.x * first.scale) / 2
-  return { ...wave, x: start, y: [first.bottom, second.top][from], dx: 0, dy: back, length: second.top - first.bottom }
+  const x = lerp(first.left, first.right, place.w) + place.x * first.scale
+  const y = [first.bottom, second.top][from]
+  return { ...wave, x, y, dx: 0, dy: back, length: second.top - first.bottom }
 }

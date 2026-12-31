@@ -5,7 +5,7 @@ import { type Point, ROWS, getNearestSlot, getSlot, inCard, keepInside, places, 
 import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'
 import { clamp } from './time'
-import { burst, createTrail, spark } from './trail'
+import { burst, createTrail, space, spark } from './trail'
 
 /** How stiff the springs are: of what someone holds, of what makes room, and of what the other screen shows */
 const HELD = 60
@@ -25,6 +25,7 @@ type Grip = { person: Person; id: CardId; dx: number; dy: number; distance: numb
 class Hand {
   time = 0
   signals: Signal[] = []
+  private space = space()
   private order: Order
   private openId: CardId = 'notes'
   private isOpen: boolean
@@ -261,7 +262,7 @@ class Hand {
   }
 
   private send(signals: Signal[]) {
-    this.signals = this.signals.filter(({ at }) => this.time - at < 2).concat(signals)
+    this.signals = this.signals.filter(({ at }) => this.time - at < 2).concat(signals.map(this.space))
   }
 }
 

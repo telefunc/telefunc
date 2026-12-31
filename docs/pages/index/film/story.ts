@@ -16,7 +16,7 @@ import {
   getRows,
 } from './scene'
 import { clamp, glide, lerp, spring, typed } from './time'
-import { burst, createTrail, spark } from './trail'
+import { burst, createTrail, space, spark } from './trail'
 
 // The film: two people get a release out. Everything on the screen is computed from the film's time, in seconds.
 
@@ -331,7 +331,7 @@ function getAllSignals(): Signal[] {
     all.push(spark(getWordTime(i), BEN, { w: 0.5, x: 0, y: 236 + 20 * line }, 0.6))
   }
   for (const { at, people } of signUps) all.push(spark(at, BEN, { w: 0.9, x: 0, y: 270 }, 0.4 + 0.2 * people))
-  return all.sort((a, b) => a.at - b.at)
+  return all.sort((a, b) => a.at - b.at).map(space())
 }
 
 /** Whether both look at the same page, and see what the other one does */
