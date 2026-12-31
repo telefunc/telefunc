@@ -69,7 +69,12 @@ function Board({ boardId }: { boardId: string }) {
   }
 
   const holdCard = useFlipCards(area, dnd.displayedTasks, filter)
-  const columns = filter === 'board' ? STATUSES : [filter]
+  let columns: readonly Status[] = STATUSES
+  let boardClass = 'board board--all'
+  if (filter !== 'board') {
+    columns = [filter]
+    boardClass = 'board board--single'
+  }
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
   const editingTask = editing?.taskId
     ? (board.tasks.find((t) => t.id === editing.taskId) ?? editing.fallbackTask)
@@ -129,82 +134,79 @@ function Board({ boardId }: { boardId: string }) {
             </button>
           ))}
         </div>
-        <div className="view-bar__end">
-          <span className="task-count">
-            {board.isLoaded && `${shownCount} task`}
-            {board.isLoaded && shownCount !== 1 && 's'}
-          </span>
-          <button
-            type="button"
-            aria-label="New task"
-            className="button button--primary"
-            onClick={() => setEditing({ taskId: undefined, status: filter === 'board' ? 'backlog' : filter })}
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
-              <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            </svg>
-            New task
-          </button>
-        </div>
-      </nav>
-      <main className="main">
-        <div
-          className="board-scroll"
-          onPointerDown={(event) => {
-            if (event.target instanceof Element) {
-              const card = event.target.closest('article')?.getBoundingClientRect()
-              if (card)
-                grab.current = {
-                  x: (event.clientX - card.left) / card.width,
-                  y: (event.clientY - card.top) / card.height,
-                }
-            }
-            lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
-          }}
-          onPointerMove={(event) => {
-            lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
-            const cursor = cursorAt(area.current, event)
-            if (cursor) joined?.me.updatePresence({ cursor })
-          }}
-          onPointerLeave={() => {
-            if (!dnd.activeTask) joined?.me.updatePresence({ cursor: undefined })
-          }}
+        <span className="task-count">
+          {board.isLoaded && `${shownCount} task`}
+          {board.isLoaded && shownCount !== 1 && 's'}
+        </span>
+        <button
+          type="button"
+          aria-label="New task"
+          className="button button--primary"
+          onClick={() => setEditing({ taskId: undefined, status: columns[0] })}
         >
-          <DndContext {...dnd.dndProps} autoScroll={{ interval: 16 }}>
-            {board.isLoadError ? (
-              <div className="board-error" role="alert">
-                <span>Couldn't load the board. Check your connection and try again.</span>
-                <button type="button" className="button button--subtle" onClick={() => void board.refetch()}>
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <div ref={area} style={boardStyle} className={`board board--${columns.length === 1 ? 'single' : 'all'}`}>
-                {columns.map((status) => (
-                  <Column
-                    key={status}
-                    status={status}
-                    tasks={dnd.displayedTasks.filter((task) => task.status === status)}
-                    isLoaded={board.isLoaded}
-                    isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
-                    onNewTask={() => setEditing({ taskId: undefined, status })}
-                    onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
-                    editingByTask={editingByTask}
-                    othersDrags={othersDrags}
-                  />
-                ))}
-                {joined && <RemoteCursors joined={joined} columns={columns} holdCard={holdCard} />}
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          New task
+        </button>
+      </nav>
+      <main
+        className="board-scroll"
+        onPointerDown={(event) => {
+          if (event.target instanceof Element) {
+            const card = event.target.closest('article')?.getBoundingClientRect()
+            if (card)
+              grab.current = {
+                x: (event.clientX - card.left) / card.width,
+                y: (event.clientY - card.top) / card.height,
+              }
+          }
+          lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
+        }}
+        onPointerMove={(event) => {
+          lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
+          const cursor = cursorAt(area.current, event)
+          if (cursor) joined?.me.updatePresence({ cursor })
+        }}
+        onPointerLeave={() => {
+          if (dnd.activeTask === undefined) joined?.me.updatePresence({ cursor: undefined })
+        }}
+      >
+        <DndContext {...dnd.dndProps} autoScroll={{ interval: 16 }}>
+          {board.isLoadError && (
+            <div className="board-error" role="alert">
+              <span>Couldn't load the board. Check your connection and try again.</span>
+              <button type="button" className="button button--subtle" onClick={() => void board.refetch()}>
+                Retry
+              </button>
+            </div>
+          )}
+          {board.isLoadError === false && (
+            <div ref={area} className={boardClass} style={boardStyle}>
+              {columns.map((status) => (
+                <Column
+                  key={status}
+                  status={status}
+                  tasks={dnd.displayedTasks.filter((task) => task.status === status)}
+                  isLoaded={board.isLoaded}
+                  isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
+                  onNewTask={() => setEditing({ taskId: undefined, status })}
+                  onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
+                  editingByTask={editingByTask}
+                  othersDrags={othersDrags}
+                />
+              ))}
+              {joined && <RemoteCursors joined={joined} columns={columns} holdCard={holdCard} />}
+            </div>
+          )}
+          <DragOverlay dropAnimation={dropAnimation()}>
+            {dnd.activeTask && (
+              <div className="card card--ghost">
+                <TaskCard task={dnd.activeTask} editors={editingByTask.get(dnd.activeTask.id)} />
               </div>
             )}
-            <DragOverlay dropAnimation={dropAnimation()}>
-              {dnd.activeTask ? (
-                <div className="card card--ghost">
-                  <TaskCard task={dnd.activeTask} editors={editingByTask.get(dnd.activeTask.id)} />
-                </div>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
-        </div>
+          </DragOverlay>
+        </DndContext>
       </main>
 
       {editing && (

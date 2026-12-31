@@ -191,12 +191,6 @@ button {
   box-shadow: inset 0 -1px var(--line);
 }
 
-.view-bar__end {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .tabs {
   display: flex;
   align-self: stretch;
@@ -243,13 +237,6 @@ button {
 }
 
 /* Board */
-
-.main {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
 
 .board-scroll {
   flex: 1;
