@@ -1113,7 +1113,8 @@ button {
 
 @media (max-width: 900px) {
   .board--all {
-    --column: calc((100vw - 38px) / 2);
+    /* The next column shows at the edge */
+    --column: calc((100vw - 62px) / 2);
     grid-template-columns: repeat(4, var(--column));
     min-width: calc(4 * var(--column) + 3 * 14px);
   }
@@ -1132,7 +1133,7 @@ button {
 
 @media (max-width: 640px) {
   .board--all {
-    --column: calc(100vw - 24px);
+    --column: calc(100vw - 48px);
   }
   #board-menu {
     inset: auto 0 8px;
