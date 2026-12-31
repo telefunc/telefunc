@@ -120,7 +120,7 @@ class RoomWrites {
 
   /** The connection of the page holding the member, which its holder here saw change. */
   async setMemberConnected(id: string, connected: boolean): Promise<void> {
-    await this.inCallOrder(`meta:${id}`, undefined, false, async () => {
+    await this.inCallOrder({ key: `meta:${id}` }, async () => {
       // Its holder saw the page's connection change: work that tells no answer.
       const event = await setMemberConnection(getRoomPlane().direct, this.incarnation, id, connected)
       if (event !== null) this.replica.applyControl(event)
@@ -134,7 +134,8 @@ class RoomWrites {
     const { id } = member
     const store = getRoomPlane().call()
     const rule = pageRule(this.owner, 'meta', member.actor)
-    return this.inCallOrder(`meta:${id}`, id, rule !== null, async (_, admitted) => {
+    const turn = { key: `meta:${id}`, id, hasRule: rule !== null }
+    return this.inCallOrder(turn, async (_, admitted) => {
       if (member.actor === 'page') {
         if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
         const sender = this.memberSender(id)
@@ -182,28 +183,30 @@ class RoomWrites {
     const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
     const store = getRoomPlane().call()
     const rule = pageRule(this.owner, 'publish', input.actor)
-    const { sender, commit } = await this.inCallOrder(key, from, rule !== null, async (sent, admitted) => {
-      if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-      const sender = this.memberSender(from)
-      const stamp = this.stampedSender(from, sender)
-      if (rule) await rule(sender, message, { track })
-      admitted()
-      let payload: Uint8Array
-      if (input.kind === 'text') {
-        const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
-        payload = encodeRoomRecord(envelope)
-      } else {
-        const admission = this.replica.admitTrack(from, input.frame.track)
-        if (admission !== null) await admission
-        payload = input.framed
-      }
-      const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-      const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
-      // There is no lookup here. The transport alone retries the message with its original id.
-      const committing = this.commit(store, target, payload, opts)
-      sent()
-      return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
-    })
+    const { sender, commit } = await this.inCallOrder(
+      { key, id: from, hasRule: rule !== null },
+      async (sent, admitted) => {
+        if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+        const sender = this.memberSender(from)
+        const stamp = this.stampedSender(from, sender)
+        if (rule) await rule(sender, message, { track })
+        admitted()
+        let payload: Uint8Array
+        if (input.kind === 'text') {
+          const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
+          payload = encodeRoomRecord(envelope)
+        } else {
+          const admission = this.replica.admitTrack(from, input.frame.track)
+          if (admission !== null) await admission
+          payload = input.framed
+        }
+        const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
+        const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
+        const committing = this.commit(store, target, payload, opts)
+        sent()
+        return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
+      },
+    )
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
     const onAfterPublish = this.owner.permissions?.onAfterPublish
     // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
@@ -238,16 +241,14 @@ class RoomWrites {
       writes.delete(call)
       if (writes.size === 0) this.pendingWrites.delete(id)
     }
-    void call.then(done, done)
+    void markHandled(call.finally(done))
   }
 
   /** A member's publishes on one lane leave in call order: each starts once the one
    *  before it was sent to the backend (its rule ran and its commit went out) or failed,
    *  never waiting on that commit's answer, which the backend keeps in sending order. */
   private async inCallOrder<T>(
-    key: string,
-    id: string | undefined,
-    hasRule: boolean,
+    { key, id, hasRule = false }: { key: string; id?: string; hasRule?: boolean },
     publish: (sent: () => void, admitted: () => void) => Promise<T>,
   ): Promise<T> {
     const previous = this.publishTurns.get(key)
