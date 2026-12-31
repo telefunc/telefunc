@@ -1,4 +1,6 @@
 import { Link } from '@gemstack/docpress'
+import { OnlyIn } from '../../components/TodoFolder'
+import AngularNote from '../start/object/AngularNote.mdx'
 
 Return an [RxJS](https://rxjs.dev) `Observable` from your server, and the browser gets an `Observable`. Pass one as an argument, and it goes the other way.
 
@@ -7,6 +9,12 @@ Return an [RxJS](https://rxjs.dev) `Observable` from your server, and the browse
 ```bash
 npm install @telefunc/rxjs rxjs
 ```
+
+<OnlyIn framework="Angular">
+
+<AngularNote />
+
+</OnlyIn>
 
 ## From your server to the browser
 

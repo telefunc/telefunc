@@ -1,4 +1,5 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import AngularNote from '../start/object/AngularNote.mdx'
 
 Your TypeScript types already protect your functions: `onNewTodo(text: string)` refuses a number. For a rule such as "not empty", add a schema.
 
@@ -338,6 +339,8 @@ async function remove(id: number) {
 :::
 
 :::Choice{#Angular}
+<AngularNote />
+
 ```ts ts-only
 // src/app/TodoList.ts
 // Environment: client
