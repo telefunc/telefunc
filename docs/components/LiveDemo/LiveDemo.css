@@ -9,9 +9,9 @@
   flex-direction: column;
   height: clamp(560px, 100vh - 190px, 860px);
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--dp-radius-lg);
   background: var(--panel);
-  box-shadow: var(--panel-shadow);
+  box-shadow: 0 0 0 1px var(--dp-color-border-strong), var(--panel-shadow);
 }
 .live-demo-bar {
   display: flex;
@@ -22,7 +22,7 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--dp-color-heading);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--dp-color-border);
 }
 .live-demo-tabs {
   display: flex;
@@ -37,7 +37,7 @@
   align-items: center;
   text-decoration: none;
   color: var(--dp-color-muted);
-  transition: color 0.15s ease;
+  outline-offset: -2px;
 }
 .doc-page
   .page-content
@@ -51,7 +51,7 @@
   .live-demo-bar
   .live-demo-tabs
   a[href][aria-current='page'] {
-  box-shadow: inset 0 -2px var(--brand);
+  box-shadow: inset 0 -3px var(--brand), inset 0 -4px var(--brand-line);
 }
 .live-demo-open {
   flex-shrink: 0;
