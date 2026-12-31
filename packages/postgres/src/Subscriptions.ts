@@ -168,6 +168,7 @@ class Subscriptions {
     const attempt = new Attempt(source, receiver, holder, () => {
       group.delete(attempt)
       if (!group.size) this.byChannel.delete(source.channel)
+      if (!this.byChannel.size) this.retry?.resolve()
       this.channelsChanged()
     })
     group.add(attempt)
@@ -266,7 +267,10 @@ class Subscriptions {
         const delay = Math.min(outage.nextDelay(), Math.max(RETRY_DELAY_MIN_MS, left / 2))
         if (!this.byChannel.size) break
         this.retry = createDeferred()
-        await raceTimeout(this.retry.promise, delay, () => {})
+        // A worker with only a subscription needs a live timer until LISTEN reconnects.
+        const timer = setTimeout(this.retry.resolve, delay)
+        await this.retry.promise
+        clearTimeout(timer)
         this.retry = undefined
       }
     }
