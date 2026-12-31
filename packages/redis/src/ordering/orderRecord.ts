@@ -23,8 +23,8 @@ const NO_START: LaneRecord = { place: 0, id: NO_MESSAGE, reliable: NO_COMMIT }
 
 /** What a start script read, with the history it read it from: the node's replication
  *  id, and on a Cluster its config epoch. Another history than a route's last start
- *  can lack what the old one accepted. */
-type StartRead<T> = { authority: string; read: T }
+ *  can lack what the old one accepted. `ended`: its Room's incarnation did. */
+type StartRead<T> = { authority: string; ended: boolean; read: T }
 
 /** The history an authority names: its node's replication id, without a Cluster's config epoch. */
 function historyOf(authority: string): string {
@@ -33,8 +33,9 @@ function historyOf(authority: string): string {
   return history
 }
 
-/** Where each lane of a route starts, by its lane key, and the history that says so. */
-type Starts = { authority: string; starts: Map<string, LaneRecord> }
+/** Where each lane of a route starts, by its lane key, and the history that says so.
+ *  `ended`: its Room's incarnation did, so nothing follows. */
+type Starts = { authority: string; ended: boolean; starts: Map<string, LaneRecord> }
 
 /** A count commands.ts's scripts write: a whole number, a safe integer. Only
  *  its next past 2^53 - 1 is refused. */

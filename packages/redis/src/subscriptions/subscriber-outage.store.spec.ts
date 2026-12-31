@@ -12,6 +12,7 @@ import { RedisConnection } from '../connection/RedisConnection.js'
 import { RedisRoomDriver } from '../RedisRoomDriver.js'
 
 const CLOSED = 'Backend subscription closed'
+const LOST = 'Room delivery handoff'
 
 const rows = standaloneRows()
 afterAll(() => rows.end())
@@ -56,9 +57,9 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: 'the room closed on purpose, and the view listens to a track: it closes with `NetworkError`, and no lane is reported closed',
+    name: 'the room closed on purpose, and the view listens to a track: it closes normally',
     during: (_at: StandaloneRow, id: string) => Room.close(id),
-    closes: 'NetworkError',
+    closes: 'closed',
     reported: false,
   },
   {
@@ -119,6 +120,7 @@ const OUTAGES = [
       await publishMeanwhile(at, id)
     },
     closes: 'NetworkError',
+    loses: true,
     reported: false,
   },
   {
@@ -129,6 +131,7 @@ const OUTAGES = [
     },
     closes: null,
     receives: ['one', 'two'],
+    loses: true,
     reported: false,
   },
   {
@@ -318,6 +321,7 @@ describe.runIf(runs)("a room view's subscriber connection that is down a moment"
           reported: closed.length > 0,
           allNotOpen: closed.every((report) => report.includes("' is not open")),
         }).toEqual({ reported: outage.reported, allNotOpen: true })
+        expect(reports.some((report) => report.includes(LOST))).toBe(outage.loses === true)
       }, 60_000)
     }
 
