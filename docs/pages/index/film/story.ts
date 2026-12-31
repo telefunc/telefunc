@@ -28,29 +28,28 @@ const LAG = 0.14
 
 /** Someone drags a card. The others make room once it lies there. */
 type Move = { person: Person; card: CardId; from: number; to: number; order: Order }
-const moves: Move[] = [
-  {
-    person: MIA,
-    card: 'search',
-    from: 1.5,
-    to: 2.45,
-    order: [['login', 'invoices'], ['notes'], ['pricing', 'search']],
-  },
-  {
-    person: BEN,
-    card: 'login',
-    from: 3.05,
-    to: 3.95,
-    order: [['invoices'], ['notes', 'login'], ['pricing', 'search']],
-  },
-  {
-    person: BEN,
-    card: 'notes',
-    from: 17.65,
-    to: 18.55,
-    order: [['invoices'], ['login'], ['pricing', 'search', 'notes']],
-  },
-]
+const moveSearch: Move = {
+  person: MIA,
+  card: 'search',
+  from: 1.5,
+  to: 2.45,
+  order: [['login', 'invoices'], ['notes'], ['pricing', 'search']],
+}
+const moveLogin: Move = {
+  person: BEN,
+  card: 'login',
+  from: 3.05,
+  to: 3.95,
+  order: [['invoices'], ['notes', 'login'], ['pricing', 'search']],
+}
+const moveNotes: Move = {
+  person: BEN,
+  card: 'notes',
+  from: 17.65,
+  to: 18.55,
+  order: [['invoices'], ['login'], ['pricing', 'search', 'notes']],
+}
+const moves = [moveSearch, moveLogin, moveNotes]
 
 /** Each opens the card on their own screen, and closes it again */
 const visits = [
@@ -86,23 +85,23 @@ type Leg = [from: number, to: number, place: Point, bow: number]
 const legs: Record<Person, Leg[]> = {
   [BEN]: [
     [2.35, 2.9, inCard(0, 0), 14],
-    [3.05, 3.95, inCard(1, 1), 0],
+    [moveLogin.from, moveLogin.to, inCard(1, 1), 0],
     [4.5, 5.3, inCard(1, 0, 0.75), 16],
     [6.15, 6.9, places.thirdLine, -14],
     [10.15, 10.95, places.ask, 18],
     [11.8, 12.7, places.margin, -30],
     [15.4, 16.2, places.back, 34],
     [16.6, 17.4, inCard(1, 0), -14],
-    [17.65, 18.55, inCard(2, 2), 0],
+    [moveNotes.from, moveNotes.to, inCard(2, 2), 0],
     [19.1, 19.65, places.today, 12],
   ],
   [MIA]: [
     [0.5, 1.25, inCard(1, 0), 20],
-    [1.5, 2.45, inCard(2, 1), 0],
+    [moveSearch.from, moveSearch.to, inCard(2, 1), 0],
     [3.95, 4.85, inCard(1, 0, 0.3), 24],
     [5.35, 6, places.secondLine, 12],
     [8.95, 9.35, places.sentence, 6],
-    [9.45, 10.2, places.sentenceEnd, 0],
+    [selection.from, selection.to, places.sentenceEnd, 0],
     [10.85, 11.55, places.corner, -14],
     [14.75, 15.5, places.back, 30],
     [15.9, 16.7, places.middle, 26],
