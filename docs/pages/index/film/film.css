@@ -537,10 +537,6 @@
   }
 }
 
-.screen[data-in-hand='true'] .pointer[data-own='true'] {
-  display: none;
-}
-
 /* Room for a finger around what it taps */
 @media (pointer: coarse) {
   .film .sheet-back {

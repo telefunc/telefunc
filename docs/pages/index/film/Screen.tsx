@@ -27,7 +27,7 @@ const Screen = memo(function Screen({ scene, actions, isCopy = false }: Props) {
   const { viewer, open, text, ai, signUps, pointers, isInHand } = scene
   const own = { viewer, actions, isCopy }
   return (
-    <div className="screen" data-in-hand={isInHand} data-person={people[viewer]} aria-hidden={isCopy && !isInHand}>
+    <div className="screen" data-person={people[viewer]} aria-hidden={isCopy && !isInHand}>
       <div className="screen-bar">
         <strong>{people[viewer]}</strong>
       </div>

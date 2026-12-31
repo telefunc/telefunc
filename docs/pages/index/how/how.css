@@ -177,9 +177,6 @@
   color: #181823;
   background: #91c6ff;
 }
-.how-avatar::before {
-  display: none;
-}
 .how-avatar i {
   position: absolute;
   inset: -4px;
@@ -202,14 +199,6 @@
 .how-room span {
   margin-right: auto;
   color: var(--heading);
-}
-.how-film .film-pause::before {
-  top: auto;
-  right: 6px;
-  bottom: 100%;
-  left: auto;
-  margin-bottom: 4px;
-  transform: none;
 }
 .how-film .film-pause {
   transition: none;
@@ -246,13 +235,6 @@
   .how-film .film-pause {
     right: 8px;
     top: 50%;
-    transform: translateY(-50%);
-  }
-  .how-film .film-pause::before {
-    top: 50%;
-    right: 100%;
-    bottom: auto;
-    margin: 0 4px 0 0;
     transform: translateY(-50%);
   }
 }
