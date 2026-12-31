@@ -54,6 +54,20 @@ html:root.dark {
   font-weight: 500;
   color: var(--dp-color-text);
 }
+/* A phone has room for the search's icon only, in the size of a thumb */
+@media (max-width: 450px) {
+  .nav-head-content .search-box {
+    min-width: 0;
+  }
+  .nav-head-content .search-box-text {
+    display: none;
+  }
+  .nav-head-content :is(.search-link, .nav-head-theme-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
 @media (max-width: 359px) {
   .nav-head .nav-head-logo {
     font-size: 18px;
