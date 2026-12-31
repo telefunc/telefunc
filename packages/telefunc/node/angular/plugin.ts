@@ -26,7 +26,7 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
 
   async function setup(build: PluginBuild) {
     const options = build.initialOptions
-    const server = options.platform === 'node'
+    const server = options.platform !== 'browser'
     if (server) {
       // The HTTP server and the SSR app share one Telefunc runtime.
       if (options.packages !== 'external') {
