@@ -43,13 +43,6 @@
   font-weight: 600;
   text-anchor: middle;
 }
-.features a:not([data-playing]) svg [style] {
-  transition: opacity var(--motion, 280ms) ease-in-out, transform
-    var(--motion, 400ms) ease-in-out;
-}
-.features a:not([data-playing]) tspan[style] {
-  transition-delay: var(--motion, 180ms);
-}
 .features strong {
   display: flex;
   align-items: center;
