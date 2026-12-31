@@ -9,8 +9,8 @@ Send messages both ways, at any time, for as long as the page is open.
 | The one browser that called your function | <Link href="#new-channel">`new Channel()`</Link> |
 | Every browser that listens to a topic | <Link href="#new-broadcastchannel">`new BroadcastChannel()`</Link> |
 | Your server's own code | <Link href="#broadcast">`Broadcast`</Link> |
-
-You may not need one. To show who's here or to chat, use a <Link href="/room">room</Link>. To follow your database, use a <Link href="/live">live query</Link>.
+| People who see each other, as in a chat | <Link href="/room">Rooms</Link> |
+| Everyone who looks at the same rows of your database | <Link href="/live">Live queries</Link> |
 
 ## `new Channel()`
 
@@ -40,7 +40,7 @@ const { channel } = await onClock()
 channel.listen((time) => console.log(time)) // 1700000000000, 1700000001000, ...
 ```
 
-Both sides have `send()` and `listen()`, so the browser can write to your server in the same way. The channel stays open after your function has returned, until one side closes it or the visitor leaves.
+Both sides have `send()` and `listen()`. The channel stays open until one side closes it or the visitor leaves.
 
 ### Wait for an answer
 
@@ -58,7 +58,7 @@ To wait on every `send()`, create it with `new Channel({ ack: true })`.
 
 ### Types{#typescript}
 
-Pass two function types: what the browser sends, and what your server sends. The argument is the message, and the return value is the answer (`void` if there's none):
+Pass two function types: what the browser sends, and what your server sends. The return value is the answer:
 
 ```ts ts-only
 // Game.telefunc.ts
@@ -76,7 +76,7 @@ export async function onPlay() {
 }
 ```
 
-The browser gets the types from your function, and with the <Link href="/shield#typescript-automatic">Telefunc plugin</Link> your server checks what it sends against them.
+Your server <Link href="/shield#typescript-automatic">checks</Link> what the browser sends against them.
 
 ### Bytes{#binary-data}
 
@@ -100,7 +100,7 @@ for (const frame of frames) {
 
 ### Only the newest
 
-For something like a pointer's position, an old message has no use once a newer one exists. With `lossy: true`, a side that falls behind skips to the newest:
+With `lossy: true`, a side that falls behind skips to the newest message:
 
 ```js
 // Pointer.js
@@ -151,7 +151,7 @@ chat.subscribe(({ user, text }) => console.log(`${user}: ${text}`))
 chat.publish({ user: 'Alice', text: 'Hello!' })
 ```
 
-You hear your own messages too. A page that has the channel can read and write everything on its key, so <Link href="/permissions">check who's calling</Link> before you return it.
+A page that has the channel can read and write everything on its key, so <Link href="/permissions">check who's calling</Link> before you return it.
 
 ### Notifications
 
@@ -217,17 +217,29 @@ stockFeed.on('price', ({ symbol, price }) => Broadcast.publish(`price:${symbol}`
 
 ### What arrives{#delivery}
 
-Subscribers get the messages of a key in the order they were published. The second argument of a listener is `{ key, seq, timestamp }`. While someone listens, `seq` goes up by 1 with each message of the key, text and binary together. When it skips, a message may be missing.
+The messages of a key arrive in the order they were published. A listener gets their number, which goes up by 1 with each message, and their time:
 
-To load something and then follow it without missing a message in between, wait until the subscription is active: `await unsubscribe.opened`.
+```ts
+// Environment: server
 
-With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or <Link href="/stream/cloudflare">Cloudflare</Link>, a server that reconnects gets the messages it missed, if they are <Link href="/broadcast-config">still kept there</Link>. Messages sent with `lossy: true` can be skipped.
+Broadcast.subscribe('orders', (order, { seq, timestamp }) => printLabel(order))
+```
+
+To load something and then follow it, wait until the subscription is active:
+
+```ts
+// Environment: server
+
+const unsubscribe = Broadcast.subscribe('orders', addOrder)
+await unsubscribe.opened
+const orders = await loadOrders()
+```
 
 ## When the connection drops{#reconnection}
 
-Telefunc reconnects automatically. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>. Past a limit, you get an error. A `lossy` message can be skipped.
+Telefunc reconnects by itself. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>. Past them, you get an error.
 
-To show the connection status in the browser, read `isConnected` and `isClosed` whenever `onChange()` runs:
+Show the connection status in the browser:
 
 ```ts
 // Clock.ts
@@ -243,9 +255,7 @@ showStatus()
 const stop = channel.onChange(showStatus)
 ```
 
-For an action that should run only when the connection drops or comes back, use `onDisconnect()` or `onReconnect()`. <Link href="/room">Rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> have the same methods.
-
-If the channel can't catch up, it closes with a `NetworkError`. Call your telefunction again to open a new channel.
+<Link href="/room">Rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> have the same methods.
 
 ## Errors
 

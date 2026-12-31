@@ -1,4 +1,4 @@
-import { Link } from '@gemstack/docpress'
+import { Link, Tabs } from '@gemstack/docpress'
 
 **Environment**: server.
 
@@ -18,9 +18,102 @@ export const onNewTodo = shield(Text, async (text) => {
 })
 ```
 
-The schema determines the argument type. For several arguments, pass one schema for each, in the same order.
+The schema determines the argument type. For several arguments, pass one schema for each:
 
-To show the message in your form, see <Link href="/validation#show-the-message-in-your-form" />.
+```ts ts-only
+export const onRename = shield(z.int(), Text, async (id, text) => {
+  // `id` is a number, `text` is a string
+})
+```
+
+## A form with several fields{#one-message-for-each-field}
+
+Put the fields in one object:
+
+```ts ts-only
+// User.ts
+// Environment: server & client
+
+import { z } from 'zod'
+
+export const User = z.object({
+  name: z.string().trim().min(1, 'Enter your name.'),
+  email: z.email('Enter a valid email address.'),
+})
+```
+
+In the browser, get the messages of each field:
+
+```ts ts-only
+const result = User.safeParse({ name: 'Alice', email: 'alice' })
+if (!result.success) {
+  const { fieldErrors } = z.flattenError(result.error)
+  console.log(fieldErrors) // { email: ['Enter a valid email address.'] }
+}
+```
+
+## A check that needs your database{#a-check-that-only-your-server-can-do}
+
+Add it to the schema on your server:
+
+```ts ts-only
+// SignUp.telefunc.ts
+// Environment: server
+
+import { shield } from 'telefunc'
+import { createUser, isNameFree } from './database'
+import { User } from './User'
+
+const NewUser = User.extend({
+  name: User.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
+})
+
+export const onSignUp = shield(NewUser, async ({ name, email }) => {
+  await createUser({ name, email })
+})
+```
+
+Show its message in the browser:
+
+```ts ts-only
+import { ShieldValidationError } from 'telefunc/client'
+import { onSignUp } from './SignUp.telefunc'
+
+try {
+  await onSignUp({ name: 'Alice', email: 'alice@example.com' })
+} catch (err) {
+  if (!(err instanceof ShieldValidationError)) throw err
+  console.log(err.issues[0].message) // 'This name is taken.'
+}
+```
+
+## Other schema libraries
+
+<Tabs choice={'schemas'} />
+
+:::Choice{#Zod}
+```ts ts-only
+import { z } from 'zod'
+
+const Text = z.string().trim().min(1).max(200)
+```
+:::
+
+:::Choice{#Valibot}
+```ts ts-only
+import * as v from 'valibot'
+
+const Text = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
+```
+:::
+
+:::Choice{#ArkType}
+```ts ts-only
+import { type } from 'arktype'
+
+const Text = type('string.trim').to('1 <= string <= 200')
+```
+:::
 
 ## Without a schema{#typescript-automatic}
 
@@ -35,17 +128,15 @@ export async function onGreet({ name }: { name: string }) {
 }
 ```
 
-A call like `onGreet({ name: 42 })` fails with `ShieldValidationError`, whether it comes from a page or from your own server code. For a call from a page, the <Link href="/config#log">server log</Link> tells you which argument failed. For a call from your own server code, the error does. Telefunc also checks what a page sends through typed callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels.
+`onGreet({ name: 42 })` fails with a `ShieldValidationError`, and your <Link href="/config#log">server log</Link> says which argument is wrong. What a page sends through callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels is checked too.
 
-The generated checks leave out fields that the type doesn't declare, and refuse non-finite numbers and invalid dates. Use a specific type for each value you want checked. A type of `any` lets the caller choose the value.
+Fields that the type doesn't declare are left out. A type of `any` lets the caller choose the value.
 
-<Link href="/start/object">Without a plugin</Link> or for a function without TypeScript types, define the arguments with `shield()`. Otherwise, a page can't call it with arguments. The same goes for a function that you return to the page.
+<Link href="/start/object">Without a plugin</Link>, or in JavaScript, use `shield()`: a page can't pass arguments to a function that has no checks.
 
 ### When a type depends on another argument
 
-Telefunc checks each argument separately, using the constraint of a type parameter. If `value` must match `key`, pass both in one object and check them together with a schema.
-
-If Telefunc can't resolve an argument type such as `Pick<User, Key>`, the build fails and names the argument. Use a concrete type such as `Pick<User, 'id'>` or give the function a schema. For a returned function, the server refuses calls it can't check.
+Arguments are checked one by one. If `value` must match `key`, pass both in one object, with a schema.
 
 ## Built-in types
 

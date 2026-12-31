@@ -1,25 +1,10 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Anyone can call your functions, even without opening your page. So each one checks who's calling, and lets people see and change only their own to-dos.
+Let people delete their to-dos, and only their own.
 
-## Write the check once{#getcontext-wrapping}
+## 1. Check who owns it{#check-what-theyre-asking-for}
 
-<Link href="/getContext">`getContext()`</Link> gives you the user you found in <Link href="/authentication" />. If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
-
-```ts ts-only
-// getSignedInUser.ts
-// Environment: server
-
-import { Abort, getContext } from 'telefunc'
-
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  return user
-}
-```
-
-In `TodoList.telefunc.ts`, each function starts with it:
+A browser can send any ID, so look for the owner too:
 
 <Tabs choice={'orms'} />
 
@@ -28,102 +13,24 @@ In `TodoList.telefunc.ts`, each function starts with it:
 // TodoList.telefunc.ts
 // Environment: server
 
+import { Abort } from 'telefunc' // [!code ++]
 import { getSignedInUser } from './getSignedInUser'
 import { db } from './prisma/db'
 
 export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
+  const user = getSignedInUser()
   return await db.orm.public.Todo.where({ userId: user.id }).all()
 }
 
 export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
+  const user = getSignedInUser()
   await db.orm.public.Todo.create({ userId: user.id, text })
   return onLoad()
 }
-```
-:::
 
-:::Choice{#Drizzle}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { eq } from 'drizzle-orm'
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-import { todos } from './schema'
-
-export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
-  return await db.select().from(todos).where(eq(todos.userId, user.id))
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
-  await db.insert(todos).values({ userId: user.id, text })
-  return onLoad()
-}
-```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onLoad() {
-  const user = getSignedInUser() // [!code highlight]
-  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
-}
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser() // [!code highlight]
-  await db.insertInto('todos').values({ userId: user.id, text }).execute()
-  return onLoad()
-}
-```
-:::
-
-The user's ID comes from your server, never from the browser, so each person gets only their own to-dos. `onNewTodo()` calls `onLoad()` on the server, and returns the new list to your page.
-
-## Send people to your login page
-
-One <Link href="/onAbort">`onAbort()`</Link> handles `'signed-out'` for every call:
-
-```ts ts-only
-// signedOut.ts
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  if (err.abortValue === 'signed-out') {
-    window.location.href = '/login'
-  }
-})
-```
-
-Import it in a component that every page shows: `import './signedOut'`.
-
-## Check what they're asking for
-
-To delete a to-do, the browser sends its ID, and it can send any ID. So the query looks for the owner too:
-
-:::Choice{#Prisma}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { Abort } from 'telefunc'
-
-export async function onDeleteTodo(id: number) {
+export async function onDeleteTodo(id: number) { // [!code ++:6]
   const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ id, userId: user.id }) // [!code highlight]
-  const deleted = await mine.deleteFirst()
+  const deleted = await db.orm.public.Todo.where({ id, userId: user.id }).deleteFirst()
   if (!deleted) throw Abort()
   return onLoad()
 }
@@ -135,12 +42,26 @@ export async function onDeleteTodo(id: number) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { and } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm' // [!code ++:2]
 import { Abort } from 'telefunc'
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
+import { todos } from './schema'
 
-export async function onDeleteTodo(id: number) {
+export async function onLoad() {
   const user = getSignedInUser()
-  const mine = and(eq(todos.id, id), eq(todos.userId, user.id)) // [!code highlight]
+  return await db.select().from(todos).where(eq(todos.userId, user.id))
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  await db.insert(todos).values({ userId: user.id, text })
+  return onLoad()
+}
+
+export async function onDeleteTodo(id: number) { // [!code ++:7]
+  const user = getSignedInUser()
+  const mine = and(eq(todos.id, id), eq(todos.userId, user.id))
   const deleted = await db.delete(todos).where(mine).returning()
   if (deleted.length === 0) throw Abort()
   return onLoad()
@@ -153,11 +74,24 @@ export async function onDeleteTodo(id: number) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort } from 'telefunc'
+import { Abort } from 'telefunc' // [!code ++]
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser'
 
-export async function onDeleteTodo(id: number) {
+export async function onLoad() {
   const user = getSignedInUser()
-  const mine = db.deleteFrom('todos').where('id', '=', id).where('userId', '=', user.id) // [!code highlight]
+  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  return onLoad()
+}
+
+export async function onDeleteTodo(id: number) { // [!code ++:7]
+  const user = getSignedInUser()
+  const mine = db.deleteFrom('todos').where('id', '=', id).where('userId', '=', user.id)
   const { numDeletedRows } = await mine.executeTakeFirst()
   if (numDeletedRows === 0n) throw Abort()
   return onLoad()
@@ -165,86 +99,219 @@ export async function onDeleteTodo(id: number) {
 ```
 :::
 
-Import `onDeleteTodo` next to `onNewTodo`. If you wrote your functions in one object, add `onDeleteTodo: shield(z.number(), async (id) => { … })` to it instead, and call `api.onDeleteTodo(id)`.
-
-Show a button next to each to-do:
+## 2. Add a button
 
 <Tabs choice={'uiFrameworks'} />
 
 :::Choice{#React}
 ```tsx ts-only
-async function remove(id: number) {
-  setTodos(await onDeleteTodo(id)) // [!code highlight]
-}
+// TodoList.tsx
+// Environment: client
 
-{todos.map((todo) => (
-  <li key={todo.id}>
-    {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
-  </li>
-))}
+'use client' // Only in Next.js
+
+import { useEffect, useState } from 'react'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc' // [!code ++]
+
+export default function TodoList() {
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
+
+  async function add(form: FormData) {
+    const text = String(form.get('text'))
+    setTodos(await onNewTodo(text))
+  }
+
+  async function remove(id: number) { // [!code ++:3]
+    setTodos(await onDeleteTodo(id))
+  }
+
+  return (
+    <form action={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        {todos.map((todo) => (
+          <li key={todo.id}>
+            {todo.text}{' '}
+            <button type="button" onClick={() => remove(todo.id)}>Delete</button> {/* [!code ++] */}
+          </li>
+        ))}
+      </ul>
+    </form>
+  )
+}
 ```
 :::
 
 :::Choice{#Vue}
-```ts ts-only
-async function remove(id: number) {
-  todos.value = await onDeleteTodo(id) // [!code highlight]
-}
-```
-
 ```html
-<li v-for="todo in todos" :key="todo.id">
-  {{ todo.text }} <button type="button" @click="remove(todo.id)">Delete</button>
-</li>
+<!-- TodoList.vue -->
+<!-- Environment: client -->
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc' // [!code ++]
+
+const text = ref('')
+const todos = ref<{ id: number; text: string }[]>([])
+onLoad().then((loaded) => (todos.value = loaded))
+
+async function add() {
+  todos.value = await onNewTodo(text.value)
+  text.value = ''
+}
+
+async function remove(id: number) { // [!code ++:3]
+  todos.value = await onDeleteTodo(id)
+}
+</script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <ul>
+      <li v-for="todo in todos" :key="todo.id">
+        {{ todo.text }}
+        <button type="button" @click="remove(todo.id)">Delete</button> <!-- [!code ++] -->
+      </li>
+    </ul>
+  </form>
+</template>
 ```
 :::
 
 :::Choice{#Solid}
 ```tsx ts-only
-async function remove(id: number) {
-  setTodos(await onDeleteTodo(id)) // [!code highlight]
-}
+// TodoList.tsx
+// Environment: client
 
-<For each={todos()}>
-  {(todo) => (
-    <li>
-      {todo.text} <button type="button" onClick={() => remove(todo.id)}>Delete</button>
-    </li>
-  )}
-</For>
+import { createSignal, For } from 'solid-js'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc' // [!code ++]
+
+export default function TodoList() {
+  const [text, setText] = createSignal('')
+  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
+  onLoad().then((loaded) => setTodos(loaded))
+
+  async function add(event: SubmitEvent) {
+    event.preventDefault()
+    setTodos(await onNewTodo(text()))
+    setText('')
+  }
+
+  async function remove(id: number) { // [!code ++:3]
+    setTodos(await onDeleteTodo(id))
+  }
+
+  return (
+    <form onSubmit={add}>
+      <input
+        value={text()}
+        onInput={(e) => setText(e.target.value)}
+        placeholder="What needs doing?"
+      />
+      <button>Add</button>
+      <ul>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => (
+            <li>
+              {todo.text}{' '}
+              <button type="button" onClick={() => remove(todo.id)}>Delete</button> {/* [!code ++] */}
+            </li>
+          )}
+        </For>
+      </ul>
+    </form>
+  )
+}
 ```
 :::
 
 :::Choice{#Svelte}
-```ts ts-only
-async function remove(id: number) {
-  todos = await onDeleteTodo(id) // [!code highlight]
-}
-```
-
 ```html
-{#each todos as todo (todo.id)}
-  <li>
-    {todo.text} <button type="button" onclick={() => remove(todo.id)}>Delete</button>
-  </li>
-{/each}
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc' // [!code ++]
+
+let text = $state('')
+let todos = $state<{ id: number; text: string }[]>([])
+onLoad().then((loaded) => (todos = loaded))
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  todos = await onNewTodo(text)
+  text = ''
+}
+
+async function remove(id: number) { // [!code ++:3]
+  todos = await onDeleteTodo(id)
+}
+</script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <ul>
+    {#each todos as todo (todo.id)}
+      <li>
+        {todo.text}
+        <button type="button" onclick={() => remove(todo.id)}>Delete</button> <!-- [!code ++] -->
+      </li>
+    {/each}
+  </ul>
+</form>
 ```
 :::
 
 :::Choice{#Angular}
 ```ts ts-only
-async remove(id: number) {
-  this.todos.set(await onDeleteTodo(id)) // [!code highlight]
-}
-```
+// src/app/TodoList.ts
+// Environment: client
 
-```html
-@for (todo of todos.value(); track todo.id) {
-  <li>
-    {{ todo.text }} <button type="button" (click)="remove(todo.id)">Delete</button>
-  </li>
+import { Component, resource } from '@angular/core'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc' // [!code ++]
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        @for (todo of todos.value(); track todo.id) {
+          <li>
+            {{ todo.text }}
+            <button type="button" (click)="remove(todo.id)">Delete</button>
+          </li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = resource({ loader: () => onLoad() })
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    this.todos.set(await onNewTodo(text.value))
+    text.value = ''
+  }
+
+  async remove(id: number) { // [!code ++:3]
+    this.todos.set(await onDeleteTodo(id))
+  }
 }
 ```
 :::
 
-Next, <Link href="/validation">check what people send</Link>.
+## 3. Try it
+
+Delete a to-do and reload the page: it's gone.
+
+Next, <Link href="/validation">check what people type</Link>.

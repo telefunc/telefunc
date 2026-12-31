@@ -35,7 +35,7 @@ On Bun and Deno, a server made with `node:http`, such as Express, takes `telefun
 
 All of them take `context`, too. On Cloudflare, you pass it to `new Telefunc()` instead, as a function: see <Link href="/stream/cloudflare#context" />.
 
-Live connections work without WebSocket as well: they use Server-Sent Events. A server made with `node:http` takes WebSockets from the first call it gets. To have them before that, call `telefunc.installWebSocket(server)`.
+A server made with `node:http` takes WebSockets from the first call it gets. To have them before that, call `telefunc.installWebSocket(server)`.
 
 ## Options
 

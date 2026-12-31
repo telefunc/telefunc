@@ -83,7 +83,7 @@ Add your page as `index.html`, next to `vite.config.ts`:
 
 Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop, and `npx cf deploy` to put it online.
 
-The first run writes the types of your Worker, such as `Env`, to `.cloudflare/types`. Add that folder to `include` in your `tsconfig.json`.
+For the types of your Worker, such as `Env`, add `.cloudflare/types` to `include` in your `tsconfig.json`.
 
 ## Vike
 
@@ -170,11 +170,7 @@ const telefunc = new Telefunc({
 
 ## Rooms and broadcasts
 
-They work across regions without Redis. You can call `Room.publish()` and `Broadcast.publish()` anywhere in your Worker, also in a cron trigger or a queue consumer. Listen to them in a telefunction, because a Worker itself doesn't stay in memory.
-
-### Delivery{#delivery-guarantees}
-
-For a server subscription, wait for `subscription.opened` before you publish. A reliable publish waits for the connected recipients. If a Durable Object is unreachable, it waits up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link>. A rejected publish can still have reached some recipients, so retrying can send the message twice.
+They work across regions, with nothing else to set up. Publish from anywhere in your Worker, also from a cron trigger or a queue consumer, and listen in a telefunction.
 
 ## Scaling
 

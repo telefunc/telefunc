@@ -2,9 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-When a server reconnects to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order, if they are still kept there. With Postgres and Redis, Telefunc also sends the reliable messages it queued during the outage.
-
-To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
+When a server loses its connection to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link>, it gets the messages it missed once it's back. Choose how long they are kept:
 
 ```ts
 // server.ts
@@ -21,13 +19,11 @@ config.broadcast.reconnectTimeout = 120_000
 | `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
 | `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
 
-In a room, `maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each participant's incoming private messages. With Redis, missed messages must fit in half that budget. A restart of a Durable Object clears the messages it kept, and so does a crash of Postgres.
+In a <Link href="/room">room</Link>, each participant has a `maxKeyMemory` of their own for private messages, and one for each track. One message can be up to 28 MiB with Postgres or Redis.
 
 ## Know when messages were missed
 
-If a server can't recover all the messages, the affected room or broadcast channel closes with a `NetworkError`. Get it again from your telefunction.
-
-For `Broadcast.subscribe()` on the server, Telefunc logs the loss by default. To refresh your own data, set this callback:
+When a server can't get them all, because a limit was passed or Postgres or the Durable Object crashed, the room or broadcast channel closes with a `NetworkError`. For `Broadcast.subscribe()` on your server, set this callback:
 
 ```ts
 // server.ts

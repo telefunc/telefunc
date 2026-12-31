@@ -1,10 +1,10 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Anyone can call your functions, so they need to know who's calling. Your server finds that out once for each request, and hands it to all your functions.
+Find the user of each request once, and all your functions know who's calling.
 
 ## 1. Find the user
 
-Write a function that finds the user in the headers of a request. For now, it returns a test user:
+Create `auth.ts` next to your `TodoList`, with a test user for now:
 
 ```ts ts-only
 // auth.ts
@@ -26,22 +26,7 @@ declare global {
 }
 ```
 
-Save it in the folder with your app's code: `src/`, `app/` in React Router and Nuxt, or the project's folder in Next.js and Vike.
-
-Later, ask your auth library. With [Better Auth](https://better-auth.com), for example:
-
-```ts ts-only
-import { auth } from './better-auth'
-
-export async function getUser(headers: Headers) {
-  const session = await auth.api.getSession({ headers })
-  return session?.user ?? null
-}
-```
-
-## 2. Hand it to your functions
-
-If you wrote your functions in <Link href="/start/object">one object</Link>, keep what you pass to `new Telefunc()`, and add the marked lines:
+## 2. Pass it to your functions{#2-hand-it-to-your-functions}
 
 <Tabs choice={'frameworks'} />
 
@@ -51,7 +36,7 @@ If you wrote your functions in <Link href="/start/object">one object</Link>, kee
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
-import { getUser } from '../../../auth' // [!code ++]
+import { getUser } from '../../auth' // [!code ++]
 
 const telefunc = new Telefunc()
 
@@ -63,26 +48,6 @@ async function handler(request: Request) {
 
 export { handler as GET, handler as POST }
 ```
-
-A Server Component can call the same functions. Hand it the user there:
-
-```tsx ts-only
-// app/todos/page.tsx
-// Environment: server
-
-import { headers } from 'next/headers'
-import { provideTelefuncContext } from 'telefunc'
-import { getUser } from '../../auth'
-import { onLoad } from '../TodoList.telefunc'
-
-export default async function Page() {
-  const user = await getUser(await headers())
-  const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
-```
-
-If you wrote your functions in one object, call `telefunctions.onLoad()` there.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -109,8 +74,6 @@ export const startInstance = createStart(() => ({
   requestMiddleware: [telefuncMiddleware],
 }))
 ```
-
-Your `loader`s can call the same functions while the server renders a page, and they get the same user.
 :::
 
 :::Choice{id="React Router"}
@@ -131,8 +94,6 @@ export const middleware: Route.MiddlewareFunction[] = [
 
 // Keep the rest of the file
 ```
-
-Your `loader`s can call the same functions while the server renders a page, and they get the same user.
 :::
 
 :::Choice{id="SvelteKit"}
@@ -155,8 +116,6 @@ export const handle: Handle = async ({ event, resolve }) => {
   }) // [!code ++]
 }
 ```
-
-`load()` in a `+page.server.ts` can call the same functions while the server renders a page, and they get the same user.
 :::
 
 :::Choice{id="Nuxt"}
@@ -175,8 +134,6 @@ export default defineNitroPlugin(({ h3App }) => {
   }
 })
 ```
-
-`useAsyncData()` can call the same functions while the server renders a page, and they get the same user.
 :::
 
 :::Choice{id="Solid"}
@@ -201,8 +158,6 @@ const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
 
 export default [telefuncMiddleware]
 ```
-
-Your components can call the same functions while the server renders them, and they get the same user.
 :::
 
 :::Choice{id="Astro"}
@@ -225,27 +180,23 @@ export const onRequest = defineMiddleware(async ({ request }, next) => {
   }) // [!code ++]
 })
 ```
-
-Your `.astro` pages can call the same functions, and they get the same user.
 :::
 
 :::Choice{id="Vike"}
-Add this before `vike(app)` and the `/_telefunc` route:
+Add this before your `/_telefunc` route:
 
 ```ts
 // +server.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
-import { getUser } from './auth'
+import { getUser } from './pages/index/auth'
 
 app.use('*', async (c, next) => {
   const user = await getUser(c.req.raw.headers)
   return provideTelefuncContext({ user }, next) // [!code highlight]
 })
 ```
-
-[`+data`](https://vike.dev/data) can call the same functions while the server renders a page, and they get the same user. On Deno, <Link href="/provideTelefuncContext#on-cloudflare-and-deno">wrap each of these calls</Link>.
 :::
 
 :::Choice{id="Angular"}
@@ -254,7 +205,7 @@ app.use('*', async (c, next) => {
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { getUser } from './auth' // [!code ++]
+import { getUser } from './app/auth' // [!code ++]
 
 app.use(async (req, res, next) => {
   const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
@@ -265,8 +216,26 @@ app.use(async (req, res, next) => {
   }) // [!code ++]
 })
 ```
+:::
 
-Your components can call the same functions while the server renders them, and they get the same user.
+:::Choice{id="Analog"}
+```ts ts-only
+// src/server/middleware/telefunc.ts
+// Environment: server
+
+import { defineEventHandler } from 'h3'
+import { Telefunc } from 'telefunc/node'
+import { getUser } from '../../app/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler(async ({ node: { req, res } }) => {
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++:2]
+  const context = { user: await getUser(headers) }
+  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
+  return isHandled || undefined
+})
+```
 :::
 
 :::Choice{id="Vite"}
@@ -290,7 +259,20 @@ export default {
 
 ## 3. Use it in your functions
 
-Read and write your database with the user's ID. The table of to-dos has a numeric `id` that the database gives each row, the `userId` of its owner and a `text`:
+If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
+
+```ts ts-only
+// getSignedInUser.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
+}
+```
 
 <Tabs choice={'orms'} />
 
@@ -299,18 +281,16 @@ Read and write your database with the user's ID. The table of to-dos has a numer
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
 import { db } from './prisma/db'
 
 export async function onLoad() {
-  const { user } = getContext() // [!code highlight]
-  if (!user) return []
+  const user = getSignedInUser() // [!code ++:2]
   return await db.orm.public.Todo.where({ userId: user.id }).all()
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext() // [!code highlight]
-  if (!user) throw Abort()
+  const user = getSignedInUser() // [!code ++:2]
   await db.orm.public.Todo.create({ userId: user.id, text })
   return onLoad()
 }
@@ -323,19 +303,17 @@ export async function onNewTodo(text: string) {
 // Environment: server
 
 import { eq } from 'drizzle-orm'
-import { Abort, getContext } from 'telefunc'
 import { db } from './db'
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
 import { todos } from './schema'
 
 export async function onLoad() {
-  const { user } = getContext() // [!code highlight]
-  if (!user) return []
+  const user = getSignedInUser() // [!code ++:2]
   return await db.select().from(todos).where(eq(todos.userId, user.id))
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext() // [!code highlight]
-  if (!user) throw Abort()
+  const user = getSignedInUser() // [!code ++:2]
   await db.insert(todos).values({ userId: user.id, text })
   return onLoad()
 }
@@ -347,26 +325,53 @@ export async function onNewTodo(text: string) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
 import { db } from './db'
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
 
 export async function onLoad() {
-  const { user } = getContext() // [!code highlight]
-  if (!user) return []
+  const user = getSignedInUser() // [!code ++:2]
   return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext() // [!code highlight]
-  if (!user) throw Abort()
+  const user = getSignedInUser() // [!code ++:2]
   await db.insertInto('todos').values({ userId: user.id, text }).execute()
   return onLoad()
 }
 ```
 :::
 
-`db` comes from the setup of your ORM. If you wrote your functions in <Link href="/start/object">one object</Link>, change them there, and keep `shield()` around `onNewTodo()`.
+Reload your page: your list is still there. Let `getUser()` return `null`, and reload: it's empty.
 
-Reload your page and add a to-do: it belongs to the test user. Your server says who it is, not the page, so nobody can pretend to be someone else.
+## 4. Sign people in{#sign-people-in}
 
-Next, <Link href="/permissions">let people change only their own to-dos</Link>.
+When your app has a login, for example with [Better Auth](https://better-auth.com/docs/installation), ask it who's signed in:
+
+```ts ts-only
+// auth.ts
+// Environment: server
+
+import { auth } from './better-auth' // [!code ++]
+
+type User = { id: string; name: string }
+
+export async function getUser(headers: Headers): Promise<User | null> {
+  const session = await auth.api.getSession({ headers }) // [!code ++:2]
+  return session?.user ?? null
+}
+```
+
+Send everyone else to your login page. Import this file in your root component:
+
+```ts ts-only
+// signedOut.ts
+// Environment: client
+
+import { onAbort } from 'telefunc/client'
+
+onAbort((err) => {
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
+})
+```
+
+Next, <Link href="/permissions">let people delete only their own to-dos</Link>.

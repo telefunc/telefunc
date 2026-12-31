@@ -13,11 +13,9 @@ You keep your database and your ORM. There's no hosted service or paid tier.
 npm install @telefunc/live
 ```
 
-If you wrote your functions in <Link href="/start/object">one object</Link>, also add `import '@telefunc/live/wire'` to `api.ts`.
-
 ## 2. Wrap your database
 
-Do this once, where your app creates it:
+Where your app creates it:
 
 <Tabs choice={'orms'} />
 <Tabs choice={'databases'} />
@@ -35,8 +33,6 @@ Do this once, where your app creates it:
 :::
 
 ## 3. Return a live query
-
-The examples read a table of to-dos. Each has a numeric `id` that the database gives it, the `userId` of its owner, a `text`, and `isDone`, which is `false` at first. <Link href="/authentication" /> puts the `user` into `getContext()`.
 
 <Tabs choice={'orms'} />
 
@@ -109,44 +105,9 @@ export async function onNewTodo(text: string) {
 ```
 :::
 
-`onNewTodo()` writes as usual. Every page that shows the list then runs `onLoad()` again, with your permission check, so people only see their own to-dos.
-
-Return the live query itself. The function runs again on each change, so don't write in it. To return several queries, <Link href="#return-several-queries-as-one">combine them with `derived()`</Link>.
-
-One row, a count and raw SQL can be live too:
-
-<Tabs choice={'orms'} />
-
-:::Choice{#Prisma}
-```ts ts-only
-await db.orm.public.Todo.first({ id }).live()
-await db.orm.public.Todo.where({ isDone: false }).aggregate((todo) => ({ open: todo.count() })).live()
-```
-:::
-
-:::Choice{#Drizzle}
-```ts ts-only
-import { eq, sql } from 'drizzle-orm'
-
-await db.select().from(todos).where(eq(todos.id, id)).limit(1).live()
-await db.$count(todos, eq(todos.isDone, false)).live()
-await db.execute(sql`select * from todos`).live() // Postgres
-await db.all(sql`select * from todos`).live() // Cloudflare D1
-```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-import { sql } from 'kysely'
-
-await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
-await sql`select * from todos`.execute(db).live()
-```
-:::
-
 ## 4. Show it{#show-it}
 
-`live.data` holds the result of your query. When it changes, `live.onChange()` tells you:
+`live.data` holds the result, and `live.onChange()` runs when it changes:
 
 <Tabs choice={'uiFrameworks'} />
 
@@ -300,11 +261,13 @@ export class TodoList {
 ```
 :::
 
+Open the page in two tabs, and add a to-do in one of them. It shows up in both.
+
 If your server renders the list, see <Link href="/ssr#live-queries" />.
 
 ### With TanStack Query{#tanstack-query}
 
-[TanStack Query](https://tanstack.com/query) does all of this for you. Wrap your function with `watch()`:
+With [TanStack Query](https://tanstack.com/query), step 4 is one line. Wrap your function with `watch()`:
 
 <Tabs choice={'uiFrameworks'} />
 
@@ -372,11 +335,42 @@ todos = injectQuery(() => ({
 ```
 :::
 
-Pass arguments after the function: `watch(onLoadProject, projectId)`. In an infinite query, your function gets the page's parameter last, and only the pages that changed load again.
+Arguments go after the function: `watch(onLoadProject, projectId)`.
+
+## Rows, counts and raw SQL
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+await db.orm.public.Todo.first({ id }).live()
+await db.orm.public.Todo.where({ isDone: false }).aggregate((todo) => ({ open: todo.count() })).live()
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+import { eq, sql } from 'drizzle-orm'
+
+await db.select().from(todos).where(eq(todos.id, id)).limit(1).live()
+await db.$count(todos, eq(todos.isDone, false)).live()
+await db.execute(sql`select * from todos`).live() // Postgres
+await db.all(sql`select * from todos`).live() // Cloudflare D1
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+import { sql } from 'kysely'
+
+await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
+await sql`select * from todos`.execute(db).live()
+```
+:::
 
 ## Return several queries as one
 
-Combine them with `derived()`. The browser loads the result again when any of them changes:
+Combine them with `derived()`:
 
 <Tabs choice={'orms'} />
 
@@ -445,9 +439,11 @@ export async function onLoadSidebar() {
 ```
 :::
 
-## Which writes it sees
+## How it works
 
-Every write that goes through the database you wrapped. Writes from a migration, `psql` or another app don't update the screens.
+When your app writes through the wrapped database, Telefunc finds the live queries whose rows changed, and calls their function again. So `onLoad()` only reads, and its permission check runs each time.
+
+Writes from somewhere else, such as `psql` or another app, don't update the screens.
 
 ## Which databases it supports
 
@@ -485,13 +481,13 @@ worker: {
 }
 ```
 
-Turn off [Hyperdrive](https://developers.cloudflare.com/hyperdrive/)'s [query cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which can return rows from before a write:
+Turn off [Hyperdrive](https://developers.cloudflare.com/hyperdrive/)'s [query cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), so that you never read old rows:
 
 ```bash
 npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
 ```
 
-A Worker can't keep a database connection between requests, so export a function that connects, and call it in each telefunction:
+Connect in each telefunction, since a Worker can't keep a connection between requests:
 
 ```ts ts-only
 // prisma/db.ts
@@ -517,8 +513,6 @@ export async function onLoad() {
   return await db.orm.public.Todo.where({ userId: user.id }).all().live()
 }
 ```
-
-It's the same with Drizzle and Kysely.
 :::
 
 :::Choice{id="Cloudflare D1"}

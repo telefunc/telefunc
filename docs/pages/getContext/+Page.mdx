@@ -41,7 +41,7 @@ For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
 ## Where you can call it{#access}
 
-Read the user in the telefunction or a helper it calls. If you return a function or register a listener, keep the user in a variable for it to use.
+In the telefunction and the helpers it calls. For a function you return or a listener, read it first and keep it in a variable.
 
 In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 

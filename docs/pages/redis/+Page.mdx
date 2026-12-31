@@ -24,12 +24,12 @@ installRedis(new IORedis('redis://localhost:6379'))
 
 Two things to set up around it:
 
-- **In Redis:** `maxmemory-policy noeviction`. Otherwise Redis can delete an open room when its memory is full.
+- **In Redis:** `maxmemory-policy noeviction`, so that Redis never deletes an open room, and `appendonly yes`, so that rooms are still there after a restart.
 - **In your load balancer:** <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
 ## Share Redis with something else
 
-Give Telefunc a prefix of its own. The default is `tf:`.
+Give Telefunc's keys a prefix of their own. The default is `tf:`.
 
 ```ts
 // server.ts
@@ -61,10 +61,6 @@ import { installRedis } from '@telefunc/redis'
 installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
 ```
 
-`name` is the group that Sentinel watches.
-
-Use Cluster or Sentinel if Redis should keep working when one of its servers fails.
-
 ## A Redis user of its own{#a-redis-user-of-its-own}
 
 To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
@@ -88,11 +84,7 @@ installRedis(redis, { prefix: 'tf:' })
 
 ## Errors
 
-While Redis is unreachable, reliable publishes and private messages wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped. To keep rooms and messages when Redis restarts, set `appendonly yes` in Redis.
-
-A message holds up to 28 MiB. For more, send a link to the file.
-
-A send that waited too long rejects with a `BackendError`. Calls such as `Room.get()` fail right away:
+While Redis is unreachable, messages wait for it, within the <Link href="/broadcast-config">time and memory limits</Link>. After that, you get a `BackendError`:
 
 ```ts
 // Environment: server
@@ -103,7 +95,7 @@ try {
   await Broadcast.publish('chat', { text: 'hello' })
 } catch (err) {
   if (!(err instanceof BackendError)) throw err
-  console.error(err.code, err.outcome, err.message)
+  console.error(err.code, err.message)
 }
 ```
 
@@ -113,8 +105,6 @@ try {
 | `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
-
-`err.outcome` tells you whether to try again. With `'not-run'`, nothing happened, so you can. With `'may-have-run'`, the message may have been sent already.
 
 ## See also
 

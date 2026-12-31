@@ -9,17 +9,103 @@ import AstroPage from './AstroPage.mdx'
 import VikeComponent from './VikeComponent.mdx'
 import VikePage from './VikePage.mdx'
 import ViteComponent from './ViteComponent.mdx'
+import ViteConfig from './ViteConfig.mdx'
 import VitePage from './VitePage.mdx'
 
-You write a function in a `.telefunc.ts` file. Your component imports it and calls it, and it runs on your server. Telefunc makes the request for you, so you don't write an API route and a `fetch()` for each function.
+Write a function for your server, and call it from your component. You don't write an API route or a `fetch()`.
 
-You add Telefunc to your app once, and the rest of your app stays as it is.
-
-Coming from tRPC, or no plugin? <Link href="/start/object">Write your functions in one object</Link>.
-
-## 1. Set it up
+No plugin, or a backend of its own? <Link href="/start/object">Write your functions in one object</Link>.
 
 <Tabs choice={'frameworks'} />
+
+## 1. Create an app{#create-an-app}
+
+Already have one? Go to <Link href="#set-it-up">step 2</Link>.
+
+:::Choice{id="Vike"}
+```shell
+# Or --vue, --solid
+npm create vike@latest my-app -- --react --hono --telefunc
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="Nuxt"}
+```shell
+npm create nuxt@latest my-app -- --template minimal --packageManager npm --gitInit
+cd my-app
+```
+:::
+
+:::Choice{id="Solid"}
+```shell
+npm create solid@latest my-app -- --solid --template basic --ssr --ts --no-devtools
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```shell
+npx @tanstack/cli@latest create my-app --blank -y
+cd my-app
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```shell
+npx sv@latest create my-app --template minimal --types ts --no-add-ons --install npm
+cd my-app
+```
+:::
+
+:::Choice{id="Astro"}
+```shell
+npm create astro@latest my-app -- --template minimal --yes
+cd my-app
+```
+:::
+
+:::Choice{id="React Router"}
+```shell
+npx create-react-router@latest my-app --yes
+cd my-app
+```
+:::
+
+:::Choice{id="Next.js"}
+```shell
+npx create-next-app@latest my-app --yes
+cd my-app
+```
+:::
+
+:::Choice{id="Angular"}
+```shell
+npx @angular/cli@latest new my-app --ssr --defaults
+cd my-app
+```
+:::
+
+:::Choice{id="Analog"}
+```shell
+npm create analog@latest my-app -- --template latest --skipTailwind true
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="Vite"}
+```shell
+# Or vue-ts, solid-ts, svelte-ts
+npm create vite@latest my-app -- --template react-ts --no-interactive
+cd my-app
+npm install
+```
+:::
+
+## 2. Add Telefunc{#set-it-up}
 
 :::Choice{id="Next.js"}
 ```shell
@@ -248,7 +334,7 @@ export default [telefuncMiddleware]
 :::Choice{id="Astro"}
 ```shell
 npm install telefunc
-npx astro add node
+npx astro add node --yes
 ```
 
 ```js
@@ -282,7 +368,7 @@ export const onRequest = defineMiddleware(async ({ request }, next) => {
 :::
 
 :::Choice{id="Vike"}
-New app? Run `npm create vike@latest -- --react --hono --telefunc`, or with `--vue` or `--solid`, and go on with step 2.
+Did you create your app in step 1? Telefunc is in it. Go to <Link href="#your-first-function">step 3</Link>.
 
 ```shell
 npm install telefunc hono @vikejs/hono
@@ -323,8 +409,6 @@ vike(app)
 
 export default { fetch: app.fetch }
 ```
-
-This runs on Node.js, Bun and Deno. For Cloudflare, see <Link href="/stream/cloudflare#vike" />.
 :::
 
 :::Choice{id="Angular"}
@@ -332,10 +416,10 @@ This runs on Node.js, Bun and Deno. For Cloudflare, see <Link href="/stream/clou
 npm install telefunc @angular-devkit/architect
 ```
 
-Use Telefunc's version of Angular's builders. They take the same options:
+In `angular.json`, change the three builders:
 
 ```json
-// angular.json, in your project's `architect`
+// angular.json
 
 "build": {
   "builder": "telefunc/angular:build", // [!code highlight]
@@ -348,7 +432,7 @@ Use Telefunc's version of Angular's builders. They take the same options:
 }
 ```
 
-No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the browser:
+Keep rendering your pages in the browser:
 
 ```ts ts-only
 // src/app/app.routes.server.ts
@@ -360,7 +444,7 @@ export const serverRoutes: ServerRoute[] = [
 ]
 ```
 
-In your server, add this before the part that renders your pages:
+Answer the calls, before the part that renders your pages:
 
 ```ts ts-only
 // src/server.ts
@@ -375,8 +459,12 @@ app.use(async (req, res, next) => {
   if (!isHandled) next()
 })
 ```
+:::
 
-With [Analog](https://analogjs.org), these two files are all you need:
+:::Choice{id="Analog"}
+```shell
+npm install telefunc
+```
 
 ```ts ts-only
 // vite.config.ts
@@ -409,27 +497,13 @@ export default defineEventHandler(async ({ node: { req, res } }) => {
 :::
 
 :::Choice{id="Vite"}
-Vite builds your page, but it has no server of its own for production. [Nitro](https://nitro.build) adds one:
+Add Telefunc, and [Nitro](https://nitro.build) to run your server:
 
 ```shell
 npm install telefunc nitro
 ```
 
-```ts
-// vite.config.ts
-
-import { nitro } from 'nitro/vite' // [!code ++]
-import { telefunc } from 'telefunc/vite' // [!code ++]
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    // The plugin of your UI framework stays here
-    telefunc(), // [!code ++]
-    nitro(), // [!code ++]
-  ],
-})
-```
+<ViteConfig />
 
 ```ts
 // server.ts
@@ -443,15 +517,53 @@ export default {
   fetch: (request: Request) => telefunc.serve({ request }),
 }
 ```
-
-`npm run build` builds your page and your server together. `node .output/server/index.mjs` starts them.
 :::
 
-If your backend is an app of its own, with Hono or Express for example, <Link href="/start/object#own-server">add Telefunc there</Link>.
+## 3. Write a function for your server{#your-first-function}
 
-## 2. Write a function for your server{#your-first-function}
+:::Choice{id="Vike"}
+Create it in `pages/index/`:
+:::
 
-Next to your component, create a file whose name ends with `.telefunc.ts`. Everything in it runs on your server:
+:::Choice{id="Nuxt"}
+Create it in `app/`:
+:::
+
+:::Choice{id="Solid"}
+Create it in `src/`:
+:::
+
+:::Choice{id="TanStack Start"}
+Create it in `src/`:
+:::
+
+:::Choice{id="SvelteKit"}
+Create it in `src/`:
+:::
+
+:::Choice{id="Astro"}
+Create it in `src/`:
+:::
+
+:::Choice{id="React Router"}
+Create it in `app/`:
+:::
+
+:::Choice{id="Next.js"}
+Create it in `app/`:
+:::
+
+:::Choice{id="Angular"}
+Create it in `src/app/`:
+:::
+
+:::Choice{id="Analog"}
+Create it in `src/app/`:
+:::
+
+:::Choice{id="Vite"}
+Create it in `src/`:
+:::
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -469,11 +581,9 @@ export async function onNewTodo(text: string) {
 }
 ```
 
-The array stands for your database.
+## 4. Call it from your component{#3-call-it-from-your-component}
 
-## 3. Call it from your component
-
-Import them like any other function:
+Create the component next to it:
 
 :::Choice{id="Vike"}
 <VikeComponent />
@@ -515,14 +625,22 @@ Import them like any other function:
 <AngularComponent />
 :::
 
-`onNewTodo()` looks like a local function, and your editor knows its types. When you call it, Telefunc sends the text to your server, runs the function there, and gives you what it returns. A function like this is called a *telefunction*.
+:::Choice{id="Analog"}
+<AngularComponent />
+:::
 
-## 4. Try it
+Both functions run on your server. They're called *telefunctions*.
+
+## 5. Try it{#4-try-it}
 
 Show it on a page:
 
 :::Choice{id="Vike"}
 <VikePage />
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="Nuxt"}
@@ -537,6 +655,10 @@ import TodoList from './TodoList.vue'
   <TodoList />
 </template>
 ```
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="Solid"}
@@ -549,6 +671,10 @@ export default function Home() {
   return <TodoList />
 }
 ```
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="TanStack Start"}
@@ -559,6 +685,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import TodoList from '../TodoList'
 
 export const Route = createFileRoute('/')({ component: TodoList })
+```
+
+```shell
+npm run dev
 ```
 :::
 
@@ -572,10 +702,18 @@ import TodoList from '../TodoList.svelte'
 
 <TodoList />
 ```
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="Astro"}
 <AstroPage />
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="React Router"}
@@ -587,6 +725,10 @@ import TodoList from '../TodoList'
 export default function Home() {
   return <TodoList />
 }
+```
+
+```shell
+npm run dev
 ```
 :::
 
@@ -600,10 +742,18 @@ export default function Page() {
   return <TodoList />
 }
 ```
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="Vite"}
 <VitePage />
+
+```shell
+npm run dev
+```
 :::
 
 :::Choice{id="Angular"}
@@ -620,10 +770,31 @@ import { TodoList } from './TodoList'
 })
 export class App {}
 ```
+
+```shell
+npm start
+```
 :::
 
-Start your dev server and add a to-do. Then reload the page: it's still there, because the list is on the server.
+:::Choice{id="Analog"}
+```ts ts-only
+// src/app/pages/index.page.ts
 
-Change `text: string` to `text: number` in `TodoList.telefunc.ts`. Your editor marks the call in the component, because both sides share one type. Change it back.
+import { Component } from '@angular/core'
+import { TodoList } from '../TodoList'
 
-Next, <Link href="/authentication">tell your functions who's signed in</Link>.
+@Component({
+  imports: [TodoList],
+  template: '<todo-list />',
+})
+export default class HomePage {}
+```
+
+```shell
+npm run dev
+```
+:::
+
+Open your app, add a to-do and reload the page. It's still there.
+
+Next, <Link href="/database">keep the to-dos in a database</Link>.

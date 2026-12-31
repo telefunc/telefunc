@@ -13,7 +13,7 @@ const redirects = {
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
-  '/initial-page-data': '/best-practices#ssr',
+  '/initial-page-data': '/ssr',
   '/transformer': '/how-it-works',
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless',
@@ -40,5 +40,5 @@ const redirects = {
   '/react-router': '/start',
   '/vike': '/start',
   '/install': '/start/object',
-  '/initial-data': '/best-practices#ssr',
+  '/initial-data': '/ssr',
 } satisfies Record<string, Target>

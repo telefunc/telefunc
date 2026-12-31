@@ -151,10 +151,15 @@ html:root.dark {
   background: var(--brand);
 }
 
+/* The tabs above a code block already show these choices */
+.choice-tabs + .choice-group-container .choice-select__list:not([data-choice-group='pkgManager'], [data-choice-group='codeLang']) {
+  display: none;
+}
+
 /* The framework: a choice made once, for the whole site */
 .choice-tabs__tab-list[data-choice-group='frameworks'] {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
   margin: 20px 0 24px;
   border: 0;

@@ -13,7 +13,7 @@ Send the part of an answer that's ready while the rest is still on its way.
 | Data that follows your database | <Link href="/live">Live queries</Link> |
 | What several people do together | <Link href="/room">Rooms</Link> and <Link href="/yjs">shared documents</Link> |
 
-You can return several values together, for example `{ room, history, answer }`. Return a <Link href="/live#return-several-queries-as-one">live query</Link> on its own. Telefunc Stream is in beta, so an update can change its API.
+Telefunc Stream is in beta, so an update can change its API.
 
 ## Values one after the other{#async-generator}
 
@@ -82,7 +82,7 @@ setStatus(`Finished importing ${count} customers`)
 
 ## Functions for the page{#returned-functions}
 
-Return a function, and the browser can call it. Each call runs on your server, where the function still knows what you loaded for it:
+Return a function, and the browser can call it. It runs on your server, with what you loaded for it:
 
 ```ts ts-only
 // Quiz.telefunc.ts
@@ -112,13 +112,9 @@ const { title, answer } = await onOpenQuiz(quizId)
 const isRight = await answer('Lisbon')
 ```
 
-You check the permission and load the quiz once, and the solution never reaches the page. Like any telefunction, `answer()` is <Link href="/shield">refused</Link> if the browser sends something other than a string.
-
-A returned function like `answer()` can return plain data. To start a stream, open a channel or follow a live query, return it from the telefunction itself.
-
 ## The fast part first{#multiple-promise}
 
-Return a promise without awaiting it. The browser gets the rest at once, and the promise resolves when its value is there:
+Return a promise without awaiting it. The browser gets the rest at once:
 
 ```ts
 // Dashboard.telefunc.ts
@@ -170,9 +166,16 @@ To send files, see <Link href="/file-upload" /> and <Link href="/file-download" 
 
 ## Clean up{#cleanup}
 
-Stop timers and subscriptions in <Link href="/onClose#context-onclose">`context.onClose()`</Link>.
+Stop your timers and subscriptions when the stream is over:
 
-To close a stream from the browser before it's done, see <Link href="/close" />.
+```ts
+// Environment: server
+
+const { onClose } = getContext()
+onClose(() => clearInterval(timer))
+```
+
+To end a stream from the browser, see <Link href="/close" />.
 
 ## Permissions{#authorization}
 
@@ -210,8 +213,8 @@ try {
 }
 ```
 
-Channels, callbacks, rooms, shared documents and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>. See <Link href="/error-handling" /> for the other errors.
+Channels, callbacks, rooms, documents and live queries <Link href="/channel#reconnection">reconnect by themselves</Link>.
 
 ## Put it online
 
-Streams work with every server that keeps a connection open. With more than one, follow <Link href="/stream/scale" />. For Workers, follow <Link href="/stream/cloudflare" />.
+With several servers, follow <Link href="/stream/scale" />. On Workers, follow <Link href="/stream/cloudflare" />.

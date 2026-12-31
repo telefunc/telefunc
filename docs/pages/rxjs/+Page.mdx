@@ -8,8 +8,6 @@ Return an [RxJS](https://rxjs.dev) `Observable` from your server, and the browse
 npm install @telefunc/rxjs rxjs
 ```
 
-If you use Telefunc without a plugin, as with React Native, also <Link href="/start/object#add-on-packages">import the package yourself</Link>.
-
 ## From your server to the browser
 
 ```ts ts-only
@@ -39,7 +37,7 @@ price$.pipe(
 ).subscribe(p => updateChart(p))
 ```
 
-When the browser unsubscribes, your server stops too. In a component, unsubscribe as you always do.
+When the browser unsubscribes, your server stops too.
 
 ## From the browser to your server
 
@@ -111,9 +109,7 @@ document.addEventListener('mousemove', e => {
 })
 ```
 
-The browser gets an RxJS `Subject` for `input` and can call `next()` right away. Returning `cursors.asObservable()` lets it listen without writing to other people's cursors. Use <Link href="/close">`close(input)`</Link> to complete the browser's subject.
-
-The shared `Subject` lives in your server's memory. With several servers, use a <Link href="/room">room</Link> or a <Link href="/channel#new-broadcastchannel">broadcast</Link>.
+With several servers, use a <Link href="/room">room</Link>, because a `Subject` lives in the memory of one.
 
 ## Use it with Angular
 

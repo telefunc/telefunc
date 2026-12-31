@@ -25,12 +25,12 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 installPostgres(pool)
 ```
 
-Telefunc creates its tables in a schema of its own, `telefunc`. Use the same database user on every server. If it may not create schemas, let an admin run `CREATE SCHEMA telefunc AUTHORIZATION your_user`.
+Telefunc creates its tables in a schema of its own, `telefunc`.
 
 Three things to set up around it:
 
-- **In the connection string:** the direct address of your database. Transaction poolers, such as Supabase's port 6543 and Neon's `-pooler` addresses, don't let Postgres notify your servers.
-- **In Postgres:** up to five more connections per server. Telefunc opens its own and leaves your pool to your app.
+- **In the connection string:** the direct address of your database, not a transaction pooler such as Supabase's port 6543 or Neon's `-pooler` address.
+- **In Postgres:** up to five more connections per server, next to your pool.
 - **In your load balancer:** <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
 ## Use Postgres.js
@@ -56,13 +56,7 @@ installPostgres(sql)
 
 ## Errors
 
-While Postgres is unreachable, reliable publishes and private messages wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
-
-If Postgres crashes, the messages it kept for that are gone. A room or channel that missed some <Link href="/broadcast-config#know-when-messages-were-missed">closes with a `NetworkError`</Link>, and you get it again from your telefunction.
-
-A message holds up to 28 MiB. For more, send a link to the file.
-
-A send that waited too long rejects with a `BackendError`. Its `code` and `outcome` are the <Link href="/redis#errors">same as with Redis</Link>.
+While Postgres is unreachable, messages wait for it, within the <Link href="/broadcast-config">time and memory limits</Link>. After that, you get a `BackendError` with the <Link href="/redis#errors">same codes as with Redis</Link>.
 
 ## See also
 

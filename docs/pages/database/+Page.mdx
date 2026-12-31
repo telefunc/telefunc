@@ -1,0 +1,184 @@
+import { Link, Tabs } from '@gemstack/docpress'
+
+Keep your to-dos in a database, so that they are still there after a restart.
+
+## 1. Set it up
+
+If your `TodoList` is in `app/` or `pages/index/`, write that in place of `src/`.
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```shell
+npx prisma@latest orm init --yes --target postgres --authoring psl --write-env --schema-path src/prisma/contract.prisma
+npx create-db@latest # Creates a Postgres database for you to try it out
+```
+
+Copy the connection string that it prints:
+
+```bash
+# .env
+
+DATABASE_URL="postgres://…"
+```
+
+In the contract, replace the example models:
+
+```prisma
+// src/prisma/contract.prisma
+
+model Todo {
+  id     Int    @id @default(autoincrement())
+  userId String
+  text   String
+}
+```
+
+Create the table:
+
+```shell
+npx prisma contract emit
+npx prisma db init
+```
+:::
+
+:::Choice{#Drizzle}
+```shell
+npm install drizzle-orm better-sqlite3
+npm install --save-dev drizzle-kit @types/better-sqlite3
+```
+
+```ts ts-only
+// schema.ts
+// Environment: server
+
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export const todos = sqliteTable('todos', {
+  id: integer('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  text: text('text').notNull(),
+})
+```
+
+```ts ts-only
+// db.ts
+// Environment: server
+
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+
+const database = new Database('app.db')
+
+export const db = drizzle({ client: database })
+```
+
+Create the table:
+
+```shell
+npx drizzle-kit push --dialect=sqlite --schema=src/schema.ts --url=app.db
+```
+:::
+
+:::Choice{#Kysely}
+```shell
+npm install kysely better-sqlite3
+npm install --save-dev @types/better-sqlite3
+```
+
+```ts ts-only
+// db.ts
+// Environment: server
+
+import SQLite from 'better-sqlite3'
+import { type Generated, Kysely, SqliteDialect } from 'kysely'
+
+type Database = {
+  todos: { id: Generated<number>; userId: string; text: string }
+}
+
+const database = new SQLite('app.db')
+
+export const db = new Kysely<Database>({ dialect: new SqliteDialect({ database }) })
+
+await db.schema
+  .createTable('todos')
+  .ifNotExists()
+  .addColumn('id', 'integer', (column) => column.primaryKey())
+  .addColumn('userId', 'text', (column) => column.notNull())
+  .addColumn('text', 'text', (column) => column.notNull())
+  .execute()
+```
+:::
+
+## 2. Read and write it
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './prisma/db'
+
+const userId = '1' // On the next page, the user who's signed in
+
+export async function onLoad() {
+  return await db.orm.public.Todo.where({ userId }).all()
+}
+
+export async function onNewTodo(text: string) {
+  await db.orm.public.Todo.create({ userId, text })
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { todos } from './schema'
+
+const userId = '1' // On the next page, the user who's signed in
+
+export async function onLoad() {
+  return await db.select().from(todos).where(eq(todos.userId, userId))
+}
+
+export async function onNewTodo(text: string) {
+  await db.insert(todos).values({ userId, text })
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './db'
+
+const userId = '1' // On the next page, the user who's signed in
+
+export async function onLoad() {
+  return await db.selectFrom('todos').selectAll().where('userId', '=', userId).execute()
+}
+
+export async function onNewTodo(text: string) {
+  await db.insertInto('todos').values({ userId, text }).execute()
+  return onLoad()
+}
+```
+:::
+
+## 3. Try it
+
+Start your app again, and add a to-do. Restart it: your to-do is still there.
+
+Next, <Link href="/authentication">tell your functions who's signed in</Link>.

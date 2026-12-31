@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-A stream closes by itself when it's done, and when the visitor leaves. If you listen to it, it stays open until then, so close it once you don't need it anymore, for example when a component goes away:
+A stream closes by itself when it's done, and when the visitor leaves. To close it earlier, for example when a component goes away, call `close()`:
 
 ```tsx
 // Chat.tsx

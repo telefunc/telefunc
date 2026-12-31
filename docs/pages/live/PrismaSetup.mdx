@@ -3,6 +3,7 @@
 // prisma/db.ts
 // Environment: server
 
+import 'dotenv/config'
 import postgres from '@prisma/orm-postgres/runtime'
 import { contractFromJson } from '@prisma/orm-postgres/static'
 import { livePrisma } from '@telefunc/live/prisma/postgres'
@@ -15,8 +16,6 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 
 export const db = livePrisma(postgres({ contract, pg: pool }), pool) // [!code highlight]
 ```
-
-`prisma orm init` made this file for you. Create the `pg` pool yourself, and give it to `postgres()` and `livePrisma()`.
 :::
 
 :::Choice{#SQLite}
@@ -36,7 +35,7 @@ const path = 'app.db'
 export const db = livePrisma(sqlite({ contract, path }), path) // [!code highlight]
 ```
 
-Prisma's SQLite support is in early access. There, your table is `db.orm.Todo`, and on Postgres it's `db.orm.public.Todo`.
+With SQLite, your table is `db.orm.Todo`. With Postgres, it's `db.orm.public.Todo`.
 :::
 
 :::Choice{id="Cloudflare D1"}

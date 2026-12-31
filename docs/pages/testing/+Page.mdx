@@ -1,10 +1,12 @@
 import { Link } from '@gemstack/docpress'
 
-Call a telefunction directly in a test. Give it a user with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+Call your telefunction in a test, as the user you choose.
 
 ## Test a signed-out request
 
-Run `npm install --save-dev vitest`. Then check that `onNewTodo()` refuses to write when there's no user.
+```shell
+npm install --save-dev vitest
+```
 
 ```ts ts-only
 // src/TodoList.telefunc.test.ts

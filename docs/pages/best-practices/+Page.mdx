@@ -1,10 +1,8 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-An app with a hundred telefunctions stays easy to change when each one has a single job.
-
 ## Write one function for each event{#naming-convention}
 
-A click, a form that's sent, a page that opens: each gets its own telefunction, named after what happened.
+Name it after what happened: a click, a sent form, an opened page.
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -21,10 +19,6 @@ export async function onCompleteAll() {
 }
 ```
 
-`onCompleteAll()` checks who's signed in. A general `updateTodos(filter, changes)` would also have to check which rows and columns the caller may change.
-
-Telefunc expects names that start with `on`, and reminds you when one doesn't. You can <Link href="/config#disablenamingconvention">turn that off</Link>.
-
 ## Keep it next to its component
 
 ```
@@ -35,14 +29,29 @@ src/
 └── SignUp.telefunc.ts
 ```
 
-All `.telefunc.ts` files go inside your app's root directory, the one with its `vite.config.ts` or `next.config.ts`. In a monorepo, that's the app's folder, not the repository's.
+## Share code, not telefunctions{#share-code-between-functions-not-functions-between-screens}
 
-A `.telefunc.ts` file exports telefunctions only, so put what both sides use, such as a schema, in a file of its own.
+Give each screen its own telefunction, and let both call the same function:
 
-## Use the same function for SSR{#ssr}
+```ts ts-only
+// SignUp.telefunc.ts
+// Environment: server
 
-If your server renders your pages, call your telefunction there too, see <Link href="/ssr" />.
+import { createUser } from './database'
 
-## Share code between functions, not functions between screens
+export async function onSignUp(name: string) {
+  await createUser({ name, isAdmin: false })
+}
+```
 
-If your web app and your admin panel both create users, let each have its own telefunction, and let both call the same `createUser()`. Each screen then gets what it needs, and you change one without breaking the other.
+```ts ts-only
+// AdminPanel.telefunc.ts
+// Environment: server
+
+import { createUser } from './database'
+
+export async function onAddAdmin(name: string) {
+  getSignedInAdmin()
+  await createUser({ name, isAdmin: true })
+}
+```

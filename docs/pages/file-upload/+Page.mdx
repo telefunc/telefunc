@@ -2,9 +2,15 @@ import { Link } from '@gemstack/docpress'
 
 A file is an argument like any other. Pass the [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) your user picked, or any [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob): one, several, or next to other arguments.
 
-Create an `uploads` directory where you start your server.
-
 ## Upload a file
+
+Create a folder for the files:
+
+```bash
+mkdir uploads
+```
+
+Save each one there:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -45,7 +51,7 @@ export function FileUpload() {
 }
 ```
 
-`file.stream()` reads the file while it arrives, so a large one doesn't fill your server's memory. For a small file, `await file.text()` and `await file.arrayBuffer()` give you all of it. Read each file once, and several files in the order you sent them.
+`file.stream()` reads the file while it arrives, so a large one doesn't fill your server's memory. For a small one, use `await file.text()` or `await file.arrayBuffer()`.
 
 ## Show the progress
 
@@ -100,9 +106,8 @@ export function Upload() {
 
 ## Upload several files
 
-To upload an array of files, add this function to `FileUpload.telefunc.ts`. It returns the names in the order you sent them.
-
 ```ts ts-only
+// FileUpload.telefunc.ts
 // Environment: server
 
 export async function onUploadPhotos(photos: File[]) {

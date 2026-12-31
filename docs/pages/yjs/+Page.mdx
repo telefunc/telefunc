@@ -1,18 +1,16 @@
 import { Link } from '@gemstack/docpress'
 
-Return a [Yjs](https://yjs.dev) document from a telefunction to let people edit it together. Yjs merges their changes, and Telefunc sends them to everyone who has the document open.
+Return a [Yjs](https://yjs.dev) document from a telefunction, and people edit it together.
 
-## Install
+## 1. Install it{#install}
 
 ```bash
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
-If you use Telefunc without a plugin, as with React Native, also <Link href="/start/object#add-on-packages">import `@telefunc/yjs` and `@telefunc/room` yourself</Link>.
+## 2. Open a document on your server{#open-a-document-together}
 
-## Open a document together
-
-Give the document a row in your database, so that it lasts. Open it in a <Link href="/room">room</Link>, which connects the people who edit it:
+Open it in a <Link href="/room">room</Link>, and say where to load and save it:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -30,7 +28,7 @@ export async function onOpenDoc(docId: string) {
   const doc = await Doc.open({
     room,
     name: 'text',
-    load: () => db.docs.getBytes(docId),
+    load: () => db.docs.getBytes(docId), // A `Uint8Array`, or `null` before the first save
     save: (bytes) => db.docs.updateBytes(docId, bytes),
   })
   Doc.allow(doc, { edit: await canEdit(user, docId) })
@@ -38,7 +36,9 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-On the page, use the document like any Yjs `Y.Doc`:
+## 3. Edit it on your page
+
+Use it like any Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
@@ -53,27 +53,17 @@ text.observe(() => console.log(text.toString()))
 text.insert(0, 'Hello ')
 ```
 
-Sign in as someone who can edit the document, and open the page in two tabs. The first one prints the text with another `Hello`.
-
-When the user leaves the document, call `doc.leave()`. It sends the last edits and closes the document on that page. Everyone else keeps it open.
-
-## Save a document
-
-`save` gets the whole document as a `Uint8Array`. Telefunc groups nearby edits into one save, and saves again when the last person leaves.
-
-In `load`, read from your primary database and return the bytes you stored, or `null` before the first save. Telefunc calls it when a server opens the document and before each save. For a temporary document, omit both `load` and `save`.
+Open the page in a second tab. The first one prints the text with another `Hello`.
 
 ## Choose your rooms and documents
 
-A room is about people: it knows who's here, and carries their chat messages and mouse pointers. A document is what they edit. One room can hold many documents:
+A room is about people. A document is what they edit. One room can hold many documents:
 
 ```text
 Room board:7         Ana, Ben, chat
 ├─ Document card:41  open by Ana
 └─ Document card:42  open by both
 ```
-
-Joining a room doesn't load its documents. A page gets a document when it opens it.
 
 - **Who should see each other?** They join the same room.
 - **What do you load, save or protect separately?** Each gets its own document.
@@ -84,11 +74,9 @@ Joining a room doesn't load its documents. A page gets a document when it opens 
 | <Link href="#give-each-card-its-own-document">A board with a description on each card</Link> | One per board: `board:7` | One per card: `card:41`, `card:42`, … |
 | <Link href="#keep-several-files-in-one-document">A project that opens all its files together</Link> | One per project: `project:7` | One for all files: `files` |
 
-Everyone who opens the same name in the same room edits the same document. So always open a row of your database in the same room.
-
 ## Add a chat and mouse pointers
 
-A text editor has one room per text, so the chat and the pointers go into the room you already open. Allow both, join the room, and return it with the document:
+Put both into the room you already open:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -126,7 +114,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-On the page, take `room` and `me` from the same call:
+On your page:
 
 ```ts
 // Editor.ts
@@ -154,15 +142,14 @@ room.onPresence((people) => {
     ...state.pointer,
   })))
 })
+
+// The user leaves. `close` is from 'telefunc/client'.
+await close({ room, me, doc })
 ```
-
-New messages reach everyone who's here. To show earlier ones too, <Link href="/room#keep-the-chat-history">save them in your database</Link>.
-
-When the user leaves, `close()` from `telefunc/client` closes everything at once: `await close({ room, me, doc })`.
 
 ## Give each card its own document
 
-On a board, everyone sees each other, and each card's description is loaded and saved on its own. Join the board's room when the board opens. Open a card's document when the user opens the card:
+Join the board's room when the board opens, and open a document when the user opens a card:
 
 ```ts ts-only
 // Board.telefunc.ts
@@ -220,11 +207,9 @@ editor.destroy()
 await doc.leave()
 ```
 
-Use the same `me` for every card. The editor shows only the carets in its card. See <Link href="#show-whos-writing">Show who's writing</Link>.
-
 ## Keep several files in one document
 
-When a project opens all its files together, one document is simpler. Open a document named `files` in the room `project:7`. Inside it, each file is a text with its own name:
+Open one document for the project, and give each file a text of its own in it:
 
 ```ts
 // Project.ts
@@ -234,17 +219,15 @@ const main = doc.getText('main.ts')
 const styles = doc.getText('styles.css')
 ```
 
-They're saved in one row, and the same permissions apply to every file. If people open files one at a time, give each file its own document, like the cards.
-
-A drawing works the same way, with its shapes in `doc.getMap('shapes')`. See the <Link href="/demos/whiteboard">whiteboard demo</Link>.
+For a drawing, see the <Link href="/demos/whiteboard">whiteboard demo</Link>.
 
 ## Show who's writing{#show-whos-writing}
 
-Pass `doc.awareness(me)` to your editor's caret extension. It's a Yjs `Awareness` with the carets of everyone in this document, and their names and colors come from `meta`. For someone who only watches, `doc.awareness()` shows the others' carets.
+Pass `doc.awareness(me)` to your editor's caret extension. The next example does it.
 
-## Use it with TipTap
+## Use it with [TipTap](https://tiptap.dev){#use-it-with-tiptap}
 
-This [TipTap](https://tiptap.dev) editor uses the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>:
+Use the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>:
 
 ```bash
 npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
@@ -307,15 +290,9 @@ function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void })
 }
 ```
 
-## Come back after losing the connection
-
-People can keep typing while Telefunc <Link href="/channel#reconnection">reconnects</Link>. If the connection ends for good, for example after a server restart, the document closes with a `NetworkError`. **Reconnect** then calls `onOpenDoc()` again and shows what it returns: the same document with the offline edits, and a new `me`.
-
-`doc.onClose()` tells you why a document closed. It gets an `Abort` if the user lost read access, and `null` after `Doc.close()` or `doc.leave()`.
-
 ## Decide who may read and edit
 
-A page can read the document you return, and edit it if `Doc.allow()` says so. To take someone's access away while they have the document open, pass functions:
+Pass functions, and you can take someone's access away while they have the document open:
 
 ```ts
 // Environment: server
@@ -326,9 +303,7 @@ Doc.allow(doc, {
 })
 ```
 
-Your server asks `read` before it sends a change to the page, and `edit` before it applies one from the page. Once `read` returns `false`, the document closes on that page. The chat and the pointers follow <Link href="/room#control-who-can-join-and-post">`Room.allow()`</Link>, so someone who only reads the document can still chat.
-
-If your `edit` function refuses an edit, or the edit exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the page undoes it, with what the user typed after it, and keeps syncing. Tell them with `doc.onError()`:
+A refused edit is undone. Tell the user:
 
 ```ts
 // Environment: client
@@ -338,7 +313,7 @@ doc.onError(() => toast('Your last changes were undone'))
 
 ### Moderate what people write
 
-To check an edit before anyone else sees it, read `after`. It's the document as it would be with the edit:
+Check an edit before anyone else sees it. `after` is the document with the edit:
 
 ```ts
 // Environment: server
@@ -348,11 +323,9 @@ Doc.allow(doc, {
 })
 ```
 
-The function can be asynchronous, for example to ask a moderation service. Edits from other people don't wait for it.
-
 ## Close a document
 
-On the server, `Doc.close()` closes one document for everyone, and `Room.close()` closes a room with all its documents. Both save outstanding changes first. If a document can't be saved, they throw and leave it open. Wait for them before you delete a row:
+Close it for everyone before you delete its row:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -383,7 +356,20 @@ export async function onDeleteCard(cardId: string) {
 
 ## Put it online
 
-On one server, there's nothing to set up. With several, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
+- **Several servers:** add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>.
+- **Cloudflare:** follow <Link href="/stream/cloudflare" />.
+
+## Methods
+
+| Method | What it does |
+|---|---|
+| `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
+| `Doc.allow(doc, { read?, edit? })` | Lets the page edit. It can read what you return. |
+| `Doc.close({ room, name })` | Saves the document, and closes it for everyone. Throws if it can't be saved. |
+| `doc.leave()` | Sends the last edits, and closes the document on this page only. |
+| `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
+| `doc.onError(cb)` | Called when an edit was undone. |
+| `doc.onClose(cb)` | Called when the document closed: with a `NetworkError` if the connection ended for good, an `Abort` if the user lost access, or `null`. |
 
 ## See also
 

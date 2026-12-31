@@ -1,20 +1,16 @@
 import { Link, RepoLink } from '@gemstack/docpress'
 
-Use a room to show who's on a page, let people chat or share their cursors. Everyone who opens the same room sees the same participants.
+Show who's on a page, and let people chat or share their cursors. See it running in the <Link href="/demos/kanban">Kanban demo</Link>.
 
-You can see one running in the <Link href="/demos/kanban">Kanban demo</Link>.
-
-## Install
+## 1. Install it{#install}
 
 ```bash
 npm install @telefunc/room
 ```
 
-If you use Telefunc without a plugin, as with React Native, also <Link href="/start/object#add-on-packages">import the package yourself</Link>.
+## 2. Open a room on your server{#create-and-join-a-room}
 
-## Create and join a room
-
-Open the room on the server, say what the page can do in it, and return it:
+Say what a page can do in it, and return it:
 
 ```ts ts-only
 // Lobby.telefunc.ts
@@ -23,7 +19,7 @@ Open the room on the server, say what the page can do in it, and return it:
 import { Room } from '@telefunc/room'
 
 type RoomMeta = { topic?: string }
-type MemberMeta = { name: string }
+type MemberMeta = { name: string } // Nobody joins without a name
 type Message = { text: string }
 type Presence = { cursor?: { x: number; y: number } }
 
@@ -35,6 +31,8 @@ export async function onGetLobby() {
   return room
 }
 ```
+
+## 3. Join it from your page
 
 ```ts
 // Lobby.ts
@@ -49,9 +47,7 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Open the page in a second tab, and the first one prints `Alice hello` again.
-
-The four types describe your room. The <Link href="/shield#typescript-automatic">Telefunc plugin</Link> makes your server check what the browser sends against them. Here, nobody can join without a `name`.
+Open the page in a second tab. The first one prints `Alice hello` again.
 
 ## Show who's here
 
@@ -79,16 +75,15 @@ export function Members({ room }: { room: Lobby }) {
 }
 ```
 
-Read the list with `room.snapshot()` and follow it with `room.onChange()`. Someone who loses their connection stays in the list while Telefunc <Link href="/channel#reconnection">reconnects</Link>.
-
 ## Show everyone's cursor
 
-Use the `me` you got from `room.join()` to share the latest cursor position with `updatePresence()`:
+Share yours with `me.updatePresence()`, and draw the others:
 
 ```js
 // Board.js
 // Environment: client
 
+// Telefunc sends the newest position about 30 times a second
 board.addEventListener('pointermove', ({ clientX, clientY }) => {
   me.updatePresence({ cursor: { x: clientX, y: clientY } })
 })
@@ -99,11 +94,9 @@ room.onPresence((people) => {
 })
 ```
 
-Call it on every move: the room sends the latest value about 30 times a second. It works just as well for a selection, or for "Ana is typing".
-
 ## Decide what people can do{#control-who-can-join-and-post}
 
-A page can do only what you allow. In an app with accounts, join on the server, so that nobody can pretend to be someone else:
+Join on your server, and nobody can pretend to be someone else:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -126,13 +119,11 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-Check permissions with `identity`, which your server sets. Give the page `meta: true` only if it can choose its own details, both when it joins and when it changes them.
-
-Each <Link href="/room-methods#room-allow-permissions">permission</Link> can be `true` or a function that returns `true` to allow the action.
+See all <Link href="/room-methods#room-allow-permissions">permissions</Link>.
 
 ## Send a private message
 
-Add `send: true` to `Room.allow()`, then pick someone from the people in the room:
+Add `send: true` to `Room.allow()`. Then, on your page:
 
 ```ts
 // Lobby.ts
@@ -144,7 +135,7 @@ const other = room.getParticipants().find((p) => p.id !== me.id)
 if (other) await me.send(other, 'Shall we start?')
 ```
 
-To get an answer back, pass `{ ack: true }`. It's whatever the other side's `listen()` callback returns:
+Get an answer back with `{ ack: true }`:
 
 ```js
 // Game.js
@@ -172,11 +163,10 @@ import { Room } from '@telefunc/room'
 export async function onAnnounceWinner(roomId: string, userId: string) {
   if (!getContext().user?.isModerator) throw Abort()
   await Room.publish(roomId, { text: 'The match is over.' })
+  // To the person who joined with this identity
   await Room.send(roomId, { identity: userId }, { text: 'You won!' })
 }
 ```
-
-`identity` is the one your server gave to `room.join()`. The browser gets the messages in `room.subscribe()` and `me.listen()`, with `from` set to `null`.
 
 ## Keep the chat history
 
@@ -197,6 +187,7 @@ export async function onJoinChat(roomId: string) {
   const { user } = getContext()
   if (!user || !(await canRead(user, roomId))) throw Abort()
 
+  // `tail` keeps the messages that arrive while the history loads
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
   Room.allow(room, {
     publish: async (_from, message) => {
@@ -220,6 +211,7 @@ import { onJoinChat } from './Chat.telefunc'
 
 const { room, me, history } = await onJoinChat('general')
 
+// A message can be in the history and arrive too
 const messages = new Map(history.map((message) => [message.id, message]))
 render(messages)
 room.subscribe((message) => {
@@ -229,8 +221,6 @@ room.subscribe((message) => {
 
 await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 ```
-
-<Link href="/room-methods#tail">`tail: true`</Link> keeps the messages that arrive while the history loads, for up to a minute. One of them can be in the history too, which is why messages have an `id`.
 
 ## Remove someone
 
@@ -243,7 +233,7 @@ import { Room } from '@telefunc/room'
 
 export async function onRemove(roomId: string, userId: string) {
   if (!getContext().user?.isModerator) throw Abort()
-  await db.bans.insert({ roomId, userId })
+  await db.bans.insert({ roomId, userId }) // Check it in `canRead()`
   await Room.removeParticipant(roomId, { identity: userId, reason: 'Please be nice.' })
 }
 ```
@@ -259,18 +249,23 @@ me.onLeave((err) => {
 })
 ```
 
-To keep someone out, check the ban in `canRead()` before returning the room.
-
 ## Leave or close a room{#close-a-room}
 
-- **Leave:** `await me.leave()`, or close the tab.
-- **Close it for everyone:** `await Room.close('lobby')` on the server.
+```ts
+// Environment: client
 
-A room also closes by itself when nobody uses it. You can <Link href="/room-methods#timeouts">change how long that takes</Link>.
+await me.leave()
+```
+
+```ts
+// Environment: server
+
+await Room.close('lobby') // For everyone
+```
 
 ## Run a game or a bot on the server
 
-Use `Room.host()` to run a game on one server at a time. If that server stops, another one that called `Room.host()` for the room takes over.
+`Room.host()` runs it on one server at a time. If that server stops, another one takes over:
 
 ```ts ts-only
 // Game.telefunc.ts
@@ -297,6 +292,7 @@ function runGame(_room: Room, host: LocalParticipant<Partial<GameState>>) {
   const tick = setInterval(() => {
     host.publish(game.state(), { track: 'state', lossy: true })
   }, 50)
+  // What the next server starts with
   const save = setInterval(() => host.setMeta(game.state()), 1000)
   return () => {
     clearInterval(tick)
@@ -304,8 +300,6 @@ function runGame(_room: Room, host: LocalParticipant<Partial<GameState>>) {
   }
 }
 ```
-
-Save what the next server needs with `host.setMeta()`. Each run starts with `host.meta`, an empty object for a new game. Return a function to stop the timers when the run ends.
 
 ```ts
 // Game.ts
@@ -320,10 +314,6 @@ const me = await room.join()
 onKeyPress((key) => me.send(host.id, { key }))
 ```
 
-Players send moves to the same `host.id` whichever server runs the game. The `state` track carries the board, and `lossy: true` lets a slow player skip to the newest one.
-
-The host stays out of the participant list.
-
 ## Stream audio or video
 
 ```js
@@ -331,6 +321,7 @@ The host stays out of the participant list.
 // Environment: client
 
 encodeCamera((frame, isKeyframe) => {
+  // `lossy`: who falls behind skips to the newest. `retain`: who joins later starts with the last keyframe.
   me.publishBinary(frame, { track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe })
 })
 
@@ -339,11 +330,10 @@ room.subscribeBinary((frame, { from, meta }) => {
 }, { track: 'camera' })
 ```
 
-Someone who falls behind skips to the latest frame, and someone who joins later starts with the last keyframe, because of `retain`.
-
 ## Put it online
 
-On one server, there's nothing to set up. With several, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
+- **Several servers:** add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>.
+- **Cloudflare:** follow <Link href="/stream/cloudflare" />.
 
 ## See also
 

@@ -13,6 +13,7 @@ const uiFrameworks: Record<string, string[]> = {
   'React Router': ['React'],
   'Next.js': ['React'],
   Angular: ['Angular'],
+  Analog: ['Angular'],
   Vite: ['React', 'Vue', 'Solid', 'Svelte'],
 }
 

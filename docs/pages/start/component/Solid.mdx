@@ -25,7 +25,9 @@ export default function TodoList() {
       />
       <button>Add</button>
       <ul>
-        <For each={todos()}>{(todo) => <li>{todo.text}</li>}</For>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => <li>{todo.text}</li>}
+        </For>
       </ul>
     </form>
   )

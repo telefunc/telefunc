@@ -61,11 +61,7 @@ saveButton.onclick = async () => {
 }
 ```
 
-`download()` also takes a `File` or `Blob`, when you want to show the progress of one.
-
 ## Show the progress, and cancel
-
-What `download()` returns tells you how far it is:
 
 ```tsx
 // Video.tsx
@@ -81,7 +77,7 @@ const file = await video.saveToMemory()
 player.src = URL.createObjectURL(file)
 ```
 
-`total` is the `size` you gave on the server.
+`total` is the `size` you gave on the server. For the progress of a `File` or `Blob`, pass it to `download()` too.
 
 ## Choose where it goes
 
@@ -92,11 +88,9 @@ player.src = URL.createObjectURL(file)
 | `saveToOpfs(path?)` | [Storage of your site](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) that the user doesn't see | Large files your app uses again |
 | `stream()`, `bytes()`, `arrayBuffer()`, `text()`, `slice()` | Your code | Reading the content yourself |
 
-The three `saveTo…()` methods return the saved file. A download can be read once, so use that file when you need it again.
+The three `saveTo…()` methods return the saved file.
 
-`saveToDisk()` shows the browser's save dialog if it has one, and otherwise collects the file in memory first. For very large files, call `saveToDisk({ mode: 'opfs' })` on an HTTPS site: it collects them on the disk first. The other modes are `'picker'`, which throws without a dialog, and `'memory'`.
-
-As soon as the call returns, you can read the `type` and `size`. A `File`, or a stream with a `name`, also has its `name` and `lastModified`. A stream's `size` is 0 unless you pass it to `download()`. `loaded` is the number of bytes so far.
+A browser without a save dialog collects the file in memory first. For very large files, use `saveToDisk({ mode: 'opfs' })`, which collects it on the disk.
 
 {/*
 TODO/after-merge: remove & update TO-DO

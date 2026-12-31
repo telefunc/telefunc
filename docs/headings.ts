@@ -66,6 +66,11 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Database',
+    url: '/database',
+  },
+  {
+    level: 2,
     title: 'Who’s signed in?',
     url: '/authentication',
   },
@@ -73,7 +78,6 @@ const headings = [
     level: 2,
     title: 'Permissions',
     url: '/permissions',
-    sectionTitles: ['Write the check once'],
   },
   {
     level: 2,
@@ -152,7 +156,6 @@ const headings = [
     title: 'Rooms',
     url: '/room',
     sectionTitles: [
-      'Create and join a room',
       "Show who's here",
       "Show everyone's cursor",
       'Decide what people can do',

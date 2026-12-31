@@ -7,25 +7,33 @@ import SvelteComponent from './component/Svelte.mdx'
 <Tabs choice={'uiFrameworks'} hide={['Angular']} />
 
 :::Choice{#React}
-<ReactComponent />
+```shell
+npx astro add react --yes
+```
 
-If your app doesn't have React yet, run `npx astro add react`.
+<ReactComponent />
 :::
 
 :::Choice{#Vue}
-<VueComponent />
+```shell
+npx astro add vue --yes
+```
 
-If your app doesn't have Vue yet, run `npx astro add vue`.
+<VueComponent />
 :::
 
 :::Choice{#Solid}
-<SolidComponent />
+```shell
+npx astro add solid --yes
+```
 
-If your app doesn't have Solid yet, run `npx astro add solid`.
+<SolidComponent />
 :::
 
 :::Choice{#Svelte}
-<SvelteComponent />
+```shell
+npx astro add svelte --yes
+```
 
-If your app doesn't have Svelte yet, run `npx astro add svelte`.
+<SvelteComponent />
 :::

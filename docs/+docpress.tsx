@@ -88,6 +88,7 @@ const config: Config = {
         { name: 'React Router', icon: iconReactRouter, iconMono: true },
         { name: 'Next.js', icon: iconNext, iconMono: true },
         { name: 'Angular', icon: iconAngular, iconMono: true },
+        { name: 'Analog', icon: iconAngular, iconMono: true },
         { name: 'Vite', icon: iconVite, iconMono: true },
       ],
       default: 'Vike',

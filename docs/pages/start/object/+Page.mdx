@@ -1,6 +1,8 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Write your functions in one object, and give its type to your browser code. You don't need a plugin, and it works with every framework and every backend. If you know tRPC, you know this style: see <Link href="/trpc" />.
+Write your functions in one object, and give its type to your browser. It needs no plugin, and works with every framework and every backend.
+
+Coming from tRPC? See <Link href="/trpc" />.
 
 ## 1. Write your functions{#functions}
 
@@ -15,6 +17,7 @@ npm install telefunc zod
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
+// Your database, later
 const todos = [{ id: 1, text: 'Buy milk' }]
 
 async function onLoad() {
@@ -30,11 +33,11 @@ export const telefunctions = { onLoad, onNewTodo }
 export type Telefunctions = typeof telefunctions
 ```
 
-The array stands for your database. <Link href="/shield">`shield()`</Link> checks what the browser sends, with Zod, Valibot or ArkType.
+<Link href="/shield">`shield()`</Link> checks what the browser sends.
 
 ## 2. Create the client{#client}
 
-`api` has the same functions, with their types:
+Put it next to `telefunctions.ts`, in the folder with your app's code:
 
 ```ts ts-only
 // api.ts
@@ -45,8 +48,6 @@ import type { Telefunctions } from './telefunctions'
 
 export const api = createClient<Telefunctions>()
 ```
-
-Save both files in the folder with your app's code: `src/`, `app/` in React Router and Nuxt, `src/app/` in Angular, or the project's folder in Next.js and Vike.
 
 ## 3. Serve them{#serve}
 
@@ -99,7 +100,7 @@ export default defineEventHandler((event) => {
 })
 ```
 
-Nuxt renders your pages apart from this file, so give it `api` in a plugin:
+Let your pages call them while the server renders:
 
 ```ts
 // app/plugins/telefunc.server.ts
@@ -294,7 +295,7 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-Next.js serves this file at `/api/telefunc`, so tell the client:
+Give the client the address of this route:
 
 ```ts ts-only
 // api.ts
@@ -306,7 +307,7 @@ import type { Telefunctions } from './telefunctions'
 export const api = createClient<Telefunctions>({ url: '/api/telefunc' }) // [!code highlight]
 ```
 
-A Server Component calls the function itself:
+In a Server Component, call the function itself:
 
 ```tsx ts-only
 // app/page.tsx
@@ -333,7 +334,7 @@ export const serverRoutes: ServerRoute[] = [
 ]
 ```
 
-In your server, add this before the part that renders your pages:
+Answer the calls, before the part that renders your pages:
 
 ```ts ts-only
 // src/server.ts
@@ -356,9 +357,32 @@ app.use(async (req, res, next) => {
 ```
 :::
 
+:::Choice{id="Analog"}
+```ts ts-only
+// src/server/middleware/telefunc.ts
+// Environment: server
+
+import { defineEventHandler } from 'h3'
+import { Telefunc } from 'telefunc/node'
+import { api } from '../../app/api' // [!code highlight:2]
+import { telefunctions } from '../../app/telefunctions'
+
+const telefunc = new Telefunc({
+  telefunctions,
+  // On the server, api.onLoad() runs onLoad() without a request
+  client: api, // [!code highlight]
+})
+
+export default defineEventHandler(async ({ node: { req, res } }) => {
+  const isHandled = await telefunc.serve({ req, res })
+  return isHandled || undefined
+})
+```
+:::
+
 ### On a server of your own{#own-server}
 
-If your backend is an app of its own, put `telefunctions.ts` there and serve it there:
+Is your backend an app of its own? Put `telefunctions.ts` there, and serve it there:
 
 <Tabs choice={'runtime'} />
 
@@ -387,7 +411,7 @@ app.all('/_telefunc', async (c) => {
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-From the project root, run `node server/index.ts` and leave it running.
+Start it with `node server/index.ts`.
 :::
 
 :::Choice{#Express}
@@ -414,7 +438,7 @@ app.all('/_telefunc', async (req, res, next) => {
 app.listen(3000)
 ```
 
-From the project root, run `node server/index.ts` and leave it running.
+Start it with `node server/index.ts`.
 :::
 
 :::Choice{#Bun}
@@ -437,7 +461,7 @@ Bun.serve({
 })
 ```
 
-From the project root, run `bun server/index.ts` and leave it running.
+Start it with `bun server/index.ts`.
 :::
 
 :::Choice{#Deno}
@@ -456,7 +480,7 @@ Deno.serve({ port: 3000 }, async (request, info) => {
 })
 ```
 
-From the project root, run `deno run --allow-net --allow-env server/index.ts` and leave it running.
+Start it with `deno run --allow-net --allow-env server/index.ts`.
 :::
 
 :::Choice{#Cloudflare}
@@ -479,10 +503,10 @@ export default {
 }
 ```
 
-Keep `server/index.ts` as your Worker. Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, and import `'./server/index.ts'` in `cloudflare.config.ts`.
+Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, with `./server/index.ts` as your Worker.
 :::
 
-Your frontend imports only the type:
+In your frontend, import only the type:
 
 ```ts ts-only
 // src/api.ts
@@ -494,7 +518,7 @@ import type { Telefunctions } from '../server/telefunctions' // [!code highlight
 export const api = createClient<Telefunctions>()
 ```
 
-If your frontend has a dev server of its own, let it forward the calls to your server. With Vite:
+Let your frontend's dev server pass the calls on, for example Vite's:
 
 ```ts
 // vite.config.ts
@@ -678,11 +702,34 @@ export class TodoList {
 ```
 :::
 
-Show `<TodoList />` on one of your pages. Next, <Link href="/authentication">tell your functions who's signed in</Link>.
+Show `<TodoList />` on a page, start your app and add a to-do. Reload the page: it's still there.
+
+## Follow the other guides{#guides}
+
+They write functions in `.telefunc.ts` files. Yours go into the object, and you call them with `api`:
+
+```ts ts-only
+// In a guide
+export async function onDeleteTodo(id: number) {
+  await deleteTodo(id)
+}
+await onDeleteTodo(1)
+```
+
+```ts ts-only
+// In your app
+const onDeleteTodo = shield(z.number(), async (id) => {
+  await deleteTodo(id)
+})
+export const telefunctions = { onLoad, onNewTodo, onDeleteTodo }
+await api.onDeleteTodo(1)
+```
+
+Next, <Link href="/authentication">tell your functions who's signed in</Link>.
 
 ## Add-on packages
 
-Import an add-on, such as `@telefunc/room`, once on each side:
+Import `@telefunc/room` and the other add-ons once on each side:
 
 ```ts ts-only
 // telefunctions.ts

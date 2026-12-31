@@ -1,18 +1,12 @@
 import { Link } from '@gemstack/docpress'
 
-Your functions run on a server, and your app calls them with `createClient()`. No build plugin is needed.
+Your functions run on a server, and your app calls them with <Link href="/createClient">`createClient()`</Link>.
 
-## 1. Install Telefunc
+## 1. Create an app
 
-In your app:
-
-```bash
-npm install telefunc
-```
-
-On your server, which uses [Hono](https://hono.dev) here:
-
-```bash
+```shell
+npx create-expo-app@latest my-app --template blank-typescript
+cd my-app
 npm install telefunc hono @hono/node-server zod
 ```
 
@@ -48,11 +42,11 @@ app.all('/_telefunc', async (c) => {
 serve({ fetch: app.fetch, port: 3000 })
 ```
 
-From the project root, run `node server/index.ts` and leave it running.
+```shell
+node server/index.ts
+```
 
 ## 3. Call them from your app
-
-Pass the full URL of your server. While you develop on a phone, that's your computer's address on your network, because `localhost` is the phone itself:
 
 ```tsx ts-only
 // App.tsx
@@ -63,6 +57,7 @@ import { Text, View } from 'react-native'
 import { createClient } from 'telefunc/client'
 import type { Telefunctions } from './server'
 
+// Your computer's address in your network
 const api = createClient<Telefunctions>({ url: 'http://192.168.1.20:3000/_telefunc' })
 
 export default function App() {
@@ -79,6 +74,12 @@ export default function App() {
 }
 ```
 
-### Next
+In a second terminal:
 
-<Link href="/permissions" />
+```shell
+npx expo start
+```
+
+Open the app on your phone. It shows "Buy milk".
+
+Next, <Link href="/start/object#guides">follow the other guides</Link>.
