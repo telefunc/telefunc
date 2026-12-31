@@ -73,6 +73,8 @@ class ClientBroadcast<T = unknown, Publish = T> extends ClientChannel {
    *    server for; it gets each payload as it
    *  arrived. */
   _subscribeLocal<K extends BroadcastKind>(kind: K, callback: BroadcastListenerByKind<T>[K]): () => void {
+    // A room and its participants count as connected from the moment the server returns them.
+    this.lifecycle.markConnectedByResponse()
     return this.subscribers[kind].add(callback)
   }
 

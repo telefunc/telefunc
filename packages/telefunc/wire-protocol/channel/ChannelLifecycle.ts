@@ -63,7 +63,6 @@ type Ending =
 type ChannelLifecycleOptions = {
   owner: ChannelLifecycleOwner
   side: EndingSide
-  connected?: true
   /** How long the other end's frames may take to arrive across reconnects. */
   reconnectWindowMs: () => number
   /** Reports what a callback throws or rejects with, other than `Abort` before the end and the channel's own end. */
@@ -89,7 +88,7 @@ class ChannelLifecycle {
   private reconnectListeners = new Listeners<() => void>()
   private changeListeners = new Listeners<() => void>()
   /** `connected` and `stopped` as the change callbacks last heard of them. */
-  private toldConnected: boolean
+  private toldConnected = false
   private toldStopped = false
   /** Undefined until the first open, unless the response already established the connection. */
   private isConnected: boolean | undefined
@@ -125,13 +124,17 @@ class ChannelLifecycle {
     return this.closedDeferred.promise
   }
 
-  constructor({ owner, side, connected, reconnectWindowMs, reportError }: ChannelLifecycleOptions) {
+  constructor({ owner, side, reconnectWindowMs, reportError }: ChannelLifecycleOptions) {
     this.owner = owner
     this.reportError = reportError
     this.side = side
-    this.isConnected = connected
-    this.toldConnected = this.connected
     this.reconnectWindowMs = reconnectWindowMs
+  }
+
+  markConnectedByResponse(): void {
+    if (this.isConnected !== undefined) return
+    this.isConnected = true
+    this.toldConnected = true
   }
 
   get connected(): boolean {

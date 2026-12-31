@@ -126,7 +126,6 @@ async function reviveResponse(
       return new ClientBroadcast({
         channelId: opts.channelId,
         key: opts.key,
-        connected: opts.connected,
         maxFrameBytes: opts.maxFrameBytes,
         connection,
       })
