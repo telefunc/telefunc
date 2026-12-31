@@ -6,10 +6,6 @@ import { demos } from '../../../components/LiveDemo/demos'
 const apps = [demos.whiteboard, demos.kanban, demos.drawingGame, demos.pairProgramming]
 const themes: ('light' | 'dark')[] = ['light', 'dark']
 
-const AV1 = 'video/mp4; codecs="av01.0.09M.10"'
-/** Safari plays AV1 only where the chip decodes it. */
-const HEVC = 'video/mp4; codecs="hvc1.2.4.L123.B0"'
-
 function Screencasts() {
   const ref = useRef<HTMLUListElement>(null)
   useEffect(() => {
@@ -30,6 +26,7 @@ function Screencasts() {
                     loading="lazy"
                   />
                   <video
+                    src={app.video[theme]}
                     preload="none"
                     muted
                     playsInline
@@ -37,10 +34,7 @@ function Screencasts() {
                     onPlaying={(event) => {
                       event.currentTarget.style.opacity = '1'
                     }}
-                  >
-                    <source src={app.video[theme].av1} type={AV1} />
-                    <source src={app.video[theme].hevc} type={HEVC} />
-                  </video>
+                  />
                 </div>
               ))}
             </div>
@@ -58,18 +52,30 @@ function Screencasts() {
   )
 }
 
-/** The videos of the hidden theme are never in view. */
+/** Each video plays while it's in view, and loads a bit before. Those of the hidden theme are never in view. */
 function playInView(list: HTMLUListElement) {
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!(target instanceof HTMLVideoElement)) continue
-        if (isIntersecting) void target.play().catch(() => {})
-        else target.pause()
-      }
-    },
-    { rootMargin: '200px 0px' },
-  )
-  for (const video of list.querySelectorAll('video')) observer.observe(video)
-  return () => observer.disconnect()
+  const near = watch('400px', (video, isNear) => {
+    if (isNear) video.preload = 'auto'
+  })
+  const inView = watch('0px', (video, isInView) => {
+    if (isInView) void video.play().catch(() => {})
+    else video.pause()
+  })
+  for (const video of list.querySelectorAll('video')) {
+    near.observe(video)
+    inView.observe(video)
+  }
+  return () => {
+    near.disconnect()
+    inView.disconnect()
+  }
+}
+
+function watch(margin: string, update: (video: HTMLVideoElement, isInside: boolean) => void) {
+  const observer = (entries: IntersectionObserverEntry[]) => {
+    for (const { target, isIntersecting } of entries) {
+      if (target instanceof HTMLVideoElement) update(target, isIntersecting)
+    }
+  }
+  return new IntersectionObserver(observer, { rootMargin: `${margin} 0px` })
 }
