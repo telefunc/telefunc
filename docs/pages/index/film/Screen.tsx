@@ -59,6 +59,7 @@ function Board({ scene, actions, isCopy }: Props) {
           <div
             key={id}
             className="card"
+            data-card={id}
             role="button"
             tabIndex={Number(isCopy) * -1}
             data-lifted={lift > 0.05}
@@ -92,7 +93,10 @@ function Sheet({ scene, actions, isCopy }: Props) {
     transform: `translate(${lerp(10, 28, progress)}px, ${lerp(21, 38, progress)}px) scale(${lerp(0.5, 1, progress)})`,
   }
   const closeWithKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') actions.close(viewer, event)
+    if (event.key !== 'Escape') return
+    actions.close(viewer, event)
+    const body = event.currentTarget.closest('.screen-body')
+    body?.querySelector<HTMLElement>(`[data-card=${id}]`)?.focus({ preventScroll: true })
   }
   return (
     <div

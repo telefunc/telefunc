@@ -508,6 +508,11 @@
   .film-picture {
     padding: 8px;
   }
+  /* Between the screens */
+  .landing .film-pause {
+    top: calc(50% - 22px);
+    right: 8px;
+  }
   .screens {
     --scale: 0.75;
     --gap: 52px;
