@@ -136,11 +136,11 @@ class Sends {
         if (!unanswered && error instanceof NotRunError) {
           for (const item of batch) item.firstError ??= error
           this.waiting.unshift(...batch)
-          const left = this.expire(outage)
+          const left = this.expire(outage, error)
           if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
           return
         }
-        this.expire(outage)
+        this.expire(outage, error)
         // Postgres may have committed the statement. Only the same batch number can recover its answers.
         unanswered ??= error
         const until = Math.min(...batch.map((item) => item.until ?? outage.expiresAt(item.madeAt)))
@@ -151,10 +151,12 @@ class Sends {
     }
   }
 
-  private expire(outage: Outage): number {
+  private expire(outage: Outage, error: BackendError): number {
     const now = performance.now()
     let next = Infinity
     this.waiting = this.waiting.filter((item) => {
+      // A busy Postgres refused only the messages it was sent.
+      if (error.code === 'unavailable' && !item.firstError) return true
       const until = item.until ?? outage.expiresAt(item.madeAt)
       if (until > now) {
         if (item.firstError) next = Math.min(next, until)

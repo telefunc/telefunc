@@ -56,6 +56,18 @@ for (const { host, version } of stores) {
       expect(query).toHaveBeenCalledTimes(1)
     })
 
+    it('sends what waits behind a publish that a busy Postgres refused', async () => {
+      config.broadcast = { reconnectTimeout: 0 }
+      const server = backend(pool(host))
+      const busy = Object.assign(new Error('lock timeout'), { code: '55P03' })
+      vi.spyOn(server.connection, 'query').mockRejectedValueOnce(failure(busy))
+      const room = { name: 'chat', channels: ['chat'], kind: 'text' as const, lossy: false }
+      const refused = server.sends.send(room, 'x'.repeat(1024 * 1024), true)
+      const weather = server.publish({ key: 'weather', kind: 'text' }, 'sunny')
+      await expect(refused).rejects.toMatchObject({ code: 'unavailable' })
+      await expect(weather).resolves.toMatchObject({ seq: expect.any(Number) })
+    })
+
     it('keeps the previous message in replay when Postgres refuses its replacement', async () => {
       config.broadcast = { maxKeyMemory: 2048 }
       const app = pool(host)
