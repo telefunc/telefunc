@@ -1,23 +1,46 @@
 export { useHand }
 export type { Actions }
 
-import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type SyntheticEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Hand } from './hand'
 import type { CardId, Person, Scene } from './scene'
 
 /** How long the visitor can stay still before the film goes on, in ms */
-const IDLE = 15_000
+const IDLE = 20_000
 const IDLE_OUTSIDE = 2500
+/** How long everything takes to go back to its place, in ms */
+const SETTLE = 900
 
-type Options = { begin: () => { time: number; scenes: Scene[] }; end: () => void }
+/** Columns and rows */
+const ways: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
+
+type Options = { begin: () => { time: number; scenes: Scene[] }; end: (time: number) => void }
 type Actions = {
   grab(person: Person, id: CardId, event: PointerEvent): void
   move(person: Person, event: PointerEvent): void
   release(): void
+  cancel(): void
+  touch(event: SyntheticEvent): void
   leave(): void
-  close(person: Person): void
+  close(person: Person, event: SyntheticEvent): void
+  edit(person: Person, event: MouseEvent): void
   write(person: Person, line: number, input: HTMLInputElement): void
-  ask(): void
+  ask(event: MouseEvent): void
+  press(person: Person, id: CardId, event: KeyboardEvent): void
 }
 
 /** Gives the app into the visitor's hands when they touch it, and back when they have left */
@@ -27,22 +50,32 @@ function useHand({ begin, end }: Options) {
   const [isRunning, setIsRunning] = useState(false)
   const used = useRef(0)
   const isInside = useRef(false)
+  /** The film's time, until the visitor has done something */
+  const startedAt = useRef<number>(undefined)
   const latest = useRef({ begin, end })
   latest.current = { begin, end }
 
   useEffect(() => {
     if (!isRunning) return
+    const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
       let idle = IDLE_OUTSIDE
       if (isInside.current) idle = IDLE
-      if (now - used.current > idle) {
+      const left = now - used.current - idle
+      if (left > SETTLE) {
         hand.current = undefined
         setIsRunning(false)
-        latest.current.end()
+        latest.current.end(0)
         return
       }
-      hand.current?.step(Math.min(0.05, (now - last) / 1000))
+      if (hand.current) {
+        if (left > 0) hand.current.reset()
+        // Without motion, everything is at its place at once
+        let passed = Math.min(0.05, (now - last) / 1000)
+        if (isStill) passed = 1
+        hand.current.step(passed)
+      }
       last = now
       setFrame(now)
       frame = requestAnimationFrame(play)
@@ -51,10 +84,12 @@ function useHand({ begin, end }: Options) {
   }, [isRunning])
 
   const actions = useMemo((): Actions => {
-    const take = (event: PointerEvent) => {
+    const take = (event: SyntheticEvent) => {
+      used.current = performance.now()
       const body = getBody(event)
       if (!hand.current) {
         const { time, scenes } = latest.current.begin()
+        startedAt.current = time
         hand.current = new Hand(time, body.clientWidth, scenes)
         setIsRunning(true)
       }
@@ -62,20 +97,39 @@ function useHand({ begin, end }: Options) {
     }
     const use = () => {
       used.current = performance.now()
+      startedAt.current = undefined
       return hand.current
     }
     return {
       grab(person, id, event) {
-        use()
         getBody(event).setPointerCapture(event.pointerId)
         take(event).grab(person, id, ...getPlace(event))
       },
-      move: (person, event) => use()?.move(person, ...getPlace(event)),
+      move(person, event) {
+        used.current = performance.now()
+        hand.current?.move(person, ...getPlace(event))
+      },
       release: () => use()?.release(),
+      cancel() {
+        hand.current?.cancel()
+        // The visitor scrolls the page: the film goes on where it was
+        if (startedAt.current === undefined) return
+        hand.current = undefined
+        setIsRunning(false)
+        latest.current.end(startedAt.current)
+      },
+      touch: (event) => void take(event),
       leave: () => use()?.leave(),
-      close: (person) => use()?.closeCard(person),
+      close: (person, event) => take(event).closeCard(person),
+      edit: (person, event) => take(event).edit(person, getPlace(event)[1]),
       write: (person, line, input) => use()?.write(person, line, input.value, input.selectionEnd ?? input.value.length),
-      ask: () => use()?.ask(),
+      ask: (event) => take(event).ask(),
+      press(person, id, event) {
+        if (event.key === 'Enter') take(event).openCard(person, id)
+        const way = ways[event.key]
+        if (way) take(event).push(person, id, ...way)
+        if (way || event.key === 'Enter') event.preventDefault()
+      },
     }
   }, [])
 
@@ -85,18 +139,22 @@ function useHand({ begin, end }: Options) {
     onPointerEnter: () => {
       isInside.current = true
     },
-    onPointerLeave: () => {
-      isInside.current = false
+    onPointerLeave: ({ pointerType }: PointerEvent) => {
+      // A finger leaves with each tap
+      isInside.current = pointerType !== 'mouse'
       used.current = performance.now()
     },
   }
 }
 
-function getBody({ currentTarget }: PointerEvent) {
-  return currentTarget.closest('.screen-body') as HTMLElement
+function getBody({ currentTarget }: SyntheticEvent) {
+  return (currentTarget as Element).closest('.screen-body') as HTMLElement
 }
 
-function getPlace(event: PointerEvent): [x: number, y: number] {
-  const { left, top } = getBody(event).getBoundingClientRect()
-  return [event.clientX - left, event.clientY - top]
+function getPlace(event: MouseEvent): [x: number, y: number] {
+  const body = getBody(event)
+  const { left, top, width } = body.getBoundingClientRect()
+  // The screens are smaller on a phone
+  const scale = width / body.offsetWidth
+  return [(event.clientX - left) / scale, (event.clientY - top) / scale]
 }

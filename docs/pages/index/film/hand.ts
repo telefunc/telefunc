@@ -1,8 +1,8 @@
 export { Hand }
 
 import type { Signal } from './field'
-import { getNearestSlot, getSlot, places, toPixels } from './places'
-import { type CardId, type Order, type Person, type Scene, cards, getRows } from './scene'
+import { type Point, getNearestSlot, getSlot, inCard, places, toPixels } from './places'
+import { type CardId, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'
 import { clamp } from './time'
 
@@ -10,29 +10,33 @@ import { clamp } from './time'
 const HELD = 60
 const MOVING = 17
 const MIRRORED = 34
+const OPENS = 11
 const CLICK_DISTANCE = 5
 /** How far a card that is let go flies on, in seconds of its speed */
 const THROW = 0.14
 const NEVER = 1e6
 
-type Body = { x: number; y: number; vx: number; vy: number; lift: number; tilt: number }
-type Grip = { person: Person; id: CardId; dx: number; dy: number; distance: number }
+type Spring = { at: number; speed: number }
+type Body = { x: Spring; y: Spring; lift: number; tilt: number }
+type Grip = { person: Person; id: CardId; dx: number; dy: number; distance: number; before: Order }
 
 /** The app in a visitor's hands. It goes on from the film, and shows the same scenes. */
 class Hand {
   time = 0
   signals: Signal[] = []
-  isTyping = false
   private order: Order
   private openId: CardId = 'notes'
   private isOpen: boolean
-  private open = [0, 0]
+  private open: Spring[]
+  private signUps: Scene['signUps']
   private lines: Record<string, string[]> = {}
   private caret: { person: Person; line: number; at: number } | undefined
   private askedAt = NEVER
+  private answer: string | undefined
   private grip: Grip | undefined
   private pointer: { person: Person; x: number; y: number; isDown: boolean } | undefined
   private bodies: Record<CardId, Body>[]
+  private landed: { person: Person; id: CardId; at: number } | undefined
   private lastSignal = 0
 
   constructor(
@@ -43,14 +47,16 @@ class Hand {
     const { order, isOpen, lines, isAsked } = getFilmState(filmTime)
     this.order = order
     this.isOpen = isOpen
-    this.open = scenes.map(({ open }) => open.progress)
+    this.open = scenes.map(({ open }) => ({ at: open.progress, speed: 0 }))
+    this.signUps = scenes[0].signUps
     this.lines.notes = lines
     if (isAsked) this.askedAt = 0
     if (isAsked) this.time = filmTime - ASKED
     this.bodies = scenes.map((scene) => {
       const all = cards.map(({ id }) => {
         const { place, lift, tilt } = scene.cards[id]
-        return [id, { ...toPixels(place, width), vx: 0, vy: 0, lift, tilt }]
+        const { x, y } = toPixels(place, width)
+        return [id, { x: { at: x, speed: 0 }, y: { at: y, speed: 0 }, lift, tilt }]
       })
       return Object.fromEntries(all) as Record<CardId, Body>
     })
@@ -58,7 +64,7 @@ class Hand {
 
   grab(person: Person, id: CardId, x: number, y: number) {
     const body = this.bodies[person][id]
-    this.grip = { person, id, dx: x - body.x, dy: y - body.y, distance: 0 }
+    this.grip = { person, id, dx: x - body.x.at, dy: y - body.y.at, distance: 0, before: this.order }
     this.pointer = { person, x, y, isDown: true }
   }
 
@@ -67,7 +73,7 @@ class Hand {
     this.pointer = { person, x, y, isDown: this.grip !== undefined }
     if (!this.grip || !before) return
     this.grip.distance += Math.hypot(x - before.x, y - before.y)
-    this.send(person, y, 58, 0.16)
+    this.send(person, { w: 0, x, y }, 58, 0.16)
     this.put(this.grip.id, x - this.grip.dx, y - this.grip.dy)
   }
 
@@ -85,9 +91,43 @@ class Hand {
     pointer.isDown = false
     if (grip.distance < CLICK_DISTANCE) return this.openCard(grip.person, grip.id)
     // A card that is thrown flies on
-    const { x, y, vx, vy } = this.bodies[grip.person][grip.id]
-    this.put(grip.id, x + THROW * vx, y + THROW * vy)
-    this.send(grip.person, pointer.y, 150)
+    const { x, y } = this.bodies[grip.person][grip.id]
+    this.put(grip.id, x.at + THROW * x.speed, y.at + THROW * y.speed)
+    this.land(grip.person, grip.id)
+  }
+
+  /** The page scrolls instead */
+  cancel() {
+    if (this.grip) this.order = this.grip.before
+    this.grip = undefined
+  }
+
+  /** Everything goes back to where the film starts */
+  reset() {
+    this.order = OPENING
+    this.isOpen = false
+    this.caret = undefined
+    this.pointer = undefined
+    this.signUps = { ...getSignUps(0), opened: this.signUps.opened }
+  }
+
+  /** Moves a card by columns and rows, for the keyboard */
+  push(person: Person, id: CardId, columns: number, rows: number) {
+    const { column, row } = this.getSlotOf(id)
+    const { x, y } = toPixels(getSlot(column + columns, row + rows), this.width)
+    this.put(id, x, y)
+    this.land(person, id)
+  }
+
+  private getSlotOf(id: CardId) {
+    const column = this.order.findIndex((column) => column.includes(id))
+    return { column, row: this.order[column].indexOf(id) }
+  }
+
+  private land(person: Person, id: CardId) {
+    this.landed = { person, id, at: this.time }
+    const { column, row } = this.getSlotOf(id)
+    this.send(person, inCard(column, row), 150)
   }
 
   leave() {
@@ -103,34 +143,41 @@ class Hand {
     let line = this.lines[id].length - 1
     if (empty !== -1) line = empty
     this.caret = { person, line, at: this.lines[id][line].length }
-    this.send(person, 60, 150)
+    this.send(person, places.margin, 150)
   }
 
   closeCard(person: Person) {
     this.isOpen = false
     this.caret = undefined
-    this.isTyping = false
-    this.send(person, 60, 150)
+    this.send(person, places.margin, 150)
+  }
+
+  /** Puts the caret at the end of the line that is at `y` */
+  edit(person: Person, y: number) {
+    const line = places.lines.findIndex((top) => y > top - 6 && y < top + 32)
+    const isThere = this.caret?.person === person && this.caret.line === line
+    if (line === -1 || isThere) return
+    this.caret = { person, line, at: this.lines[this.openId][line].length }
   }
 
   write(person: Person, line: number, text: string, at: number) {
     this.lines[this.openId][line] = text
     this.caret = { person, line, at }
-    this.isTyping = true
-    this.send(person, places.lines[line], 46, 0.12)
+    this.send(person, { w: 0.3, x: 0, y: places.lines[line] + 13 }, 17, 0.12)
   }
 
   ask() {
     const isAnswering = this.time > this.askedAt && this.time - this.askedAt < 5
-    if (isAnswering === false) this.askedAt = this.time
+    if (isAnswering) return
+    this.askedAt = this.time
+    this.answer = summarize(this.lines[this.openId])
   }
 
-  /** Goes on by some seconds. The springs are exact, so they look the same at any frame rate. */
+  /** Goes on by some seconds */
   step(seconds: number) {
     this.time += seconds
-    this.open = this.open.map((progress) => {
-      return progress + (Number(this.isOpen) - progress) * (1 - Math.exp(-9 * seconds))
-    })
+    for (const open of this.open) chase(open, Number(this.isOpen), OPENS, seconds)
+    this.signUps = { ...this.signUps, bump: 0, opened: this.signUps.opened * Math.exp(-9 * seconds) }
     for (const { id, column, row } of getRows(this.order)) {
       const slot = toPixels(getSlot(column, row), this.width)
       const { grip } = this
@@ -144,9 +191,13 @@ class Hand {
           stiffness = HELD
           if (viewer !== grip.person) stiffness = MIRRORED
         }
-        chase(body, target, stiffness, seconds)
-        const tilt = clamp(Math.abs(body.vx) / 900) * Math.sign(body.vx) * 5
-        body.lift += (Number(isHeld) - body.lift) * (1 - Math.exp(-14 * seconds))
+        chase(body.x, target.x, stiffness, seconds)
+        chase(body.y, target.y, stiffness, seconds)
+        const tilt = clamp(Math.abs(body.x.speed) / 900) * Math.sign(body.x.speed) * 5
+        // It reacts to the hand before it moves
+        let lift = Number(isHeld)
+        if (grip?.id === id && isHeld === false) lift = 0.4
+        body.lift += (lift - body.lift) * (1 - Math.exp(-20 * seconds))
         body.tilt += (tilt * body.lift - body.tilt) * (1 - Math.exp(-12 * seconds))
       }
     }
@@ -155,20 +206,22 @@ class Hand {
   getScene(viewer: Person): Scene {
     const all = cards.map(({ id }) => {
       const { x, y, lift, tilt } = this.bodies[viewer][id]
-      return [id, { place: { w: 0, x, y }, lift, tilt }]
+      let received = 0
+      if (this.landed?.id === id && this.landed.person !== viewer)
+        received = 1 - clamp((this.time - this.landed.at) / 0.7)
+      return [id, { place: { w: 0, x: x.at, y: y.at }, lift, tilt, received }]
     })
-    const ai = getAi(this.time - this.askedAt + ASKED)
     return {
       viewer,
       cards: Object.fromEntries(all) as Scene['cards'],
-      open: { id: this.openId, progress: this.open[viewer] },
+      open: { id: this.openId, progress: this.open[viewer].at },
       lines: (this.lines[this.openId] ?? []).map((text, line) => {
         const { caret } = this
         if (caret?.line !== line) return { text }
-        return { text, caret: { person: caret.person, at: caret.at, isBlinking: false } }
+        return { text, caret: { ...caret, isNamed: true } }
       }),
-      ai,
-      signUps: getSignUps(0),
+      ai: getAi(this.time - this.askedAt + ASKED, this.answer),
+      signUps: this.signUps,
       pointers: this.getPointers(viewer),
       isInHand: true,
     }
@@ -182,23 +235,25 @@ class Hand {
     return [{ person: pointer.person, place: { w: 0, x, y }, isDown, opacity: 1 }]
   }
 
-  private send(person: Person, y: number, reach: number, pause = 0) {
+  private send(person: Person, place: Point, reach: number, pause = 0) {
     if (this.time - this.lastSignal < pause) return
     this.lastSignal = this.time
     this.signals = this.signals.filter(({ at }) => this.time - at < 2)
-    this.signals.push({ at: this.time, from: person, y, reach })
+    this.signals.push({ at: this.time, from: person, place, reach })
   }
 }
 
-/** One step of a spring that doesn't bounce */
-function chase(body: Body, target: { x: number; y: number }, stiffness: number, seconds: number) {
+/** The first sentence of each line */
+function summarize(lines: string[]) {
+  const sentences = lines.map((line) => line.split(/(?<=[.!?])\s/)[0])
+  return sentences.filter((sentence) => sentence !== '').join(' ')
+}
+
+/** One step of a spring that doesn't bounce. It's exact, so it looks the same at any frame rate. */
+function chase(spring: Spring, target: number, stiffness: number, seconds: number) {
   const decay = Math.exp(-stiffness * seconds)
-  const x = body.x - target.x
-  const y = body.y - target.y
-  const pushX = (body.vx + stiffness * x) * seconds
-  const pushY = (body.vy + stiffness * y) * seconds
-  body.vx = (body.vx - stiffness * pushX) * decay
-  body.vy = (body.vy - stiffness * pushY) * decay
-  body.x = target.x + (x + pushX) * decay
-  body.y = target.y + (y + pushY) * decay
+  const distance = spring.at - target
+  const push = (spring.speed + stiffness * distance) * seconds
+  spring.speed = (spring.speed - stiffness * push) * decay
+  spring.at = target + (distance + push) * decay
 }

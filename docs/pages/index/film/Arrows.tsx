@@ -17,5 +17,5 @@ function Arrows({ time, signals }: { time: number; signals: Signal[] }) {
   }, [])
   useEffect(() => field.current?.draw(), [time])
 
-  return <canvas ref={ref} className="arrows" />
+  return <canvas ref={ref} className="arrows" aria-hidden="true" />
 }

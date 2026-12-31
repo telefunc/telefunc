@@ -3,6 +3,7 @@ export { HowItWorks }
 import React, { type ReactNode, useRef } from 'react'
 import { Arrows } from '../film/Arrows'
 import type { Signal } from '../film/field'
+import { PauseButton } from '../film/PauseButton'
 import { clamp, glide, spring } from '../film/time'
 import { useTime } from '../film/useTime'
 import './how.css'
@@ -18,25 +19,24 @@ const RUNS = 1.6
 const READS = 2.1
 const ANSWERED = 3
 const SHOWN = 3.35
-const signals: Signal[] = [
-  { at: 0.95, from: 0, y: getMiddle(2), reach: 110 },
-  { at: 1.1, from: 0, y: getMiddle(2), reach: 70 },
-  { at: ANSWERED, from: 1, y: getMiddle(2), reach: 110 },
-  { at: ANSWERED + 0.15, from: 1, y: getMiddle(2), reach: 70 },
-]
 
 const todos = ['Reply to Maria', 'Order new chairs', 'Send the invoice']
+const signals: Signal[] = [
+  { at: CALLED + 0.15, from: 0, place: { w: 0.5, x: 0, y: FIRST_LINE + 2.5 * LINE }, reach: 80 },
+  // Each row goes to the browser by itself
+  ...todos.map((_, i): Signal => ({ at: getLeaving(i), from: 1, place: { w: 0.5, x: 0, y: 176 + 41 * i }, reach: 20 })),
+]
 
 /** One call, from the browser to the server and back */
 function HowItWorks() {
   const ref = useRef<HTMLDivElement>(null)
-  const [time] = useTime(ref, { start: 0, still: STILL, length: LENGTH })
+  const { time, isPaused, toggle } = useTime(ref, { start: 0, still: STILL, length: LENGTH })
   const light = Math.min(1, clamp((LENGTH - time) / 0.5))
   return (
     <div className="film">
       <div ref={ref} className="film-picture">
         <Arrows time={time} signals={signals} />
-        <div className="screens">
+        <div className="screens how">
           <Side name="In the browser" file="Todos.tsx">
             <Line>
               <b>import</b> {'{ onLoad }'} <b>from</b> <q>'./Todos.telefunc'</q>
@@ -47,7 +47,7 @@ function HowItWorks() {
             </Line>
             <ul className="page-rows">
               {todos.map((todo, i) => {
-                const shown = spring(time - SHOWN - 0.13 * i, 13) * light
+                const shown = spring(time - getLeaving(i) - 0.2, 13) * light
                 return (
                   <li key={todo} style={{ opacity: shown, transform: `translateX(${28 * (1 - shown)}px)` }}>
                     {todo}
@@ -69,7 +69,7 @@ function HowItWorks() {
               {todos.map((todo, i) => (
                 <li
                   key={todo}
-                  style={{ ['--glow' as string]: getGlow(time, READS + 0.15 + 0.12 * i, ANSWERED).toFixed(3) }}
+                  style={{ ['--glow' as string]: getGlow(time, READS + 0.15 + 0.12 * i, getLeaving(i)).toFixed(3) }}
                 >
                   <span>{i + 1}</span>
                   {todo}
@@ -79,6 +79,7 @@ function HowItWorks() {
           </Side>
         </div>
       </div>
+      <PauseButton isPaused={isPaused} onClick={toggle} />
     </div>
   )
 }
@@ -108,6 +109,7 @@ function getGlow(time: number, from: number, to: number) {
   return glide((time - from) / 0.25) - glide((time - to) / 0.6)
 }
 
-function getMiddle(line: number) {
-  return FIRST_LINE + (line + 0.5) * LINE
+/** When a row leaves the database */
+function getLeaving(i: number) {
+  return ANSWERED + 0.16 * i
 }

@@ -1,0 +1,48 @@
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* On a laptop and on a phone, the first view shows both screens of the film */
+  padding: clamp(18px, 4.6vh, 76px) 0 clamp(22px, 4vh, 56px);
+  text-align: center;
+}
+.hero h1 {
+  max-width: 10.6em;
+  font-size: clamp(34px, min(8.6vw, 7.4vh), 72px);
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+.hero p {
+  max-width: 36em;
+  margin-top: clamp(12px, 2vh, 24px);
+  font-size: clamp(16px, 1.45vw, 20px);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.landing .action {
+  --base: var(--ink);
+  margin-top: clamp(18px, 2.8vh, 34px);
+  padding: 0 26px;
+  border-radius: 13px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 50px;
+  color: var(--ink);
+  background: var(--brand);
+  box-shadow: inset 0 0 0 1.5px var(--ink), 0 4px 0 var(--base);
+  transition: transform 120ms var(--dp-ease-out), box-shadow 120ms
+    var(--dp-ease-out);
+}
+:root.dark .landing .action {
+  --base: #a08a00;
+}
+@media (hover: hover) {
+  .landing .action:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 0 0 1.5px var(--ink), 0 5px 0 var(--base);
+  }
+}
+.landing .action:active {
+  transform: translateY(3px);
+  box-shadow: inset 0 0 0 1.5px var(--ink), 0 1px 0 var(--base);
+}

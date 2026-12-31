@@ -2,8 +2,10 @@ export { Page }
 
 import React from 'react'
 import { Film } from './film/Film'
+import { Hero } from './hero/Hero'
 import { HowItWorks } from './how/HowItWorks'
 import { Comparison } from './sections/Comparison'
+import { CopyPrompt } from './sections/CopyPrompt'
 import { Features } from './sections/Features'
 import { Screencasts } from './sections/Screencasts'
 import { Stack } from './sections/Stack'
@@ -12,24 +14,16 @@ import './landing.css'
 function Page() {
   return (
     <div className="landing">
-      <header className="hero">
-        <h1>Build realtime apps with simple functions</h1>
-        <p>
-          Telefunc is an open-source TypeScript library for live data, shared documents and AI answers, in the app you
-          already have.
-        </p>
-        <a className="action" href="/start">
-          Get started
-        </a>
-      </header>
+      <Hero />
       <Film />
       <Screencasts />
       <section>
         <h2>How it compares</h2>
         <Comparison />
-        <a className="more" href="/why-telefunc">
-          Why Telefunc?
-        </a>
+        <div className="next">
+          <CopyPrompt />
+          <a href="/why-telefunc">Why Telefunc?</a>
+        </div>
       </section>
       <section>
         <h2>

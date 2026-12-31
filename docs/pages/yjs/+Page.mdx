@@ -368,6 +368,9 @@ export async function onDeleteCard(cardId: string) {
 | `Doc.close({ room, name })` | Saves the document, and closes it for everyone. Throws if it can't be saved. |
 | `doc.leave()` | Sends the last edits, and closes the document on this page only. |
 | `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
+| `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
+| `doc.isConnected` | Whether your changes reach the server right now. |
+| `doc.isClosed` | `true` once the document closed. |
 | `doc.onError(cb)` | Called when an edit was undone. |
 | `doc.onClose(cb)` | Called when the document closed: with a `NetworkError` if the connection ended for good, an `Abort` if the user lost access, or `null`. |
 
