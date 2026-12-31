@@ -98,6 +98,7 @@ class Hand {
 
   /** The window has another size: every card keeps its part of the width */
   resize(width: number) {
+    if (width === this.width) return
     const change = width / this.width
     if (this.pointer) this.pointer.x *= change
     for (const bodies of this.bodies) {
@@ -198,25 +199,24 @@ class Hand {
     this.time += seconds
     for (const open of this.open) chase(open, Number(this.isOpen), OPENS, seconds)
     this.signUps = { ...this.signUps, bump: 0, opened: this.signUps.opened * Math.exp(-9 * seconds) }
+    const { grip, pointer } = this
     for (const { id, column, row } of getRows(this.order)) {
-      const slot = toPixels(getSlot(column, row), this.width)
-      const { grip } = this
+      const isHeld = grip?.id === id && grip.distance >= CLICK_DISTANCE
+      let target = toPixels(getSlot(column, row), this.width)
+      if (isHeld && pointer) target = { x: pointer.x - grip.dx, y: pointer.y - grip.dy }
+      // It reacts to the hand before it moves
+      let lift = Number(isHeld)
+      if (grip?.id === id && isHeld === false) lift = 0.4
       for (const [viewer, bodies] of this.bodies.entries()) {
         const body = bodies[id]
-        let target = slot
         let stiffness = MOVING
-        const isHeld = grip?.id === id && grip.distance >= CLICK_DISTANCE
-        if (isHeld && this.pointer) {
-          target = { x: this.pointer.x - grip.dx, y: this.pointer.y - grip.dy }
+        if (isHeld && pointer) {
           stiffness = HELD
           if (viewer !== grip.person) stiffness = MIRRORED
         }
         chase(body.x, target.x, stiffness, seconds)
         chase(body.y, target.y, stiffness, seconds)
         const tilt = clamp(Math.abs(body.x.speed) / 900) * Math.sign(body.x.speed) * 5
-        // It reacts to the hand before it moves
-        let lift = Number(isHeld)
-        if (grip?.id === id && isHeld === false) lift = 0.4
         body.lift += (lift - body.lift) * (1 - Math.exp(-20 * seconds))
         body.tilt += (tilt * body.lift - body.tilt) * (1 - Math.exp(-12 * seconds))
       }

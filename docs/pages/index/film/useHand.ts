@@ -75,10 +75,10 @@ function useHand({ isInView, begin, end }: Options) {
   const latest = useRef({ isInView, begin, end })
   latest.current = { isInView, begin, end }
 
-  const letGo = () => {
+  const letGo = (field = getField()) => {
     endsAt.current = performance.now() + SETTLE
     hand.current?.reset()
-    getField()?.blur()
+    field?.blur()
   }
 
   useEffect(() => {
@@ -93,16 +93,16 @@ function useHand({ isInView, begin, end }: Options) {
         return
       }
       if (hand.current?.isHolding) used.current = now
+      const field = getField()
       let idle = IDLE
-      if (getField()) idle = IDLE_WRITING
+      if (field) idle = IDLE_WRITING
       if (!latest.current.isInView) idle = IDLE_OUT_OF_VIEW
-      if (now - used.current > idle && endsAt.current === Infinity) letGo()
+      if (now - used.current > idle && endsAt.current === Infinity) letGo(field)
+      else if (field) hand.current?.select(writer.current, ...getSelection(field), field.scrollTop)
       if (hand.current && board.current) {
         // Without motion, everything is at its place at once
         let passed = Math.min(0.05, (now - last) / 1000)
         if (isStill) passed = 1
-        const field = getField()
-        if (field) hand.current.select(writer.current, ...getSelection(field), field.scrollTop)
         hand.current.resize(board.current.clientWidth)
         hand.current.step(passed)
       }
