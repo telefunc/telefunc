@@ -215,7 +215,7 @@ class ChannelLifecycle {
   /** Its peer attached again, also while closing: the onReconnect
    *  callbacks run if it was disconnected. */
   fireReconnect(): void {
-    if (!this.didFireOpen || this.isConnected || this.closeFired) return
+    if (this.isConnected !== false || this.closeFired) return
     this.isConnected = true
     this.tellChange()
     this.invokeAll(this.reconnectListeners)
