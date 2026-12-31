@@ -180,14 +180,17 @@ export default function TodoList() {
 <!-- Environment: client -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { Text } from './Todo' // [!code ++]
 import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
 
 const text = ref('')
 const message = ref('') // [!code ++]
 const todos = ref<{ id: number; text: string }[]>([])
-onLoad().then((loaded) => (todos.value = loaded))
+
+onMounted(async () => {
+  todos.value = await onLoad()
+})
 
 async function add() {
   const result = Text.safeParse(text.value) // [!code ++:6]
@@ -286,13 +289,17 @@ export default function TodoList() {
 <!-- Environment: client -->
 
 <script lang="ts">
+import { onMount } from 'svelte'
 import { Text } from './Todo' // [!code ++]
 import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
 
 let text = $state('')
 let message = $state('') // [!code ++]
 let todos = $state<{ id: number; text: string }[]>([])
-onLoad().then((loaded) => (todos = loaded))
+
+onMount(async () => {
+  todos = await onLoad()
+})
 
 async function add(event: SubmitEvent) {
   event.preventDefault()

@@ -81,14 +81,14 @@ export const startInstance = createStart(() => ({
 // app/root.tsx
 // Environment: server
 
-import { provideTelefuncContext } from 'telefunc'
-import type { Route } from './+types/root'
+import { provideTelefuncContext } from 'telefunc' // [!code ++:2]
 import { getUser } from './auth'
+// Keep the other imports
 
-export const middleware: Route.MiddlewareFunction[] = [
+export const middleware: Route.MiddlewareFunction[] = [ // [!code ++:6]
   async ({ request }, next) => {
     const user = await getUser(request.headers)
-    return provideTelefuncContext({ user }, next) // [!code highlight]
+    return provideTelefuncContext({ user }, next)
   },
 ]
 
@@ -341,7 +341,7 @@ export async function onNewTodo(text: string) {
 ```
 :::
 
-Reload your page: your list is still there, because it belongs to user `1`. Change the `id` in `auth.ts` to `'2'` and reload: this user has no to-dos yet.
+Reload your page: your list is still there, because it belongs to user `1`. Change the `id` in `auth.ts` to `'2'` and reload: this user has no to-dos yet. Change it back.
 
 ## 4. Sign people in{#sign-people-in}
 

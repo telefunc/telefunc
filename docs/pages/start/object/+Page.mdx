@@ -576,12 +576,15 @@ export default function TodoList() {
 <!-- Environment: client -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { api } from './api' // [!code highlight]
 
 const text = ref('')
 const todos = ref<{ id: number; text: string }[]>([])
-api.onLoad().then((loaded) => (todos.value = loaded))
+
+onMounted(async () => {
+  todos.value = await api.onLoad()
+})
 
 async function add() {
   todos.value = await api.onNewTodo(text.value)
@@ -648,11 +651,15 @@ export default function TodoList() {
 <!-- Environment: client -->
 
 <script lang="ts">
+import { onMount } from 'svelte'
 import { api } from './api' // [!code highlight]
 
 let text = $state('')
 let todos = $state<{ id: number; text: string }[]>([])
-api.onLoad().then((loaded) => (todos = loaded))
+
+onMount(async () => {
+  todos = await api.onLoad()
+})
 
 async function add(event: SubmitEvent) {
   event.preventDefault()

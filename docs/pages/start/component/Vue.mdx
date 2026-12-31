@@ -3,12 +3,15 @@
 <!-- Environment: client -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 const text = ref('')
 const todos = ref<{ id: number; text: string }[]>([])
-onLoad().then((loaded) => (todos.value = loaded))
+
+onMounted(async () => {
+  todos.value = await onLoad()
+})
 
 async function add() {
   todos.value = await onNewTodo(text.value)

@@ -361,7 +361,7 @@ export default function TodoList() {
 <!-- Environment: client -->
 
 <script lang="ts">
-import { onMount } from 'svelte' // [!code ++]
+import { onMount } from 'svelte'
 import { NetworkError } from 'telefunc/client'
 import { Text } from './Todo'
 import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
@@ -370,8 +370,8 @@ let text = $state('')
 let message = $state('')
 let todos = $state<{ id: number; text: string }[]>([])
 
-onMount(() => { // [!code ++:8]
-  const loading = onLoad()
+onMount(() => {
+  const loading = onLoad() // [!code ++:6]
   loading.then((live) => {
     todos = live.data
     live.onChange(() => (todos = live.data))

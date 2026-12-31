@@ -3,11 +3,15 @@
 <!-- Environment: client -->
 
 <script lang="ts">
+import { onMount } from 'svelte'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 let text = $state('')
 let todos = $state<{ id: number; text: string }[]>([])
-onLoad().then((loaded) => (todos = loaded))
+
+onMount(async () => {
+  todos = await onLoad()
+})
 
 async function add(event: SubmitEvent) {
   event.preventDefault()
