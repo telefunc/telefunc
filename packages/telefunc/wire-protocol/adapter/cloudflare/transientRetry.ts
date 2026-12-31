@@ -15,11 +15,9 @@ import { hasProp } from '../../../utils/hasProp.js'
 
 /** As Cloudflare's error-handling page shows: 3 attempts, the waits between
  *  them drawn as `100 ms × random × 2^n`. */
-const TRANSIENT_ATTEMPTS = 3
-const TRANSIENT_BACKOFF_BASE_MS = 100
-/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
- *  call. A retry of ours starts none later either, from the first attempt; an overload
- *  pause lasts as long. */
+const LONGEST_PAUSE_MS = 200
+const TRANSIENT_BACKOFF_MS = [100, LONGEST_PAUSE_MS]
+// An RPC retry window and an overload pause both last ten seconds.
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** The properties Workers RPC marks an error it threw across with, which a copy of the
@@ -62,10 +60,11 @@ class TransientRetry {
   private lastError: unknown = undefined
   private expired = false
 
-  /** Makes an attempt's call, where it is made: one that would start past the window
-   *  isn't, and rejects with the last failure. */
+  constructor(private readonly stillStarting?: () => boolean) {}
+
+  // A room waiting for a new subscription has its own deadline.
   attempt<T>(call: () => Promise<T>): Promise<T> {
-    if (this.failures === 0 || Date.now() < this.deadline) {
+    if (this.failures === 0 || Date.now() < this.deadline || this.stillStarting?.()) {
       return call()
     }
     this.expired = true
@@ -86,8 +85,11 @@ class TransientRetry {
   delayAfter(error: unknown): number | null {
     this.failures++
     this.lastError = error
-    if (this.expired || !isRetryable(error) || this.failures >= TRANSIENT_ATTEMPTS) return null
-    return TRANSIENT_BACKOFF_BASE_MS * Math.random() * 2 ** (this.failures - 1)
+    if (this.expired || !isRetryable(error)) return null
+    const pause = TRANSIENT_BACKOFF_MS[this.failures - 1]
+    if (pause !== undefined) return pause * Math.random()
+    if (this.stillStarting?.()) return LONGEST_PAUSE_MS
+    return null
   }
 }
 
