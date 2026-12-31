@@ -185,6 +185,7 @@ class RedisConnection {
   private makeCommandClient(redis: RedisClient): RedisClient {
     const commands = createCommandClient(redis)
     this.lost.watch(commands)
+    commands.on('ready', () => this.subscriptions.retryConnection())
     if (!isCluster(commands)) return commands
     /** Each slot's master at the last refresh that listed it. */
     const masters: (string | undefined)[] = []

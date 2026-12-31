@@ -2,7 +2,6 @@ export { Subscriptions, channel }
 export type { Kind }
 
 import { createHash } from 'node:crypto'
-import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createDeferred,
   getBroadcastConfig,
@@ -11,6 +10,7 @@ import {
   handleCallbackBug,
   markHandled,
   Outage,
+  RETRY_DELAY_MIN_MS,
   raceTimeout,
   type BackendReceiver,
   type Deferred,
@@ -26,6 +26,7 @@ function channel(...parts: string[]): string {
 
 type Kind = 'text' | 'binary' | 'room'
 type Source = {
+  once?: boolean
   channel: string
   endChannel?: string
   wildcard?: boolean
@@ -64,7 +65,8 @@ class Attempt extends DriverAttempt {
   ) {
     super()
     // Connection setup or a read for another subscription may already be in progress.
-    const ms = getBroadcastConfig().reconnectTimeout
+    let ms = getBroadcastConfig().reconnectTimeout
+    if (source.once) ms = 0
     this.deadline = performance.now() + ms
     if (ms) void markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
     else void markHandled(this.started.promise)
@@ -134,6 +136,7 @@ class Subscriptions {
   private listening = new Set<string>()
   private dirty = new Map<string, Set<string>>()
   private syncing = false
+  private retry?: Deferred<void>
   private changed = false
   // A read started on a previous listening connection cannot advance a cursor.
   private generation = 0
@@ -169,6 +172,7 @@ class Subscriptions {
       this.channelsChanged()
     })
     group.add(attempt)
+    if (source.once) this.retry?.resolve()
     this.channelsChanged()
     return attempt
   }
@@ -258,7 +262,13 @@ class Subscriptions {
           if (attempt.isStarting() && performance.now() >= attempt.deadline) attempt.end(error)
         }
         this.changed = true
-        if (this.byChannel.size) await sleep(outage.nextDelay())
+        // Leave time for LISTEN and the start read before the first new subscription expires.
+        const left = this.startDeadline(this.on()) - performance.now()
+        const delay = Math.min(outage.nextDelay(), Math.max(RETRY_DELAY_MIN_MS, left / 2))
+        if (!this.byChannel.size) break
+        this.retry = createDeferred()
+        await raceTimeout(this.retry.promise, delay, () => {})
+        this.retry = undefined
       }
     }
     this.syncing = false
@@ -298,7 +308,7 @@ class Subscriptions {
     if (!getBroadcastConfig().reconnectTimeout) return Infinity
     let deadline = Infinity
     for (const attempt of attempts) {
-      if (attempt.isStarting()) deadline = Math.min(deadline, attempt.deadline)
+      if (attempt.isStarting() && !attempt.source.once) deadline = Math.min(deadline, attempt.deadline)
     }
     return deadline
   }
