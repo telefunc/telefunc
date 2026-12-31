@@ -7,8 +7,8 @@ import type {
   Config,
   HeadingDefinition,
   HeadingDetachedDefinition as HeadingDetachedDefinition_,
-} from '@brillout/docpress'
-import { iconEyes, iconGear, iconPlug, iconScroll, iconSeedling } from '@brillout/docpress' with {
+} from '@gemstack/docpress'
+import { iconEyes, iconGear, iconPlug, iconScroll, iconSeedling } from '@gemstack/docpress' with {
   type: 'vike:pointer',
 }
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {

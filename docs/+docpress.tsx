@@ -1,6 +1,6 @@
 export { config as default }
 
-import type { Config } from '@brillout/docpress'
+import type { Config } from '@gemstack/docpress'
 import logo from './icons/telefunc.svg'
 import iconNode from './icons/runtime/node.svg'
 import iconExpress from './icons/runtime/express.svg'
