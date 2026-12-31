@@ -252,33 +252,38 @@
 .stack > div {
   display: grid;
   grid-template-columns: 15% 1fr;
-  align-items: baseline;
-  padding-block: 20px;
+  padding-block: 16px;
   border-top: 1px solid var(--edge);
-  line-height: 24px;
 }
 .stack > div:last-child {
   border-bottom: 1px solid var(--edge);
 }
 .stack dt {
+  line-height: 48px;
   color: var(--dp-color-muted);
 }
 .stack dd {
+  --inset: 14px;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  row-gap: 8px;
+  gap: 4px;
+  /* The icons start where the column does, and the boxes around them a little before it */
+  margin-left: calc(-1 * var(--inset));
 }
+/* Every box fills its cell, so all have one size */
 .landing .stack a {
-  position: relative;
-  justify-self: start;
-  padding: 8px 0 8px 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding-inline: var(--inset);
+  border-radius: 12px;
   font-weight: 500;
+  white-space: nowrap;
   color: var(--dp-color-heading);
 }
 .stack-icon {
-  position: absolute;
-  inset: 0 auto 0 0;
-  margin-block: auto;
+  flex: none;
   width: 20px;
   height: 20px;
   background: currentColor;
@@ -298,6 +303,8 @@
   .landing :is(.stack, .next, footer, .llms-txt) a:hover {
     color: var(--ink);
     background: var(--brand);
+  }
+  .landing :is(.next, footer, .llms-txt) a:hover {
     box-shadow: 0 0 0 4px var(--brand);
     border-radius: 4px;
   }
@@ -342,17 +349,14 @@
   inset: -11px -4px;
 }
 
-@media (max-width: 1150px) {
+@media (max-width: 1240px) {
   .stack dd {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 1000px) {
   .stack > div {
     grid-template-columns: 120px 1fr;
-  }
-  .stack dd {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .landing .comparison table,
   .landing .comparison thead th {
@@ -372,7 +376,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .stack dd {
-    row-gap: 0;
+    --inset: 8px;
+    gap: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stack > div {
@@ -384,8 +389,12 @@
     width: 16px;
     height: 16px;
   }
+  .stack dt {
+    line-height: 44px;
+  }
   .landing .stack a {
-    padding-left: 22px;
+    gap: 8px;
+    height: 44px;
   }
   .landing .comparison table,
   .landing .comparison thead th {
