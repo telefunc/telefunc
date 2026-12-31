@@ -843,10 +843,11 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     const ended = this.endAttempt()
     const delay = Math.max(ended?.nextDelay ?? reconnectDelay(attempt, stalled), retryAfterMs)
     const at = Math.min(now, ended?.cutAt ?? Infinity)
+    const wasConnected = this.connected
     this.enterReconnecting(at <= this.latestEnd(delay, recovery.deadline, this.handshakeMs ?? 0) ? delay : null)
     // Told once the wire is reconnecting, so what an `onDisconnect` callback sends
     // (a `close()`) waits for the next wire.
-    if (kind !== 'sse-routed-away') this.tellDisconnected()
+    if (wasConnected || kind !== 'sse-routed-away') this.tellDisconnected()
   }
 
   /** Releases the closed channels whose frames the server confirmed; the
