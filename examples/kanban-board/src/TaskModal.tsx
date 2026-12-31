@@ -58,7 +58,6 @@ function TaskModal({
   const [isBusy, setIsBusy] = useState(false)
 
   const isLoading = Boolean(taskId) && !doc
-  const isDisabled = isLoading || isBusy
   const isReadOnly = isBusy || isClosed
   const displayStatus = edited.status ?? task?.status ?? status
   const displayPriority = edited.priority ?? task?.priority ?? 'medium'
@@ -73,6 +72,9 @@ function TaskModal({
         .filter(Boolean),
     ),
   ]
+  const assignee = displayAssignee.trim()
+  let url = displayUrl.trim()
+  if (url && !HTTP_URL.test(url)) url = `https://${url}`
 
   useEffect(() => doc?.onError(() => setError('That was too much text at once, so it was undone.')), [doc])
 
@@ -83,57 +85,67 @@ function TaskModal({
       await action()
       void dismiss()
     } catch (err) {
-      const message = errorMessage(err)
-      if (dialog.current === null || dialog.current.inert) {
-        onDismissedError(message)
-        return
-      }
-      setError(message)
+      showError(errorMessage(err))
       setIsBusy(false)
     }
   }
 
+  function showError(message: string) {
+    if (dialog.current === null || dialog.current.inert) onDismissedError(message)
+    else setError(message)
+  }
+
+  function findProblem(): string | undefined {
+    if (!task && !title.trim()) return 'Give the task a title.'
+    if (tags.length > MAX_TAGS) return `Use at most ${MAX_TAGS} tags.`
+    const longTag = tags.find((tag) => tag.length > LIMITS.tag)
+    if (longTag) return `Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (isDisabled) return
-    const trimmedAssignee = displayAssignee.trim()
-    const trimmedUrl = displayUrl.trim()
-    if (!task && !title.trim()) return setError('Give the task a title.')
-    if (trimmedAssignee.length > LIMITS.assignee) {
-      return setError(`Assignee must be at most ${LIMITS.assignee} characters (${trimmedAssignee.length}).`)
-    }
-    if (trimmedUrl.length > LIMITS.url) {
-      return setError(`Link must be at most ${LIMITS.url} characters (${trimmedUrl.length}).`)
-    }
-    if (trimmedUrl && !HTTP_URL.test(trimmedUrl)) {
-      return setError('Link must start with http:// or https://.')
-    }
-    if (tags.length > MAX_TAGS) return setError(`Use at most ${MAX_TAGS} tags.`)
-    const longTag = tags.find((tag) => tag.length > LIMITS.tag)
-    if (longTag) {
-      return setError(`Each tag must be at most ${LIMITS.tag} characters ("${longTag}" is ${longTag.length}).`)
-    }
-
-    const input: TaskEditInput | TaskInput = task
-      ? {
-          ...(edited.status !== undefined && { status: edited.status }),
-          ...(edited.priority !== undefined && { priority: edited.priority }),
-          ...(edited.assignee !== undefined && { assignee: trimmedAssignee }),
-          ...(edited.tagsText !== undefined && { tags }),
-          ...(edited.url !== undefined && { url: trimmedUrl }),
-        }
-      : {
-          title: title.trim(),
-          description: description.trim(),
-          status: displayStatus,
-          priority: displayPriority,
-          assignee: trimmedAssignee,
-          tags,
-          url: trimmedUrl,
-        }
-    // The text saves by itself
-    if (Object.keys(input).length === 0) return dismiss()
+    if (isBusy) return
+    const problem = findProblem()
+    if (problem) return setError(problem)
+    if (task) return leave()
+    const text = { title: title.trim(), description: description.trim() }
+    const input = { ...text, status: displayStatus, priority: displayPriority, assignee, tags, url }
     void run(() => onSave(input))
+  }
+
+  function leave() {
+    void dismiss()
+    void saveEdited()
+  }
+
+  /** An existing task saves each field as the visitor leaves it. */
+  async function saveEdited() {
+    if (!task || Object.keys(edited).length === 0) return
+    const problem = findProblem()
+    if (problem) return showError(problem)
+    setEdited({})
+    const isSaved = await save({
+      ...(edited.assignee !== undefined && { assignee }),
+      ...(edited.tagsText !== undefined && { tags }),
+      ...(edited.url !== undefined && { url }),
+    })
+    if (isSaved === false) setEdited((newer) => ({ ...edited, ...newer }))
+  }
+
+  function choose(choice: Pick<EditedFields, 'status' | 'priority'>) {
+    if (task) void save(choice)
+    else setEdited((prev) => ({ ...prev, ...choice }))
+  }
+
+  async function save(input: TaskEditInput): Promise<boolean> {
+    setError(undefined)
+    try {
+      await onSave(input)
+      return true
+    } catch (err) {
+      showError(errorMessage(err))
+      return false
+    }
   }
 
   return (
@@ -143,7 +155,7 @@ function TaskModal({
       aria-labelledby="modal-title"
       onCancel={(event) => {
         event.preventDefault()
-        void dismiss()
+        leave()
       }}
     >
       <form ref={formRef} onSubmit={submit}>
@@ -177,9 +189,9 @@ function TaskModal({
               </div>
             </div>
           )}
-          <button type="button" className="icon-button" aria-label="Close" onClick={dismiss}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" />
+          <button type="button" className="icon-button" aria-label="Close" onClick={leave}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+              <path d="m6 6 12 12M6 18 18 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
           </button>
         </header>
@@ -269,8 +281,8 @@ function TaskModal({
             <select
               name="status"
               value={displayStatus}
-              disabled={isDisabled}
-              onChange={(event) => setEdited((prev) => ({ ...prev, status: event.target.value as Status }))}
+              disabled={isBusy}
+              onChange={(event) => choose({ status: event.target.value as Status })}
             >
               {STATUSES.map((value) => (
                 <option key={value} value={value}>
@@ -284,8 +296,8 @@ function TaskModal({
             <select
               name="priority"
               value={displayPriority}
-              disabled={isDisabled}
-              onChange={(event) => setEdited((prev) => ({ ...prev, priority: event.target.value as Priority }))}
+              disabled={isBusy}
+              onChange={(event) => choose({ priority: event.target.value as Priority })}
             >
               {PRIORITIES.map((value) => (
                 <option key={value} value={value}>
@@ -300,8 +312,9 @@ function TaskModal({
           <input
             name="assignee"
             value={displayAssignee}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, assignee: event.target.value }))}
+            onBlur={saveEdited}
             maxLength={LIMITS.assignee}
             placeholder="Unassigned"
           />
@@ -311,9 +324,10 @@ function TaskModal({
           <input
             name="url"
             value={displayUrl}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, url: event.target.value }))}
-            type="url"
+            onBlur={saveEdited}
+            inputMode="url"
             maxLength={LIMITS.url}
             placeholder="https://..."
           />
@@ -323,8 +337,9 @@ function TaskModal({
           <input
             name="tags"
             value={displayTagsText}
-            disabled={isDisabled}
+            disabled={isBusy}
             onChange={(event) => setEdited((prev) => ({ ...prev, tagsText: event.target.value }))}
+            onBlur={saveEdited}
             placeholder="Design, Store"
           />
           <span className={tags.length > MAX_TAGS ? 'hint hint--error' : 'hint'}>
@@ -347,11 +362,14 @@ function TaskModal({
               Delete
             </button>
           )}
-          <button type="button" className="button button--ghost" onClick={dismiss}>
-            {task ? 'Close' : 'Cancel'}
-          </button>
-          <button type="submit" className="button button--primary" disabled={isDisabled}>
-            {isBusy ? 'Saving…' : task ? 'Save' : 'Create task'}
+          {!task && (
+            <button type="button" className="button button--ghost" onClick={leave}>
+              Cancel
+            </button>
+          )}
+          <button type="submit" className="button button--primary" disabled={isBusy}>
+            {task && 'Done'}
+            {!task && 'Create task'}
           </button>
         </footer>
       </form>
