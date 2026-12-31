@@ -112,8 +112,9 @@ input:focus-visible {
   /* A line that takes no height, so that what is in the bar stays on whole pixels */
   box-shadow: inset 0 -1px var(--line);
   background: var(--panel);
-  & img {
+  & .room-logo {
     flex: none;
+    margin: 0 calc(13px - var(--control) / 2);
   }
   & .room-theme,
   & .room-dialog > button {
@@ -130,6 +131,9 @@ input:focus-visible {
     padding: 0 8px 0 12px;
     gap: 0;
     font-size: 12px;
+    &:disabled {
+      display: none;
+    }
   }
   & .people-button span {
     margin-left: -5px;
@@ -140,6 +144,13 @@ input:focus-visible {
     background: var(--shade);
     padding: 6px;
   }
+}
+.room-logo {
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  border-radius: 9px;
 }
 .room-title {
   display: flex;
@@ -180,8 +191,7 @@ input:focus-visible {
   display: none;
 }
 .room-dialog,
-.room-menu,
-.room-notice {
+.room-menu {
   position: fixed;
   margin: auto;
   padding: 20px;
@@ -245,7 +255,7 @@ input:focus-visible {
   inset: calc(var(--bar) + 6px) 140px auto auto;
   right: anchor(--people right, 140px);
   margin: 0;
-  width: 260px;
+  width: 300px;
   padding: 8px;
   & strong {
     display: block;
@@ -257,6 +267,22 @@ input:focus-visible {
     width: 100%;
     padding: 6px 10px;
     justify-content: start;
+  }
+  & .room-person {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: calc(var(--control) + 4px);
+    padding: 0 10px;
+  }
+  /* The names start where the one in the field does */
+  & .room-person > span:not(.room-face) {
+    margin-left: 8px;
+  }
+  & input {
+    height: calc(var(--control) - 4px);
+    padding: 0 7px;
+    font-weight: 600;
   }
   & span {
     overflow: hidden;
@@ -270,11 +296,32 @@ input:focus-visible {
   }
 }
 .room-notice {
-  z-index: 100;
-  inset: calc(var(--bar) + 10px) 0 auto;
-  width: fit-content;
-  padding: 8px 14px;
-  border-radius: 12px;
+  min-width: 0;
+  height: 28px;
+  margin-left: 4px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--shade);
+  font-size: 13px;
+  white-space: nowrap;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & button {
+    position: relative;
+    min-height: 28px;
+    margin-right: -10px;
+    padding: 0 10px;
+    border-radius: 14px;
+    font-size: 13px;
+    /* A finger needs more than the pill's height */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -8px 0;
+    }
+  }
   &::before {
     content: '';
     width: 8px;
@@ -317,6 +364,12 @@ input:focus-visible {
     margin-left: 4px;
     font-size: 15px;
   }
+  .room-title:has(.room-notice) > :not(.room-notice, input) {
+    display: none;
+  }
+  .room-notice {
+    margin-left: 0;
+  }
   .room-dialog,
   .room-menu {
     inset: auto 0 8px;
@@ -328,7 +381,8 @@ input:focus-visible {
     padding: 10px 0;
     margin-bottom: -10px;
   }
-  .room-dialog input {
+  .room-dialog input,
+  .room-menu input {
     font-size: 16px;
   }
 }

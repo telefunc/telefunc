@@ -1079,18 +1079,9 @@ button {
   border-top: 1px solid var(--border);
 }
 
+/* Its text starts with the fields */
 .modal__footer .button--danger {
-  margin-right: auto;
-}
-
-.app .room-notice {
-  inset: auto 0 16px;
-  &:not(:has(button)) {
-    pointer-events: none;
-  }
-}
-.app:has(.toast) .room-notice {
-  bottom: 72px;
+  margin: 0 auto 0 -11px;
 }
 
 .toast {

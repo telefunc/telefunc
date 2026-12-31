@@ -24,7 +24,7 @@ const MAX_TASKS = 40
 /** Counted from when someone last opened or changed the board */
 const BOARD_KEPT_MS = 24 * 60 * 60 * 1000
 const MAX_TAGS = 5
-const LIMITS = { name: 48, title: 80, description: 500, assignee: 40, url: 200, tag: 20 } as const
+const LIMITS = { name: 48, person: 24, title: 80, description: 500, assignee: 40, url: 200, tag: 20 } as const
 const COLLAPSE_WHITESPACE = /\s+/g
 const HTTP_URL = /^https?:\/\//i
 const WWW_PREFIX = /^www\./
@@ -89,6 +89,7 @@ function initials(name: string): string {
     .split(' ')
     .map((word) => word[0])
     .join('')
+    .slice(0, 2)
 }
 
 function linkHost(url: string): string {

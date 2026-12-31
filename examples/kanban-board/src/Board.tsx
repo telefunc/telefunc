@@ -78,13 +78,15 @@ function Board({ boardId }: { boardId: string }) {
         name={board.name}
         onRename={(name) => void runAction(() => board.rename(name))}
         onReset={() => void runAction(board.resetBoard, 'Board reset')}
-      />
-      <LiveStatus
-        joined={joined}
-        roomStatus={room.status}
-        onRetryRoom={room.retry}
-        isBoardLoadError={board.isRefetchError}
-        onRetryBoard={board.retryLoad}
+        status={
+          <LiveStatus
+            joined={joined}
+            roomStatus={room.status}
+            onRetryRoom={room.retry}
+            isBoardLoadError={board.isRefetchError}
+            onRetryBoard={board.retryLoad}
+          />
+        }
       />
       <nav className="view-bar" aria-label="Columns">
         <div className="tabs" role="tablist">
@@ -332,13 +334,14 @@ type TitleProps = {
   onReset: () => void
 }
 
-function BoardHeader({ joined, ...props }: TitleProps & { joined?: Joined }) {
+function BoardHeader({ joined, status, ...props }: TitleProps & { joined?: Joined; status: ReactNode }) {
   const title = <BoardTitle {...props} />
   const link = new URL(location.href)
   link.searchParams.delete('theme')
   return (
     <RoomBar
       title={title}
+      status={status}
       people={usePeople(joined)}
       link={link.href}
       access="Anyone with the link can edit this board."

@@ -23,7 +23,7 @@ import {
   type CaretMeta,
 } from './board'
 import { guests } from './guests'
-import { assertCanWrite, assertClean } from './utils/guardrails'
+import { assertCanWrite, assertClean, isClean } from './utils/guardrails'
 import { boards, starterTasks, tasks } from './schema'
 import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
 
@@ -52,6 +52,9 @@ const task = z.object({
 })
 
 const taskEdit = task.omit({ title: true, description: true }).partial()
+
+const personName = z.string().trim().min(1).max(LIMITS.person).refine(isClean)
+const person = z.strictObject({ name: personName, color: z.string(), ink: z.literal('#fff') })
 
 // Exclude the documents from board list reads; `openTask` loads them on demand.
 const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
@@ -90,11 +93,14 @@ const telefunctions = {
   ),
 
   // Realtime room on Durable Objects: powers avatars, cursors, drag previews, and card editing badges.
-  joinBoard: shield(boardId, async (boardId) => {
+  joinBoard: shield({ boardId, name: personName.optional() }, async ({ boardId, name }) => {
     const room = await openRoom(boardId)
-    Room.allow(room, { presence: true })
-    const name = guestName(room)
-    const me = await room.join({ identity: name, meta: { name, ...guestColors(name) } })
+    Room.allow(room, {
+      presence: true,
+      meta: (from, meta) => person.safeParse(meta).success && from.meta?.color === meta.color,
+    })
+    const guest = guestName(room)
+    const me = await room.join({ identity: guest, meta: { name: name ?? guest, ...guestColors(guest) } })
     return { room, me }
   }),
 

@@ -4,8 +4,9 @@ export type { Joined, RoomStatus }
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import '@telefunc/room/client'
-import { STATUSES, guestColors, type Cursor, type Peer, type Status } from './board'
+import { STATUSES, type CaretMeta, type Cursor, type Peer, type Status } from './board'
 import { api } from './useBoard'
+import { recall, remember } from './utils/memory'
 import type { Drag } from './utils/useFlipCards'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
@@ -49,10 +50,8 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
         if (participant.id === joined.me.id || !participant.isConnected) continue
         const taskId = state.editing?.taskId
         if (!taskId) continue
-        const name = participantName(participant.identity)
-        const { color, ink } = guestColors(name)
         const list = next.get(taskId)
-        const peer = { id: participant.id, name, color, ink }
+        const peer = { id: participant.id, ...participant.meta }
         if (list) list.push(peer)
         else next.set(taskId, [peer])
       }
@@ -89,7 +88,7 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
         await new Promise((resolve) => setTimeout(resolve, delay))
         if (unmounted) return
         try {
-          return enter(await api.joinBoard(boardId))
+          return enter(await api.joinBoard({ boardId, name: recall('name') ?? undefined }))
         } catch (err) {
           console.error(err)
         }
@@ -129,22 +128,21 @@ async function leave(joined: Joined) {
 function usePeople(joined?: Joined) {
   const subscribe = useCallback((update: () => void) => joined?.room.onChange(update) ?? (() => {}), [joined])
   const participants = useSyncExternalStore(subscribe, () => joined?.room.snapshot().participants) ?? []
+  async function rename(name: string) {
+    await joined?.me.updateMeta({ name })
+    remember('name', name)
+  }
   return participants.map(({ id, meta, isConnected }) => ({
     ...meta,
     id,
     away: isConnected === false,
-    detail: (id === joined?.me.id && 'You') || undefined,
+    ...(id === joined?.me.id && { detail: 'You', rename }),
   }))
 }
 
-type RemoteMeta = { name: string; isConnected: boolean }
+type RemoteMeta = CaretMeta & { isConnected: boolean }
 type Box = { left: number; top: number; width: number; first: Cursor }
 type Motion = { draggingId?: string; grab?: Cursor; cursor: Cursor; x: number; y: number; initialized: boolean }
-
-function participantName(identity: string | null): string {
-  if (!identity) throw new Error('Expected room participant to have an assigned identity.')
-  return identity
-}
 
 function project(cursor: Cursor, boxes: Partial<Record<Status, Box>>): { x: number; y: number } | null {
   const index = Math.min(STATUSES.length - 1, Math.floor(cursor.x * STATUSES.length))
@@ -271,10 +269,7 @@ function RemoteCursors({
             initialized: initial !== null,
           })
         }
-        active.set(participant.id, {
-          name: participantName(participant.identity),
-          isConnected: participant.isConnected,
-        })
+        active.set(participant.id, { ...participant.meta, isConnected: participant.isConnected })
       }
       for (const id of motionsRef.current.keys()) {
         if (!active.has(id)) motionsRef.current.delete(id)
@@ -295,8 +290,7 @@ function RemoteCursors({
 
   return (
     <div ref={overlay} className="cursors" aria-hidden>
-      {[...remotes].map(([id, { name, isConnected }]) => {
-        const { color, ink } = guestColors(name)
+      {[...remotes].map(([id, { name, color, ink, isConnected }]) => {
         const motion = motionsRef.current.get(id)
         return (
           <div
