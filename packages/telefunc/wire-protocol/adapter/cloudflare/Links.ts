@@ -49,6 +49,8 @@ type CallOptions = {
   paused?: boolean
   bytes?: number
   opensLink?: boolean
+  /** Wait until fewer than this many calls to the target are still awaiting an answer. */
+  maxInFlight?: number
 }
 
 /** `answersWithin`: how long its open link may answer nothing while calls wait, before it counts as lost. */
@@ -880,9 +882,11 @@ function waits(line: Line, entry: Entry): boolean {
   return blockedBy(line, entry) !== undefined
 }
 
-/** What `entry` waits for on `line`: its full window, or the unary calls in flight before
- *  it opens a link. */
-function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | undefined {
+/** What keeps `entry` waiting on `line`: too many calls in flight, its full window, or the
+ *  unary calls in flight before it opens a link. */
+function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | 'calls' | undefined {
+  const max = entry.options?.maxInFlight
+  if (max !== undefined && line.inFlight >= max) return 'calls'
   const window = windowOf(entry)
   const cap = entry.settledCap ?? WINDOW_BYTES
   if (line[window] > 0 && line[window] + entry.bytes > cap) return window

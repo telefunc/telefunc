@@ -13,7 +13,7 @@ import {
 } from 'telefunc/__internal'
 import type { DroppedCommit, LaneId, ReplacedCommit, RoomSubscriptionSource } from '../backend/contract.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
-import { ROOM_CLOUDFLARE_EXTENSION } from '../server/common/constants.js'
+import { ROOM_BACKEND_CALLS_IN_FLIGHT_MAX, ROOM_CLOUDFLARE_EXTENSION } from '../server/common/constants.js'
 import { isMessageLane } from '../server/lanes/lanes.js'
 import { assert } from '../utils/assert.js'
 import { decodeRelays, laneRoute, laneSlot, routeScope } from './routes.js'
@@ -124,6 +124,8 @@ class RoomSession extends RoomCalls {
     return connection.runTaking(inbox, join, {
       tookBy: (answer) => answer.kind === 'done' && answer.tookInbox === true,
       wanted: () => inbox.state() !== 'closed' && wanted?.() !== false,
+      // Each join sends a delivery back. Thousands fit the byte window and delay other rooms' deliveries.
+      maxInFlight: ROOM_BACKEND_CALLS_IN_FLIGHT_MAX,
       deadline: Date.now() + ROOM_JOIN_DEADLINE_MS,
       paused: true,
       opensLink: true,
