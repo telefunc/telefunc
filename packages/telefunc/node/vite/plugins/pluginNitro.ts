@@ -56,12 +56,7 @@ function pluginNitro(): Plugin[] {
       generateBundle: {
         async handler({ dir }, bundle) {
           const { name, config } = this.environment
-          if (name === 'client' && pendingServerBuild) {
-            const { ssr } = pendingServerBuild.environments
-            assert(ssr)
-            ssr.config.build.rolldownOptions.input = { entry: serverEntryVirtualId }
-            await pendingServerBuild.build(ssr)
-          }
+          if (name === 'client' && pendingServerBuild) return buildAnalogServerEntry(pendingServerBuild)
           if (name !== 'ssr') return
           const analog = hasPlugin(config, '@analogjs/vite-plugin-nitro')
           if (!analog && !hasPlugin(config, 'nuxt:server-entry')) return
@@ -84,6 +79,13 @@ function pluginNitro(): Plugin[] {
       },
     },
   ]
+}
+
+async function buildAnalogServerEntry(builder: ViteBuilder) {
+  const { ssr } = builder.environments
+  assert(ssr)
+  ssr.config.build.rolldownOptions.input = { entry: serverEntryVirtualId }
+  await builder.build(ssr)
 }
 
 // Nitro drops imports used only for their side effects.
