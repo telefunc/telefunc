@@ -1,6 +1,6 @@
 export { TaskCard }
 
-import { PRIORITY_LABELS, initials, linkHost, type Peer, type Task } from './board'
+import { PRIORITY_LABELS, guestColors, initials, linkHost, type Peer, type Task } from './board'
 
 /** A task as the board shows it; `compact` for a remote participant's drag ghost. */
 function TaskCard({
@@ -100,13 +100,15 @@ function TaskCard({
           <div className="card__footer">
             <div className="card__tags">
               {task.tags.map((tag) => (
-                <span key={tag} className="tag">
+                <span key={tag} className="tag" data-tag={tag}>
                   {tag}
                 </span>
               ))}
             </div>
             <span className="assignee">
-              <span className="assignee__initials">{task.assignee ? task.assignee.slice(0, 2) : '–'}</span>
+              <span className="assignee__initials" style={{ background: guestColors(task.assignee).color }}>
+                {task.assignee[0] ?? '–'}
+              </span>
               {task.assignee || 'Unassigned'}
             </span>
           </div>

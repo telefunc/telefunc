@@ -1,10 +1,10 @@
-export { useRoom, useEditingByTask, Avatars, RemoteCursors }
+export { useRoom, useEditingByTask, usePeople, RemoteCursors }
 export type { Joined, RoomStatus }
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { close } from 'telefunc/client'
 import '@telefunc/room/client'
-import { STATUSES, animalColors, initials, type Cursor, type Peer, type Status, type Task } from './board'
+import { STATUSES, guestColors, type Cursor, type Peer, type Status, type Task } from './board'
 import { api } from './useBoard'
 import { TaskCard } from './TaskCard'
 
@@ -54,7 +54,7 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
         const taskId = state.editing?.taskId
         if (!taskId) continue
         const name = participantName(participant.identity)
-        const { color, ink } = animalColors(name)
+        const { color, ink } = guestColors(name)
         const list = next.get(taskId)
         const peer = { id: participant.id, name, color, ink }
         if (list) list.push(peer)
@@ -98,6 +98,9 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
         void leave(current)
         return
       }
+      current.me.onLeave(() => {
+        if (unmounted === false) setStatus('error')
+      })
       setJoined(current)
       setStatus('connected')
     }
@@ -115,30 +118,15 @@ async function leave(joined: Joined) {
   await close(joined)
 }
 
-function Avatars({ joined }: { joined: Joined }) {
-  const { participants } = useSyncExternalStore(joined.room.onChange, joined.room.snapshot)
-  const shown = participants.slice(0, 6)
-  return (
-    <div className="avatars" aria-label={`${participants.length} online`}>
-      {shown.map(({ id, identity, isConnected }) => {
-        const name = participantName(identity)
-        const { color, ink } = animalColors(name)
-        return (
-          <span
-            key={id}
-            className={isConnected ? 'avatar' : 'avatar avatar--offline'}
-            style={{ background: color, color: ink }}
-            title={id === joined.me.id ? `${name} (you)` : isConnected ? name : `${name} (offline)`}
-          >
-            {initials(name)}
-          </span>
-        )
-      })}
-      {participants.length > shown.length && (
-        <span className="avatar avatar--more">+{participants.length - shown.length}</span>
-      )}
-    </div>
-  )
+function usePeople(joined?: Joined) {
+  const subscribe = useCallback((update: () => void) => joined?.room.onChange(update) ?? (() => {}), [joined])
+  const participants = useSyncExternalStore(subscribe, () => joined?.room.snapshot().participants) ?? []
+  return participants.map(({ id, meta, isConnected }) => ({
+    ...meta,
+    id,
+    away: isConnected === false,
+    detail: (id === joined?.me.id && 'You') || undefined,
+  }))
 }
 
 type RemoteMeta = { name: string; draggingId: string | undefined; isConnected: boolean }
@@ -260,7 +248,7 @@ function RemoteCursors({ joined, tasks, columns }: { joined: Joined; tasks: Task
   return (
     <div ref={overlay} className="cursors" aria-hidden>
       {[...remotes].map(([id, { name, draggingId, isConnected }]) => {
-        const { color, ink } = animalColors(name)
+        const { color, ink } = guestColors(name)
         const dragged = draggingId && tasks.find((task) => task.id === draggingId)
         const motion = motionsRef.current.get(id)
         return (

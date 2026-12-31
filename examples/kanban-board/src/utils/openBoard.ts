@@ -1,14 +1,17 @@
-export { openBoard, newBoard }
+export { openBoard, newBoard, InvalidLink }
 
 import { api } from '../useBoard'
 
+class InvalidLink extends Error {}
+
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
-/** Opens the board of the link, else the visitor's last one. Without one, or if it was deleted, they get a new board. */
+/** Opens the board of the link, else the visitor's last one. Without one they get a new board. */
 async function openBoard(): Promise<string> {
   const url = new URL(location.href)
-  const wanted = url.searchParams.get('board') ?? recall() ?? ''
-  const boardId = await api.openBoard(UUID.test(wanted) ? wanted : undefined)
+  const wanted = url.searchParams.get('board') ?? recall()
+  if (wanted && UUID.test(wanted) === false) throw new InvalidLink()
+  const boardId = await api.openBoard(wanted || undefined)
   remember(boardId)
   url.searchParams.set('board', boardId)
   history.replaceState(null, '', url)
