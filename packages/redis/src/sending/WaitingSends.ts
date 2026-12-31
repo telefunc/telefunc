@@ -185,7 +185,12 @@ class WaitingSends {
 
   /** Once Redis is back and no subscription is new, or none of the line's sends is left. */
   private async passable(line: Line): Promise<void> {
-    if (line.outage !== null && line.away !== null) await this.untilExpired(line, sleep(line.away.nextDelay()))
+    const [first] = line.sends
+    if (first && line.outage && line.away) {
+      const left = line.away.expiresAt(first.madeAt) - performance.now()
+      if (left <= 0) this.expire(line, line.away)
+      else await sleep(Math.min(line.away.nextDelay(), Math.ceil(left)))
+    }
     while (!this.connection.isReady && line.sends.length > 0) {
       if (this.connection.wasReady) line.away ??= new Outage()
       try {

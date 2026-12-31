@@ -73,6 +73,7 @@ const CODES: Readonly<Record<string, { code: Code; notRun: boolean; away?: true;
   },
   LOADING: {
     code: 'unavailable',
+    away: true,
     notRun: true,
     toDo: 'Redis is loading its data; the backend can use it once that ends',
   },
@@ -354,10 +355,7 @@ function isLoginRefusal(error: unknown): error is BackendError {
   return error instanceof BackendError && refusals.get(error) === true
 }
 
-/** Redis is away for a moment, so a publish waits: it can't be reached, or a Cluster has no
- *  primary for the slot right now, where ioredis itself sends a command again. At any other
- *  reply a publish rejects: Redis can run the key's next one right after, so one that waited
- *  would change places. */
+// The connection, a loading store or a Cluster slot is away. Other refusals may affect just this command.
 function isAway(error: unknown): error is BackendError {
   return error instanceof BackendError && outages.has(error)
 }

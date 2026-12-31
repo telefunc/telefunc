@@ -55,7 +55,7 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
   })
 
   for (const store of STORES) {
-    it(`${store.name}: Room.create waits for the load to finish`, async () => {
+    it(`${store.name}: a room and a reliable broadcast wait for the load to finish`, async () => {
       if (proxy === undefined) {
         proxy = await forwarder()
         app = new Redis({ port: proxy.port, enableReadyCheck: false, retryStrategy: () => 50, lazyConnect: true })
@@ -73,9 +73,9 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
         if (tries > 200) throw new Error(`the backend never reached ${store.name} while it loads`)
         await sleep(10)
       }
-      await expect(Broadcast.publish('k', 'while loading')).rejects.toMatchObject({ code: 'unavailable' })
       const id = `r-${store.image}`
-      const created = await Room.create(id)
+      const [created, sent] = await Promise.all([Room.create(id), Broadcast.publish('k', 'while loading')])
+      expect(sent.key).toBe('k')
       expect(await loading(admin)).toBe(false)
       expect(created.id).toBe(id)
       expect((await Room.get(id))?.id).toBe(id)

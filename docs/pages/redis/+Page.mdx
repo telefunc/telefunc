@@ -98,8 +98,8 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-While Redis is disconnected or restarting, room calls and reliable broadcasts wait for it to come back, for up
-to `broadcast.reconnectTimeout` (one minute by default) after Telefunc notices the outage. Messages sent with
+While Redis is disconnected or loading its data, room calls and reliable broadcasts wait up to
+`broadcast.reconnectTimeout` (one minute by default) for it to come back. Messages sent with
 `lossy: true` can be skipped. If Redis comes back in time, subscribers receive what they missed once, in order,
 within the <Link href="/broadcast-config">memory limits</Link>. A cut connection or a failover needs nothing
 from you. A Redis that restarts without persistence comes back without its rooms, so they close and `onClose()` runs.
