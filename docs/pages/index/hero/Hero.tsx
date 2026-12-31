@@ -6,7 +6,7 @@ import './hero.css'
 function Hero() {
   return (
     <header className="hero">
-      <Light />
+      <div className="light" aria-hidden="true" />
       <h1>Realtime Functions.</h1>
       <p>Defined on the server, live on every screen.</p>
       <a className="action" href="/start">
@@ -20,19 +20,5 @@ function Hero() {
         </span>
       </a>
     </header>
-  )
-}
-
-/** It rises from behind the film, and the logo's arrows show where it falls */
-function Light() {
-  return (
-    <div className="light" aria-hidden="true">
-      <div className="light-side">
-        <i />
-      </div>
-      <div className="light-side">
-        <i />
-      </div>
-    </div>
   )
 }

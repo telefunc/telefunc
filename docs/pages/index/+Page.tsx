@@ -1,6 +1,7 @@
 export { Page }
 
 import React from 'react'
+import { Background } from './arrows/Background'
 import { Closing } from './closing/Closing'
 import { Features } from './features/Features'
 import { Film } from './film/Film'
@@ -15,6 +16,7 @@ import './landing.css'
 function Page() {
   return (
     <div className="landing">
+      <Background />
       <Hero />
       <Film />
       <Screencasts />

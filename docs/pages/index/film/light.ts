@@ -1,7 +1,7 @@
-export { getLook, getMark, WAVE_SECONDS }
+export { getLook, WAVE_SECONDS }
 export type { Wave }
 
-import { clamp, lerp } from './time'
+import { lerp, smooth } from './time'
 
 /** The light of a change on its way from one screen to the other */
 type Wave = {
@@ -34,16 +34,6 @@ const SPEED = 620
 const WAVE_SECONDS = 2.2
 /** How far an arrowhead's arms stay behind its tip, as in the logo */
 const SLOPE = 0.62
-
-/** How strong an arrow is in the logo's mark, three arrowheads that get stronger, repeated across the whole stage */
-function getMark(x: number, y: number, width: number, height: number) {
-  const period = Math.max(width * 0.95, 760)
-  const u = (((x + Math.abs(y - height * 0.56) * SLOPE) / period + 0.12) % 1) * 4
-  const head = Math.floor(u)
-  if (head > 2) return 0
-  const part = u - head
-  return smooth(0, 0.2, part) * (1 - smooth(0.45, 0.65, part)) * (1 - (2 - head) * 0.34)
-}
 
 /** How an arrow looks while the waves pass it */
 function getLook(x: number, y: number, mark: number, waves: Wave[]): Look {
@@ -80,9 +70,4 @@ function getHead(behind: number) {
 /** The glow this far behind the tip. It comes and goes slowly, so that many in a row are one steady light. */
 function getGlow(behind: number) {
   return smooth(0, 110, behind) * Math.exp(-Math.max(0, behind - 110) / 260)
-}
-
-function smooth(from: number, to: number, value: number) {
-  const k = clamp((value - from) / (to - from))
-  return k * k * (3 - 2 * k)
 }

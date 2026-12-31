@@ -25,9 +25,6 @@
   --rim: 247 224 24;
   --core: 247 224 24;
   --halo: 247 214 24;
-  --arrow: 23 22 12 / 30%;
-  --lit: 23 22 12;
-  --beam: rgb(247 224 24 / 90%);
   position: absolute;
   z-index: -1;
   top: 0;
@@ -42,9 +39,6 @@
   --rim: 255 222 50;
   --core: 247 214 24;
   --halo: 214 140 10;
-  --arrow: 255 244 200 / 22%;
-  --lit: 247 224 24;
-  --beam: rgb(247 200 24 / 22%);
 }
 .light::before {
   content: '';
@@ -77,60 +71,6 @@
 :root.dark .light::before {
   opacity: 0.5;
 }
-/* The arrows point from the middle to both sides: a change goes to everyone */
-.light-side {
-  position: absolute;
-  inset: 0 0 0 50%;
-  mask: radial-gradient(
-    max(50cqw, 400px) 50% at 0 50%,
-    black 30%,
-    rgb(0 0 0 / 50%) 62%,
-    transparent
-  );
-}
-.light-side:first-child {
-  inset: 0 50% 0 0;
-  scale: -1 1;
-}
-.light-side i {
-  --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.6 8.4 15.4 13l-4.8 4.6'/%3E%3C/svg%3E");
-  position: absolute;
-  inset: 0;
-  /* None behind the text */
-  mask: var(--tile) 0 calc(50% + 13px),
-    radial-gradient(min(420px, 60cqw) 21% at 0 21%, transparent 72%, black);
-  mask-composite: intersect;
-}
-.light-side i::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgb(var(--arrow));
-}
-/* A wave of light, and the arrows in it: the logo's three arrowheads. It waits behind the middle. */
-.light-side::before,
-.light-side i::after {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 900px;
-  background: linear-gradient(56deg, var(--heads)) top / 100% 50% no-repeat,
-    linear-gradient(124deg, var(--heads)) bottom / 100% 50% no-repeat;
-  opacity: var(--wave-opacity, 0);
-  translate: var(--wave-place, -840px);
-  transition: var(--wave-transition, opacity 300ms, translate 0s 300ms);
-}
-.light-side::before {
-  --heads: transparent 300px, var(--beam) 640px, transparent 700px;
-}
-.light-side i::after {
-  --heads:
-    transparent 270px, rgb(var(--lit) / 35%) 370px, transparent 385px,
-    transparent 400px, rgb(var(--lit) / 65%) 510px, transparent 525px,
-    transparent 540px, rgb(var(--lit)) 660px, transparent 690px;
-}
-
 .landing .action {
   --face: var(--ink);
   --label: #fff;
@@ -227,13 +167,6 @@
   .light::before {
     animation: sunrise 1200ms 100ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
-  .light-side::before,
-  .light-side i::after {
-    animation: wave 1400ms 150ms cubic-bezier(0.35, 0.1, 0.6, 1);
-  }
-  .light-side i::before {
-    animation: appear 700ms 500ms backwards;
-  }
   /* The film is a dark screen first, and then its picture comes on */
   .hero + .film {
     animation: rise 1100ms var(--dp-ease-out) backwards;
@@ -244,13 +177,6 @@
   }
   .hero + .film > * {
     animation: appear 450ms 120ms backwards, wait 1ms 100ms backwards;
-  }
-
-  /* The button sends a wave, too */
-  .hero:has(.action:is(:hover, :focus-visible)) .light {
-    --wave-opacity: 1;
-    --wave-place: 50cqw;
-    --wave-transition: translate 1400ms cubic-bezier(0.35, 0.1, 0.6, 1);
   }
 }
 /* The text is there from the first moment, and the light reaches it */
@@ -279,17 +205,5 @@
   from {
     opacity: 0;
     transform: scaleY(0.3);
-  }
-}
-@keyframes wave {
-  from {
-    opacity: 0;
-  }
-  32%,
-  to {
-    opacity: 1;
-  }
-  to {
-    transform: translateX(calc(840px + 50cqw));
   }
 }

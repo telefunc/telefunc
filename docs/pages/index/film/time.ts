@@ -1,4 +1,4 @@
-export { clamp, lerp, glide, spring, typed }
+export { clamp, lerp, smooth, glide, spring, typed }
 
 function clamp(value: number) {
   return Math.min(1, Math.max(0, value))
@@ -6,6 +6,12 @@ function clamp(value: number) {
 
 function lerp(from: number, to: number, progress: number) {
   return from + (to - from) * progress
+}
+
+/** From 0 to 1 as `value` goes from one number to the other */
+function smooth(from: number, to: number, value: number) {
+  const k = clamp((value - from) / (to - from))
+  return k * k * (3 - 2 * k)
 }
 
 /** How a hand moves something: it speeds up, and slows down before it arrives */

@@ -1,4 +1,5 @@
 .landing-page {
+  isolation: isolate;
   --page: #f3f2ec;
   --edge: rgb(20 20 12 / 14%);
   --surface: #fff;

@@ -1,7 +1,9 @@
 export { createField }
 export type { Field, Signal }
 
-import { type Wave, WAVE_SECONDS, getLook, getMark } from './light'
+import { getMark } from '../arrows/mark'
+import { createStamps, drawStamp } from '../arrows/stamps'
+import { type Wave, WAVE_SECONDS, getLook } from './light'
 import type { Point } from './places'
 import { lerp } from './time'
 
@@ -11,10 +13,8 @@ const CELL = 26
 const EDGE = 10
 /** The name above a screen */
 const BAR = 40
-/** How many colors there are from ink to light */
-const COLORS = 17
-/** The side of an arrow's stamp */
-const STAMP = 18
+const INK = 'rgb(255 255 245)'
+const LIGHT = 'rgb(255 227 23)'
 
 type Field = { draw(): void; stop(): void }
 /** What someone did at a time in seconds, on its way to the other screen */
@@ -32,7 +32,7 @@ function createField(
   if (!context) return
   let screens: Box[] = []
   let arrows: Arrow[] = []
-  let stamps = createStamps(1)
+  let stamps = createStamps(1, INK, LIGHT)
   let scale = 1
   let isResting = false
 
@@ -43,7 +43,7 @@ function createField(
     canvas.height = Math.round(clientHeight * scale)
     screens = getScreens(canvas)
     arrows = getArrows(canvas, scale, screens).filter((arrow) => !isCovered(arrow, screens))
-    stamps = createStamps(scale * 1.5)
+    stamps = createStamps(scale * 1.5, INK, LIGHT)
     isResting = false
     draw()
   }
@@ -65,34 +65,13 @@ function createField(
       const [dx, dy] = [Number(isBeside) * size, Number(!isBeside) * size]
       context.setTransform(dx, dy, -dy, dx, x * scale, y * scale)
       context.globalAlpha = look.alpha
-      const color = Math.round(look.light * (COLORS - 1)) * stamps.height
-      context.drawImage(stamps, color, 0, stamps.height, stamps.height, -STAMP / 2, -STAMP / 2, STAMP, STAMP)
+      drawStamp(context, stamps, look.light)
     }
   }
 
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   return { draw, stop: () => observer.disconnect() }
-}
-
-/** The arrow in each color, side by side: a graphics card copies pictures much faster than it draws lines */
-function createStamps(scale: number) {
-  const stamps = document.createElement('canvas')
-  stamps.height = Math.ceil(STAMP * scale)
-  stamps.width = stamps.height * COLORS
-  const context = stamps.getContext('2d')
-  if (!context) return stamps
-  context.scale(stamps.height / STAMP, stamps.height / STAMP)
-  context.lineWidth = 2.1
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-  for (let i = 0; i < COLORS; i++) {
-    const light = i / (COLORS - 1)
-    context.strokeStyle = `rgb(255 ${lerp(255, 227, light)} ${lerp(245, 23, light)})`
-    context.stroke(new Path2D('M6.1 3.7 11.9 9 6.1 14.3'))
-    context.translate(STAMP, 0)
-  }
-  return stamps
 }
 
 /** Every arrow covers the same pixels of its cell. One column and one row are in the middle between the screens. */
