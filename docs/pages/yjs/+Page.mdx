@@ -10,7 +10,7 @@ npm install @telefunc/yjs @telefunc/room yjs y-protocols
 
 ## 2. Open a document on your server{#open-a-document-together}
 
-Open it in a <Link href="/room">room</Link>, and say where to load and save it:
+Open a temporary draft for the <Link href="/authentication#3-use-it-in-your-functions">signed-in user</Link>:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -18,27 +18,18 @@ Open it in a <Link href="/room">room</Link>, and say where to load and save it:
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
-
-  const room = await Room.getOrCreate(`doc:${docId}`)
-  const doc = await Doc.open({
-    room,
-    name: 'text',
-    load: () => db.docs.getBytes(docId), // A `Uint8Array`, or `null` before the first save
-    save: (bytes) => db.docs.updateBytes(docId, bytes),
-  })
-  Doc.allow(doc, { edit: await canEdit(user, docId) })
+export async function onOpenDoc() {
+  const user = getSignedInUser()
+  const room = await Room.getOrCreate(`draft:${user.id}`)
+  const doc = await Doc.open({ room, name: 'text' })
+  Doc.allow(doc, { edit: true })
   return { doc }
 }
 ```
 
 ## 3. Edit it on your page
-
-Use it like any Yjs `Y.Doc`:
 
 ```ts
 // Editor.ts
@@ -46,14 +37,30 @@ Use it like any Yjs `Y.Doc`:
 
 import { onOpenDoc } from './Editor.telefunc'
 
-const { doc } = await onOpenDoc('42')
+const { doc } = await onOpenDoc()
 const text = doc.getText('content')
 
 text.observe(() => console.log(text.toString()))
 text.insert(0, 'Hello ')
 ```
 
-Open the page in a second tab. The first one prints the text with another `Hello`.
+Open the page in a second tab. The first tab's console prints `Hello Hello`.
+
+## Save the document
+
+To keep the draft after everyone leaves, load and save its bytes in your database:
+
+```ts
+// Editor.telefunc.ts
+// Environment: server
+
+const doc = await Doc.open({
+  room,
+  name: 'text',
+  load: () => db.docs.getBytes(user.id), // Uint8Array or null
+  save: (bytes) => db.docs.updateBytes(user.id, bytes),
+})
+```
 
 ## Choose your rooms and documents
 
@@ -76,7 +83,7 @@ Room board:7         Ana, Ben, chat
 
 ## Add a chat and mouse pointers
 
-Put both into the room you already open:
+For a shared text, use your app's `canOpen` and `canEdit` checks and join its room:
 
 ```ts ts-only
 // Editor.telefunc.ts
