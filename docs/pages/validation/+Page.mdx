@@ -271,8 +271,8 @@ export default function TodoList() {
         <For each={todos()} keyed={(todo) => todo.id}>
           {(todo) => (
             <li>
-              {todo.text}{' '}
-              <button type="button" onClick={() => remove(todo.id)}>Delete</button>
+              {todo().text}{' '}
+              <button type="button" onClick={() => remove(todo().id)}>Delete</button>
             </li>
           )}
         </For>
