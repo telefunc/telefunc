@@ -43,7 +43,7 @@ function getLook(x: number, y: number, mark: number, waves: Wave[], passed: numb
   const isThere = smooth(0, 90, passed)
   let light = 0.75 * isThere * Math.exp(-Math.max(passed - 60, 0) / 120)
   let growth = 0
-  let angle = 0
+  let [left, up, down] = [0, 0, 0]
   for (const wave of waves) {
     const along = (x - wave.x) * wave.dx + (y - wave.y) * wave.dy
     const side = (y - wave.y) * wave.dx - (x - wave.x) * wave.dy
@@ -51,7 +51,10 @@ function getLook(x: number, y: number, mark: number, waves: Wave[], passed: numb
     if (inside === 0) continue
     const behind = wave.seconds * SPEED - along - SLOPE * Math.abs(side)
     const own = getLight(behind) * inside * wave.strength
-    angle += getAngle(wave, side) * getTurn(behind) * inside
+    const turn = getTurn(behind) * inside
+    left = Math.max(left, -wave.dx * turn)
+    up = Math.max(up, -wave.dy * turn)
+    down = Math.max(down, wave.dy * turn)
     if (own <= light) continue
     light = own
     growth = own
@@ -61,7 +64,7 @@ function getLook(x: number, y: number, mark: number, waves: Wave[], passed: numb
     light: smooth(0, 0.3, light),
     // The arrows of the mark are larger, so it lies in front of the others
     scale: 0.84 + 0.36 * mark + 0.45 * growth,
-    angle: Math.max(-Math.PI, Math.min(Math.PI, angle)),
+    angle: Math.PI * left + (Math.PI / 2) * (down - up),
   }
 }
 
@@ -79,13 +82,6 @@ function getLight(behind: number) {
 /** An arrow points the wave's way before the light comes, and turns back when it's gone. */
 function getTurn(behind: number) {
   return smooth(-110, -10, behind) * (1 - smooth(270, 470, behind))
-}
-
-/** The arrows of both arms turn away from the tip. */
-function getAngle({ dx, dy }: Wave, side: number) {
-  if (dy !== 0) return (dy * Math.PI) / 2
-  if (dx > 0) return 0
-  return Math.PI * Math.sign(side || 1)
 }
 
 function smooth(from: number, to: number, value: number) {
