@@ -55,7 +55,8 @@ function telefunc<T extends Telefunctions<T>>({ telefunctions, client }: Telefun
       if (!isTelefuncRequest(request)) return undefined
       if (isWebSocketUpgrade(request)) {
         if (!acceptsWebSocket()) return new Response(null, { status: 400 })
-        return ws.handleUpgrade(request, server) as Response | Promise<Response>
+        // Bun has answered the handshake: `undefined` would tell the app that the request isn't Telefunc's.
+        return (await ws.handleUpgrade(request, server)) ?? new Response(null)
       }
       // Keep the body deadline for RPC uploads, and let quiet streams and SSE wires stay open.
       const sse = request.headers.get(REQUEST_KIND_HEADER) === REQUEST_KIND.SSE
