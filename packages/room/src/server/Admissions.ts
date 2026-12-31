@@ -115,10 +115,8 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
-   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
-   *  hook runs once that call answered (`afterJoin()`). False where the identity of a unique
-   *  one is taken. */
+  /** Runs the page's rules before admission and the hook only after a successful join.
+   *  Returns false if another member has the requested unique identity. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
     const { actor, id, meta, identity, unique } = admission
     const checkJoin = pageRule(this.owner, 'join', actor)
@@ -130,11 +128,12 @@ class Admissions {
     const holders = await this.identityHolders(store, admission)
     if (unique === 'reject' && holders.length > 0) return false
     hold()
-    return await this.commitAdmission(store, admission, holders)
+    const joined = await this.commitAdmission(store, admission, holders)
+    if (joined) await this.afterJoin(admission)
+    return joined
   }
 
-  /** The after-join hook of `admission`, which committed: app code after its call answered. */
-  async afterJoin({ id, meta, identity, joinedAt, hidden }: Admission): Promise<void> {
+  private async afterJoin({ id, meta, identity, joinedAt, hidden }: Admission): Promise<void> {
     if (hidden) return // a hidden participant has no post-join hook
     const onAfterJoin = this.owner.permissions?.onAfterJoin
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))

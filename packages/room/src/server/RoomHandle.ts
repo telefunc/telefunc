@@ -44,10 +44,6 @@ import type { JoinOptions, LocalParticipant, RoomPermissions, UniqueJoinOptions 
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
 
-/** A server participant admitted in a call, whose after-join hook is still
- *  to run (`RoomHandle.finishJoin()`). */
-type ServerJoin = { admission: Admission; participant: ServerLocalParticipant }
-
 type RoomHandleOptions = {
   replica: RoomReplica
   /** Where the handle's holders' wants replan. */
@@ -149,18 +145,13 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
     const store = getRoomPlane().call()
-    const joining = await this.admitParticipant(store, normalized)
-    if (joining === null) {
-      await store.run('write', () => this.replica.catchUpMembers())
-      return null
-    }
-    return await this.finishJoin(joining)
+    const participant = await this.admitParticipant(store, normalized)
+    if (participant === null) await store.run('write', () => this.replica.catchUpMembers())
+    return participant
   }
 
-  /** A server participant's join, as steps of the call `store` is of; `finishJoin()`
-   *  finishes it once that call answered. Null for one with `unique: 'reject'` whose
-   *  identity is taken. */
-  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<ServerJoin | null> {
+  /** Null for a join with `unique: 'reject'` whose identity is taken. */
+  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
@@ -173,17 +164,10 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       this.localParticipants.set(admission.id, participant)
       this.replica.own(admission.id, this)
     })
-    if (joined) return { admission, participant }
+    if (joined) return participant
     if (unique === 'reject') return null
     // Another join took the identity at the same moment, and is replaced in turn.
     return await this.admitParticipant(store, options)
-  }
-
-  /** The participant `admitParticipant()` admitted, after its after-join hook: app
-   *  code after the join's call answered. */
-  async finishJoin({ admission, participant }: ServerJoin): Promise<LocalParticipant> {
-    await this.admissions.afterJoin(admission)
-    return participant
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */
@@ -472,7 +456,6 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
         this.replica.own(admission.id, this)
       }
     })
-    await this.admissions.afterJoin(admission)
     return { id: admission.id, joinedAt: admission.joinedAt }
   }
 

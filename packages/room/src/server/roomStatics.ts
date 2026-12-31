@@ -203,9 +203,7 @@ async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<Loc
   const replica =
     RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
   const handle = ServerRoom.handleOf(replica.handle())
-  const joining = await handle.admitParticipant(store, options)
-  if (joining === null) return null
-  return await handle.finishJoin(joining)
+  return await handle.admitParticipant(store, options)
 }
 
 async function listRooms(prefix: string): Promise<RoomInfo[]> {
