@@ -1,30 +1,29 @@
-export { RedisServerSigns }
+export { SignRounds }
 
-import { randomUUID } from 'node:crypto'
 import { unrefTimer } from 'telefunc/__internal'
-import type { ServerSigns } from '@telefunc/room/backend'
-import { REDIS_COMMANDS } from '../commands/commands.js'
-import type { RedisConnection } from '../connection/RedisConnection.js'
+import type { ServerSigns } from './contract.js'
+
+type Round = (request: { own: string | null; signMs: number; servers: string[] }) => Promise<Set<string>>
 
 const ROUND_MS = 3_000
 /** Two rounds and a little, so one that came late or was lost doesn't show. */
 const SIGN_MS = 7_000
-/** After an outage of Redis no sign is left: each server has a round to show itself again. */
+/** After an outage no sign is left: each server has a round to show itself again. */
 const ROUNDS_MISSED = 2
 
 type Watched = { missed: number; gone: Set<() => void> }
 
 /** One call per round and server, however many rooms and other servers there are: a server
  *  that runs hosts shows that it is there, and one standing by asks for those that do. */
-class RedisServerSigns implements ServerSigns {
-  readonly server = randomUUID()
+class SignRounds implements ServerSigns {
+  readonly server = crypto.randomUUID()
   /** How many runs here show that this server is there. */
   private showing = 0
   private readonly watched = new Map<string, Watched>()
   private timer: ReturnType<typeof setInterval> | null = null
   private isAsking = false
 
-  constructor(private readonly connection: RedisConnection) {}
+  constructor(private readonly ask: Round) {}
 
   show(): () => void {
     this.showing++
@@ -58,8 +57,7 @@ class RedisServerSigns implements ServerSigns {
     }
   }
 
-  /** None while the last one has no answer: Redis would answer all that came while it stood
-   *  still at once, and every server would have missed several. */
+  // Overlapping replies after an outage would count as separate missed rounds.
   private async tick(): Promise<void> {
     if (this.isAsking) return
     this.isAsking = true
@@ -76,7 +74,7 @@ class RedisServerSigns implements ServerSigns {
     const servers = asked.map(([server]) => server)
     let there: Set<string>
     try {
-      there = await this.connection.run(REDIS_COMMANDS.serverSigns, { own, signMs: SIGN_MS, servers })
+      there = await this.ask({ own, signMs: SIGN_MS, servers })
     } catch {
       // It tells nothing of the other servers, and the next round asks again.
       return

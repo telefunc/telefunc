@@ -56,6 +56,12 @@ function getCiJobs() {
       setups: [ubuntu],
     },
 
+    {
+      name: 'Postgres stores',
+      command: 'pnpm run test:postgres-stores',
+      setups: [ubuntu],
+    },
+
     // @brillout/test-e2e
     {
       name: 'Vite',
@@ -101,6 +107,7 @@ function getCiJobs() {
         ],
         'Docker, SSE': ['.test-docker.binary-inline.sse.test.ts'],
         'Docker, WebSocket': ['.test-docker.binary-inline.ws.test.ts'],
+        'Docker, Postgres': ['.test-docker.postgres.test.ts'],
         'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
       },
     },

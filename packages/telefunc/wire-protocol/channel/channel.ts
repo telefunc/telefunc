@@ -47,7 +47,7 @@ type ChannelAck<T> = [T] extends [never] ? never : T extends (data: any) => infe
 /** Metadata delivered to broadcast subscribers alongside each message. */
 type ChannelPublishInfo = {
   key: string
-  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means
+  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump can mean
    *  missed messages. Orders text and binary publishes together for a key. The initial
    *  value depends on the backend. Redis failover can rewind it. */
   seq: number

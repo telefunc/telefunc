@@ -8,7 +8,7 @@ import { TelefuncStreamBeta } from '../../../components'
 To run <Link href="/stream">Telefunc Stream</Link> behind a load balancer:
 
 - Use <Link href="#sticky-sessions">sticky sessions</Link> for browser channels, rooms, and callbacks.
-- Install <Link href="/redis">`@telefunc/redis`</Link> to share broadcasts and rooms across servers.
+- Install <Link href="/redis">`@telefunc/redis`</Link> or <Link href="/postgres">`@telefunc/postgres`</Link> to share broadcasts and rooms across servers.
 
 ## Sticky sessions
 
@@ -89,7 +89,7 @@ In the target group's attributes, enable **Stickiness** with type **Load balance
 
 ## Broadcast
 
-To use your own broker for Broadcast across servers, set <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Rooms need Redis or the Cloudflare adapter.
+To use your own broker for Broadcast across servers, set <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Rooms need Redis, <Link href="/postgres">Postgres</Link> or the Cloudflare adapter.
 
 ## Cloudflare
 

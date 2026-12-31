@@ -450,6 +450,10 @@ function guidesMore() {
         title: '`@telefunc/redis`',
         url: '/redis',
       },
+      {
+        title: '`@telefunc/postgres`',
+        url: '/postgres',
+      },
     ] as const
   ).map((h) => ({ ...h, category: 'Guides (more)' as const })) satisfies HeadingDetachedDefinition[]
 }

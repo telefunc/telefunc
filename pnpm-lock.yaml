@@ -411,6 +411,36 @@ importers:
         specifier: ^7.0.2
         version: 7.1.2
 
+  packages/postgres:
+    devDependencies:
+      '@telefunc/room':
+        specifier: workspace:*
+        version: link:../room
+      '@telefunc/yjs':
+        specifier: workspace:*
+        version: link:../yjs
+      '@types/pg':
+        specifier: 8.20.4
+        version: 8.20.4
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      postgres:
+        specifier: 4.3.0
+        version: 4.3.0
+      postgres3:
+        specifier: npm:postgres@3.4.9
+        version: postgres@3.4.9
+      telefunc:
+        specifier: link:../telefunc
+        version: link:../telefunc
+      typescript:
+        specifier: ^7.0.2
+        version: 7.1.2
+      yjs:
+        specifier: ^13.6.33
+        version: 13.6.33
+
   packages/redis:
     devDependencies:
       '@telefunc/room':
@@ -884,6 +914,9 @@ importers:
       '@tanstack/ai-react':
         specifier: ^0.7.7
         version: 0.7.15(@tanstack/ai@0.13.0)(@types/react@19.2.14)(react@19.2.4)
+      '@telefunc/postgres':
+        specifier: workspace:*
+        version: link:../../packages/postgres
       '@telefunc/redis':
         specifier: workspace:*
         version: link:../../packages/redis
@@ -896,6 +929,9 @@ importers:
       '@telefunc/yjs':
         specifier: workspace:*
         version: link:../../packages/yjs
+      '@types/pg':
+        specifier: 8.20.4
+        version: 8.20.4
       '@types/react':
         specifier: ^19.2.14
         version: 19.2.14
@@ -914,6 +950,9 @@ importers:
       hono:
         specifier: ^4.13.13
         version: 4.13.27
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       react:
         specifier: ^19.2.4
         version: 19.2.4
