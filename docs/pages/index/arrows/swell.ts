@@ -80,7 +80,7 @@ function createGlow() {
     pen.globalAlpha = 1 - smooth(start + 0.55 * (end - start), end, now)
     fillAround(pen, x, y, tip - tail, tip, [
       [0, 'transparent'],
-      [0.8, '#000'],
+      [0.7, '#000'],
       [1, 'transparent'],
     ])
     pen.globalAlpha = 1
