@@ -12,7 +12,8 @@ import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
 import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
-import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
+import { closeCall, setCloseHandlers } from './close.js'
+import { addAsyncGeneratorMethods } from '../utils/addAsyncGeneratorMethods.js'
 import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
 import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
@@ -61,7 +62,8 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     result = startCall({ id, args, abort, options }, client)
   }
   setAbortController(result, abort.controller)
-  addAsyncGeneratorInterface(result)
+  setCloseHandlers(result, [() => closeCall(result)])
+  addAsyncGeneratorMethods(result)
   return result
 }
 
