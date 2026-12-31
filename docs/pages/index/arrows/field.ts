@@ -191,6 +191,8 @@ function createField(): Field {
     }
     const sweep = () => {
       if (isStill.matches || swell || !hero) return
+      // The page also opens where someone was before a reload.
+      if (hero.getBoundingClientRect().bottom <= 0) return
       swell = createSwell(hero)
       wake()
     }
