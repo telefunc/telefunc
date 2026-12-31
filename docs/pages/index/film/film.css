@@ -1,13 +1,8 @@
 /* Dark in both themes, as in a cinema. The page's arrows are between the screens and this darkness. */
 .film {
-  --panel: #17181b;
   --panel-sunken: rgb(255 255 255 / 4%);
-  --card: #26282c;
-  --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
   --card-shadow-lifted: 0 0 0 1px rgb(255 255 255 / 18%), 0 18px 36px -6px
     rgb(0 0 0 / 90%);
-  --line: rgb(255 255 255 / 7%);
-  --line-strong: rgb(255 255 255 / 15%);
   --text: #c9cacd;
   --muted: #8f9197;
   --heading: #f5f5f3;

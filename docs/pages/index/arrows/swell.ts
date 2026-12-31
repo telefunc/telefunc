@@ -2,7 +2,7 @@ export { createSwell }
 export type { Swell }
 
 import { clamp, smooth } from '../film/time'
-import type { Beam } from './light'
+import { type Beam, SLOPE } from './light'
 
 /** A sweep of light behind the headline, and in it the logo's three arrowheads, to both sides */
 type Swell = {
@@ -14,8 +14,6 @@ type Swell = {
 }
 
 const SECONDS = 1.9
-/** How far an arrowhead's arms stay behind its tip, as in the logo */
-const SLOPE = 0.62
 const HEADS = [1, 0.65, 0.35]
 const HEAD_GAP = 140
 /** How long the light behind the tip is */

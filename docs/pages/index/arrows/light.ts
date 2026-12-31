@@ -1,4 +1,4 @@
-export { getBeam, getLook, WAVE_SECONDS }
+export { getBeam, getLook, SLOPE, WAVE_SECONDS }
 export type { Beam, Wave }
 
 import { lerp, smooth } from '../film/time'
