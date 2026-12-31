@@ -4,13 +4,15 @@ export { myRoom, rememberRoom, forgetRoom, savedName, rememberName, inviteLink }
 
 /** The room in the link, else the one this visitor started. */
 function myRoom(): string | undefined {
-  return new URLSearchParams(location.search).get('room') ?? opened ?? read(() => localStorage, 'room')
+  return new URLSearchParams(location.search).get('room') ?? read(() => localStorage, 'room')
 }
-let opened: string | undefined
 
 function rememberRoom(id: string): void {
-  opened = id
-  if (!new URLSearchParams(location.search).has('room')) write(() => localStorage, 'room', id)
+  const url = new URL(location.href)
+  if (url.searchParams.has('room')) return
+  write(() => localStorage, 'room', id)
+  url.searchParams.set('room', id)
+  history.replaceState(history.state, '', url)
 }
 
 function forgetRoom(): void {
