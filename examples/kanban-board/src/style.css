@@ -168,6 +168,12 @@ button {
   flex: none;
   color: var(--quiet);
 }
+/* The name stays in place while it is edited */
+.room-title input {
+  flex: 0 1 320px;
+  margin-left: -11px;
+  letter-spacing: inherit;
+}
 #board-menu {
   left: 48px;
   right: auto;
@@ -202,7 +208,7 @@ button {
   height: 56px;
   padding: 0 20px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px var(--border);
 }
 
 .view-bar__end {
@@ -221,8 +227,10 @@ button {
   scrollbar-width: none;
 }
 
+/* Wider to press than its text, which starts with the board */
 .tab {
-  padding: 0;
+  margin: 0 -8px;
+  padding: 0 8px;
   border: 0;
   background: none;
   color: var(--muted);
@@ -236,8 +244,13 @@ button {
 }
 
 .tab[aria-selected='true'] {
+  background: linear-gradient(var(--ink) 0 0) bottom / calc(100% - 16px) 2px
+    no-repeat;
   color: var(--ink);
-  box-shadow: inset 0 -2px 0 var(--ink);
+}
+
+.tab:focus-visible {
+  outline-offset: -2px;
 }
 
 .task-count {
@@ -262,7 +275,7 @@ button {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 20px 24px;
+  padding: 20px 20px 24px;
 }
 
 .board {
@@ -286,9 +299,10 @@ button {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 0 8px 8px;
+  /* With its border as far around the cards as they are apart */
+  padding: 0 7px 7px;
   border: 1px solid transparent;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--well);
 }
 
@@ -302,7 +316,8 @@ button {
   align-items: center;
   gap: 8px;
   height: 48px;
-  padding: 0 0 0 8px;
+  /* Starts with the cards' text */
+  padding-left: 15px;
   font-size: 14px;
   font-weight: 550;
 }
@@ -314,7 +329,7 @@ button {
 }
 
 .column__add {
-  margin-left: auto;
+  margin: 0 calc(22px - var(--control) / 2) 0 auto;
 }
 
 .status-dot {
@@ -393,7 +408,8 @@ button {
 }
 
 .card--slot {
-  border: 1.5px dashed var(--border-strong);
+  border-style: dashed;
+  border-color: var(--border-strong);
   background: color-mix(in srgb, var(--well) 55%, var(--card));
   box-shadow: none;
 }
@@ -748,8 +764,13 @@ button {
 /* Hairlines across the whole dialog, under the title and over the buttons. */
 .modal__header {
   margin: -16px -18px 0;
-  padding: 12px 12px 12px 18px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The cross ends with the fields */
+.modal__header .icon-button {
+  margin-right: calc(5px - var(--control) / 2);
 }
 
 .modal__title-row {
@@ -789,6 +810,7 @@ button {
 .modal__label {
   color: var(--muted);
   font-size: 12px;
+  line-height: 18px;
   font-weight: 550;
 }
 
@@ -801,7 +823,7 @@ button {
 
 .editor:focus-within {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -1px;
 }
 
 .editor--loading {
@@ -809,14 +831,14 @@ button {
 }
 
 .editor--single.editor--loading {
-  min-height: 34px;
+  min-height: var(--control);
 }
 
 .editor__toolbar {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px 6px;
+  padding: 4px 3px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--chip) 55%, transparent);
   border-radius: calc(var(--radius-control) - 1px)
@@ -827,7 +849,7 @@ button {
   height: 24px;
   padding: 0 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -856,11 +878,12 @@ button {
 }
 
 .editor__content--single {
-  min-height: 32px;
+  min-height: 0;
   max-height: none;
   overflow-y: visible;
-  padding: 6px 10px;
-  line-height: 1.4;
+  /* As high as the other fields */
+  padding: calc((var(--control) - 22px) / 2) 10px;
+  line-height: 20px;
 }
 
 .editor__content p {
@@ -953,6 +976,7 @@ button {
 .modal h2 {
   margin: 0;
   font-size: 18px;
+  line-height: 24px;
   font-weight: 600;
 }
 
@@ -961,6 +985,7 @@ button {
   gap: 6px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 18px;
   font-weight: 550;
 }
 
@@ -996,7 +1021,7 @@ button {
 .modal textarea:focus,
 .modal select:focus {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -1px;
 }
 
 .modal input:disabled,
@@ -1048,7 +1073,7 @@ button {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  margin: 2px -18px -18px;
+  margin: 0 -18px -18px;
   padding: 12px 18px;
   border-top: 1px solid var(--border);
 }
@@ -1143,7 +1168,7 @@ button {
   .view-bar {
     height: 56px;
     padding: 0 12px;
-    gap: 8px;
+    gap: 16px;
   }
   .tabs {
     gap: 6px;
@@ -1151,7 +1176,6 @@ button {
     height: 56px;
   }
   .tab {
-    min-width: 32px;
     font-size: clamp(11px, 3.3vw, 13px);
   }
   .task-count {
