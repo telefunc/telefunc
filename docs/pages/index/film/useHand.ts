@@ -161,10 +161,11 @@ function useHand({ isInView, begin, end }: Options) {
       ask: (event) => take(event).ask(),
       press(person, id, event) {
         if (event.key === 'Escape') use()?.cancel()
-        if (event.key === 'Enter') take(event).openCard(person, id)
+        const opens = event.key === 'Enter' || event.key === ' '
+        if (opens) take(event).openCard(person, id)
         const way = ways[event.key]
         if (way) take(event).push(person, id, ...way)
-        if (way || event.key === 'Enter') event.preventDefault()
+        if (way || opens) event.preventDefault()
       },
     }
   }, [])
