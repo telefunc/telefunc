@@ -31,7 +31,7 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
     meta: (from, person) => PersonSchema.safeParse(person).success && from.meta?.color === person.color,
   })
 
-  const me = await room.join({ meta: guest(room, input.name) })
+  const me = await joinAsGuest(room, input.name)
   // People who come at the same moment all pass the check above
   const position = room.getParticipants().findIndex((person) => person.id === me.id)
   if (position >= LIMITS.people) {
@@ -43,11 +43,16 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
   return { boardId, room, me, doc: board.doc, draw: (elements: unknown[]) => board.draw(elements) }
 })
 
-function guest(room: BoardRoom, preferred?: string) {
-  const others = room.getParticipants().map((person) => person.meta)
-  const taken = (name: string) => others.some((person) => person.name === name)
-  const name = [preferred, ...guests].find((candidate) => candidate && taken(candidate) === false) ?? 'Guest'
-  const color =
-    colors.find((color) => others.every((person) => person.color !== color)) ?? colors[others.length % colors.length]
-  return { name, color }
+/** Each guest is one person, also when two people come at the same moment. */
+async function joinAsGuest(room: BoardRoom, preferred?: string) {
+  const taken = new Set(room.getParticipants().flatMap((person) => [person.identity, person.meta.name]))
+  for (const [i, guest] of guests.entries()) {
+    if (taken.has(guest)) continue
+    let name = guest
+    if (preferred && !taken.has(preferred)) name = preferred
+    const meta = { name, color: colors[i % colors.length] }
+    const me = await room.join({ identity: guest, unique: 'reject', meta })
+    if (me) return me
+  }
+  throw Abort(TOO_MANY_PEOPLE)
 }

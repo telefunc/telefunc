@@ -99,9 +99,7 @@ const telefunctions = {
       presence: true,
       meta: (from, meta) => person.safeParse(meta).success && from.meta?.color === meta.color,
     })
-    const guest = guestName(room)
-    const me = await room.join({ identity: guest, meta: { name: name ?? guest, ...guestColors(guest) } })
-    return { room, me }
+    return { room, me: await joinAsGuest(room, name) }
   }),
 
   // Collaborative rich-text editor: a Yjs document in the board's room, synced across tabs and DOs, and saved to D1.
@@ -184,9 +182,17 @@ function openRoom(boardId: string) {
   return Room.getOrCreate<{}, CaretMeta, never, BoardPresence>(roomId(boardId))
 }
 
-function guestName(room: Awaited<ReturnType<typeof openRoom>>) {
+/** Each guest is one person, also when two people come at the same moment. */
+async function joinAsGuest(room: Awaited<ReturnType<typeof openRoom>>, name?: string) {
   const taken = new Set(room.getParticipants().map((person) => person.identity))
-  return guests.find((guest) => taken.has(guest) === false) ?? `Guest ${room.count + 1}`
+  for (const guest of guests) {
+    if (taken.has(guest)) continue
+    const meta = { name: name ?? guest, ...guestColors(guest) }
+    const me = await room.join({ identity: guest, unique: 'reject', meta })
+    if (me) return me
+  }
+  const guest = `Guest ${room.count + 1}`
+  return room.join({ identity: guest, meta: { name: name ?? guest, ...guestColors(guest) } })
 }
 
 const taskOf = (boardId: string, id: string) => and(eq(tasks.id, id), eq(tasks.boardId, boardId))
