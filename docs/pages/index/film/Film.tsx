@@ -1,6 +1,7 @@
 export { Film }
 
 import React, { useRef, useState } from 'react'
+import type { MotionPreference } from '../../../components/Picture/play'
 import { useArrows } from '../arrows/useArrows'
 import { PauseButton } from './PauseButton'
 import { Screen } from './Screen'
@@ -14,16 +15,18 @@ const DESCRIPTION =
   'Two people use one app at the same time. A card that one of them moves also moves on the other one’s screen, and what one writes shows up for the other.'
 
 /** Two people in one app. It plays by itself, until a visitor takes something into their hand. */
-function Film() {
+function Film({ reducedMotion }: MotionPreference) {
   const ref = useRef<HTMLDivElement>(null)
   const [isInHand, setIsInHand] = useState(false)
   const { time, setTime, isPaused, setIsPaused, isInView } = useTime(ref, {
+    reducedMotion,
     start: START,
     still: START,
     length: LENGTH,
     isHeld: isInHand,
   })
   const { hand, actions, letGo } = useHand({
+    reducedMotion,
     isInView,
     begin: () => {
       setIsInHand(true)

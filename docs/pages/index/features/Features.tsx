@@ -1,7 +1,7 @@
 export { Features }
 
 import React, { useEffect, useRef, useState } from 'react'
-import { createPicture, play } from '../../../components/Picture/play'
+import { type MotionPreference, createPicture, play } from '../../../components/Picture/play'
 import { Channels, Files, LiveQueries, Rooms, SharedDocuments, Streams } from './Pictures'
 import { duration } from './story'
 import { voiceDuration } from './voice'
@@ -40,12 +40,12 @@ const features = [
   },
 ]
 
-function Features() {
+function Features({ reducedMotion }: MotionPreference) {
   const list = useRef<HTMLUListElement>(null)
   const [pictures] = useState(() => features.map(({ seconds }) => createPicture(seconds)))
   useEffect(() => {
-    if (list.current) return play(Array.from(list.current.querySelectorAll('svg')), pictures)
-  }, [pictures])
+    if (list.current) return play(Array.from(list.current.querySelectorAll('svg')), pictures, reducedMotion)
+  }, [pictures, reducedMotion])
 
   return (
     <ul className="features" ref={list}>

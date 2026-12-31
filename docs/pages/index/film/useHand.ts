@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import type { MotionPreference } from '../../../components/Picture/play'
 import { Hand } from './hand'
 import type { CardId, Person, Scene } from './scene'
 
@@ -40,7 +41,7 @@ const ways: Record<string, [number, number]> = {
   ArrowDown: [0, 1],
 }
 
-type Options = {
+type Options = MotionPreference & {
   isInView: boolean
   begin: () => { time: number; scenes: Scene[] }
   end: (time: number) => void
@@ -60,7 +61,7 @@ type Actions = {
 }
 
 /** Gives the app into the visitor's hands when they touch it, and back when they have left */
-function useHand({ isInView, begin, end }: Options) {
+function useHand(options: Options) {
   const hand = useRef<Hand>(undefined)
   const [, setFrame] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
@@ -72,8 +73,8 @@ function useHand({ isInView, begin, end }: Options) {
   const writer = useRef<Person>(0)
   /** The film's time, until the visitor has done something */
   const startedAt = useRef<number>(undefined)
-  const latest = useRef({ isInView, begin, end })
-  latest.current = { isInView, begin, end }
+  const latest = useRef(options)
+  latest.current = options
 
   const letGo = (field = getField()) => {
     endsAt.current = performance.now() + SETTLE
@@ -83,7 +84,6 @@ function useHand({ isInView, begin, end }: Options) {
 
   useEffect(() => {
     if (!isRunning) return
-    const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
       if (now > endsAt.current) {
@@ -102,7 +102,7 @@ function useHand({ isInView, begin, end }: Options) {
       if (hand.current && board.current) {
         // Without motion, everything is at its place at once
         let passed = Math.min(0.05, (now - last) / 1000)
-        if (isStill) passed = 1
+        if (latest.current.reducedMotion) passed = 1
         hand.current.resize(board.current.clientWidth)
         hand.current.step(passed)
       }

@@ -1,6 +1,7 @@
-export { createPicture, play }
-export type { Picture }
+export { createPicture, play, useReducedMotion }
+export type { Picture, MotionPreference }
 
+import { useEffect, useState } from 'react'
 import type { Motion } from './motion'
 
 /** How much later the next picture starts, in seconds */
@@ -9,6 +10,19 @@ const STAGGER = 0.45
 const REST = 0.8
 
 type Picture = ReturnType<typeof createPicture>
+type MotionPreference = { reducedMotion: boolean | undefined }
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState<boolean>()
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return reduced
+}
 
 /** @param duration How long it plays, in seconds: its last frame is also its first one */
 function createPicture(duration: number) {
@@ -32,9 +46,13 @@ function createPicture(duration: number) {
 }
 
 /** All pictures in view play in a loop, each a moment after the one before it. */
-function play(drawings: SVGSVGElement[], pictures: Picture[]) {
+function play(drawings: SVGSVGElement[], pictures: Picture[], reducedMotion: boolean | undefined) {
+  if (reducedMotion === undefined) return
+  if (reducedMotion) {
+    for (const { duration, draw } of pictures) draw(duration)
+    return
+  }
   const visible = new Set<Element>()
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let frame = 0
   let time = 0
   let last = 0
@@ -52,10 +70,6 @@ function play(drawings: SVGSVGElement[], pictures: Picture[]) {
 
   function update() {
     cancelAnimationFrame(frame)
-    if (reduced.matches) {
-      for (const { duration, draw } of pictures) draw(duration)
-      return
-    }
     if (visible.size === 0) return
     last = performance.now()
     frame = requestAnimationFrame(tick)
@@ -69,10 +83,8 @@ function play(drawings: SVGSVGElement[], pictures: Picture[]) {
     update()
   })
   for (const drawing of drawings) observer.observe(drawing)
-  reduced.addEventListener('change', update)
   return () => {
     cancelAnimationFrame(frame)
     observer.disconnect()
-    reduced.removeEventListener('change', update)
   }
 }

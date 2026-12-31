@@ -1,6 +1,7 @@
 export { HowItWorks }
 
-import React, { type ReactNode, useEffect, useRef, useState } from 'react'
+import React, { type ReactNode, useRef } from 'react'
+import type { MotionPreference } from '../../../components/Picture/play'
 import { useArrows } from '../arrows/useArrows'
 import { PauseButton } from '../film/PauseButton'
 import { useTime } from '../film/useTime'
@@ -9,11 +10,10 @@ import { Results } from './Results'
 import { LENGTH, STILL, getScene } from './story'
 import './how.css'
 
-function HowItWorks() {
+function HowItWorks({ reducedMotion }: MotionPreference) {
   const ref = useRef<HTMLDivElement>(null)
-  const { time, isPaused, toggle } = useTime(ref, { start: 0, still: STILL, length: LENGTH })
-  const [ready, setReady] = useState(false)
-  useEffect(() => setReady(true), [])
+  const { time, isPaused, toggle } = useTime(ref, { reducedMotion, start: 0, still: STILL, length: LENGTH })
+  const ready = reducedMotion !== undefined
 
   let moment = STILL
   if (ready) moment = time

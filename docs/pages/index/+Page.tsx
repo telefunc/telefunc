@@ -2,6 +2,7 @@ export { Page }
 
 import React from 'react'
 import { CopyPrompt } from '../../components/CopyPrompt/CopyPrompt'
+import { useReducedMotion } from '../../components/Picture/play'
 import { Background } from './arrows/Background'
 import { Closing } from './closing/Closing'
 import { Features } from './features/Features'
@@ -14,11 +15,12 @@ import { Stack } from './sections/Stack'
 import './landing.css'
 
 function Page() {
+  const reducedMotion = useReducedMotion()
   return (
     <div className="landing">
       <Background>
         <Hero />
-        <Film />
+        <Film reducedMotion={reducedMotion} />
         <Screencasts />
         <section>
           <h2>
@@ -34,7 +36,7 @@ function Page() {
           <h2>
             Everything realtime. <span>Use what your app needs.</span>
           </h2>
-          <Features />
+          <Features reducedMotion={reducedMotion} />
         </section>
         <section>
           <h2>
@@ -46,7 +48,7 @@ function Page() {
           <h2>
             It’s just a function. <span>Write it on your server, import it in the browser, and call it.</span>
           </h2>
-          <HowItWorks />
+          <HowItWorks reducedMotion={reducedMotion} />
         </section>
         <Closing />
         <p className="llms-txt">
