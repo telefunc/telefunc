@@ -47,7 +47,23 @@ function startBackground(canvas: HTMLCanvasElement) {
   const readTheme = () => {
     style = readStyle(canvas)
     stamps = createStamps(scale * 1.5, style.ink, style.light)
+    layTiles()
     wake()
+  }
+
+  /** The arrows at rest are the same everywhere: an image that repeats, and needs no drawing. */
+  const layTiles = () => {
+    const cell = Math.round(CELL * scale)
+    const tile = document.createElement('canvas')
+    tile.width = cell
+    tile.height = cell
+    const pen = tile.getContext('2d')
+    if (!pen) return
+    pen.setTransform(0.84 * scale, 0, 0, 0.84 * scale, cell / 2, cell / 2)
+    pen.globalAlpha = 0.2 * style.inkAlpha
+    drawStamp(pen, stamps, 0)
+    const middle = Math.round((canvas.clientWidth / 2) * scale)
+    canvas.style.background = `url(${tile.toDataURL()}) ${(middle - cell / 2) / scale}px 0 / ${cell / scale}px`
   }
 
   const getLight = (x: number, y: number, now: number) => {
@@ -81,6 +97,7 @@ function startBackground(canvas: HTMLCanvasElement) {
         const light = getLight(x, y, now)
         let strong = 0
         if (wave) strong = getWave(x - wave.x, y - wave.y, (now - wave.at) / WAVE_SECONDS / 1000)
+        if (mark === 0 && Math.max(light, strong) < 0.01) continue
         // To the left of the button, the arrows in its light point left.
         let way = 1
         if (wave && x < wave.x && strong > 0.12) way = -1
