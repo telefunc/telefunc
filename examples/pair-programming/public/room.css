@@ -317,9 +317,22 @@ body {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #root > :not(.opening),
+  .room-dialog,
+  .room-menu {
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 140ms ease-out, transform 140ms ease-out, display 140ms allow-discrete, overlay 140ms allow-discrete;
+  }
   .room-dialog[open],
-  .room-menu:popover-open,
+  .room-menu:popover-open {
+    opacity: 1;
+    transform: none;
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  #root > :not(.opening),
   .room-notice {
     animation: appear .2s ease-out;
   }

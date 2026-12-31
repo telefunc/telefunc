@@ -6,7 +6,8 @@ import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useState } from 'react'
 import { LIMITS } from '../limits'
-import type { GameState, Player } from '../shared'
+import { COMPUTER, type GameState, type Player } from '../shared'
+import { Face } from './RoomBar'
 import { Avatar } from './Avatar'
 import type { GameClient, View } from './GameClient'
 import { SPRING } from './motion'
@@ -28,12 +29,13 @@ function Players({ client, view, state }: Props) {
             exit={{ opacity: 0, scale: 0.8 }}
             transition={SPRING}
             className={cn(
-              'flex shrink-0 items-center gap-2 rounded-full py-1 pr-3 pl-1 transition-colors md:gap-3',
+              'flex shrink-0 items-center gap-2 rounded-full py-1 pr-3 pl-1 md:gap-3',
               player.gain > 0 && 'bg-good text-dark',
               view.away.has(player.id) && 'opacity-45',
             )}
           >
-            <Avatar player={player} className="size-8 md:size-10" />
+            {player.id === COMPUTER && <Avatar player={player} className="size-7" />}
+            {player.id !== COMPUTER && <Face person={player} />}
             {player.id === view.playerId && <OwnName client={client} player={player} />}
             {player.id !== view.playerId && <span className="truncate font-semibold">{player.name}</span>}
             {player.id === state.artist && <Pencil className="size-4 shrink-0" aria-label="is drawing" />}
@@ -73,7 +75,7 @@ function OwnName({ client, player }: { client: GameClient; player: Player }) {
   }
   return (
     <input
-      className="w-28 min-w-0 rounded-md bg-card px-1.5 font-semibold text-foreground outline-2 outline-ring"
+      className="w-28 text-base min-w-0 rounded-md bg-card px-1.5 font-semibold text-foreground outline-2 outline-ring"
       aria-label="Your name"
       defaultValue={player.name}
       maxLength={LIMITS.name}

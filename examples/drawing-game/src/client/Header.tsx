@@ -17,12 +17,12 @@ function Header({ client, view, state }: Props) {
     <header className="header">
       {state.phase !== 'paused' && <Seconds key={state.phase + state.turn} client={client} state={state} />}
       <div className="@container col-start-2 md:text-center">
-        <h1 className={cn('truncate font-medium', word === '' && 'text-2xl font-bold md:text-3xl')}>
+        <h1 className={cn('truncate font-medium', word === '' && 'text-lg font-bold lg:text-2xl')}>
           {whatHappens(view, state)}
         </h1>
         {word !== '' && <Word word={word} />}
       </div>
-      <p className="hidden text-right leading-tight md:block">
+      <p className="text-right text-xs leading-tight md:text-sm">
         Round <br />
         <b>
           {state.round} of {state.rounds}
@@ -74,7 +74,7 @@ function Seconds({ client, state }: { client: GameClient; state: GameState }) {
     <div
       role="timer"
       aria-label={`${seconds} seconds left`}
-      className={cn('text-5xl font-extrabold tabular-nums md:text-6xl', isUrgent && 'text-urgent')}
+      className={cn('text-4xl font-extrabold tabular-nums md:text-5xl', isUrgent && 'text-urgent')}
     >
       <span key={seconds} className={cn('block', isUrgent && 'beat')}>
         {seconds}

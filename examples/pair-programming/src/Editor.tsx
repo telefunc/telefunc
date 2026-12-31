@@ -87,34 +87,28 @@ function glideCarets() {
   let previous = new Map<string, Place>()
   return EditorView.updateListener.of(({ view, transactions }) => {
     if (transactions.length === 0 || reduced.matches) return
-    view.requestMeasure({
-      key: glideCarets,
-      read() {
-        const carets = view.contentDOM.querySelectorAll<HTMLElement>('.cm-ySelectionCaret')
-        return Array.from(carets, (el) => ({ el, left: el.offsetLeft, top: el.offsetTop }))
-      },
-      write(carets) {
-        const next = new Map<string, Place>()
-        for (const { el, left, top } of carets) {
-          const key = el.style.backgroundColor
-          const old = previous.get(key)
-          const place: Place = { left, top, offset: 0 }
-          next.set(key, place)
-          if (old === undefined || old.top !== top) continue
-          if (old.left === left) {
-            next.set(key, old)
-            continue
-          }
-          const progress = old.animation?.effect?.getComputedTiming().progress ?? 1
-          place.offset = old.left - left + old.offset * (1 - progress)
-          place.animation = el.animate([{ transform: `translateX(${place.offset}px)` }, { transform: 'none' }], {
-            duration: Math.min(150, 65 + Math.abs(place.offset)),
-            easing: 'ease-out',
-          })
-        }
-        previous = next
-      },
-    })
+    // Measure the replacements together, before a frame can show them at the new location.
+    const widgets = view.contentDOM.querySelectorAll<HTMLElement>('.cm-ySelectionCaret')
+    const carets = Array.from(widgets, (el) => ({ el, left: el.offsetLeft, top: el.offsetTop }))
+    const next = new Map<string, Place>()
+    for (const { el, left, top } of carets) {
+      const key = el.style.backgroundColor
+      const old = previous.get(key)
+      const place: Place = { left, top, offset: 0 }
+      next.set(key, place)
+      if (old === undefined || old.top !== top) continue
+      if (old.left === left) {
+        next.set(key, old)
+        continue
+      }
+      const progress = old.animation?.effect?.getComputedTiming().progress ?? 1
+      place.offset = old.left - left + old.offset * (1 - progress)
+      place.animation = el.animate([{ transform: `translateX(${place.offset}px)` }, { transform: 'none' }], {
+        duration: Math.min(150, 65 + Math.abs(place.offset)),
+        easing: 'ease-out',
+      })
+    }
+    previous = next
   })
 }
 

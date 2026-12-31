@@ -65,7 +65,7 @@ const demos = {
     name: 'Drawing game',
     href: '/demos/drawing-game',
     url: 'https://telefunc-drawing-game.nitedani.workers.dev/',
-    hint: 'Invite friends gives you a link. They can join in the middle of a round.',
+    hint: 'Press Share to invite friends. They can join in the middle of a round.',
     picture: { light: gameLight, dark: gameDark },
     video: { light: gameLightVideo, dark: gameDarkVideo },
     poster: { light: gameLightPoster, dark: gameDarkPoster },

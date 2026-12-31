@@ -106,7 +106,7 @@ function Share({ pictures, ranking }: { pictures: Picture[]; ranking: Player[] }
   }
   return (
     <Button size="lg" variant="secondary" className="bg-card hover:bg-card/80" onClick={share}>
-      <ImageDown aria-hidden /> Share
+      <ImageDown aria-hidden /> Share results
     </Button>
   )
 }

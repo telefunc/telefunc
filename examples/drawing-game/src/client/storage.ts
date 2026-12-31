@@ -1,4 +1,4 @@
-export { gameIdOfPage, visitorKey }
+export { gameIdOfPage, newGame, visitorKey }
 
 /** The game in the link, else the one this tab was in, else a new one that nobody else knows. */
 function gameIdOfPage(): string {
@@ -12,6 +12,13 @@ function gameIdOfPage(): string {
 /** Tells the server who you are after a reload. Each tab is a player of its own. */
 function visitorKey(): string {
   return remember('visitor', () => crypto.randomUUID())
+}
+
+function newGame() {
+  try {
+    sessionStorage.removeItem('game')
+  } catch {}
+  location.assign('/')
 }
 
 function randomId(): string {

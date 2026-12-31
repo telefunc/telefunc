@@ -3,7 +3,7 @@ export { Chat }
 import * as m from 'motion/react-m'
 import { useEffect, useRef } from 'react'
 import { COMPUTER, type GameState, type Line } from '../shared'
-import { Avatar } from './Avatar'
+import { Face } from './RoomBar'
 import type { View } from './GameClient'
 import { SPRING } from './motion'
 import { artistOf, nameOf } from './wording'
@@ -40,7 +40,7 @@ function ChatLine({ line, state }: { line: Line; state: GameState }) {
       transition={SPRING}
       className="flex max-w-full items-center gap-2 self-start"
     >
-      {player && <Avatar player={player} className="size-7" />}
+      {player && <Face person={player} />}
       {line.type === 'solved' && (
         <span className="rounded-full bg-good px-3 py-1 font-semibold text-dark">{line.name} got it!</span>
       )}
