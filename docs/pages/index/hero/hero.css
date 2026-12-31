@@ -1,6 +1,5 @@
 .hero {
   position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -20,13 +19,16 @@
   text-wrap: balance;
 }
 
-/* As high as the hero, and the same again behind the film: its middle is the film's upper edge */
+/*
+ * As high as the hero, and the same again behind the film: its middle is the film's upper edge.
+ * From yellow to gold: a thin yellow turns green on gray.
+ */
 .light {
-  --rim: 247 224 24;
-  --core: 247 224 24;
-  --halo: 247 214 24;
+  --rim: 255 226 20;
+  --core: 255 208 0;
+  --halo: 255 178 40;
   position: absolute;
-  z-index: -1;
+  z-index: -3;
   top: 0;
   left: 50%;
   width: 100cqw;
@@ -36,9 +38,9 @@
   pointer-events: none;
 }
 :root.dark .light {
-  --rim: 255 222 50;
-  --core: 247 214 24;
-  --halo: 214 140 10;
+  --rim: 255 206 70;
+  --core: 255 184 20;
+  --halo: 224 118 10;
 }
 .light::before {
   content: '';
@@ -167,16 +169,18 @@
   .light::before {
     animation: sunrise 1200ms 100ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
-  /* The film is a dark screen first, and then its picture comes on */
-  .hero + .film {
-    animation: rise 1100ms var(--dp-ease-out) backwards;
-  }
   /* The browser paints the text first, and what can't be seen yet right after it */
   .light {
     animation: wait 1ms 100ms backwards;
   }
+  .hero + .film {
+    animation: shade 700ms backwards;
+  }
+  .hero + .film::before {
+    animation: appear 700ms backwards;
+  }
   .hero + .film > * {
-    animation: appear 450ms 120ms backwards, wait 1ms 100ms backwards;
+    animation: rise 1100ms 100ms var(--dp-ease-out) backwards;
   }
 }
 /* The text is there from the first moment, and the light reaches it */
@@ -188,12 +192,18 @@
 }
 @keyframes rise {
   from {
+    opacity: 0;
     transform: translateY(40px);
   }
 }
 @keyframes appear {
   from {
     opacity: 0;
+  }
+}
+@keyframes shade {
+  from {
+    box-shadow: none;
   }
 }
 @keyframes wait {

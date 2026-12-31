@@ -1,6 +1,6 @@
 export { Hand }
 
-import type { Signal } from './field'
+import type { Signal } from '../arrows/window'
 import { type Point, ROWS, getNearestSlot, getSlot, inCard, keepInside, places, toPixels } from './places'
 import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'

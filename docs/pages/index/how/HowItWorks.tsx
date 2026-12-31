@@ -1,7 +1,7 @@
 export { HowItWorks }
 
 import React, { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Arrows } from '../film/Arrows'
+import { useArrows } from '../arrows/useArrows'
 import { PauseButton } from '../film/PauseButton'
 import { useTime } from '../film/useTime'
 import { Browser, Server } from './Code'
@@ -18,10 +18,10 @@ function HowItWorks() {
   let moment = STILL
   if (ready) moment = time
   const scene = getScene(moment)
+  useArrows(ref, scene.time, scene.signals)
   return (
     <div className="film how-film">
       <div ref={ref} className="film-picture">
-        <Arrows time={scene.time} signals={scene.signals} />
         <div className="screens how">
           <Side name="In the browser" file="App.ts">
             <Browser {...scene} />

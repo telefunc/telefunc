@@ -1,7 +1,7 @@
-export { getLook, WAVE_SECONDS }
-export type { Wave }
+export { getBeam, getLook, WAVE_SECONDS }
+export type { Beam, Wave }
 
-import { lerp, smooth } from './time'
+import { lerp, smooth } from '../film/time'
 
 /** The light of a change on its way from one screen to the other */
 type Wave = {
@@ -21,13 +21,13 @@ type Wave = {
   isHead: boolean
   seconds: number
 }
-/** `way` is -1 for an arrow that points back to the first screen. */
-type Look = { alpha: number; light: number; scale: number; way: 1 | -1 }
+/** Light that has a direction */
+type Beam = { strength: number; dx: number; dy: number }
+type Look = { alpha: number; color: number; scale: number; dx: number; dy: number }
 
-const INK = 0.2
 /** How bright the glow is that an arrowhead travels in */
 const GLOW = 0.34
-/** Below this light, an arrow points to the second screen, as all of them do at rest */
+/** Below this light, an arrow points to the right, as all of them do at rest */
 const DARK = 0.08
 /** In CSS pixels a second */
 const SPEED = 620
@@ -35,11 +35,16 @@ const WAVE_SECONDS = 2.2
 /** How far an arrowhead's arms stay behind its tip, as in the logo */
 const SLOPE = 0.62
 
-/** How an arrow looks while the waves pass it */
-function getLook(x: number, y: number, mark: number, waves: Wave[]): Look {
+/** The light of all the waves that pass an arrow */
+function getBeam(x: number, y: number, waves: Wave[]): Beam {
   const glow = [0, 0]
   const heads = [0, 0]
+  const ways = [
+    { dx: 1, dy: 0 },
+    { dx: 1, dy: 0 },
+  ]
   for (const { from, dx, dy, length, reach, strength, isHead, seconds, ...start } of waves) {
+    ways[from] = { dx, dy }
     const along = (x - start.x) * dx + (y - start.y) * dy
     const inside = smooth(-40, -8, along) * (1 - smooth(length + 8, length + 40, along))
     if (inside === 0) continue
@@ -52,14 +57,18 @@ function getLook(x: number, y: number, mark: number, waves: Wave[]): Look {
   // Between two people who change something at the same time, an arrow belongs to who is closer.
   const from = Number(glow[1] > glow[0])
   const lead = smooth(0.1, 0.5, Math.abs(glow[0] - glow[1]) / Math.max(glow[from], 0.01))
-  const light = lead * Math.max(heads[from], GLOW * glow[from])
-  const rest = INK * (0.2 + 1.3 * mark)
+  return { strength: lead * Math.max(heads[from], GLOW * glow[from]), ...ways[from] }
+}
+
+/** How an arrow looks that has the alpha `rest` without the beam */
+function getLook(rest: number, mark: number, light: number, { strength, dx, dy }: Beam): Look {
   // The arrows of the mark are larger, so it lies in front of the others.
-  const look = { light: smooth(0, 0.3, light), scale: 0.84 + 0.36 * mark + 0.3 * light }
-  if (from === 0) return { ...look, alpha: lerp(rest, 1, light), way: 1 }
+  const scale = 0.84 + 0.36 * mark + 0.3 * strength
+  const color = smooth(0, 0.35, Math.max(light, strength))
+  if (dx === 1) return { scale, color, alpha: lerp(rest, 1, strength), dx, dy }
   // It goes dark for a moment, and comes back pointing the other way.
-  if (light < DARK) return { ...look, alpha: rest * (1 - light / DARK), way: 1 }
-  return { ...look, alpha: (light - DARK) / (1 - DARK), way: -1 }
+  if (strength < DARK) return { scale, color, alpha: rest * (1 - strength / DARK), dx: 1, dy: 0 }
+  return { scale, color, alpha: (strength - DARK) / (1 - DARK), dx, dy }
 }
 
 /** The light this far behind the tip: an arrowhead */

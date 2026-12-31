@@ -1,8 +1,8 @@
 export { Film }
 
 import React, { useRef, useState } from 'react'
+import { useArrows } from '../arrows/useArrows'
 import { useActive } from '../useActive'
-import { Arrows } from './Arrows'
 import { PauseButton } from './PauseButton'
 import { Screen } from './Screen'
 import { BEN, MIA } from './scene'
@@ -36,6 +36,7 @@ function Film() {
       setTime(time)
     },
   })
+  useArrows(ref, hand?.time ?? time, hand?.signals ?? signals)
   const isStopped = isPaused || isInHand
   const toggle = () => {
     letGo()
@@ -45,7 +46,6 @@ function Film() {
   return (
     <section className="film" aria-label={DESCRIPTION}>
       <div ref={ref} className="film-picture">
-        <Arrows time={hand?.time ?? time} signals={hand?.signals ?? signals} />
         <div className="screens">
           <Screen scene={getScene(BEN)} actions={actions} />
           <Screen scene={getScene(MIA)} actions={actions} isCopy />

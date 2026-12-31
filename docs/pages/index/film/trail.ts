@@ -1,6 +1,6 @@
 export { createTrail, spark, burst, space }
 
-import type { Signal } from './field'
+import type { Signal } from '../arrows/window'
 import type { Point } from './places'
 import type { Person } from './scene'
 import { clamp, lerp } from './time'
