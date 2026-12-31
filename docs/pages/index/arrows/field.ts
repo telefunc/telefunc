@@ -43,7 +43,8 @@ function createField(): Field {
   const start = (canvas: HTMLCanvasElement) => {
     const context = canvas.getContext('2d')
     const page = canvas.parentElement
-    if (!context || !page) return
+    // Without arrows, the page still works: Safari has OffscreenCanvas since 16.4.
+    if (!context || !page || !('OffscreenCanvas' in window)) return
     const isStill = matchMedia('(prefers-reduced-motion: reduce)')
     const pointer = { x: 0, y: 0, strength: 0 }
     const target = { x: 0, y: 0, strength: 0 }
