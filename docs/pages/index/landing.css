@@ -5,7 +5,6 @@
   --surface: #fff;
   --space: clamp(20px, 2.4vw, 32px);
   --section-gap: clamp(72px, 9vw, 120px);
-  --ink: #17160c;
   --gutter: clamp(16px, 4vw, 48px);
   background: var(--page);
 }
@@ -71,8 +70,7 @@
   border-radius: 16px;
   box-shadow: 0 0 0 1px var(--edge);
 }
-.landing :is(.screencasts, .stack, .next, .llms-txt, footer) a,
-.copy-prompt {
+.landing :is(.screencasts, .stack, .next, .llms-txt, footer) a {
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
 .landing .screencasts a:active {
@@ -139,7 +137,7 @@
   vertical-align: -0.12em;
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
-.landing :is(.screencasts, .copy-prompt) svg {
+.landing .screencasts svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -211,37 +209,6 @@
   gap: 16px 24px;
   margin-top: var(--space);
 }
-.landing .copy-prompt {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  width: 224px;
-  height: 48px;
-  border: 0;
-  border-radius: 12px;
-  font: inherit;
-  font-weight: 600;
-  color: var(--ink);
-  background: var(--brand);
-  cursor: pointer;
-}
-.copy-prompt:focus-visible {
-  outline-offset: 6px;
-}
-.copy-prompt svg {
-  width: 20px;
-}
-.next textarea {
-  width: min(100%, 440px);
-  min-height: 6em;
-  padding: 8px 12px;
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  color: inherit;
-  background: var(--surface);
-  font: inherit;
-}
 .landing .next a,
 .landing .llms-txt a {
   font-weight: 500;
@@ -298,9 +265,6 @@
   .screencasts a:hover svg {
     transform: translate(2px, -2px);
   }
-  .landing .copy-prompt:hover {
-    transform: translateY(-2px);
-  }
   .landing :is(.stack, .next, footer, .llms-txt) a:hover {
     color: var(--ink);
     background: var(--brand);
@@ -309,9 +273,6 @@
     box-shadow: 0 0 0 4px var(--brand);
     border-radius: 4px;
   }
-}
-.landing .copy-prompt:active {
-  transform: translateY(2px);
 }
 
 .landing .llms-txt {
@@ -448,9 +409,6 @@
 @media (scripting: none) {
   .next noscript {
     display: contents;
-  }
-  .landing .copy-prompt {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

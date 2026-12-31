@@ -1,6 +1,7 @@
 export { Page }
 
 import React from 'react'
+import { CopyPrompt } from '../../components/CopyPrompt/CopyPrompt'
 import { Background } from './arrows/Background'
 import { Closing } from './closing/Closing'
 import { Features } from './features/Features'
@@ -8,7 +9,6 @@ import { Film } from './film/Film'
 import { Hero } from './hero/Hero'
 import { HowItWorks } from './how/HowItWorks'
 import { Comparison } from './sections/Comparison'
-import { CopyPrompt } from './sections/CopyPrompt'
 import { Screencasts } from './sections/Screencasts'
 import { Stack } from './sections/Stack'
 import './landing.css'

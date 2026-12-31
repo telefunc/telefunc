@@ -1,36 +1,12 @@
 export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files }
 
 import React from 'react'
-import type { Picture } from './play'
-import { answer, orders, rooms, signal, transfer, typing, volume } from './story'
-
-type Props = { move: Picture['move'] }
-
-function Arrows({ move, start, end }: Props & { start: number; end: number }) {
-  return (
-    <g fill="none" stroke="#edefef" strokeWidth="2.4">
-      {[0, 1, 2].map((i) => (
-        <g key={i} transform={`translate(${i * 13 - 13} 0)`}>
-          <path d="M-3 -5.3 2.8 0 -3 5.3" opacity={0.19 + i * 0.13} />
-          <path d="M-3 -5.3 2.8 0 -3 5.3" stroke="var(--brand)" {...move(signal(start, end, i))} />
-        </g>
-      ))}
-    </g>
-  )
-}
-
-function Check() {
-  return (
-    <>
-      <circle r="13" fill="#93dfac" stroke="#202125" strokeWidth="2.5" />
-      <path d="m-4.5 0 3 3 6-6.5" stroke="#17181b" strokeWidth="2.5" fill="none" />
-    </>
-  )
-}
+import { Arrows, Check, type SceneProps } from '../../../components/Picture/Parts'
+import { answer, orders, rooms, transfer, typing, volume } from './story'
 
 const pointer = 'M2 1.8 15.6 9.4 9.3 11 6.4 17.2Z'
 
-function LiveQueries({ move }: Props) {
+function LiveQueries({ move }: SceneProps) {
   return (
     <>
       <rect className="pane" x="23" y="28" width="108" height="96" rx="14" />
@@ -96,7 +72,7 @@ function Pointer({ name }: { name: string }) {
   )
 }
 
-function Rooms({ move }: Props) {
+function Rooms({ move }: SceneProps) {
   return (
     <>
       <pattern id="room-dots" width="16" height="16" patternUnits="userSpaceOnUse">
@@ -141,7 +117,7 @@ function Rooms({ move }: Props) {
 const friday = typing('Friday', [14, 8.5, 5, 14, 12.5, 12], 0.92)
 const noon = typing('noon', [14, 13.5, 13.5, 14], 1.29)
 
-function SharedDocuments({ move }: Props) {
+function SharedDocuments({ move }: SceneProps) {
   return (
     <g transform="translate(37 85)" fontSize="24">
       <text>Meet</text>
@@ -184,7 +160,7 @@ function SharedDocuments({ move }: Props) {
   )
 }
 
-function Streams({ move }: Props) {
+function Streams({ move }: SceneProps) {
   return (
     <>
       <rect className="pane" x="135" y="24" width="156" height="34" rx="16" />
@@ -208,7 +184,7 @@ function Streams({ move }: Props) {
   )
 }
 
-function Mixer({ move, level }: Props & { level: ReturnType<typeof volume> }) {
+function Mixer({ move, level }: SceneProps & { level: ReturnType<typeof volume> }) {
   return (
     <>
       <rect className="pane" x="-54" y="-46" width="108" height="92" rx="14" />
@@ -228,7 +204,7 @@ function Mixer({ move, level }: Props & { level: ReturnType<typeof volume> }) {
   )
 }
 
-function Channels({ move }: Props) {
+function Channels({ move }: SceneProps) {
   return (
     <>
       <g transform="translate(77 76)">
@@ -259,7 +235,7 @@ function FileIcon() {
   )
 }
 
-function Files({ move }: Props) {
+function Files({ move }: SceneProps) {
   return (
     <>
       <g transform="translate(77 76)">

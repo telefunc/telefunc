@@ -1,8 +1,9 @@
 export { Features }
 
 import React, { useEffect, useRef, useState } from 'react'
+import { createPicture, play } from '../../../components/Picture/play'
 import { Channels, Files, LiveQueries, Rooms, SharedDocuments, Streams } from './Pictures'
-import { createPicture, play } from './play'
+import { duration } from './story'
 import './features.css'
 
 const features = [
@@ -26,9 +27,9 @@ const features = [
 
 function Features() {
   const list = useRef<HTMLUListElement>(null)
-  const [pictures] = useState(() => features.map(createPicture))
+  const [pictures] = useState(() => features.map(() => createPicture(duration)))
   useEffect(() => {
-    if (list.current) return play(list.current, pictures)
+    if (list.current) return play(Array.from(list.current.querySelectorAll('svg')), pictures)
   }, [pictures])
 
   return (
@@ -36,7 +37,7 @@ function Features() {
       {features.map(({ Scene, name, text, href }, i) => (
         <li key={name}>
           <a href={href}>
-            <svg viewBox="0 0 320 152" aria-hidden="true">
+            <svg className="picture" viewBox="0 0 320 152" aria-hidden="true">
               <Scene move={pictures[i].move} />
             </svg>
             <strong>{name}</strong>

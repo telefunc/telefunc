@@ -1,22 +1,9 @@
-export { duration, orders, rooms, typing, answer, volume, transfer, signal }
-export type { Motion }
+export { duration, orders, rooms, typing, answer, volume, transfer }
 
+import { appear, move, pulse } from '../../../components/Picture/motion'
 import { glide } from '../film/time'
 
 const duration = 3.2
-type Motion = (time: number) => { transform?: string; opacity?: number }
-
-function move(x: number, y: number) {
-  return `translate(${x}px, ${y}px)`
-}
-
-function pulse(time: number, start: number, end: number) {
-  return glide((time - start) / 0.3) - glide((time - end) / 0.48)
-}
-
-function signal(start: number, end: number, index: number): Motion {
-  return (time) => ({ opacity: pulse(time - index * 0.1, start, end) })
-}
 
 // Each shot opens on the same frame it leaves behind.
 function orderPlaced(time: number) {
@@ -43,10 +30,6 @@ const orders = {
   count: (time: number) => ({ transform: `scale(${1 + 0.13 * pulse(time, 1.5, 1.84)})` }),
   highlight: (time: number) => ({ opacity: pulse(time, 1.48, 1.94) }),
   bar: (time: number) => ({ transform: `scaleY(${0.54 + 0.46 * updated(time - 0.12)})` }),
-}
-
-function appear(opacity: number) {
-  return { opacity, transform: `scale(${0.72 + 0.28 * opacity})` }
 }
 
 function joined(time: number) {

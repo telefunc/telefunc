@@ -3,6 +3,8 @@ html:root {
   --brand: #f7e018;
   /* A line needs a deeper yellow on a light page */
   --brand-line: #ebca00;
+  /* Text on yellow */
+  --ink: #17160c;
   --panel: #fdfdfb;
   --card: #fff;
   --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);

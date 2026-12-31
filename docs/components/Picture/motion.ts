@@ -1,0 +1,27 @@
+export { move, pulse, signal, appear, returns }
+export type { Motion }
+
+import { glide } from '../../pages/index/film/time'
+
+type Motion = (time: number) => { transform?: string; opacity?: number }
+
+function move(x: number, y: number) {
+  return `translate(${x}px, ${y}px)`
+}
+
+function pulse(time: number, start: number, end: number) {
+  return glide((time - start) / 0.3) - glide((time - end) / 0.48)
+}
+
+function signal(start: number, end: number, index: number): Motion {
+  return (time) => ({ opacity: pulse(time - index * 0.1, start, end) })
+}
+
+function appear(opacity: number) {
+  return { opacity, transform: `scale(${0.72 + 0.28 * opacity})` }
+}
+
+/** There on the first frame, gone right after it, and back `at` its moment */
+function returns(time: number, at: number) {
+  return 1 - glide(time / 0.5) + glide((time - at) / 0.45)
+}

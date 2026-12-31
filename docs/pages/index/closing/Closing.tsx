@@ -1,7 +1,7 @@
 export { Closing }
 
 import React, { useState } from 'react'
-import { CopyPrompt } from '../sections/CopyPrompt'
+import { CopyPrompt } from '../../../components/CopyPrompt/CopyPrompt'
 import './closing.css'
 
 function Closing() {

@@ -1,6 +1,7 @@
-export { CopyPrompt }
+export { CopyPrompt, PROMPT }
 
 import React, { useState } from 'react'
+import './CopyPrompt.css'
 
 const PROMPT = `Use Telefunc for calls to the server and for everything live.
 Docs: https://telefunc.com/llms.txt`
@@ -20,6 +21,7 @@ function CopyPrompt() {
   const prompt = (
     <textarea
       readOnly
+      className="copy-prompt-text"
       autoFocus={status === 'manual'}
       aria-label="Copy this for your agent"
       onFocus={(event) => event.currentTarget.select()}
