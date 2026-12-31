@@ -43,10 +43,12 @@ function getBeam(x: number, y: number, waves: Wave[]): Beam {
     { dx: 1, dy: 0 },
     { dx: 1, dy: 0 },
   ]
-  for (const { from, dx, dy, length, reach, strength, isHead, seconds, ...start } of waves) {
-    ways[from] = { dx, dy }
-    const along = (x - start.x) * dx + (y - start.y) * dy
-    const side = Math.abs((y - start.y) * dx - (x - start.x) * dy)
+  for (const wave of waves) {
+    const { from, dx, dy, length, reach, strength, isHead, seconds } = wave
+    ways[from] = wave
+    const [right, down] = [x - wave.x, y - wave.y]
+    const along = right * dx + down * dy
+    const side = Math.abs(down * dx - right * dy)
     const behind = seconds * SPEED - along - SLOPE * side
     // It isn't here yet, or too far away to be seen.
     if (behind < 0 || side > 2.7 * reach) continue
@@ -58,7 +60,8 @@ function getBeam(x: number, y: number, waves: Wave[]): Beam {
   // Between two people who change something at the same time, an arrow belongs to who is closer.
   const from = Number(glow[1] > glow[0])
   const lead = smooth(0.1, 0.5, Math.abs(glow[0] - glow[1]) / Math.max(glow[from], 0.01))
-  return { strength: lead * Math.max(heads[from], GLOW * glow[from]), ...ways[from] }
+  const { dx, dy } = ways[from]
+  return { strength: lead * Math.max(heads[from], GLOW * glow[from]), dx, dy }
 }
 
 /** How an arrow looks that has the alpha `rest` without the beam */
