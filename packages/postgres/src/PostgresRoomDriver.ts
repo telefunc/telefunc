@@ -246,7 +246,7 @@ class PostgresRoomDriver implements RoomDriver {
     return this.backend.subscriptions.handoff(
       route.name,
       async (token) => {
-        await this.backend.subscriptions.beforeSend(route.channels)
+        await Promise.all(this.backend.subscriptions.pendingStarts(route.channels))
         return this.change(roomId, inc, { ...plan, commit: { ...frame, token } })
       },
       (result) => {

@@ -86,16 +86,16 @@ class Sends {
       if (!first) break
       let bytes = 0
       let count = 0
-      const channels = new Set<string>()
+      const pending = this.subscriptions.pendingStarts(first.frame.channels)
       for (const item of this.waiting) {
         if (first.reliable !== item.reliable || (count && bytes + item.bytes > 1024 * 1024)) break
-        for (const route of item.frame.channels) channels.add(route)
+        if (count && (pending.length || this.subscriptions.pendingStarts(item.frame.channels).length)) break
         bytes += item.bytes
         count++
       }
       const batch = this.waiting.splice(0, count)
       try {
-        await this.subscriptions.beforeSend(channels)
+        if (pending.length) await Promise.all(pending)
         const results = await this.publish(batch, first.reliable)
         if (!results) continue
         for (const [i, result] of results.entries()) batch[i]?.answer.resolve(result)

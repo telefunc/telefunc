@@ -212,12 +212,12 @@ class Subscriptions {
     }
   }
 
-  async beforeSend(channels: Iterable<string>): Promise<void> {
+  pendingStarts(channels: Iterable<string>): Promise<void>[] {
     const pending = []
     for (const attempt of this.on(channels)) {
       if (attempt.isStarting()) pending.push(attempt.started.promise)
     }
-    await Promise.all(pending)
+    return pending
   }
 
   // Multiple notifications for a lane during one read need only one further read.

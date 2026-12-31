@@ -129,11 +129,14 @@ it('releases waiting publishes when a Postgres.js listener stops answering', asy
     config.broadcast = { reconnectTimeout: 500 }
     proxy.hold('toClient')
     server.subscribe(route, { deliver() {} }, 'waiting')
-    await expect(server.publish(route, 'blocked')).rejects.toMatchObject({
+    const blocked = expect(server.publish(route, 'blocked')).rejects.toMatchObject({
       code: 'unreachable',
       message: expect.not.stringContaining('The message may have been sent:'),
     })
+    const other = server.publish({ ...route, key: 'other' }, 'sunny').catch((error) => error)
+    await blocked
     proxy.flow('toClient')
+    expect(await other).toHaveProperty('seq')
     config.broadcast = {}
   }
   try {
