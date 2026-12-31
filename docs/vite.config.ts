@@ -1,7 +1,8 @@
+import vike from 'vike/plugin'
 import type { Plugin, UserConfig } from 'vite'
 
 const config: UserConfig = {
-  plugins: [linkLlmsTxt()],
+  plugins: [linkLlmsTxt(), vike()],
   // All icons of a row come with the page
   build: { assetsInlineLimit: 8192 },
 }
