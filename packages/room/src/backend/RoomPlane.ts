@@ -10,6 +10,7 @@ import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
 import { OrderedSends } from './OrderedSends.js'
+import { whileAway } from './whileAway.js'
 import { RoomStore } from './RoomStore.js'
 
 type RoomPlaneOptions = { driver: RoomDriver }
@@ -38,7 +39,7 @@ class RoomPlane {
     this.driver = driver
     this.signs = driver.signs
     this.maxMessageBytes = driver.maxMessageBytes
-    this.direct = new RoomStore(driver)
+    this.direct = new RoomStore(driver, whileAway(driver, 'once'))
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
   }
 
@@ -59,7 +60,7 @@ class RoomPlane {
 
   /** Each public call shares one wait across its steps. */
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
-    return work(new RoomStore(this.driver, this.direct.reads))
+    return work(new RoomStore(this.driver, whileAway(this.driver, 'wait')))
   }
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {

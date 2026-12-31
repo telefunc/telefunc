@@ -135,10 +135,10 @@ async function acknowledged(
     }
     return run.bind(this)(roomId, inc, operation, args)
   })
-  const { reads } = direct
-  const read = reads.readCells.bind(reads)
-  vi.spyOn(reads, 'readCells').mockImplementation(async (roomId, inc, sel) => {
-    const cells = await read(roomId, inc, sel)
+  const { readCells } = RedisRoomDriver.prototype
+  vi.spyOn(RedisRoomDriver.prototype, 'readCells').mockImplementation(async function (this: RedisRoomDriver, ...args) {
+    const cells = await readCells.apply(this, args)
+    const [, , sel] = args
     const selection = cellSelection(sel)
     const isTimeoutRead = selection.kind === 'keys' && selection.keys.some((key) => key.startsWith(`ack:${bob.id}:`))
     if (isTimeoutRead && store === 'during the timeout read') {
@@ -397,13 +397,16 @@ async function removedMeanwhile(
   const hidden = await Room.join(id, { identity: 'u1', hidden: true })
   const reason = 'r'.repeat(CEILING - leaveRecordBytes(visible.id, '', false))
   const values = await valuesKey(admin, id)
-  const { reads } = getRoomPlane().direct
-  const pages = reads.readCellPages.bind(reads)
+  const { readCellPages } = RedisRoomDriver.prototype
   // The lookup's last reads are each tab's meta pages: once both ended, `meanwhile` runs, then the lookup returns.
   const metaRead = new Set<string>()
   let ran = false
-  vi.spyOn(reads, 'readCellPages').mockImplementation(async function* (roomId, inc, prefix) {
-    yield* pages(roomId, inc, prefix)
+  vi.spyOn(RedisRoomDriver.prototype, 'readCellPages').mockImplementation(async function* (
+    this: RedisRoomDriver,
+    ...args
+  ) {
+    yield* readCellPages.apply(this, args)
+    const [, , prefix] = args
     const tab = [visible.id, hidden.id].find((tabId) => prefix.endsWith(`${tabId}:`))
     if (tab === undefined) return
     metaRead.add(tab)

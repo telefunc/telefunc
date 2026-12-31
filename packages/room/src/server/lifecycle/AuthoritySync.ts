@@ -88,7 +88,8 @@ class AuthoritySync {
   async catchUp(store: RoomStore): Promise<void> {
     if (this.model.closed || this.current()) return
     if (!(await this.reconcileMeta(store))) return
-    await this.refreshMembers(store)
+    // A refresh started by a heartbeat can fail while this lookup still has time to wait.
+    await store.run('write', () => this.refreshMembers(store))
   }
 
   async reconcileAuthority(): Promise<void> {

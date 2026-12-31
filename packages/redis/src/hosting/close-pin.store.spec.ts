@@ -56,13 +56,15 @@ describe.runIf(runs)('a close by id, once the incarnation it first read is gone'
       const admin = await reached(store)
       const id = `close-pin-read-${i}`
       await Room.create(id, { meta: { name: 'X' } })
-      const { reads } = getRoomPlane().direct
-      const readHead = reads.readHead.bind(reads)
+      const { readHead } = RedisRoomDriver.prototype
       const firstRead = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
       let held = false
-      vi.spyOn(reads, 'readHead').mockImplementation(async (roomId) => {
-        const head = await readHead(roomId)
+      vi.spyOn(RedisRoomDriver.prototype, 'readHead').mockImplementation(async function (
+        this: RedisRoomDriver,
+        roomId,
+      ) {
+        const head = await readHead.call(this, roomId)
         if (roomId === id && !held) {
           held = true
           firstRead.resolve()

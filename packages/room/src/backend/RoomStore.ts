@@ -1,6 +1,6 @@
 export { RoomStore }
 
-import { assertDriverOrdering, NotRunError, Outage } from 'telefunc/__internal'
+import { assertDriverOrdering } from 'telefunc/__internal'
 import type {
   CellsExchange,
   CellsExchangeResult,
@@ -15,8 +15,8 @@ import type {
   CommitKept,
   LaneId,
   CellsBeside,
-  CellsRead,
-  StoreStep,
+  CellSelector,
+  RetainedOf,
   JoinOperationOptions,
   OperationArgs,
   OperationName,
@@ -25,82 +25,85 @@ import type {
   OperationValue,
   RoomDriver,
 } from './contract.js'
+import type { RunStep } from './whileAway.js'
 import { assert } from '../utils/assert.js'
 
-type RoomReads = Pick<
-  RoomDriver,
-  | 'readHead'
-  | 'readCells'
-  | 'readExpiringCells'
-  | 'listRetained'
-  | 'directoryGet'
-  | 'directoryList'
-  | 'directoryDue'
-  | 'readLaneOrder'
-  | 'readRetained'
-> & {
-  readCellPages(
-    roomId: string,
-    inc: string,
-    prefix: string,
-    beside?: CellsBeside,
-    read?: StoreStep,
-  ): AsyncIterable<CellsRead>
-}
+class RoomReads {
+  constructor(
+    private readonly driver: RoomDriver,
+    private readonly run: RunStep,
+  ) {}
 
-function roomReads(driver: RoomDriver | RoomReads, read: StoreStep = (step) => step()): RoomReads {
-  return {
-    readHead: (roomId) => read(() => driver.readHead(roomId)),
-    readCells: (roomId, inc, sel) => read(() => driver.readCells(roomId, inc, sel)),
-    readExpiringCells: (roomId, inc, keys) => read(() => driver.readExpiringCells(roomId, inc, keys)),
-    readCellPages: (roomId, inc, prefix, beside, page = read) =>
-      driver.readCellPages(roomId, inc, prefix, beside, page),
-    listRetained: (roomId, inc, of) => read(() => driver.listRetained(roomId, inc, of)),
-    directoryGet: (roomId) => read(() => driver.directoryGet(roomId)),
-    directoryList: (prefix, cursor) => read(() => driver.directoryList(prefix, cursor)),
-    directoryDue: () => driver.directoryDue(),
-    readLaneOrder: async (roomId, inc, lane) => {
-      const order = await read(() => driver.readLaneOrder(roomId, inc, lane))
-      if (order !== null)
-        assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
-      return order
-    },
-    readRetained: async (roomId, inc, lane) => {
-      const retained = await read(() => driver.readRetained(roomId, inc, lane))
-      if (retained !== null) assertDriverOrdering(retained)
-      return retained
-    },
+  readHead(roomId: string) {
+    return this.run('read', () => this.driver.readHead(roomId))
+  }
+
+  readCells(roomId: string, inc: string, sel: CellSelector) {
+    return this.run('read', () => this.driver.readCells(roomId, inc, sel))
+  }
+
+  readExpiringCells(roomId: string, inc: string, keys: readonly string[]) {
+    return this.run('read', () => this.driver.readExpiringCells(roomId, inc, keys))
+  }
+
+  readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside) {
+    return this.driver.readCellPages(roomId, inc, prefix, beside, (page) => this.run('read', page))
+  }
+
+  listRetained(roomId: string, inc: string, of?: RetainedOf) {
+    return this.run('read', () => this.driver.listRetained(roomId, inc, of))
+  }
+
+  directoryGet(roomId: string) {
+    return this.run('read', () => this.driver.directoryGet(roomId))
+  }
+
+  directoryList(prefix: string, cursor?: string) {
+    return this.run('read', () => this.driver.directoryList(prefix, cursor))
+  }
+
+  directoryDue() {
+    return this.driver.directoryDue()
+  }
+
+  async readLaneOrder(roomId: string, inc: string, lane: LaneId) {
+    const order = await this.run('read', () => this.driver.readLaneOrder(roomId, inc, lane))
+    if (order !== null)
+      assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
+    return order
+  }
+
+  async readRetained(roomId: string, inc: string, lane: LaneId) {
+    const retained = await this.run('read', () => this.driver.readRetained(roomId, inc, lane))
+    if (retained !== null) assertDriverOrdering(retained)
+    return retained
   }
 }
 
 class RoomStore {
-  private reading?: RoomReads
-  private until?: number
+  readonly reads: RoomReads
 
   constructor(
     private readonly driver: RoomDriver,
-    private readonly base?: RoomReads,
-  ) {}
-
-  get reads(): RoomReads {
-    if (this.base === undefined) return (this.reading ??= roomReads(this.driver))
-    return (this.reading ??= roomReads(this.base, (step) => this.attempt(step, 'read')))
+    readonly run: RunStep,
+  ) {
+    this.reads = new RoomReads(driver, run)
   }
 
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     assertHeadNextWellFormed(next)
     const exchange = () => this.driver.compareExchangeHead(roomId, expected, next)
     if (expected.form === 'finalize') return exchange()
-    return this.write(exchange)
+    return this.run('write', exchange)
   }
 
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     assertCellsExchangeWellFormed(exchange)
-    return this.write(() => this.driver.compareExchangeCells(roomId, inc, exchange))
+    return this.run('write', () => this.driver.compareExchangeCells(roomId, inc, exchange))
   }
 
   checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
-    return this.write(() => this.driver.checkIn(roomId, inc, request))
+    return this.run('write', () => this.driver.checkIn(roomId, inc, request))
   }
 
   // The transport can repeat a message with the same id. A second commit here would give it a new one.
@@ -120,7 +123,7 @@ class RoomStore {
     operation: OperationOf<N>,
     args: OperationArgs[N],
   ): Promise<OperationResult<OperationValue[N]>> {
-    return this.write(async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
+    return this.run('write', async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
   }
 
   runJoin(
@@ -130,44 +133,19 @@ class RoomStore {
     args: OperationArgs['join'],
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>> {
-    return this.write(async () => checkedOperation(await this.driver.runJoin(roomId, inc, join, args, options)))
+    return this.run('write', async () => checkedOperation(await this.driver.runJoin(roomId, inc, join, args, options)))
   }
 
   dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.driver.dropIncarnation(roomId, inc, (step) => this.write(step))
+    return this.driver.dropIncarnation(roomId, inc, (step) => this.run('write', step))
   }
 
   directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
-    return this.write(() => this.driver.directoryPut(roomId, incTag, checkAt, minDelayMs))
+    return this.run('write', () => this.driver.directoryPut(roomId, incTag, checkAt, minDelayMs))
   }
 
   directoryDelete(roomId: string, version: string): Promise<void> {
-    return this.write(() => this.driver.directoryDelete(roomId, version))
-  }
-
-  private write<T>(step: () => Promise<T>): Promise<T> {
-    if (this.base === undefined) return step()
-    return this.attempt(step, 'write')
-  }
-
-  private async attempt<T>(step: () => Promise<T>, kind: 'read' | 'write'): Promise<T> {
-    let outage: Outage | undefined
-    for (;;) {
-      try {
-        return await step()
-      } catch (cause) {
-        const error = this.driver.failure?.(cause, kind) ?? cause
-        if (error instanceof NotRunError === false || this.driver.stopped) throw error
-        if (error.code === 'denied' || error.code === 'failed') throw error
-        outage ??= new Outage()
-        this.until ??= outage.expiresAt(performance.now())
-        const left = this.until - performance.now()
-        if (left <= 0) throw error
-        const delay = Math.min(outage.nextDelay(), left)
-        await new Promise((resolve) => setTimeout(resolve, delay))
-        if (performance.now() >= this.until || this.driver.stopped) throw error
-      }
-    }
+    return this.run('write', () => this.driver.directoryDelete(roomId, version))
   }
 }
 

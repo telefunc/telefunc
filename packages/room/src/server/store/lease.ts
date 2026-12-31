@@ -141,15 +141,17 @@ const REAPS = Symbol.for('telefunc.room.reaps')
 async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
   if (lapsed.size === 0) return false
   const reaps = hostLocal(REAPS, () => new Map<string, Promise<boolean>>())
-  const underWay = reaps.get(room.inc)
-  if (underWay !== undefined) return await underWay
-  const done = reap(store, room, Array.from(lapsed, lastIdOfCellKey))
-  reaps.set(room.inc, done)
-  try {
-    return await done
-  } finally {
-    reaps.delete(room.inc)
-  }
+  return store.run('write', async () => {
+    const underWay = reaps.get(room.inc)
+    if (underWay) return underWay
+    const done = reap(store, room, Array.from(lapsed, lastIdOfCellKey))
+    reaps.set(room.inc, done)
+    try {
+      return await done
+    } finally {
+      reaps.delete(room.inc)
+    }
+  })
 }
 
 /** What the leases hosted goes in one list, so many leases keep no more calls in flight
