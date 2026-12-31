@@ -2,6 +2,7 @@
 
 :root {
   --turn: #d07a10;
+  --ring: var(--turn);
   --background: color-mix(in srgb, var(--turn) 5%, var(--paper));
   --card: var(--panel);
   --foreground: var(--text);
@@ -10,6 +11,35 @@
   --primary: var(--text);
   --primary-foreground: var(--panel);
   --urgent: light-dark(#cc1f3a, #ff8a94);
+}
+.room-bar .room-title > button {
+  min-width: 0;
+  padding: 0 6px;
+  margin-left: -6px;
+  font: inherit;
+  letter-spacing: inherit;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & svg {
+    flex: none;
+    color: var(--quiet);
+  }
+}
+@media (min-width: 641px) {
+  #room-actions {
+    inset-inline: 48px auto;
+  }
+}
+.room-bar .people-button .room-face span {
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.dock input:focus-visible {
+  outline-offset: -2px;
 }
 .qr {
   justify-content: center;
@@ -81,21 +111,23 @@
   }
   .game-table {
     --gap: 16px;
+    --sidebar: clamp(15rem, round(24vw, 4px), 22rem);
     --header: 64px;
     --tools: 86px;
     --frame: 6px;
     --fixed: calc(var(--bar) + var(--header) + var(--tools) + 4 * var(--gap));
     --available: calc(100cqh - var(--fixed));
-    --paper-width: calc((var(--available) - 2 * var(--frame)) * 4 / 3);
+    --paper-height: calc(var(--available) - 2 * var(--frame));
+    --paper-width: min(100% - 2 * var(--frame), var(--paper-height) * 4 / 3);
     --drawing: calc(round(down, var(--paper-width), 4px) + 2 * var(--frame));
     @apply mx-auto grid max-w-[96rem] justify-center content-center;
     padding: var(--gap);
     gap: var(--gap);
     grid-template-areas: 'top .' 'stage side' 'dock .';
-    grid-template-columns: minmax(0, var(--drawing)) clamp(15rem, 24vw, 22rem);
+    grid-template-columns: minmax(0, var(--drawing)) var(--sidebar);
     grid-template-rows: var(--header) auto var(--tools);
   }
-  @media (width < 62rem) {
+  @media (width < 64rem) {
     .game-table {
       --gap: 12px;
       --tools: 146px;
@@ -104,7 +136,7 @@
       grid-template-rows: var(--header) auto minmax(0, 1fr) auto;
     }
   }
-  @media (48rem <= width < 62rem) and (height > 40rem) {
+  @media (48rem <= width < 64rem) and (height > 40rem) {
     .game-table {
       --tools: calc(8.5rem + 11rem);
       grid-template-areas: 'top' 'stage' 'dock' 'side';
@@ -135,7 +167,7 @@
     grid-area: dock;
     @apply min-w-0 self-start;
     &:has(.swatch) {
-      @apply justify-self-center rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
+      @apply md:justify-self-center rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
     }
   }
   .players {

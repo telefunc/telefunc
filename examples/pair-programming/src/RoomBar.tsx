@@ -41,8 +41,10 @@ function RoomBar({ panel, title, connection, people, link, access }: Props) {
       <a className="room-logo" href="https://telefunc.com" aria-label="Telefunc">
         <img src="/telefunc.svg" alt="" width="26" height="26" />
       </a>
-      <div className="room-title">{title}</div>
-      {connection}
+      <div className="room-title">
+        {title}
+        {connection}
+      </div>
       <button
         disabled={people.length === 0}
         className="people-button"
@@ -103,7 +105,7 @@ function PersonRow({ person }: { person: Person }) {
   const { name, rename, follow } = person
   if (rename) {
     return (
-      <label>
+      <label className="room-person">
         <Face person={person} />
         <input
           key={name}
@@ -127,6 +129,7 @@ function PersonRow({ person }: { person: Person }) {
   }
   return (
     <button
+      className="room-person"
       disabled={follow === undefined}
       onClick={(event) => {
         event.currentTarget.parentElement?.hidePopover()
@@ -167,7 +170,7 @@ type ConnectionProps = { message?: string; retry?: () => void; busy?: boolean }
 function Connection({ message, retry, busy }: ConnectionProps) {
   return (
     <div className="room-notice" role="status">
-      {message ?? 'Reconnecting…'}
+      <span>{message ?? 'Reconnecting…'}</span>
       {retry && (
         <button className="room-action" onClick={retry} disabled={busy}>
           Reconnect

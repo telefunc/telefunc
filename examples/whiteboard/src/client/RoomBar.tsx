@@ -52,8 +52,8 @@ function RoomBar({ title, connection, people, link, access }: Props) {
         <div className="room-menu" id="room-actions" popover="auto">
           <button onClick={startNewBoard}>New board</button>
         </div>
+        {connection}
       </div>
-      {connection}
       <button
         disabled={people.length === 0}
         className="people-button"
@@ -114,7 +114,7 @@ function PersonRow({ person }: { person: Person }) {
   const { name, rename, follow } = person
   if (rename) {
     return (
-      <label>
+      <label className="room-person">
         <Face person={person} />
         <input
           key={name}
@@ -138,6 +138,7 @@ function PersonRow({ person }: { person: Person }) {
   }
   return (
     <button
+      className="room-person"
       disabled={follow === undefined}
       onClick={(event) => {
         event.currentTarget.parentElement?.hidePopover()
@@ -178,7 +179,7 @@ type ConnectionProps = { message?: string; retry?: () => void; busy?: boolean }
 function Connection({ message, retry, busy }: ConnectionProps) {
   return (
     <div className="room-notice" role="status">
-      {message ?? 'Reconnecting…'}
+      <span>{message ?? 'Reconnecting…'}</span>
       {retry && (
         <button className="room-action" onClick={retry} disabled={busy}>
           Reconnect

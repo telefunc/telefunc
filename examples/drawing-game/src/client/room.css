@@ -13,7 +13,7 @@
   --quiet: light-dark(#61615e, #aaaab0);
   --line: light-dark(#deded9, #333336);
   --shade: light-dark(#f2f2ef, #2b2b2e);
-  --ring: var(--turn);
+  --ring: light-dark(#315cd5, #91b1ff);
   --bar: 56px;
   --control: 36px;
   --ui: Instrument, system-ui, sans-serif;
@@ -97,10 +97,10 @@ body {
 }
 :focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 input:focus-visible {
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
 .room-bar {
   display: flex;
@@ -108,27 +108,38 @@ input:focus-visible {
   flex: none;
   gap: 8px;
   height: var(--bar);
-  padding: 0 16px;
+  padding: 0 20px;
+  /* A line that takes no height, so that what is in the bar stays on whole pixels */
   box-shadow: inset 0 -1px var(--line);
   background: var(--panel);
-
+  & .room-logo {
+    flex: none;
+    margin: 0 calc(13px - var(--control) / 2);
+  }
   & .room-theme,
   & .room-dialog > button {
     width: var(--control);
     padding: 0;
     color: var(--quiet);
   }
+  /* The icon ends where the bar's content ends, not its button */
+  & .room-theme {
+    margin: 0 calc(9px - var(--control) / 2) 0 calc(17px - var(--control) / 2);
+  }
   & .people-button {
-    margin-left: auto;
-    padding: 0 8px 0 13px;
+    anchor-name: --people;
+    padding: 0 8px 0 12px;
     gap: 0;
     font-size: 12px;
+    &:disabled {
+      display: none;
+    }
   }
-  & .people-button > span {
+  & .people-button span {
     margin-left: -5px;
     box-shadow: 0 0 0 2px var(--panel);
   }
-  & .people-button > span:not(.room-face) {
+  & .people-button span:not(.room-face) {
     border-radius: 20px;
     background: var(--shade);
     padding: 6px;
@@ -137,39 +148,19 @@ input:focus-visible {
 .room-logo {
   display: grid;
   place-items: center;
-  flex: none;
   width: var(--control);
   height: var(--control);
+  border-radius: 9px;
 }
 .room-title {
   display: flex;
   align-items: center;
+  flex: 1;
   min-width: 0;
   gap: 4px;
   font-size: 16px;
   font-weight: 650;
   letter-spacing: -.025em;
-}
-.room-bar .room-title > button {
-  min-width: 0;
-  padding: 0 6px;
-  margin-left: -6px;
-  font: inherit;
-  letter-spacing: inherit;
-  & span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  & svg {
-    flex: none;
-    color: var(--quiet);
-  }
-}
-@media (min-width: 641px) {
-  #room-actions {
-    inset-inline: 56px auto;
-    width: 180px;
-  }
 }
 .room-face {
   box-sizing: border-box;
@@ -206,7 +197,7 @@ input:focus-visible {
   padding: 20px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   box-shadow: 0 12px 48px #0002, 0 2px 6px #0001;
   max-height: calc(100dvh - 24px);
   max-width: calc(100vw - 24px);
@@ -217,14 +208,16 @@ input:focus-visible {
   &::backdrop {
     background: #0b0b0c66;
   }
+  /* The cross ends with the fields, on the middle of the heading */
   & > button {
     position: absolute;
-    right: 12px;
-    top: 12px;
+    right: calc(25px - var(--control) / 2);
+    top: calc(32px - var(--control) / 2);
   }
   & h2 {
     margin: 0 0 20px;
     font-size: 18px;
+    line-height: 24px;
     font-weight: 650;
     letter-spacing: -.03em;
   }
@@ -242,6 +235,11 @@ input:focus-visible {
     color: var(--text);
     text-decoration: underline;
   }
+  & form {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
   & button:not([aria-label]) {
     min-width: 76px;
   }
@@ -255,8 +253,9 @@ input:focus-visible {
 }
 .room-menu {
   inset: calc(var(--bar) + 6px) 140px auto auto;
+  right: anchor(--people right, 140px);
   margin: 0;
-  width: 260px;
+  width: 300px;
   padding: 8px;
   & strong {
     display: block;
@@ -264,24 +263,32 @@ input:focus-visible {
     font-size: 13px;
     color: var(--quiet);
   }
-  & label,
-  & > div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-  }
   & button {
     width: 100%;
     padding: 6px 10px;
     justify-content: start;
   }
+  & .room-person {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: calc(var(--control) + 4px);
+    padding: 0 10px;
+  }
+  /* The names start where the one in the field does */
+  & .room-person > span:not(.room-face) {
+    margin-left: 8px;
+  }
+  & input {
+    height: calc(var(--control) - 4px);
+    padding: 0 7px;
+    font-weight: 600;
+  }
   & span {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  & small:not(.credit) {
-    white-space: nowrap;
+  & small {
     margin-left: auto;
     font-size: 12px;
     color: var(--quiet);
@@ -289,17 +296,31 @@ input:focus-visible {
   }
 }
 .room-notice {
-  flex: none;
+  min-width: 0;
   height: 28px;
+  margin-left: 4px;
   padding: 0 10px;
-  background: var(--shade);
   border-radius: 14px;
+  background: var(--shade);
   font-size: 13px;
-  & button.room-action {
+  white-space: nowrap;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & button {
+    position: relative;
     min-height: 28px;
     margin-right: -10px;
+    padding: 0 10px;
     border-radius: 14px;
-    font-size: inherit;
+    font-size: 13px;
+    /* A finger needs more than the pill's height */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -8px 0;
+    }
   }
   &::before {
     content: '';
@@ -332,18 +353,22 @@ input:focus-visible {
     --control: 44px;
   }
   .room-bar {
-    padding: 0 8px;
+    padding: 0 12px;
     gap: 4px;
   }
   .room-bar .room-action svg,
   .people-button .room-face:nth-child(3):not(:last-child) {
     display: none;
   }
-  .room-bar .people-button {
-    padding-right: 4px;
-  }
   .room-title {
+    margin-left: 4px;
     font-size: 15px;
+  }
+  .room-title:has(.room-notice) > :not(.room-notice, input) {
+    display: none;
+  }
+  .room-notice {
+    margin-left: 0;
   }
   .room-dialog,
   .room-menu {
@@ -356,18 +381,9 @@ input:focus-visible {
     padding: 10px 0;
     margin-bottom: -10px;
   }
-  .room-title:has(+ .room-notice) {
-    display: none;
-  }
-  .room-menu input,
-  .room-dialog input {
+  .room-dialog input,
+  .room-menu input {
     font-size: 16px;
-  }
-}
-@media (max-width: 480px) {
-  .room-notice:has(button) ~ .room-action,
-  .room-notice ~ .people-button > span:not(:first-child) {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

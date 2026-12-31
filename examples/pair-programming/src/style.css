@@ -19,6 +19,8 @@
 }
 
 :root {
+  --ui: 'Instrument Sans Variable', system-ui, sans-serif;
+  --ring: light-dark(#6752c7, #b6a8ff);
   --code-keyword: light-dark(#1d5fd0, #82aaff);
   --code-string: light-dark(#1a7441, #9ad6a5);
   --code-number: light-dark(#a8480f, #f2ae7b);
@@ -29,7 +31,7 @@
 
 #problems {
   @media (min-width: 641px) {
-    inset-inline: 56px auto;
+    inset-inline: 48px auto;
   }
   & button {
     justify-content: space-between;
@@ -42,33 +44,23 @@
 }
 
 .room-bar button.problem-title {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -.025em;
-  padding-inline: 8px;
-  margin-left: -8px;
+  font: inherit;
+  letter-spacing: inherit;
+  padding-inline: 6px;
+  margin-left: -6px;
   & svg {
     flex: none;
-    width: 16px;
   }
 }
 
-@media (max-width: 640px) {
-  .room-bar button.problem-title {
-    font-size: 15px;
-    padding-inline: 4px;
-    margin-left: -4px;
-    gap: 4px;
-  }
+/* The search row carries the focus ring. */
+[cmdk-input]:focus-visible {
+  outline: none;
 }
 
 @layer base {
   body {
     @apply bg-canvas font-sans text-sm text-ink antialiased;
-  }
-
-  :focus-visible {
-    @apply outline-2 outline-offset-1 outline-focus;
   }
 
   @media (prefers-reduced-motion: reduce) {
