@@ -262,7 +262,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       return
     }
     const store = getRoomPlane().call()
-    await store.after(this.writes.pending(id))
+    await this.writes.waitForWrites(id, store)
     if (this.model.closed) return
     const member = this.departing(id)
     await evictMember(store, this.replica.incarnation, member, cause)

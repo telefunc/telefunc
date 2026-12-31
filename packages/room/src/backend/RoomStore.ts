@@ -96,14 +96,11 @@ class RoomStore {
     this.reads = new RoomReads(driver, this.run.bind(this))
   }
 
-  // The participant's preceding messages can spend the wait in the transport itself.
-  async after(writes?: ReadonlySet<Promise<unknown>>): Promise<void> {
-    if (!writes) return
-    const results = await Promise.allSettled(writes)
-    for (const result of results) {
-      if (result.status !== 'rejected' || !(result.reason instanceof BackendError)) continue
-      if (result.reason.code === 'unreachable') this.until = this.madeAt + getBroadcastConfig().reconnectTimeout
-    }
+  // The preceding write may have waited in the transport or on a command-specific refusal.
+  waitedFor(error: unknown): void {
+    if (!(error instanceof BackendError)) return
+    if (error.code === 'unreachable' || error.code === 'unavailable')
+      this.until ??= this.madeAt + getBroadcastConfig().reconnectTimeout
   }
 
   get lastTry(): boolean {

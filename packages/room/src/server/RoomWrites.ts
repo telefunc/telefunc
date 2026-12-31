@@ -8,6 +8,7 @@ import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import {
+  BackendError,
   type ChannelPublishAck,
   type ServerBroadcastEnd,
   handleCallbackBug,
@@ -99,7 +100,7 @@ class RoomWrites {
   private readonly pendingWrites = new Map<string, Set<Promise<unknown>>>()
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
    *  its meta writes, and its lane key for a binary lane. */
-  private readonly publishTurns = new Map<string, Promise<void>>()
+  private readonly publishTurns = new Map<string, Promise<void | BackendError>>()
 
   private readonly owner: PermissionsOwner
   private readonly incarnation: RoomIncarnation
@@ -133,13 +134,11 @@ class RoomWrites {
   async writeMetaInOrder(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     const { id } = member
     const store = getRoomPlane().call()
-    const writing = this.inCallOrder(`meta:${id}`, async () => {
+    const writing = this.inCallOrder(`meta:${id}`, async (_, previous) => {
+      store.waitedFor(previous)
       const admitted = await this.admitMeta(member, write)
-      const { update, event } = await setMemberMeta(store, this.incarnation, {
-        id,
-        write: admitted,
-        claims: this.claims,
-      })
+      const args = { id, write: admitted, claims: this.claims }
+      const { update, event } = await setMemberMeta(store, this.incarnation, args)
       this.replica.applyControl(event)
       return update
     })
@@ -216,8 +215,12 @@ class RoomWrites {
   }
 
   // Leave waits for commits. A hook or a private reply can itself depend on leave.
-  pending(id: string): ReadonlySet<Promise<unknown>> | undefined {
-    return this.pendingWrites.get(id)
+  async waitForWrites(id: string, store: RoomStore): Promise<void> {
+    const writes = this.pendingWrites.get(id)
+    if (!writes) return
+    for (const result of await Promise.allSettled(writes)) {
+      if (result.status === 'rejected') store.waitedFor(result.reason)
+    }
   }
 
   private async writeBeforeLeave<T>(id: string, call: Promise<T>): Promise<T> {
@@ -234,13 +237,18 @@ class RoomWrites {
   /** A member's publishes on one lane leave in call order: each starts once the one
    *  before it was sent to the backend (its rule ran and its commit went out) or failed,
    *  never waiting on that commit's answer, which the backend keeps in sending order. */
-  private async inCallOrder<T>(key: string, publish: (sent: () => void) => Promise<T>): Promise<T> {
+  private async inCallOrder<T>(
+    key: string,
+    publish: (sent: () => void, previous: void | BackendError) => Promise<T>,
+  ): Promise<T> {
     const previous = this.publishTurns.get(key)
-    const turn = createDeferred()
+    const turn = createDeferred<void | BackendError>()
     this.publishTurns.set(key, turn.promise)
     try {
-      await previous
-      return await publish(turn.resolve)
+      return await publish(turn.resolve, await previous)
+    } catch (error) {
+      if (error instanceof BackendError) turn.resolve(error)
+      throw error
     } finally {
       turn.resolve()
       if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)
