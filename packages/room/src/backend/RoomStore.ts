@@ -26,74 +26,48 @@ import type {
   OperationOf,
   OperationResult,
   RoomDriver,
+  StoreStep,
 } from './contract.js'
 import type { RoomPlane } from './RoomPlane.js'
 import { ROOM_HORIZON_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
 
-class RoomReads {
-  constructor(
-    private readonly driver: RoomDriver,
-    private readonly run: RoomStore['run'],
-  ) {}
-
-  readHead(roomId: string) {
-    return this.run('read', () => this.driver.readHead(roomId))
-  }
-
-  readCells(roomId: string, inc: string, sel: CellSelector) {
-    return this.run('read', () => this.driver.readCells(roomId, inc, sel))
-  }
-
-  readExpiringCells(roomId: string, inc: string, keys: readonly string[]) {
-    return this.run('read', () => this.driver.readExpiringCells(roomId, inc, keys))
-  }
-
-  readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside) {
-    return this.driver.readCellPages({ roomId, inc, prefix, beside }, (page) => this.run('read', page))
-  }
-
-  listRetained(roomId: string, inc: string, of?: RetainedOf) {
-    return this.run('read', () => this.driver.listRetained(roomId, inc, of))
-  }
-
-  directoryGet(roomId: string) {
-    return this.run('read', () => this.driver.directoryGet(roomId))
-  }
-
-  directoryList(prefix: string, cursor?: string) {
-    return this.run('read', () => this.driver.directoryList(prefix, cursor))
-  }
-
-  directoryDue() {
-    return this.driver.directoryDue()
-  }
-
-  async readLaneOrder(roomId: string, inc: string, lane: LaneId) {
-    const order = await this.run('read', () => this.driver.readLaneOrder(roomId, inc, lane))
-    if (order !== null)
-      assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
-    return order
-  }
-
-  async readRetained(roomId: string, inc: string, lane: LaneId) {
-    const retained = await this.run('read', () => this.driver.readRetained(roomId, inc, lane))
-    if (retained !== null) assertDriverOrdering(retained)
-    return retained
+function roomReads(driver: RoomDriver, read: StoreStep) {
+  return {
+    readHead: (roomId: string) => read(() => driver.readHead(roomId)),
+    readCells: (roomId: string, inc: string, sel: CellSelector) => read(() => driver.readCells(roomId, inc, sel)),
+    readExpiringCells: (roomId: string, inc: string, keys: readonly string[]) =>
+      read(() => driver.readExpiringCells(roomId, inc, keys)),
+    readCellPages: (roomId: string, inc: string, prefix: string, beside?: CellsBeside) =>
+      driver.readCellPages({ roomId, inc, prefix, beside }, read),
+    listRetained: (roomId: string, inc: string, of?: RetainedOf) => read(() => driver.listRetained(roomId, inc, of)),
+    directoryGet: (roomId: string) => read(() => driver.directoryGet(roomId)),
+    directoryList: (prefix: string, cursor?: string) => read(() => driver.directoryList(prefix, cursor)),
+    directoryDue: () => driver.directoryDue(),
+    readLaneOrder: async (roomId: string, inc: string, lane: LaneId) => {
+      const order = await read(() => driver.readLaneOrder(roomId, inc, lane))
+      if (order !== null)
+        assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
+      return order
+    },
+    readRetained: async (roomId: string, inc: string, lane: LaneId) => {
+      const retained = await read(() => driver.readRetained(roomId, inc, lane))
+      if (retained !== null) assertDriverOrdering(retained)
+      return retained
+    },
   }
 }
 
 class RoomStore {
-  readonly reads: RoomReads
-
-  private waiting?: WaitingMessage
+  readonly reads
+  private hold?: () => () => void
 
   constructor(
     private readonly driver: RoomDriver,
     private readonly plane: RoomPlane,
     private readonly until?: number,
   ) {
-    this.reads = new RoomReads(driver, this.run.bind(this))
+    this.reads = roomReads(driver, (step) => this.run('read', step))
   }
 
   // Give a subscription at least one second to start after the final lookup.
@@ -125,11 +99,10 @@ class RoomStore {
         first ??= error
         const left = until - performance.now()
         if (left <= 0 || driver.stopped) throw first
-        const { waiting } = this
-        waiting?.hold()
+        const release = this.hold?.()
         const ms = Math.min(left, delay + Math.random() * delay)
         await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
-        waiting?.release()
+        release?.()
         delay = Math.min(delay * 2, RETRY_DELAY_MAX_MS / 2)
       }
     }
@@ -140,9 +113,22 @@ class RoomStore {
     room: string,
     message: { bytes: () => number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
   ): Promise<Sent> {
-    if (this.driver.waitingBytes === undefined) return message.send(await message.step())
+    const { waitingBytes } = this.driver
+    if (!waitingBytes) return message.send(await message.step())
     const { turns } = this.plane
-    this.waiting = new WaitingMessage(this.driver.waitingBytes, message.bytes)
+    // A private message can wait on the lease scan and the member read at once.
+    let sleepers = 0
+    let bytes = 0
+    this.hold = () => {
+      bytes ||= message.bytes() + WaitingBytes.overhead
+      if (!sleepers && !waitingBytes.tryHold(bytes))
+        throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
+      sleepers++
+      return () => {
+        sleepers--
+        if (!sleepers) waitingBytes.release(bytes)
+      }
+    }
     const step = message.step()
     const turn: Promise<void> = Promise.allSettled([step, turns.get(room)]).then(() => {
       if (turns.get(room) === turn) turns.delete(room)
@@ -150,7 +136,7 @@ class RoomStore {
     turns.set(room, turn)
     const done = await step
     await turn
-    this.waiting = undefined
+    this.hold = undefined
     return message.send(done)
   }
 
@@ -206,29 +192,6 @@ class RoomStore {
 
   directoryDelete(roomId: string, version: string): Promise<void> {
     return this.run('write', () => this.driver.directoryDelete(roomId, version))
-  }
-}
-
-// A private message can wait on the lease scan and the member read at once.
-class WaitingMessage {
-  private sleepers = 0
-  private bytes = 0
-
-  constructor(
-    private readonly account: WaitingBytes,
-    private readonly measure: () => number,
-  ) {}
-
-  hold(): void {
-    this.bytes ||= this.measure() + WaitingBytes.overhead
-    if (this.sleepers === 0 && !this.account.tryHold(this.bytes))
-      throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
-    this.sleepers++
-  }
-
-  release(): void {
-    this.sleepers--
-    if (this.sleepers === 0) this.account.release(this.bytes)
   }
 }
 

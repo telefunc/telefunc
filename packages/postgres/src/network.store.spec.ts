@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, inject, it, vi } from 'vitest'
 import postgres from 'postgres'
 import { config } from 'telefunc'
+import { failure } from './Connection.js'
 import { forwarder } from '../../redis/test/forwarder.js'
 import { backend, pool, ready, stores } from '../test/stores.js'
 
@@ -42,6 +43,17 @@ for (const { host, version } of stores) {
         }
       })
     }
+
+    it('expires waiting messages together across statements', async () => {
+      const server = backend(pool(host))
+      const route = { name: 'chat', channels: ['chat'], kind: 'text' as const, lossy: false }
+      const query = vi.spyOn(server.connection, 'query').mockRejectedValueOnce(failure(null))
+      const until = performance.now()
+      const sends = Array.from({ length: 200 }, () => server.sends.send(route, 'hello', true, until))
+      const results = await Promise.allSettled(sends)
+      expect(results.every((result) => result.status === 'rejected')).toBe(true)
+      expect(query).toHaveBeenCalledTimes(1)
+    })
 
     it('warns that a send left unanswered past the reconnect timeout may have gone out', async () => {
       const proxy = await forwarder()

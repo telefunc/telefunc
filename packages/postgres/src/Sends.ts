@@ -13,7 +13,7 @@ import {
   type Deferred,
 } from 'telefunc/__internal'
 import type { CommitResult } from '@telefunc/room/backend'
-import { transient, type Connection } from './Connection.js'
+import { failure, transient, type Connection } from './Connection.js'
 import type { Kind, Subscriptions } from './Subscriptions.js'
 
 const MAX_BYTES = 28 * 1024 * 1024
@@ -47,7 +47,7 @@ function assertSize(size: number): void {
 
 class Sends {
   private number = 0
-  private readonly waiting: Waiting[] = []
+  private waiting: Waiting[] = []
   readonly waitingBytes = new WaitingBytes()
   private busy = false
   private outage?: Outage
@@ -127,7 +127,14 @@ class Sends {
         if (!transient(error) || !reliable) throw unanswered ?? error
         this.outage ??= new Outage()
         const outage = this.outage
-        if (!unanswered && error instanceof NotRunError) return this.retry(batch, outage, error)
+        if (!unanswered && error instanceof NotRunError) {
+          for (const item of batch) item.firstError ??= error
+          this.waiting.unshift(...batch)
+          const left = this.expire(outage)
+          if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
+          return
+        }
+        this.expire(outage)
         // Postgres may have committed the statement. Only the same batch number can recover its answers.
         unanswered ??= error
         const until = Math.min(...batch.map((item) => item.until ?? outage.expiresAt(item.madeAt)))
@@ -138,24 +145,20 @@ class Sends {
     }
   }
 
-  private async retry(batch: Waiting[], outage: Outage, error: NotRunError): Promise<void> {
+  private expire(outage: Outage): number {
     const now = performance.now()
     let next = Infinity
-    const retry = []
-    for (const item of batch) {
-      item.firstError ??= error
+    this.waiting = this.waiting.filter((item) => {
       const until = item.until ?? outage.expiresAt(item.madeAt)
-      if (until <= now) {
-        item.answer.reject(item.firstError)
-        this.waitingBytes.release(item.bytes)
-      } else {
-        retry.push(item)
-        next = Math.min(next, until)
+      if (until > now) {
+        if (item.firstError) next = Math.min(next, until)
+        return true
       }
-    }
-    if (!retry.length) return
-    this.waiting.unshift(...retry)
-    await sleep(Math.min(outage.nextDelay(), next - now))
+      item.answer.reject(item.firstError ?? failure(null))
+      this.waitingBytes.release(item.bytes)
+      return false
+    })
+    return next - now
   }
 
   // The newest messages fit first. A message leaves both budgets when either one fills.
