@@ -34,8 +34,8 @@ function getSlot(column: number, row: number): Point {
 }
 
 /** Where someone takes the card */
-function inCard(column: number, row: number): Point {
-  const slot = getSlot(column + 0.6, row)
+function inCard(column: number, row: number, part = 0.6): Point {
+  const slot = getSlot(column + part, row)
   return { ...slot, y: slot.y + 38 }
 }
 

@@ -188,7 +188,8 @@
   z-index: 3;
   overflow: hidden;
   background: #1f2125;
-  box-shadow: var(--card-shadow);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / calc(0.2 * var(--lift))), 0 20px 60px
+    rgb(0 0 0 / calc(0.9 * var(--lift)));
 }
 .sheet > strong {
   position: absolute;

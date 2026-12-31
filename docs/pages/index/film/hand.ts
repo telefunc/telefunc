@@ -11,6 +11,8 @@ const HELD = 60
 const MOVING = 17
 const MIRRORED = 34
 const CLICK_DISTANCE = 5
+/** How far a card that is let go flies on, in seconds of its speed */
+const THROW = 0.14
 const NEVER = 1e6
 
 type Body = { x: number; y: number; vx: number; vy: number; lift: number; tilt: number }
@@ -66,8 +68,12 @@ class Hand {
     if (!this.grip || !before) return
     this.grip.distance += Math.hypot(x - before.x, y - before.y)
     this.send(person, y, 58, 0.16)
-    const { id, dx, dy } = this.grip
-    const { column, row } = getNearestSlot(x - dx, y - dy, this.width)
+    this.put(this.grip.id, x - this.grip.dx, y - this.grip.dy)
+  }
+
+  /** The other cards make room for one that is here */
+  private put(id: CardId, x: number, y: number) {
+    const { column, row } = getNearestSlot(x, y, this.width)
     this.order = this.order.map((column) => column.filter((other) => other !== id))
     this.order[column].splice(row, 0, id)
   }
@@ -78,6 +84,9 @@ class Hand {
     if (!grip || !pointer) return
     pointer.isDown = false
     if (grip.distance < CLICK_DISTANCE) return this.openCard(grip.person, grip.id)
+    // A card that is thrown flies on
+    const { x, y, vx, vy } = this.bodies[grip.person][grip.id]
+    this.put(grip.id, x + THROW * vx, y + THROW * vy)
     this.send(grip.person, pointer.y, 150)
   }
 

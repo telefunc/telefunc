@@ -51,7 +51,7 @@ const moves: Move[] = [
 /** Each opens the card on their own screen, and closes it again */
 const visits = [
   { opened: 5, closed: 15.95 },
-  { opened: 4.55, closed: 15.7 },
+  { opened: 4.55, closed: 15.25 },
 ]
 
 /** What each person writes */
@@ -74,7 +74,7 @@ const legs: Record<Person, Leg[]> = {
   [BEN]: [
     [1.05, 1.95, inCard(0, 0), 18],
     [2.2, 3.2, inCard(1, 1), 0],
-    [3.9, 4.8, inCard(1, 0), 16],
+    [3.9, 4.8, inCard(1, 0, 0.75), 16],
     [5.3, 6.05, places.thirdLine, -14],
     [9.45, 10.25, places.ask, 18],
     [11, 12, places.margin, -30],
@@ -86,11 +86,11 @@ const legs: Record<Person, Leg[]> = {
   [MIA]: [
     [0.5, 1.25, inCard(1, 0), 20],
     [1.5, 2.45, inCard(2, 1), 0],
-    [3.4, 4.35, inCard(1, 0), 24],
+    [3.4, 4.35, inCard(1, 0, 0.3), 24],
     [4.95, 5.5, places.secondLine, 12],
     [8.8, 9.7, places.corner, -24],
-    [14.8, 15.55, places.back, 30],
-    [16.1, 17, places.corner, 26],
+    [14.4, 15.1, places.back, 30],
+    [15.6, 16.5, places.middle, 26],
     [19, 19.9, places.margin, 20],
   ],
 }

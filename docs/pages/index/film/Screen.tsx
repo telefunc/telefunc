@@ -100,6 +100,8 @@ function Sheet({ scene, actions }: Props) {
         width: toLength(lerp(CARD_WIDTH.w, 1, progress), CARD_WIDTH.x * near),
         height: lerp(CARD_HEIGHT, HEIGHT, progress),
         borderRadius: `${7 * near}px ${7 * near}px 14px 14px`,
+        // Above the board only on its way
+        ['--lift' as string]: (4 * progress * near).toFixed(3),
       }}
     >
       <span className="sheet-back" style={{ opacity: text }} onClick={() => actions.close(viewer)}>
@@ -170,7 +172,7 @@ function Ai({ ai, opacity, onAsk }: { ai: Scene['ai']; opacity: number; onAsk: (
         opacity,
         width: toLength(opened, lerp(158, -56, opened)),
         height: lerp(38, 118, opened),
-        ['--opened' as string]: opened.toFixed(3),
+        ['--opened' as string]: clamp(opened * 2.4).toFixed(3),
       }}
     >
       <span className="ai-ask" style={{ opacity: clamp((1 - opened) * 2.4 - 1.4) }}>
@@ -198,14 +200,15 @@ function Ai({ ai, opacity, onAsk }: { ai: Scene['ai']; opacity: number; onAsk: (
 /** A line under the board that grows into a chart */
 function SignUps({ signUps: { count, bump, today, opened } }: { signUps: Scene['signUps'] }) {
   const scale = lerp(0.3, 1 + 0.05 * bump, opened)
+  // Down first, and then to the left: it doesn't cross its label
+  const x = lerp(122, 22, opened ** 3)
+  const y = lerp(11, 44, opened ** 0.5)
   return (
     <div className="sign-ups" style={{ height: lerp(46, HEIGHT - 24, opened) }}>
       <span style={{ transform: `translate(${lerp(14, 24, opened)}px, ${lerp(13, 22, opened)}px)` }}>
         Sign-ups today
       </span>
-      <strong style={{ transform: `translate(${lerp(122, 22, opened)}px, ${lerp(11, 44, opened)}px) scale(${scale})` }}>
-        {count}
-      </strong>
+      <strong style={{ transform: `translate(${x}px, ${y}px) scale(${scale})` }}>{count}</strong>
       <div
         className="bars"
         style={{
