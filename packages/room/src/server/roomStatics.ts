@@ -367,7 +367,7 @@ async function publishToRoom(id: string, data: unknown): Promise<RoomSendReceipt
     const commit = acceptedOrThrow(id, await commitLane(store, target, record))
     return { seq: commit.seq, timestamp: commit.timestamp }
   }
-  return await store.send(id, { bytes: record.byteLength, step, send })
+  return await store.send(id, { bytes: () => record.byteLength, step, send })
 }
 
 async function sendToParticipant(
@@ -396,7 +396,7 @@ async function sendToParticipant(
     })
     return receipts
   }
-  return await store.send(id, { bytes: encodeRoomRecord(message).byteLength, step, send })
+  return await store.send(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })
 }
 
 /** Each member's DM of `message`. The size check is given the first member's,

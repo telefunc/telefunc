@@ -394,7 +394,7 @@ class RoomWrites {
     const entry = this.replica.model.entry(to)
     if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
     const step = () => this.readMember(to, store)
-    return await store.send(this.incarnation.id, { bytes: payload.byteLength, step, send })
+    return await store.send(this.incarnation.id, { bytes: () => payload.byteLength, step, send })
   }
 
   /** Commits the DM as it is now: a rule may have changed it. One to the room's host is for
@@ -427,7 +427,7 @@ class RoomWrites {
     const { claims } = this
     const step = () => storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims })
     const send = () => this.commit(store, target, frame, { required: hostedMembers([to], claims) })
-    const acked = await store.send(id, { bytes: frame.byteLength, step, send })
+    const acked = await store.send(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
 

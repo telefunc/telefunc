@@ -86,7 +86,7 @@ class RoomReads {
 class RoomStore {
   readonly reads: RoomReads
 
-  private bytes = 0
+  private waiting?: WaitingMessage
 
   constructor(
     private readonly driver: RoomDriver,
@@ -125,12 +125,11 @@ class RoomStore {
         first ??= error
         const left = until - performance.now()
         if (left <= 0 || driver.stopped) throw first
-        const { bytes } = this
-        if (bytes && driver.waitingBytes && !driver.waitingBytes.tryHold(bytes))
-          throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
+        const { waiting } = this
+        waiting?.hold()
         const ms = Math.min(left, delay + Math.random() * delay)
         await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
-        if (bytes) driver.waitingBytes?.release(bytes)
+        waiting?.release()
         delay = Math.min(delay * 2, RETRY_DELAY_MAX_MS / 2)
       }
     }
@@ -139,11 +138,11 @@ class RoomStore {
   // Prepare together, then start sends in order. Only a step waiting for the store counts its bytes.
   async send<Done, Sent>(
     room: string,
-    message: { bytes: number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
+    message: { bytes: () => number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
   ): Promise<Sent> {
     if (this.driver.waitingBytes === undefined) return message.send(await message.step())
     const { turns } = this.plane
-    this.bytes = message.bytes + WaitingBytes.overhead
+    this.waiting = new WaitingMessage(this.driver.waitingBytes, message.bytes)
     const step = message.step()
     const turn: Promise<void> = Promise.allSettled([step, turns.get(room)]).then(() => {
       if (turns.get(room) === turn) turns.delete(room)
@@ -151,7 +150,7 @@ class RoomStore {
     turns.set(room, turn)
     const done = await step
     await turn
-    this.bytes = 0
+    this.waiting = undefined
     return message.send(done)
   }
 
@@ -207,6 +206,29 @@ class RoomStore {
 
   directoryDelete(roomId: string, version: string): Promise<void> {
     return this.run('write', () => this.driver.directoryDelete(roomId, version))
+  }
+}
+
+// A private message can wait on the lease scan and the member read at once.
+class WaitingMessage {
+  private sleepers = 0
+  private bytes = 0
+
+  constructor(
+    private readonly account: WaitingBytes,
+    private readonly measure: () => number,
+  ) {}
+
+  hold(): void {
+    this.bytes ||= this.measure() + WaitingBytes.overhead
+    if (this.sleepers === 0 && !this.account.tryHold(this.bytes))
+      throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
+    this.sleepers++
+  }
+
+  release(): void {
+    this.sleepers--
+    if (this.sleepers === 0) this.account.release(this.bytes)
   }
 }
 
