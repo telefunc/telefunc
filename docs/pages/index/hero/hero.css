@@ -4,13 +4,12 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* On a laptop and on a phone, the first view shows both screens of the film */
-  padding: clamp(20px, 3.4vh, 72px) 0 clamp(24px, 3.4vh, 48px);
+  padding: clamp(56px, 10vh, 128px) 0 clamp(56px, 9vh, 104px);
   text-align: center;
 }
 .hero h1 {
   font-size: clamp(28px, min(8.6vw, 7.4vh), 72px);
-  line-height: 1.02;
+  line-height: 1.04;
   letter-spacing: -0.045em;
 }
 .hero h1 span {
@@ -18,7 +17,7 @@
 }
 .landing .hero p {
   max-width: 36em;
-  margin-top: clamp(12px, 2vh, 24px);
+  margin-top: clamp(20px, 3.2vh, 32px);
   font-size: clamp(16px, 1.45vw, 20px);
   line-height: 1.45;
   text-wrap: balance;
@@ -142,7 +141,7 @@
   --rim: rgb(255 255 255 / 16%);
   --arrows: var(--brand);
   position: relative;
-  margin-top: clamp(20px, 3vh, 32px);
+  margin-top: clamp(32px, 5vh, 52px);
   padding-bottom: 4px;
   border-radius: 14px;
   -webkit-tap-highlight-color: transparent;
