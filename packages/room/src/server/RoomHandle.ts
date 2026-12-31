@@ -148,9 +148,10 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
-    const joining = await this.admitParticipant(getRoomPlane().call(), normalized)
+    const store = getRoomPlane().call()
+    const joining = await this.admitParticipant(store, normalized)
     if (joining === null) {
-      await this.replica.catchUpMembers()
+      await store.run('write', () => this.replica.catchUpMembers())
       return null
     }
     return await this.finishJoin(joining)
