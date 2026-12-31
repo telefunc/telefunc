@@ -1,4 +1,5 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import { OnlyIn } from '../../components/TodoFolder'
 
 Add a to-do in one tab, and see it appear in the other.
 
@@ -72,6 +73,19 @@ const kysely = new Kysely<Database>({ dialect: new SqliteDialect({ database }) }
 export const db = liveKysely(kysely, database)
 ```
 :::
+
+<OnlyIn framework="Angular">
+
+Load `@telefunc/live` in your client:
+
+```ts ts-only
+// src/app/api.ts
+// Environment: server & client
+
+import '@telefunc/live/client' // [!code ++]
+```
+
+</OnlyIn>
 
 With another database, see <Link href="/live#2-wrap-your-database">all of them</Link>.
 

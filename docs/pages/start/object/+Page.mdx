@@ -1,4 +1,9 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import AngularComponent from './AngularComponent.mdx'
+import AngularRoutes from './AngularRoutes.mdx'
+import AngularServer from './AngularServer.mdx'
+import Client from './Client.mdx'
+import Functions from './Functions.mdx'
 
 Write your functions in one object, and give its type to your browser. It needs no plugin, and works with every framework and every backend.
 
@@ -10,28 +15,7 @@ Coming from tRPC? See <Link href="/trpc" />.
 npm install telefunc zod
 ```
 
-```ts ts-only
-// telefunctions.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { z } from 'zod'
-
-// Your database, later
-const todos = [{ id: 1, text: 'Buy milk' }]
-
-async function onLoad() {
-  return todos
-}
-
-const onNewTodo = shield(z.string(), async (text) => { // [!code highlight]
-  todos.push({ id: todos.length + 1, text })
-  return todos
-})
-
-export const telefunctions = { onLoad, onNewTodo }
-export type Telefunctions = typeof telefunctions
-```
+<Functions />
 
 <Link href="/shield">`shield()`</Link> checks what the browser sends.
 
@@ -39,15 +23,7 @@ export type Telefunctions = typeof telefunctions
 
 Put it next to `telefunctions.ts`, in the folder with your app's code:
 
-```ts ts-only
-// api.ts
-// Environment: server & client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './telefunctions'
-
-export const api = createClient<Telefunctions>()
-```
+<Client />
 
 ## 3. Serve them{#serve}
 
@@ -324,37 +300,9 @@ export default async function Page() {
 :::Choice{id="Angular"}
 No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the browser:
 
-```ts ts-only
-// src/app/app.routes.server.ts
+<AngularRoutes />
 
-import { RenderMode, type ServerRoute } from '@angular/ssr'
-
-export const serverRoutes: ServerRoute[] = [
-  { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
-]
-```
-
-Answer the calls, before the part that renders your pages:
-
-```ts ts-only
-// src/server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import { api } from './app/api' // [!code highlight:2]
-import { telefunctions } from './app/telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-app.use(async (req, res, next) => {
-  const isHandled = await telefunc.serve({ req, res })
-  if (!isHandled) next()
-})
-```
+<AngularServer />
 :::
 
 :::Choice{id="Analog"}
@@ -681,37 +629,7 @@ async function add(event: SubmitEvent) {
 :::
 
 :::Choice{#Angular}
-```ts ts-only
-// src/app/TodoList.ts
-// Environment: client
-
-import { Component, resource } from '@angular/core'
-import { api } from './api' // [!code highlight]
-
-@Component({
-  selector: 'todo-list',
-  template: `
-    <form (submit)="add($event, text)">
-      <input #text placeholder="What needs doing?" />
-      <button>Add</button>
-      <ul>
-        @for (todo of todos.value(); track todo.id) {
-          <li>{{ todo.text }}</li>
-        }
-      </ul>
-    </form>
-  `,
-})
-export class TodoList {
-  todos = resource({ loader: () => api.onLoad() })
-
-  async add(event: SubmitEvent, text: HTMLInputElement) {
-    event.preventDefault()
-    this.todos.set(await api.onNewTodo(text.value)) // [!code highlight]
-    text.value = ''
-  }
-}
-```
+<AngularComponent />
 :::
 
 Show `<TodoList />` on a page, start your app and add a to-do. Reload the page: it's still there.
@@ -722,18 +640,28 @@ They write functions in `.telefunc.ts` files. Yours go into the object, and you 
 
 ```ts ts-only
 // In a guide
+
+// TodoList.telefunc.ts
 export async function onDeleteTodo(id: number) {
   await deleteTodo(id)
 }
+
+// In your component
+import { onDeleteTodo } from './TodoList.telefunc'
 await onDeleteTodo(1)
 ```
 
 ```ts ts-only
 // In your app
+
+// telefunctions.ts
 const onDeleteTodo = shield(z.number(), async (id) => {
   await deleteTodo(id)
 })
 export const telefunctions = { onLoad, onNewTodo, onDeleteTodo }
+
+// In your component
+import { api } from './api'
 await api.onDeleteTodo(1)
 ```
 

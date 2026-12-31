@@ -1,5 +1,5 @@
 import { Link, Tabs } from '@gemstack/docpress'
-import { AngularOnly, TodoFolder } from '../../components/TodoFolder'
+import { OnlyIn, TodoFolder } from '../../components/TodoFolder'
 
 Keep your to-dos in a database.
 
@@ -86,11 +86,21 @@ npm install drizzle-orm better-sqlite3
 npm install --save-dev drizzle-kit @types/better-sqlite3
 ```
 
-<AngularOnly>
+<OnlyIn framework="Angular">
 
-Add `"externalDependencies": ["better-sqlite3"]` to the build options in `angular.json`.
+Let your server load SQLite from `node_modules`:
 
-</AngularOnly>
+```json
+// angular.json
+
+"build": {
+  "options": {
+    "externalDependencies": ["better-sqlite3"], // [!code ++]
+  }
+}
+```
+
+</OnlyIn>
 
 ```ts ts-only
 // schema.ts
@@ -166,11 +176,33 @@ npm install kysely better-sqlite3
 npm install --save-dev @types/better-sqlite3
 ```
 
-<AngularOnly>
+<OnlyIn framework="Angular">
 
-Add `"externalDependencies": ["better-sqlite3"]` to the build options in `angular.json`.
+Let your server load SQLite from `node_modules`:
 
-</AngularOnly>
+```json
+// angular.json
+
+"build": {
+  "options": {
+    "externalDependencies": ["better-sqlite3"], // [!code ++]
+  }
+}
+```
+
+</OnlyIn>
+
+<OnlyIn framework="Analog">
+
+Let your server files use `await` at the top level:
+
+```ts ts-only
+// vite.config.ts
+
+nitro({ esbuild: { options: { target: 'es2022' } } }), // [!code highlight]
+```
+
+</OnlyIn>
 
 ```ts ts-only
 // db.ts

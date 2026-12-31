@@ -212,6 +212,22 @@ export const serverRoutes: ServerRoute[] = [
 ]
 ```
 
+Let your pages call your functions while the server renders:
+
+```ts ts-only
+// src/main.server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node' // [!code ++:3]
+import { api } from './app/api'
+import { telefunctions } from './app/telefunctions'
+// Keep the other imports
+
+new Telefunc({ telefunctions, client: api }) // [!code ++]
+
+// Keep the rest of the file
+```
+
 Then give your `resource()` an `id`, and the browser takes the data from the HTML:
 
 ```ts ts-only
@@ -219,7 +235,7 @@ Then give your `resource()` an `id`, and the browser takes the data from the HTM
 // Environment: server & client
 
 import { Component, resource } from '@angular/core'
-import { onLoad } from './TodoList.telefunc'
+import { api } from './api'
 
 @Component({
   selector: 'todo-list',
@@ -232,7 +248,7 @@ import { onLoad } from './TodoList.telefunc'
   `,
 })
 export class TodoList {
-  todos = resource({ id: 'todos', loader: () => onLoad() }) // [!code highlight]
+  todos = resource({ id: 'todos', loader: () => api.onLoad() }) // [!code highlight]
 }
 ```
 :::
@@ -248,7 +264,7 @@ export default defineConfig({
     telefunc(),
     analog({ prerender: { routes: [] } }), // [!code highlight]
     angular(),
-    nitro({ esbuild: { options: { target: 'es2022' } } }),
+    nitro(),
   ],
 })
 ```
@@ -725,7 +741,7 @@ Then wrap your function with `watch()`:
 import { Component } from '@angular/core'
 import { injectQuery } from '@tanstack/angular-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import { onLoad } from './TodoList.telefunc'
+import { api } from './api'
 
 @Component({
   selector: 'todo-list',
@@ -740,7 +756,7 @@ import { onLoad } from './TodoList.telefunc'
 export class TodoList {
   todos = injectQuery(() => ({
     queryKey: ['todos'],
-    queryFn: watch(onLoad), // [!code highlight]
+    queryFn: watch(api.onLoad), // [!code highlight]
   }))
 }
 ```

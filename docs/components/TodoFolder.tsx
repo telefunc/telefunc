@@ -1,4 +1,4 @@
-export { TodoFolder, AngularOnly }
+export { TodoFolder, OnlyIn, NotIn }
 
 import React, { type ReactNode, useSyncExternalStore } from 'react'
 
@@ -21,8 +21,14 @@ function TodoFolder({ path, file, children }: Props) {
   return null
 }
 
-function AngularOnly({ children }: { children: ReactNode }) {
-  return useFramework() === 'Angular' && children
+type FrameworkProps = { framework: string; children: ReactNode }
+
+function OnlyIn({ framework, children }: FrameworkProps) {
+  return useFramework() === framework && children
+}
+
+function NotIn({ framework, children }: FrameworkProps) {
+  return useFramework() !== framework && children
 }
 
 function useFramework() {

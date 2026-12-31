@@ -1,5 +1,5 @@
 import { Link, Tabs } from '@gemstack/docpress'
-import { TodoFolder } from '../../components/TodoFolder'
+import { NotIn, TodoFolder } from '../../components/TodoFolder'
 import AngularComponent from './component/Angular.mdx'
 import ReactComponent from './component/React.mdx'
 import SolidComponent from './component/Solid.mdx'
@@ -8,6 +8,11 @@ import VueComponent from './component/Vue.mdx'
 import AstroComponent from './AstroComponent.mdx'
 import AstroPage from './AstroPage.mdx'
 import NuxtCreate from './NuxtCreate.mdx'
+import AngularObjectComponent from './object/AngularComponent.mdx'
+import AngularRoutes from './object/AngularRoutes.mdx'
+import AngularServer from './object/AngularServer.mdx'
+import ObjectClient from './object/Client.mdx'
+import ObjectFunctions from './object/Functions.mdx'
 import VikeComponent from './VikeComponent.mdx'
 import VikeConfig from './VikeConfig.mdx'
 import VikeCreate from './VikeCreate.mdx'
@@ -392,50 +397,12 @@ export default { fetch: app.fetch }
 
 :::Choice{id="Angular"}
 ```shell
-npm install telefunc @angular-devkit/architect
+npm install telefunc zod
 ```
 
-In `angular.json`, change the three builders:
+Render your pages in the browser:
 
-```json
-// angular.json
-
-"build": {
-  "builder": "telefunc/angular:build", // [!code highlight]
-},
-"serve": {
-  "builder": "telefunc/angular:serve", // [!code highlight]
-},
-"test": {
-  "builder": "telefunc/angular:test" // [!code highlight]
-}
-```
-
-```ts ts-only
-// src/app/app.routes.server.ts
-
-import { RenderMode, type ServerRoute } from '@angular/ssr'
-
-export const serverRoutes: ServerRoute[] = [
-  { path: '**', renderMode: RenderMode.Client }, // [!code highlight]
-]
-```
-
-Answer the calls, before the part that renders your pages:
-
-```ts ts-only
-// src/server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-
-const telefunc = new Telefunc()
-
-app.use(async (req, res, next) => {
-  const isHandled = await telefunc.serve({ req, res })
-  if (!isHandled) next()
-})
-```
+<AngularRoutes />
 :::
 
 :::Choice{id="Analog"}
@@ -453,12 +420,7 @@ import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [
-    telefunc(), // [!code ++]
-    analog(),
-    angular(),
-    nitro({ esbuild: { options: { target: 'es2022' } } }), // [!code highlight]
-  ],
+  plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
 })
 ```
 
@@ -505,6 +467,8 @@ export default {
 
 Create it in <TodoFolder />.
 
+<NotIn framework="Angular">
+
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
@@ -521,7 +485,21 @@ export async function onNewTodo(text: string) {
 }
 ```
 
+</NotIn>
+
+:::Choice{id="Angular"}
+<ObjectFunctions />
+
+<AngularServer />
+:::
+
 ## 4. Call it from your component{#3-call-it-from-your-component}
+
+:::Choice{id="Angular"}
+Create a client:
+
+<ObjectClient />
+:::
 
 Create the component next to it:
 
@@ -562,7 +540,7 @@ Create the component next to it:
 :::
 
 :::Choice{id="Angular"}
-<AngularComponent />
+<AngularObjectComponent />
 :::
 
 :::Choice{id="Analog"}
@@ -737,5 +715,9 @@ npm run dev
 :::
 
 Open your app, add a to-do and reload the page. It's still there.
+
+:::Choice{id="Angular"}
+The next guides write functions in `.telefunc.ts` files. Yours go into `telefunctions`, and you <Link href="/start/object#guides">call them with `api`</Link>.
+:::
 
 Next, <Link href="/database">keep the to-dos in a database</Link>.
