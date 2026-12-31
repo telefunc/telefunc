@@ -2,58 +2,62 @@ export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files }
 
 import React from 'react'
 import { Arrows, Check, type SceneProps } from '../../../components/Picture/Parts'
-import { answer, orders, rooms, transfer, typing, volume } from './story'
+import { answer, orders, rooms, transfer, typing } from './story'
+import { bars, words } from './voice'
 
 const pointer = 'M2 1.8 15.6 9.4 9.3 11 6.4 17.2Z'
+
+/** A window: in every picture, 22 units from the edge */
+function Pane({ x = 22, width = 108, height = 108 }: { x?: number; width?: number; height?: number }) {
+  return <rect className="pane" x={x} y="22" width={width} height={height} rx="14" />
+}
 
 function LiveQueries({ move }: SceneProps) {
   return (
     <>
-      <rect className="pane" x="23" y="28" width="108" height="96" rx="14" />
-      <g transform="translate(77 80)">
+      <Pane />
+      <g transform="translate(76 76) scale(1.17)">
         <g {...move(orders.bag)}>
-          <path d="M-21 -20H21L25 20Q25 24 20 24H-20Q-25 24 -25 20Z" />
-          <path d="M-10 -13V-22a10 10 0 0 1 20 0v9" fill="none" stroke="#f5f5f3" strokeWidth="4" />
-          <path d="M-10 -11a10 10 0 0 0 20 0" fill="none" stroke="#26282c" strokeWidth="3" />
+          <path d="M-21 -15H21L25 22.5Q25 29 18 29H-18Q-25 29 -25 22.5Z" />
+          <path d="M-10 -8V-17a10 10 0 0 1 20 0v9" fill="none" stroke="#f5f5f3" strokeWidth="4" />
+          <path d="M-10 -6a10 10 0 0 0 20 0" fill="none" stroke="#26282c" strokeWidth="3" />
         </g>
       </g>
-      <g transform="translate(97 98)">
+      <g transform="translate(94 98)">
         <g {...move(orders.check)}>
           <Check />
         </g>
       </g>
-      <g transform="translate(79 75)">
+      <g transform="translate(78 76)">
         <path d={pointer} stroke="#17181b" strokeWidth="1.5" {...move(orders.pointer)} />
       </g>
       <g transform="translate(160 76)">
         <Arrows move={move} start={1.02} end={1.4} />
       </g>
-      <rect className="pane" x="189" y="28" width="108" height="96" rx="14" />
-      <g transform="translate(243 62)" textAnchor="middle">
-        <text y="-10" fill="#c9cacd" fontSize="13">
-          Orders
-        </text>
-        <g transform="translate(0 12)" fontSize="30" fontWeight="600">
-          <g {...move(orders.count)}>
-            <text y="10" {...move(orders.before)}>
-              128
-            </text>
-            <text y="10" {...move(orders.after)}>
-              129
-            </text>
-            <text y="10" fill="var(--brand)" {...move(orders.highlight)}>
-              129
-            </text>
-          </g>
+      <Pane x={190} />
+      <text x="244" y="51" fill="#c9cacd" fontSize="13" textAnchor="middle">
+        Orders
+      </text>
+      <g transform="translate(244 70)" fontSize="30" fontWeight="600" textAnchor="middle">
+        <g {...move(orders.count)}>
+          <text y="10" {...move(orders.before)}>
+            128
+          </text>
+          <text y="10" {...move(orders.after)}>
+            129
+          </text>
+          <text y="10" fill="var(--brand)" {...move(orders.highlight)}>
+            129
+          </text>
         </g>
       </g>
-      <g transform="translate(208 112)" fill="#73757c">
+      <g transform="translate(210 110)" fill="#73757c">
         {[6, 9, 7, 13, 9, 14, 12, 16].map((height, i) => (
-          <rect key={i} x={i * 8} y={-height} width="5.5" height={height} rx="1.6" />
+          <rect key={i} x={i * 7.8} y={-height} width="5.6" height={height} rx="1.6" />
         ))}
         <g {...move(orders.bar)}>
-          <rect x="64" y="-20" width="5.5" height="20" rx="1.6" fill="#f5f5f3" />
-          <rect x="64" y="-20" width="5.5" height="20" rx="1.6" fill="var(--brand)" {...move(orders.highlight)} />
+          <rect x="62.4" y="-20" width="5.6" height="20" rx="1.6" fill="#f5f5f3" />
+          <rect x="62.4" y="-20" width="5.6" height="20" rx="1.6" fill="var(--brand)" {...move(orders.highlight)} />
         </g>
       </g>
     </>
@@ -89,12 +93,12 @@ function Rooms({ move }: SceneProps) {
           <Pointer name="Mia" />
         </g>
       </g>
-      <g transform="translate(23 15)">
+      <g transform="translate(20.5 20.5)">
         <g {...move(rooms.leo)}>
           <Pointer name="Leo" />
         </g>
       </g>
-      <g transform="translate(269 122)" textAnchor="middle" fontSize="12" fontWeight="600" fill="#141517">
+      <g transform="translate(264 118)" textAnchor="middle" fontSize="12" fontWeight="600" fill="#141517">
         <g transform="translate(-22 0)">
           <g {...move(rooms.departure)}>
             <circle r="13" fill="#91daae" stroke="#17181b" strokeWidth="2" />
@@ -119,7 +123,7 @@ const noon = typing('noon', [14, 13.5, 13.5, 14], 1.29)
 
 function SharedDocuments({ move }: SceneProps) {
   return (
-    <g transform="translate(37 85)" fontSize="24">
+    <g transform="translate(28 83.5)" fontSize="24">
       <text>Meet</text>
       <g transform="translate(63 0)">
         <text>
@@ -131,9 +135,9 @@ function SharedDocuments({ move }: SceneProps) {
         </text>
         <g {...move(friday.caret)}>
           <g data-person="Mia">
-            <rect x="2" y="-43" width="39" height="22" rx="5" />
-            <rect x="2" y="-32" width="2.5" height="38" rx="1" />
-            <text x="21" y="-27">
+            <rect x="3" y="-43" width="39" height="22" rx="5" />
+            <rect x="3" y="-32" width="2.5" height="38" rx="1" />
+            <text x="22" y="-27">
               Mia
             </text>
           </g>
@@ -147,9 +151,9 @@ function SharedDocuments({ move }: SceneProps) {
               ))}
             </text>
             <g data-person="Ben" {...move(noon.caret)}>
-              <rect x="2" y="-21" width="2.5" height="38" rx="1" />
-              <rect x="2" y="6" width="39" height="22" rx="5" />
-              <text x="21" y="22">
+              <rect x="3" y="-21" width="2.5" height="38" rx="1" />
+              <rect x="3" y="6" width="39" height="22" rx="5" />
+              <text x="22" y="22">
                 Ben
               </text>
             </g>
@@ -163,12 +167,12 @@ function SharedDocuments({ move }: SceneProps) {
 function Streams({ move }: SceneProps) {
   return (
     <>
-      <rect className="pane" x="135" y="24" width="156" height="34" rx="16" />
-      <text x="213" y="46" fontSize="15" textAnchor="middle">
+      <Pane x={142} width={156} height={34} />
+      <text x="220" y="44" fontSize="15" textAnchor="middle">
         Where’s my order?
       </text>
-      <path d="M42 70Q43 82 54 83Q43 84 42 96Q41 84 30 83Q41 82 42 70Z" />
-      <g transform="translate(64 91)" fontSize="23">
+      <path d="M34 77Q35 89 46 90Q35 91 34 103Q33 91 22 90Q33 89 34 77Z" />
+      <g transform="translate(56 98)" fontSize="23">
         {answer.map(({ word, x, y, enter, light }) => (
           <g key={word} transform={`translate(${x} ${y})`}>
             <g {...move(enter)}>
@@ -184,40 +188,35 @@ function Streams({ move }: SceneProps) {
   )
 }
 
-function Mixer({ move, level }: SceneProps & { level: ReturnType<typeof volume> }) {
-  return (
-    <>
-      <rect className="pane" x="-54" y="-46" width="108" height="92" rx="14" />
-      <g transform="translate(0 -11)">
-        <g {...move(level.sound)}>
-          {[8, 14, 23, 16, 29, 38, 21, 33, 18, 12, 6].map((h, i) => (
-            <rect key={i} x={7 * i - 37} y={-h / 2} width="4" height={h} rx="2" />
-          ))}
-        </g>
-      </g>
-      <g transform="translate(-40 21)">
-        <rect y="-2" width="80" height="4" rx="2" fill="#55575e" />
-        <rect y="-2" width="80" height="4" rx="2" {...move(level.track)} />
-        <circle r="7" {...move(level.knob)} />
-      </g>
-    </>
-  )
+function Words({ move, spoken }: SceneProps & { spoken: typeof words.question }) {
+  return spoken.map(({ word, enter }) => (
+    <tspan key={word} {...move(enter)}>
+      {word}{' '}
+    </tspan>
+  ))
 }
 
 function Channels({ move }: SceneProps) {
   return (
     <>
-      <g transform="translate(77 76)">
-        <Mixer move={move} level={volume(0.1, 1.92)} />
+      <Pane width={276} />
+      <g fontSize="17" textAnchor="middle">
+        <text x="160" y="50.5">
+          <Words move={move} spoken={words.question} />
+        </text>
+        <text x="160" y="114" fill="var(--brand)">
+          <Words move={move} spoken={words.answer} />
+        </text>
       </g>
-      <g transform="translate(160 65)">
-        <Arrows move={move} start={0.2} end={0.84} />
-      </g>
-      <g transform="translate(160 87) scale(-1 1)">
-        <Arrows move={move} start={1.72} end={2.29} />
-      </g>
-      <g transform="translate(243 76)">
-        <Mixer move={move} level={volume(0.42, 1.6)} />
+      <g transform="translate(160 76)" strokeWidth="5">
+        {bars.map(({ x, height, answers }) => (
+          <g key={x} transform={`translate(${x} 0)`}>
+            <g {...move(height)}>
+              <path d="M0 -1V1" vectorEffect="non-scaling-stroke" stroke="#f5f5f3" />
+              <path d="M0 -1V1" vectorEffect="non-scaling-stroke" stroke="var(--brand)" {...move(answers)} />
+            </g>
+          </g>
+        ))}
       </g>
     </>
   )
@@ -238,13 +237,13 @@ function FileIcon() {
 function Files({ move }: SceneProps) {
   return (
     <>
-      <g transform="translate(77 76)">
+      <g transform="translate(76 67)">
         <FileIcon />
       </g>
-      <g transform="translate(160 76)">
+      <g transform="translate(160 67)">
         <Arrows move={move} start={0.65} end={1.9} />
       </g>
-      <g transform="translate(243 76)">
+      <g transform="translate(244 67)">
         <rect
           x="-29"
           y="-35"
@@ -260,21 +259,19 @@ function Files({ move }: SceneProps) {
           <use href="#feature-file" />
         </g>
       </g>
-      <g transform="translate(77 76)">
+      <g transform="translate(76 67)">
         <g {...move(transfer.file)}>
           <use href="#feature-file" />
         </g>
       </g>
-      <g transform="translate(267 105)">
+      <g transform="translate(262 91)">
         <g {...move(transfer.check)}>
           <Check />
         </g>
       </g>
-      <g transform="translate(77 126)">
-        <g {...move(transfer.track)}>
-          <rect width="166" height="4" rx="2" fill="#55575e" />
-          <rect width="166" height="4" rx="2" fill="var(--brand)" {...move(transfer.progress)} />
-        </g>
+      <g transform="translate(47 116)">
+        <rect width="226" height="4" rx="2" fill="#55575e" />
+        <rect width="226" height="4" rx="2" fill="var(--brand)" {...move(transfer.progress)} />
       </g>
     </>
   )

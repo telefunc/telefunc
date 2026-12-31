@@ -1,4 +1,4 @@
-export { duration, orders, rooms, typing, answer, volume, transfer }
+export { duration, orders, rooms, typing, answer, transfer }
 
 import { appear, move, pulse } from '../../../components/Picture/motion'
 import { glide } from '../film/time'
@@ -92,17 +92,6 @@ const answer = [
   return { word, x, y, enter, light: (time: number) => ({ opacity: pulse(time, at, at + 0.3) }) }
 })
 
-function volume(send: number, reply: number) {
-  function level(time: number) {
-    return 0.35 + 0.58 * (glide((time - send) / 0.96) - glide((time - reply) / 0.86))
-  }
-  return {
-    sound: (time: number) => ({ transform: `scaleY(${0.32 + level(time)})` }),
-    track: (time: number) => ({ transform: `scaleX(${level(time)})` }),
-    knob: (time: number) => ({ transform: move(80 * level(time), 0) }),
-  }
-}
-
 function progress(time: number) {
   return glide((time - 0.55) / 1.76)
 }
@@ -110,15 +99,21 @@ function progress(time: number) {
 const transfer = {
   file(time: number) {
     const sent = progress(time)
-    const arc = 4 * sent * (1 - sent)
+    // It flies above the arrows
+    const arc = 1 - (2 * sent - 1) ** 4
     return {
       opacity: glide((time - 0.4) / 0.36) - glide((time - 2.3) / 0.28),
-      transform: `${move(166 * sent, -36 * arc)} scale(${1 - 0.36 * arc})`,
+      transform: `${move(168 * sent, -27 * arc)} scale(${1 - 0.54 * arc})`,
     }
   },
   target: (time: number) => ({ opacity: pulse(time, 0.05, 1.88) }),
   copy: (time: number) => ({ opacity: 1 - glide(time / 0.4) + glide((time - 2.1) / 0.2) }),
-  track: (time: number) => ({ opacity: pulse(time, 0.2, 2.32) }),
-  progress: (time: number) => ({ transform: `scaleX(${progress(time)})` }),
+  progress(time: number) {
+    const cleared = glide((time - 0.42) / 0.04)
+    return {
+      opacity: 1 - glide(time / 0.4) + glide((time - 0.48) / 0.04),
+      transform: `scaleX(${1 - cleared + progress(time)})`,
+    }
+  },
   check: (time: number) => appear(1 - glide(time / 0.36) + glide((time - 2.24) / 0.42)),
 }
