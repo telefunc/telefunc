@@ -6,39 +6,29 @@ const COLORS = 17
 /** The side of an arrow's stamp */
 const SIZE = 18
 
-type Pen = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 /** What the arrows of one part of the page are drawn with */
 type Ink = {
   alpha: number
   lightAlpha: number
   /** The light that a wave of arrows travels in */
   glow: string
-  /** The arrows at rest are the same everywhere, so they are one image that repeats. */
-  rest: CanvasPattern | null
   /** Draws an arrow around the origin. `color` is from 0, the ink, to 1, the light. */
-  stamp(pen: Pen, color: number): void
+  stamp(pen: CanvasRenderingContext2D, color: number): void
 }
 
-/** The colors are in the CSS of the element. An arrow has `cell` pixels of the screen. */
-function createInk(context: CanvasRenderingContext2D, element: Element, cell: number, scale: number): Ink {
+/** The colors are in the CSS of the element. */
+function createInk(element: Element, scale: number): Ink {
   const css = getComputedStyle(element)
-  const alpha = Number(css.getPropertyValue('--arrow-alpha'))
   const stamps = createStamps(1.5 * scale, css.getPropertyValue('--arrow'), css.getPropertyValue('--arrow-light'))
   const side = stamps.height
-  const stamp = (pen: Pen, color: number) => {
+  const stamp = (pen: CanvasRenderingContext2D, color: number) => {
     const place = Math.round(color * (COLORS - 1)) * side
     pen.drawImage(stamps, place, 0, side, side, -SIZE / 2, -SIZE / 2, SIZE, SIZE)
   }
-  const tile = new OffscreenCanvas(cell, cell)
-  const pen = getPen(tile)
-  pen.setTransform(0.84 * scale, 0, 0, 0.84 * scale, cell / 2, cell / 2)
-  pen.globalAlpha = 0.2 * alpha
-  stamp(pen, 0)
   return {
-    alpha,
+    alpha: Number(css.getPropertyValue('--arrow-alpha')),
     lightAlpha: Number(css.getPropertyValue('--arrow-light-alpha')),
     glow: css.getPropertyValue('--arrow-glow'),
-    rest: context.createPattern(tile, 'repeat'),
     stamp,
   }
 }

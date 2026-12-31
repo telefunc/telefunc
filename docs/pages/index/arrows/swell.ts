@@ -1,4 +1,4 @@
-export { createGlow, createOpening, createSend, getSwell, hideAhead }
+export { createGlow, createOpening, createSend, getSwell }
 export type { Swell }
 
 import { smooth } from '../film/time'
@@ -100,18 +100,6 @@ function createGlow() {
     pen.fillRect(0, 0, innerWidth, innerHeight)
     return canvas
   }
-}
-
-/** Takes away the arrows that the first one hasn't reached */
-function hideAhead(context: CanvasRenderingContext2D, { x, y, start, speed, reach }: Swell, now: number) {
-  if (reach !== 'everywhere') return
-  const tip = getTip(start, speed, now)
-  context.globalCompositeOperation = 'destination-out'
-  fillAround(context, x, y, tip - 90, tip, [
-    [0, 'transparent'],
-    [1, '#000'],
-  ])
-  context.globalCompositeOperation = 'source-over'
 }
 
 function getTip(start: number, speed: number, now: number) {

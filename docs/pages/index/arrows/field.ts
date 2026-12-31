@@ -1,12 +1,12 @@
 export { createField }
 export type { Field, FieldWindow }
 
-import { CLOSE, getBoxes, getLines, getRoom } from './boxes'
+import { type Box, getBoxes, getLines, getRoom, getRow } from './boxes'
 import { type Beam, type Wave, getBeam, getLook } from './light'
 import { getMark } from './mark'
+import { type Moment, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
-import { type Swell, createGlow, createOpening, createSend, getSwell, hideAhead } from './swell'
-import { type Box, type Moment, getScreens, getWaves } from './window'
+import { type Swell, createGlow, createOpening, createSend, getSwell } from './swell'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
@@ -15,8 +15,10 @@ const REACH = 110
 /** The mark goes along with the page, slower than its content. */
 const DRIFT = 0.35
 const RIPPLE_SECONDS = 0.8
-/** What is written on the background itself */
-const TEXTS = 'h1, h2, p, footer, .features :is(strong, a > span), .feature-soon, .next > *'
+/** The content of the sections. The arrows are in the empty places between them. */
+const BLOCKS = '.film, .screencasts, .comparison, .features, .stack, .closing'
+/** What is written in these places */
+const TEXTS = 'h1, h2, p, footer, .next > *'
 const STILL: Beam = { strength: 0, dx: 1, dy: 0 }
 
 type Field = {
@@ -27,8 +29,13 @@ type Field = {
 }
 type FieldWindow = { draw(): void; close(): void }
 type Picture = { element: Element; getMoment: () => Moment; isResting: boolean }
-/** A part of the page, with what hides the arrows in it and what they keep away from */
-type Area = { box: Box; ink: Ink; waves: Wave[]; surfaces: Box[]; texts: Box[] }
+/** Where arrows are. `getPlace` tells how much room one has there, and how visible it is without any light. */
+type Area = {
+  box: Box
+  ink: Ink
+  waves: Wave[]
+  getPlace(x: number, y: number): { room: number; rest: number; mark: number }
+}
 
 function createField(): Field {
   const pictures = new Set<Picture>()
@@ -66,7 +73,7 @@ function createField(): Field {
       draw(performance.now())
     }
     const getInk = (element: Element) => {
-      const ink = inks.get(element) ?? createInk(context, element, Math.round(CELL * scale), scale)
+      const ink = inks.get(element) ?? createInk(element, scale)
       inks.set(element, ink)
       return ink
     }
@@ -82,40 +89,13 @@ function createField(): Field {
       return light
     }
 
-    const drawArea = ({ box, ink, waves, surfaces, texts }: Area, now: number) => {
-      const { clientWidth, clientHeight } = canvas
-      const [left, top] = [Math.max(0, box.left), Math.max(0, box.top)]
-      const [right, bottom] = [Math.min(clientWidth, box.right), Math.min(clientHeight, box.bottom)]
-      if (right <= left || bottom <= top) return
-      let shift = DRIFT * scrollY
-      if (isStill.matches) shift = 0
-
+    const drawArrows = ({ box, ink, waves, getPlace }: Area, now: number) => {
       context.save()
-      context.setTransform(scale, 0, 0, scale, 0, 0)
-      context.beginPath()
-      context.rect(left, top, right - left, bottom - top)
-      context.clip()
-      context.clearRect(left, top, right - left, bottom - top)
-      if (ink.rest) {
-        context.setTransform(1, 0, 0, 1, Math.round((middle - cell / 2) * scale), 0)
-        context.fillStyle = ink.rest
-        context.fillRect(-canvas.width, 0, 2 * canvas.width, canvas.height)
-        context.setTransform(scale, 0, 0, scale, 0, 0)
-      }
-      if (swell) hideAhead(context, swell, now)
-
-      for (let y = getFirst(cell / 2, top, cell); y < bottom + cell; y += cell) {
-        const rowSurfaces = surfaces.filter((surface) => y > surface.top + CELL && y < surface.bottom - CELL)
-        const rowTexts = texts.filter((text) => y > text.top - CLOSE && y < text.bottom + CLOSE)
-        for (let x = getFirst(middle, left, cell); x < right + cell; x += cell) {
-          if (rowSurfaces.some((surface) => x > surface.left + CELL && x < surface.right - CELL)) continue
-          const room = getRoom(x, y, rowTexts)
-          if (room < 1) {
-            context.setTransform(scale, 0, 0, scale, 0, 0)
-            context.clearRect(x - cell / 2, y - cell / 2, cell, cell)
-          }
+      clipTo(context, box, scale)
+      for (let y = getFirst(cell / 2, box.top, cell); y < box.bottom + cell; y += cell) {
+        for (let x = getFirst(middle, box.left, cell); x < box.right + cell; x += cell) {
+          const { room, rest, mark } = getPlace(x, y)
           if (room === 0) continue
-          const mark = getMark(x - shift, y, clientWidth, clientHeight)
           const light = getLight(x, y, now)
           let beam = STILL
           let part = 1
@@ -125,21 +105,24 @@ function createField(): Field {
             part = passing.part
             if (passing.strength > beam.strength) beam = passing
           }
-          if (room === 1 && mark === 0 && Math.max(light, beam.strength) < 0.01) continue
-          const rest = ink.alpha * (0.2 + 1.3 * mark)
           const look = getLook(rest + (ink.lightAlpha - rest) * light, mark, light, beam)
+          const alpha = look.alpha * room * part
+          if (alpha < 0.004) continue
           const [dx, dy] = [look.dx * look.scale * scale, look.dy * look.scale * scale]
           context.setTransform(dx, dy, -dy, dx, x * scale, y * scale)
-          context.globalAlpha = look.alpha * room * part
+          context.globalAlpha = alpha
           ink.stamp(context, look.color)
         }
       }
-      if (swell) {
-        context.setTransform(scale, 0, 0, scale, 0, 0)
-        context.globalAlpha = 1
-        context.globalCompositeOperation = 'destination-over'
-        context.drawImage(getGlow(swell, ink.glow, now), 0, 0, innerWidth, innerHeight)
-      }
+      context.restore()
+    }
+    /** The light of a swell, behind the arrows */
+    const drawGlow = (box: Box, ink: Ink, now: number) => {
+      if (!swell) return
+      context.save()
+      clipTo(context, box, scale)
+      context.globalCompositeOperation = 'destination-over'
+      context.drawImage(getGlow(swell, ink.glow, now), 0, 0, innerWidth, innerHeight)
       context.restore()
     }
 
@@ -149,17 +132,36 @@ function createField(): Field {
       // Nothing moves until the next change
       if (picture.isResting && waves.length === 0) return
       picture.isResting = waves.length === 0
-      const box = picture.element.getBoundingClientRect()
       const ink = getInk(picture.element)
-      drawArea({ box, ink, waves, surfaces: screens, texts: [] }, performance.now())
+      const { box: gap, getEdge } = getGap(screens)
+      const now = performance.now()
+      const box = picture.element.getBoundingClientRect()
+      context.resetTransform()
+      context.clearRect(box.left * scale, box.top * scale, box.width * scale, box.height * scale)
+      const getPlace = (x: number, y: number) => ({ room: getEdge(x, y), rest: 0.2 * ink.alpha, mark: 0 })
+      drawArrows({ box: gap, ink, waves, getPlace }, now)
+      drawGlow(box, ink, now)
     }
     const draw = (now: number) => {
       const { clientWidth, clientHeight } = canvas
       const box = { left: 0, top: 0, right: clientWidth, bottom: clientHeight }
-      const texts = getBoxes(page, TEXTS, clientHeight, getLines)
-      const tables = getBoxes(page, '.stack', clientHeight)
-      const surfaces = getBoxes(page, '.film, .screencasts li, table, .features svg, .closing', clientHeight)
-      drawArea({ box, ink: getInk(canvas), waves: [], surfaces, texts: [...texts, ...tables] }, now)
+      const ink = getInk(canvas)
+      const lines = getBoxes(page, TEXTS, clientHeight, getLines)
+      const contents = [...lines, ...getBoxes(page, BLOCKS, clientHeight, getRow)]
+      // Behind the headline, the arrows are seen only in the light.
+      const [hero] = getBoxes(page, '.hero', clientHeight, getRow)
+      let shift = DRIFT * scrollY
+      if (isStill.matches) shift = 0
+      const getPlace = (x: number, y: number) => {
+        const room = getRoom(x, y, contents)
+        if (room === 0 || (hero && y < hero.bottom)) return { room, rest: 0, mark: 0 }
+        const mark = getMark(x - shift, y, clientWidth, clientHeight)
+        return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark }
+      }
+      context.resetTransform()
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      drawArrows({ box, ink, waves: [], getPlace }, now)
+      drawGlow(box, ink, now)
       for (const picture of pictures) {
         picture.isResting = false
         drawPicture(picture)
@@ -240,4 +242,11 @@ function createField(): Field {
 /** The first of the places `origin`, `origin + step`, … that is at `from` or right before it */
 function getFirst(origin: number, from: number, step: number) {
   return origin + Math.floor((from - origin) / step) * step
+}
+
+function clipTo(context: CanvasRenderingContext2D, { left, top, right, bottom }: Box, scale: number) {
+  context.setTransform(scale, 0, 0, scale, 0, 0)
+  context.beginPath()
+  context.rect(left, top, right - left, bottom - top)
+  context.clip()
 }

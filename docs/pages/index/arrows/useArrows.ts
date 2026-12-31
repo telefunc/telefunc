@@ -3,7 +3,7 @@ export { useArrows }
 import { type RefObject, useContext, useEffect, useRef } from 'react'
 import { FieldContext } from './Background'
 import type { FieldWindow } from './field'
-import type { Signal } from './window'
+import type { Signal } from './picture'
 
 /** Shows the page's arrows in a dark picture. Between its two screens, they light up where a change travels. */
 function useArrows(ref: RefObject<HTMLElement | null>, time: number, signals: Signal[]) {
