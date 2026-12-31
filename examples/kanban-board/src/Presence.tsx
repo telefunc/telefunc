@@ -9,7 +9,7 @@ import { api } from './useBoard'
 import type { Drag } from './utils/useFlipCards'
 
 type Joined = Awaited<ReturnType<typeof api.joinBoard>>
-type RoomStatus = 'connecting' | 'connected' | 'error'
+type RoomStatus = 'connecting' | 'reconnecting' | 'connected' | 'error'
 
 function sameEditingByTask(prev: Map<string, Peer[]>, next: Map<string, Peer[]>): boolean {
   if (prev.size !== next.size) return false
@@ -65,7 +65,9 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
 /** Exponential smoothing time constant (ms) for remote cursor rAF interpolation (absorbs cross-region network jitter). */
 const CURSOR_SMOOTHING_MS = 65
 
-/** Joins the board's room for as long as the component is mounted. */
+const JOIN_DELAYS_MS = [0, 500, 1000, 2000, 4000]
+
+/** Joins the board's room for as long as the component is mounted, again when it was lost. */
 function useRoom(boardId: string): { joined: Joined | undefined; status: RoomStatus; retry: () => void } {
   const [joined, setJoined] = useState<Joined>()
   const [status, setStatus] = useState<RoomStatus>('connecting')
@@ -76,31 +78,41 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
     let current: Joined | undefined
     let unmounted = false
     setJoined(undefined)
-    setStatus('connecting')
     void join()
     return () => {
       unmounted = true
       if (current) void leave(current)
     }
     async function join() {
-      try {
-        current = await api.joinBoard(boardId)
-      } catch (err) {
-        console.error(err)
-        if (!unmounted) setStatus('error')
-        return
+      for (const delay of JOIN_DELAYS_MS) {
+        if (delay > 0 || attempt > 0) setStatus('reconnecting')
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (unmounted) return
+        try {
+          return enter(await api.joinBoard(boardId))
+        } catch (err) {
+          console.error(err)
+        }
+        if (unmounted) return
       }
-      if (unmounted) {
-        void leave(current)
-        return
-      }
+      setStatus('error')
+    }
+    function enter(entered: Joined) {
+      if (unmounted) return void leave(entered)
+      current = entered
       current.me.onLeave(() => {
-        if (unmounted === false) setStatus('error')
+        if (unmounted === false) retry()
       })
       setJoined(current)
       setStatus('connected')
     }
-  }, [boardId, attempt])
+  }, [boardId, attempt, retry])
+
+  useEffect(() => {
+    if (status === 'connected') return
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [status, retry])
 
   return { joined, status, retry }
 }

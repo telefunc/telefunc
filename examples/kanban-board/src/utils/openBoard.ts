@@ -1,6 +1,8 @@
 export { openBoard, newBoard, InvalidLink }
 
+import { Abort } from 'telefunc/client'
 import { api } from '../useBoard'
+import { recall, remember } from './memory'
 
 class InvalidLink extends Error {}
 
@@ -9,33 +11,31 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 /** Opens the board of the link, else the visitor's last one. Without one they get a new board. */
 async function openBoard(): Promise<string> {
   const url = new URL(location.href)
-  const wanted = url.searchParams.get('board') ?? recall()
-  if (wanted && UUID.test(wanted) === false) throw new InvalidLink()
-  const boardId = await api.openBoard(wanted || undefined)
-  remember(boardId)
+  const linked = url.searchParams.get('board')
+  if (linked && UUID.test(linked) === false) throw new InvalidLink()
+  let boardId: string
+  if (linked === null) boardId = await openLastBoard()
+  else boardId = await api.openBoard(linked || undefined)
+  remember('board', boardId)
   url.searchParams.set('board', boardId)
   history.replaceState(null, '', url)
   return boardId
+}
+
+/** A board is gone a day after its last visit, and a new one takes its place. */
+async function openLastBoard(): Promise<string> {
+  const last = recall('board')
+  if (last === null || UUID.test(last) === false) return api.openBoard()
+  try {
+    return await api.openBoard(last)
+  } catch (error) {
+    if (error instanceof Abort) return api.openBoard()
+    throw error
+  }
 }
 
 function newBoard(): void {
   const url = new URL(location.href)
   url.searchParams.set('board', '')
   location.assign(url)
-}
-
-// A page around this one can keep it from storing anything.
-
-function recall(): string | null {
-  try {
-    return localStorage.getItem('board')
-  } catch {
-    return null
-  }
-}
-
-function remember(boardId: string): void {
-  try {
-    localStorage.setItem('board', boardId)
-  } catch {}
 }

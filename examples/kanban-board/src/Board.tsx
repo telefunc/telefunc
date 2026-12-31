@@ -408,6 +408,6 @@ function LiveStatus({
   const isConnected = useSyncExternalStore(subscribe, () => joined?.me.isConnected ?? false)
   if (roomStatus === 'error') return <Connection message="Connection lost" retry={onRetryRoom} />
   if (isBoardLoadError) return <Connection message="Refresh failed" retry={onRetryBoard} />
-  if (joined && isConnected === false) return <Connection />
+  if (roomStatus === 'reconnecting' || (joined && isConnected === false)) return <Connection />
   return null
 }
