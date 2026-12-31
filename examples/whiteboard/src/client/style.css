@@ -13,7 +13,7 @@ body {
 #root .UserList__wrapper,
 #root .UserList-Wrapper,
 #root .HintViewer,
-.excalidraw .HelpDialog__header {
+.excalidraw .HelpDialog .HelpDialog__header {
   display: none;
 }
 

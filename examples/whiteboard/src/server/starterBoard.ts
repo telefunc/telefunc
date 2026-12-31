@@ -21,7 +21,8 @@ function starterBoard(): Uint8Array {
       id,
       BoardElement.parse({
         id,
-        index: null,
+        // Excalidraw needs each bound label immediately above its shape, even when peers restore it.
+        index: `b${String(n).padStart(2, '0')}`,
         updated: 1,
         version: 1,
         versionNonce: n,
