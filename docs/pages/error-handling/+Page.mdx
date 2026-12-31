@@ -85,7 +85,7 @@ onMounted(async () => {
 async function add() {
   const result = Text.safeParse(text.value)
   if (!result.success) {
-    message.value = result.error.issues[0].message
+    message.value = result.error.issues[0]?.message ?? ''
     return
   }
   try { // [!code ++]
@@ -299,7 +299,7 @@ export class TodoList {
 
 ## 2. Try it
 
-Stop your server and add a to-do. You see "No connection. Try again." Start it, and add it again.
+Stop your server and add a to-do. You see "No connection. Try again." Start your server, reload the page, and add it again.
 
 ## Which error you get{#error-flows}
 

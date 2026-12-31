@@ -259,7 +259,7 @@ onUnmounted(() => loading.then((live) => live.close()))
 async function add() {
   const result = Text.safeParse(text.value)
   if (!result.success) {
-    message.value = result.error.issues[0].message
+    message.value = result.error.issues[0]?.message ?? ''
     return
   }
   try {

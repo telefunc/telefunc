@@ -195,7 +195,7 @@ onMounted(async () => {
 async function add() {
   const result = Text.safeParse(text.value) // [!code ++:6]
   if (!result.success) {
-    message.value = result.error.issues[0].message
+    message.value = result.error.issues[0]?.message ?? ''
     return
   }
   todos.value = await onNewTodo(result.data)
