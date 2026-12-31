@@ -93,7 +93,9 @@ While you develop, let your frontend's dev server forward the calls to NestJS. W
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  server: { proxy: { '/_telefunc': 'http://localhost:3000' } },
+  server: {
+    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+  },
 })
 ```
 

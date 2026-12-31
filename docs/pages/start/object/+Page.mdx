@@ -502,7 +502,9 @@ If your frontend has a dev server of its own, let it forward the calls to your s
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  server: { proxy: { '/_telefunc': 'http://localhost:3000' } },
+  server: {
+    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+  },
 })
 ```
 
