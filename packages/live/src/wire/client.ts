@@ -1,6 +1,6 @@
 // The client half of the wire: a `Live` arrives as its snapshot plus the channel saying when it went stale. Given an
 // `onChange()` callback, it calls its telefunction again each time it does; given an `onStale()` callback, it calls that.
-// Registered by importing `@telefunc/live/wire`, which telefunc does in the browser for every `.telefunc` file: a
+// Registered by importing `@telefunc/live/client`, which telefunc does in the browser for every `.telefunc` file: a
 // response carrying a `Live` can't arrive before it.
 
 import { Abort, NetworkError, config } from 'telefunc/client'

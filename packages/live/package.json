@@ -14,7 +14,7 @@
   },
   "telefunc": {
     "server": "@telefunc/live",
-    "client": "@telefunc/live/wire"
+    "client": "@telefunc/live/client"
   },
   "type": "module",
   "sideEffects": [
@@ -78,7 +78,7 @@
       "types": "./dist/integrations/tanstack-query/watch.d.ts",
       "default": "./dist/integrations/tanstack-query/watch.js"
     },
-    "./wire": {
+    "./client": {
       "default": "./dist/wire/client.js"
     }
   },
