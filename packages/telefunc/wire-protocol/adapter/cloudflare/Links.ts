@@ -44,6 +44,8 @@ type CallOptions = {
   /** It waits while the target is away, and goes again, in its place, where it got no answer. As a publish's,
    *  its answer may wait on later hops. */
   outlastsOutage?: true
+  // A room call stops scheduling retries at this performance.now() time. Its last attempt can still finish.
+  retryUntil?: number
   wanted?: () => boolean
   deadline?: number
   paused?: boolean
@@ -118,7 +120,7 @@ type Line = PressureLine<Entry> & {
   carrier: Carrier
   /** The lasting frames that got no answer: they go again before `queue`, in the order they went. */
   again: Entry[]
-  retryTimer?: ReturnType<typeof setTimeout>
+  retry?: { timer: ReturnType<typeof setTimeout>; at: number }
   /** When the peer last answered, or had nothing to answer. */
   answeredAt: number
   answerTimer?: ReturnType<typeof setTimeout>
@@ -489,7 +491,7 @@ class Links {
     const { slot, barrier } = entry
     if (entry.send === undefined || line.carrier.kind === 'draining') return 'stop'
     // One at a time tries a target that is away.
-    if (line.outage !== null && (line.inFlight > 0 || line.retryTimer !== undefined)) return 'stop'
+    if (line.outage !== null && (line.inFlight > 0 || line.retry !== undefined)) return 'stop'
     if (pass.passed !== undefined && slot === undefined) return 'stop'
     if (slot !== undefined && pass.passed?.has(barrier)) return 'skip'
     const held = heldBack(pass, entry)
@@ -628,17 +630,25 @@ class Links {
 
   /** `entry` found its target away: it goes before those that went after it. */
   private goAgain(line: Line, entry: Entry, lasting: Lasting): void {
+    const now = performance.now()
+    const until = entry.options?.retryUntil ?? Infinity
+    if (now >= until) return this.rejectEntry(entry, unreachableError(line.target.name, true))
     lasting.mayHaveRun = true
     const before = line.again.findLastIndex((other) => (other.lasting?.number ?? 0) < lasting.number)
     line.again.splice(before + 1, 0, entry)
     line.outage ??= new Outage()
-    if (line.retryTimer !== undefined) return
-    const delay = Math.max(line.outage.nextDelay(), this.pausedFor(line.target.name))
-    line.retryTimer = setTimeout(() => {
-      line.retryTimer = undefined
+    // Replies can arrive out of order. An earlier frame can bring the next attempt forward.
+    const pending = line.retry
+    if (pending && (before >= 0 || pending.at <= until)) return
+    clearTimeout(pending?.timer)
+    const next = pending?.at ?? now + Math.max(line.outage.nextDelay(), this.pausedFor(line.target.name))
+    const at = Math.min(next, until)
+    const retry = () => {
+      line.retry = undefined
       this.expire(line)
       this.pump(line)
-    }, delay)
+    }
+    line.retry = { timer: setTimeout(retry, Math.ceil(at - now)), at }
   }
 
   /** Rejects what waited for its target as long as it may. */
@@ -647,6 +657,7 @@ class Links {
     if (outage === null) return
     for (const entry of [...waitingOf(line)]) {
       const { lasting } = entry
+      if (entry.options?.retryUntil !== undefined) continue
       if (lasting === undefined || outage.expiresAt(lasting.madeAt) > performance.now()) continue
       this.shift(line, entry)
       this.rejectEntry(entry, unreachableError(target.name, lasting.mayHaveRun))
@@ -667,7 +678,7 @@ class Links {
   }
 
   private remove(line: Line): void {
-    clearTimeout(line.retryTimer)
+    clearTimeout(line.retry?.timer)
     this.lines.delete(line.target.name)
   }
 

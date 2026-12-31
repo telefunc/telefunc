@@ -151,11 +151,16 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), { bytes })
   }
 
-  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  async commitLane(
+    target: CommitTarget,
+    payload: Uint8Array,
+    opts?: CommitOptions,
+    until?: number,
+  ): Promise<CommitResult> {
     // Through a link, a view would carry its whole buffer across Workers RPC and keep it
     // while it waits.
     const args: Parameters<RoomCalls['commitLane']>[0] = [target, new Uint8Array(payload), opts]
-    const wire = await rowLimited(this.overLinks((calls) => calls.commitLane(args)))
+    const wire = await rowLimited(this.overLinks((calls) => calls.commitLane(args, until)))
     if (wire.kind !== 'accepted') return wire
     return acceptedCommit(target.lane, wire)
   }
