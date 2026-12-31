@@ -2,25 +2,23 @@
 
 /* Each color for light and for dark. The page that embeds this one can choose with `?theme=`. */
 @theme inline {
-  --color-canvas: light-dark(#eeeff1, #0c0d0f);
-  --color-surface: light-dark(#ffffff, #16181b);
-  --color-raised: light-dark(#ffffff, #1e2125);
-  --color-hover: light-dark(#f0f1f3, #25282d);
-  --color-line: light-dark(#dfe1e5, #292d33);
-  --color-ink: light-dark(#17191c, #eceef0);
-  --color-soft: light-dark(#5c636e, #9aa1ac);
+  --color-canvas: var(--paper);
+  --color-surface: var(--panel);
+  --color-raised: var(--panel);
+  --color-hover: var(--shade);
+  --color-line: var(--line);
+  --color-ink: var(--text);
+  --color-soft: var(--quiet);
   --color-pass: light-dark(#0d7a43, #4fd08c);
   --color-fail: light-dark(#c4291c, #ff8a7c);
   --color-warn: light-dark(#8f5a00, #f0b84c);
-  --color-focus: light-dark(#2563eb, #7aa7ff);
+  --color-focus: var(--ring);
 
   --font-sans: 'Instrument Sans Variable', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
 }
 
 :root {
-  color-scheme: light dark;
-
   --code-keyword: light-dark(#1d5fd0, #82aaff);
   --code-string: light-dark(#1a7441, #9ad6a5);
   --code-number: light-dark(#a8480f, #f2ae7b);
@@ -29,17 +27,44 @@
   --code-comment: light-dark(#69717e, #858d9b);
 }
 
-:root[data-theme='light'] {
-  color-scheme: light;
+#problems {
+  @media (min-width: 641px) {
+    inset-inline: 46px auto;
+  }
+  & button {
+    justify-content: space-between;
+    font-weight: 500;
+    &[aria-current='true'] {
+      background: var(--shade);
+      font-weight: 650;
+    }
+  }
 }
 
-:root[data-theme='dark'] {
-  color-scheme: dark;
+.room-bar button.problem-title {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  padding-inline: 8px;
+  margin-left: -8px;
+  & svg {
+    flex: none;
+    width: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .room-bar button.problem-title {
+    font-size: 15px;
+    padding-inline: 4px;
+    margin-left: -4px;
+    gap: 4px;
+  }
 }
 
 @layer base {
   body {
-    @apply bg-canvas font-sans text-[13px] text-ink antialiased;
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
   }
 
   :focus-visible {
@@ -58,7 +83,7 @@
 
 /* CodeMirror, which names its own elements */
 .cm-editor {
-  @apply h-full font-mono text-[13px];
+  @apply h-full font-mono text-[15px] max-lg:text-[13px];
 
   &.cm-focused {
     outline: none;
@@ -67,6 +92,9 @@
   .cm-scroller {
     font: inherit;
     line-height: 1.65;
+    @media (max-width: 640px) {
+      line-height: 1.55;
+    }
   }
 
   .cm-content {
@@ -85,6 +113,9 @@
 
   .cm-lineNumbers .cm-gutterElement {
     padding: 0 12px 0 16px;
+    @media (max-width: 640px) {
+      padding: 0 6px;
+    }
   }
 
   .cm-activeLine,
@@ -193,4 +224,14 @@
 .quick-info-aliasName,
 .quick-info-className {
   color: var(--code-type);
+}
+
+footer .room-notice {
+  position: static;
+  margin: 0;
+  padding: 4px 8px;
+  box-shadow: none;
+  & button {
+    min-width: max-content;
+  }
 }

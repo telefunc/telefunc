@@ -99,6 +99,7 @@ function Editor({ session, problem, leaderLine, target, onArrive, onRun, onMove,
       parent: parent.current,
       doc: codeOf(doc, problem.id).toString(),
       extensions: [
+        EditorView.lineWrapping,
         Prec.highest(keymap.of([{ key: 'Mod-Enter', run }])),
         EXTENSIONS,
         carets.current.of([]),

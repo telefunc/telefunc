@@ -74,7 +74,7 @@ const demos = {
     name: 'Pair programming',
     href: '/demos/pair-programming',
     url: 'https://telefunc-pair-programming.nitedani.workers.dev/',
-    hint: 'Press Invite, and open the link in a second tab or on your phone.',
+    hint: 'Press Share, and open the link in a second tab or on your phone.',
     picture: { light: pairLight, dark: pairDark },
     video: { light: pairLightVideo, dark: pairDarkVideo },
     poster: { light: pairLightPoster, dark: pairDarkPoster },

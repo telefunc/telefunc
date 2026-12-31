@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Actions } from './CommandMenu'
 import type { Diagnostic } from './Editor'
-import { Header, SOURCE } from './Header'
+import { Header } from './Header'
 import { useCode, useIsClosed, useIsConnected, useLines, useMembers, useShared } from './hooks'
 import { Diagnostics, Output } from './Output'
 import { PROBLEMS, problemOf } from './problems'
@@ -15,7 +15,10 @@ import { RunBar, Tests } from './Tests'
 import { Button } from './ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
-import { switchTheme, useIsNarrow } from './window'
+import { useIsNarrow } from './window'
+import { switchTheme, Connection } from './RoomBar'
+import { Kbd } from './ui/kbd'
+import { Command } from 'lucide-react'
 
 const CARD = 'relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface'
 
@@ -49,7 +52,8 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
   const lines = useLines(session, problem.id)
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
   const [target, setTarget] = useState<{ index: number }>()
-  const [isInviting, setIsInviting] = useState(false)
+  const share = useRef<HTMLDialogElement>(null)
+  const isClosed = useIsClosed(session)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const openMenu = useCallback(() => setIsMenuOpen(true), [])
   useNews(session)
@@ -75,10 +79,9 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
       })
     },
     follow: setFollowedId,
-    invite: () => setIsInviting(true),
+    invite: () => share.current?.showModal(),
     switchTheme,
     openAnotherRoom,
-    showSource: () => void open(SOURCE, '_blank', 'noopener'),
   }
 
   const editor = (
@@ -133,7 +136,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
   )
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-(--height) flex-col">
       <Header
         session={session}
         problem={problem}
@@ -142,11 +145,9 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
         followedId={followedId}
         onFollow={setFollowedId}
         onOpenProblem={actions.openProblem}
-        isInviting={isInviting}
-        onInvite={setIsInviting}
-        onOpenMenu={openMenu}
+        share={share}
       />
-      <main className="min-h-0 flex-1 px-2">
+      <main className="min-h-0 flex-1 px-3 pt-3 max-sm:px-2 max-sm:pt-2">
         {!isNarrow && (
           <ResizablePanelGroup>
             <ResizablePanel minSize="35%">
@@ -162,7 +163,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
               </ResizablePanelGroup>
             </ResizablePanel>
             <ResizableHandle aria-label="Width of the tests" />
-            <ResizablePanel defaultSize="360px" minSize="280px" maxSize="55%">
+            <ResizablePanel defaultSize="32%" minSize="308px" maxSize="55%">
               <section className={CARD} aria-label="Problem">
                 <div className="min-h-0 flex-1 overflow-auto" tabIndex={0} role="group" aria-label="Tests">
                   {tests}
@@ -176,7 +177,7 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
           <ResizablePanelGroup orientation="vertical">
             <ResizablePanel minSize="25%">{editor}</ResizablePanel>
             <ResizableHandle aria-label="Height of the tests" />
-            <ResizablePanel defaultSize="52%" minSize="25%">
+            <ResizablePanel defaultSize="54%" minSize="25%">
               <Tabs defaultValue="tests" className={CARD}>
                 <TabsList>
                   <TabsTrigger value="tests">Tests</TabsTrigger>
@@ -190,13 +191,15 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
           </ResizablePanelGroup>
         )}
       </main>
-      <StatusLine
-        session={session}
-        line={lines.get(me.id)}
-        refusal={refusal}
-        isOpening={isOpening}
-        onReconnect={onReconnect}
-      />
+      <footer className="flex items-center gap-3 px-4 py-1 text-[13px] text-soft">
+        {isConnected === false && isClosed === false && <Connection />}
+        {isClosed && <Connection message={refusal ?? 'Connection lost'} busy={isOpening} retry={onReconnect} />}
+        {isConnected && <span className="font-mono">{problem.id}.ts</span>}
+        {isConnected && lines.has(me.id) && <span className="tabular-nums">Line {lines.get(me.id)}</span>}
+        <Button className="ml-auto" variant="ghost" size="small" onClick={openMenu}>
+          <Command /> Commands <Kbd keys="Mod+K" />
+        </Button>
+      </footer>
       {isMenuOpen && (
         <Suspense>
           <CommandMenu
@@ -226,30 +229,8 @@ function Following({ name, color }: { name: string; color: string }) {
   )
 }
 
-function StatusLine({ session, line, refusal, isOpening, onReconnect }: Props & { line: number | undefined }) {
-  const isConnected = useIsConnected(session)
-  const isClosed = useIsClosed(session)
-  const count = useMembers(session).length
-  return (
-    <footer className="flex min-h-7 shrink-0 items-center gap-3 px-4 text-xs text-soft">
-      <p role="status">
-        {isClosed && (refusal ?? 'The connection was lost. What you write is sent once you reconnect.')}
-        {!isClosed && !isConnected && 'Reconnecting. You can keep writing.'}
-        {isConnected && count === 1 && 'Only you are here. Everything you write is saved.'}
-        {isConnected && count > 1 && `${count} people are here. Everything you write is saved.`}
-      </p>
-      {isClosed && (
-        <Button variant="solid" size="small" className="my-1" onClick={onReconnect} disabled={isOpening}>
-          Reconnect
-        </Button>
-      )}
-      {line && <p className="ml-auto tabular-nums">Line {line}</p>}
-    </footer>
-  )
-}
-
 /** Tells for a moment what someone else did that changes this page. */
-function useNews({ doc, progress, me, room }: Session): void {
+function useNews({ doc, progress, me }: Session): void {
   const opened = useShared(openedOf(progress), 'last')
   const atStart = useRef(opened)
   useEffect(() => {
@@ -261,19 +242,13 @@ function useNews({ doc, progress, me, room }: Session): void {
     const notice = 'Your last change was undone: this room has no space for more. You can open a new one.'
     return doc.onError(() => toast(notice, { id: 'no-space' }))
   }, [doc])
-  useEffect(() => {
-    const stops = [
-      room.onJoin(({ id, meta }) => id !== me.id && toast(`${meta.name} joined`)),
-      room.onLeave(({ id, meta }) => id !== me.id && toast(`${meta.name} left`)),
-    ]
-    return () => stops.forEach((stop) => stop())
-  }, [room, me])
 }
 
 /** Calls `act` on Ctrl or ⌘ with `key`. */
 function useShortcut(key: string, act: () => void): void {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
       if (event.key !== key || !(event.metaKey || event.ctrlKey)) return
       event.preventDefault()
       act()

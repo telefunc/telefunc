@@ -13,10 +13,10 @@ type TestsProps = { problem: Problem; run: Run | undefined; isRunning: boolean }
 /** The problem, and each of its tests with what the last run returned. */
 function Tests({ problem, run, isRunning }: TestsProps) {
   return (
-    <div className="px-4 py-3.5">
-      <h1 className="text-[15px] font-semibold">{problem.title}</h1>
-      <p className="mt-1 leading-relaxed text-pretty text-soft">{problem.task}</p>
-      <ol className="mt-4 grid gap-1.5" aria-label="Tests">
+    <div className="px-4 py-3.5 max-sm:pt-0 max-sm:pb-2">
+      <h1 className="text-lg tracking-tight font-semibold max-sm:sr-only">{problem.title}</h1>
+      <p className="mt-1 max-sm:mt-0 leading-relaxed max-sm:leading-5 text-pretty text-soft">{problem.task}</p>
+      <ol className="mt-4 grid gap-2 max-sm:mt-2 max-sm:gap-1" aria-label="Tests">
         {problem.tests.map((test, index) => (
           <TestRow
             key={test.call}
@@ -36,11 +36,11 @@ function TestRow({ test, result, isCurrent }: TestRowProps) {
   const { Icon, color, label } = outcomeOf(result)
   return (
     <li
-      className="rounded-lg border border-line px-3 py-2 data-failed:border-fail/35 data-failed:bg-fail/5"
+      className="rounded-lg border border-line px-3 py-2 max-sm:py-1 data-failed:border-fail/35 data-failed:bg-fail/5"
       data-failed={result?.passed === false || undefined}
       aria-current={isCurrent}
     >
-      <div className="flex items-start gap-2 font-mono text-xs/5">
+      <div className="flex items-start gap-2 font-mono text-[13px]/5">
         <m.span
           key={label}
           className={`mt-0.5 ${color}`}
@@ -57,7 +57,7 @@ function TestRow({ test, result, isCurrent }: TestRowProps) {
         </code>
       </div>
       {result?.passed === false && (
-        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 pl-6 font-mono text-xs/5 wrap-anywhere">
+        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 pl-6 font-mono text-[13px]/5 wrap-anywhere">
           <dt className="font-sans text-soft">Expected</dt>
           <dd>{test.expected}</dd>
           <dt className="font-sans text-soft">Got</dt>
@@ -78,7 +78,7 @@ type RunBarProps = {
   problem: Problem
   run: Run | undefined
   isRunning: boolean
-  /** The code has changed since the last run. */
+  /** Edited since last run the last run. */
   isOutdated: boolean
   isConnected: boolean
   onRun: () => void
@@ -101,7 +101,7 @@ function RunBar({ problem, run, isRunning, isOutdated, isConnected, onRun, onSto
           transition={{ type: 'spring', stiffness: 220, damping: 30 }}
         />
       </div>
-      <div className="flex items-center gap-2 px-4 py-2.5">
+      <div className="flex items-center gap-2 px-4 py-2.5 max-sm:py-1.5">
         <div className="min-w-0 flex-1" role="status">
           <strong className="block truncate font-semibold data-done:text-pass" data-done={isDone || undefined}>
             {headline(run, isRunning, passed, total)}
@@ -137,7 +137,7 @@ function detail(run: Run | undefined, isRunning: boolean, isOutdated: boolean): 
   if (!run) return 'Read the code first: others may have changed it'
   if (isRunning) return `Started by ${run.by.name}`
   if (run.status === 'running') return `${run.by.name} left before it ended`
-  if (isOutdated) return 'The code has changed since'
+  if (isOutdated) return 'Edited since last run'
   if (run.status === 'stopped') return run.note
   return `Run by ${run.by.name}`
 }
