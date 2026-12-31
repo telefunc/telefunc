@@ -63,6 +63,10 @@ class Hand {
     })
   }
 
+  get isHolding() {
+    return this.grip !== undefined
+  }
+
   grab(person: Person, id: CardId, x: number, y: number) {
     const body = this.bodies[person][id]
     this.grip = { person, id, dx: x - body.x.at, dy: y - body.y.at, distance: 0, before: this.order }

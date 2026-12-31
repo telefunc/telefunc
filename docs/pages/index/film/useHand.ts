@@ -15,8 +15,9 @@ import { Hand } from './hand'
 import type { CardId, Person, Scene } from './scene'
 
 /** How long the visitor can stay still before the film goes on, in ms */
-const IDLE = 45_000
-const IDLE_OUTSIDE = 2500
+const IDLE = 8000
+const IDLE_WRITING = 20_000
+const IDLE_OUT_OF_VIEW = 2500
 /** How long everything takes to go back to its place, in ms */
 const SETTLE = 900
 
@@ -39,7 +40,11 @@ const ways: Record<string, [number, number]> = {
   ArrowDown: [0, 1],
 }
 
-type Options = { begin: () => { time: number; scenes: Scene[] }; end: (time: number) => void }
+type Options = {
+  isInView: boolean
+  begin: () => { time: number; scenes: Scene[] }
+  end: (time: number) => void
+}
 type Actions = {
   grab(person: Person, id: CardId, event: PointerEvent): void
   move(person: Person, event: PointerEvent): void
@@ -55,37 +60,44 @@ type Actions = {
 }
 
 /** Gives the app into the visitor's hands when they touch it, and back when they have left */
-function useHand({ begin, end }: Options) {
+function useHand({ isInView, begin, end }: Options) {
   const hand = useRef<Hand>(undefined)
   const [, setFrame] = useState(0)
   const [isRunning, setIsRunning] = useState(false)
   const used = useRef(0)
-  const isInside = useRef(false)
+  /** When everything is back at its place, once the visitor has left */
+  const endsAt = useRef(Infinity)
   const board = useRef<HTMLElement>(undefined)
   /** Whose text field has the focus */
   const writer = useRef<Person>(0)
   /** The film's time, until the visitor has done something */
   const startedAt = useRef<number>(undefined)
-  const latest = useRef({ begin, end })
-  latest.current = { begin, end }
+  const latest = useRef({ isInView, begin, end })
+  latest.current = { isInView, begin, end }
+
+  const letGo = () => {
+    endsAt.current = performance.now() + SETTLE
+    hand.current?.reset()
+    getField()?.blur()
+  }
 
   useEffect(() => {
     if (!isRunning) return
     const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
-      let idle = IDLE_OUTSIDE
-      if (isInside.current) idle = IDLE
-      const left = now - used.current - idle
-      if (left > SETTLE) {
+      if (now > endsAt.current) {
         hand.current = undefined
         setIsRunning(false)
         latest.current.end(0)
         return
       }
+      if (hand.current?.isHolding) used.current = now
+      let idle = IDLE
+      if (getField()) idle = IDLE_WRITING
+      if (!latest.current.isInView) idle = IDLE_OUT_OF_VIEW
+      if (now - used.current > idle && endsAt.current === Infinity) letGo()
       if (hand.current && board.current) {
-        if (left > 0) hand.current.reset()
-        if (left > 0 && document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur()
         // Without motion, everything is at its place at once
         let passed = Math.min(0.05, (now - last) / 1000)
         if (isStill) passed = 1
@@ -104,6 +116,7 @@ function useHand({ begin, end }: Options) {
   const actions = useMemo((): Actions => {
     const take = (event: SyntheticEvent) => {
       used.current = performance.now()
+      endsAt.current = Infinity
       if (!hand.current) {
         const { time, scenes } = latest.current.begin()
         startedAt.current = time
@@ -156,18 +169,7 @@ function useHand({ begin, end }: Options) {
     }
   }, [])
 
-  return {
-    hand: hand.current,
-    actions,
-    onPointerEnter: () => {
-      isInside.current = true
-    },
-    onPointerLeave: ({ pointerType }: PointerEvent) => {
-      // A finger leaves with each tap
-      isInside.current = pointerType !== 'mouse'
-      used.current = performance.now()
-    },
-  }
+  return { hand: hand.current, actions, letGo }
 }
 
 function getBody({ currentTarget }: SyntheticEvent) {

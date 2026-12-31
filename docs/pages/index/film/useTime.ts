@@ -57,5 +57,5 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, isH
     return () => cancelAnimationFrame(frame)
   }, [length, isActive, isPaused, isHeld])
 
-  return { time, setTime, isPaused, toggle: () => setIsPaused(!isPaused) }
+  return { time, setTime, isPaused, setIsPaused, toggle: () => setIsPaused(!isPaused) }
 }
