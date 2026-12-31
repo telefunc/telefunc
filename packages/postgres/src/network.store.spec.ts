@@ -55,7 +55,7 @@ for (const { host, version } of stores) {
         const sent = server.publish(route, 'held')
         await proxy.until(() => proxy.waiting('toClient'))
         proxy.to('')
-        await expect(sent).rejects.toMatchObject({ outcome: 'may-have-run' })
+        await expect(sent).rejects.toMatchObject({ message: expect.stringContaining('may have taken effect') })
       } finally {
         proxy.close()
       }
@@ -67,7 +67,7 @@ for (const { host, version } of stores) {
         'drop schema if exists telefunc cascade; create schema telefunc; create table telefunc.other (id int)',
       )
       const route = { key: 'denied', kind: 'text' } as const
-      await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied', outcome: 'not-run' })
+      await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
       await admin.query('drop schema telefunc cascade; create role "OrderService" login password \'test\'')
       await expect(backend(pool(host, 5432, 'OrderService')).publish(route, '')).rejects.toMatchObject({
         code: 'denied',
@@ -94,7 +94,9 @@ it('releases waiting publishes when a Postgres.js listener stops answering', asy
     config.broadcast = { reconnectTimeout: 500 }
     proxy.hold('toClient')
     server.subscribe(route, { deliver() {} }, 'waiting')
-    await expect(server.publish(route, 'blocked')).rejects.toMatchObject({ outcome: 'not-run' })
+    await expect(server.publish(route, 'blocked')).rejects.toMatchObject({
+      message: expect.not.stringContaining('may have taken effect'),
+    })
     proxy.flow('toClient')
     config.broadcast = {}
   }

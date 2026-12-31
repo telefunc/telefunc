@@ -7,7 +7,7 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import { BackendError } from '../../backend/BackendError.js'
+import { BackendError, NotRunError } from '../../backend/BackendError.js'
 import type { MessageId } from '../../backend/HeardSenders.js'
 import { Outage } from '../../backend/Outage.js'
 import { ChannelOverflowError } from '../../channel/channelErrors.js'
@@ -915,10 +915,11 @@ function goesAgain({ mayHaveRun }: Lasting, error: unknown): boolean {
 }
 
 function unreachableError(target: string, mayHaveRun: boolean): BackendError {
-  let outcome: BackendError['outcome'] = 'not-run'
-  if (mayHaveRun) outcome = 'may-have-run'
   const message = `Telefunc can't reach the Durable Object '${target}'`
-  return new BackendError({ code: 'unreachable', outcome, message })
+  if (mayHaveRun) {
+    return new BackendError({ code: 'unreachable', message: message + '. The message may have been sent.' })
+  }
+  return new NotRunError({ code: 'unreachable', message })
 }
 
 function queueBudgetError(target: string): ChannelOverflowError {

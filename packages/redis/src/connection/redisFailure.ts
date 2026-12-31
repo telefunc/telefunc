@@ -2,7 +2,7 @@
 // `BackendError`, in one ordered table.
 export { redisFailure, isRefusal, isLoginRefusal, isAway, orderRecordRefusal, staleStart }
 
-import { BackendError } from 'telefunc/__internal'
+import { BackendError, NotRunError } from 'telefunc/__internal'
 import { isBug } from '../assert.js'
 import { globalObject } from '../globalObject.js'
 import {
@@ -159,9 +159,8 @@ function clusterGaveUp(last: string, redis: RedisClient): BackendError | null {
   if (redirection !== undefined) {
     // The reply says the node doesn't serve the slot now, not why: a
     // reshard and a failover both answer it.
-    return new BackendError({
+    return new NotRunError({
       code: 'unavailable',
-      outcome: 'not-run',
       message:
         `The Redis Cluster at ${where} redirected a command of Telefunc's Redis backend (${redirection}) more times ` +
         "than ioredis follows, so it didn't run: a later call may succeed once ioredis reaches the node that serves " +
@@ -170,9 +169,8 @@ function clusterGaveUp(last: string, redis: RedisClient): BackendError | null {
   }
   // A busy slot names no other node: ioredis tries the node again until its redirections run out.
   if (!last.startsWith('TRYAGAIN ')) return null
-  return new BackendError({
+  return new NotRunError({
     code: 'unavailable',
-    outcome: 'not-run',
     message:
       `The Redis Cluster at ${where} answered a command of Telefunc's Redis backend with TRYAGAIN more times ` +
       "than ioredis tries again, as the command's slot was busy, so it didn't run: a later call may succeed",
@@ -183,9 +181,8 @@ function clusterGaveUp(last: string, redis: RedisClient): BackendError | null {
 function unreachable(error: unknown, redis: RedisClient, writes: boolean): BackendError {
   const where = addressOf(redis)
   if (isTimedOut(error)) {
-    return new BackendError({
+    return commandFailure(writes, false, {
       code: 'unreachable',
-      outcome: outcomeOf(writes, false),
       message:
         `Redis at ${where} didn't answer a command of Telefunc's Redis backend within ` +
         `${commandTimeoutOf(redis)} ms: a later call may succeed once it answers`,
@@ -194,9 +191,8 @@ function unreachable(error: unknown, redis: RedisClient, writes: boolean): Backe
   const code = connectionCode(error)
   let shownCode = ''
   if (code !== undefined) shownCode = ` (${code})`
-  return new BackendError({
+  return commandFailure(writes, isUnsent(error), {
     code: 'unreachable',
-    outcome: outcomeOf(writes, isUnsent(error)),
     message: `Telefunc's Redis backend can't reach Redis at ${where}${shownCode}`,
   })
 }
@@ -206,9 +202,8 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
   const where = addressOf(redis)
   const info = TF_INFO.exec(message)?.[1]
   if (info !== undefined) {
-    const failure = new BackendError({
+    const failure = new NotRunError({
       code: 'denied',
-      outcome: 'not-run',
       message:
         `Redis at ${where} refused Telefunc's Redis backend ${info} by its user's ACL: allow that user +info, and ` +
         '+cluster|info on a Cluster, see https://telefunc.com/redis#a-redis-user-of-its-own',
@@ -228,9 +223,8 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
   if (shown !== undefined) tagged = ` (${shown})`
   const row = REPLIES.find(({ wording }) => wording.test(reply))
   if (row !== undefined) {
-    const failure = new BackendError({
+    const failure = commandFailure(writes, row.notRun && wrapper === null, {
       code: row.code,
-      outcome: outcomeOf(writes, row.notRun && wrapper === null),
       message: sentence(row.kind, where, tagged, isCluster(redis)),
     })
     if (row.code === 'denied') refusals.set(failure, row.kind === 'login')
@@ -242,9 +236,8 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
   let toDo = ": Redis's log may say why"
   if (known?.toDo !== undefined) toDo = `: ${known.toDo}`
   const notRun = known !== undefined && known.notRun && wrapper === null
-  const failure = new BackendError({
+  const failure = commandFailure(writes, notRun, {
     code: known?.code ?? 'failed',
-    outcome: outcomeOf(writes, notRun),
     message: `Redis at ${where} failed a command of Telefunc's Redis backend${tagged}${toDo}`,
   })
   if (known?.away) outages.add(failure)
@@ -256,9 +249,8 @@ function replyFailure(message: string, redis: RedisClient, writes: boolean): Bac
 function guardRefusal(word: string, where: string): BackendError {
   let held = "a value Telefunc didn't write"
   if (word === 'WRONGTYPE') held = 'a key of another type than Telefunc keeps there'
-  const failure = new BackendError({
+  const failure = new NotRunError({
     code: 'failed',
-    outcome: 'not-run',
     message:
       `Redis at ${where} holds, under Telefunc's prefix, ${held}, so Telefunc's Redis backend changed nothing ` +
       `(${word}): keep that prefix to Telefunc`,
@@ -267,10 +259,9 @@ function guardRefusal(word: string, where: string): BackendError {
   return failure
 }
 
-/** A command that can't write didn't run; one that may write didn't run only with `proof`. */
-function outcomeOf(writes: boolean, proof: boolean): BackendError['outcome'] {
-  if (!writes || proof) return 'not-run'
-  return 'may-have-run'
+function commandFailure(writes: boolean, refused: boolean, details: { code: Code; message: string }): BackendError {
+  if (writes === false || refused) return new NotRunError(details)
+  return new BackendError({ code: details.code, message: details.message + '. The call may have taken effect.' })
 }
 
 /** A record at `key`, read for a subscription's start, that the backend can't go
@@ -278,9 +269,8 @@ function outcomeOf(writes: boolean, proof: boolean): BackendError['outcome'] {
  *  script refuses it as the guard does; read, it stands until an operator
  *  changes the key, as a refusal does. */
 function orderRecordRefusal(key: string): BackendError {
-  const failure = new BackendError({
+  const failure = new NotRunError({
     code: 'failed',
-    outcome: 'not-run',
     message:
       `Telefunc's Redis backend can't go on from the order record at ${key}: it isn't one Telefunc writes, or its next ` +
       "count would pass 2^53 - 1; keep Telefunc's prefix to Telefunc",
@@ -292,9 +282,8 @@ function orderRecordRefusal(key: string): BackendError {
 /** A subscription's start read from a replica, or across two histories: it is
  *  read again, once the primary answers. */
 function staleStart(where: string): BackendError {
-  return new BackendError({
+  return new NotRunError({
     code: 'unavailable',
-    outcome: 'not-run',
     message:
       `Telefunc's Redis backend read a subscription's start at ${where} from a replica or across a change of Redis's ` +
       'history: it reads it again',

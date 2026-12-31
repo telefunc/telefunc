@@ -144,7 +144,7 @@ class RoomHeartbeat {
     // server hosted, can outlast several.
     const beside = [
       authority.checkCoverage(check.controlSeq, before),
-      getRoomPlane().call((store) => reapLeases(store, incarnation, check.lapsed)),
+      reapLeases(getRoomPlane().direct, incarnation, check.lapsed),
       replicaLease.maintain(),
     ]
     void this.finish(beside)

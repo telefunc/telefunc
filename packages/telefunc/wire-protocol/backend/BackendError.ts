@@ -1,5 +1,5 @@
-export { BackendError }
-export type { BackendErrorCode, BackendCallOutcome }
+export { BackendError, NotRunError }
+export type { BackendErrorCode }
 
 import { markErrorClass } from '../../shared/markErrorClass.js'
 
@@ -14,29 +14,19 @@ import { markErrorClass } from '../../shared/markErrorClass.js'
  *  - `'failed'`: it failed otherwise; the message says what to change. */
 type BackendErrorCode = 'unreachable' | 'unavailable' | 'denied' | 'failed'
 
-/** `'not-run'`: the call changed nothing, so making it again is safe. `'may-have-run'`:
- *  it may have taken effect, now or later; read what it writes before making it again. */
-type BackendCallOutcome = 'not-run' | 'may-have-run'
-
 /** A Broadcast or Room call the backend's store failed. `instanceof BackendError` holds
  *  for one made by another copy of Telefunc too. */
 class BackendError extends Error {
   readonly code: BackendErrorCode
-  readonly outcome: BackendCallOutcome
 
-  constructor({
-    code,
-    outcome,
-    message,
-  }: {
-    code: BackendErrorCode
-    outcome: BackendCallOutcome
-    message: string
-  }) {
+  constructor({ code, message }: { code: BackendErrorCode; message: string }) {
     super(message)
     this.name = 'BackendError'
     this.code = code
-    this.outcome = outcome
   }
 }
 markErrorClass(BackendError, 'BackendError')
+
+// The store didn't run the call, so it can go again.
+class NotRunError extends BackendError {}
+markErrorClass(NotRunError, 'NotRunError')

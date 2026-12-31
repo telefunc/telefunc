@@ -3,13 +3,14 @@ export { Sends, MAX_BYTES, assertSize }
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   BackendError,
+  NotRunError,
   ChannelOverflowError,
   createDeferred,
   getBroadcastConfig,
   Outage,
   type Deferred,
 } from 'telefunc/__internal'
-import type { CommitResult, SteppedMessage } from '@telefunc/room/backend'
+import type { CommitResult } from '@telefunc/room/backend'
 import { failure, transient, type Connection } from './Connection.js'
 import type { Kind, Subscriptions } from './Subscriptions.js'
 
@@ -83,25 +84,6 @@ class Sends {
     return bytes
   }
 
-  async step<Done, Sent>(message: SteppedMessage<Done, Sent>): Promise<Done> {
-    const bytes = this.hold(message.bytes())
-    const outage = new Outage()
-    const until = outage.expiresAt(performance.now())
-    try {
-      for (;;) {
-        try {
-          return await message.step()
-        } catch (error) {
-          const left = until - performance.now()
-          if (!transient(error) || error.outcome !== 'not-run' || left <= 0) throw error
-          await sleep(Math.min(outage.nextDelay(), left))
-        }
-      }
-    } finally {
-      this.held -= bytes
-    }
-  }
-
   private async flush(): Promise<void> {
     while (this.waiting.length) {
       const first = this.waiting[0]
@@ -131,7 +113,7 @@ class Sends {
   private async publish(batch: Waiting[], { reliable, madeAt }: Waiting): Promise<CommitResult[]> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
-    let uncertain = false
+    let unanswered: BackendError | undefined
     if (this.outage && reconnectTimeout > 0 && performance.now() >= this.outage.expiresAt(madeAt)) {
       throw failure(null)
     }
@@ -145,21 +127,17 @@ class Sends {
         if (!results)
           throw new BackendError({
             code: 'failed',
-            outcome: 'may-have-run',
-            message: 'Postgres no longer has the answer to this publish.',
+            message: 'Postgres lost the answer to this publish. The message may have been sent.',
           })
         this.outage = undefined
         this.connection.collectLater()
         return results
       } catch (error) {
         if (!(error instanceof BackendError)) throw error
-        uncertain ||= error.outcome === 'may-have-run'
+        if (error instanceof NotRunError === false) unanswered ??= error
         this.outage ??= new Outage()
         const left = this.outage.expiresAt(madeAt) - performance.now()
-        if (!transient(error) || !reliable || left <= 0) {
-          if (!uncertain) throw error
-          throw new BackendError({ code: error.code, message: error.message, outcome: 'may-have-run' })
-        }
+        if (transient(error) === false || reliable === false || left <= 0) throw unanswered ?? error
         await sleep(Math.min(this.outage.nextDelay(), left))
       }
     }

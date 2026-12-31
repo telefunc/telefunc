@@ -254,6 +254,5 @@ async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  if (!('outcome' in error)) return { name: error.name, outcome: 'none' }
-  return { name: error.name, outcome: String(error.outcome) }
+  return { name: error.name }
 }

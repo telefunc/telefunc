@@ -222,7 +222,7 @@ async function exercise(driver: RoomDriver, roomId: string, inc: string) {
       const control = await driver.readLaneOrder(roomId, inc, { kind: 'control' })
       answers.push(check.kept, check.head, check.cells, check.lapsed, check.controlSeq === (control?.seq ?? 0))
     } else if (choice === 4) {
-      await driver.dropIncarnation(roomId, inc)
+      await driver.dropIncarnation(roomId, inc, (step) => step())
       answers.push(await driver.readHead(roomId))
     } else {
       const required = choice === 5 && { keys: [key], beside }
@@ -253,7 +253,7 @@ async function exercise(driver: RoomDriver, roomId: string, inc: string) {
       { head: { ...head, state: 'closed', currentInc: null, rev: 'closed' } },
     ),
   )
-  await driver.dropIncarnation(roomId, inc)
+  await driver.dropIncarnation(roomId, inc, (step) => step())
   answers.push(await driver.readCells(roomId, inc, { keys: [key] }))
   await vi.waitFor(() => expect(attempts.every((a) => a.state() === 'closed')).toBe(true))
   return { answers, heard }

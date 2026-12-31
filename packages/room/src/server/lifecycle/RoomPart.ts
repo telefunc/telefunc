@@ -2,6 +2,7 @@ export { RoomPart }
 export type { PartOwner, PartEnd }
 
 import type { BackendListener, BackendSubscription } from 'telefunc/__internal'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { CommitTarget } from '../../backend/contract.js'
 import { isRoomError } from '../../shared/RoomError.js'
@@ -60,13 +61,13 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   async open(): Promise<boolean> {
     this.lane.start()
     await withinRoomHorizon(this.lane.ready)
-    await this.take(null)
+    await getRoomPlane().call((store) => this.take(null, store))
     return this.isOpen
   }
 
   /** Closes it on every server, without what this one didn't hand in. */
   async close(): Promise<void> {
-    await closePart(getRoomPlane().direct, this.replica.incarnation, this.name)
+    await getRoomPlane().call((store) => closePart(store, this.replica.incarnation, this.name))
   }
 
   async handIn(): Promise<void> {
@@ -159,14 +160,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return { claim: crypto.randomUUID() }
   }
 
-  protected takeFor({ claim }: PartRun, gone: string | null): Promise<PartRecord> {
-    const { signs, direct } = getRoomPlane()
+  protected takeFor(store: RoomStore, { claim }: PartRun, gone: string | null): Promise<PartRecord> {
+    const { signs } = getRoomPlane()
     const taker = { name: this.name, closes: this.closes, claim, server: signs?.server ?? null, gone }
-    return takePart(direct, this.replica.incarnation, this.lease, taker)
+    return takePart(store, this.replica.incarnation, this.lease, taker)
   }
 
-  protected releaseClaim(claim: string): Promise<PartRecord | null> {
-    return releasePart(getRoomPlane().direct, this.replica.incarnation, { name: this.name, claim, isGone: false })
+  protected releaseClaim(store: RoomStore, claim: string): Promise<PartRecord | null> {
+    const release = { name: this.name, claim, isGone: false }
+    return releasePart(store, this.replica.incarnation, release)
   }
 
   protected heard({ closes, closing }: PartRecord): void {

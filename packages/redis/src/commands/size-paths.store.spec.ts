@@ -5,7 +5,6 @@ import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { BackendError } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import {
@@ -36,7 +35,7 @@ const LARGE = 'x'.repeat(29 * 1024 * 1024)
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  return { name: error.name, outcome: error instanceof BackendError ? error.outcome : 'none' }
+  return { name: error.name }
 }
 
 async function valuesKey(admin: Redis, id: string): Promise<string> {
@@ -121,9 +120,10 @@ async function acknowledged(
       throw new Error('Test: the send fails after its reply')
     })
   }
-  const run = direct.runOperation.bind(direct)
+  const run = RedisRoomDriver.prototype.runOperation
   const storeHeld = Promise.withResolvers<void>()
-  vi.spyOn(direct, 'runOperation').mockImplementation(async function <N extends OperationName>(
+  vi.spyOn(RedisRoomDriver.prototype, 'runOperation').mockImplementation(async function <N extends OperationName>(
+    this: RedisRoomDriver,
     roomId: string,
     inc: string,
     operation: OperationOf<N>,
@@ -133,7 +133,7 @@ async function acknowledged(
       await beforeStore?.({ id, sender: bob.id })
       if (store !== 'at once') await storeHeld.promise
     }
-    return run(roomId, inc, operation, args)
+    return run.bind(this)(roomId, inc, operation, args)
   })
   const { reads } = direct
   const read = reads.readCells.bind(reads)
@@ -269,7 +269,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
         storedBelowCeiling: true,
         frame: 'committed',
         beforeTimeout: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -283,7 +283,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
       expect({ storedIsFrame: stored === frame.bytes, timedOut: waited >= 60_000, sender }).toEqual({
         storedIsFrame: true,
         timedOut: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -297,7 +297,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
 
       expect({ timedOut: waited >= 60_000, sender }).toEqual({
         timedOut: true,
-        sender: { name: 'RoomError', outcome: 'none', message: expect.stringContaining('Timed out') },
+        sender: { name: 'RoomError', message: expect.stringContaining('Timed out') },
       })
     }, 180_000)
 
@@ -312,7 +312,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
       expect({ frame: frame.settled, timedOut: waited >= 60_000, sender }).toEqual({
         frame: 'committed',
         timedOut: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -334,7 +334,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
         })
         admin.disconnect()
 
-        expect({ sender, left }).toEqual({ sender: { name: 'RoomError', outcome: 'none', message }, left: false })
+        expect({ sender, left }).toEqual({ sender: { name: 'RoomError', message }, left: false })
       }, 180_000)
     }
 
@@ -348,7 +348,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
 
       expect({ frame: frame.settled, sender, left }).toEqual({
         frame: 'committed',
-        sender: { name: 'Error', outcome: 'none', message: 'Test: the send fails after its reply' },
+        sender: { name: 'Error', message: 'Test: the send fails after its reply' },
         left: false,
       })
     }, 180_000)
@@ -361,9 +361,9 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
           () => {
             throw new Error('Test: the listener refuses')
           },
-          { name: 'RoomError', outcome: 'none', message: expect.not.stringContaining('Timed out') },
+          { name: 'RoomError', message: expect.not.stringContaining('Timed out') },
         ],
-        ['an overflow', () => LARGE, { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) }],
+        ['an overflow', () => LARGE, { name: 'ChannelOverflowError', message: expect.any(String) }],
       ] as const
     ).entries()) {
       it(`${store.name}: ${arm}, its frame lost: a later frame in the sender's inbox settles it from the store`, async () => {
@@ -454,7 +454,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect({ sizes, refused, kept, changed }).toEqual({
         sizes: { visible: 0, hidden: 14 },
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
         kept: { visible: true, hidden: true },
         changed: [],
       })
@@ -469,7 +469,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect(result).toEqual({
         ran: true,
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
         kept: { visible: true, hidden: false },
       })
     }, 180_000)
@@ -481,7 +481,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect({ ran: result.ran, refused: result.refused }).toEqual({
         ran: true,
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
       })
     }, 180_000)
   }

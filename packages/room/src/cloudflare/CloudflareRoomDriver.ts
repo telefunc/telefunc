@@ -7,6 +7,7 @@ import type {
   CellSelector,
   CellsBeside,
   CellsRead,
+  StoreStep,
   CheckIn,
   CheckedIn,
   CommitAccepted,
@@ -44,6 +45,10 @@ import type {
 } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
+  BackendError,
+  CallNotSent,
+  NotRunError,
+  isAway,
   ChannelOverflowError,
   currentCloudflareHostKey,
   currentCloudflareMember,
@@ -76,6 +81,15 @@ class CloudflareRoomDriver implements RoomDriver {
     this.kit = kit
   }
 
+  failure(error: unknown, kind: 'read' | 'write'): unknown {
+    const message = "Telefunc can't reach the room's Durable Object."
+    if (error instanceof CallNotSent && error.reason === 'paused')
+      return new NotRunError({ code: 'unavailable', message })
+    if (isAway(error) === false) return error
+    if (kind === 'read') return new NotRunError({ code: 'unreachable', message })
+    return new BackendError({ code: 'unreachable', message: message + ' The call may have taken effect.' })
+  }
+
   hostKey(): string {
     return currentCloudflareHostKey()
   }
@@ -89,10 +103,6 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSession()
     assert(session !== null) // `hostKey()` refused a subscribe outside a session
     return session.subscribe(source, receiver)
-  }
-
-  get forSteps(): RoomDriver {
-    return new StepRoomDriver(this.kit)
   }
 
   async readHead(roomId: string): Promise<RoomHead | null> {
@@ -119,10 +129,18 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.readExpiringCells(inc, keys))
   }
 
-  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
+  async *readCellPages(
+    roomId: string,
+    inc: string,
+    prefix: string,
+    beside: CellsBeside | undefined,
+    read: StoreStep,
+  ): AsyncGenerator<CellsRead> {
     let cursor: string | undefined
     do {
-      const page = await this.call(roomId, (authority) => authority.readCellPage(inc, prefix, cursor, beside))
+      const page = await read(() =>
+        this.call(roomId, (authority) => authority.readCellPage(inc, prefix, cursor, beside)),
+      )
       yield page
       if (page.kind === 'stale-incarnation') return
       cursor = page.cursor
@@ -206,8 +224,8 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.listRetained(inc, of))
   }
 
-  async dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.dropIncarnation(inc))
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
+    return step(() => this.call(roomId, (authority) => authority.dropIncarnation(inc)))
   }
 
   // A room's listing is kept by its own authority, which lists what its head lists, with
@@ -240,14 +258,14 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  protected call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
+  private call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, options))
   }
 
-  /** Over the session's links, or its own outside one: only over links does a call go again. */
-  protected async overLinks<T>(run: (calls: RoomCalls) => Promise<T>): Promise<T> {
+  // A commit keeps its message id on the session's links, or on its own outside a session.
+  private async overLinks<T>(run: (calls: RoomCalls) => Promise<T>): Promise<T> {
     const session = currentRoomSession()
     if (session !== null) return await run(session)
     const links = this.kit.openLinks()
@@ -267,18 +285,6 @@ class CloudflareRoomDriver implements RoomDriver {
    *  a cron or queue handler has none. */
   private bucketHere(): string {
     return currentCloudflareMember()?.bucket ?? this.kit.locationFallback
-  }
-}
-
-/** The driver as a message's step calls it (`RoomDriver.forSteps`). */
-class StepRoomDriver extends CloudflareRoomDriver {
-  protected override call<T>(
-    roomId: string,
-    invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: CallOptions,
-  ): Promise<T> {
-    const lasting: CallOptions = { ...options, outlastsOutage: true }
-    return rowLimited(this.overLinks((calls) => calls.callAuthority(roomId, invoke, lasting)))
   }
 }
 

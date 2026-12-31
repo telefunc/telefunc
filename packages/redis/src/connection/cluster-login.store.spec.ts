@@ -105,7 +105,6 @@ describe.runIf(runs)('a Cluster whose nodes refuse the login', () => {
       const refused = {
         name: 'BackendError',
         code: 'denied',
-        outcome: 'not-run',
         message: expect.stringContaining(LOGIN_REFUSED),
       }
       expect({ ready, published }).toMatchObject({ ready: refused, published: refused })
@@ -142,7 +141,6 @@ describe.runIf(runs)('a Cluster whose nodes refuse the login', () => {
       const refused = {
         name: 'BackendError',
         code: 'denied',
-        outcome: 'not-run',
         message: expect.stringContaining(LOGIN_REFUSED),
       }
       expect({ ready, published, app: eager.status }).toMatchObject({

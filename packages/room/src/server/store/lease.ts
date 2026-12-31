@@ -132,8 +132,6 @@ async function removeView(store: RoomStore, room: RoomIncarnation, key: string):
   if (removed) afterHoldChange(room, holdDelta(room.hold, -1).after(counters))
 }
 
-type Reap = { store: RoomStore; done: Promise<boolean> }
-
 const REAPS = Symbol.for('telefunc.room.reaps')
 
 /** Given the lapsed leases of an answer, by their cells' keys: gives each its last call, or
@@ -142,11 +140,11 @@ const REAPS = Symbol.for('telefunc.room.reaps')
  *  for it, and leaves a lease that lapsed since to the next check-in. */
 async function reapLeases(store: RoomStore, room: RoomIncarnation, lapsed: ReadonlySet<string>): Promise<boolean> {
   if (lapsed.size === 0) return false
-  const reaps = hostLocal(REAPS, () => new Map<string, Reap>())
+  const reaps = hostLocal(REAPS, () => new Map<string, Promise<boolean>>())
   const underWay = reaps.get(room.inc)
-  if (underWay !== undefined) return await store.join(underWay.store, underWay.done)
+  if (underWay !== undefined) return await underWay
   const done = reap(store, room, Array.from(lapsed, lastIdOfCellKey))
-  reaps.set(room.inc, { store, done })
+  reaps.set(room.inc, done)
   try {
     return await done
   } finally {

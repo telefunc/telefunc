@@ -385,6 +385,8 @@ export async function onDeleteCard(cardId: string) {
 
 On one server, there's nothing to set up. With several, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers page</Link>.
 
+Opening, saving and closing a document can wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for the store to come back.
+
 ## See also
 
 - <Link href="/room" />

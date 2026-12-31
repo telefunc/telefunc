@@ -54,8 +54,8 @@ async function firstJoin<T>(admin: Redis, id: string, join: () => Promise<T>): P
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  if (error instanceof BackendError) return { name: error.name, code: error.code, outcome: error.outcome }
-  return { name: error.name, code: 'none', outcome: 'none' }
+  if (error instanceof BackendError) return { name: error.name, code: error.code }
+  return { name: error.name, code: 'none' }
 }
 
 // The ACL rules that refuse one call of the commit past its first write (its lane's order), and the rules that allow it
@@ -83,7 +83,7 @@ describe.runIf(runs)('Room.publish() refused at a call past its first write', ()
           admin.disconnect()
 
           expect({ refused, changed, next }).toEqual({
-            refused: { name: 'BackendError', code: 'denied', outcome: 'not-run' },
+            refused: { name: 'BackendError', code: 'denied' },
             changed: [],
             next: before + 1,
           })
@@ -110,7 +110,7 @@ describe.runIf(runs)('Room.publish() whose commit finds a key of another type th
       admin.disconnect()
 
       expect({ refused, changed }).toMatchObject({
-        refused: { name: 'BackendError', outcome: 'not-run' },
+        refused: { name: 'BackendError' },
         changed: [],
       })
     }, 60_000)
@@ -129,7 +129,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
       admin.disconnect()
 
       expect({ refused, changed }).toEqual({
-        refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError', code: 'none' },
         changed: [],
       })
     }, 60_000)
@@ -153,7 +153,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         admin.disconnect()
 
         expect({ refused, changed }).toEqual({
-          refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+          refused: { name: 'ChannelOverflowError', code: 'none' },
           changed: [],
         })
       }, 60_000)
@@ -177,7 +177,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         admin.disconnect()
 
         expect({ refused, lookups: lookups.count, changed }).toEqual({
-          refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+          refused: { name: 'ChannelOverflowError', code: 'none' },
           lookups: 1,
           changed: [],
         })
@@ -205,7 +205,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
       admin.disconnect()
 
       expect({ refused, lookups: lookups.count, changed }).toEqual({
-        refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError', code: 'none' },
         lookups: 0,
         changed: [],
       })
@@ -226,7 +226,7 @@ describe.runIf(runs)('Room.publish() and Room.send() of data over the size the s
         admin.disconnect()
 
         expect({ refused, changed }).toEqual({
-          refused: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+          refused: { name: 'ChannelOverflowError', code: 'none' },
           changed: [],
         })
       }, 60_000)
@@ -295,10 +295,10 @@ describe.runIf(runs)("a page's send() over the size, refused by its `send` rule 
       admin.disconnect()
 
       expect({ oversized, lookups: lookups.count, askedBefore, fitting, asked }).toEqual({
-        oversized: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+        oversized: { name: 'ChannelOverflowError', code: 'none' },
         lookups: 0,
         askedBefore: 0,
-        fitting: { name: 'RoomError', code: 'none', outcome: 'none' },
+        fitting: { name: 'RoomError', code: 'none' },
         asked: 1,
       })
     }, 60_000)
@@ -350,7 +350,7 @@ describe.runIf(runs)("a page's send() whose `send` rule changes the message", ()
       admin.disconnect()
 
       expect({ grown, changed, delivered }).toEqual({
-        grown: { name: 'ChannelOverflowError', code: 'none', outcome: 'none' },
+        grown: { name: 'ChannelOverflowError', code: 'none' },
         changed: [],
         delivered: ['later'],
       })

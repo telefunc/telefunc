@@ -3,6 +3,7 @@ export type { KeptMessage, Send, SendPlace }
 
 import {
   BackendError,
+  NotRunError,
   ChannelOverflowError,
   createDeferred,
   getBroadcastConfig,
@@ -35,15 +36,13 @@ type KeptMessage<Result> = {
 type Send<Result> = {
   place: () => SendPlace
   bytes: () => number
-  /** Whether it waits for Redis to be back, and goes again after a try that may have run. */
-  outlastsOutage: boolean
   /** How it goes to a Cluster, which can refuse one now and take the next: `'package'`, with the ones
    *  before and after it, or `'alone'`, each once the one before it was answered; `'free'`, once
    *  no other kind of its queue is before it. */
   turn: 'package' | 'alone' | 'free'
   /** Hands it to Redis: each time the same bytes. */
   run: (redis: Pick<RedisConnection, 'run'>) => Promise<Result>
-  /** Null for one that commits no message. */
+  /** Only a reliable message has an identity to send again. */
   message: OutgoingMessage | null
   /** Null where Redis doesn't keep it. */
   kept: KeptMessage<Result> | null
@@ -151,7 +150,7 @@ class WaitingSends {
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
     line.sends.splice(before + 1, 0, waiting)
     if (failure !== null) this.foundAway(line, failure)
-    else if (line.outage !== null && !waiting.send.outlastsOutage) this.giveUp(line, waiting, line.outage)
+    else if (line.outage !== null && waiting.send.message === null) this.giveUp(line, waiting, line.outage)
     if (known !== undefined) return
     this.lines.set(queue, line)
     void this.serve(line)
@@ -352,7 +351,7 @@ class WaitingSends {
       console.error(failure)
     }
     if (line.outage === null) {
-      for (const waiting of [...line.sends]) if (!waiting.send.outlastsOutage) this.giveUp(line, waiting, failure)
+      for (const waiting of [...line.sends]) if (waiting.send.message === null) this.giveUp(line, waiting, failure)
     }
     line.outage = failure
     line.away ??= new Outage()
@@ -369,9 +368,11 @@ class WaitingSends {
   /** Rejects a send with `error`, which says what keeps Redis from taking it. */
   private giveUp(line: Line, waiting: Waiting, error: unknown): void {
     this.leave(line, waiting)
-    if (!(error instanceof BackendError)) return waiting.reject(error)
-    const { code, message } = error
-    waiting.reject(new BackendError({ code, message, outcome: 'not-run' }))
+    // An earlier send may have lost its answer. A send still waiting never went out.
+    if (error instanceof BackendError && error.code === 'unreachable') {
+      return waiting.reject(this.connection.unreachable())
+    }
+    waiting.reject(error)
   }
 }
 
@@ -417,7 +418,7 @@ class WaitingSend<Result> {
   private failed(failure: BackendError): void {
     this.failure = failure
     const { message, kept } = this.send
-    if (message === null || failure.outcome === 'not-run') return
+    if (message === null || failure instanceof NotRunError) return
     message.mayHaveRun()
     this.unanswered ??= failure
     this.mayBeKept = kept !== null
@@ -436,8 +437,8 @@ class WaitingSend<Result> {
 }
 
 /** Whether `send`, which failed with `error`, may go once Redis is back. */
-function canGoLater({ outlastsOutage }: Send<unknown>, error: unknown): error is BackendError {
-  return outlastsOutage && isAway(error)
+function canGoLater({ message }: Send<unknown>, error: unknown): error is BackendError {
+  return message !== null && isAway(error)
 }
 
 /** How many of `sends`, from the first, go at once. */

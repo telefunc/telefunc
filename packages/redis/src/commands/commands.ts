@@ -129,7 +129,7 @@ type Hold = 'string' | 'hash' | 'list' | 'set' | 'zset'
 // - Each check is Lua at its place, with its message built inside its refusal: a call
 //   that isn't refused defines no function and builds no message for one.
 // A refusal starts its reply with TFNOTRUN, which nothing else puts at the start of one
-// (a Lua error's text comes after `ERR`), and the backend tells it 'not-run'.
+// (a Lua error's text comes after `ERR`), so the backend knows the command never ran.
 
 const TF_MAX_INTEGER = Number.MAX_SAFE_INTEGER
 

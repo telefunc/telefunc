@@ -112,7 +112,7 @@ class ReplicaLease {
   }
 
   private async evict(id: string): Promise<void> {
-    await getRoomPlane().call((store) => evictMember(store, this.incarnation, { id }, { type: 'disconnected' }))
+    await evictMember(getRoomPlane().direct, this.incarnation, { id }, { type: 'disconnected' })
   }
 
   /** The stub ends' views' keys, in order; none and the views lost if the write failed. */

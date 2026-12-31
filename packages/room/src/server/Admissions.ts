@@ -217,7 +217,7 @@ class Admissions {
    *  heartbeat evicts it again. */
   async evictOrLater(member: Removed, cause: LeaveCause): Promise<void> {
     try {
-      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
+      await evictMember(getRoomPlane().direct, this.replica.incarnation, member, cause)
     } catch (error) {
       reportRoomError(error)
       this.replicaLease.evictLater(member.id)

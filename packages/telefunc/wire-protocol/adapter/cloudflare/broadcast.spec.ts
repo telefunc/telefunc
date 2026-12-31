@@ -1169,7 +1169,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(63_000)
       state.away = undefined
       subscriber()
-      const why = "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'"
+      const why =
+        "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'. " +
+        'The message may have been sent.'
       expect({ late: await late, heard }).toEqual({ late: why, heard: ['one', 'two'] })
     })
 

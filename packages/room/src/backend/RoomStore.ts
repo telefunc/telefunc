@@ -1,7 +1,6 @@
-export { RoomStore, roomReads }
-export type { RoomReads }
+export { RoomStore }
 
-import { assertDriverOrdering, type BackendCall } from 'telefunc/__internal'
+import { assertDriverOrdering, NotRunError, Outage } from 'telefunc/__internal'
 import type {
   CellsExchange,
   CellsExchangeResult,
@@ -15,7 +14,9 @@ import type {
   HeadNext,
   CommitKept,
   LaneId,
-  SteppedMessage,
+  CellsBeside,
+  CellsRead,
+  StoreStep,
   JoinOperationOptions,
   OperationArgs,
   OperationName,
@@ -26,70 +27,71 @@ import type {
 } from './contract.js'
 import { assert } from '../utils/assert.js'
 
-/** The driver's reads, as they are, with the orderings it reports checked. A read counts
- *  for nothing in a call's account: its failure is told at the call's close. */
 type RoomReads = Pick<
   RoomDriver,
   | 'readHead'
   | 'readCells'
   | 'readExpiringCells'
-  | 'readCellPages'
   | 'listRetained'
   | 'directoryGet'
   | 'directoryList'
   | 'directoryDue'
   | 'readLaneOrder'
   | 'readRetained'
->
-
-/** A `SteppedMessage`, whose step goes through the store it is given. */
-type MessageAfterStep<Done, Sent> = Omit<SteppedMessage<Done, Sent>, 'step'> & {
-  step: (store: RoomStore) => Promise<Done>
+> & {
+  readCellPages(
+    roomId: string,
+    inc: string,
+    prefix: string,
+    beside?: CellsBeside,
+    read?: StoreStep,
+  ): AsyncIterable<CellsRead>
 }
 
-function roomReads(driver: RoomDriver): RoomReads {
+function roomReads(driver: RoomDriver | RoomReads, read: StoreStep = (step) => step()): RoomReads {
   return {
-    readHead: (roomId) => driver.readHead(roomId),
-    readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
-    readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
-    readCellPages: (roomId, inc, prefix, beside) => driver.readCellPages(roomId, inc, prefix, beside),
-    listRetained: (roomId, inc, of) => driver.listRetained(roomId, inc, of),
-    directoryGet: (roomId) => driver.directoryGet(roomId),
-    directoryList: (prefix, cursor) => driver.directoryList(prefix, cursor),
+    readHead: (roomId) => read(() => driver.readHead(roomId)),
+    readCells: (roomId, inc, sel) => read(() => driver.readCells(roomId, inc, sel)),
+    readExpiringCells: (roomId, inc, keys) => read(() => driver.readExpiringCells(roomId, inc, keys)),
+    readCellPages: (roomId, inc, prefix, beside, page = read) =>
+      driver.readCellPages(roomId, inc, prefix, beside, page),
+    listRetained: (roomId, inc, of) => read(() => driver.listRetained(roomId, inc, of)),
+    directoryGet: (roomId) => read(() => driver.directoryGet(roomId)),
+    directoryList: (prefix, cursor) => read(() => driver.directoryList(prefix, cursor)),
     directoryDue: () => driver.directoryDue(),
     readLaneOrder: async (roomId, inc, lane) => {
-      const order = await driver.readLaneOrder(roomId, inc, lane)
+      const order = await read(() => driver.readLaneOrder(roomId, inc, lane))
       if (order !== null)
         assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
       return order
     },
     readRetained: async (roomId, inc, lane) => {
-      const retained = await driver.readRetained(roomId, inc, lane)
+      const retained = await read(() => driver.readRetained(roomId, inc, lane))
       if (retained !== null) assertDriverOrdering(retained)
       return retained
     },
   }
 }
 
-/** The store a Room server step reaches: the driver's writes, with the head writes and
- *  the orderings checked, and its reads. A public call's store (`RoomPlane.call`)
- *  counts each write in the call's account as it is handed over; the store of work that
- *  tells no answer (`RoomPlane.direct`) has no account. A helper takes the store it is
- *  given: it can't tell which it has. */
 class RoomStore {
-  readonly reads: RoomReads
-  private readonly driver: RoomDriver
-  private readonly account: BackendCall | null
+  private reading?: RoomReads
+  private until?: number
 
-  constructor(driver: RoomDriver, reads: RoomReads, account: BackendCall | null = null) {
-    this.driver = driver
-    this.reads = reads
-    this.account = account
+  constructor(
+    private readonly driver: RoomDriver,
+    private readonly base?: RoomReads,
+  ) {}
+
+  get reads(): RoomReads {
+    if (this.base === undefined) return (this.reading ??= roomReads(this.driver))
+    return (this.reading ??= roomReads(this.base, (step) => this.attempt(step, 'read')))
   }
 
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     assertHeadNextWellFormed(next)
-    return this.write(() => this.driver.compareExchangeHead(roomId, expected, next))
+    const exchange = () => this.driver.compareExchangeHead(roomId, expected, next)
+    if (expected.form === 'finalize') return exchange()
+    return this.write(exchange)
   }
 
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
@@ -101,27 +103,13 @@ class RoomStore {
     return this.write(() => this.driver.checkIn(roomId, inc, request))
   }
 
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    return this.write(async () => {
-      const result = await this.driver.commitLane(target, payload, opts)
-      if (result.kind === 'accepted') assertDriverOrdering(result)
-      return result
-    })
+  // The transport can repeat a message with the same id. A second commit here would give it a new one.
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+    const result = await this.driver.commitLane(target, payload, opts)
+    if (result.kind === 'accepted') assertDriverOrdering(result)
+    return result
   }
 
-  /** `RoomDriver.sendAfterStep()`: what it writes counts by itself. */
-  async sendAfterStep<Done, Sent>(roomId: string, message: MessageAfterStep<Done, Sent>): Promise<Sent> {
-    const { bytes, step, send } = message
-    if (this.driver.sendAfterStep !== undefined) {
-      return await this.driver.sendAfterStep(roomId, { bytes, step: () => step(this), send })
-    }
-    const { forSteps } = this.driver
-    if (forSteps === undefined) return await send(await step(this))
-    return await send(await step(new RoomStore(forSteps, roomReads(forSteps), this.account)))
-  }
-
-  /** The commit's size rule, asked before the call writes anything else: it writes
-   *  nothing, so it counts for nothing. */
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void {
     this.driver.assertCommittable(lane, payload, kept)
   }
@@ -146,7 +134,7 @@ class RoomStore {
   }
 
   dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.write(() => this.driver.dropIncarnation(roomId, inc))
+    return this.driver.dropIncarnation(roomId, inc, (step) => this.write(step))
   }
 
   directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
@@ -157,18 +145,29 @@ class RoomStore {
     return this.write(() => this.driver.directoryDelete(roomId, version))
   }
 
-  /** The value of `work`, which runs on the store `shared` and may be shared with other
-   *  calls, once it settled. Where both stores count for a call, a write of `shared`'s
-   *  call counts as this call's, and this call's close waits for `work`. */
-  join<T>(shared: RoomStore, work: Promise<T>): Promise<T> {
-    if (this.account === null || shared.account === null) return work
-    return this.account.join(shared.account, work)
+  private write<T>(step: () => Promise<T>): Promise<T> {
+    if (this.base === undefined) return step()
+    return this.attempt(step, 'write')
   }
 
-  /** `step`, counted in the call's account where the store has one. */
-  private write<T>(step: () => Promise<T>): Promise<T> {
-    if (this.account === null) return step()
-    return this.account.write(step)
+  private async attempt<T>(step: () => Promise<T>, kind: 'read' | 'write'): Promise<T> {
+    let outage: Outage | undefined
+    for (;;) {
+      try {
+        return await step()
+      } catch (cause) {
+        const error = this.driver.failure?.(cause, kind) ?? cause
+        if (error instanceof NotRunError === false || this.driver.stopped) throw error
+        if (error.code === 'denied' || error.code === 'failed') throw error
+        outage ??= new Outage()
+        this.until ??= outage.expiresAt(performance.now())
+        const left = this.until - performance.now()
+        if (left <= 0) throw error
+        const delay = Math.min(outage.nextDelay(), left)
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        if (performance.now() >= this.until || this.driver.stopped) throw error
+      }
+    }
   }
 }
 

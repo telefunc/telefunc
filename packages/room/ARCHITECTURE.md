@@ -28,6 +28,10 @@ A write goes down the same path: the handle's `RoomWrites` runs a store function
 operation or a cell exchange on the driver, then commits an event on a lane. Every process with the lane subscribed,
 this one too, applies the event to its model, and its views tell their listeners.
 
+Each public call gets a `RoomStore`. If the store is away or busy and refused a step before it ran, the call
+repeats that step within one `reconnectTimeout`. Background work uses `RoomPlane.direct` and keeps its own schedule.
+A participant's leave waits for its earlier writes to commit, without waiting for private replies or after-hooks.
+
 Each write names its actor, a page or server code. Before a page's, `RoomWrites` or `Admissions` asks what `Room.allow()`
 was given (`server/PageRules.ts`); server code's is never asked.
 

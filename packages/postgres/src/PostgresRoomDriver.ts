@@ -6,6 +6,7 @@ import type {
   CellsExchangeResult,
   CellsBeside,
   CellsRead,
+  StoreStep,
   CheckIn,
   CheckedIn,
   CommitAccepted,
@@ -34,7 +35,6 @@ import type {
   RoomPlaneKit,
   RoomSubscriptionSource,
   StaleIncarnation,
-  SteppedMessage,
 } from '@telefunc/room/backend'
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
 import type { PostgresBackend } from './PostgresBackend.js'
@@ -77,14 +77,12 @@ class PostgresRoomDriver implements RoomDriver {
   readonly signs: NonNullable<RoomDriver['signs']>
   private readonly operations
   private readonly connection
-  private readonly stepped
 
   constructor(
     private readonly backend: PostgresBackend,
     private readonly kit: RoomPlaneKit,
   ) {
     this.connection = backend.connection
-    this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.apply.bind(this))
     this.signs = new kit.SignRounds(({ own, signMs, servers }) => this.signRound(own, signMs, servers))
   }
@@ -192,11 +190,17 @@ class PostgresRoomDriver implements RoomDriver {
     return read
   }
 
-  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
+  async *readCellPages(
+    roomId: string,
+    inc: string,
+    prefix: string,
+    beside: CellsBeside | undefined,
+    read: StoreStep,
+  ): AsyncGenerator<CellsRead> {
     const limit = this.kit.CELL_PAGE_SIZE
     let after: string | undefined
     do {
-      const page = await this.readCells(roomId, inc, { prefix, beside, after, limit })
+      const page = await read(() => this.readCells(roomId, inc, { prefix, beside, after, limit }))
       yield page
       if (page.kind !== 'read' || page.cells.size < limit) return
       after = [...page.cells.keys()].at(-1)
@@ -291,10 +295,6 @@ class PostgresRoomDriver implements RoomDriver {
     await this.backend.sends.send(route, payload, false)
   }
 
-  sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
-    return this.stepped.send(roomId, this.backend.sends.step(message), message)
-  }
-
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
     const { roomId, inc, lane } = source
     const route = this.route(source)
@@ -353,9 +353,10 @@ class PostgresRoomDriver implements RoomDriver {
     return keys.map(this.kit.decodeLaneKey)
   }
 
-  async dropIncarnation(roomId: string, inc: string): Promise<void> {
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
     const room = encodeURIComponent(roomId)
-    await this.connection.execute('select telefunc.drop_incarnation($1, $2, $3)', [room, inc, endChannel(room, inc)])
+    const args = [room, inc, endChannel(room, inc)]
+    await step(() => this.connection.execute('select telefunc.drop_incarnation($1, $2, $3)', args))
   }
 
   async directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {

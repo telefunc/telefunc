@@ -245,10 +245,8 @@ async function trial(
     if (key === undefined || !diff.some((changed) => changed === key || changed === `${key} (ttl)`)) return 'ran'
     return { failure: `${call.name}, ${fault.name}: ran and changed ${key}` }
   }
-  const told =
-    failure instanceof BackendError ? `${failure.code}/${failure.outcome}: ${failure.message}` : String(failure)
-  const notRun = failure instanceof BackendError && failure.outcome === 'not-run'
-  if (notRun && diff.length === 0 && published === 0) return { refused: failure.message }
+  const told = String(failure)
+  if (failure instanceof BackendError && diff.length === 0 && published === 0) return { refused: failure.message }
   return {
     failure: `${call.name}, ${fault.name}: told ${told}; changed ${diff.slice(0, 3).join(', ') || 'nothing'}, published ${published}`,
   }

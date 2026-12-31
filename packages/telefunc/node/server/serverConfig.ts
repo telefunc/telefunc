@@ -88,11 +88,12 @@ type BroadcastConfigUser = {
    */
   onDeliveryLost?: (lost: { key: string; reason: string }) => void
   /**
-   * How long, in milliseconds, a server that lost its connection to Redis, or to a key's
+   * How long, in milliseconds, a server that lost its connection to Redis, Postgres or a key's
    * Durable Object on Cloudflare, can be away and still receive every message it missed, as
    * far as `maxMemory` and `maxKeyMemory` allow. On Cloudflare, the Durable Object keeps
    * messages in memory, so a restart can close a room or channel that missed messages.
-   * With Redis, the server also sends every message it published meanwhile. Also for rooms.
+   * With Redis and Postgres, the server also sends reliable messages it queued meanwhile.
+   * Room calls wait up to `reconnectTimeout` for the store to come back.
    *
    * https://telefunc.com/broadcast-config
    *

@@ -88,11 +88,11 @@ installRedis(redis, { prefix: 'tf:' })
 
 ## Errors
 
-While Redis is unreachable, reliable publishes and private messages wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped. To keep rooms and messages when Redis restarts, set `appendonly yes` in Redis.
+While Redis is unreachable, room calls and reliable broadcasts wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped. To keep rooms and messages when Redis restarts, set `appendonly yes` in Redis.
 
 A message holds up to 28 MiB. For more, send a link to the file.
 
-A send that waited too long rejects with a `BackendError`. Calls such as `Room.get()` fail right away:
+If a call waits too long, it rejects with a `BackendError`:
 
 ```ts
 // Environment: server
@@ -102,8 +102,8 @@ import { Broadcast, BackendError } from 'telefunc'
 try {
   await Broadcast.publish('chat', { text: 'hello' })
 } catch (err) {
-  if (!(err instanceof BackendError)) throw err
-  console.error(err.code, err.outcome, err.message)
+  if (err instanceof BackendError === false) throw err
+  console.error(err.code, err.message)
 }
 ```
 
@@ -113,8 +113,6 @@ try {
 | `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
-
-`err.outcome` tells you whether to try again. With `'not-run'`, nothing happened, so you can. With `'may-have-run'`, the message may have been sent already.
 
 ## See also
 

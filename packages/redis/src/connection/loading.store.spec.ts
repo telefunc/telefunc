@@ -1,11 +1,9 @@
-// A store that is loading its data set answers LOADING. Telefunc tells such a call `'not-run'`: here, on Redis and
-// Valkey, each in Docker, every public write made while the store loads is refused, and once the load is over no key of
-// Telefunc's is in the store. A machine without Docker skips them; CI runs them.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it } from 'vitest'
 import { BackendError, Broadcast } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
 import { installRedis } from '../index.js'
 import { docker, forwarder, hostOf, runs, STORES, startStore, type Store } from '../../test/stores.js'
 
@@ -57,7 +55,7 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
   })
 
   for (const store of STORES) {
-    it(`${store.name}: is told 'not-run', and the store holds no key of Telefunc's after the load`, async () => {
+    it(`${store.name}: Room.create waits for the load to finish`, async () => {
       if (proxy === undefined) {
         proxy = await forwarder()
         app = new Redis({ port: proxy.port, enableReadyCheck: false, retryStrategy: () => 50, lazyConnect: true })
@@ -68,35 +66,20 @@ describe.runIf(runs)('a write made while the store loads its data set', () => {
       proxy.to(host)
       // A read answered LOADING: the backend's command client reached this store, so the writes below are its own.
       for (let tries = 0; ; tries++) {
-        const read = await Room.get('r-none').catch((error: unknown) => error)
+        const read = await getRoomPlane()
+          .direct.reads.readHead('r-none')
+          .catch((error: unknown) => error)
         if (read instanceof BackendError && read.code === 'unavailable') break
         if (tries > 200) throw new Error(`the backend never reached ${store.name} while it loads`)
         await sleep(10)
       }
-      const started = Date.now()
-      const told = (call: () => Promise<unknown>) =>
-        call().then(
-          () => ({ answered: true, ms: Date.now() - started }),
-          (error: unknown) =>
-            error instanceof BackendError
-              ? { code: error.code, outcome: error.outcome, message: error.message, ms: Date.now() - started }
-              : { notABackendError: String(error) },
-        )
-      const calls = {
-        publish: await told(async () => Broadcast.publish('k', 'while loading')),
-        create: await told(() => Room.create(`r-${store.image}`)),
-      }
-      const stillLoading = await loading(admin)
-      while (await loading(admin)) await sleep(50)
-      const keys = await admin.keys('tf:*')
+      await expect(Broadcast.publish('k', 'while loading')).rejects.toMatchObject({ code: 'unavailable' })
+      const id = `r-${store.image}`
+      const created = await Room.create(id)
+      expect(await loading(admin)).toBe(false)
+      expect(created.id).toBe(id)
+      expect((await Room.get(id))?.id).toBe(id)
       admin.disconnect()
-
-      const refused = { code: 'unavailable', outcome: 'not-run' }
-      expect({ stillLoading, calls, keys }).toMatchObject({
-        stillLoading: true,
-        calls: { publish: refused, create: refused },
-        keys: [],
-      })
     }, 120_000)
   }
 })

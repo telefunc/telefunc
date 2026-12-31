@@ -1,20 +1,3 @@
-// What a Room call that the store refuses, or that finds nothing to act on, tells the app, as the Redis guide's table
-// says, on Redis and Valkey.
-// - `Room.list()`: a room listed as open needs no repair of its listing, so the call wrote nothing, and it says it
-//   didn't run; called again once the store allows the read, it lists the room. One that cleaned up a lapsed room on
-//   its first page and fails on its second may have run: the call's writes are one account. So may one that cleaned
-//   up a lapsed room beside the room on the same page whose read fails: the call settles once every step it started
-//   did.
-// - `Room.removeParticipant()` by id: a store's refusal is a `BackendError`, which says nothing of the participant;
-//   another error means the participant is no longer in the room.
-// - `Room.removeParticipant()` and `Room.send()` that reaped a lapsed lease while finding the participant, then were
-//   refused: they may have run, as the reap wrote.
-// - `Room.get()` of a room this process holds a view of, whose catch-up reaped a lapsed lease of another server and
-//   was then refused: it may have run, as the reap wrote.
-// - `Room.removeParticipant()` whose room closed after it planned the leave: the leave reaches the store, which
-//   changes nothing, and the call resolves, as the close ended the participant.
-// - `Room.removeParticipant()` by identity whose two leaves the store refuses, the second still on its way when the
-//   first tab's eviction reads the head after its refusal: it didn't run, and the store keeps everything.
 import { isDeepStrictEqual } from 'node:util'
 import { Redis } from 'ioredis'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -45,7 +28,7 @@ afterAll(() => endReached())
 
 describe.runIf(runs)('Room.list() whose read the store refuses', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: is told 'not-run' where nothing needed repair, and lists the room once allowed`, async () => {
+    it(`${store.name}: lists the room once the store allows the read`, async () => {
       const admin = await reached(store)
       const id = `r-${i}`
       await Room.create(id)
@@ -62,13 +45,13 @@ describe.runIf(runs)('Room.list() whose read the store refuses', () => {
       admin.disconnect()
 
       expect({ refused, unchanged, listed }).toMatchObject({
-        refused: { name: 'BackendError', code: 'denied', outcome: 'not-run' },
+        refused: { name: 'BackendError', code: 'denied' },
         unchanged: true,
         listed: [id],
       })
     }, 60_000)
 
-    it(`${store.name}: may have run where its first page cleaned up a lapsed room and its second page's read fails`, async () => {
+    it(`${store.name}: cleans up a lapsed room before the next page fails`, async () => {
       const admin = await reached(store)
       // Sorted by id: the lapsed room and 99 open ones fill the first page of 100, the last open one is the second.
       const lapsed = `a-${i}-lapsed`
@@ -98,12 +81,12 @@ describe.runIf(runs)('Room.list() whose read the store refuses', () => {
 
       expect({ left: left > 0, refused, cleaned }).toMatchObject({
         left: true,
-        refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
+        refused: { name: 'BackendError', code: 'denied' },
         cleaned: { keys: 0, listed: null },
       })
     }, 60_000)
 
-    it(`${store.name}: may have run where a room on the page whose read fails was cleaned up beside it`, async () => {
+    it(`${store.name}: finishes cleaning up a lapsed room beside a failed read`, async () => {
       const admin = await reached(store)
       // One page, in id order: the room whose head read the store refuses, then a lapsed one.
       const unread = `c-${i}-unread`
@@ -127,7 +110,7 @@ describe.runIf(runs)('Room.list() whose read the store refuses', () => {
 
       expect({ left: left > 0, refused, cleaned }).toMatchObject({
         left: true,
-        refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
+        refused: { name: 'BackendError', code: 'denied' },
         cleaned: { keys: 0, listed: null },
       })
     }, 60_000)
@@ -170,7 +153,7 @@ describe.runIf(runs)('Room.removeParticipant() by id, called again', () => {
 describe.runIf(runs)('a Room call refused after it reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
     for (const call of ['Room.removeParticipant()', 'Room.send()'] as const) {
-      it(`${store.name}: ${call} by id, refused at its own write, may have run`, async () => {
+      it(`${store.name}: ${call} by id reports the refused write`, async () => {
         const admin = await reached(store)
         const id = `reaped-${i}-${call === 'Room.send()' ? 'send' : 'remove'}`
         await Room.create(id)
@@ -190,7 +173,7 @@ describe.runIf(runs)('a Room call refused after it reaped a lapsed lease', () =>
         admin.disconnect()
 
         expect({ refused, reaped }).toMatchObject({
-          refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
+          refused: { name: 'BackendError', code: 'denied' },
           reaped: true,
         })
       }, 60_000)
@@ -218,7 +201,7 @@ async function leaseCells(admin: Redis, values: string, lease: string): Promise<
 
 describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up reaped a lapsed lease', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: refused after the reap, may have run`, async () => {
+    it(`${store.name}: reports the refusal after the reap`, async () => {
       const admin = await reached(store)
       const id = `held-${i}`
       // The view this process holds: no participant or page of its own observes it, so a get catches it up.
@@ -248,7 +231,7 @@ describe.runIf(runs)('Room.get() of a view this process holds, whose catch-up re
       admin.disconnect()
 
       expect({ refused, reaped }).toMatchObject({
-        refused: { name: 'BackendError', code: 'denied', outcome: 'may-have-run' },
+        refused: { name: 'BackendError', code: 'denied' },
         reaped: { lease: 0, member: 0 },
       })
     }, 60_000)
@@ -396,7 +379,7 @@ describe.runIf(runs)('Room.removeParticipant() whose room closed after it planne
 
 describe.runIf(runs)('a Room call whose leaves the store refuses, one still on its way after the other', () => {
   for (const [i, store] of STORES.entries()) {
-    it(`${store.name}: Room.removeParticipant() by identity is told 'not-run' where every leave was refused, and the store keeps everything`, async () => {
+    it(`${store.name}: removing an identity changes nothing when every leave is refused`, async () => {
       const admin = await reached(store)
       const room = await Room.create(`evicted-${i}`)
       const tabs = (
@@ -421,6 +404,10 @@ describe.runIf(runs)('a Room call whose leaves the store refuses, one still on i
       const firstEvictionRead = Promise.withResolvers<void>()
       let leavesIn = 0
       const refusals: unknown[] = []
+      function refusal(error: unknown) {
+        if (error instanceof BackendError) return { code: error.code }
+        return error
+      }
       async function leavesInOrder<N extends OperationName>(
         this: RedisRoomDriver,
         roomId: string,
@@ -440,7 +427,7 @@ describe.runIf(runs)('a Room call whose leaves the store refuses, one still on i
         try {
           return await runOperation.bind(this)(roomId, inc, operation, args, options)
         } catch (error) {
-          refusals.push(error instanceof BackendError ? { code: error.code, outcome: error.outcome } : error)
+          refusals.push(refusal(error))
           throw error
         }
       }
@@ -453,21 +440,15 @@ describe.runIf(runs)('a Room call whose leaves the store refuses, one still on i
         if (roomId === room.id && refusals.length === 1) firstEvictionRead.resolve()
         return head
       })
-      const removed = await Room.removeParticipant(room.id, { identity: 'u1' }).then(
-        () => 'resolved',
-        (error: unknown) => (error instanceof BackendError ? { code: error.code, outcome: error.outcome } : error),
-      )
+      const removed = await Room.removeParticipant(room.id, { identity: 'u1' }).then(() => 'resolved', refusal)
       vi.restoreAllMocks()
       const unchanged = isDeepStrictEqual(await snapshot(admin), before)
       const listed = (await Room.getParticipants(room.id)).map(({ id }) => id).sort()
       admin.disconnect()
 
       expect({ removed, refusals, unchanged, listed }).toEqual({
-        removed: { code: 'denied', outcome: 'not-run' },
-        refusals: [
-          { code: 'denied', outcome: 'not-run' },
-          { code: 'denied', outcome: 'not-run' },
-        ],
+        removed: { code: 'denied' },
+        refusals: [{ code: 'denied' }, { code: 'denied' }],
         unchanged: true,
         listed: tabs,
       })

@@ -4,6 +4,8 @@ import { Link } from '@gemstack/docpress'
 
 When a server reconnects to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> within the time and memory limits below, it gets the messages it missed in order, if they are still kept there. With Postgres and Redis, Telefunc also sends the reliable messages it queued during the outage.
 
+Room calls wait up to `reconnectTimeout` for the store to come back.
+
 To change how long messages are kept for <Link href="/room">rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link>, set `reconnectTimeout` in milliseconds:
 
 ```ts

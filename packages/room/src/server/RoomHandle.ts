@@ -228,6 +228,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     const { actor, id, req } = call
     switch (req.__r) {
       case 'req-leave':
+        await this.writes.finish(id)
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
         return await this.writes.writeMetaInOrder(call, { replace: req.meta })

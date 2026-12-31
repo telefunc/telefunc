@@ -64,7 +64,6 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
       expect(await publishing('moved')).toMatchObject({
         name: 'BackendError',
         code: 'unavailable',
-        outcome: 'not-run',
         message: `The Redis Cluster at ${where} redirected a command of Telefunc's Redis backend (MOVED) more times than ioredis follows, so it didn't run: a later call may succeed once ioredis reaches the node that serves the command's slot`,
       })
     }, 120_000)
@@ -83,7 +82,6 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
       expect(await publishing('migrating')).toMatchObject({
         name: 'BackendError',
         code: 'unavailable',
-        outcome: 'not-run',
         message:
           store.name !== 'Redis 7.0.0'
             ? `The Redis Cluster at ${where} answered a command of Telefunc's Redis backend with TRYAGAIN more times than ioredis tries again, as the command's slot was busy, so it didn't run: a later call may succeed`
@@ -97,7 +95,7 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
       await admin.call('CONFIG', 'SET', 'cluster-require-full-coverage', 'no')
       const slot = String(await admin.call('CLUSTER', 'KEYSLOT', '{script}'))
       await admin.call('CLUSTER', 'DELSLOTS', slot)
-      expect(await publishing('script')).toMatchObject({ code: 'unavailable', outcome: 'not-run' })
+      expect(await publishing('script')).toMatchObject({ code: 'unavailable' })
       await admin.call('CLUSTER', 'ADDSLOTS', slot)
       expect(await publishing('script')).toBe('published')
       expect(await admin.info('errorstats')).not.toContain('NOSCRIPT')
@@ -116,7 +114,6 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
       expect(await publishing('readonly')).toMatchObject({
         name: 'BackendError',
         code: 'unavailable',
-        outcome: 'not-run',
         message: `A replica of the Redis Cluster at ${where} refused a write of Telefunc's Redis backend (READONLY), as ioredis sent it there while it held no connection to the slot's primary: a later call reaches the primary once ioredis reads the Cluster's slots again`,
       })
     }, 120_000)

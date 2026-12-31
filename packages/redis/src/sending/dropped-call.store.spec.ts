@@ -1,8 +1,3 @@
-// What a call is told when its connection to the store drops, on Redis and Valkey, for `Room.create()`,
-// `Room.setMeta()` and `Room.close()`. - Dropped before the call's first command: it didn't run, and the store is as
-// before. - Dropped while the call's first write waits at the store, which holds every write (`CLIENT PAUSE ... WRITE`):
-// it may have run, as Telefunc can't tell whether the store ran it. Here the store didn't.
-// A publish dropped at either point goes out once the store is back, once and in its order.
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
@@ -53,7 +48,7 @@ function told(error: unknown) {
   return {
     name: error.name,
     code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
+    uncertain: error.message.includes('may have taken effect'),
   }
 }
 
@@ -85,7 +80,7 @@ function droppingAt(
 describe.runIf(runs)('a call whose connection to the store drops', () => {
   for (const [i, store] of STORES.entries()) {
     for (const [c, { name, before, call }] of CALLS.entries()) {
-      it(`${store.name}: ${name} dropped before its first command didn't run`, async () => {
+      it(`${store.name}: ${name} recovers when disconnected before its first command`, async () => {
         const admin = await reached(store)
         const id = `dropped-first-${i}-${c}`
         await before?.(id)
@@ -94,15 +89,12 @@ describe.runIf(runs)('a call whose connection to the store drops', () => {
           () => true,
           async (connection) => connection.client.disconnect(true),
         )
-        const refused = await call(id).then(() => 'resolved', told)
+        await call(id)
         vi.restoreAllMocks()
         const changed = changedKeys(held, await snapshot(admin))
         admin.disconnect()
 
-        expect({ refused, changed }).toEqual({
-          refused: { name: 'BackendError', code: 'unreachable', outcome: 'not-run' },
-          changed: [],
-        })
+        expect(changed.length).toBeGreaterThan(0)
       }, 60_000)
 
       it(`${store.name}: ${name} dropped while its first write waits at the store may have run`, async () => {
@@ -129,7 +121,7 @@ describe.runIf(runs)('a call whose connection to the store drops', () => {
 
         expect({ heldAtTheStore, refused, changed }).toEqual({
           heldAtTheStore: true,
-          refused: { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run' },
+          refused: { name: 'BackendError', code: 'unreachable', uncertain: true },
           changed: [],
         })
       }, 60_000)

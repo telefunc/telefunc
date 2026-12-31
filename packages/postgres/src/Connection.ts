@@ -1,6 +1,6 @@
 export { Connection, failure, transient }
 
-import { BackendError, createDeferred, raceTimeout, unrefTimer } from 'telefunc/__internal'
+import { BackendError, NotRunError, createDeferred, raceTimeout, unrefTimer } from 'telefunc/__internal'
 import { usageError } from './assert.js'
 import type { Clients, Session } from './clients.js'
 import { schema } from './schema.js'
@@ -30,15 +30,17 @@ function failure(error: unknown, writing = false): BackendError {
   const group = code.slice(0, 2)
   // Transaction rollback, insufficient resources, lock unavailable, cancellation or read-only transaction.
   if (['40', '53', '55'].includes(group) || code === '57014' || code === '25006') {
-    return new BackendError({ code: 'unavailable', outcome: 'not-run', message: 'Postgres is busy or read-only.' })
+    return new NotRunError({ code: 'unavailable', message: 'Postgres is busy or read-only.' })
   }
   // Connection failures and server shutdown can leave a write's outcome unknown.
   if (code.length === 5 && group !== '08' && group !== '57' && code !== 'EPIPE') {
-    return new BackendError({ code: 'failed', outcome: 'not-run', message: `Postgres refused a statement (${code}).` })
+    return new NotRunError({ code: 'failed', message: `Postgres refused a statement (${code}).` })
   }
-  let outcome: BackendError['outcome'] = 'not-run'
-  if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') outcome = 'may-have-run'
-  return new BackendError({ code: 'unreachable', outcome, message: "Telefunc can't reach Postgres." })
+  const message = "Telefunc can't reach Postgres."
+  if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') {
+    return new BackendError({ code: 'unreachable', message: message + ' The call may have taken effect.' })
+  }
+  return new NotRunError({ code: 'unreachable', message })
 }
 
 function transient(error: unknown): error is BackendError {
