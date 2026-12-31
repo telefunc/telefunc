@@ -826,21 +826,20 @@ const MEMBER_LANE_STARTS_LUA = `${ROOM_START_LUA}
 return {authority, ended, redis.call('HSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})}
 `
 
-// A page of a track's binary lanes that have a commit, read as LANE_START_LUA reads one lane,
-// for its every-member subscription, and with the first page those of who left whose
-// messages Redis may still keep.
+// Read departed members' lanes last so the scan includes members who leave between pages.
 //   KEYS: [1]=head [2]=the track's lane set [3]=the lanes of who left
 //   ARGV: [1]=inc [2]=SSCAN cursor [3]=what a lane key of the track ends with
 //   Reply: nil as ROOM_START_LUA's, else {authority, ended, {next cursor, {lane key, ...}},
 //   {lane key, ...}}
 const TRACK_LANES_LUA = `${ROOM_START_LUA}
+local page = redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE})
 local left = {}
-if ARGV[2] == '0' then
+if page[1] == '0' then
   for _, lane in ipairs(redis.call('ZRANGEBYSCORE', KEYS[3], string.format('%.0f', tf_now()), '+inf')) do
     if string.sub(lane, -#ARGV[3]) == ARGV[3] then left[#left + 1] = lane end
   end
 end
-return {authority, ended, redis.call('SSCAN', KEYS[2], ARGV[2], 'COUNT', ${LANE_PAGE_SIZE}), left}
+return {authority, ended, page, left}
 `
 
 // Each binary lane's last commit, '' for one whose member's order is gone, read as LANE_START_LUA
