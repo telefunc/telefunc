@@ -97,6 +97,10 @@ class RedisRoomDriver implements RoomDriver {
     this.kit = kit
   }
 
+  get independent(): boolean {
+    return isCluster(this.connection.client)
+  }
+
   get stopped(): boolean {
     return this.connection.hasEnded
   }

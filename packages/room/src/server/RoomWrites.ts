@@ -132,10 +132,13 @@ class RoomWrites {
    *  seq order. */
   async writeMetaInOrder(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     const { id } = member
+    const store = getRoomPlane().call()
     const writing = this.inCallOrder(`meta:${id}`, async () => {
-      const { update, event } = await getRoomPlane().call(async (store) => {
-        const admitted = await this.admitMeta(member, write)
-        return await setMemberMeta(store, this.incarnation, { id, write: admitted, claims: this.claims })
+      const admitted = await this.admitMeta(member, write)
+      const { update, event } = await setMemberMeta(store, this.incarnation, {
+        id,
+        write: admitted,
+        claims: this.claims,
       })
       this.replica.applyControl(event)
       return update
@@ -213,9 +216,8 @@ class RoomWrites {
   }
 
   // Leave waits for commits. A hook or a private reply can itself depend on leave.
-  async waitForWrites(id: string): Promise<void> {
-    const writes = this.pendingWrites.get(id)
-    if (writes) await Promise.allSettled(writes)
+  pending(id: string): ReadonlySet<Promise<unknown>> | undefined {
+    return this.pendingWrites.get(id)
   }
 
   private async writeBeforeLeave<T>(id: string, call: Promise<T>): Promise<T> {
@@ -331,21 +333,20 @@ class RoomWrites {
     const ackId = crypto.randomUUID()
     const acks = this.acks
     const reply = new Promise<RoomResult>((settle) => acks.add(ackId, { from, to, settle }))
-    return await getRoomPlane().call(async (store) => {
-      const key = { sender: from, ackId }
-      const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, key), ROOM_DM_ACK_TIMEOUT_MS))
-      try {
-        await this.publishDmIn(store, { ...dm, ackId })
-      } catch (err) {
-        acks.delete(ackId)
-        clearTimeout(timer)
-        throw err
-      }
-      const settled = await reply
+    const store = getRoomPlane().call()
+    const key = { sender: from, ackId }
+    const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, key), ROOM_DM_ACK_TIMEOUT_MS))
+    try {
+      await this.publishDm({ ...dm, ackId }, store)
+    } catch (err) {
+      acks.delete(ackId)
       clearTimeout(timer)
-      if (!settled.ok) throw roomFailureError(settled)
-      return settled.value
-    })
+      throw err
+    }
+    const settled = await reply
+    clearTimeout(timer)
+    if (!settled.ok) throw roomFailureError(settled)
+    return settled.value
   }
 
   // The recipient stores its reply before sending it, so a lost frame can still be read.
@@ -362,12 +363,8 @@ class RoomWrites {
     }
   }
 
-  private async publishDm(dm: DmInput): Promise<RoomSendReceipt> {
-    return await getRoomPlane().call((store) => this.publishDmIn(store, dm))
-  }
-
   // Only a rule or hook needs the recipient. The commit itself checks membership and size.
-  private async publishDmIn(store: RoomStore, input: DmInput): Promise<RoomSendReceipt> {
+  private async publishDm(input: DmInput, store = getRoomPlane().call()): Promise<RoomSendReceipt> {
     const { info, after } = await this.writeBeforeLeave(input.from, this.sendToRecipient(store, input))
     if (after) await runAfterHook(after)
     return info
@@ -398,7 +395,7 @@ class RoomWrites {
     const entry = this.replica.model.entry(to)
     if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
     const step = () => this.readMember(to, store)
-    return await getRoomPlane().sends.send(this.incarnation.id, { bytes: payload.byteLength, step, send })
+    return await store.send(this.incarnation.id, { bytes: payload.byteLength, step, send })
   }
 
   /** Commits the DM as it is now: a rule may have changed it. One to the room's host is for
@@ -425,14 +422,13 @@ class RoomWrites {
    *  reads first, it reads the same answer. */
   async publishDmAck(to: string, ackId: string, reply: RoomResult): Promise<void> {
     const { id, inc } = this.incarnation
-    const { direct } = getRoomPlane()
+    const store = getRoomPlane().call()
     const target = inboxOf(id, inc, to)
-    const frame = dmAckFrame(direct, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
+    const frame = dmAckFrame(store, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
     const { claims } = this
-    const step = () =>
-      getRoomPlane().call((store) => storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims }))
-    const send = () => this.commit(direct, target, frame, { required: hostedMembers([to], claims) })
-    const acked = await getRoomPlane().sends.send(id, { bytes: frame.byteLength, step, send })
+    const step = () => storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims })
+    const send = () => this.commit(store, target, frame, { required: hostedMembers([to], claims) })
+    const acked = await store.send(id, { bytes: frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
 

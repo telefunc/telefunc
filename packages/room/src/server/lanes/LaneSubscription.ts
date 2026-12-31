@@ -1,5 +1,5 @@
 export { LaneSubscription }
-export type { LaneAddress, LaneSubscriptionOwner }
+export type { LaneAddress, LaneSubscriptionOwner, Registration }
 
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { BackendError, createDeferred, markHandled, type Deferred } from 'telefunc/__internal'
@@ -8,16 +8,18 @@ import type { RoomSubscriptionSource } from '../../backend/contract.js'
 import { roomClosedError } from '../../shared/errors.js'
 assertIsNotBrowser()
 
+type Registration = Pick<RoomSubscriptionSource, 'registeredBy' | 'once'>
+
 /** The plan that holds a lane subscription: it subscribes the lane, takes what the lane
  *  delivers, and is told as the lane ends, recovers, and goes pending or ready. */
 interface LaneSubscriptionOwner {
   /** The room whose lanes it subscribes. */
   readonly roomId: string
-  /** One attempt at `address`, delivering to `listener`, registered as `registeredBy` says. */
+  /** One attempt at `address`, delivering to `listener`, with its initial registration. */
   subscribeLane(
     address: LaneAddress,
     listener: BackendListener<Uint8Array>,
-    registeredBy?: RoomSubscriptionSource['registeredBy'],
+    registration?: Registration,
   ): BackendSubscription
   onLaneDelivery(lane: LaneSubscription, payload: Uint8Array, info: OrderingInfo): void
   /** The lane dropped: once it is ready again, it first brings what it missed, if it can. */
@@ -74,17 +76,12 @@ class LaneSubscription {
     return this.readyPromise
   }
 
-  /** The lane is wanted: it subscribes unless it has a subscription, which its
-   *  driver keeps or which ended for good. A subscription it makes is
-   *  registered as `registeredBy` says. */
-  start(registeredBy?: RoomSubscriptionSource['registeredBy']): void {
+  // The driver keeps a subscription through a drop. Only the first start registers the lane.
+  start(registration?: Registration): void {
     this.isWanted = true
-    if (this.subscription === null) this.subscribe(registeredBy)
-  }
-
-  private subscribe(registeredBy: RoomSubscriptionSource['registeredBy']): void {
+    if (this.subscription !== null) return
     this.ensurePendingReady()
-    const subscription = this.owner.subscribeLane(this.address, this.listener, registeredBy)
+    const subscription = this.owner.subscribeLane(this.address, this.listener, registration)
     this.subscription = subscription
     if (subscription.state() === 'ready') this.settleReady()
     this.unobserve = subscription.onStateChange((state) => {

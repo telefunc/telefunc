@@ -222,10 +222,9 @@ async function evictMember(store: RoomStore, room: RoomIncarnation, member: Remo
     afterHoldChange(room, delta.after(left.counters))
   } catch (error) {
     // A room that closed under the eviction ended the member with everyone else.
-    const head = await getRoomPlane().direct.reads.readHead(room.id).catch(() => {
-      throw error
-    })
-    if (isOpenIncarnation(head, room.inc)) throw error
+    const { direct } = getRoomPlane()
+    const head = await direct.reads.readHead(room.id).catch(() => undefined)
+    if (head === undefined || isOpenIncarnation(head, room.inc)) throw error
   }
 }
 

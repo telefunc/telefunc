@@ -472,9 +472,11 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   /** The member a handle admits gets its inbox, which delivers (within the
    *  horizon) when this resolves. */
-  async openInbox(member: string): Promise<void> {
-    const ready = this.lanePlan.memberOwned(member)
-    if (ready !== undefined) await withinRoomHorizon(ready)
+  async openInbox(store: RoomStore, member: string): Promise<void> {
+    const once = store.lastTry
+    const ready = this.lanePlan.memberOwned(member, once)
+    if (once) return ready
+    if (ready !== undefined) await store.ready(ready)
   }
 
   /** The member's publish on `track` goes out after the planning pass that would carry it

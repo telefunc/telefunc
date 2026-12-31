@@ -38,7 +38,7 @@ const roomPlane: PlaneDefinition<RoomPlaneKit, RoomDriver, RoomPlane> = {
   key: ROOM_PLANE,
   kit,
   memoryDriver: () => new MemoryRoomDriver(),
-  create: (driver) => new RoomPlane({ driver }),
+  create: (driver) => new RoomPlane(driver),
 }
 
 /** The Room plane of the installed backend, the in-memory one when the process installed none. */

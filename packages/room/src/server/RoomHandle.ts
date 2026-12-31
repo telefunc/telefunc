@@ -33,7 +33,6 @@ import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { RoomWrites, type MemberActor } from './RoomWrites.js'
-import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
@@ -149,7 +148,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
-    const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
+    const joining = await this.admitParticipant(getRoomPlane().call(), normalized)
     if (joining === null) {
       await this.replica.catchUpMembers()
       return null
@@ -262,10 +261,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
-    await this.writes.waitForWrites(id)
+    const store = getRoomPlane().call()
+    await store.after(this.writes.pending(id))
     if (this.model.closed) return
     const member = this.departing(id)
-    await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
+    await evictMember(store, this.replica.incarnation, member, cause)
     this.tellLeave(id, cause)
   }
 
@@ -370,10 +370,10 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   /** Resolves once the tail receives, so it holds everything committed after it returns. */
-  async startTail(): Promise<void> {
+  async startTail(store: RoomStore): Promise<void> {
     this.tail = new TailHold({ owner: this })
     // Text ingestion comes up before any stub exists.
-    await withinRoomHorizon(this.replica.tailChanged(this))
+    await store.ready(this.replica.tailChanged(this))
   }
 
   /** The tail's lease expired, or the room closed. */
@@ -457,16 +457,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       hidden: false,
       unique: null,
     })
-    await getRoomPlane().call((store) =>
-      this.admissions.admit(store, admission, () => {
-        stub.addMember(req.reqId, admission.id, req.selfDelivery)
-        this.replica.pageEndChanged(stub, admission.id)
-        if (this.stubs.has(stub)) {
-          this.stubOf.set(admission.id, stub)
-          this.replica.own(admission.id, this)
-        }
-      }),
-    )
+    await this.admissions.admit(getRoomPlane().call(), admission, () => {
+      stub.addMember(req.reqId, admission.id, req.selfDelivery)
+      this.replica.pageEndChanged(stub, admission.id)
+      if (this.stubs.has(stub)) {
+        this.stubOf.set(admission.id, stub)
+        this.replica.own(admission.id, this)
+      }
+    })
     await this.admissions.afterJoin(admission)
     return { id: admission.id, joinedAt: admission.joinedAt }
   }

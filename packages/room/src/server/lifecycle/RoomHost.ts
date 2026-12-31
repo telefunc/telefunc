@@ -35,7 +35,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     this.standFor({ handle, run })
     try {
       if (this.taking || (!this.run && (isFirst || this.isVacant))) {
-        await getRoomPlane().call((store) => this.take(null, store))
+        await this.take(null, getRoomPlane().call())
       }
     } catch (error) {
       if (this.isFor(handle)) this.withdraw()
@@ -73,7 +73,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   async handOver(claim: string | null): Promise<void> {
     if (claim === null || this.run?.claim !== claim) return
     this.withdraw()
-    await getRoomPlane().call((store) => this.letGo(store))
+    await this.letGo(getRoomPlane().call())
   }
 
   /** The room closed, or this server's view of it ended. */
@@ -94,7 +94,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   protected async takeFor(store: RoomStore, run: HostRun, gone: string | null): Promise<HostRecord> {
     const { incarnation } = this.replica
     // Before it takes the host: a message to the host waits here until the app listens.
-    await this.replica.openInbox(incarnation.inc)
+    await this.replica.openInbox(store, incarnation.inc)
     const { signs } = getRoomPlane()
     const taker = { claim: run.claim, server: signs?.server ?? null, gone }
     const record = await takeHost(store, incarnation, this.lease, taker)

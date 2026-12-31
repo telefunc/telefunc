@@ -9,7 +9,7 @@ import { isRoomError } from '../../shared/RoomError.js'
 import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '../lanes/LaneSubscription.js'
-import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
+import { acceptedOrThrow, commitLane } from '../lanes/lanes.js'
 import { PART_SAVE_MS } from '../common/constants.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { partCellKey } from '../store/cells.js'
@@ -59,15 +59,16 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
 
   /** False where it is being closed. */
   async open(): Promise<boolean> {
+    const store = getRoomPlane().call()
     this.lane.start()
-    await withinRoomHorizon(this.lane.ready)
-    await getRoomPlane().call((store) => this.take(null, store))
+    await store.ready(this.lane.ready)
+    await this.take(null, store)
     return this.isOpen
   }
 
   /** Closes it on every server, without what this one didn't hand in. */
   async close(): Promise<void> {
-    await getRoomPlane().call((store) => closePart(store, this.replica.incarnation, this.name))
+    await closePart(getRoomPlane().call(), this.replica.incarnation, this.name)
   }
 
   async handIn(): Promise<void> {

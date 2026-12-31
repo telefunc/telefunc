@@ -166,7 +166,7 @@ class Admissions {
     try {
       // The member's inbox delivers (within the horizon) before its join
       // applies, which the driver sees to.
-      const inbox = { member: id, ready: this.replica.openInbox(id) }
+      const inbox = { member: id, ready: this.replica.openInbox(store, id) }
       // Awaited once the join applied; where the join fails, that failure is the admission's.
       void markHandled(inbox.ready)
       admission.assertLive(this.model)

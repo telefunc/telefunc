@@ -383,6 +383,8 @@ type RoomSubscriptionSource = {
    *  or to unsubscribe it, so a driver that registers the inbox in that
    *  operation sends no registration of its own. */
   registeredBy?: 'operation'
+  // A lookup got through on the call's last try. Start the inbox once, without another wait.
+  once?: boolean
 }
 
 /** Who is there, one sign of life per server for all its rooms: for a backend that isn't
@@ -412,6 +414,8 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readonly checkInMs?: number
   /** The app ended its client, so waiting for it would never help. */
   readonly stopped?: boolean
+  /** One authority can be unreachable while another is serving calls. */
+  readonly independent?: boolean
   /** A failure the store reports outside its usual replies. */
   failure?(error: unknown, kind: 'read' | 'write'): unknown
   /** This server's name, which its leases and its demand carry, undefined where it can't
@@ -469,7 +473,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
+  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number): Promise<CommitResult>
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open. Presence changes no Room state and creates no retained frame or replay
    *  history. The transport may temporarily store a copy for live delivery.
