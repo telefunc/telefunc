@@ -1,11 +1,12 @@
 export { Ink }
 
 import { getStroke } from 'perfect-freehand'
-import FloodFill from 'q-floodfill'
+import FloodFill, { hex2RGBA, getColorAtPixel, isSameColor, setColorAtPixel } from 'q-floodfill'
 import { CANVAS, COLORS, SIZES } from '../shared'
 import type { Shape } from '../server/messages'
 
 const PAPER = '#ffffff'
+const PALETTE = COLORS.map(({ value }) => hex2RGBA(value))
 /** Pixels per unit of the drawing: the same everywhere, so that a fill spreads the same way for everyone. */
 const DENSITY = 1.5
 /** How far a pixel may be from the color under the pointer to be filled too, so no seam stays at a line.
@@ -97,7 +98,26 @@ class Ink {
     const image = this.paper.getImageData(0, 0, width, height)
     const column = Math.min(width - 1, Math.floor(x * DENSITY))
     const row = Math.min(height - 1, Math.floor(y * DENSITY))
-    new FloodFill(image).fill(COLORS[color].value, column, row, FILL_TOLERANCE)
+    const filled = new Uint8Array(width * height)
+    const fill = new FloodFill(image)
+    fill.setColorAtPixel = (data, ink, x, y) => {
+      filled[y * width + x] = 1
+      setColorAtPixel(data, ink, x, y)
+    }
+    fill.fill(COLORS[color].value, column, row, FILL_TOLERANCE)
+    if (fill.modifiedPixelsCount === 0) return
+
+    // Cover the antialiased edge without thinning the solid stroke on repeated fills.
+    for (let i = 0; i < filled.length; i++) {
+      if (filled[i]) continue
+      const x = i % width
+      const beside = (x > 0 && filled[i - 1]) || (x < width - 1 && filled[i + 1])
+      if (!beside && !filled[i - width] && !filled[i + width]) continue
+      const y = Math.floor(i / width)
+      const pixel = getColorAtPixel(image, x, y)
+      if (PALETTE.some((ink) => isSameColor(pixel, ink))) continue
+      setColorAtPixel(image, PALETTE[color], x, y)
+    }
     this.paper.putImageData(image, 0, 0)
   }
 }
