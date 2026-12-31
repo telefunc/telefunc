@@ -11,7 +11,7 @@
 }
 .features .picture {
   content-visibility: auto;
-  aspect-ratio: 320 / 152;
+  aspect-ratio: auto 320 / 152;
 }
 .features .room-grid {
   fill: #ffffff24;
