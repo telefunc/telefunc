@@ -34,6 +34,7 @@ type KeptMessage<Result> = {
 }
 
 type Send<Result> = {
+  until?: number
   place: () => SendPlace
   bytes: () => number
   /** How it goes to a Cluster, which can refuse one now and take the next: `'package'`, with the ones
@@ -187,7 +188,7 @@ class WaitingSends {
   private async passable(line: Line): Promise<void> {
     const [first] = line.sends
     if (first && line.outage && line.away) {
-      const left = line.away.expiresAt(first.madeAt) - performance.now()
+      const left = first.expiresAt(line.away) - performance.now()
       if (left <= 0) this.expire(line, line.away)
       else await sleep(Math.min(line.away.nextDelay(), Math.ceil(left)))
     }
@@ -218,7 +219,7 @@ class WaitingSends {
     for (;;) {
       const [first] = line.sends
       if (first === undefined) return
-      const left = away.expiresAt(first.madeAt) - performance.now()
+      const left = first.expiresAt(away) - performance.now()
       if (await raceTimeout(isBack, Math.max(0, left), () => false)) return
       this.expire(line, away)
     }
@@ -365,8 +366,7 @@ class WaitingSends {
   private expire(line: Line, away: Outage): void {
     const now = performance.now()
     for (const waiting of [...line.sends]) {
-      if (away.expiresAt(waiting.madeAt) <= now)
-        this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
+      if (waiting.expiresAt(away) <= now) this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
     }
   }
 
@@ -406,6 +406,10 @@ class WaitingSend<Result> {
     this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
     this.answer = this.settled.promise
     if (failure !== null) this.failed(failure)
+  }
+
+  expiresAt(away: Outage): number {
+    return this.send.until ?? away.expiresAt(this.madeAt)
   }
 
   /** Tries it: null once it is settled, else why Redis is away. */

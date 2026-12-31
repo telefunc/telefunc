@@ -33,6 +33,7 @@ type Waiting = {
   reliable: boolean
   answer: Deferred<CommitResult>
   madeAt: number
+  until?: number
 }
 
 type Kept = { key: string; token: string; bytes: number; until: number }
@@ -62,13 +63,14 @@ class Sends {
     route: Omit<Frame, 'payload' | 'keep'>,
     payload: Uint8Array | string,
     reliable: boolean,
+    until?: number,
   ): Promise<CommitResult> {
     const size = Buffer.byteLength(payload)
     assertSize(size)
-    const bytes = this.hold(size)
+    const bytes = this.hold(size, route.kind)
     const answer = createDeferred<CommitResult>()
     const frame = { ...route, payload: Buffer.from(payload).toString('base64'), keep: 0 }
-    this.waiting.push({ frame, bytes, reliable, answer, madeAt: performance.now() })
+    this.waiting.push({ frame, bytes, reliable, answer, until, madeAt: performance.now() })
     if (!this.busy) {
       this.busy = true
       queueMicrotask(() => void this.flush())
@@ -76,9 +78,10 @@ class Sends {
     return answer.promise
   }
 
-  private hold(size: number): number {
+  private hold(size: number, kind: Kind): number {
     const bytes = size + PENDING_OVERHEAD
-    if (this.held && this.held + bytes > getBroadcastConfig().maxMemory) {
+    const waiting = kind !== 'room' || this.outage
+    if (waiting && this.held && this.held + bytes > getBroadcastConfig().maxMemory) {
       throw new ChannelOverflowError('Pending sends exceed config.broadcast.maxMemory. Await each publish.')
     }
     this.held += bytes
@@ -93,6 +96,7 @@ class Sends {
       let count = 0
       const channels = new Set<string>()
       for (const item of this.waiting) {
+        if (first.until !== item.until) break
         if (first.reliable !== item.reliable || (count && bytes + item.bytes > 1024 * 1024)) break
         for (const route of item.frame.channels) channels.add(route)
         bytes += item.bytes
@@ -111,11 +115,11 @@ class Sends {
     this.busy = false
   }
 
-  private async publish(batch: Waiting[], { reliable, madeAt }: Waiting): Promise<CommitResult[]> {
+  private async publish(batch: Waiting[], { reliable, madeAt, until }: Waiting): Promise<CommitResult[]> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
     let unanswered: BackendError | undefined
-    if (this.outage && reconnectTimeout > 0 && performance.now() >= this.outage.expiresAt(madeAt)) {
+    if (this.outage && reconnectTimeout > 0 && performance.now() >= (until ?? this.outage.expiresAt(madeAt))) {
       throw failure(null)
     }
     const evicted: string[] = []
@@ -133,7 +137,7 @@ class Sends {
         if (!(error instanceof BackendError)) throw error
         if (!(error instanceof NotRunError)) unanswered ??= error
         this.outage ??= new Outage()
-        const left = this.outage.expiresAt(madeAt) - performance.now()
+        const left = (until ?? this.outage.expiresAt(madeAt)) - performance.now()
         if (!transient(error) || !reliable || left <= 0) throw unanswered ?? error
         await sleep(Math.min(this.outage.nextDelay(), left))
       }

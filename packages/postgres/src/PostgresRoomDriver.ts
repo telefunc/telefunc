@@ -266,15 +266,20 @@ class PostgresRoomDriver implements RoomDriver {
     return { ...result, counters: new Map(Object.entries(result.counters)) }
   }
 
-  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  async commitLane(
+    target: CommitTarget,
+    payload: Uint8Array,
+    opts?: CommitOptions,
+    until?: number,
+  ): Promise<CommitResult> {
     const route = this.route(target, opts)
     const reliable = this.kit.isMessageLane(target.lane) && !opts?.lossy
     if (target.lane.kind !== 'inbox' && target.lane.kind !== 'control') {
-      return this.backend.sends.send(route, payload, reliable)
+      return this.backend.sends.send(route, payload, reliable, until)
     }
     return this.backend.subscriptions.handoff(
       route.name,
-      (token) => this.backend.sends.send({ ...route, token }, payload, reliable),
+      (token) => this.backend.sends.send({ ...route, token }, payload, reliable, until),
       (result) => {
         if (result.kind === 'accepted') return result
       },

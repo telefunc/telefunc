@@ -237,7 +237,7 @@ class RedisRoomDriver implements RoomDriver {
     return { kind: 'done', counters: outcome.counters, commit: fencedCommit(outcome.commit, fence) }
   }
 
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number): Promise<CommitResult> {
     const { connection } = this
     const route = commitRoute(connection.prefix, target, this.kit)
     const { laneKey, channels } = route
@@ -273,6 +273,7 @@ class RedisRoomDriver implements RoomDriver {
       turn,
       run,
       message: retry,
+      until,
       kept,
     })
   }
