@@ -42,7 +42,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   /* A whole number of arrows */
-  gap: calc(130px / var(--scale));
+  gap: calc(182px / var(--scale));
   align-items: start;
   width: calc(100% / var(--scale));
   height: calc(var(--height) * var(--scale));
@@ -498,6 +498,11 @@
   }
   .screens {
     --scale: 0.8;
+    gap: calc(130px / var(--scale));
+  }
+}
+@media (max-width: 900px) {
+  .screens {
     gap: calc(78px / var(--scale));
   }
 }
@@ -516,7 +521,7 @@
   }
   .screens {
     --scale: 0.75;
-    --gap: 52px;
+    --gap: calc(78px / var(--scale));
     --height: calc(736px + var(--gap));
     grid-template-columns: minmax(0, 1fr);
     gap: var(--gap);

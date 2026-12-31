@@ -1,85 +1,91 @@
-export { getLook, getMark, toBeam }
-export type { Beam, Look }
+export { getLook, getMark, WAVE_SECONDS }
+export type { Wave, Look }
 
 import { clamp, lerp } from './time'
 
-/** Light on its way along a line. All lengths are in CSS pixels. */
-type Beam = {
+/** The logo as light: three arrowheads, one behind the other, on their way from one screen to the other. */
+type Wave = {
+  /** Where the tip starts, in CSS pixels */
   x: number
   y: number
   /** Its direction, one of the four */
   dx: number
   dy: number
+  /** From one screen to the other */
   length: number
-  /** How far it reaches to each side */
-  reach: number
-  /** 0 when it starts, 1 when its end has passed */
-  progress: number
+  strength: number
+  seconds: number
 }
-type Look = { alpha: number; light: number; scale: number; flip: number; angle: number }
+type Look = { alpha: number; light: number; scale: number; angle: number }
 
 const INK = 0.2
-
-function toBeam([x, y]: number[], [toX, toY]: number[], reach: number, progress: number): Beam {
-  const length = Math.hypot(toX - x, toY - y)
-  return { x, y, dx: (toX - x) / length, dy: (toY - y) / length, length, reach, progress }
-}
+/** In CSS pixels a second */
+const SPEED = 560
+const WAVE_SECONDS = 1.5
+/** How far an arrowhead's arms stay behind its tip, as in the logo */
+const SLOPE = 0.62
+/** The first arrowhead is the strongest */
+const HEADS = [1, 0.7, 0.42]
+const BETWEEN = 78
 
 /** How strong an arrow is in the logo's mark, three arrowheads that get stronger, repeated across the whole stage */
 function getMark(x: number, y: number, width: number, height: number) {
   const period = Math.max(width * 0.95, 760)
-  const u = (((x + Math.abs(y - height * 0.56) * 0.62) / period + 0.12) % 1) * 4
+  const u = (((x + Math.abs(y - height * 0.56) * SLOPE) / period + 0.12) % 1) * 4
   const head = Math.floor(u)
   if (head > 2) return 0
   const part = u - head
   return smooth(0, 0.2, part) * (1 - smooth(0.45, 0.65, part)) * (1 - (2 - head) * 0.34)
 }
 
-/** How an arrow looks while the beams pass it. `passed` is how far the first wave of light is behind it. */
-function getLook(x: number, y: number, mark: number, beams: Beam[], passed: number): Look {
+/** How an arrow looks while the waves pass it. `passed` is how far the first light of the page is behind it. */
+function getLook(x: number, y: number, mark: number, waves: Wave[], passed: number): Look {
   const isThere = smooth(0, 90, passed)
   let light = 0.75 * isThere * Math.exp(-Math.max(passed - 60, 0) / 120)
   let growth = 0
-  let [right, left, down, up] = [0, 0, 0, 0]
-  for (const beam of beams) {
-    const { wave, turn } = getPulse(x - beam.x, y - beam.y, beam)
-    right = Math.max(right, turn * beam.dx)
-    left = Math.max(left, -turn * beam.dx)
-    down = Math.max(down, turn * beam.dy)
-    up = Math.max(up, -turn * beam.dy)
-    if (wave <= light) continue
-    light = wave
-    growth = wave * smooth(50, 120, beam.reach)
+  let angle = 0
+  for (const wave of waves) {
+    const along = (x - wave.x) * wave.dx + (y - wave.y) * wave.dy
+    const side = (y - wave.y) * wave.dx - (x - wave.x) * wave.dy
+    const inside = smooth(-40, -8, along) * (1 - smooth(wave.length + 8, wave.length + 40, along))
+    if (inside === 0) continue
+    const behind = wave.seconds * SPEED - along - SLOPE * Math.abs(side)
+    const own = getLight(behind) * inside * wave.strength
+    angle += getAngle(wave, side) * getTurn(behind) * inside
+    if (own <= light) continue
+    light = own
+    growth = own
   }
-  // Between two opposite ways an arrow flips, so it never points aside
-  const flip = 1 - 2 * getLead(Math.max(left, up), Math.max(right, down))
   return {
-    alpha: lerp(INK * (0.2 + 1.3 * mark), 1, light) * isThere * smooth(0, 0.7, Math.abs(flip)),
-    light: smooth(0, 0.4, light),
+    alpha: lerp(INK * (0.2 + 1.3 * mark), 1, light) * isThere,
+    light: smooth(0, 0.3, light),
     // The arrows of the mark are larger, so it lies in front of the others
-    scale: 0.84 + 0.36 * mark + 0.7 * growth,
-    flip,
-    angle: (Math.PI / 2) * getLead(Math.max(down, up), Math.max(right, left)),
+    scale: 0.84 + 0.36 * mark + 0.45 * growth,
+    angle: Math.max(-Math.PI, Math.min(Math.PI, angle)),
   }
 }
 
-/** An arrowhead of light, sharp in front and longer behind. With it, how much it turns the arrow. */
-function getPulse(x: number, y: number, { dx, dy, length, reach, progress }: Beam) {
-  const along = x * dx + y * dy
-  const side = Math.abs(x * dy - y * dx)
-  const inside = smooth(-30, 0, along) * (1 - smooth(length, length + 30, along))
-  const area = (1 - smooth(0.35 * reach, reach, side)) * inside
-  if (area === 0) return { wave: 0, turn: 0 }
-  const behind = progress * (length + 0.6 * reach + 340) - along - 0.6 * side
-  const wave = smooth(0, 34, behind) * Math.exp(-Math.max(behind - 34, 0) / 84)
-  // The arrow turns before the light comes, and slowly turns back after it
-  const turn = smooth(-150, 30, behind) * (1 - smooth(130, 420, behind)) * smooth(0, 0.16, progress)
-  return { wave: wave * area, turn: turn * area }
+/** The light this far behind the tip: sharp in front of each arrowhead, and a glow that stays for a moment */
+function getLight(behind: number) {
+  if (behind < 0) return 0
+  let light = 0.14 * smooth(0, 30, behind) * Math.exp(-behind / 220)
+  for (const [i, strength] of HEADS.entries()) {
+    const own = behind - i * BETWEEN
+    light = Math.max(light, strength * smooth(0, 16, own) * (1 - smooth(34, 62, own)))
+  }
+  return light
 }
 
-/** From 0 to 1 as one direction becomes stronger than the opposite one */
-function getLead(own: number, opposite: number) {
-  return smooth(0.1, 0.9, own / (own + opposite + 0.1))
+/** An arrow points the wave's way before the light comes, and turns back when it's gone. */
+function getTurn(behind: number) {
+  return smooth(-110, -10, behind) * (1 - smooth(270, 470, behind))
+}
+
+/** The arrows of both arms turn away from the tip. */
+function getAngle({ dx, dy }: Wave, side: number) {
+  if (dy !== 0) return (dy * Math.PI) / 2
+  if (dx > 0) return 0
+  return Math.PI * Math.sign(side || 1)
 }
 
 function smooth(from: number, to: number, value: number) {

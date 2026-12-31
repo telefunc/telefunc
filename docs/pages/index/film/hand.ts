@@ -73,7 +73,7 @@ class Hand {
     this.pointer = { person, x, y, isDown: this.grip !== undefined }
     if (!this.grip || !before) return
     this.grip.distance += Math.hypot(x - before.x, y - before.y)
-    this.send(person, { w: 0, x, y }, 58, 0.16)
+    this.send(person, { w: 0, x, y }, 0.6, 0.9)
     this.put(this.grip.id, x - this.grip.dx, y - this.grip.dy)
   }
 
@@ -127,7 +127,7 @@ class Hand {
   private land(person: Person, id: CardId) {
     this.landed = { person, id, at: this.time }
     const { column, row } = this.getSlotOf(id)
-    this.send(person, inCard(column, row), 150)
+    this.send(person, inCard(column, row), 1)
   }
 
   leave() {
@@ -141,13 +141,13 @@ class Hand {
     this.texts[id] ??= `${cards.find((card) => card.id === id)?.text}\n`
     const end = this.text.length
     this.caret = { person, start: end, end }
-    this.send(person, places.margin, 150)
+    this.send(person, places.margin, 1)
   }
 
   closeCard(person: Person) {
     this.isOpen = false
     this.caret = undefined
-    this.send(person, places.margin, 150)
+    this.send(person, places.margin, 1)
   }
 
   private get text() {
@@ -158,7 +158,7 @@ class Hand {
     this.texts[this.openId] = text
     this.pointer = undefined
     const line = text.slice(0, this.caret?.end).split('\n').length - 1
-    this.send(person, { w: 0.4, x: 0, y: places.lines[0] + 27 * line }, 17, 0.12)
+    this.send(person, { w: 0.4, x: 0, y: places.lines[0] + 27 * line }, 0.6, 0.9)
   }
 
   /** Where the visitor writes, and what they have selected */
@@ -236,11 +236,11 @@ class Hand {
     return [{ person: pointer.person, place: { w: 0, x, y }, isDown, isNamed: !this.caret, opacity: 1 }]
   }
 
-  private send(person: Person, place: Point, reach: number, pause = 0) {
+  private send(person: Person, place: Point, strength: number, pause = 0) {
     if (this.time - this.lastSignal < pause) return
     this.lastSignal = this.time
     this.signals = this.signals.filter(({ at }) => this.time - at < 2)
-    this.signals.push({ at: this.time, from: person, place, reach })
+    this.signals.push({ at: this.time, from: person, place, strength })
   }
 }
 

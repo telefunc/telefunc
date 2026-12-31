@@ -302,22 +302,17 @@ const signals = getAllSignals()
 
 function getAllSignals() {
   const all: Signal[] = []
+  const send = (at: number, from: Person, place: Point, strength = 1) => all.push({ at, from, place, strength })
   // The light arrives on the other screen as the card there starts to move
-  for (const { person, from, to } of moves) {
-    all.push({ at: from - 0.1, from: person, place: getPointer(from, person).place, reach: 80 })
-    all.push({ at: to - 0.02, from: person, place: getPointer(to, person).place, reach: 150 })
+  for (const { person, from } of moves) send(from - 0.2, person, getPointer(from, person).place)
+  // While both write, their waves take turns
+  for (const [i, at] of [6.45, 7.5, 8.55, 9.55].entries()) {
+    const { person, line } = writings[1 - (i % 2)]
+    send(at, person, { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] }, 0.6)
   }
-  for (const { person, line, from, to } of writings) {
-    const place = { w: 0.2 + 0.4 * person, x: 0, y: places.lines[line] }
-    for (let at = from; at < to; at += 0.4) all.push({ at, from: person, place, reach: 17 })
-  }
-  for (const at of [selection.from, selection.from + 0.35, selection.deleted])
-    all.push({ at, from: MIA, place: { w: 0.5, x: 0, y: places.lines[0] }, reach: 17 })
-  all.push({ at: ASKED - 0.05, from: BEN, place: places.ask, reach: 60 })
-  for (let i = 0; i < ANSWER.split(' ').length; i += 3)
-    all.push({ at: getWordTime(i), from: 'middle', place: { w: 0.5, x: 0, y: 258 }, reach: 70 })
-  for (const { at } of signUps.filter((_, i) => i < 2 || i % 2 === 0))
-    all.push({ at: at - 0.05, from: 'middle', place: { w: 0.5, x: 0, y: 180 }, reach: 130 })
+  send(selection.deleted, MIA, { w: 0.5, x: 0, y: places.lines[0] })
+  send(ASKED - 0.05, BEN, places.ask)
+  for (const { at } of signUps.filter((_, i) => i % 3 === 0)) send(at - 0.1, BEN, { w: 0.5, x: 0, y: 180 })
   return all.sort((a, b) => a.at - b.at)
 }
 

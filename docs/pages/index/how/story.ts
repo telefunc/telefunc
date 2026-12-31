@@ -25,10 +25,10 @@ const messages = [
 ]
 
 function answer(at: number, y: number): Signal {
-  return { at, from: 1, place: { w: 0.5, x: 0, y }, reach: 38 }
+  return { at, from: 1, place: { w: 0.5, x: 0, y }, strength: 1 }
 }
 
-const call: Signal = { at: CALL, from: 0, place: { w: 0.5, x: 0, y: 48 }, reach: 52 }
+const call: Signal = { at: CALL, from: 0, place: { w: 0.5, x: 0, y: 48 }, strength: 1 }
 const examples = [
   { name: 'onLoad', signals: [call, ...tasks.map(({ at }, i) => answer(at, 154 + i * 44))] },
   { name: 'onNews', signals: [call, ...words.map(({ at }) => answer(at, 198))] },

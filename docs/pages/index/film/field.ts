@@ -1,17 +1,16 @@
 export { createField }
 export type { Field, Signal }
 
-import { type Beam, type Look, getLook, getMark, toBeam } from './light'
+import { type Look, type Wave, WAVE_SECONDS, getLook, getMark } from './light'
 import type { Point } from './places'
 import { clamp, lerp } from './time'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
+/** An arrow this close to the edge would be cut off */
+const EDGE = 10
 /** The name above a screen */
 const BAR = 40
-/** How long the light of a signal is seen, in seconds */
-const DURATION = 0.75
-const FADE = 1.4
 const INTRO = 1500
 /** How many colors there are from ink to light */
 const COLORS = 17
@@ -19,8 +18,8 @@ const COLORS = 17
 const STAMP = 18
 
 type Field = { draw(): void; stop(): void }
-/** Light that runs through the arrows at a time in seconds: from one screen to the other, or from between them to both */
-type Signal = { at: number; from: 0 | 1 | 'middle'; place: Point; reach: number }
+/** A change that goes from one screen to the other, at a time in seconds */
+type Signal = { at: number; from: 0 | 1; place: Point; strength: number }
 type Box = { left: number; top: number; right: number; bottom: number; scale: number }
 type Arrow = { x: number; y: number; mark: number }
 
@@ -46,7 +45,7 @@ function createField(
     canvas.width = Math.round(clientWidth * scale)
     canvas.height = Math.round(clientHeight * scale)
     screens = getScreens(canvas)
-    arrows = getArrows(clientWidth, clientHeight, scale).filter((arrow) => !isCovered(arrow, screens))
+    arrows = getArrows(canvas, scale, screens).filter((arrow) => !isCovered(arrow, screens))
     stamps = createStamps(scale * 1.5)
     isResting = false
     draw()
@@ -55,7 +54,7 @@ function createField(
   const draw = () => {
     if (screens.length < 2) return
     const { time, signals } = getMoment()
-    const lit = signals.filter(({ at }) => time >= at && time < at + DURATION * FADE)
+    const lit = signals.filter(({ at }) => time >= at && time < at + WAVE_SECONDS)
     // Nothing moves until the next signal
     if (isResting && lit.length === 0) return
     let intro = clamp((performance.now() - opened) / INTRO)
@@ -63,7 +62,7 @@ function createField(
     isResting = lit.length === 0 && intro === 1
 
     const { clientWidth, clientHeight } = canvas
-    const beams = lit.flatMap((signal) => getBeams(signal, (time - signal.at) / DURATION, screens))
+    const waves = lit.map((signal) => getWave(signal, time - signal.at, screens))
     // The first wave of light spreads from under the headline, and leaves the arrows behind it
     let spread = Infinity
     if (intro < 1) spread = intro * (Math.hypot(clientWidth, clientHeight) * 0.75 + 420)
@@ -71,7 +70,7 @@ function createField(
     context.clearRect(0, 0, canvas.width, canvas.height)
     for (const { x, y, mark } of arrows) {
       const fromMiddle = Math.hypot(x - clientWidth / 2, (y - clientHeight * 0.42) * 1.25)
-      const look = getLook(x, y, mark, beams, spread - fromMiddle)
+      const look = getLook(x, y, mark, waves, spread - fromMiddle)
       if (look.alpha < 0.01) continue
       context.globalAlpha = look.alpha
       place(context, x, y, scale, look)
@@ -88,7 +87,7 @@ function createField(
 function place(context: CanvasRenderingContext2D, x: number, y: number, pixels: number, look: Look) {
   const along = Math.cos(look.angle) * look.scale * pixels
   const across = Math.sin(look.angle) * look.scale * pixels
-  context.setTransform(along * look.flip, across * look.flip, -across, along, x * pixels, y * pixels)
+  context.setTransform(along, across, -across, along, x * pixels, y * pixels)
 }
 
 /** The arrow in each color, side by side: a graphics card copies pictures much faster than it draws lines */
@@ -111,14 +110,17 @@ function createStamps(scale: number) {
   return stamps
 }
 
-/** Every arrow covers the same pixels of its cell, and one column is in the middle */
-function getArrows(width: number, height: number, scale: number) {
-  const cell = Math.round(CELL * scale) / scale
-  const middle = Math.round((width / 2) * scale) / scale
+/** Every arrow covers the same pixels of its cell. One column and one row are in the middle between the screens. */
+function getArrows({ clientWidth, clientHeight }: HTMLCanvasElement, scale: number, [first, second]: Box[]) {
   const arrows: Arrow[] = []
-  for (let x = middle % cell; x < width + cell / 2; x += cell) {
-    for (let y = cell / 2; y < height + cell / 2; y += cell) {
-      arrows.push({ x, y, mark: getMark(x, y, width, height) })
+  if (!second) return arrows
+  const cell = Math.round(CELL * scale) / scale
+  const middle = Math.round((clientWidth / 2) * scale) / scale
+  let row = cell / 2
+  if (second.top > first.bottom) row = Math.round(((first.bottom + second.top) / 2) * scale) / scale
+  for (let x = middle % cell; x < clientWidth - EDGE; x += cell) {
+    for (let y = row % cell; y < clientHeight - EDGE; y += cell) {
+      if (x > EDGE && y > EDGE) arrows.push({ x, y, mark: getMark(x, y, clientWidth, clientHeight) })
     }
   }
   return arrows
@@ -146,24 +148,15 @@ function getScreens(canvas: HTMLCanvasElement): Box[] {
   })
 }
 
-/** The ways of a signal between the screens, which are beside or above each other */
-function getBeams({ from, place, reach }: Signal, progress: number, [first, second]: Box[]): Beam[] {
-  const isBeside = second.left > first.right
-  const x = lerp(first.left, first.right, place.w) + place.x * first.scale
-  const y = first.top + (BAR + place.y) * first.scale
-  let ends = [
-    [first.right, y],
-    [second.left, y],
-  ]
-  if (!isBeside) {
-    ends = [
-      [x, first.bottom],
-      [x, second.top],
-    ]
+/** The way of a change from one screen to the other, which are beside or above each other */
+function getWave({ from, place, strength }: Signal, seconds: number, [first, second]: Box[]): Wave {
+  const back = 1 - 2 * from
+  if (second.left > first.right) {
+    const y = first.top + (BAR + place.y) * first.scale
+    const x = [first.right, second.left][from]
+    return { x, y, dx: back, dy: 0, length: second.left - first.right, strength, seconds }
   }
-  const [start, end] = ends
-  const middle = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
-  if (from === 'middle') return [toBeam(middle, start, reach, progress), toBeam(middle, end, reach, progress)]
-  if (from === 1) return [toBeam(end, start, reach, progress)]
-  return [toBeam(start, end, reach, progress)]
+  const x = lerp(first.left, first.right, place.w) + place.x * first.scale
+  const y = [first.bottom, second.top][from]
+  return { x, y, dx: 0, dy: back, length: second.top - first.bottom, strength, seconds }
 }
