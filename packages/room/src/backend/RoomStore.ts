@@ -141,6 +141,7 @@ class RoomStore {
     room: string,
     message: { bytes: number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
   ): Promise<Sent> {
+    if (this.driver.waitingBytes === undefined) return message.send(await message.step())
     const { turns } = this.plane
     this.bytes = message.bytes + WaitingBytes.overhead
     const step = message.step()

@@ -412,6 +412,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   readonly checkInMs?: number
   /** The app ended its client, so waiting for it would never help. */
   readonly stopped?: boolean
+  // Only the in-memory store has no connection to wait for.
   readonly waitingBytes?: WaitingBytes
   /** A failure the store reports outside its usual replies. */
   failure?(error: unknown, kind: 'read' | 'write'): unknown
