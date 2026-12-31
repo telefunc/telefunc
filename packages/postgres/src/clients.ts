@@ -2,6 +2,7 @@ export { clients }
 export type { AppClient, Clients, Session }
 
 import { raceTimeout } from 'telefunc/__internal'
+import { failure } from './Connection.js'
 import { assertUsage } from './assert.js'
 import type pg from 'pg'
 import type postgres from 'postgres'
@@ -14,13 +15,18 @@ type Hooks = { notify(channel: string, payload: string): void; closed(): void }
 type Args = (string | null)[]
 class Session {
   closed = false
+  private opening?: Promise<void>
 
   constructor(
     private readonly send: <T>(statement: string, args: Args) => Promise<T | undefined>,
     private readonly end: () => Promise<void>,
+    private readonly pool?: pg.Pool,
   ) {}
 
   async execute<T>(statement: string, args: Args = [], deadline = Infinity): Promise<T | undefined> {
+    // With no open sockets pg would try to connect once for every queued query.
+    if (this.pool && !this.pool.totalCount) this.opening ??= this.connect(this.pool)
+    if (this.opening) await this.opening
     const ms = Math.min(15_000, deadline - performance.now())
     return raceTimeout(this.send<T>(statement, args), Math.max(1, Math.ceil(ms)), () => {
       void this.close()
@@ -32,6 +38,17 @@ class Session {
     const value = await this.execute<T>(statement, args, deadline)
     if (value === undefined) throw new Error('Postgres returned no value.')
     return value
+  }
+
+  private async connect(pool: pg.Pool): Promise<void> {
+    try {
+      const client = await pool.connect()
+      client.release()
+    } catch (error) {
+      throw failure(error)
+    } finally {
+      this.opening = undefined
+    }
   }
 
   async close() {
@@ -86,6 +103,7 @@ function nodePostgres(app: Pool): Clients {
     key: JSON.stringify(['pg', host, port, user, database]),
     async open(hooks) {
       let session: pg.Client | pg.Pool
+      let pool: pg.Pool | undefined
       if (hooks) {
         const client = new Client(settings)
         client.on('notification', ({ channel, payload }) => hooks.notify(channel, payload ?? ''))
@@ -95,7 +113,8 @@ function nodePostgres(app: Pool): Clients {
         session = client
       } else {
         const { default: pg } = await import('pg')
-        session = new pg.Pool(settings)
+        pool = new pg.Pool(settings)
+        session = pool
         session.on('error', () => {})
       }
       return new Session(
@@ -104,6 +123,7 @@ function nodePostgres(app: Pool): Clients {
           return result.rows?.[0]?.value
         },
         () => session.end(),
+        pool,
       )
     },
   }
