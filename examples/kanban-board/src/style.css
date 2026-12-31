@@ -390,7 +390,6 @@ button {
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  transition: opacity 140ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -416,7 +415,6 @@ button {
 
 .card--away {
   opacity: 0;
-  transition: none;
 }
 
 .card--held {

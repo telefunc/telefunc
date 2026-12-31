@@ -4,7 +4,6 @@ import {
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
-  defaultDropAnimationSideEffects,
   useSensor,
   useSensors,
   type CollisionDetection,
@@ -27,7 +26,6 @@ function dropAnimation(): DropAnimation | null {
   return {
     duration: 200,
     easing: 'ease-out',
-    sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0' } } }),
   }
 }
 
