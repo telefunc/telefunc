@@ -63,6 +63,7 @@ type Ending =
 type ChannelLifecycleOptions = {
   owner: ChannelLifecycleOwner
   side: EndingSide
+  connected?: true
   /** How long the other end's frames may take to arrive across reconnects. */
   reconnectWindowMs: () => number
   /** Reports what a callback throws or rejects with, other than `Abort` before the end and the channel's own end. */
@@ -88,9 +89,10 @@ class ChannelLifecycle {
   private reconnectListeners = new Listeners<() => void>()
   private changeListeners = new Listeners<() => void>()
   /** `connected` and `stopped` as the change callbacks last heard of them. */
-  private toldConnected = false
+  private toldConnected: boolean
   private toldStopped = false
-  private isConnected = false
+  /** Undefined until the first open, unless the response already established the connection. */
+  private isConnected: boolean | undefined
   private closeListeners = new Listeners<ChannelCloseCallback>()
   /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
@@ -123,16 +125,17 @@ class ChannelLifecycle {
     return this.closedDeferred.promise
   }
 
-  constructor({ owner, side, reconnectWindowMs, reportError }: ChannelLifecycleOptions) {
+  constructor({ owner, side, connected, reconnectWindowMs, reportError }: ChannelLifecycleOptions) {
     this.owner = owner
     this.reportError = reportError
     this.side = side
+    this.isConnected = connected
+    this.toldConnected = this.connected
     this.reconnectWindowMs = reconnectWindowMs
   }
 
-  /** It opened, and its peer hasn't gone away since, nor has it closed. */
   get connected(): boolean {
-    return this.isConnected
+    return this.isConnected === true
   }
 
   get ended(): boolean {
@@ -196,12 +199,14 @@ class ChannelLifecycle {
       this.fireReconnect()
       return
     }
+    const reconnect = this.isConnected === false
     this.didFireOpen = true
     this.isConnected = true
     this.openedDeferred?.resolve()
     this.tellChange()
     this.invokeAll(this.openListeners)
     this.openListeners.clear()
+    if (reconnect) this.invokeAll(this.reconnectListeners)
   }
 
   /** Its peer attached again, also while closing: the onReconnect

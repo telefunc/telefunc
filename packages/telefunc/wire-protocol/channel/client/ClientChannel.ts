@@ -68,6 +68,7 @@ const ACK_REFUSED_TEXT = 'Send refused: the server holds the most for this chann
 type ClientChannelOptions = {
   channelId: string
   ack?: boolean
+  connected?: true
   maxFrameBytes?: number
   /** The shared connection that carries the channel. */
   connection: ClientConnectionOptions
@@ -88,12 +89,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   protected connection: MuxConnection
   private readonly listeners = new Listeners<ChannelListener<ServerToClient>>()
   private readonly binaryListeners = new Listeners<ChannelBinaryListener>()
-  protected readonly lifecycle = new ChannelLifecycle({
-    owner: this,
-    side: 'page',
-    reconnectWindowMs: () => this.connection.reconnectWindow(),
-    reportError: reportChannelError,
-  })
+  protected readonly lifecycle: ChannelLifecycle
   /** The ack requests sent and not yet answered, by seq. Each takes `any`:
    *  text, binary and publish sends resolve with different types, each
    *  with `parse(text)` of the answer. */
@@ -109,10 +105,18 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
   /** Its lossy sends, kept in a mailbox until the wire's path has room for them. */
   private readonly lossySends = new LossyStream<LossySend>(this.lossyHost())
 
-  constructor({ channelId, ack = false, maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES, connection }: ClientChannelOptions) {
+  constructor(options: ClientChannelOptions) {
+    const { channelId, ack = false, maxFrameBytes = WIRE_MAX_RAW_FRAME_BYTES, connection, connected } = options
     this.id = channelId
     this.ack = ack
     this._maxFrameBytes = maxFrameBytes
+    this.lifecycle = new ChannelLifecycle({
+      owner: this,
+      side: 'page',
+      connected,
+      reconnectWindowMs: () => this.connection.reconnectWindow(),
+      reportError: reportChannelError,
+    })
     // Registration caps the credit windows at what the server's `maxMemory` allows.
     const owner: CreditOwner = {
       // Stop granting credit once the channel starts closing.

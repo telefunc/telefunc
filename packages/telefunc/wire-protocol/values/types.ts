@@ -154,7 +154,9 @@ type ClientReviverContext = {
     ack?: boolean
     maxFrameBytes?: number
   }): ClientChannel<ClientToServer, ServerToClient>
-  createBroadcastChannel<T = unknown, Publish = T>(opts: BroadcastContract['metadata']): ClientBroadcast<T, Publish>
+  createBroadcastChannel<T = unknown, Publish = T>(
+    opts: BroadcastContract['metadata'] & { connected?: true },
+  ): ClientBroadcast<T, Publish>
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
