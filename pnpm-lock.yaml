@@ -595,7 +595,7 @@ importers:
         specifier: ^0.7.26
         version: 0.7.26
       crossws:
-        specifier: ^0.4.17
+        specifier: 0.4.17
         version: 0.4.17(srvx@1.0.10)
       magic-string:
         specifier: ^0.30.17

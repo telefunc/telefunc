@@ -28,6 +28,7 @@ If a component listens to a stream, close the stream when the component unmounts
 // Environment: client
 
 import { useEffect, useState } from 'react'
+import { close } from 'telefunc/client'
 import { onChat } from './Chat.telefunc'
 
 function Chat() {
@@ -39,7 +40,7 @@ function Chat() {
       channel.listen((msg) => setMessages((prev) => [...prev, msg]))
     })
     return () => {
-      open.then(({ channel }) => channel.close())
+      close(open)
     }
   }, [])
 
@@ -95,7 +96,7 @@ There's one catch-all API, `close()`, plus several <Link href="/stream">per-stre
 
 ## `close()`
 
-Gracefully closes *all* streams: in one call, it closes every stream the telefunction call opened. Pass one of them to close only that one.
+Pass the call to close the streams in what it returns, even if the response hasn't arrived yet. You can also pass the result, or a single stream.
 
 ```ts
 // Environment: client
