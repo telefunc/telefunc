@@ -58,7 +58,7 @@ export type {
 } from '../../wire-protocol/backend/driver.js'
 export { DriverAttempt, planeKey, servePlane } from '../../wire-protocol/backend/driver.js'
 export { installBackend, backendPlane, type PlaneDefinition } from '../../wire-protocol/backend/install.js'
-export { BackendError, NotRunError } from '../../wire-protocol/backend/BackendError.js'
+export { BackendError, NotRunError, unansweredWrite } from '../../wire-protocol/backend/BackendError.js'
 export { Outage, RETRY_DELAY_MIN_MS, RETRY_DELAY_MAX_MS } from '../../wire-protocol/backend/Outage.js'
 export { HeardSenders, type MessageId } from '../../wire-protocol/backend/HeardSenders.js'
 export type { BackendSubscription, SourceRules } from '../../wire-protocol/backend/SharedSubscriptions.js'

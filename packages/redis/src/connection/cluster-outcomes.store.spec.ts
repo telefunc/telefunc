@@ -1,13 +1,12 @@
 // What the backend tells of a Cluster's reply that ended a command, on a Cluster of Redis and Valkey, a primary, its
 // replica and a spare primary, through an app client that follows no redirection (`maxRedirections: 0`), as a user of
 // `+@all`. A script the node refused goes to it with its source the next time, and one it lost goes again.
-import { setTimeout as sleep } from 'node:timers/promises'
 import type { Cluster } from 'ioredis'
 import { afterAll, describe, expect, it } from 'vitest'
 import { Broadcast, config } from 'telefunc'
 import { reaches } from '../../test/acl.js'
 import { appCluster, listed, startCluster, type Forwarder, type Nodes } from '../../test/cluster.js'
-import { forwarder, removeStores, runs, STORES, type Store } from '../../test/stores.js'
+import { forwarder, removeStores, runs, STORES, type Store, until } from '../../test/stores.js'
 import { installRedis } from '../index.js'
 
 // A publish is told at once, as it doesn't wait for the Cluster to take it.
@@ -53,14 +52,12 @@ describe.runIf(runs)("a Cluster's reply that ended a command", () => {
       // The replica takes the primary's slots over, and the app's client still sends their commands to the old primary.
       await nodes.replica.admin.call('CLUSTER', 'FAILOVER')
       const role = async (node: Nodes['primary']) => String(await node.admin.call('ROLE')).split(',')[0]
-      for (
-        let tries = 0;
-        (await role(nodes.replica)) !== 'master' || (await role(nodes.primary)) !== 'slave';
-        tries++
-      ) {
-        if (tries > 800) throw new Error(`${store.name}: the replica never took over`)
-        await sleep(25)
-      }
+      // The old primary can still reply CLUSTERDOWN just after the roles change.
+      const ready = await until(async () => {
+        if ((await role(nodes.replica)) !== 'master' || (await role(nodes.primary)) !== 'slave') return false
+        return String(await nodes.primary.admin.call('CLUSTER', 'INFO')).includes('cluster_state:ok')
+      }, 20_000)
+      expect(ready).toBe(true)
       expect(await publishing('moved')).toMatchObject({
         name: 'BackendError',
         code: 'unavailable',

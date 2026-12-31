@@ -23,7 +23,7 @@ import type {
   RoomHead,
   ServerSigns,
   CellSelector,
-  CellsBeside,
+  CellScan,
   CellsRead,
   StoreStep,
   CheckIn,
@@ -122,25 +122,11 @@ class RedisRoomDriver implements RoomDriver {
     })
   }
 
-  async *readCellPages(
-    roomId: string,
-    inc: string,
-    cellPrefix: string,
-    beside: CellsBeside | undefined,
-    read: StoreStep,
-  ): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
+    const scan = { roomId, inc, cellPrefix: prefix, beside, pageSize: this.kit.CELL_PAGE_SIZE }
     let after: string | undefined
     do {
-      const page = await read(() =>
-        this.connection.run(REDIS_COMMANDS.readCellPage, {
-          roomId,
-          inc,
-          cellPrefix,
-          after,
-          pageSize: this.kit.CELL_PAGE_SIZE,
-          beside,
-        }),
-      )
+      const page = await read(() => this.connection.run(REDIS_COMMANDS.readCellPage, { ...scan, after }))
       yield page
       if (page.kind === 'stale-incarnation') return
       after = page.after
@@ -256,7 +242,7 @@ class RedisRoomDriver implements RoomDriver {
     const message = new OutgoingMessage(lossy)
     let keep: Keep | null = null
     let retry: OutgoingMessage | null = null
-    if (this.kit.isMessageLane(target.lane) && lossy === false) {
+    if (this.kit.isMessageLane(target.lane) && !lossy) {
       keep = connection.kept.keep(owned.byteLength)
       retry = message
     }

@@ -132,7 +132,7 @@ class AuthoritySync {
     }
     this.baseline ??= mark
     // A read already running may predate the mark.
-    if (this.covers(mark) === false) await this.pendingRefresh?.catch(() => {})
+    if (!this.covers(mark)) await this.pendingRefresh?.catch(() => {})
     if (!this.covers(mark)) return await this.refreshMembers()
     this.cover(mark)
     this.owner.deliverMissed()

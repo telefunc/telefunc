@@ -43,7 +43,7 @@ for (const { host, version } of stores) {
       })
     }
 
-    it('rejects a send left unanswered past the reconnect timeout with an uncertain outcome', async () => {
+    it('warns that a send left unanswered past the reconnect timeout may have gone out', async () => {
       const proxy = await forwarder()
       proxy.to(host, 5432)
       const route = { key: crypto.randomUUID(), kind: 'text' } as const
@@ -55,7 +55,9 @@ for (const { host, version } of stores) {
         const sent = server.publish(route, 'held')
         await proxy.until(() => proxy.waiting('toClient'))
         proxy.to('')
-        await expect(sent).rejects.toMatchObject({ message: expect.stringContaining('may have taken effect') })
+        await expect(sent).rejects.toMatchObject({
+          message: expect.stringContaining('The message may have been sent.'),
+        })
       } finally {
         proxy.close()
       }
@@ -95,7 +97,7 @@ it('releases waiting publishes when a Postgres.js listener stops answering', asy
     proxy.hold('toClient')
     server.subscribe(route, { deliver() {} }, 'waiting')
     await expect(server.publish(route, 'blocked')).rejects.toMatchObject({
-      message: expect.not.stringContaining('may have taken effect'),
+      message: expect.not.stringContaining('The message may have been sent.'),
     })
     proxy.flow('toClient')
     config.broadcast = {}

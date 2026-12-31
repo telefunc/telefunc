@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   BackendError,
   NotRunError,
+  unansweredWrite,
   ChannelOverflowError,
   createDeferred,
   getBroadcastConfig,
@@ -123,21 +124,17 @@ class Sends {
     const args = [this.connection.server, number, frames, String(reconnectTimeout), JSON.stringify(evicted)]
     for (;;) {
       try {
-        const results = await this.connection.query<CommitResult[] | null>(publish, args, true)
-        if (!results)
-          throw new BackendError({
-            code: 'failed',
-            message: 'Postgres lost the answer to this publish. The message may have been sent.',
-          })
+        const results = await this.connection.query<CommitResult[] | null>(publish, args, 'message')
+        if (!results) throw unansweredWrite('message', 'failed', 'Postgres lost the answer to this publish.')
         this.outage = undefined
         this.connection.collectLater()
         return results
       } catch (error) {
         if (!(error instanceof BackendError)) throw error
-        if (error instanceof NotRunError === false) unanswered ??= error
+        if (!(error instanceof NotRunError)) unanswered ??= error
         this.outage ??= new Outage()
         const left = this.outage.expiresAt(madeAt) - performance.now()
-        if (transient(error) === false || reliable === false || left <= 0) throw unanswered ?? error
+        if (!transient(error) || !reliable || left <= 0) throw unanswered ?? error
         await sleep(Math.min(this.outage.nextDelay(), left))
       }
     }

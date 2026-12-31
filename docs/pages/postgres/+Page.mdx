@@ -56,13 +56,16 @@ installPostgres(sql)
 
 ## Errors
 
-While Postgres is unreachable, room calls and reliable broadcasts wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped.
+While Postgres is unreachable, room calls and reliable broadcasts wait for it to come back. When it does,
+subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with
+`lossy: true` can be skipped.
 
 If Postgres crashes, the messages it kept for that are gone. A room or channel that missed some <Link href="/broadcast-config#know-when-messages-were-missed">closes with a `NetworkError`</Link>, and you get it again from your telefunction.
 
 A message holds up to 28 MiB. For more, send a link to the file.
 
-If a call waits too long, it rejects with a `BackendError`. Read <Link href="/redis#errors">`err.code` and `err.message`</Link> to find out what went wrong.
+If a call waits too long, it rejects with a `BackendError`. Read <Link href="/redis#errors">`err.code` and
+`err.message`</Link> to find out what went wrong.
 
 ## See also
 

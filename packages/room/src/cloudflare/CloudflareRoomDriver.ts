@@ -5,7 +5,7 @@ import type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
-  CellsBeside,
+  CellScan,
   CellsRead,
   StoreStep,
   CheckIn,
@@ -45,7 +45,7 @@ import type {
 } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
-  BackendError,
+  unansweredWrite,
   CallNotSent,
   NotRunError,
   isAway,
@@ -85,9 +85,9 @@ class CloudflareRoomDriver implements RoomDriver {
     const message = "Telefunc can't reach the room's Durable Object."
     if (error instanceof CallNotSent && error.reason === 'paused')
       return new NotRunError({ code: 'unavailable', message })
-    if (isAway(error) === false) return error
+    if (!isAway(error)) return error
     if (kind === 'read') return new NotRunError({ code: 'unreachable', message })
-    return new BackendError({ code: 'unreachable', message: message + ' The call may have taken effect.' })
+    return unansweredWrite('call', 'unreachable', message)
   }
 
   hostKey(): string {
@@ -129,13 +129,7 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.readExpiringCells(inc, keys))
   }
 
-  async *readCellPages(
-    roomId: string,
-    inc: string,
-    prefix: string,
-    beside: CellsBeside | undefined,
-    read: StoreStep,
-  ): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
     let cursor: string | undefined
     do {
       const page = await read(() =>

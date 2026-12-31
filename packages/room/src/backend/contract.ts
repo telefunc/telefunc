@@ -7,6 +7,7 @@ export type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
+  CellScan,
   CellSelection,
   CellsBeside,
   CellsRead,
@@ -183,6 +184,7 @@ type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number
  *  turn: a reference the driver follows without decoding a cell. */
 type CellsBeside = { of: string; reference: string; target: string }
 
+type CellScan = { roomId: string; inc: string; prefix: string; beside?: CellsBeside }
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
 type CellSelection = ({ kind: 'keys'; keys: string[] } | { kind: 'prefix'; prefix: string }) & {
   beside: CellsBeside | undefined
@@ -436,13 +438,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *    every key returned before the write. Any other key written or removed
    *    during the read may or may not come.
    *  - A `stale-incarnation` page is the last. */
-  readCellPages(
-    roomId: string,
-    inc: string,
-    prefix: string,
-    beside: CellsBeside | undefined,
-    read: StoreStep,
-  ): AsyncIterable<CellsRead>
+  readCellPages(scan: CellScan, read: StoreStep): AsyncIterable<CellsRead>
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult>
   /** Runs `operation`'s plan while `inc` is open, and applies the writes
    *  of the run it validates:

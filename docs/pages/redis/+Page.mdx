@@ -88,7 +88,9 @@ installRedis(redis, { prefix: 'tf:' })
 
 ## Errors
 
-While Redis is unreachable, room calls and reliable broadcasts wait for it to come back. When it does, subscribers catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true` can be skipped. To keep rooms and messages when Redis restarts, set `appendonly yes` in Redis.
+While Redis is unreachable, room calls and reliable broadcasts wait for it to come back. When it does, subscribers
+catch up within the <Link href="/broadcast-config">time and memory limits</Link>. Messages sent with `lossy: true`
+can be skipped. To keep rooms and messages when Redis restarts, set `appendonly yes` in Redis.
 
 A message holds up to 28 MiB. For more, send a link to the file.
 
@@ -102,7 +104,7 @@ import { Broadcast, BackendError } from 'telefunc'
 try {
   await Broadcast.publish('chat', { text: 'hello' })
 } catch (err) {
-  if (err instanceof BackendError === false) throw err
+  if (!(err instanceof BackendError)) throw err
   console.error(err.code, err.message)
 }
 ```

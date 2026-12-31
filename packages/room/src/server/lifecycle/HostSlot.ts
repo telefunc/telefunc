@@ -121,8 +121,12 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   }
 
   protected take(gone: string | null, store = getRoomPlane().direct): Promise<void> {
-    this.taking ??= this.takeOnce(store, gone)
-    return this.taking
+    return store.run('write', async () => {
+      if (this.taking) return this.taking
+      if (this.run || !this.standsBy || this.replica.model.closed) return
+      this.taking = this.takeOnce(store, gone)
+      return this.taking
+    })
   }
 
   private async takeOnce(store: RoomStore, gone: string | null): Promise<void> {

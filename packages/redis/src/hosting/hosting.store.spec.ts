@@ -194,7 +194,7 @@ describe.runIf(runs)('a member joined under a lease the reader’s lease scan mi
         this: RedisRoomDriver,
         ...read: Parameters<RedisRoomDriver['readCellPages']>
       ): AsyncGenerator<CellsRead> {
-        const [roomId, , prefix] = read
+        const { roomId, prefix } = read[0]
         if (roomId === id && prefix === 'm:' && holding) {
           holding = false
           await held.promise

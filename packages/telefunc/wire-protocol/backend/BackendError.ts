@@ -1,4 +1,4 @@
-export { BackendError, NotRunError }
+export { BackendError, NotRunError, unansweredWrite }
 export type { BackendErrorCode }
 
 import { markErrorClass } from '../../shared/markErrorClass.js'
@@ -26,6 +26,11 @@ class BackendError extends Error {
   }
 }
 markErrorClass(BackendError, 'BackendError')
+
+function unansweredWrite(kind: 'call' | 'message', code: BackendErrorCode, message: string): BackendError {
+  if (kind === 'message') return new BackendError({ code, message: message + ' The message may have been sent.' })
+  return new BackendError({ code, message: message + ' The call may have taken effect.' })
+}
 
 // The store didn't run the call, so it can go again.
 class NotRunError extends BackendError {}

@@ -47,7 +47,7 @@ class RoomReads {
   }
 
   readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside) {
-    return this.driver.readCellPages(roomId, inc, prefix, beside, (page) => this.run('read', page))
+    return this.driver.readCellPages({ roomId, inc, prefix, beside }, (page) => this.run('read', page))
   }
 
   listRetained(roomId: string, inc: string, of?: RetainedOf) {

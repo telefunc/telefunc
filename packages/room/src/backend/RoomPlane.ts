@@ -27,7 +27,7 @@ const laneSources: SourceRules<RoomSubscriptionSource> = {
 class RoomPlane {
   private readonly driver: RoomDriver
   readonly sends = new OrderedSends()
-  /** Background work keeps its own schedule. */
+  // Heartbeats and sweeps try each step once and come back on their own schedule.
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
   readonly signs: ServerSigns | undefined
@@ -58,7 +58,7 @@ class RoomPlane {
     return this.driver.serverName?.() ?? crypto.randomUUID()
   }
 
-  /** Each public call shares one wait across its steps. */
+  // A public call waits for the store to come back, with one timeout for all its steps.
   call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
     return work(new RoomStore(this.driver, whileAway(this.driver, 'wait')))
   }

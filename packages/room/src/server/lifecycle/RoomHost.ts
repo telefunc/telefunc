@@ -34,9 +34,9 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     const isFirst = this.standingBy === null
     this.standFor({ handle, run })
     try {
-      if (this.taking !== null) await this.taking
-      else if (this.run === null && (isFirst || this.isVacant))
+      if (this.taking || (!this.run && (isFirst || this.isVacant))) {
         await getRoomPlane().call((store) => this.take(null, store))
+      }
     } catch (error) {
       if (this.isFor(handle)) this.withdraw()
       throw error

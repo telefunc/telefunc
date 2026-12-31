@@ -6,7 +6,7 @@ export {
   assertCommittable,
   PUBLISH_MAX_BYTES,
 }
-export type { CommitInput, Invocation, KeptAfter, KeptLane, RedisCommand }
+export type { CommitInput, Invocation, KeptAfter, KeptLane, RedisCommand, RedisWrite }
 
 // Every Lua script and the one command table that registers and invokes them.
 
@@ -1498,6 +1498,8 @@ type Invocation = {
   message?: OutgoingMessage | undefined
 }
 
+type RedisWrite = false | 'call' | 'message'
+
 /** One script: whether it writes, its KEYS and ARGV for a call, and its reply
  *  decoded. `numberOfKeys` is how many KEYS every call gives, `null` where a call's
  *  own input decides; `binaryReply` reads bulk strings as Buffers; a start read's
@@ -1508,7 +1510,7 @@ type RedisCommand<Input, Output> = {
   /** The same script for several messages in one call (`packedLua()`). */
   readonly packed?: StoreScript
   /** It may write: a failure that Redis doesn't prove came before it ran may have taken effect. */
-  readonly writes: boolean
+  readonly writes: RedisWrite
   readonly numberOfKeys: number | null
   readonly binaryReply?: true
   readonly formerScript?: StoreScript
@@ -1635,7 +1637,7 @@ type OperationOutcome =
 
 const REDIS_COMMANDS = {
   publish: command({
-    writes: true,
+    writes: 'message',
     script: scriptOf(PUBLISH_LUA),
     packed: scriptOf(packedLua(PUBLISH_LUA)),
     numberOfKeys: 4,
@@ -1657,7 +1659,7 @@ const REDIS_COMMANDS = {
     },
   }),
   headExchange: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(HEAD_EXCHANGE_LUA),
     numberOfKeys: null,
     invoke: (
@@ -1717,7 +1719,7 @@ const REDIS_COMMANDS = {
     parse: (reply): CellsRead => cellsRead(reply),
   }),
   checkIn: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(CHECK_IN_LUA),
     numberOfKeys: 7,
     binaryReply: true,
@@ -1888,7 +1890,7 @@ const REDIS_COMMANDS = {
   }),
   broadcastStart: command({
     // It sets the key's mark where none is; as a former master's read, it writes nothing.
-    writes: true,
+    writes: 'call',
     ...startRead(BROADCAST_START_LUA),
     numberOfKeys: 1,
     binaryReply: true,
@@ -1930,7 +1932,7 @@ const REDIS_COMMANDS = {
     parse: (reply): Buffer[] => bytesList(reply),
   }),
   dropPage: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(DROP_PAGE_LUA),
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, keys, kit }: RoomInc & { keys: readonly string[]; kit: RoomPlaneKit }) => {
@@ -1953,7 +1955,7 @@ const REDIS_COMMANDS = {
     parse: (reply) => reply === 1,
   }),
   dropIncarnation: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(DROP_INCARNATION_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, inc }: RoomInc) => ({
@@ -1967,7 +1969,7 @@ const REDIS_COMMANDS = {
     parse: (reply) => reply === 1,
   }),
   cellsExchange: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(CELLS_EXCHANGE_LUA),
     numberOfKeys: 7,
     invoke: (prefix, { roomId, inc, exchange }: RoomInc & { exchange: CellsExchange }) => {
@@ -1997,7 +1999,7 @@ const REDIS_COMMANDS = {
     },
   }),
   commit: command({
-    writes: true,
+    writes: 'message',
     script: scriptOf(COMMIT_LUA),
     packed: scriptOf(packedLua(COMMIT_LUA)),
     numberOfKeys: Object.keys(COMMIT_KEYS).length,
@@ -2011,7 +2013,7 @@ const REDIS_COMMANDS = {
     },
   }),
   operation: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(OPERATION_LUA),
     numberOfKeys: null,
     invoke: (prefix, { roomId, inc, writes, reads, members, commit, kit }: OperationInput) => {
@@ -2103,7 +2105,7 @@ const REDIS_COMMANDS = {
     },
   }),
   directoryPut: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(DIRECTORY_PUT_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing, checkAt, minDelayMs }: DirectoryPutInput) => {
@@ -2117,7 +2119,7 @@ const REDIS_COMMANDS = {
     parse: () => {},
   }),
   directoryDelete: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(DIRECTORY_DELETE_LUA),
     numberOfKeys: 3,
     invoke: (prefix, { roomId, listing }: { roomId: string; listing: string }) => ({
@@ -2127,7 +2129,7 @@ const REDIS_COMMANDS = {
     parse: () => {},
   }),
   serverSigns: command({
-    writes: true,
+    writes: 'call',
     script: scriptOf(SERVER_SIGNS_LUA),
     numberOfKeys: null,
     invoke: (prefix, { own, signMs, servers }: ServerSignsInput) => ({

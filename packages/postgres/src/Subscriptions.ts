@@ -102,7 +102,7 @@ class Attempt extends DriverAttempt {
   }
 
   private failDeliveries(): void {
-    for (const delivery of this.deliveries.values()) delivery.reject(failure(null, true))
+    for (const delivery of this.deliveries.values()) delivery.reject(failure(null, 'message'))
     this.deliveries.clear()
   }
 

@@ -1,6 +1,13 @@
 export { Connection, failure, transient }
 
-import { BackendError, NotRunError, createDeferred, raceTimeout, unrefTimer } from 'telefunc/__internal'
+import {
+  BackendError,
+  NotRunError,
+  unansweredWrite,
+  createDeferred,
+  raceTimeout,
+  unrefTimer,
+} from 'telefunc/__internal'
 import { usageError } from './assert.js'
 import type { Clients, Session } from './clients.js'
 import { schema } from './schema.js'
@@ -9,7 +16,7 @@ const DIRECT =
   'Postgres notifications did not arrive. Pass a direct database address to installPostgres(). ' +
   'Avoid transaction pooling, including Supabase port 6543 and Neon hosts with -pooler.'
 
-function failure(error: unknown, writing = false): BackendError {
+function failure(error: unknown, writing?: 'call' | 'message'): BackendError {
   if (error instanceof BackendError) return error
   let code = ''
   if (error instanceof Error && 'code' in error) code = String(error.code)
@@ -38,7 +45,7 @@ function failure(error: unknown, writing = false): BackendError {
   }
   const message = "Telefunc can't reach Postgres."
   if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') {
-    return new BackendError({ code: 'unreachable', message: message + ' The call may have taken effect.' })
+    return unansweredWrite(writing, 'unreachable', message)
   }
   return new NotRunError({ code: 'unreachable', message })
 }
@@ -62,7 +69,7 @@ class Connection {
 
   constructor(private readonly clients: Clients) {}
 
-  async query<T>(statement: string, args: (string | null)[] = [], writing = false): Promise<T> {
+  async query<T>(statement: string, args: (string | null)[] = [], writing?: 'call' | 'message'): Promise<T> {
     if (!this.installed) await this.open()
     const pool = await this.commands()
     try {
@@ -78,7 +85,7 @@ class Connection {
     try {
       await pool.execute(statement, args)
     } catch (error) {
-      throw failure(error, true)
+      throw failure(error, 'call')
     }
   }
 

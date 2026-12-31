@@ -29,8 +29,8 @@ async function closePart(id: string, name: string): Promise<void> {
       await store.savePart(call, { id, inc: config.inc }, name)
       await store.closePart(call, { id, inc: config.inc }, name)
     } catch (error) {
-      // A room that closed took its parts with it
-      if (isRoomError(error) === false) throw error
+      // A room that closed took its parts with it.
+      if (!isRoomError(error)) throw error
     }
   })
 }

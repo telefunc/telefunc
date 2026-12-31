@@ -23,7 +23,7 @@ import { LostConnections } from './LostConnections.js'
 import type { OutgoingMessage } from '../ordering/messageId.js'
 import type { RawCommand } from '../commands/rawCommands.js'
 import { redisFailure } from './redisFailure.js'
-import type { Invocation, RedisCommand } from '../commands/commands.js'
+import type { Invocation, RedisCommand, RedisWrite } from '../commands/commands.js'
 import { list } from '../commands/replies.js'
 import { RedisSubscriptions } from '../subscriptions/RedisSubscriptions.js'
 import { WaitingSends } from '../sending/WaitingSends.js'
@@ -125,7 +125,7 @@ class RedisConnection {
    *  dispatch proves of a request that `writes`, or can't (`redisFailure()`). A
    *  socket that lost a script (SCRIPT FLUSH) answers NOSCRIPT before running
    *  it, and the request goes once more. */
-  private async dispatch(writes: boolean, request: () => StoreRequest): Promise<unknown> {
+  private async dispatch(writes: RedisWrite, request: () => StoreRequest): Promise<unknown> {
     // A failure here says it wrote nothing: it was never handed over.
     if (!this.isReady) await this.nextReady()
     const client = this.commands
@@ -137,7 +137,7 @@ class RedisConnection {
         return sendRequest(client, sent)
       })
     } catch (error) {
-      throw redisFailure(error, client, writes && sent.mayHaveRun(error))
+      throw redisFailure(error, client, sent.mayHaveRun(error) && writes)
     }
   }
 
@@ -235,9 +235,9 @@ class RedisConnection {
     }
     const args = [String(keys.length), ...keys, ...argv]
     const client = this.commands
-    const answers = list(await this.dispatch(true, () => new StoreRequest(packed, args, false, messages)))
+    const answers = list(await this.dispatch(command.writes, () => new StoreRequest(packed, args, false, messages)))
     return answers.map((answer) => {
-      if (isReplyError(answer)) return redisFailure(answer, client, true)
+      if (isReplyError(answer)) return redisFailure(answer, client, command.writes)
       return answer
     })
   }

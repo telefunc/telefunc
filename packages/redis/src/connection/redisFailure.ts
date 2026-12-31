@@ -2,7 +2,8 @@
 // `BackendError`, in one ordered table.
 export { redisFailure, isRefusal, isLoginRefusal, isAway, orderRecordRefusal, staleStart }
 
-import { BackendError, NotRunError } from 'telefunc/__internal'
+import { BackendError, NotRunError, unansweredWrite } from 'telefunc/__internal'
+import type { RedisWrite } from '../commands/commands.js'
 import { isBug } from '../assert.js'
 import { globalObject } from '../globalObject.js'
 import {
@@ -124,7 +125,7 @@ const CONNECTION_CODE = /^E[A-Z]+$/
  *  nested error. A command that can't write changed nothing; one that may write didn't
  *  run only where ioredis never wrote it or the reply proves it. An error the backend's
  *  own `assert()` threw passes as it is, and so does one this made. */
-function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unknown {
+function redisFailure(error: unknown, redis: RedisClient, writes: RedisWrite): unknown {
   if (error instanceof BackendError || isBug(error)) return error
   if (error instanceof ClusterNodesFailed) {
     const refusal = clusterRefusal(error, redis, writes)
@@ -144,7 +145,7 @@ function redisFailure(error: unknown, redis: RedisClient, writes: boolean): unkn
 
 /** A refusal stands for the Cluster once every node it tried refused: a node that is only
  *  unreachable may let the backend in once it is back. */
-function clusterRefusal(error: ClusterNodesFailed, redis: RedisClient, writes: boolean): unknown {
+function clusterRefusal(error: ClusterNodesFailed, redis: RedisClient, writes: RedisWrite): unknown {
   const failures = error.nodeErrors.map((nodeError) => redisFailure(nodeError, redis, writes))
   const [first] = failures
   if (first === undefined || !failures.every(isRefusal)) return undefined
@@ -178,7 +179,7 @@ function clusterGaveUp(last: string, redis: RedisClient): BackendError | null {
 }
 
 /** A command Redis didn't answer: it timed out, or the connection failed. */
-function unreachable(error: unknown, redis: RedisClient, writes: boolean): BackendError {
+function unreachable(error: unknown, redis: RedisClient, writes: RedisWrite): BackendError {
   const where = addressOf(redis)
   if (isTimedOut(error)) {
     return commandFailure(writes, false, {
@@ -198,7 +199,7 @@ function unreachable(error: unknown, redis: RedisClient, writes: boolean): Backe
 }
 
 /** A command Redis answered with an error reply, `message`. */
-function replyFailure(message: string, redis: RedisClient, writes: boolean): BackendError {
+function replyFailure(message: string, redis: RedisClient, writes: RedisWrite): BackendError {
   const where = addressOf(redis)
   const info = TF_INFO.exec(message)?.[1]
   if (info !== undefined) {
@@ -259,9 +260,9 @@ function guardRefusal(word: string, where: string): BackendError {
   return failure
 }
 
-function commandFailure(writes: boolean, refused: boolean, details: { code: Code; message: string }): BackendError {
-  if (writes === false || refused) return new NotRunError(details)
-  return new BackendError({ code: details.code, message: details.message + '. The call may have taken effect.' })
+function commandFailure(writes: RedisWrite, refused: boolean, details: { code: Code; message: string }): BackendError {
+  if (!writes || refused) return new NotRunError(details)
+  return unansweredWrite(writes, details.code, details.message + '.')
 }
 
 /** A record at `key`, read for a subscription's start, that the backend can't go

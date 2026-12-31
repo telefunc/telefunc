@@ -406,7 +406,7 @@ async function removedMeanwhile(
     ...args
   ) {
     yield* readCellPages.apply(this, args)
-    const [, , prefix] = args
+    const { prefix } = args[0]
     const tab = [visible.id, hidden.id].find((tabId) => prefix.endsWith(`${tabId}:`))
     if (tab === undefined) return
     metaRead.add(tab)

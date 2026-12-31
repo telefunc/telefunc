@@ -48,7 +48,7 @@ function told(error: unknown) {
   return {
     name: error.name,
     code: 'code' in error ? String(error.code) : 'none',
-    uncertain: error.message.includes('may have taken effect'),
+    uncertain: error.message.endsWith('The call may have taken effect.'),
   }
 }
 
@@ -60,7 +60,7 @@ async function holdsACommand(admin: Redis): Promise<boolean> {
 
 /** Runs the backend's commands as they come, but the first one that `drops` picks: before it is sent, `drop` runs. */
 function droppingAt(
-  drops: (command: { writes: boolean }) => boolean,
+  drops: (command: RedisCommand<never, unknown>) => boolean,
   drop: (connection: RedisConnection) => Promise<unknown>,
 ) {
   const { run } = RedisConnection.prototype
@@ -105,7 +105,7 @@ describe.runIf(runs)('a call whose connection to the store drops', () => {
         let heldAtTheStore = false
         // The write is sent while the store holds every write; the store drops the app's connections while it holds it.
         droppingAt(
-          (command) => command.writes,
+          (command) => command.writes === 'call',
           async () => {
             await admin.call('CLIENT', 'PAUSE', '30000', 'WRITE')
           },
@@ -142,7 +142,7 @@ describe.runIf(runs)('a publish whose connection to the store drops', () => {
           let meanwhile: Promise<{ seq: number }>[]
           if (point === 'before it is sent') {
             droppingAt(
-              ({ writes }) => writes,
+              ({ writes }) => writes === 'message',
               async (connection) => connection.client.disconnect(true),
             )
             meanwhile = [publish('first'), publish('second')]

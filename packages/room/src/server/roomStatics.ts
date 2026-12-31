@@ -138,9 +138,7 @@ async function getRoom(id: string, tail: boolean): Promise<Room | null> {
   })
 }
 
-/** A handle on this process's view of the room, with its members: a held view catches up
- *  unless it is current; a new one reads the roster and the meta. Its reads and writes
- *  are steps of the call `store` is of. */
+// An existing view catches up as needed. A new one reads both the roster and the room's meta.
 async function openRoom(store: RoomStore, incarnation: RoomIncarnation & RoomConfigRecord): Promise<ServerRoom> {
   const { id } = incarnation
   const held = RoomReplica.of(incarnation.inc)
@@ -264,7 +262,7 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
   }
 }
 
-// A failed cleanup stays pending for the next meta write.
+// The new meta is already saved. A failed cleanup must leave the write successful.
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
   const { inc, dropLeft } = await getRoomPlane().call(async (store) => {
     const room = await requireRoom(store, id)
@@ -316,9 +314,7 @@ async function closeWithParts(store: RoomStore, room: RoomIncarnationId): Promis
   }
 }
 
-/** Its reads and writes, a reap of a lapsed lease among them, are steps of the call
- *  `store` is of. The call's `checkBeforeWriting` runs on the members it reads, before it
- *  writes (`reapAndReadMembersById`). */
+// Check the members before the lookup can write anything, even to clean up a lapsed lease.
 async function resolveParticipantRef(
   store: RoomStore,
   incarnation: RoomIncarnation,

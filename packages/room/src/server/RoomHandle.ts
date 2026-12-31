@@ -228,7 +228,6 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     const { actor, id, req } = call
     switch (req.__r) {
       case 'req-leave':
-        await this.writes.finish(id)
         return await this.removeMember(id, { type: 'left' })
       case 'req-set-meta':
         return await this.writes.writeMetaInOrder(call, { replace: req.meta })
@@ -263,6 +262,8 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
+    await this.writes.waitForWrites(id)
+    if (this.model.closed) return
     const member = this.departing(id)
     await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
     this.tellLeave(id, cause)

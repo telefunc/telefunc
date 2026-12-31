@@ -96,7 +96,7 @@ type PublishInput = ({ kind: 'text' } & TextPublish) | ({ kind: 'framed' } & Fra
 /** A member's writes through one handle: a page's passes its rule, then each carries its sender's
  *  stamp, commits its cells with its event in one exchange, then runs its after-hook. */
 class RoomWrites {
-  private readonly running = new Map<string, Set<Promise<unknown>>>()
+  private readonly pendingWrites = new Map<string, Set<Promise<unknown>>>()
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
    *  its meta writes, and its lane key for a binary lane. */
   private readonly publishTurns = new Map<string, Promise<void>>()
@@ -140,7 +140,7 @@ class RoomWrites {
       this.replica.applyControl(event)
       return update
     })
-    return this.track(id, writing)
+    return this.writeBeforeLeave(id, writing)
   }
 
   async publishText(publish: TextPublish): Promise<ChannelPublishAck> {
@@ -172,26 +172,25 @@ class RoomWrites {
    *  after-hook runs once it answered. */
   private async publish(input: PublishInput): Promise<ChannelPublishAck> {
     const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
-    const publishing = this.inCallOrder(key, (sent) =>
-      getRoomPlane().call(async (store) => {
-        const { sender, stamp } = await this.admitPublish(input.actor, from, message, track)
-        let payload: Uint8Array
-        if (input.kind === 'text') {
-          const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
-          payload = encodeRoomRecord(envelope)
-        } else {
-          const admitted = this.replica.admitTrack(from, input.frame.track)
-          if (admitted !== null) await admitted
-          payload = input.framed
-        }
-        const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
-        const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
-        const committing = this.commit(store, target, payload, opts)
-        sent()
-        return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
-      }),
-    )
-    const { sender, commit } = await this.track(from, publishing)
+    const publishing = this.inCallOrder(key, async (sent) => {
+      const { sender, stamp } = await this.admitPublish(input.actor, from, message, track)
+      let payload: Uint8Array
+      if (input.kind === 'text') {
+        const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
+        payload = encodeRoomRecord(envelope)
+      } else {
+        const admitted = this.replica.admitTrack(from, input.frame.track)
+        if (admitted !== null) await admitted
+        payload = input.framed
+      }
+      const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
+      const opts = { retain, lossy, owner: from, required: hostedMembers([from], this.claims) }
+      // There is no lookup here. The transport alone retries the message with its original id.
+      const committing = this.commit(getRoomPlane().direct, target, payload, opts)
+      sent()
+      return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
+    })
+    const { sender, commit } = await this.writeBeforeLeave(from, publishing)
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
     const onAfterPublish = this.owner.permissions?.onAfterPublish
     // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
@@ -214,21 +213,19 @@ class RoomWrites {
   }
 
   // Leave waits for commits. A hook or a private reply can itself depend on leave.
-  async finish(id: string): Promise<void> {
-    const running = this.running.get(id)
-    if (running) await Promise.allSettled(running)
+  async waitForWrites(id: string): Promise<void> {
+    const writes = this.pendingWrites.get(id)
+    if (writes) await Promise.allSettled(writes)
   }
 
-  private async track<T>(id: string, call: Promise<T>): Promise<T> {
-    // A host hands over its claim. The store refuses any late write from the old host.
-    if (id === this.incarnation.inc) return call
-    const running = getOrCreate(this.running, id, () => new Set())
-    running.add(call)
+  private async writeBeforeLeave<T>(id: string, call: Promise<T>): Promise<T> {
+    const writes = getOrCreate(this.pendingWrites, id, () => new Set())
+    writes.add(call)
     try {
       return await call
     } finally {
-      running.delete(call)
-      if (running.size === 0) this.running.delete(id)
+      writes.delete(call)
+      if (writes.size === 0) this.pendingWrites.delete(id)
     }
   }
 
@@ -329,16 +326,12 @@ class RoomWrites {
     await this.publishDm(dm)
   }
 
-  /** One call: the DM, its wait for the recipient's reply, and at the
-   *  wait's timeout the reply's read. */
   private async sendDmAck(dm: DmInput): Promise<unknown> {
     const { from, to } = dm
     const ackId = crypto.randomUUID()
     const acks = this.acks
     const reply = new Promise<RoomResult>((settle) => acks.add(ackId, { from, to, settle }))
     return await getRoomPlane().call(async (store) => {
-      // Bounds the wait nothing else settles: a lost reply frame, or a
-      // recipient that never handled the DM.
       const key = { sender: from, ackId }
       const timer = unrefTimer(setTimeout(() => void this.settleTimedOut(store, key), ROOM_DM_ACK_TIMEOUT_MS))
       try {
@@ -355,9 +348,7 @@ class RoomWrites {
     })
   }
 
-  /** The recipient stores its reply before committing its frame, so a reply whose frame
-   *  was lost is still read, in the call `store` is of. The call settles before the
-   *  stored reply's delete, which is cleanup. */
+  // The recipient stores its reply before sending it, so a lost frame can still be read.
   private async settleTimedOut(store: RoomStore, key: DmReplyKey): Promise<void> {
     let stored: RoomResult | null
     try {
@@ -375,15 +366,14 @@ class RoomWrites {
     return await getRoomPlane().call((store) => this.publishDmIn(store, dm))
   }
 
-  /** The DM as steps of the call `store` is of. Its commit refuses one over the size, and one
-   *  to a member that isn't in the room, so only a rule or a hook has the recipient looked up. */
+  // Only a rule or hook needs the recipient. The commit itself checks membership and size.
   private async publishDmIn(store: RoomStore, input: DmInput): Promise<RoomSendReceipt> {
-    const { info, after } = await this.track(input.from, this.prepareDm(store, input))
+    const { info, after } = await this.writeBeforeLeave(input.from, this.sendToRecipient(store, input))
     if (after) await runAfterHook(after)
     return info
   }
 
-  private async prepareDm(store: RoomStore, input: DmInput) {
+  private async sendToRecipient(store: RoomStore, input: DmInput) {
     const { actor, from, to, data, ackId, field } = input
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
     const rule = pageRule(this.owner, 'send', actor)
@@ -394,9 +384,7 @@ class RoomWrites {
     const envelope: RoomDmEnvelope = { __r: 'dm', to, from, ...this.stampedSender(from, sender), data }
     if (ackId) envelope.ackId = ackId
     if (field !== undefined) envelope.field = field
-    if (rule === null && onAfterSend === undefined) {
-      return { info: await this.commitDm(store, envelope), after: undefined }
-    }
+    if (!rule && !onAfterSend) return { info: await this.commitDm(store, envelope), after: undefined }
     // Its size is checked before the lookup, whose reap may write, and before the rule.
     const { lane } = inboxOf(this.incarnation.id, this.incarnation.inc, to)
     const payload = encodeRoomRecord(envelope)
@@ -405,8 +393,7 @@ class RoomWrites {
       if (!target) throw participantGoneError(to)
       if (rule !== null) await rule(sender, target, data)
       const info = await this.commitDm(store, envelope)
-      const after = () => onAfterSend?.(sender, target, data, info)
-      return { info, after }
+      return { info, after: () => onAfterSend?.(sender, target, data, info) }
     }
     const entry = this.replica.model.entry(to)
     if (entry) return await send(senderSnapshot(to, entry.meta.object, entry.identity))
@@ -449,8 +436,6 @@ class RoomWrites {
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
   }
 
-  /** A member the view doesn't list. The reads and writes, a reap of a lapsed lease among
-   *  them, are steps of the call `store` is of. */
   private async readMember(id: string, store: RoomStore): Promise<Sender | null> {
     const [member] = await reapAndReadMembersById(store, this.incarnation, [id])
     if (member === undefined) return null

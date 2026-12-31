@@ -4,6 +4,7 @@ import type {
   CellCounter,
   CellsExchange,
   CellsExchangeResult,
+  CellScan,
   CellsBeside,
   CellsRead,
   StoreStep,
@@ -132,7 +133,7 @@ class PostgresRoomDriver implements RoomDriver {
     >(
       'select telefunc.exchange_head($1, $2::text::jsonb, $3::text::jsonb, $4) as value',
       [room, JSON.stringify(expected), JSON.stringify({ ...next, head }), route],
-      true,
+      'call',
     )
     if (result.kind === 'conflict') return { kind: 'conflict', current: result.current && headOf(result.current) }
     if (next.ttlMs !== undefined) this.connection.collectLater(next.ttlMs)
@@ -144,7 +145,7 @@ class PostgresRoomDriver implements RoomDriver {
     const result = await this.connection.query<(Checked & { kind: 'checked-in' }) | StaleIncarnation>(
       'select telefunc.check_in($1, $2, $3::text::jsonb) as value',
       [encodeURIComponent(roomId), inc, JSON.stringify({ ...request, keep })],
-      true,
+      'call',
     )
     if (result.kind === 'stale-incarnation') return result
     const cells = new Map(result.cells.map(([key, bytes]) => [key, decode(bytes)]))
@@ -190,13 +191,7 @@ class PostgresRoomDriver implements RoomDriver {
     return read
   }
 
-  async *readCellPages(
-    roomId: string,
-    inc: string,
-    prefix: string,
-    beside: CellsBeside | undefined,
-    read: StoreStep,
-  ): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
     const limit = this.kit.CELL_PAGE_SIZE
     let after: string | undefined
     do {
@@ -264,7 +259,7 @@ class PostgresRoomDriver implements RoomDriver {
     const result = await this.connection.query<Result>(
       'select telefunc.apply($1, $2, $3::text::jsonb) as value',
       [encodeURIComponent(roomId), inc, JSON.stringify({ ...plan, mutations })],
-      true,
+      'call',
     )
     if (result.kind !== 'done') return result
     this.connection.collectLater()
