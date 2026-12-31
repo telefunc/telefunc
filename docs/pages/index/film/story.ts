@@ -13,7 +13,7 @@ import {
   type Person,
   type Scene,
   cards,
-  getRows,
+  getSlotOf,
 } from './scene'
 import { clamp, glide, lerp, spring, typed } from './time'
 import { burst, createTrail, space, spark } from './trail'
@@ -120,13 +120,14 @@ function getFilmScene(time: number, viewer: Person): Scene {
   const opened = getOpened(time, viewer)
   // The other one's pointer only shows where both are
   const together = 1 - Math.abs(opened - getOpened(time, other))
+  const ai = getAi(getVisible(time, BEN, viewer))
   const otherPointer = getPointer(time - LAG, other)
   return {
     viewer,
     cards: getCards(time, viewer),
     open: { id: 'notes', progress: opened },
     text: getText(time, viewer),
-    ai: { ...getAi(getVisible(time, BEN, viewer)), isPressed: viewer === BEN && getAi(time).isPressed },
+    ai: { ...ai, isPressed: viewer === BEN && ai.isPressed },
     signUps: getSignUps(time),
     pointers: [{ ...otherPointer, opacity: otherPointer.opacity * together }, getPointer(time, viewer)],
   }
@@ -176,8 +177,8 @@ function getCard(time: number, viewer: Person, id: CardId) {
 }
 
 function getPlace(order: Order, id: CardId) {
-  const slot = getRows(order).find((other) => other.id === id)
-  return getSlot(slot?.column ?? 0, slot?.row ?? 0)
+  const { column, row } = getSlotOf(order, id)
+  return getSlot(column, row)
 }
 
 function getPointer(time: number, person: Person) {

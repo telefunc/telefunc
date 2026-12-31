@@ -1,4 +1,4 @@
-export { BEN, MIA, people, cards, ANSWER, bars, OPENING, getRows }
+export { BEN, MIA, people, cards, ANSWER, bars, OPENING, getRows, getSlotOf }
 export type { Person, CardId, Order, Scene, Caret, Pointer }
 
 import type { Point } from './places'
@@ -49,4 +49,9 @@ type Scene = {
 
 function getRows(order: Order) {
   return order.flatMap((column, i) => column.map((id, row) => ({ id, column: i, row })))
+}
+
+function getSlotOf(order: Order, id: CardId) {
+  const column = order.findIndex((column) => column.includes(id))
+  return { column, row: order[column].indexOf(id) }
 }

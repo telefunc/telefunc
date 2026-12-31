@@ -2,7 +2,7 @@ export { Hand }
 
 import type { Signal } from '../arrows/picture'
 import { type Point, ROWS, getNearestSlot, getSlot, inCard, keepInside, places, toPixels } from './places'
-import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
+import { BEN, type CardId, MIA, OPENING, type Order, type Person, type Scene, cards, getRows, getSlotOf } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'
 import { clamp } from './time'
 import { burst, createTrail, space, spark } from './trail'
@@ -135,20 +135,15 @@ class Hand {
 
   /** Moves a card by columns and rows, for the keyboard */
   push(person: Person, id: CardId, columns: number, rows: number) {
-    const { column, row } = this.getSlotOf(id)
+    const { column, row } = getSlotOf(this.order, id)
     const { x, y } = toPixels(getSlot(column + columns, row + rows), this.width)
     this.put(id, x, y)
     this.land(person, id)
   }
 
-  private getSlotOf(id: CardId) {
-    const column = this.order.findIndex((column) => column.includes(id))
-    return { column, row: this.order[column].indexOf(id) }
-  }
-
   private land(person: Person, id: CardId) {
     this.landed = { person, id, at: this.time }
-    const { column, row } = this.getSlotOf(id)
+    const { column, row } = getSlotOf(this.order, id)
     this.send([burst(this.time, person, inCard(column, row))])
   }
 
