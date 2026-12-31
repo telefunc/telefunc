@@ -1,4 +1,8 @@
-// `?theme=` of a page that embeds the board. Without it, the board follows the system.
-document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') ?? ''
-// Where Excalidraw loads its fonts from
+{
+  let theme = new URLSearchParams(location.search).get('theme')
+  try {
+    theme ??= localStorage.getItem('theme')
+  } catch {}
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+}
 window.EXCALIDRAW_ASSET_PATH = '/excalidraw/'

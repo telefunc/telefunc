@@ -1,44 +1,41 @@
 export { glidePointers }
 
 import type { Collaborator, SocketId } from '@excalidraw/excalidraw/types'
+import { glide } from './glide'
 
 type Collaborators = Map<SocketId, Collaborator>
-
-/** How much of the way a pointer goes in a frame */
-const STEP = 0.4
 
 /** Moves people's pointers at display rate, as their positions arrive about 30 times a second. */
 function glidePointers(show: (collaborators: Collaborators) => void) {
   let target: Collaborators = new Map()
   let shown: Collaborators = new Map()
-  let frame: number | undefined
+  const motion = glide(step)
 
-  function step() {
-    frame = undefined
+  function step(share: number) {
+    let moving = false
     const next: Collaborators = new Map()
     for (const [id, person] of target) {
       const from = shown.get(id)?.pointer
       const to = person.pointer
-      if (!from || !to || Math.hypot(to.x - from.x, to.y - from.y) < 0.5) {
+      if (share === 1 || from === undefined || to === undefined || Math.hypot(to.x - from.x, to.y - from.y) < 0.5) {
         next.set(id, person)
         continue
       }
-      const x = from.x + (to.x - from.x) * STEP
-      const y = from.y + (to.y - from.y) * STEP
+      const x = from.x + (to.x - from.x) * share
+      const y = from.y + (to.y - from.y) * share
       next.set(id, { ...person, pointer: { ...to, x, y } })
-      frame ??= requestAnimationFrame(step)
+      moving = true
     }
     shown = next
     show(next)
+    return moving
   }
 
   return {
     moveTo(collaborators: Collaborators) {
       target = collaborators
-      if (frame === undefined) step()
+      motion.start()
     },
-    stop() {
-      if (frame !== undefined) cancelAnimationFrame(frame)
-    },
+    stop: motion.stop,
   }
 }

@@ -1,7 +1,7 @@
 export { CommandMenu }
 export type { Actions }
 
-import { Check, Code, Eye, EyeOff, Link2, ListChecks, Play, Plus, RotateCcw, Square, SunMoon } from 'lucide-react'
+import { Check, Eye, EyeOff, Link2, ListChecks, Play, Plus, RotateCcw, Square, SunMoon } from 'lucide-react'
 import { useMembers } from './hooks'
 import { PROBLEMS, type Problem } from './problems'
 import type { Session } from './session'
@@ -18,7 +18,6 @@ type Actions = {
   invite: () => void
   switchTheme: () => void
   openAnotherRoom: () => void
-  showSource: () => void
 }
 
 type Props = {
@@ -59,7 +58,7 @@ function CommandMenu({ session, problem, isRunning, followedId, actions, onOpenC
         </CommandGroup>
         <CommandGroup heading="People">
           <CommandItem onSelect={after(actions.invite)}>
-            <Link2 /> Invite someone, or change your name
+            <Link2 /> Share the room or change your name
           </CommandItem>
           {others.map(({ id, meta }) => (
             <CommandItem key={id} value={`Follow ${meta.name} ${id}`} onSelect={after(() => actions.follow(id))}>
@@ -86,9 +85,6 @@ function CommandMenu({ session, problem, isRunning, followedId, actions, onOpenC
           </CommandItem>
           <CommandItem onSelect={after(actions.openAnotherRoom)}>
             <Plus /> Open a new room
-          </CommandItem>
-          <CommandItem onSelect={after(actions.showSource)}>
-            <Code /> Show the source code of this demo
           </CommandItem>
         </CommandGroup>
       </CommandList>

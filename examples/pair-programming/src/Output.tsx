@@ -9,11 +9,7 @@ import type { Run } from './shared'
 function Output({ problem, run }: { problem: Problem; run: Run | undefined }) {
   const isEmpty = !run || (run.logs.length === 0 && run.status !== 'failed')
   if (isEmpty) {
-    return (
-      <p className="px-4 py-2 text-soft">
-        What the code prints with <code className="font-mono text-ink">console.log()</code> shows here.
-      </p>
-    )
+    return <p className="px-4 py-2 font-mono text-[13px] text-soft">No output yet</p>
   }
   return (
     <div className="px-4 py-1 pb-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">

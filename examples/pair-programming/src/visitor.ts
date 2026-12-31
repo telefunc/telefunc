@@ -1,4 +1,4 @@
-export { myRoom, rememberRoom, forgetRoom, savedName, rememberName, inviteLink, copy }
+export { myRoom, rememberRoom, forgetRoom, savedName, rememberName, inviteLink }
 
 // What this browser remembers of its visitor. A page around this one can keep it from storing anything.
 
@@ -42,15 +42,4 @@ function write(storage: () => Storage, key: string, value: string): void {
 
 function inviteLink(roomId: string): string {
   return `${location.origin}/?room=${roomId}`
-}
-
-/** Copies the text of `field`, also where a page around this one keeps the clipboard from it. */
-async function copy(field: HTMLInputElement): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(field.value)
-    return true
-  } catch {
-    field.select()
-    return document.execCommand('copy')
-  }
 }

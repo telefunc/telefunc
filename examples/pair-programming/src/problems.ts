@@ -9,7 +9,7 @@ const PROBLEMS: Problem[] = [
   {
     id: 'shorten',
     title: 'Shorten repeats',
-    task: 'Replace repeated letters with the letter and its count. A letter on its own stays as it is.',
+    task: 'Replace each run of repeated letters with one letter and its count. Leave single letters alone.',
     starter: `function shorten(text: string): string {
   let result = ''
   let count = 1

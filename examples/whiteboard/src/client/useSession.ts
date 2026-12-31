@@ -1,4 +1,4 @@
-export { useSession }
+export { useSession, startNewBoard }
 export type { Session }
 
 import { useEffect, useState, useTransition } from 'react'
@@ -8,9 +8,18 @@ import { recall, remember } from './memory'
 
 type Session = Awaited<ReturnType<typeof onOpenBoard>>
 
-const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/
+const UUID = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 
-const firstSession = openBoard()
+const requested = new URLSearchParams(location.search).get('board')
+const invalid = requested !== null && UUID.test(requested) === false
+const firstSession = invalid === false && openBoard()
+
+function startNewBoard() {
+  remember('board', '')
+  const url = new URL(location.href)
+  url.searchParams.delete('board')
+  location.assign(url)
+}
 
 /** The board this page has open. `reopen()` opens it again, once the connection was lost for long. */
 function useSession() {
@@ -28,11 +37,13 @@ function useSession() {
       }
     })
   }
-  useEffect(() => show(firstSession), [])
+  useEffect(() => {
+    if (firstSession) show(firstSession)
+  }, [])
 
   // Who comes back keeps the name that the others know
   const reopen = () => show(openBoard(session?.me.meta.name))
-  return { session, problem, isOpening, reopen }
+  return { session, problem, isOpening, reopen, invalid }
 }
 
 /** Opens the board of this page's link, or a new one. */

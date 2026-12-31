@@ -14,7 +14,9 @@ type Session = Awaited<ReturnType<typeof api.openRoom>>
 
 /** Tells the server that it's this page again, which then takes its own place in the room. */
 const visitorKey = nanoid()
-const firstSession = openSession()
+const requested = new URLSearchParams(location.search).get('room')
+const invalid = requested !== null && /^[\w-]{21}$/.test(requested) === false
+const firstSession = invalid === false && openSession()
 
 /** The room this page is in. `reopen()` joins it again, once the connection was lost for long. */
 function useSession() {
@@ -32,9 +34,11 @@ function useSession() {
       }
     })
   }
-  useEffect(() => show(firstSession), [])
+  useEffect(() => {
+    if (firstSession) show(firstSession)
+  }, [])
 
-  return { session, refusal, isOpening, reopen: () => show(openSession()) }
+  return { session, refusal, isOpening, invalid, reopen: () => show(openSession()) }
 }
 
 /** Joins the room. After a lost connection, the documents are the same ones again. */

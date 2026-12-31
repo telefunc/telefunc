@@ -35,6 +35,8 @@ function useBoard(boardId: string) {
     queryFn: watch(api.getTasks, boardId),
   })
 
+  const name = useQuery({ queryKey: ['name', boardId], queryFn: watch(api.getName, boardId) })
+
   const tasks = useMemo(() => (confirmed ? applyPending(confirmed, pending) : []), [confirmed, pending])
 
   // One write at a time, in the order they were made
@@ -57,6 +59,8 @@ function useBoard(boardId: string) {
   }
 
   return {
+    name: name.data?.[0]?.name ?? 'Board',
+    rename: (name: string) => api.renameBoard({ id: boardId, name }),
     isLoaded: confirmed !== undefined,
     isLoadError: isLoadingError,
     isRefetchError,
@@ -65,11 +69,13 @@ function useBoard(boardId: string) {
     createTask(task: TaskInput) {
       const id = newTaskId()
       const now = Date.now()
+      let code = 'SL-…'
+      if (tasks.some((row) => row.code.startsWith('TF-'))) code = 'TF-…'
       return optimistic(
         (list) =>
           list.some((row) => row.id === id)
             ? list
-            : [...list, { ...task, id, boardId, code: 'TF-…', position: now, createdAt: now }],
+            : [...list, { ...task, id, boardId, code, position: now, createdAt: now }],
         () => api.createTask({ boardId, id, task }),
       )
     },

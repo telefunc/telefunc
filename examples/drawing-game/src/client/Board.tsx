@@ -19,7 +19,9 @@ type Props = { client: GameClient; view: View; state: GameState; tool: Tool }
 /** Someone else's line is drawn this far behind, which hides that it arrives in batches. */
 const DELAY_MS = 180
 const SLOWEST = 0.08 // Units per millisecond
-const PEN_SMOOTHING_MS = 50
+const PEN_SMOOTHING_MS = 60
+/** While the pen is up it can travel the width of the paper in a quarter of a second. */
+const PEN_SPEED = CANVAS.width / 250
 
 function Board({ client, view, state, tool }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -44,11 +46,6 @@ function Board({ client, view, state, tool }: Props) {
         <div ref={pen} className="pencil" aria-hidden hidden>
           <Pencil />
         </div>
-        {state.artist === COMPUTER && isTimed && (
-          <a className="credit" href="https://quickdraw.withgoogle.com/data" target="_blank">
-            Doodle: Google’s Quick, Draw!
-          </a>
-        )}
         <AnimatePresence>
           <Notice key={state.phase} client={client} view={view} state={state} />
         </AnimatePresence>
@@ -79,41 +76,79 @@ function useInk({ client, canvas, pen, isMine }: InkOptions) {
     const pencil = pen.current
     const ink = new Ink(board)
     ink.draw(sketch.shapes)
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let frame: number | undefined
     let pending = false
-    sketch.onChange = (change) => {
-      if (change === 'replaced') ink.wipe()
-      pending = change === 'added' && !isOwn.current
-      if (!pending) ink.draw(sketch.shapes)
+    let before = 0
+    let scale = 1
+    let shown: { x: number; y: number } | null = null
+
+    function schedule() {
+      frame ??= requestAnimationFrame(follow)
     }
 
-    let before = performance.now()
-    let shown: { x: number; y: number } | null = null
-    const follow = (now: number) => {
-      const elapsed = Math.min(100, now - before)
+    // Several pen samples can arrive in one frame. Draw the line just once.
+    sketch.onChange = (change) => {
+      pending = change === 'added'
+      if (change === 'replaced') {
+        ink.wipe()
+        ink.draw(sketch.shapes)
+      }
+      schedule()
+    }
+    function follow(now: number) {
+      frame = undefined
+      const elapsed = Math.min(32, now - before)
       before = now
       let remaining = 0
       if (pending) {
-        remaining = ink.remaining(sketch.shapes)
-        const step = elapsed * Math.max(SLOWEST, remaining / DELAY_MS)
+        let step = Infinity
+        if (isOwn.current === false && reduced.matches === false) {
+          remaining = ink.remaining(sketch.shapes)
+          step = elapsed * Math.max(SLOWEST, remaining / DELAY_MS)
+        }
         ink.draw(sketch.shapes, step)
         pending = remaining > step
+        if (pending) schedule()
       }
       let target = ink.tip
       if (isOwn.current) target = client.keyPen
       else if (remaining <= 0 && client.pen) target = client.pen
-      pencil.hidden = !target || client.getView().state?.phase !== 'drawing'
-      if (target) {
-        shown ??= target
-        let share = 1 - Math.exp(-elapsed / PEN_SMOOTHING_MS)
-        if (remaining > 0) share = 1
-        shown = { x: shown.x + (target.x - shown.x) * share, y: shown.y + (target.y - shown.y) * share }
-        const scale = board.clientWidth / CANVAS.width
-        pencil.style.transform = `translate(${shown.x * scale}px, ${shown.y * scale}px)`
-      } else shown = null
-      frame = requestAnimationFrame(follow)
+      if (target === null || client.getView().state?.phase !== 'drawing') {
+        pencil.hidden = true
+        shown = null
+        return
+      }
+      pencil.hidden = false
+      shown ??= target
+      const dx = target.x - shown.x
+      const dy = target.y - shown.y
+      const distance = Math.hypot(dx, dy)
+      // Stay on the wet ink, but travel to the next stroke without drawing a line between them.
+      if (reduced.matches || distance < 0.25 || (remaining > 0 && distance < 24)) {
+        shown = target
+      } else {
+        const share = Math.min(1 - Math.exp(-elapsed / PEN_SMOOTHING_MS), (PEN_SPEED * elapsed) / distance)
+        shown = { x: shown.x + dx * share, y: shown.y + dy * share }
+        schedule()
+      }
+      pencil.style.transform = `translate(${shown.x * scale}px, ${shown.y * scale}px)`
     }
-    let frame = requestAnimationFrame(follow)
-    return () => cancelAnimationFrame(frame)
+
+    const observer = new ResizeObserver(([entry]) => {
+      scale = entry.contentRect.width / CANVAS.width
+      schedule()
+    })
+    observer.observe(board)
+    client.onPenChange = schedule
+    const unsubscribe = client.subscribe(schedule)
+    return () => {
+      observer.disconnect()
+      unsubscribe()
+      client.onPenChange = () => {}
+      sketch.onChange = () => {}
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    }
   }, [client, canvas, pen])
 }
 

@@ -38,6 +38,7 @@ const REST_AFTER_MS = 60_000
 class GameClient {
   readonly sketch = new Sketch()
   pen: Pen | null = null
+  onPenChange = () => {}
   /** This player's own pen, while the arrow keys move it: a mouse or a finger shows where it is by itself. */
   keyPen: Pen | null = null
   private view: View = {
@@ -101,6 +102,12 @@ class GameClient {
     this.publish({ type: 'undo', turn: this.sketch.turn })
   }
 
+  showKeyPen(pen: Pen | null): void {
+    if (this.keyPen === pen) return
+    this.keyPen = pen
+    this.onPenChange()
+  }
+
   movePen(pen: Pen | null): void {
     this.joined?.me.setPresence(pen)
   }
@@ -142,6 +149,7 @@ class GameClient {
     room.onPresence((people) => {
       const artist = people.find(({ participant }) => participant.identity === this.view.state?.artist)
       this.pen = artist?.state ?? null
+      this.onPenChange()
     })
     me.onDisconnect(() => this.show({ status: 'reconnecting' }))
     me.onReconnect(() => this.show({ status: 'playing' }))

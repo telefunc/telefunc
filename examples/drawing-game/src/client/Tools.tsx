@@ -23,7 +23,7 @@ export default function Tools({ client, tool, onPick }: Props) {
   }
   return (
     <TooltipProvider delay={400}>
-      <div className="flex w-full flex-col gap-2 md:w-auto md:flex-row md:items-center md:gap-3">
+      <div className="flex w-full flex-col gap-2 lg:w-auto lg:flex-row lg:items-center lg:gap-3">
         <ToggleGroup
           aria-label="Color"
           className="grid grid-cols-6 gap-1.5 md:gap-1"
@@ -52,12 +52,12 @@ export default function Tools({ client, tool, onPick }: Props) {
             </Hint>
           </ToggleGroup>
           <Hint label="Undo">
-            <Button variant="ghost" size="icon" className="size-10" onClick={() => client.undo()}>
+            <Button variant="ghost" size="icon" className="size-10 max-sm:size-11" onClick={() => client.undo()}>
               <Undo2 />
             </Button>
           </Hint>
           <Hint label="Clear">
-            <Button variant="ghost" size="icon" className="size-10" onClick={clear}>
+            <Button variant="ghost" size="icon" className="size-10 max-sm:size-11" onClick={clear}>
               <Trash2 />
             </Button>
           </Hint>

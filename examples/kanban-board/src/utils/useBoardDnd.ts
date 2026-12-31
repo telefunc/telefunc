@@ -1,4 +1,4 @@
-export { useBoardDnd, DROP_ANIMATION }
+export { useBoardDnd, dropAnimation }
 
 import {
   KeyboardSensor,
@@ -19,10 +19,13 @@ import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { useCallback, useRef, useState } from 'react'
 import { STATUSES, type Status, type Task } from '../board'
 
-const DROP_ANIMATION: DropAnimation = {
-  duration: 200,
-  easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
-  sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }),
+function dropAnimation(): DropAnimation | null {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
+  return {
+    duration: 200,
+    easing: 'ease-out',
+    sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0' } } }),
+  }
 }
 
 /** Manages dnd-kit sensors, cross-column collision detection, live drag preview order, and midpoint drops. */
@@ -80,7 +83,6 @@ function useBoardDnd({
   function finishDrag() {
     setActiveId(null)
     setDragOrder(null)
-    onFinish()
   }
 
   function onDragStart({ active }: DragStartEvent) {
@@ -126,9 +128,9 @@ function useBoardDnd({
     const finalList = dragOrder
     finishDrag()
 
-    if (!original || !finalList) return
+    if (original === undefined || finalList === null) return onFinish()
     const moved = finalList.find((t) => t.id === id)
-    if (!moved) return
+    if (moved === undefined) return onFinish()
     let columnTasks = finalList.filter((t) => t.status === moved.status)
     let newIndex = columnTasks.findIndex((t) => t.id === id)
     if (overId && overId !== id) {
@@ -140,7 +142,7 @@ function useBoardDnd({
     }
     const oldColumn = tasks.filter((t) => t.status === original.status)
     const oldIndex = oldColumn.findIndex((t) => t.id === id)
-    if (moved.status === original.status && newIndex === oldIndex) return
+    if (moved.status === original.status && newIndex === oldIndex) return onFinish()
 
     onMove(original, moved.status, positionAt(columnTasks, newIndex))
   }
@@ -149,7 +151,17 @@ function useBoardDnd({
     activeId,
     activeTask,
     displayedTasks,
-    dndProps: { sensors, collisionDetection, onDragStart, onDragOver, onDragEnd, onDragCancel: finishDrag },
+    dndProps: {
+      sensors,
+      collisionDetection,
+      onDragStart,
+      onDragOver,
+      onDragEnd,
+      onDragCancel() {
+        finishDrag()
+        onFinish()
+      },
+    },
   }
 }
 

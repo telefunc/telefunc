@@ -12,17 +12,17 @@ import { and, eq, getTableColumns, lt, notInArray } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import {
-  ANIMALS,
   BOARD_KEPT_MS,
   HTTP_URL,
   LIMITS,
   MAX_TAGS,
   PRIORITIES,
   STATUSES,
-  animalColors,
+  guestColors,
   type BoardPresence,
   type CaretMeta,
 } from './board'
+import { guests } from './guests'
 import { assertCanWrite, assertClean } from './utils/guardrails'
 import { boards, starterTasks, tasks } from './schema'
 import { insertTask, loadTaskDoc, saveTaskDoc } from './utils/taskStore'
@@ -59,12 +59,24 @@ const { yjsState: _yjsState, ...boardColumns } = getTableColumns(tasks)
 const telefunctions = {
   // Everyone gets a board of their own, and shares it with its link.
   openBoard: shield(boardId.optional(), async (id) => {
-    if (id && (await keepBoard(id))) return id
+    if (id) {
+      if (await keepBoard(id)) return id
+      throw Abort(BOARD_GONE)
+    }
     assertCanWrite()
     const newId = crypto.randomUUID()
-    const board = { id: newId, usedAt: Date.now() }
+    const board = { id: newId, name: 'Summer launch', usedAt: Date.now() }
     await db().batch([db().insert(boards).values(board), ...insertStarterTasks(newId)])
     return newId
+  }),
+
+  getName: shield(boardId, (id) => db().select({ name: boards.name }).from(boards).where(eq(boards.id, id)).live()),
+
+  renameBoard: shield({ id: boardId, name: z.string().trim().min(1).max(LIMITS.name) }, async ({ id, name }) => {
+    assertCanWrite()
+    assertClean(name)
+    const updated = await db().update(boards).set({ name, usedAt: Date.now() }).where(eq(boards.id, id)).returning()
+    if (updated.length === 0) throw Abort(BOARD_GONE)
   }),
 
   // Live SQL read: tabs viewing this board refetch automatically when a write changes its rows.
@@ -81,8 +93,8 @@ const telefunctions = {
   joinBoard: shield(boardId, async (boardId) => {
     const room = await openRoom(boardId)
     Room.allow(room, { presence: true })
-    const name = randomAnimal()
-    const me = await room.join({ identity: name, meta: { name, ...animalColors(name) } })
+    const name = guestName(room)
+    const me = await room.join({ identity: name, meta: { name, ...guestColors(name) } })
     return { room, me }
   }),
 
@@ -153,12 +165,17 @@ const telefunctions = {
   }),
 }
 
-const BOARD_GONE = 'This board was deleted, as nobody used it for a day. Reload the page to get a new one.'
+const BOARD_GONE = 'This board has expired. Boards are kept for a day after their last visit.'
 
 const roomId = (boardId: string) => `kanban:${boardId}`
 
 function openRoom(boardId: string) {
   return Room.getOrCreate<{}, CaretMeta, never, BoardPresence>(roomId(boardId))
+}
+
+function guestName(room: Awaited<ReturnType<typeof openRoom>>) {
+  const taken = new Set(room.getParticipants().map((person) => person.identity))
+  return guests.find((guest) => taken.has(guest) === false) ?? `Guest ${room.count + 1}`
 }
 
 async function boardOf(taskId: string): Promise<string | undefined> {
@@ -203,10 +220,6 @@ async function deleteOldBoards(): Promise<void> {
     database.delete(boards).where(lt(boards.usedAt, Date.now() - BOARD_KEPT_MS)),
     database.delete(tasks).where(notInArray(tasks.boardId, database.select({ id: boards.id }).from(boards))),
   ])
-}
-
-function randomAnimal(): string {
-  return ANIMALS[Math.floor(Math.random() * ANIMALS.length)]
 }
 
 const telefunc = new Telefunc({

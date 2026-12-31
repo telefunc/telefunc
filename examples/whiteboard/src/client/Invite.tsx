@@ -1,86 +1,69 @@
 export { Invite }
 
-import { LiveCollaborationTrigger } from '@excalidraw/excalidraw'
-import { useRef, useState, type FormEvent } from 'react'
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import { LIMITS, NAME_PATTERN } from '../limits'
 import { remember } from './memory'
+import { RoomBar } from './RoomBar'
 import type { Session } from './useSession'
 
-/** The link of this board, and the name others see. Whoever opens the link draws along. */
-function Invite({ session }: { session: Session }) {
-  const panel = useRef<HTMLDivElement>(null)
-  return (
-    <>
-      <LiveCollaborationTrigger aria-label="Share" isCollaborating onSelect={() => panel.current?.showPopover()} />
-      <div id="invite" className="Island" popover="auto" ref={panel}>
-        <BoardLink boardId={session.boardId} />
-        <YourName me={session.me} />
-      </div>
-    </>
-  )
-}
+type Props = { session: Session; editor: ExcalidrawImperativeAPI | null }
 
-function BoardLink({ boardId }: { boardId: string }) {
-  const [label, setLabel] = useState('Copy')
-  const field = useRef<HTMLInputElement>(null)
+function Invite({ session: { room, me, boardId }, editor }: Props) {
+  const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
   const link = `${location.origin}${location.pathname}?board=${boardId}`
-
-  async function copy() {
-    field.current?.select()
-    try {
-      await navigator.clipboard.writeText(link)
-    } catch {
-      // A page that embeds this one can forbid the clipboard. The link is selected, to copy it by hand.
-      if (!document.execCommand('copy')) return
+  const people = participants.map(({ id, meta, isConnected }) => {
+    const person = { ...meta, id, away: isConnected === false }
+    if (id === me.id) return { ...person, detail: 'You' }
+    function follow() {
+      if (!editor) return
+      const { collaborators, userToFollow } = editor.getAppState()
+      const socketId = [...collaborators.keys()].find((key) => key === id)
+      if (!socketId) return
+      let target = null
+      if (userToFollow?.socketId !== id) target = { socketId, username: meta.name }
+      editor.updateScene({ appState: { userToFollow: target } })
     }
-    setLabel('Copied')
-    setTimeout(() => setLabel('Copy'), 2000)
-  }
-
+    return { ...person, detail: 'Follow', follow }
+  })
   return (
-    <>
-      <label htmlFor="link">Anyone with this link can draw here</label>
-      <div className="field">
-        <input id="link" ref={field} readOnly value={link} onFocus={(event) => event.target.select()} />
-        <button type="button" className="primary" onClick={copy}>
-          {label}
-        </button>
-      </div>
-      <a href={link} target="_blank" rel="noreferrer">
-        Open it in a second tab
-      </a>
-    </>
+    <RoomBar title="Whiteboard" people={people} link={link} access="Anyone with the link can draw here.">
+      <YourName me={me} />
+    </RoomBar>
   )
 }
 
 function YourName({ me }: { me: Session['me'] }) {
-  const [name, setName] = useState(me.meta.name)
-
+  const [notice, setNotice] = useState('')
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
-    await me.updateMeta({ name: name.trim() })
-    remember('name', name.trim())
+    const name = String(new FormData(event.currentTarget).get('name')).trim()
+    try {
+      await me.updateMeta({ name })
+      remember('name', name)
+      setNotice('Name saved')
+    } catch {
+      setNotice('Couldn’t save your name.')
+    }
   }
 
   return (
     <form onSubmit={save}>
       <label htmlFor="name">Your name</label>
-      <div className="field">
+      <div>
         <input
           id="name"
-          value={name}
+          name="name"
+          defaultValue={me.meta.name}
           maxLength={LIMITS.name}
           required
           pattern={NAME_PATTERN}
-          title="Letters, digits and signs"
           autoComplete="nickname"
-          onChange={(event) => setName(event.target.value)}
+          onChange={() => setNotice('')}
         />
-        <button type="submit" className="primary">
-          Save
-        </button>
+        <button type="submit">Save</button>
       </div>
+      <span role="status">{notice}</span>
     </form>
   )
 }

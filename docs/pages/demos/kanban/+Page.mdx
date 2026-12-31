@@ -5,7 +5,7 @@ Move a card, and everyone who has this board open sees it move. This is a real a
 
 <LiveDemo demo="kanban" />
 
-Press **Share link**, and open the link on your phone or in a second tab: your cursor shows up there. Then open the same card on both, and type.
+Press **Share**, and open the link on your phone or in a second tab: your cursor shows up there. Then open the same card on both, and type.
 
 ## How it's made
 
@@ -73,7 +73,7 @@ Join a room on the server, and return it:
 joinBoard: shield(z.string(), async (boardId) => {
   const room = await Room.getOrCreate(`kanban:${boardId}`)
   Room.allow(room, { presence: true })
-  const me = await room.join({ identity: randomAnimal() })
+  const me = await room.join({ identity: guestName(room) })
   return { room, me } // [!code highlight]
 }),
 ```

@@ -30,7 +30,7 @@ cd examples/drawing-game/
 pnpm run dev
 ```
 
-Then open http://localhost:3000, and the link behind "Invite friends" in a second tab.
+Then open http://localhost:3000, and the link behind "Share" in a second tab.
 
 To run the production build in Cloudflare's local runtime (no account needed):
 
@@ -50,5 +50,5 @@ The pages that may frame the game are listed in [`public/_headers`](public/_head
 
 ## Credits
 
-- The computer's doodles are from [Quick, Draw!](https://quickdraw.withgoogle.com/data), made available by Google under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `doodles.json` has two of them for each of 83 words. `guesser.json` has the weights with which the computer guesses, fitted to 900 doodles of each word.
+- The first picture comes from [opening.ts](src/server/opening.ts). Later computer drawings are from [Quick, Draw!](https://quickdraw.withgoogle.com/data), made available by Google under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `doodles.json` has two of them for each of 83 words. `guesser.json` has the weights with which the computer guesses, fitted to 900 doodles of each word.
 - The players' faces are [Critters](https://www.dicebear.com/styles/critters/) by DiceBear, CC0 1.0.

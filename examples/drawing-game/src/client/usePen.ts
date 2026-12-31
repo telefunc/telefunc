@@ -48,21 +48,23 @@ function usePen(client: GameClient, tool: Tool) {
     onPointerDown(event: PointerEvent<HTMLCanvasElement>) {
       if (event.button !== 0 || !event.isPrimary) return
       event.currentTarget.setPointerCapture(event.pointerId)
-      press(pointOf(event.currentTarget, event))
+      press(pointOf(event.currentTarget.getBoundingClientRect(), event))
     },
     onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
       if (!event.isPrimary) return
-      at.current = pointOf(event.currentTarget, event)
-      client.keyPen = null
+      const bounds = event.currentTarget.getBoundingClientRect()
+      at.current = pointOf(bounds, event)
+      client.showKeyPen(null)
       client.movePen(at.current)
-      const canvas = event.currentTarget
-      for (const step of event.nativeEvent.getCoalescedEvents()) move(pointOf(canvas, step))
+      if (line.current === null) return
+      for (const step of event.nativeEvent.getCoalescedEvents()) move(pointOf(bounds, step))
+      move(at.current)
     },
     onPointerUp: lift,
     onPointerCancel: lift,
     onPointerLeave: () => client.movePen(null),
     onFocus(event: FocusEvent<HTMLCanvasElement>) {
-      if (event.currentTarget.matches(':focus-visible')) client.keyPen = at.current
+      if (event.currentTarget.matches(':focus-visible')) client.showKeyPen(at.current)
     },
     onKeyDown(event: KeyboardEvent<HTMLCanvasElement>) {
       if (event.key === 'z' && (event.ctrlKey || event.metaKey)) return client.undo()
@@ -76,18 +78,18 @@ function usePen(client: GameClient, tool: Tool) {
         move(at.current)
       } else if (line.current) lift()
       else press(at.current)
-      client.keyPen = at.current
+      client.showKeyPen(at.current)
     },
     onBlur() {
-      client.keyPen = null
+      client.showKeyPen(null)
       lift()
     },
   }
 }
 
-function pointOf(canvas: HTMLCanvasElement, event: { clientX: number; clientY: number }): Point {
+function pointOf(bounds: DOMRect, event: { clientX: number; clientY: number }): Point {
   const { clientX, clientY } = event
-  const { left, top, width, height } = canvas.getBoundingClientRect()
+  const { left, top, width, height } = bounds
   return inside({
     x: Math.round(((clientX - left) / width) * CANVAS.width),
     y: Math.round(((clientY - top) / height) * CANVAS.height),

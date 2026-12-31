@@ -3,6 +3,7 @@ export type { Verdict }
 
 import { distance } from 'fastest-levenshtein'
 import doodles from './doodles.json'
+import { guests } from '../guests'
 
 /** The words the computer can draw and recognize. */
 const DOODLE_WORDS = Object.keys(doodles)
@@ -17,11 +18,6 @@ const MORE_WORDS = [
   'watermelon whistle witch wizard zebra',
 ].flatMap((row) => row.split(' '))
 
-const NAMES = [
-  'Biscuit Pickle Mango Waffle Pepper Noodle Olive Pretzel Maple Truffle Radish Muffin Ginger',
-  'Cocoa Peanut Basil Clover Nugget Toffee Turnip Sesame Dumpling Nacho Papaya',
-].flatMap((row) => row.split(' '))
-
 /** `close` also when the word is part of the guess: nobody else gets to read it. */
 type Verdict = 'correct' | 'close' | 'wrong'
 
@@ -33,8 +29,7 @@ function pickWords(count: number, { used, alone }: { used: ReadonlySet<string>; 
 }
 
 function newName(taken: string[]): string {
-  const free = NAMES.filter((name) => !taken.includes(name))
-  return shuffle(free)[0] ?? `Player ${taken.length + 1}`
+  return guests.find((name) => taken.includes(name) === false) ?? `Player ${taken.length + 1}`
 }
 
 /** The word with `_` for each letter, except the `shown` of them given away. */

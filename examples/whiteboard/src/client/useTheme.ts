@@ -13,8 +13,14 @@ function useTheme(): 'light' | 'dark' {
     },
     () => systemDark.matches,
   )
-  const chosen = new URLSearchParams(location.search).get('theme')
+  const chosen = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme)
   if (chosen === 'light' || chosen === 'dark') return chosen
   if (isSystemDark) return 'dark'
   return 'light'
+}
+
+function subscribe(update: () => void) {
+  const observer = new MutationObserver(update)
+  observer.observe(document.documentElement, { attributeFilter: ['data-theme'] })
+  return () => observer.disconnect()
 }
