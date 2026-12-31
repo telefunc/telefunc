@@ -38,6 +38,7 @@ function Film({ reducedMotion }: MotionPreference) {
     },
   })
   useArrows(ref, hand?.time ?? time, hand?.signals ?? signals)
+  const ready = reducedMotion !== undefined
   const isStopped = isPaused || isInHand
   const toggle = () => {
     letGo()
@@ -46,13 +47,13 @@ function Film({ reducedMotion }: MotionPreference) {
   const getScene = hand?.getScene.bind(hand) ?? getFilmScene.bind(null, time)
   return (
     <section className="film" aria-label={DESCRIPTION}>
-      <div ref={ref} className="film-picture">
+      <div ref={ref} className="film-picture" inert={!ready}>
         <div className="screens">
           <Screen scene={getScene(BEN)} actions={actions} />
           <Screen scene={getScene(MIA)} actions={actions} isCopy />
         </div>
       </div>
-      <PauseButton isPaused={isStopped} onClick={toggle} />
+      {ready && <PauseButton isPaused={isStopped} onClick={toggle} />}
     </section>
   )
 }
