@@ -38,7 +38,7 @@ For <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbac
 | `['sse']` | Server-Sent Events only. <Link href="/stream/scale#nginx">Turn off proxy buffering</Link>. |
 | `['ws']` | WebSocket only |
 
-WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. There, it works by itself, except on Bun, which needs <Link href="/Telefunc#runtimes">one line</Link>. <Link href="/serve">`serve()`</Link> doesn't support it.
+WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. There, it works by itself, except with `Bun.serve()`, which needs <Link href="/Telefunc#runtimes">one line</Link>. <Link href="/serve">`serve()`</Link> doesn't support it.
 
 ### WebSocket
 
