@@ -1,0 +1,85 @@
+.with-picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 32px;
+  align-items: start;
+}
+/* The picture starts where the first line's capitals do: they stand a little below the middle of their line */
+.with-picture .picture {
+  margin-top: calc((1lh - 1cap) / 2 + 0.048em);
+}
+.doc-page :is(.with-picture, .why-not) p {
+  text-wrap: pretty;
+}
+.doc-page .with-picture p:first-child {
+  margin-top: 0;
+}
+.doc-page .with-picture p:last-child {
+  margin-bottom: 0;
+}
+
+.prompt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-top: 28px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.doc-page .prompt p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--dp-color-heading);
+}
+
+/* The text is there already */
+.prompt noscript {
+  display: none;
+}
+
+/* Each name stands in a column of its own */
+.doc-page .why-not p {
+  position: relative;
+  margin: 0;
+  padding: 20px 0 20px 176px;
+}
+.doc-page .why-not p:first-child {
+  padding-top: 0;
+}
+.doc-page .why-not p + p {
+  border-top: 1px solid var(--line);
+}
+.doc-page .why-not strong {
+  position: absolute;
+  left: 0;
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+
+@media (max-width: 640px) {
+  .with-picture {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .with-picture .picture {
+    margin-top: 0;
+  }
+  .prompt {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .prompt .copy-prompt {
+    width: 100%;
+  }
+  .doc-page .why-not p {
+    padding-left: 0;
+  }
+  .doc-page .why-not strong {
+    position: static;
+    display: block;
+    margin-bottom: 4px;
+  }
+}

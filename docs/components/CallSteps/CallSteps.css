@@ -38,7 +38,7 @@
   font-weight: 600;
   color: var(--dp-color-heading);
 }
-.doc-page .call-steps code {
+.doc-page .page-content ol.call-steps li code {
   padding: 0;
   font-size: 14px;
   overflow-wrap: anywhere;

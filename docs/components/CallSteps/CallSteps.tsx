@@ -6,7 +6,7 @@ import './CallSteps.css'
 const steps = [
   {
     isServer: false,
-    title: 'Your component calls the function',
+    title: 'Your page calls the function',
     code: "const todo = await onNewTodo('Buy milk')",
   },
   {
@@ -17,16 +17,16 @@ const steps = [
   {
     isServer: true,
     title: 'Telefunc checks the arguments, and runs your function',
-    code: 'return await db.orm.public.Todo.create({ text, userId: user.id })',
+    code: 'return await db.orm.public.Todo.create({ userId: user.id, text })',
   },
   {
     isServer: true,
     title: 'What it returns goes back',
-    code: '200  { "ret": { "id": 7, "text": "Buy milk", "userId": "1", "isDone": false } }',
+    code: '200  { "ret": { "id": 7, "userId": "1", "text": "Buy milk" } }',
   },
   {
     isServer: false,
-    title: 'Your component gets the value, with its type',
+    title: 'Your page gets the value, with its type',
     code: "todo.text // 'Buy milk'",
   },
 ]

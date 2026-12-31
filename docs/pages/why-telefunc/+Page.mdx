@@ -1,43 +1,69 @@
 import { Link } from '@gemstack/docpress'
 import { CallSteps } from '../../components/CallSteps/CallSteps'
+import { Prompt } from './Prompt'
+import { WithPicture } from './WithPicture'
+import { checked } from './pictures/checked'
+import { lessToWrite } from './pictures/lessToWrite'
+import { twoSystems } from './pictures/twoSystems'
+import { yourServer } from './pictures/yourServer'
 
-Your agent writes the app. Telefunc leaves it less to write, keeps every page up to date, and runs on the server and the database you already have.
+Most live apps end up with two backends: an API for calls, and a second system for everything that changes while you look at it. With Telefunc, both are the same thing: a function on your server.
 
-Tell your agent:
+<Prompt />
 
-```text
-Use Telefunc for calls to the server and for everything live.
-Docs: https://telefunc.com/llms.txt
-```
+## One function instead of two systems
 
-## Less code to write, and to check
+<WithPicture picture={twoSystems}>
 
-With an HTTP API, one button needs a route, a request, a type on each side, and a check of what comes in. With Telefunc it needs one function. There's less that your agent can get wrong, and less that you have to read.
+An API answers once. To keep a list up to date after that, an app adds a WebSocket server, channels, and code that decides who hears about which change. A chat needs its own, and so does a text that two people edit.
 
-## Live data from your own database
+With Telefunc, the function that loads the list also keeps it up to date. A room, a shared document and an AI's answer are also things that a function can return.
 
-When someone adds a to-do, everyone who has the list open sees it. Your pages follow your database by themselves. You keep your Postgres or SQLite, and Prisma, Drizzle or Kysely. There's no second database to pay for, and nothing to keep in sync.
+</WithPicture>
 
-## People working together
+## Less for your agent to get wrong
 
-Chat, live cursors, who's online, and documents that several people edit at once come with the same library. They share one connection, and your functions decide who gets in.
+<WithPicture picture={lessToWrite}>
 
-## AI answers while they're written
+With an HTTP API, one button is a route, a request, a type on each side and a check of what comes in. Your agent writes all five, you read all five, and they have to agree.
 
-An answer shows up word by word, and when someone presses Stop, it also stops on your server. Large uploads and downloads work the same way, with their progress.
+With Telefunc it's one function. TypeScript connects it to your page, and the same types check what the page sends.
 
-## Safe from the start
+</WithPicture>
 
-What a page sends is checked against your TypeScript types before your function runs. In a room or a document, nobody can write until you allow it.
+## Your server, your database
 
-## It stays yours
+<WithPicture picture={yourServer}>
 
-Telefunc is a library in your app, not a service. It's open source under the MIT license, and there's no paid version. It runs where your app runs: on Node.js, Bun, Deno or Cloudflare.
+Telefunc is a library in your app, not a service. Your pages follow what your app writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Nothing is copied to a second database, and there's no paid version.
 
-## When something else fits better
+If you ever leave, your functions stay. They're ordinary async functions that a route can call.
 
-- You don't want a server or a database of your own: [Convex](https://www.convex.dev) hosts both for you.
-- People you don't know build on your API: <Link href="/schemaless">use REST or GraphQL</Link>.
+</WithPicture>
+
+## Safe before anyone thinks of it
+
+<WithPicture picture={checked}>
+
+An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, nobody can write until you allow it.
+
+</WithPicture>
+
+## Why not …{#why-not}
+
+<div className="why-not">
+
+**tRPC?** It has typed calls and subscriptions too. It leaves the rest to you: which change concerns which page, who's in a room, and texts that people edit together. If your app only needs calls, it's a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
+
+**Server Actions?** They're made for saving something, in React. Next.js runs them one after another, so they aren't for loading data. Telefunc works the same way in every framework, and its functions can also load data and keep it up to date.
+
+**Convex?** Its live queries read from its own database, which it can also host for you. Choose it when you want to start without a server and a database of your own. Choose Telefunc when you want to keep yours.
+
+**Ably?** It runs the realtime part as a service. Your server sends each change to it, and your pages connect to it. Choose it when you don't want to run that part yourself.
+
+**REST or GraphQL?** Choose one of them when <Link href="/schemaless">people you don't know</Link> build on your API. Telefunc is for your own pages.
+
+</div>
 
 ## How it works
 
@@ -50,28 +76,23 @@ You write a function on your server, import it in the browser, and call it:
 import { getSignedInUser } from './getSignedInUser'
 import { db } from './prisma/db'
 
-export async function onCompleteAll() {
+export async function onNewTodo(text: string) {
   const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ userId: user.id })
-  await mine.updateAll({ isDone: true })
-  return await mine.all()
+  return await db.orm.public.Todo.create({ userId: user.id, text })
 }
 ```
 
-```tsx ts-only
-// src/TodoList.tsx
+```ts ts-only
+// src/TodoList.ts
 // Environment: client
 
-import { onCompleteAll } from './TodoList.telefunc'
+import { onNewTodo } from './TodoList.telefunc'
 
-export function CompleteAll() {
-  return <button onClick={() => onCompleteAll()}>Complete all</button>
-}
+const todo = await onNewTodo('Buy milk')
+console.log(todo.text)
 ```
 
 <CallSteps />
-
-In your browser's Network panel, open the POST to `/_telefunc` to see the arguments and response.
 
 ### What the browser downloads
 
@@ -83,15 +104,15 @@ The code of `TodoList.telefunc.ts` never leaves your server. When your app is bu
 
 import { __remoteTelefunctionCall } from 'telefunc/client'
 
-export const onCompleteAll = (...args) =>
-  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onCompleteAll', args)
+export const onNewTodo = (...args) =>
+  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onNewTodo', args)
 ```
 
 So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
 
 ### What the server checks
 
-Telefunc's plugin turns your TypeScript types into checks, in development and production. If someone sends a number for `text: string`, the server replies with HTTP `422` before your function runs. You can also <Link href="/validation">check the length of the text</Link> with a schema.
+Telefunc's plugin turns `text: string` into a check, in development and production. If someone sends `42`, the server replies with HTTP `422` before `onNewTodo()` runs. You can also <Link href="/validation">check the length of the text</Link> with a schema.
 
 ### When data keeps coming
 

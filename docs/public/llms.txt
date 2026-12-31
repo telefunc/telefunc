@@ -82,7 +82,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 
 ## Concepts and conventions
 
-- /why-telefunc — when to pick Telefunc, next to HTTP APIs and Convex; how a call works: plugin, browser bundle, POST /_telefunc, HTTP 422
+- /why-telefunc — when to pick Telefunc, next to HTTP APIs, tRPC, Server Actions, Convex and Ably; how a call works: plugin, browser bundle, POST /_telefunc, HTTP 422
 - /schemaless — RPC, REST, GraphQL, public APIs
 - /best-practices — naming conventions, one function per event, sharing code
 - /testing — Vitest, signed-out requests, Playwright
