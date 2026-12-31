@@ -46,11 +46,12 @@ function getBeam(x: number, y: number, waves: Wave[]): Beam {
   for (const { from, dx, dy, length, reach, strength, isHead, seconds, ...start } of waves) {
     ways[from] = { dx, dy }
     const along = (x - start.x) * dx + (y - start.y) * dy
-    const inside = smooth(-40, -8, along) * (1 - smooth(length + 8, length + 40, along))
-    if (inside === 0) continue
     const side = Math.abs((y - start.y) * dx - (x - start.x) * dy)
-    const near = Math.exp(-((side / reach) ** 2)) * inside * strength
     const behind = seconds * SPEED - along - SLOPE * side
+    // It isn't here yet, or too far away to be seen.
+    if (behind < 0 || side > 2.7 * reach) continue
+    const inside = smooth(-40, -8, along) * (1 - smooth(length + 8, length + 40, along))
+    const near = Math.exp(-((side / reach) ** 2)) * inside * strength
     glow[from] = Math.max(glow[from], getGlow(behind) * near)
     if (isHead) heads[from] = Math.max(heads[from], getHead(behind) * near)
   }

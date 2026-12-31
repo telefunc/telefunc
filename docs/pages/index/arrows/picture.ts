@@ -1,5 +1,5 @@
 export { getGap, getScreens, getWaves }
-export type { Moment, Signal }
+export type { Moment, Screen, Signal }
 
 import type { Point } from '../film/places'
 import { lerp, smooth } from '../film/time'

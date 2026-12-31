@@ -1,8 +1,17 @@
 export { Screen }
 
-import React, { type CSSProperties, Fragment, type KeyboardEvent, type SyntheticEvent, useEffect, useRef } from 'react'
-import { CARD_HEIGHT, HEIGHT, places, toLength, toTransform } from './places'
-import { type Caret, type Person, type Pointer, type Scene, bars, cards, people } from './scene'
+import React, {
+  type CSSProperties,
+  Fragment,
+  type KeyboardEvent,
+  type SyntheticEvent,
+  memo,
+  useEffect,
+  useRef,
+} from 'react'
+import { CARD_HEIGHT, HEIGHT, type Point, toLength, toTransform } from './places'
+import { isSame } from './isSame'
+import { type CardId, type Caret, type Person, type Pointer, type Scene, bars, cards, people } from './scene'
 import { clamp, lerp } from './time'
 import type { Actions } from './useHand'
 
@@ -14,8 +23,9 @@ const columns = ['To do', 'Doing', 'Done']
 type Props = { scene: Scene; actions: Actions; isCopy?: boolean }
 
 /** The app, as one of the two people sees it. The second one is a copy, which a keyboard and a screen reader skip. */
-function Screen({ scene, actions, isCopy = false }: Props) {
-  const { viewer, pointers, isInHand } = scene
+const Screen = memo(function Screen({ scene, actions, isCopy = false }: Props) {
+  const { viewer, open, text, ai, signUps, pointers, isInHand } = scene
+  const own = { viewer, actions, isCopy }
   return (
     <div className="screen" data-in-hand={isInHand} data-person={people[viewer]} aria-hidden={isCopy && !isInHand}>
       <div className="screen-bar">
@@ -29,66 +39,67 @@ function Screen({ scene, actions, isCopy = false }: Props) {
         onPointerCancel={actions.cancel}
         onPointerLeave={actions.leave}
       >
-        <Board scene={scene} actions={actions} isCopy={isCopy} />
-        <SignUps signUps={scene.signUps} onTouch={actions.touch} />
-        <Sheet scene={scene} actions={actions} isCopy={isCopy} />
+        {columns.map((name, i) => (
+          <div key={name} className="column" style={{ left: `calc(12px + ${i} * (100cqw - 16px) / 3)` }}>
+            {name}
+          </div>
+        ))}
+        {cards.map((card) => (
+          <BoardCard key={card.id} card={card} state={scene.cards[card.id]} {...own} />
+        ))}
+        <SignUps signUps={signUps} onTouch={actions.touch} />
+        <Sheet open={open} place={scene.cards[open.id].place} text={text} ai={ai} isInHand={isInHand} {...own} />
         {pointers.map((pointer) => (
           <PointerMark key={pointer.person} pointer={pointer} isOwn={pointer.person === viewer} />
         ))}
       </div>
     </div>
   )
-}
+}, isSame)
 
-function Board({ scene, actions, isCopy }: Props) {
+/** What the parts of a screen need to know about it */
+type Own = { viewer: Person; actions: Actions; isCopy: boolean }
+type CardProps = Own & { card: (typeof cards)[number]; state: Scene['cards'][CardId] }
+
+const BoardCard = memo(function BoardCard({ card, state, viewer, actions, isCopy }: CardProps) {
+  const { id, title, color } = card
+  const { place, lift, tilt, received } = state
+  const style = {
+    transform: `${toTransform(place)} rotate(${tilt.toFixed(2)}deg) scale(${(1 + 0.035 * lift).toFixed(3)})`,
+    ['--lift' as string]: lift.toFixed(3),
+    ['--received' as string]: received.toFixed(3),
+  }
   return (
-    <>
-      {columns.map((name, i) => (
-        <div key={name} className="column" style={{ left: `calc(12px + ${i} * (100cqw - 16px) / 3)` }}>
-          {name}
-        </div>
-      ))}
-      {cards.map(({ id, title, color }) => {
-        const { place, lift, tilt, received } = scene.cards[id]
-        const style = {
-          transform: `${toTransform(place)} rotate(${tilt.toFixed(2)}deg) scale(${(1 + 0.035 * lift).toFixed(3)})`,
-          ['--lift' as string]: lift.toFixed(3),
-          ['--received' as string]: received.toFixed(3),
-        }
-        return (
-          <div
-            key={id}
-            className="card"
-            data-card={id}
-            role="button"
-            tabIndex={Number(isCopy) * -1}
-            data-lifted={lift > 0.05}
-            style={style}
-            onPointerDown={(event) => actions.grab(scene.viewer, id, event)}
-            onKeyDown={(event) => actions.press(scene.viewer, id, event)}
-          >
-            <Mark color={color} />
-            <strong>{title}</strong>
-          </div>
-        )
-      })}
-    </>
+    <div
+      className="card"
+      data-card={id}
+      role="button"
+      tabIndex={Number(isCopy) * -1}
+      data-lifted={lift > 0.05}
+      style={style}
+      onPointerDown={(event) => actions.grab(viewer, id, event)}
+      onKeyDown={(event) => actions.press(viewer, id, event)}
+    >
+      <Mark color={color} />
+      <strong>{title}</strong>
+    </div>
   )
-}
+}, isSame)
 
 function Mark({ color, style }: { color: string; style?: CSSProperties }) {
   return <i className="mark" style={{ background: color, ...style }} />
 }
 
+type SheetProps = Own & Pick<Scene, 'open' | 'text' | 'ai' | 'isInHand'> & { place: Point }
+
 /** The card grows into its document: one surface, with the title and the mark on it */
-function Sheet({ scene, actions, isCopy }: Props) {
-  const { viewer, open } = scene
+const Sheet = memo(function Sheet({ open, place, text, ai, isInHand, ...own }: SheetProps) {
+  const { viewer, actions, isCopy } = own
   const { id, progress } = open
   if (progress < 0.002) return null
-  const { place } = scene.cards[id]
   const card = cards.find((other) => other.id === id)
   const near = 1 - progress
-  const text = clamp(progress * 2.2 - 1.2)
+  const opacity = clamp(progress * 2.2 - 1.2)
   // On the card it's above the title and in the document below it: it changes sides while it can't be seen
   const markStyle = {
     opacity: clamp(1 - 7 * progress) + clamp(5 * progress - 4),
@@ -123,23 +134,24 @@ function Sheet({ scene, actions, isCopy }: Props) {
         type="button"
         className="sheet-back"
         tabIndex={Number(isCopy) * -1}
-        style={{ opacity: text }}
+        style={{ opacity }}
         onClick={(event) => actions.close(viewer, event)}
       >
         Board
       </button>
       <strong style={titleStyle}>{card?.title}</strong>
       <Mark color={card?.color ?? ''} style={markStyle} />
-      <Note key={id} scene={scene} actions={actions} isCopy={isCopy} opacity={text} />
-      {id === 'notes' && <Ai ai={scene.ai} opacity={text} isCopy={isCopy} onAsk={actions.ask} />}
+      <Note key={id} text={text} isInHand={isInHand} opacity={opacity} {...own} />
+      {id === 'notes' && <Ai ai={ai} opacity={opacity} isCopy={isCopy} onAsk={actions.ask} />}
     </div>
   )
-}
+}, isSame)
+
+type NoteProps = Own & Pick<Scene, 'text' | 'isInHand'> & { opacity: number }
 
 /** A text field, and over the same letters what the other person writes and selects */
-function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) {
-  const { viewer, isInHand } = scene
-  const { value, carets, scroll } = scene.text
+const Note = memo(function Note({ text, isInHand, opacity, viewer, actions, isCopy }: NoteProps) {
+  const { value, carets, scroll } = text
   const ref = useRef<HTMLTextAreaElement>(null)
   const written = useRef<string>(undefined)
   const isWriter = isInHand && carets[0]?.person === viewer
@@ -184,7 +196,7 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
       />
     </div>
   )
-}
+}, isSame)
 
 function NoteText({ value, carets, scroll, viewer }: Scene['text'] & { viewer: Person }) {
   const ends = carets.flatMap(({ start, end }) => [start, end, getLineEnd(value, end)])
@@ -239,7 +251,7 @@ function CaretName({ caret: { person, isNamed } }: { caret: Caret }) {
 
 type AiProps = { ai: Scene['ai']; opacity: number; isCopy?: boolean; onAsk: Actions['ask'] }
 /** The button becomes the box that holds the answer */
-function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
+const Ai = memo(function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
   const { isPressed, opened, thinking = 0, words } = ai
   return (
     <button
@@ -276,10 +288,12 @@ function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
       </span>
     </button>
   )
-}
+}, isSame)
+
+type SignUpsProps = { signUps: Scene['signUps']; onTouch: Actions['touch'] }
 
 /** A line under the board that grows into a chart */
-function SignUps({ signUps, onTouch }: { signUps: Scene['signUps']; onTouch: Actions['touch'] }) {
+const SignUps = memo(function SignUps({ signUps, onTouch }: SignUpsProps) {
   const { count, fade, bump, today, opened } = signUps
   const scale = lerp(0.3, 1, opened) * (1 + lerp(0.2, 0.05, opened) * bump)
   // Down first, and then to the left: it doesn't cross its label
@@ -316,23 +330,28 @@ function SignUps({ signUps, onTouch }: { signUps: Scene['signUps']; onTouch: Act
       </div>
     </div>
   )
-}
+}, isSame)
 
-function PointerMark({
-  pointer: { person, place, isDown, isNamed, opacity },
-  isOwn,
-}: { pointer: Pointer; isOwn: boolean }) {
+type PointerProps = { pointer: Pointer; isOwn: boolean }
+
+const PointerMark = memo(function PointerMark({ pointer, isOwn }: PointerProps) {
+  const { person, place, isDown, isNamed, opacity } = pointer
+  const nameStyle = {
+    opacity: Number(isNamed),
+    top: Math.min(17, HEIGHT - 24 - place.y),
+    ['--x' as string]: toLength(place.w, place.x),
+  }
   return (
     <div
       className="pointer"
       data-person={people[person]}
       data-own={isOwn}
-      style={{ transform: toTransform(place), opacity, ['--x' as string]: toLength(place.w, place.x) }}
+      style={{ transform: toTransform(place), opacity }}
     >
       <svg width="18" height="20" viewBox="0 0 18 20" style={{ scale: String(1 - 0.14 * Number(isDown)) }}>
         <path d="M2 1.8 15.6 9.4 9.3 11 6.4 17.2Z" />
       </svg>
-      <span style={{ opacity: Number(isNamed), top: Math.min(17, HEIGHT - 24 - place.y) }}>{people[person]}</span>
+      {isOwn === false && <span style={nameStyle}>{people[person]}</span>}
     </div>
   )
-}
+}, isSame)

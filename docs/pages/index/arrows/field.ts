@@ -1,10 +1,10 @@
 export { createField }
 export type { Field, FieldWindow }
 
-import { type Box, getBoxes, getLines, getRoom, getRow } from './boxes'
+import { type Box, getBoxes, getLines, getNear, getRoom, getRow } from './boxes'
 import { type Beam, type Wave, getBeam, getLook } from './light'
 import { getMark } from './mark'
-import { type Moment, getGap, getScreens, getWaves } from './picture'
+import { type Moment, type Screen, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
 import { type Swell, createSwell } from './swell'
 
@@ -28,13 +28,11 @@ type Field = {
   open(picture: Element, getMoment: () => Moment): FieldWindow
 }
 type FieldWindow = { draw(): void; close(): void }
-type Picture = { element: Element; getMoment: () => Moment; isResting: boolean }
-/** Where arrows are. `getPlace` tells how much room one has there, how visible it is at rest, and the light that passes. */
-type Area = {
-  box: Box
-  ink: Ink
-  getPlace(x: number, y: number): { room: number; rest: number; mark: number; beam: Beam }
-}
+type Picture = { element: Element; getMoment: () => Moment; screens: Screen[]; isResting: boolean }
+/** How much room an arrow has, how visible it is at rest, and the light that passes */
+type Place = { room: number; rest: number; mark: number; beam: Beam }
+/** Where arrows are, row by row */
+type Area = { box: Box; ink: Ink; getPlaces(y: number): (x: number) => Place }
 
 function createField(): Field {
   const pictures = new Set<Picture>()
@@ -53,6 +51,9 @@ function createField(): Field {
     let scale = 1
     let cell = CELL
     let middle = 0
+    /** What the arrows keep away from, from the top of the page */
+    let contents: Box[] = []
+    let heroBottom = 0
     let inks = new Map<Element, Ink>()
     let frame = 0
 
@@ -64,7 +65,12 @@ function createField(): Field {
       // Every arrow covers the same pixels of its cell. One column is in the middle of the page.
       cell = Math.round(CELL * scale) / scale
       middle = Math.round((clientWidth / 2) * scale) / scale
+      measure()
       forgetInks()
+    }
+    const measure = () => {
+      contents = [...getBoxes(page, TEXTS, getLines), ...getBoxes(page, BLOCKS, getRow)]
+      heroBottom = getBoxes(page, '.hero', getRow)[0].bottom
     }
     const forgetInks = () => {
       inks = new Map()
@@ -87,15 +93,16 @@ function createField(): Field {
       return light
     }
 
-    const drawArrows = ({ box, ink, getPlace }: Area, now: number) => {
+    const drawArrows = ({ box, ink, getPlaces }: Area, now: number) => {
       context.save()
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.beginPath()
       context.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
       context.clip()
       for (let y = getFirst(cell / 2, box.top, cell); y < box.bottom + cell; y += cell) {
+        const getPlace = getPlaces(y)
         for (let x = getFirst(middle, box.left, cell); x < box.right + cell; x += cell) {
-          const { room, rest, mark, beam } = getPlace(x, y)
+          const { room, rest, mark, beam } = getPlace(x)
           if (room === 0) continue
           const light = getLight(x, y, now)
           const look = getLook(rest + (ink.lightAlpha - rest) * light, mark, light, beam)
@@ -111,7 +118,7 @@ function createField(): Field {
     }
 
     drawPicture = (picture) => {
-      const screens = getScreens(picture.element)
+      const { screens } = picture
       const waves = getWaves(picture.getMoment(), screens)
       // Nothing moves until the next change
       if (picture.isResting && waves.length === 0) return
@@ -120,32 +127,34 @@ function createField(): Field {
       const { box: gap, getEdge } = getGap(screens)
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.clearRect(gap.left, gap.top, gap.right - gap.left, gap.bottom - gap.top)
-      const getPlace = (x: number, y: number) => {
+      const getPlaces = (y: number) => (x: number) => {
         return { room: getEdge(x, y), rest: 0.2 * ink.alpha, mark: 0, beam: getBeam(x, y, waves) }
       }
-      drawArrows({ box: gap, ink, getPlace }, performance.now())
+      drawArrows({ box: gap, ink, getPlaces }, performance.now())
     }
     const draw = (now: number) => {
       const { clientWidth, clientHeight } = canvas
       const box = { left: 0, top: 0, right: clientWidth, bottom: clientHeight }
       const ink = getInk(canvas)
-      const lines = getBoxes(page, TEXTS, clientHeight, getLines)
-      const contents = [...lines, ...getBoxes(page, BLOCKS, clientHeight, getRow)]
-      const heroBottom = hero?.getBoundingClientRect().bottom ?? 0
+      const { top } = page.getBoundingClientRect()
       let shift = DRIFT * scrollY
       if (isStill.matches) shift = 0
-      const getPlace = (x: number, y: number) => {
-        const room = getRoom(x, y, contents)
-        // Behind the headline, the arrows are seen only in the light.
-        if (y < heroBottom) return { room, rest: 0, mark: 0, beam: swell?.getBeam(x, y, now) ?? STILL }
-        const mark = getMark(x - shift, y, clientWidth, clientHeight)
-        return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark, beam: STILL }
+      const getPlaces = (y: number) => {
+        const near = getNear(y - top, contents)
+        return (x: number) => {
+          const room = getRoom(x, y - top, near)
+          // Behind the headline, the arrows are seen only in the light.
+          if (y - top < heroBottom) return { room, rest: 0, mark: 0, beam: swell?.getBeam(x, y, now) ?? STILL }
+          const mark = getMark(x - shift, y, clientWidth, clientHeight)
+          return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark, beam: STILL }
+        }
       }
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.clearRect(0, 0, clientWidth, clientHeight)
       swell?.drawGlow(context, ink.glow, now)
-      drawArrows({ box, ink, getPlace }, now)
+      drawArrows({ box, ink, getPlaces }, now)
       for (const picture of pictures) {
+        picture.screens = getScreens(picture.element)
         picture.isResting = false
         drawPicture(picture)
       }
@@ -159,6 +168,8 @@ function createField(): Field {
       pointer.strength += (target.strength - pointer.strength) * 0.08
       if (press && now - press.at > 1000 * RIPPLE_SECONDS) press = undefined
       if (swell?.isOver(now)) swell = undefined
+      // The headline moves as the page opens.
+      if (swell) measure()
       draw(now)
       const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
       if (press || swell || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
@@ -203,6 +214,7 @@ function createField(): Field {
     theme.observe(document.documentElement, { attributeFilter: ['class'] })
     const size = new ResizeObserver(resize)
     size.observe(canvas)
+    size.observe(page)
     sweep()
     return () => {
       cancelAnimationFrame(frame)
@@ -216,7 +228,7 @@ function createField(): Field {
   return {
     start,
     open(element, getMoment) {
-      const picture = { element, getMoment, isResting: false }
+      const picture = { element, getMoment, screens: [], isResting: true }
       pictures.add(picture)
       return { draw: () => drawPicture(picture), close: () => pictures.delete(picture) }
     },

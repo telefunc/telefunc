@@ -467,9 +467,6 @@
   color: #fff;
   background: var(--person);
 }
-.pointer[data-own='true'] span {
-  display: none;
-}
 
 .landing .film-pause {
   position: absolute;

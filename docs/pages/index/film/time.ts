@@ -24,6 +24,8 @@ function glide(progress: number) {
 function spring(seconds: number, stiffness: number) {
   if (seconds <= 0) return 0
   const x = stiffness * seconds
+  // Nobody sees the rest of its way, and what doesn't move isn't drawn again.
+  if (x > 14) return 1
   return 1 - (1 + x) * Math.exp(-x)
 }
 

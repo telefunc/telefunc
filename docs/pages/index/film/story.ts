@@ -287,7 +287,7 @@ function getSignUps(time: number): Scene['signUps'] {
   const past = signUps.filter(({ at }) => at < time && again < 0.7)
   const latest = past.at(-1)
   let bump = 0
-  if (latest) bump = Math.exp(-(time - latest.at) * 9)
+  if (latest && time - latest.at < 1) bump = Math.exp(-(time - latest.at) * 9)
   const height = past.reduce((sum, { at }) => sum + spring(time - at, 11), 0) / signUps.length
   return {
     count: past.reduce((sum, { people }) => sum + people, 128),
