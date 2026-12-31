@@ -77,22 +77,38 @@ export function Members({ room }: { room: Lobby }) {
 
 ## Show everyone's cursor
 
-Share yours with `me.updatePresence()`, and draw the others:
+Add a board to <Link href="#3-join-it-from-your-page">`Lobby.ts`</Link> and measure each cursor from its top left:
 
-```js
-// Board.js
+```ts
+// Lobby.ts
 // Environment: client
 
-// Telefunc sends the newest position about 30 times a second
-board.addEventListener('pointermove', ({ clientX, clientY }) => {
-  me.updatePresence({ cursor: { x: clientX, y: clientY } })
-})
+const board = document.createElement('canvas')
+board.width = 720
+board.height = 400
+board.style.cssText = 'max-width: 100%; background: whitesmoke'
+document.body.append(board)
+
+board.onpointermove = ({ clientX, clientY }) => {
+  const { left, top, width, height } = board.getBoundingClientRect()
+  const x = (clientX - left) * board.width / width
+  const y = (clientY - top) * board.height / height
+  me.updatePresence({ cursor: { x, y } })
+}
 
 room.onPresence((people) => {
-  const others = people.filter(({ participant }) => participant.id !== me.id)
-  drawCursors(others.map(({ participant, state }) => [participant.meta.name, state.cursor]))
+  const ctx = board.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, board.width, board.height)
+  for (const { participant, state } of people) {
+    if (participant.id === me.id || !state.cursor) continue
+    const { x, y } = state.cursor
+    ctx.fillText('↖ ' + participant.meta.name, x, y)
+  }
 })
 ```
+
+Move your pointer over the board. The other tab shows your name beside it.
 
 ## Decide what people can do{#control-who-can-join-and-post}
 
