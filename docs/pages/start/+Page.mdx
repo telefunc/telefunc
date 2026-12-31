@@ -1,4 +1,5 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import { TodoFolder } from '../../components/TodoFolder'
 import AngularComponent from './component/Angular.mdx'
 import ReactComponent from './component/React.mdx'
 import SolidComponent from './component/Solid.mdx'
@@ -6,11 +7,14 @@ import SvelteComponent from './component/Svelte.mdx'
 import VueComponent from './component/Vue.mdx'
 import AstroComponent from './AstroComponent.mdx'
 import AstroPage from './AstroPage.mdx'
+import NuxtCreate from './NuxtCreate.mdx'
 import VikeComponent from './VikeComponent.mdx'
 import VikeConfig from './VikeConfig.mdx'
+import VikeCreate from './VikeCreate.mdx'
 import VikePage from './VikePage.mdx'
 import ViteComponent from './ViteComponent.mdx'
 import ViteConfig from './ViteConfig.mdx'
+import ViteCreate from './ViteCreate.mdx'
 import VitePage from './VitePage.mdx'
 
 Write a function for your server, and call it from your component.
@@ -24,19 +28,11 @@ No plugin, or a backend of its own? <Link href="/start/object">Write your functi
 Already have one? Go to <Link href="#set-it-up">step 2</Link>.
 
 :::Choice{id="Vike"}
-```shell
-# Or --vue
-npm create vike@latest my-app -- --react
-cd my-app
-npm install
-```
+<VikeCreate />
 :::
 
 :::Choice{id="Nuxt"}
-```shell
-npm create nuxt@latest my-app -- --template minimal --packageManager npm --gitInit
-cd my-app
-```
+<NuxtCreate />
 :::
 
 :::Choice{id="Solid"}
@@ -56,8 +52,9 @@ cd my-app
 
 :::Choice{id="SvelteKit"}
 ```shell
-npx sv@latest create my-app --template minimal --types ts --no-add-ons --install npm
+npx sv@latest create my-app --template minimal --types ts --no-add-ons --no-install
 cd my-app
+npm install
 ```
 :::
 
@@ -98,12 +95,7 @@ npm install
 :::
 
 :::Choice{id="Vite"}
-```shell
-# Or vue-ts, solid-ts, svelte-ts
-npm create vite@latest my-app -- --template react-ts --no-interactive
-cd my-app
-npm install
-```
+<ViteCreate />
 :::
 
 ## 2. Add Telefunc{#set-it-up}
@@ -337,8 +329,7 @@ export default [telefuncMiddleware]
 
 :::Choice{id="Astro"}
 ```shell
-npm install telefunc
-npx astro add node --yes
+npm install telefunc @astrojs/node
 ```
 
 ```js
@@ -512,49 +503,7 @@ export default {
 
 ## 3. Write a function for your server{#your-first-function}
 
-:::Choice{id="Vike"}
-Create it in `pages/index/`:
-:::
-
-:::Choice{id="Nuxt"}
-Create it in `app/`:
-:::
-
-:::Choice{id="Solid"}
-Create it in `src/`:
-:::
-
-:::Choice{id="TanStack Start"}
-Create it in `src/`:
-:::
-
-:::Choice{id="SvelteKit"}
-Create it in `src/`:
-:::
-
-:::Choice{id="Astro"}
-Create it in `src/`:
-:::
-
-:::Choice{id="React Router"}
-Create it in `app/`:
-:::
-
-:::Choice{id="Next.js"}
-Create it in `app/`:
-:::
-
-:::Choice{id="Angular"}
-Create it in `src/app/`:
-:::
-
-:::Choice{id="Analog"}
-Create it in `src/app/`:
-:::
-
-:::Choice{id="Vite"}
-Create it in `src/`:
-:::
+Create it in <TodoFolder />.
 
 ```ts ts-only
 // TodoList.telefunc.ts

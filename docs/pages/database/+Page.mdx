@@ -1,18 +1,58 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import { AngularOnly, TodoFolder } from '../../components/TodoFolder'
 
 Keep your to-dos in a database.
 
 ## 1. Set it up
 
-Put the files next to your `TodoList`. If that isn't `src/`, write its folder in the commands.
+Put the files next to `TodoList` in <TodoFolder />.
 
 <Tabs choice={'orms'} />
 
 :::Choice{#Prisma}
+<TodoFolder path="pages/index">
+
 ```shell
-npx prisma@latest orm init --yes --target postgres --authoring psl --write-env --schema-path src/prisma/contract.prisma
-npx create-db@latest # Creates a Postgres database for you to try it out
+npx prisma@latest orm init --yes --target postgres \
+  --authoring psl --write-env \
+  --schema-path pages/index/prisma/contract.prisma
+npx create-db@latest
 ```
+
+</TodoFolder>
+
+<TodoFolder path="app">
+
+```shell
+npx prisma@latest orm init --yes --target postgres \
+  --authoring psl --write-env \
+  --schema-path app/prisma/contract.prisma
+npx create-db@latest
+```
+
+</TodoFolder>
+
+<TodoFolder path="src">
+
+```shell
+npx prisma@latest orm init --yes --target postgres \
+  --authoring psl --write-env \
+  --schema-path src/prisma/contract.prisma
+npx create-db@latest
+```
+
+</TodoFolder>
+
+<TodoFolder path="src/app">
+
+```shell
+npx prisma@latest orm init --yes --target postgres \
+  --authoring psl --write-env \
+  --schema-path src/app/prisma/contract.prisma
+npx create-db@latest
+```
+
+</TodoFolder>
 
 Copy the connection string that it prints:
 
@@ -22,11 +62,9 @@ Copy the connection string that it prints:
 DATABASE_URL="postgres://…"
 ```
 
-In the contract, replace the example models:
+Replace the example models in <TodoFolder file="prisma/contract.prisma" />.
 
 ```prisma
-// src/prisma/contract.prisma
-
 model Todo {
   id     Int    @id @default(autoincrement())
   userId String
@@ -37,8 +75,8 @@ model Todo {
 Create the table:
 
 ```shell
-npx prisma contract emit
-npx prisma db init
+npm exec -- prisma contract emit
+npm exec -- prisma db init
 ```
 :::
 
@@ -46,8 +84,13 @@ npx prisma db init
 ```shell
 npm install drizzle-orm better-sqlite3
 npm install --save-dev drizzle-kit @types/better-sqlite3
-# With Angular, also set "externalDependencies": ["better-sqlite3"] in the build options of angular.json
 ```
+
+<AngularOnly>
+
+Add `"externalDependencies": ["better-sqlite3"]` to the build options in `angular.json`.
+
+</AngularOnly>
 
 ```ts ts-only
 // schema.ts
@@ -76,17 +119,58 @@ export const db = drizzle({ client: database })
 
 Create the table:
 
+<TodoFolder path="pages/index">
+
 ```shell
-npx drizzle-kit push --dialect=sqlite --schema=src/schema.ts --url=app.db
+npm exec -- drizzle-kit push \
+  --dialect=sqlite --url=app.db \
+  --schema=pages/index/schema.ts
 ```
+
+</TodoFolder>
+
+<TodoFolder path="app">
+
+```shell
+npm exec -- drizzle-kit push \
+  --dialect=sqlite --url=app.db \
+  --schema=app/schema.ts
+```
+
+</TodoFolder>
+
+<TodoFolder path="src">
+
+```shell
+npm exec -- drizzle-kit push \
+  --dialect=sqlite --url=app.db \
+  --schema=src/schema.ts
+```
+
+</TodoFolder>
+
+<TodoFolder path="src/app">
+
+```shell
+npm exec -- drizzle-kit push \
+  --dialect=sqlite --url=app.db \
+  --schema=src/app/schema.ts
+```
+
+</TodoFolder>
 :::
 
 :::Choice{#Kysely}
 ```shell
 npm install kysely better-sqlite3
 npm install --save-dev @types/better-sqlite3
-# With Angular, also set "externalDependencies": ["better-sqlite3"] in the build options of angular.json
 ```
+
+<AngularOnly>
+
+Add `"externalDependencies": ["better-sqlite3"]` to the build options in `angular.json`.
+
+</AngularOnly>
 
 ```ts ts-only
 // db.ts
