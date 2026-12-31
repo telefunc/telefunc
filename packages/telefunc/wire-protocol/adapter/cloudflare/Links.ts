@@ -518,6 +518,7 @@ class Links {
     assert(line.carrier.kind !== 'draining')
     if (line.carrier.kind === 'unary' && entry.opens) line.carrier = { kind: 'closed' }
     this.shift(line, entry)
+    if (entry.lasting?.mayHaveRun && this.pausedFor(line.target.name)) return this.goAgain(line, entry, entry.lasting)
     try {
       this.checkWanted(line.target.name, entry.options)
     } catch (error) {
@@ -633,7 +634,8 @@ class Links {
     const now = performance.now()
     const until = entry.options?.retryUntil ?? Infinity
     line.outage ??= new Outage()
-    if (now >= until) {
+    const pause = this.pausedFor(line.target.name)
+    if (now + pause >= until) {
       this.expire(line)
       return this.rejectEntry(entry, unreachableError(line.target.name, true))
     }
@@ -644,7 +646,7 @@ class Links {
     const pending = line.retry
     if (pending && (before >= 0 || pending.at <= until)) return
     clearTimeout(pending?.timer)
-    const next = pending?.at ?? now + Math.max(line.outage.nextDelay(), this.pausedFor(line.target.name))
+    const next = pending?.at ?? now + Math.max(line.outage.nextDelay(), pause)
     const at = Math.min(next, until)
     const retry = () => {
       line.retry = undefined
