@@ -18,7 +18,6 @@
 }
 
 body {
-  margin: 0;
   background: var(--paper);
   color: var(--text);
   font: 13px / 1.45 var(--ui);
@@ -89,7 +88,6 @@ button {
 }
 
 .button--ghost:hover {
-  border-color: transparent;
   background: var(--shade);
   color: var(--text);
 }
@@ -101,7 +99,6 @@ button {
 }
 
 .button--primary:hover {
-  border-color: var(--text);
   opacity: 0.88;
 }
 
@@ -191,9 +188,8 @@ button {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  height: 56px;
+  height: var(--bar);
   padding: 0 20px;
   background: var(--panel);
   box-shadow: inset 0 -1px var(--line);
@@ -420,7 +416,6 @@ button {
   gap: 8px;
   min-height: 108px;
   align-content: start;
-  cursor: default;
   pointer-events: none;
 }
 
@@ -489,7 +484,6 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: opacity 140ms var(--ease-out);
 }
 
 .card__editors {
@@ -519,11 +513,9 @@ button {
   align-items: center;
   gap: 5px;
   height: 20px;
-  padding: 0;
   color: var(--quiet);
   font-size: 12px;
   font-weight: 550;
-  transition: opacity 140ms var(--ease-out);
 }
 
 .priority::before {
@@ -599,7 +591,6 @@ button {
   margin-left: auto;
   color: var(--quiet);
   font-size: 12px;
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -804,7 +795,6 @@ button {
   color: var(--quiet);
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
 }
 
 .editor__tool:hover {
@@ -1003,8 +993,6 @@ button {
 }
 
 .hint {
-  color: var(--quiet);
-  font-size: 12px;
   font-weight: 400;
 }
 
@@ -1124,14 +1112,12 @@ button {
     inset: auto 0 8px;
   }
   .view-bar {
-    height: 56px;
     padding: 0 12px;
     gap: 16px;
   }
   .tabs {
     gap: 6px;
     justify-content: space-between;
-    height: 56px;
   }
   .tab {
     font-size: clamp(11px, 3.3vw, 13px);
@@ -1141,8 +1127,7 @@ button {
   }
   .view-bar .button {
     padding: 0;
-    width: 44px;
-    height: 44px;
+    width: var(--control);
     justify-content: center;
     font-size: 0;
     gap: 0;
