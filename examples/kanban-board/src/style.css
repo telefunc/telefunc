@@ -566,10 +566,14 @@ button {
   pointer-events: none;
 }
 
+.card--held {
+  z-index: 40;
+  box-shadow: var(--shadow-lifted);
+}
+
 .card--ghost {
   cursor: grabbing;
   box-shadow: var(--shadow-lifted);
-  transform: scale(1.015);
 }
 
 .card--skeleton {
@@ -851,19 +855,6 @@ button {
   white-space: nowrap;
 }
 
-.cursor__ghost {
-  position: absolute;
-  top: 38px;
-  left: 14px;
-  width: 220px;
-  padding: 8px 10px 10px;
-  border: 1.5px solid;
-  border-radius: 8px;
-  background: var(--card);
-  box-shadow: var(--shadow-lifted);
-  transform: rotate(-2deg);
-}
-
 /* Dialogs */
 
 dialog {
@@ -881,6 +872,17 @@ dialog {
     opacity: 0;
     transform: scale(0.96);
   }
+}
+
+dialog.closing {
+  opacity: 0;
+  transform: scale(0.98);
+  transition-duration: 140ms;
+}
+
+dialog.closing::backdrop {
+  opacity: 0;
+  transition-duration: 140ms;
 }
 
 dialog::backdrop {
@@ -973,8 +975,7 @@ dialog::backdrop {
 }
 
 .editor--loading {
-  min-height: 112px;
-  opacity: 0.55;
+  min-height: 127px;
 }
 
 .editor--single.editor--loading {
@@ -1179,6 +1180,7 @@ dialog::backdrop {
 
 .modal__status {
   margin: 0;
+  padding: 6px 10px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -1351,9 +1353,10 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+  *::after,
+  dialog::backdrop {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
   }
 }
 
@@ -1385,6 +1388,9 @@ dialog::backdrop {
   }
   .board-scroll {
     scroll-snap-type: x mandatory;
+  }
+  .board-scroll:has(.card--slot) {
+    scroll-snap-type: none;
   }
   .column {
     scroll-snap-align: start;

@@ -1,26 +1,25 @@
 export { TaskCard }
 
+import { memo } from 'react'
 import { PRIORITY_LABELS, initials, linkHost, type Peer, type Task } from './board'
 
-/** A task as the board shows it; `compact` for a remote participant's drag ghost. */
-function TaskCard({
+/** A task as the board shows it. */
+const TaskCard = memo(function TaskCard({
   task,
-  compact,
   editors,
   onEdit,
   onDelete,
 }: {
   task: Task
-  compact?: boolean
   editors?: readonly Peer[]
-  onEdit?: () => void
-  onDelete?: () => void
+  onEdit?: (task: Task) => void
+  onDelete?: (task: Task) => void
 }) {
   const host = task.url ? linkHost(task.url) : ''
   return (
     <>
       <div className="card__top">
-        {task.url && !compact ? (
+        {task.url && (
           <a
             className="card__code card__code--link"
             href={task.url}
@@ -41,11 +40,10 @@ function TaskCard({
               />
             </svg>
           </a>
-        ) : (
-          <span className="card__code">{task.code}</span>
         )}
+        {task.url === '' && <span className="card__code">{task.code}</span>}
         <div className="card__top-end">
-          {!compact && editors && editors.length > 0 && (
+          {editors && editors.length > 0 && (
             <div className="card__editors" aria-label={`Editing: ${editors.map((e) => e.name).join(', ')}`}>
               {editors.slice(0, 3).map(({ id, name, color, ink }) => (
                 <span
@@ -71,7 +69,7 @@ function TaskCard({
             aria-label={`Edit ${task.code}`}
             onClick={(event) => {
               event.stopPropagation()
-              onEdit()
+              onEdit(task)
             }}
           >
             <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
@@ -84,7 +82,7 @@ function TaskCard({
             aria-label={`Delete ${task.code}`}
             onClick={(event) => {
               event.stopPropagation()
-              onDelete()
+              onDelete(task)
             }}
           >
             <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
@@ -94,24 +92,20 @@ function TaskCard({
         </div>
       )}
       <div className="card__title">{task.title}</div>
-      {!compact && (
-        <>
-          {task.description && <p className="card__description">{task.description}</p>}
-          <div className="card__footer">
-            <div className="card__tags">
-              {task.tags.map((tag) => (
-                <span key={tag} className="tag">
-                  {tag}
-                </span>
-              ))}
-            </div>
-            <span className="assignee">
-              <span className="assignee__initials">{task.assignee ? task.assignee.slice(0, 2) : '–'}</span>
-              {task.assignee || 'Unassigned'}
+      {task.description && <p className="card__description">{task.description}</p>}
+      <div className="card__footer">
+        <div className="card__tags">
+          {task.tags.map((tag) => (
+            <span key={tag} className="tag">
+              {tag}
             </span>
-          </div>
-        </>
-      )}
+          ))}
+        </div>
+        <span className="assignee">
+          <span className="assignee__initials">{task.assignee.slice(0, 2) || '–'}</span>
+          {task.assignee || 'Unassigned'}
+        </span>
+      </div>
     </>
   )
-}
+})

@@ -1,6 +1,6 @@
 export { TaskModal, errorMessage }
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Abort } from 'telefunc/client'
 import {
   HTTP_URL,
@@ -21,6 +21,7 @@ import {
 } from './board'
 import type { Joined } from './Presence'
 import { RichTextField } from './RichTextField'
+import { useDialog } from './utils/useDialog'
 import { useTaskSession } from './utils/useTaskSession'
 
 type EditedFields = { status?: Status; priority?: Priority; assignee?: string; url?: string; tagsText?: string }
@@ -46,7 +47,7 @@ function TaskModal({
   onDismissedError: (message: string) => void
   onClose: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const { dialog, dismiss } = useDialog(onClose)
   const formRef = useRef<HTMLFormElement>(null)
   const taskId = task?.id
   const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined)
@@ -73,14 +74,6 @@ function TaskModal({
     ),
   ]
 
-  useLayoutEffect(() => {
-    const el = dialog.current
-    if (!el) throw new Error('Missing dialog element.')
-    el.showModal()
-    // Gives the focus back
-    return () => el.close()
-  }, [])
-
   useEffect(() => doc?.onError(() => setError('That was too much text at once, so it was undone.')), [doc])
 
   async function run(action: () => Promise<void>) {
@@ -88,10 +81,10 @@ function TaskModal({
     setError(undefined)
     try {
       await action()
-      onClose()
+      void dismiss()
     } catch (err) {
       const message = errorMessage(err)
-      if (!dialog.current) {
+      if (dialog.current === null || dialog.current.inert) {
         onDismissedError(message)
         return
       }
@@ -139,7 +132,7 @@ function TaskModal({
           url: trimmedUrl,
         }
     // The text saves by itself
-    if (Object.keys(input).length === 0) return onClose()
+    if (Object.keys(input).length === 0) return dismiss()
     void run(() => onSave(input))
   }
 
@@ -150,7 +143,7 @@ function TaskModal({
       aria-labelledby="modal-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        void dismiss()
       }}
     >
       <form ref={formRef} onSubmit={submit}>
@@ -184,13 +177,13 @@ function TaskModal({
               </div>
             </div>
           )}
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-button" aria-label="Close" onClick={dismiss}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" />
             </svg>
           </button>
         </header>
-        {problem ? (
+        {problem && (
           <div className="modal__error modal__error--row" role="alert">
             <span>{problem}</span>
             {retry && (
@@ -199,12 +192,6 @@ function TaskModal({
               </button>
             )}
           </div>
-        ) : (
-          isLoading && (
-            <p className="modal__status" role="status">
-              Connecting to live editor…
-            </p>
-          )
         )}
         {taskId ? (
           <>
@@ -222,7 +209,13 @@ function TaskModal({
                   onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
-                <div className="editor editor--single editor--loading" aria-hidden />
+                <div className="editor editor--single editor--loading">
+                  {isLoading && problem === undefined && (
+                    <p className="modal__status" role="status">
+                      Connecting to live editor…
+                    </p>
+                  )}
+                </div>
               )}
             </div>
             <div className="modal__field">
@@ -354,7 +347,7 @@ function TaskModal({
               Delete
             </button>
           )}
-          <button type="button" className="button button--ghost" onClick={onClose}>
+          <button type="button" className="button button--ghost" onClick={dismiss}>
             {task ? 'Close' : 'Cancel'}
           </button>
           <button type="submit" className="button button--primary" disabled={isDisabled}>

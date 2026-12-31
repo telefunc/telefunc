@@ -67,6 +67,8 @@ type Cursor = { x: number; y: number }
 type BoardPresence = {
   cursor?: Cursor
   draggingId?: string
+  /** The grab point within the card, or where it landed while the live query catches up. */
+  drag?: { grab: Cursor } | Pick<Task, 'id' | 'status' | 'position'>
   editing?: { taskId: string }
 }
 

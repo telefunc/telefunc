@@ -1,6 +1,7 @@
 export { CodeDrawer }
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { useDialog } from './utils/useDialog'
 import { linesOf } from './utils/highlight'
 
 // The Telefunc code of this board at its shortest: without limits, moderation, drag and drop, or styling.
@@ -169,14 +170,7 @@ const FILES = [
 
 /** Minimalist high-level server and browser code running this board, side by side. */
 function CodeDrawer({ onClose }: { onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const el = dialog.current
-    if (!el) throw new Error('Missing dialog element.')
-    el.showModal()
-    // Gives the focus back
-    return () => el.close()
-  }, [])
+  const { dialog, dismiss } = useDialog(onClose)
   return (
     <dialog
       ref={dialog}
@@ -184,7 +178,7 @@ function CodeDrawer({ onClose }: { onClose: () => void }) {
       aria-labelledby="drawer-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        void dismiss()
       }}
     >
       <header className="drawer__header">
@@ -202,7 +196,7 @@ function CodeDrawer({ onClose }: { onClose: () => void }) {
             </a>
           </p>
         </div>
-        <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="Close" onClick={dismiss}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" />
           </svg>

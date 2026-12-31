@@ -11,7 +11,7 @@ import { TaskCard } from './TaskCard'
 import { TaskModal, errorMessage } from './TaskModal'
 import { useBoard } from './useBoard'
 import { cursorAt } from './utils/cursorAt'
-import { DROP_ANIMATION, useBoardDnd } from './utils/useBoardDnd'
+import { dropAnimation, useBoardDnd } from './utils/useBoardDnd'
 import { useFlipCards } from './utils/useFlipCards'
 
 type Filter = 'board' | Status
@@ -39,17 +39,21 @@ function Board({
   const area = useRef<HTMLDivElement>(null)
   const lastPointer = useRef({ clientX: 0, clientY: 0 })
 
+  const grab = useRef({ x: 0.5, y: 0.5 })
   const dnd = useBoardDnd({
     tasks: board.tasks,
     onStart: (id) => {
       const cursor = cursorAt(area.current, lastPointer.current)
-      joined?.me.updatePresence(cursor ? { cursor, draggingId: id } : { draggingId: id })
+      if (cursor) joined?.me.updatePresence({ cursor, draggingId: id, drag: { grab: grab.current } })
     },
-    onMove: (task, status, position) => void runAction(() => board.moveTask(task, status, position)),
-    onFinish: () => joined?.me.updatePresence({ draggingId: undefined }),
+    onMove: (task, status, position) => {
+      joined?.me.updatePresence({ draggingId: undefined, drag: { id: task.id, status, position } })
+      void runAction(() => board.moveTask(task, status, position))
+    },
+    onFinish: () => joined?.me.updatePresence({ draggingId: undefined, drag: undefined }),
   })
 
-  const registerCard = useFlipCards(area, board.tasks, dnd.activeId, filter)
+  const { registerCard, showDrags } = useFlipCards(board.tasks, dnd.activeId, filter)
   const columns = filter === 'board' ? STATUSES : [filter]
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
   const editingTask = editing?.taskId
@@ -118,16 +122,29 @@ function Board({
       <main className="main">
         <div
           className="board-scroll"
+          onPointerDown={(event) => {
+            if (event.target instanceof Element) {
+              const card = event.target.closest('article')?.getBoundingClientRect()
+              if (card)
+                grab.current = {
+                  x: (event.clientX - card.left) / card.width,
+                  y: (event.clientY - card.top) / card.height,
+                }
+            }
+            lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
+          }}
           onPointerMove={(event) => {
             lastPointer.current = { clientX: event.clientX, clientY: event.clientY }
             const cursor = cursorAt(area.current, event)
             if (cursor) joined?.me.updatePresence({ cursor })
           }}
           onPointerLeave={() => {
-            if (!dnd.activeId) joined?.me.updatePresence({ cursor: undefined, draggingId: undefined })
+            if (dnd.activeId === null) {
+              joined?.me.updatePresence({ cursor: undefined, draggingId: undefined, drag: undefined })
+            }
           }}
         >
-          <DndContext {...dnd.dndProps}>
+          <DndContext {...dnd.dndProps} autoScroll={{ interval: 16 }}>
             {board.isLoadError ? (
               <div className="board-error" role="alert">
                 <span>Couldn't load the board. Check your connection and try again.</span>
@@ -151,13 +168,13 @@ function Board({
                     registerCard={registerCard}
                   />
                 ))}
-                {joined && <RemoteCursors joined={joined} tasks={board.tasks} columns={columns} />}
+                {joined && <RemoteCursors joined={joined} columns={columns} showDrags={showDrags} />}
               </div>
             )}
-            <DragOverlay dropAnimation={DROP_ANIMATION}>
+            <DragOverlay dropAnimation={dropAnimation()}>
               {dnd.activeTask ? (
                 <div className="card card--ghost">
-                  <TaskCard task={dnd.activeTask} />
+                  <TaskCard task={dnd.activeTask} editors={editingByTask.get(dnd.activeTask.id)} />
                 </div>
               ) : null}
             </DragOverlay>
@@ -247,8 +264,8 @@ function Column({
                   key={task.id}
                   task={task}
                   editors={editingByTask.get(task.id)}
-                  onEdit={() => onEdit(task)}
-                  onDelete={() => onDelete(task)}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
                   registerCard={registerCard}
                 />
               ))}
@@ -268,8 +285,8 @@ function SortableCard({
 }: {
   task: Task
   editors: readonly Peer[] | undefined
-  onEdit: () => void
-  onDelete: () => void
+  onEdit: (task: Task) => void
+  onDelete: (task: Task) => void
   registerCard: (id: string, el: HTMLElement | null) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id })
@@ -286,7 +303,7 @@ function SortableCard({
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`card${isDragging ? ' card--slot' : ''}`}
       aria-label={`${task.code}: ${task.title}`}
-      onClick={onEdit}
+      onClick={() => onEdit(task)}
       {...attributes}
       {...listeners}
     >
