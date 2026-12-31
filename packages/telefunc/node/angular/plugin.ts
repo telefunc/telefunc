@@ -43,6 +43,19 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
       build.onEnd(checkBrowserInputs)
     }
 
+    if (extensions.client.length || extensions.server.length) {
+      // Both createClient() and the generated stubs import Telefunc's runtime.
+      build.onResolve({ filter: /^telefunc(\/.*)?$/ }, ({ path, importer, namespace }) => {
+        if (namespace === 'telefunc-extensions') return
+        const code = `export * from ${JSON.stringify(path)};`
+        const result = addExtensionImports(code, toPosixPath(importer), extensions, server)
+        if (result) return { path, namespace: 'telefunc-extensions', pluginData: result.code }
+      })
+      build.onLoad({ filter: /./, namespace: 'telefunc-extensions' }, ({ pluginData: contents }) => {
+        return { contents, resolveDir: root }
+      })
+    }
+
     // Angular's own loader handles every path ending in .ts, even in a custom namespace.
     build.onResolve({ filter: TELEFUNC_IMPORT }, async ({ kind, resolveDir, path, pluginData }) => {
       if (pluginData === 'telefunc') return
@@ -67,7 +80,6 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
       } else {
         contents = transformTelefuncFileClientSide(source, id, root).code
       }
-      contents = addExtensionImports(contents, id, extensions, server)?.code ?? contents
       return { contents, loader: 'ts', resolveDir: dirname(file), watchFiles }
     })
   }
