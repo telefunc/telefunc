@@ -1,12 +1,8 @@
 /* The landing page's look for the docs: DocPress' tokens, and a few details on top */
 html:root {
   --brand: #f7e018;
-  --brand-ink: #17160c;
-  --brand-line: #806b00;
-  --choice-bg: var(--brand);
-  --choice-ink: var(--brand-ink);
-  --brand-edge: inset 0 0 0 1px var(--brand-ink);
-  --choice-edge: var(--brand-edge);
+  /* A line needs a deeper yellow on a light page */
+  --brand-line: #ebca00;
   --panel: #fdfdfb;
   --card: #fff;
   --card-shadow: 0 0 0 1px rgb(20 20 12 / 8%), 0 1px 2px rgb(20 20 12 / 7%);
@@ -16,21 +12,11 @@ html:root {
   --line-strong: rgb(20 20 12 / 16%);
 
   --dp-color-bg: #f3f2ec;
-  --dp-color-heading: var(--brand-ink);
-  --dp-color-text: #34342e;
-  --dp-color-muted: #56564e;
-  --dp-color-subtle: #626259;
-  --dp-color-surface: #e8e7df;
-  --dp-color-border-strong: #848378;
-  --dp-color-primary: #6d5600;
-  --dp-color-info: var(--brand-line);
-  --dp-color-warning: #894600;
-  --dp-color-success: #166c34;
+  --dp-color-primary: #17160c;
+  --dp-color-info: #7b7666;
   --dp-color-code-bg: var(--panel);
-  --dp-color-code-tray: var(--dp-color-surface);
-  --dp-color-code-highlight: var(--brand);
-  --dp-color-diff-add: #116533;
-  --dp-color-diff-remove: #aa1928;
+  --dp-color-code-ring: rgb(20 20 12 / 9%);
+  --dp-color-code-tray: #f3f3ef;
   --dp-radius-md: 8px;
   --dp-radius-lg: 12px;
   --dp-font-size-h1: clamp(2.25rem, 1.7rem + 1.8vw, 3rem);
@@ -38,9 +24,6 @@ html:root {
 }
 html:root.dark {
   --brand-line: var(--brand);
-  --choice-bg: var(--panel);
-  --choice-ink: var(--brand);
-  --choice-edge: inset 0 0 0 2px var(--brand);
   --panel: #17181b;
   --card: #26282c;
   --card-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 40%);
@@ -52,20 +35,12 @@ html:root.dark {
   --dp-color-bg: #0b0b0c;
   --dp-color-surface: #17181b;
   --dp-color-surface-elevated: #1c1d21;
-  --dp-color-border-strong: #686b73;
-  --dp-color-primary: var(--brand);
+  --dp-color-border: #222327;
+  --dp-color-border-strong: #45474d;
+  --dp-color-primary: #f2dc2e;
   --dp-color-info: #a9a493;
-  --dp-color-code-highlight: #302a0c;
-  --dp-color-diff-remove: #ff6868;
+  --dp-color-code-ring: rgb(255 255 255 / 9%);
   --dp-color-code-tray: #1e2024;
-}
-
-html:root,
-html:root.dark {
-  --dp-color-border: var(--dp-color-border-strong);
-  --dp-color-ring: var(--dp-color-border-strong);
-  --dp-color-ring-hover: var(--dp-color-heading);
-  --dp-color-code-ring: var(--dp-color-border-strong);
 }
 
 /* The top bar */
@@ -88,9 +63,7 @@ html:root.dark {
   }
 }
 .doc-page .category-tab.is-current::after {
-  height: 4px;
-  background: var(--brand);
-  box-shadow: var(--choice-edge);
+  background: var(--brand-line);
 }
 /* The categories' icons are black */
 :root.dark :is(.category-tab.is-current, .category-tab:hover) img {
@@ -101,13 +74,13 @@ html:root.dark {
 }
 body #menu-modal-wrapper .nav-item-level-1 img {
   background: var(--brand);
-  box-shadow: var(--choice-edge);
+  box-shadow: none;
 }
 
 /* The page's title, on the landing page's chevrons */
 .doc-page .page-header {
   position: relative;
-  margin-bottom: 24px;
+  margin-bottom: 32px;
 }
 .doc-page .page-header::before {
   content: '';
@@ -136,51 +109,24 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   letter-spacing: -0.02em;
 }
 
-.doc-page :is(h2, h3)[id]:target {
-  text-decoration: underline var(--brand-line) 3px;
-  text-underline-offset: 0.16em;
-}
-.doc-page .page-content :is(h2, h3) {
-  margin-bottom: 12px;
-  text-wrap: balance;
-}
-
 /* Links in ink, underlined in the brand's color */
-html
-  .doc-page
+.doc-page
   .page-content
-  a[href]:not(
-    .page-pagination-link,
-    .edit-link,
-    .docs-overview-link,
-    .live-demo-tabs a
-  ) {
+  a[href]:not(.page-pagination-link, .edit-link, .docs-overview-link) {
   font-weight: 500;
   color: var(--dp-color-heading);
   text-decoration-color: var(--brand-line);
-  text-decoration-thickness: 2px;
-  &:hover {
-    color: var(--brand-ink);
-    background: var(--brand);
-    text-decoration-color: currentColor;
-  }
+  text-decoration-thickness: 1.5px;
 }
-.doc-page ::selection,
-.DocSearch-Modal ::selection {
-  color: var(--brand-ink);
-  background: var(--brand);
-}
-
-/* Selecting part of a highlighted line must still show the range */
-:root:not(.dark) .highlighted::selection,
-:root:not(.dark) .highlighted ::selection {
-  color: var(--brand);
-  background: var(--brand-ink);
+.doc-page
+  .page-content
+  a[href]:hover:not(.page-pagination-link, .edit-link, .docs-overview-link) {
+  text-decoration-thickness: 2.5px;
 }
 
 /* Panels */
 .doc-page pre {
-  margin-block: 16px;
+  box-shadow: 0 18px 40px -28px rgb(20 20 12 / 35%);
 }
 .doc-page pre > code:not([data-language]) {
   white-space: pre-wrap;
@@ -195,53 +141,17 @@ html
 .doc-page pre [data-line]::before {
   text-indent: 0;
 }
-.doc-page pre .highlighted {
-  box-shadow: inset 4px 0 var(--choice-ink);
+:root.dark .doc-page pre {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 24px 48px -28px
+    rgb(0 0 0 / 80%);
 }
-:root:not(.dark) .doc-page code[data-theme] .highlighted span {
-  color: color-mix(in srgb, var(--shiki-light) 88%, black);
-}
-.doc-page pre.has-diff .diff::before {
-  font-weight: 700;
-}
-.doc-page .page-content table {
-  width: fit-content;
-  margin-block: 16px;
-  background: var(--panel);
-  border: 1px solid var(--dp-color-border-strong);
-  border-radius: var(--dp-radius-lg);
-}
-.doc-page table tr > :is(td, th) {
-  padding: 12px clamp(8px, 2.5vw, 16px);
-}
-.doc-page th {
-  color: var(--dp-color-heading);
-  background: var(--dp-color-code-tray);
-}
-.doc-page tbody tr:last-child td {
-  border-bottom: 0;
-}
-.doc-page blockquote {
-  border-color: var(--note-color);
-  box-shadow: inset 5px 0 var(--brand);
-}
-.doc-page .page-content .page-pagination-link {
+.doc-page .page-pagination-link {
   padding: 16px 20px;
   color: var(--dp-color-heading);
+  transition: box-shadow var(--dp-duration) ease;
 }
-.doc-page
-  :is(.page-pagination-link, .copy-button, .copy-page-button, .search-box) {
-  transition-property: transform, opacity;
-}
-.doc-page :is(.page-pagination-link, .copy-button, .copy-page-button):hover,
-.doc-page :is(.copy-button, .copy-page-button):has([data-status='copied']) {
-  --dp-color-success: var(--brand-ink);
-  color: var(--brand-ink);
-  background: var(--brand);
-  box-shadow: var(--brand-edge);
-}
-.doc-page .page-pagination-link:hover .page-pagination-label {
-  color: inherit;
+.doc-page .page-pagination-link:hover {
+  box-shadow: inset 0 0 0 1.5px var(--brand);
 }
 
 /* A linked name, such as a package's, stays whole on a phone */
@@ -249,51 +159,22 @@ html
   word-break: normal;
 }
 
-/* The page and the current section, beside DocPress' reading progress */
-:root:not(.dark) #nav-left .nav-item-level-2.is-active,
+/* The Docs menu: yellow only for the current page */
 body #menu-modal-wrapper .nav-item-level-2.is-active {
-  color: var(--brand-ink);
+  color: #17160c;
   background: var(--brand);
-  box-shadow: var(--brand-edge);
-  outline-color: var(--brand-ink);
-  border-radius: var(--dp-radius-md);
-}
-:root:not(.dark) #nav-left .nav-item-level-2.is-active::before {
-  display: none;
-}
-#toc-rail .toc-item-active {
-  color: var(--choice-ink);
-}
-.doc-page :is(h2, h3)[id]:target:not(:hover, .heading-link-copied)::before,
-.toc-item-active::before {
-  content: '';
-  position: absolute;
-  left: 12px;
-  top: calc(0.5lh - 4px);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--brand);
-  box-shadow: var(--choice-edge);
-}
-.toc-item-active::before {
-  left: 4px;
-  top: calc(0.5lh + 2px);
 }
 
-.DocSearch-Hit[aria-selected='true'] {
-  --docsearch-hit-active-color: var(--brand-ink);
-  --docsearch-highlight-color: var(--brand);
-  --docsearch-hit-shadow: var(--brand-edge);
+/* Where the reader is */
+#nav-left .nav-item-level-2.is-active::before {
+  color: var(--brand-line);
 }
-.DocSearch-Modal {
-  --docsearch-searchbox-shadow: inset 0 0 0 1px var(--brand-ink), inset 0 0 0
-    4px var(--brand);
+#toc-rail .toc-thumb {
+  background: var(--brand-line);
 }
-.doc-page .search-link:is(:hover, :focus-visible) .search-box {
-  color: var(--choice-ink);
-  background: var(--choice-bg);
-  box-shadow: var(--choice-edge);
+.doc-page ::selection {
+  color: #17160c;
+  background: var(--brand);
 }
 
 /* The tabs above a code block already show these choices */
@@ -306,48 +187,25 @@ body #menu-modal-wrapper .nav-item-level-2.is-active {
   display: none;
 }
 
-/* Only the open dropdown needs to mark which option is selected */
-.doc-page
-  .choice-select__list[aria-expanded='true']
-  .choice-select__option:has(:checked) {
-  --dp-color-surface: var(--choice-bg);
-  --dp-color-heading: var(--choice-ink);
-  transition: none;
-  box-shadow: var(--choice-edge);
-}
-.doc-page .choice-tabs__tab-list {
-  border: 0;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.doc-page .choice-tabs__tab {
-  bottom: 0;
-  border: 0;
-  border-radius: var(--dp-radius-md);
-  transition-property: transform;
-}
-.doc-page .choice-tabs__tab:has(.choice-tabs__radio:checked) {
-  color: var(--choice-ink);
-  background: var(--choice-bg);
-  box-shadow: var(--choice-edge);
-}
-.doc-page .choice-tabs__tab:has(.choice-tabs__radio:focus-visible) {
-  outline: 2px solid var(--choice-ink);
-  outline-offset: 2px;
-}
-
 /* The framework: a choice made once, for the whole site */
-.doc-page .choice-tabs__tab-list[data-choice-group='frameworks'] {
+.choice-tabs__tab-list[data-choice-group='frameworks'] {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  margin: 24px 0;
+  gap: 8px;
+  margin: 20px 0 24px;
+  border: 0;
 }
 [data-choice-group='frameworks'] .choice-tabs__tab {
+  bottom: 0;
   height: 44px;
   padding: 0 8px;
+  border: 0;
+  border-radius: var(--dp-radius-md);
   background: var(--panel);
-  box-shadow: inset 0 0 0 1px var(--dp-color-border-strong);
-  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+[data-choice-group='frameworks'] .choice-tabs__tab:has(:checked) {
+  box-shadow: inset 0 0 0 2px var(--brand-line);
 }
 [data-choice-group='frameworks'] .choice-tabs__tab-content {
   gap: 8px;
@@ -359,14 +217,13 @@ body #menu-modal-wrapper .nav-item-level-2.is-active {
   height: 16px;
 }
 @media (max-width: 640px) {
-  .doc-page .choice-tabs__tab-list[data-choice-group='frameworks'] {
-    grid-template-columns: repeat(2, 1fr);
+  .choice-tabs__tab-list[data-choice-group='frameworks'] {
+    grid-template-columns: repeat(2, 1fr) !important;
   }
 }
 @media (hover: hover) and (pointer: fine) {
-  .doc-page .choice-tabs__tab:hover:not(:has(:checked)) {
+  [data-choice-group='frameworks'] .choice-tabs__tab:hover {
     background: var(--card);
-    box-shadow: inset 0 0 0 1px var(--dp-color-heading);
   }
 }
 

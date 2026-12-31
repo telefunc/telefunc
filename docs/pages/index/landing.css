@@ -1,6 +1,6 @@
 .landing-page {
   --page: #f3f2ec;
-  --edge: rgb(20 20 12 / 21%);
+  --edge: rgb(20 20 12 / 14%);
   --surface: #fff;
   --space: clamp(20px, 2.4vw, 32px);
   --section-gap: clamp(72px, 9vw, 120px);
@@ -10,7 +10,7 @@
 }
 :root.dark .landing-page {
   --page: #0b0b0c;
-  --edge: rgb(255 255 255 / 18%);
+  --edge: rgb(255 255 255 / 12%);
   --surface: #141517;
 }
 .landing {
@@ -211,13 +211,12 @@
   gap: 10px;
   width: 224px;
   height: 48px;
-  border: 1.5px solid var(--ink);
+  border: 0;
   border-radius: 12px;
   font: inherit;
   font-weight: 600;
   color: var(--ink);
   background: var(--brand);
-  box-shadow: 0 3px var(--ink);
   cursor: pointer;
 }
 .copy-prompt:focus-visible {
@@ -299,7 +298,6 @@
 }
 .landing .copy-prompt:active {
   transform: translateY(2px);
-  box-shadow: 0 1px var(--ink);
 }
 
 .landing .llms-txt {

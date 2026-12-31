@@ -10,9 +10,9 @@
   position: relative;
   margin: 0 var(--indent) 0 0;
   padding: 14px 18px 16px;
-  border-radius: var(--dp-radius-lg);
+  border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 0 0 1px var(--dp-color-border-strong);
+  box-shadow: 0 0 0 1px var(--line-strong);
 }
 .doc-page .call-steps li[data-server='true'] {
   margin: 0 0 0 var(--indent);
