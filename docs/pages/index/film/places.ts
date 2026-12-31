@@ -1,4 +1,16 @@
-export { HEIGHT, CARD_HEIGHT, places, getSlot, inCard, toLength, toTransform, toPixels, getNearestSlot }
+export {
+  HEIGHT,
+  CARD_HEIGHT,
+  ROWS,
+  places,
+  getSlot,
+  inCard,
+  toLength,
+  toTransform,
+  toPixels,
+  getNearestSlot,
+  keepInside,
+}
 export type { Point }
 
 /** A place on a screen: a part of its width, and pixels */
@@ -9,6 +21,8 @@ const CARD_HEIGHT = 64
 const PADDING = 12
 const GAP = 8
 const COLUMNS = 3
+/** How many cards a column has room for */
+const ROWS = 3
 const FIRST_ROW = 44
 /** The middle of each line of the text */
 const lines = [106, 133, 160]
@@ -61,4 +75,11 @@ function getNearestSlot(x: number, y: number, width: number) {
   const column = Math.min(COLUMNS - 1, Math.max(0, Math.round((x - PADDING) / step)))
   const row = Math.max(0, Math.round((y - FIRST_ROW) / (CARD_HEIGHT + GAP)))
   return { column, row }
+}
+
+/** Where a card is when someone drags it to here: all of it stays on the screen */
+function keepInside(x: number, y: number, width: number) {
+  const right = (2 / COLUMNS) * width + PADDING
+  const bottom = HEIGHT - CARD_HEIGHT - GAP
+  return { x: Math.min(right, Math.max(0, x)), y: Math.min(bottom, Math.max(GAP, y)) }
 }

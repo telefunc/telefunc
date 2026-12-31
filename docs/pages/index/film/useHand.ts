@@ -61,6 +61,7 @@ function useHand({ begin, end }: Options) {
   const [isRunning, setIsRunning] = useState(false)
   const used = useRef(0)
   const isInside = useRef(false)
+  const board = useRef<HTMLElement>(undefined)
   /** Whose text field has the focus */
   const writer = useRef<Person>(0)
   /** The film's time, until the visitor has done something */
@@ -82,7 +83,7 @@ function useHand({ begin, end }: Options) {
         latest.current.end(0)
         return
       }
-      if (hand.current) {
+      if (hand.current && board.current) {
         if (left > 0) hand.current.reset()
         if (left > 0 && document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur()
         // Without motion, everything is at its place at once
@@ -90,6 +91,7 @@ function useHand({ begin, end }: Options) {
         if (isStill) passed = 1
         const field = getField()
         if (field) hand.current.select(writer.current, ...getSelection(field), field.scrollTop)
+        hand.current.resize(board.current.clientWidth)
         hand.current.step(passed)
       }
       last = now
@@ -102,11 +104,11 @@ function useHand({ begin, end }: Options) {
   const actions = useMemo((): Actions => {
     const take = (event: SyntheticEvent) => {
       used.current = performance.now()
-      const body = getBody(event)
       if (!hand.current) {
         const { time, scenes } = latest.current.begin()
         startedAt.current = time
-        hand.current = new Hand(time, body.clientWidth, scenes)
+        board.current = getBody(event)
+        hand.current = new Hand(time, board.current.clientWidth, scenes)
         setIsRunning(true)
       }
       return hand.current
@@ -118,6 +120,7 @@ function useHand({ begin, end }: Options) {
     }
     return {
       grab(person, id, event) {
+        if (event.button !== 0) return
         getBody(event).setPointerCapture(event.pointerId)
         take(event).grab(person, id, ...getPlace(event))
       },
@@ -144,6 +147,7 @@ function useHand({ begin, end }: Options) {
       write: (person, text) => use()?.write(person, text),
       ask: (event) => take(event).ask(),
       press(person, id, event) {
+        if (event.key === 'Escape') use()?.cancel()
         if (event.key === 'Enter') take(event).openCard(person, id)
         const way = ways[event.key]
         if (way) take(event).push(person, id, ...way)

@@ -1,7 +1,7 @@
 export { Hand }
 
 import type { Signal } from './field'
-import { type Point, getNearestSlot, getSlot, inCard, places, toPixels } from './places'
+import { type Point, ROWS, getNearestSlot, getSlot, inCard, keepInside, places, toPixels } from './places'
 import { type CardId, OPENING, type Order, type Person, type Scene, cards, getRows } from './scene'
 import { ASKED, getAi, getFilmState, getSignUps } from './story'
 import { clamp } from './time'
@@ -70,19 +70,34 @@ class Hand {
   }
 
   move(person: Person, x: number, y: number) {
-    const before = this.pointer
-    this.pointer = { person, x, y, isDown: this.grip !== undefined }
-    if (!this.grip || !before) return
-    this.grip.distance += Math.hypot(x - before.x, y - before.y)
+    const { grip, pointer } = this
+    this.pointer = { person, x, y, isDown: false }
+    if (!grip || !pointer) return
+    const card = keepInside(x - grip.dx, y - grip.dy, this.width)
+    const place = { x: card.x + grip.dx, y: card.y + grip.dy }
+    this.pointer = { person, ...place, isDown: true }
+    grip.distance += Math.hypot(place.x - pointer.x, place.y - pointer.y)
     this.send(person, { w: 0, x, y }, 0.6, 0.9)
-    this.put(this.grip.id, x - this.grip.dx, y - this.grip.dy)
+    this.put(grip.id, card.x, card.y)
   }
 
-  /** The other cards make room for one that is here */
+  /** The other cards make room for one that is here. Where the column is full, it stays where it was. */
   private put(id: CardId, x: number, y: number) {
     const { column, row } = getNearestSlot(x, y, this.width)
-    this.order = this.order.map((column) => column.filter((other) => other !== id))
-    this.order[column].splice(row, 0, id)
+    const others = this.order.map((column) => column.filter((other) => other !== id))
+    if (others[column].length === ROWS) return
+    others[column].splice(row, 0, id)
+    this.order = others
+  }
+
+  /** The window has another size: every card keeps its part of the width */
+  resize(width: number) {
+    const change = width / this.width
+    if (this.pointer) this.pointer.x *= change
+    for (const bodies of this.bodies) {
+      for (const { id } of cards) bodies[id].x.at *= change
+    }
+    this.width = width
   }
 
   release() {
@@ -97,7 +112,7 @@ class Hand {
     this.land(grip.person, grip.id)
   }
 
-  /** The page scrolls instead */
+  /** The card goes back: the visitor scrolls the page instead, or changed their mind */
   cancel() {
     if (this.grip) this.order = this.grip.before
     this.grip = undefined
