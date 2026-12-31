@@ -1,6 +1,7 @@
 export { Page }
 
 import React from 'react'
+import { Closing } from './closing/Closing'
 import { Features } from './features/Features'
 import { Film } from './film/Film'
 import { Hero } from './hero/Hero'
@@ -43,6 +44,7 @@ function Page() {
         </h2>
         <HowItWorks />
       </section>
+      <Closing />
       <p className="llms-txt">
         For AI agents: <a href="/llms.txt">llms.txt</a> lists all pages of these docs.
       </p>

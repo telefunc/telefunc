@@ -303,8 +303,9 @@
 }
 
 .landing .llms-txt {
-  margin-top: var(--section-gap);
-  font-size: 15px;
+  margin-top: 32px;
+  font-size: 14px;
+  text-wrap: balance;
   color: var(--dp-color-muted);
 }
 .llms-txt a {
@@ -315,7 +316,8 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px 32px;
+  align-items: center;
+  gap: 20px 32px;
   margin-top: 24px;
   padding-block: 24px 32px;
   font-size: 15px;
@@ -325,7 +327,15 @@
 .landing footer nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 24px;
+  gap: 24px clamp(16px, 5vw, 24px);
+}
+.landing :is(.llms-txt, footer) a {
+  position: relative;
+}
+.landing :is(.llms-txt, footer) a::before {
+  content: '';
+  position: absolute;
+  inset: -11px -4px;
 }
 
 @media (max-width: 1150px) {
