@@ -882,8 +882,8 @@ function waits(line: Line, entry: Entry): boolean {
   return blockedBy(line, entry) !== undefined
 }
 
-/** What `entry` waits for on `line`: its full window, or the unary calls in flight before
- *  it opens a link. */
+/** What keeps `entry` waiting on `line`: too many calls in flight, its full window, or the
+ *  unary calls in flight before it opens a link. */
 function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | 'calls' | undefined {
   const max = entry.options?.maxInFlight
   if (max !== undefined && line.inFlight >= max) return 'calls'
