@@ -72,7 +72,7 @@ function Database({ move }: SceneProps) {
           }))}
         >
           <Disc />
-          <g {...move((time) => ({ opacity: lit(time, WRITE, SAVED + 0.6) }))}>
+          <g {...move((time) => ({ opacity: lit(time, SAVED + 0.6) }))}>
             <Disc side="#b5a30f" top="var(--brand)" />
           </g>
         </g>
@@ -105,7 +105,7 @@ function Rows({ move, y }: SceneProps & { y: number }) {
         <g transform="translate(0 36)">
           <g {...move((time) => ({ opacity: returns(time, ARRIVES) }))}>
             <Row width={50} />
-            <g fill="var(--brand)" {...move((time) => ({ opacity: lit(time, ARRIVES, ARRIVES + 0.9) }))}>
+            <g fill="var(--brand)" {...move((time) => ({ opacity: lit(time, ARRIVES + 0.9) }))}>
               <Row width={50} />
             </g>
           </g>
@@ -120,6 +120,6 @@ function Row({ width }: { width: number }) {
 }
 
 /** Yellow from its first moment on */
-function lit(time: number, start: number, end: number) {
+function lit(time: number, end: number) {
   return glide((time - 0.5) / 0.1) - glide((time - end) / 0.6)
 }

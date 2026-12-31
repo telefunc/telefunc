@@ -83,11 +83,11 @@ function Scene({ move }: SceneProps) {
     <>
       <g transform="translate(20 17)">
         <Code move={move} code={http} color="#f5f5f3" />
-        <Count lines={33} text="HTTP API, 3 files" />
+        <Count lines={http.lines.length} text="HTTP API, 3 files" />
       </g>
       <g transform="translate(170 17)">
         <Code move={move} code={telefunc} color="var(--brand)" />
-        <Count lines={14} text="Telefunc, 2 files" />
+        <Count lines={telefunc.lines.length} text="Telefunc, 2 files" />
       </g>
     </>
   )
@@ -151,7 +151,7 @@ function Code({ move, code, color }: CodeProps) {
             height="2.2"
             rx="1.1"
             fill={getColor(isPiece, color)}
-            {...move((time) => ({ opacity: written(time, at), transform: `scaleX(${written(time, at)})` }))}
+            {...move((time) => written(time, at))}
           />
         </g>
       ))}
@@ -184,5 +184,6 @@ function getColor(isPiece: boolean, color: string) {
 }
 
 function written(time: number, at: number) {
-  return 1 - glide(time / 0.5) + glide((time - at) / 0.24)
+  const opacity = 1 - glide(time / 0.5) + glide((time - at) / 0.24)
+  return { opacity, transform: `scaleX(${opacity})` }
 }

@@ -1,7 +1,7 @@
 export { checked }
 
 import React, { type ReactNode } from 'react'
-import { Arrows, Check, type SceneProps } from '../../../components/Picture/Parts'
+import { Check, type SceneProps } from '../../../components/Picture/Parts'
 import { appear, move as at, pulse } from '../../../components/Picture/motion'
 import { glide } from '../../index/film/time'
 import { FunctionSign, Page } from './Parts'
@@ -40,12 +40,7 @@ function Scene({ move }: SceneProps) {
       <Gate move={move} />
 
       <g transform={`translate(64 ${lanes.right})`}>
-        <g
-          {...move((time) => ({
-            opacity: isThere(time),
-            transform: at(192 - 192 * glide((time - 0.5) / 0.05) + 192 * glide((time - RIGHT) / (ARRIVED - RIGHT)), 0),
-          }))}
-        >
+        <g {...move((time) => ({ opacity: isThere(time), transform: at(accepted(time), 0) }))}>
           <Value width={66}>Buy milk</Value>
         </g>
       </g>
@@ -114,6 +109,12 @@ function isThere(time: number) {
 
 function runs(time: number) {
   return { opacity: pulse(time, ARRIVED - 0.1, ARRIVED + 0.6) }
+}
+
+function accepted(time: number) {
+  const reset = 192 * glide((time - 0.5) / 0.05)
+  const travel = 192 * glide((time - RIGHT) / (ARRIVED - RIGHT))
+  return 192 - reset + travel
 }
 
 /** To the gate, and a little way back */
