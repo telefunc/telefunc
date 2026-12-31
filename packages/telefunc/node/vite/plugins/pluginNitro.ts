@@ -1,5 +1,6 @@
 export { pluginNitro }
 
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { serverEntryVirtualId } from '@brillout/vite-plugin-server-entry/plugin'
@@ -17,6 +18,7 @@ type AnalogOptions = {
 
 // Nitro runs the server of a Nuxt or Analog app, apart from Vite.
 function pluginNitro(): Plugin[] {
+  let analogPluginDir: string | undefined
   let pendingServerBuild: ViteBuilder | undefined
   return [
     {
@@ -26,7 +28,7 @@ function pluginNitro(): Plugin[] {
         handler(config, { command }) {
           if (command !== 'build') return
           const options = getAnalogOptions(config.plugins)
-          if (options) addAnalogPluginDir(options, config.root)
+          if (options) analogPluginDir = addAnalogPluginDir(options, config.root)
         },
       },
       configureServer: {
@@ -71,8 +73,9 @@ function pluginNitro(): Plugin[] {
           const entry = toPosixPath(path.resolve(dir, chunk.fileName))
           const source = getNitroPluginSource([entry, ...getExtensions(config.root).server])
           if (analog) {
-            this.emitFile({ type: 'asset', fileName: 'telefunc/plugins/telefunc.mjs', source })
-            return
+            if (!analogPluginDir) return
+            await mkdir(analogPluginDir, { recursive: true })
+            return writeFile(path.join(analogPluginDir, 'telefunc.mjs'), source)
           }
           const nitro = getNitroOptions(config.root)
           if (nitro === undefined) return
@@ -94,9 +97,9 @@ function getNitroPluginSource(modules: string[]) {
 function addAnalogPluginDir(options: AnalogOptions, root = process.cwd()) {
   const workspace = options.workspaceRoot ?? process.cwd()
   const project = path.relative(workspace, root)
-  const dir = '/' + toPosixPath(path.join('dist', project, 'ssr/telefunc'))
-  options.additionalAPIDirs ??= []
-  options.additionalAPIDirs.push(dir)
+  const dir = path.join('dist', project, 'telefunc')
+  options.additionalAPIDirs = [...(options.additionalAPIDirs ?? []), '/' + toPosixPath(dir)]
+  return path.join(workspace, dir, 'plugins')
 }
 
 function getAnalogOptions(plugins: readonly unknown[] = []): AnalogOptions | undefined {
