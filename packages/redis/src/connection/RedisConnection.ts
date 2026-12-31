@@ -1,5 +1,6 @@
 export { RedisConnection }
 
+import { BackendError, NotRunError } from 'telefunc/__internal'
 import { assert } from '../assert.js'
 import {
   connectsAlike,
@@ -93,18 +94,16 @@ class RedisConnection {
     return wasReady(this.commands)
   }
 
-  /** The app ended the client the commands go out on, which never connects again. */
-  get hasEnded(): boolean {
-    return this.commands.status === 'end'
-  }
-
   /** The command client's next `ready`; rejects, as the backend reports it, once a connect fails first. */
   async nextReady(): Promise<void> {
     const client = this.commands
     try {
       await nextReady(client)
     } catch (error) {
-      throw redisFailure(error, client, false)
+      const failure = redisFailure(error, client, false)
+      // Waiting for a client that the app ended would never help.
+      if (this.commands.status === 'end' && failure instanceof NotRunError) throw new BackendError(failure)
+      throw failure
     }
   }
 

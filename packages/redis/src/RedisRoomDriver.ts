@@ -99,10 +99,6 @@ class RedisRoomDriver implements RoomDriver {
     this.kit = kit
   }
 
-  get stopped(): boolean {
-    return this.connection.hasEnded
-  }
-
   readHead(roomId: string): Promise<RoomHead | null> {
     return this.connection.run(REDIS_COMMANDS.readHead, roomId)
   }

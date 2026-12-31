@@ -410,8 +410,6 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** How often a server with a room open checks in, which renews its lease and repairs what
    *  it missed: 30 s where the backend doesn't say. */
   readonly checkInMs?: number
-  /** The app ended its client, so waiting for it would never help. */
-  readonly stopped?: boolean
   // Only the in-memory store has no connection to wait for.
   readonly waitingBytes?: WaitingBytes
   /** A failure the store reports outside its usual replies. */

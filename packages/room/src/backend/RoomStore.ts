@@ -98,7 +98,7 @@ class RoomStore {
         if (error.code === 'denied' || error.code === 'failed') throw error
         first ??= error
         const left = until - performance.now()
-        if (left <= 0 || driver.stopped) throw first
+        if (left <= 0) throw first
         const release = this.hold?.()
         const ms = Math.min(left, delay + Math.random() * delay)
         await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))

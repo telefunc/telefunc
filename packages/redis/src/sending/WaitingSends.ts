@@ -190,7 +190,7 @@ class WaitingSends {
       try {
         await this.untilExpired(line, this.connection.nextReady())
       } catch (error) {
-        if (!isAway(error) || this.connection.hasEnded) throw error
+        if (!isAway(error)) throw error
         this.foundAway(line, error)
       }
     }
