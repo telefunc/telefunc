@@ -225,29 +225,30 @@ function getText(time: number, viewer: Person): Scene['text'] {
   const now = getVisible(time, MIA, viewer)
   if (now > deleted) lines[0] = text.slice(0, start)
 
-  const carets: Caret[] = []
+  const carets = new Map<Person, Caret>()
   for (const { person, line, clicked, from, to } of writings) {
     const now = getVisible(time, person, viewer)
     if (now < clicked) continue
     const at = lines.slice(0, line + 1).join('\n').length
     const isTyping = now > from && now < to
-    carets[person] = {
+    carets.set(person, {
       person,
       start: at,
       end: at,
       isBlinking: !isTyping && getBlink(now),
       isNamed: hasNamedCaret(person, now),
-    }
+    })
   }
   if (now > from) {
     // Mia's caret goes along with her pointer
     const end = Math.round(lerp(start, text.length, glide((now - from) / (to - from))))
-    carets[MIA] = { person: MIA, start, end, isNamed: true }
+    carets.set(MIA, { person: MIA, start, end, isNamed: true })
   }
   if (now > deleted) {
-    carets[MIA] = { person: MIA, start, end: start, isBlinking: getBlink(now), isNamed: hasNamedCaret(MIA, now) }
+    const isNamed = hasNamedCaret(MIA, now)
+    carets.set(MIA, { person: MIA, start, end: start, isBlinking: getBlink(now), isNamed })
   }
-  return { value: lines.join('\n'), carets }
+  return { value: lines.join('\n'), carets: [...carets.values()] }
 }
 
 /** Whether someone's name is at their caret, and not at their pointer */
