@@ -54,7 +54,7 @@ function Screencasts() {
 
 /** Each video plays while it's in view, and loads a bit before. Those of the hidden theme are never in view. */
 function playInView(list: HTMLUListElement) {
-  const near = watch('400px', (video, isNear) => {
+  const near = watch('200px', (video, isNear) => {
     if (isNear) video.preload = 'auto'
   })
   const inView = watch('0px', (video, isInView) => {
