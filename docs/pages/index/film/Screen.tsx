@@ -28,7 +28,7 @@ const Screen = memo(function Screen({ scene, actions, isCopy = false }: Props) {
   const own = { viewer, actions, isCopy }
   const isOpen = open.progress >= 0.002
   return (
-    <div className="screen" data-person={people[viewer]} aria-hidden={isCopy && !isInHand}>
+    <div className="screen" data-person={people[viewer]} aria-hidden={isCopy}>
       <div className="screen-bar">
         <strong>{people[viewer]}</strong>
       </div>
@@ -262,6 +262,8 @@ type AiProps = { ai: Scene['ai']; opacity: number; isCopy?: boolean; onAsk: Acti
 /** The button becomes the box that holds the answer */
 const Ai = memo(function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
   const { isPressed, opened, thinking = 0, words } = ai
+  const ask = clamp((1 - opened) * 2.4 - 1.4)
+  const label = clamp(opened * 2 - 1)
   return (
     <button
       type="button"
@@ -276,10 +278,10 @@ const Ai = memo(function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
         ['--opened' as string]: clamp(opened * 2.4).toFixed(3),
       }}
     >
-      <span className="ai-ask" style={{ opacity: clamp((1 - opened) * 2.4 - 1.4) }}>
+      <span className="ai-ask" aria-hidden={ask === 0} style={{ opacity: ask }}>
         Summarize with AI
       </span>
-      <span className="ai-label" style={{ opacity: clamp(opened * 2 - 1) }}>
+      <span className="ai-label" aria-hidden={label === 0} style={{ opacity: label }}>
         AI summary
       </span>
       <span className="ai-dots" data-visible={thinking > 0}>
@@ -290,7 +292,11 @@ const Ai = memo(function Ai({ ai, opacity, isCopy, onAsk }: AiProps) {
       </span>
       <span className="ai-answer">
         {words.map(({ text, shown }, i) => (
-          <span key={i} style={{ opacity: shown, filter: `blur(${(4 * (1 - shown)).toFixed(1)}px)` }}>
+          <span
+            key={i}
+            aria-hidden={shown === 0}
+            style={{ opacity: shown, filter: `blur(${(4 * (1 - shown)).toFixed(1)}px)` }}
+          >
             {text}{' '}
           </span>
         ))}
