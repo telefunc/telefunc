@@ -15,7 +15,7 @@
     "@brillout/json-serializer": "^0.5.27",
     "@brillout/picocolors": "^1.0.28",
     "@brillout/vite-plugin-server-entry": "^0.7.26",
-    "crossws": "^0.4.17",
+    "crossws": "0.4.17",
     "magic-string": "^0.30.17",
     "oxc-parser": "^0.163.0",
     "typescript": "^7.1.2"

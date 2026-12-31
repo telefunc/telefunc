@@ -458,8 +458,9 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const signalled = await withContext(client.numbers, { signal: controller.signal })('signalled')
     controller.abort()
     await expect(signalled.getReader().read()).rejects.toThrow('Aborted telefunction call numbers()')
-    const nested = await client.nested()
-    await close(nested)
+    const opening = client.nested()
+    await close(opening)
+    const nested = await opening
     expect(await nested.numbers.getReader().read()).toEqual({ done: true, value: undefined })
     expect(cancelled).toEqual(['closed', 'aborted', 'signalled', 'nested'])
   })
