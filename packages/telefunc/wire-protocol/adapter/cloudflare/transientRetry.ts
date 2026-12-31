@@ -4,6 +4,8 @@ export {
   isOverloaded,
   isAnswer,
   isAway,
+  contextEnded,
+  notConnected,
   carriedError,
   restoredError,
   CallNotSent,
@@ -104,9 +106,20 @@ function isOverloaded(error: unknown): boolean {
   return hasProp(error, 'overloaded', 'boolean') && error.overloaded
 }
 
+// workerd refuses a callback before entering its object when that object's context is gone.
+function contextEnded(error: unknown): boolean {
+  const message = 'The execution context which hosts this callback is no longer running.'
+  return error instanceof Error && error.message === message && !('remote' in error && error.remote)
+}
+
+function notConnected(target: string, error: unknown): unknown {
+  if (isAway(error)) return new CallNotSent(target, 'not connected', error)
+  return error
+}
+
 /** Whether a call failed as its object was away: it started again, can't be reached or doesn't answer. */
 function isAway(error: unknown): boolean {
-  if (isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
+  if (contextEnded(error) || isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
   return hasProp(error, 'durableObjectReset', 'boolean') && error.durableObjectReset
 }
 

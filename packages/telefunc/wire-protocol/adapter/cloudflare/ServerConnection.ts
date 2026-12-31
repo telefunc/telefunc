@@ -18,7 +18,7 @@ import {
   CallTimedOut,
   CLOUDFLARE_RETRY_WINDOW_MS,
   isAnswer,
-  isAway,
+  notConnected,
   TransientRetry,
 } from './transientRetry.js'
 
@@ -194,6 +194,7 @@ class ServerConnection {
     let sentOn: Opened | undefined
     for (;;) {
       const opened = this.current ?? this.open()
+      const previous = sentOn
       const writeWhenOpen = whenOpen(opened, (peer: TelefuncExtensionStub) => {
         sentOn = opened
         return write(peer, opened.name)
@@ -207,8 +208,8 @@ class ServerConnection {
         // The scope refused is another attempt's, which ended: the next connection opens without it.
         if (error instanceof ScopeRefused) continue
         // A later pause says nothing about a write sent on an earlier connection.
-        if (!sentOn && error instanceof CallNotSent) throw error
-        if (!sentOn && isAway(error)) throw new CallNotSent(this.options.target.name, 'not connected', error)
+        if (!previous && error instanceof CallNotSent) throw error
+        if (!sentOn) throw notConnected(this.options.target.name, error)
         const reason = retry.reasonFor(error)
         const delay = retry.delayAfter(error)
         // A copy of a call the object didn't answer may still reach it, on this connection.

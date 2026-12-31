@@ -35,7 +35,7 @@ import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { config } from '../../../node/server/serverConfig.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import type { Links } from './Links.js'
+import { Links } from './Links.js'
 
 vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
 
@@ -181,6 +181,28 @@ function createBroadcast(namespace = createBasicNamespace(), scale = 2): Cloudfl
     getNamespace: () => namespace,
   })
 }
+
+it('distinguishes a link that never opened from a write that lost its answer', async () => {
+  const peer = createBasicNamespace().get('chat')
+  const lost = Object.assign(new Error('Network connection lost.'), { retryable: true })
+  const end = {
+    take: async () => {
+      throw lost
+    },
+    [Symbol.dispose]() {},
+  }
+  const opening = Promise.reject(lost)
+  void opening.catch(() => {})
+  vi.spyOn(peer, 'telefuncLink').mockReturnValueOnce(Object.assign(opening, end)).mockReturnValue(end)
+  const links = new Links({ peer: () => peer })
+  const write = () =>
+    links.call({ name: 'chat' }, (stub) => stub.telefuncDurableObjectCall('room', 'leave', []), {
+      opensLink: true,
+    })
+  await expect(write()).rejects.toMatchObject({ reason: 'not connected' })
+  await expect(write()).rejects.toBe(lost)
+  links.close()
+})
 
 describe('cloudflare broadcast routing', () => {
   it('uses the six default canonical buckets for mapped Cloudflare locations', () => {

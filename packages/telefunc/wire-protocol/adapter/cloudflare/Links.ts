@@ -21,7 +21,7 @@ import type {
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
 } from './linkProtocol.js'
-import { CallNotSent, CallTimedOut, restoredError } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, contextEnded, notConnected, restoredError } from './transientRetry.js'
 import { CLOUDFLARE_RETRY_WINDOW_MS, isAnswer, isAway, isOverloaded } from './transientRetry.js'
 import { OpenTurns } from './OpenTurns.js'
 import { TakePace } from './TakePace.js'
@@ -544,8 +544,9 @@ class Links {
       if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
       void this.dispatch(line, entry, send, line.carrier)
     } catch (error) {
-      this.rejectEntry(entry, error)
-      this.fail(line, error)
+      const failure = notConnected(line.target.name, error)
+      this.rejectEntry(entry, failure)
+      this.fail(line, failure)
     }
   }
 
@@ -610,6 +611,8 @@ class Links {
       this.pauseIfOverloaded(line.target.name, error)
       if (!isAway(error)) line.outage = null
       if (entry.lasting !== undefined && goesAgain(entry.lasting, error)) this.goAgain(line, entry, entry.lasting)
+      else if (carrier.kind === 'open' && entry.options?.opensLink)
+        this.rejectEntry(entry, await linkFailure(line.target.name, carrier.end, error))
       else this.rejectEntry(entry, error)
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
@@ -949,6 +952,18 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
   if (entry.settledCap !== undefined) return 'settledBytes'
   if (entry.bytes > LARGE_BYTES) return 'largeBytes'
   return 'windowBytes'
+}
+
+// Workers RPC pipelines takes. Only a failed opening proves the write never reached the object.
+async function linkFailure(target: string, end: LinkStub, error: unknown): Promise<unknown> {
+  if (error instanceof CallTimedOut || !isAway(error)) return error
+  if (contextEnded(error)) return notConnected(target, error)
+  try {
+    await end
+    return error
+  } catch (opening) {
+    return notConnected(target, opening)
+  }
 }
 
 /** Sends `take` through `carrier`, and settles each of its calls as the peer answered its
