@@ -18,7 +18,9 @@ const RIPPLE_SECONDS = 0.8
 /** The content of the sections. The arrows are in the empty places between them. */
 const BLOCKS = '.film, .screencasts, .comparison, .features, .stack, .closing'
 /** What is written in these places */
-const TEXTS = 'h1, h2, p, footer, .next > *'
+const TEXTS = 'h2, .llms-txt, footer, .next > *'
+/** It moves as the page opens. */
+const HEADLINE = '.hero :is(h1, p)'
 const STILL: Beam = { strength: 0, dx: 1, dy: 0 }
 
 type Field = {
@@ -139,8 +141,9 @@ function createField(): Field {
       const { top } = page.getBoundingClientRect()
       let shift = DRIFT * scrollY
       if (isStill.matches) shift = 0
+      const all = [...getBoxes(page, HEADLINE, getLines), ...contents]
       const getPlaces = (y: number) => {
-        const near = getNear(y - top, contents)
+        const near = getNear(y - top, all)
         return (x: number) => {
           const room = getRoom(x, y - top, near)
           // Behind the headline, the arrows are seen only in the light.
@@ -168,8 +171,6 @@ function createField(): Field {
       pointer.strength += (target.strength - pointer.strength) * 0.08
       if (press && now - press.at > 1000 * RIPPLE_SECONDS) press = undefined
       if (swell?.isOver(now)) swell = undefined
-      // The headline moves as the page opens.
-      if (swell) measure()
       draw(now)
       const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
       if (press || swell || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
