@@ -5,18 +5,48 @@ import React, { useState } from 'react'
 const PROMPT = `Use Telefunc for calls to the server and for everything live.
 Docs: https://telefunc.com/llms.txt`
 
-/** Copies what a visitor tells their agent */
 function CopyPrompt() {
-  const [isCopied, setIsCopied] = useState(false)
-  const copy = async () => {
-    await navigator.clipboard.writeText(PROMPT)
-    setIsCopied(true)
+  const [status, setStatus] = useState('idle')
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(PROMPT)
+      setStatus('copied')
+    } catch {
+      setStatus('manual')
+    }
   }
+
+  const prompt = (
+    <textarea
+      readOnly
+      autoFocus={status === 'manual'}
+      aria-label="Copy this for your agent"
+      onFocus={(event) => event.currentTarget.select()}
+      value={PROMPT}
+    />
+  )
+  if (status === 'manual') return prompt
+
   let label = 'Copy for your agent'
-  if (isCopied) label = 'Copied. Paste it to your agent'
+  if (status === 'copied') label = 'Copied to clipboard'
   return (
-    <button type="button" className="copy-prompt" title={PROMPT} onClick={copy}>
-      <span aria-live="polite">{label}</span>
-    </button>
+    <>
+      <noscript>{prompt}</noscript>
+      <button
+        type="button"
+        className="copy-prompt"
+        title={PROMPT}
+        onClick={copy}
+        onBlur={() => setStatus('idle')}
+        aria-live="polite"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          {status === 'idle' && <path d="M7 7h10v11H7z M13 5V2H3v11h2" />}
+          {status === 'copied' && <path d="m3 10 5 5 9-10" />}
+        </svg>
+        {label}
+      </button>
+    </>
   )
 }

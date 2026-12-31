@@ -5,16 +5,16 @@ import React from 'react'
 const YES = true
 const NO = false
 
-const tools = ['Telefunc', 'tRPC', 'Convex']
-const rows: { name: string; answers: boolean[] }[] = [
-  { name: 'Call your server like a function', answers: [YES, YES, YES] },
-  { name: 'Pages update when your data changes', answers: [YES, NO, YES] },
-  { name: 'Chat, live cursors, who’s online', answers: [YES, NO, YES] },
-  { name: 'Several people edit one document', answers: [YES, NO, YES] },
-  { name: 'Keep your own database', answers: [YES, YES, NO] },
-  { name: 'Runs on your own server', answers: [YES, YES, NO] },
-  { name: 'Input checks from your TypeScript types', answers: [YES, NO, NO] },
-  { name: 'A hosted backend', answers: [NO, NO, YES] },
+const tools = ['Telefunc', 'tRPC', 'Convex', 'Ably']
+const rows = [
+  { name: 'Typed server calls', answers: [YES, YES, YES, NO] },
+  { name: 'Input checks from type annotations', answers: [YES, NO, NO, NO] },
+  { name: 'Live database updates', answers: [YES, NO, YES, YES] },
+  { name: 'See who’s online', answers: [YES, NO, YES, YES] },
+  { name: 'Edit text together', answers: [YES, NO, YES, NO] },
+  { name: 'Works without a database', answers: [YES, YES, NO, YES] },
+  { name: 'Self-hosting', answers: [YES, YES, YES, NO] },
+  { name: 'Hosted realtime service', answers: [NO, NO, YES, YES] },
 ]
 
 function Comparison() {
@@ -23,7 +23,7 @@ function Comparison() {
       <table>
         <thead>
           <tr>
-            <td>What’s included</td>
+            <th scope="col">What’s included</th>
             {tools.map((tool) => (
               <th key={tool} scope="col">
                 {tool}

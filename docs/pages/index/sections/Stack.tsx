@@ -28,7 +28,7 @@ import iconVite from './stack/vite.svg'
 
 const stack = [
   {
-    title: 'Your framework',
+    title: 'Framework',
     tools: [
       { name: 'Next.js', href: '/start', icon: iconNext },
       { name: 'TanStack Start', href: '/start', icon: iconTanStack },
@@ -45,7 +45,7 @@ const stack = [
     ],
   },
   {
-    title: 'Your server',
+    title: 'Server',
     tools: [
       { name: 'Hono', href: '/start/object#own-server', icon: iconHono },
       { name: 'NestJS', href: '/nestjs', icon: iconNest },
@@ -56,7 +56,7 @@ const stack = [
     ],
   },
   {
-    title: 'Your database',
+    title: 'Database',
     tools: [
       { name: 'Prisma', href: '/live', icon: iconPrisma },
       { name: 'Drizzle', href: '/live', icon: iconDrizzle },

@@ -1,37 +1,61 @@
 export { Screencasts }
 
-import React, { type RefObject, useEffect, useRef, useState } from 'react'
-import { type Demo, demos } from '../../../components/LiveDemo/demos'
-import { useActive } from '../useActive'
+import React, { useEffect, useRef, useState } from 'react'
+import { demos } from '../../../components/LiveDemo/demos'
 
 const apps = [demos.whiteboard, demos.kanban, demos.drawingGame, demos.pairProgramming]
-const themes = ['light', 'dark'] as const
+const themes: ('light' | 'dark')[] = ['light', 'dark']
 
-/** They play one after the other. The one that the visitor points at is next. */
 function Screencasts() {
   const ref = useRef<HTMLUListElement>(null)
-  const visible = useVisibleChildren(ref)
   const [turn, setTurn] = useState(0)
-  const playing = apps.map((_, i) => (turn + i) % apps.length).find((i) => visible.has(i))
+  const visible = useVisibleVideos(ref)
+  const next = visible.find((video) => Number(video.dataset.index) >= turn) ?? visible[0]
+
+  useEffect(() => {
+    if (next === undefined) return
+    void next.play().catch(() => {})
+    return () => next.pause()
+  }, [next])
+
   return (
     <ul ref={ref} className="screencasts">
       {apps.map((app, i) => (
         <li key={app.name}>
-          <a href={app.url} target="_blank" rel="noopener" onPointerEnter={() => setTurn(i)}>
+          <a href={app.url} target="_blank" rel="noopener" onPointerEnter={() => setTurn(i)} onFocus={() => setTurn(i)}>
             <div className="screencast">
               {themes.map((theme) => (
-                <Clip
-                  key={theme}
-                  app={app}
-                  theme={theme}
-                  isPlaying={playing === i}
-                  turn={turn}
-                  onEnd={() => setTurn(turn + 1)}
-                />
+                <div className={`${theme}-only`} key={theme}>
+                  <img
+                    src={app.poster[theme]}
+                    alt={`Two people use the ${app.name.toLowerCase()} at the same time`}
+                    loading="lazy"
+                  />
+                  <video
+                    data-index={i}
+                    src={app.video[theme]}
+                    preload="none"
+                    muted
+                    playsInline
+                    loop={visible.length === 1}
+                    onPlaying={(event) => {
+                      event.currentTarget.style.opacity = '1'
+                    }}
+                    onEnded={(event) => {
+                      event.currentTarget.style.opacity = '0'
+                      setTurn(i + 1)
+                    }}
+                  />
+                </div>
               ))}
             </div>
             <strong>{app.name}</strong>
-            <span>Play with the live demo</span>
+            <span>
+              Play live demo
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 13 13 3M4 3h9v9" />
+              </svg>
+            </span>
           </a>
         </li>
       ))}
@@ -39,46 +63,25 @@ function Screencasts() {
   )
 }
 
-type ClipProps = { app: Demo; theme: 'light' | 'dark'; isPlaying: boolean; turn: number; onEnd: () => void }
-/** Two people use the app. The browser loads neither the other theme's picture nor its video. */
-function Clip({ app: { name, poster, video }, theme, isPlaying, turn, onEnd }: ClipProps) {
-  const ref = useRef<HTMLVideoElement>(null)
-  const isActive = useActive(ref)
-
+/** Keep the clips in page order, skipping the hidden theme. */
+function useVisibleVideos(ref: React.RefObject<HTMLUListElement | null>) {
+  const [visible, setVisible] = useState<HTMLVideoElement[]>([])
   useEffect(() => {
-    const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (isActive && isPlaying && isStill === false) void ref.current?.play().catch(() => {})
-    else ref.current?.pause()
-  }, [isActive, isPlaying, turn])
-
-  return (
-    <div className={`${theme}-only`}>
-      <img src={poster[theme]} alt={`Two people use the ${name.toLowerCase()} at the same time`} loading="lazy" />
-      <video ref={ref} src={video[theme]} preload="none" muted playsInline onEnded={onEnd} />
-    </div>
-  )
-}
-
-/** Which children of the element are on the screen */
-function useVisibleChildren(ref: RefObject<Element | null>) {
-  const [visible, setVisible] = useState<ReadonlySet<number>>(new Set())
-  useEffect(() => {
-    const children = [...(ref.current?.children ?? [])]
+    const videos = Array.from(ref.current?.querySelectorAll('video') ?? [])
+    const inView = new Set<Element>()
     const observer = new IntersectionObserver(
       (entries) => {
-        setVisible((before) => {
-          const next = new Set(before)
-          for (const { target, isIntersecting } of entries) {
-            if (isIntersecting) next.add(children.indexOf(target))
-            else next.delete(children.indexOf(target))
-          }
-          return next
-        })
+        for (const { target, intersectionRatio } of entries) {
+          if (intersectionRatio >= 0.35) inView.add(target)
+          else inView.delete(target)
+        }
+        setVisible(videos.filter((video) => inView.has(video)))
       },
-      { threshold: 0.6 },
+      { threshold: 0.35 },
     )
-    for (const child of children) observer.observe(child)
+    for (const video of videos) observer.observe(video)
     return () => observer.disconnect()
-  }, [ref])
+  }, [])
+
   return visible
 }
