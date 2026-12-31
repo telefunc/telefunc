@@ -5,7 +5,7 @@ import { Room } from '@telefunc/room'
 import { Abort, getContext, shield } from 'telefunc'
 import { z } from 'zod'
 import { LIMITS, NAME_PATTERN } from './limits'
-import { GUEST_NAMES, type Person } from './people'
+import { guests, colors } from './guests'
 import { Board, type BoardRoom } from './server/Board'
 
 const Name = z
@@ -14,7 +14,7 @@ const Name = z
   .max(LIMITS.name)
   .regex(new RegExp(`^${NAME_PATTERN}$`, 'u'))
 const TOO_MANY_PEOPLE = 'This board is full of people. Try again when someone leaves.'
-const PersonSchema = z.strictObject({ name: Name })
+const PersonSchema = z.strictObject({ name: Name, color: z.string() })
 
 /** Opens a board, or a new one without a `boardId`. Whoever has the link may draw on it. */
 const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional() }, async (input) => {
@@ -28,10 +28,10 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
   const board = await Board.open(room)
   Room.allow(room, {
     presence: true,
-    meta: (_from, person) => PersonSchema.safeParse(person).success,
+    meta: (from, person) => PersonSchema.safeParse(person).success && from.meta?.color === person.color,
   })
 
-  const me = await room.join({ meta: { name: input.name ?? unusedName(room) } })
+  const me = await room.join({ meta: guest(room, input.name) })
   // People who come at the same moment all pass the check above
   const position = room.getParticipants().findIndex((person) => person.id === me.id)
   if (position >= LIMITS.people) {
@@ -43,7 +43,11 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
   return { boardId, room, me, doc: board.doc, draw: (elements: unknown[]) => board.draw(elements) }
 })
 
-function unusedName(room: BoardRoom): string {
-  const used = room.getParticipants().map((person) => person.meta.name)
-  return GUEST_NAMES.find((name) => !used.includes(name)) ?? 'Guest'
+function guest(room: BoardRoom, preferred?: string) {
+  const others = room.getParticipants().map((person) => person.meta)
+  const taken = (name: string) => others.some((person) => person.name === name)
+  const name = [preferred, ...guests].find((candidate) => candidate && taken(candidate) === false) ?? 'Guest'
+  const color =
+    colors.find((color) => others.every((person) => person.color !== color)) ?? colors[others.length % colors.length]
+  return { name, color }
 }

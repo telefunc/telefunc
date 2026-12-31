@@ -25,7 +25,7 @@ export const onOpenBoard = shield({ boardId: z.uuid() }, async ({ boardId }) => 
   const room: BoardRoom = await Room.getOrCreate(boardId)
   Room.allow(room, { presence: true })
   const board = await Board.open(room)
-  const me = await room.join({ meta: { name: unusedName(room) } })
+  const me = await room.join({ meta: guest(room) })
   return {
     room,
     me,

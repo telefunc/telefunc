@@ -1,7 +1,7 @@
 [Excalidraw](https://github.com/excalidraw/excalidraw), made live with Telefunc on [Cloudflare Workers](https://workers.cloudflare.com/). Open a board in two tabs: a stroke shows in the other tab while you draw it, with the other person's cursor beside it.
 
 - **The board is a Yjs document,** with [`@telefunc/yjs`](https://telefunc.com/yjs). `onOpenBoard()` returns it, and from then on every page gets every change. Pages can only read it: they draw through the function `draw()`, which `onOpenBoard()` returns too, so the server checks each shape before anyone sees it.
-- **The people are a room,** with [`@telefunc/room`](https://telefunc.com/room). Everyone shares where they point, what they selected and which part of the board they see, with `me.updatePresence()`. Excalidraw shows it: cursors, avatars, and a click on an avatar to follow someone.
+- **The people are a room,** with [`@telefunc/room`](https://telefunc.com/room). Everyone shares where they point, what they selected and which part of the board they see, with `me.updatePresence()`. Excalidraw shows their cursors. Open the list of people and choose someone to follow their view.
 - **The API is one function,** in [`Whiteboard.telefunc.ts`](src/Whiteboard.telefunc.ts).
 
 ## How the code is organized
