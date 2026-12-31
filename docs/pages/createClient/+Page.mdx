@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import './options.css'
 
 **Environment**: server & client.
 
@@ -32,11 +33,15 @@ const api = createClient<Telefunctions>({
 })
 ```
 
+<div className="client-options">
+
 | Option | Type | Description |
 |---|---|---|
 | `url` | `string` | The URL of your Telefunc server: a pathname or a full URL. Default: `'/_telefunc'`. |
 | `headers` | `Record<string, string>` | HTTP headers sent with every call, such as `Authorization`. |
 | `fetch` | `typeof fetch` | The function that sends the HTTP requests. Default: the global `fetch()`. |
+
+</div>
 
 ## Server-side rendering
 
