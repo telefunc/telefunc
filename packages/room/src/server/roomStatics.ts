@@ -115,31 +115,27 @@ function roomNotFoundError(id: string): RoomError {
   return new RoomError('ROOM_NOT_FOUND', `Room not found: ${id}`)
 }
 
-function roomCall<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
-  return work(getRoomPlane().call())
-}
-
 async function createRoom(id: string, options: NormalizedRoomOptions): Promise<Room> {
   assertRoomId(id)
-  const result = await roomCall((store) => tryCreateRoom(store, id, options))
+  const store = getRoomPlane().call()
+  const result = await tryCreateRoom(store, id, options)
   if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
   if (result.kind !== 'created') throw new RoomError('ROOM_EXISTS', `Room already exists: ${id}`)
   return result.room
 }
 
 async function getRoom(id: string, tail: boolean): Promise<Room | null> {
-  return await roomCall(async (store) => {
-    const found = await findRoom(store, id)
-    if (found === null) return null
-    try {
-      const room = await openRoom(store, found)
-      if (tail) await ServerRoom.handleOf(room).startTail(store)
-      return room
-    } catch (error) {
-      if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null
-      throw error
-    }
-  })
+  const store = getRoomPlane().call()
+  const found = await findRoom(store, id)
+  if (found === null) return null
+  try {
+    const room = await openRoom(store, found)
+    if (tail) await ServerRoom.handleOf(room).startTail(store)
+    return room
+  } catch (error) {
+    if (isRoomError(error) && error.code === 'ROOM_CLOSED') return null
+    throw error
+  }
 }
 
 // An existing view catches up as needed. A new one reads both the roster and the room's meta.
@@ -166,15 +162,14 @@ async function requireRoomMeta(store: RoomStore, id: string, config: RoomConfigR
 
 async function getOrCreateRoom(id: string, options: NormalizedRoomOptions, tail: boolean): Promise<Room> {
   assertRoomId(id)
-  return await roomCall(async (store) => {
-    const result = await tryCreateRoom(store, id, options)
-    if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
-    let room: ServerRoom
-    if (result.kind === 'created') room = result.room
-    else room = await openRoom(store, { id, ...configFromHead(result.head) })
-    if (tail) await ServerRoom.handleOf(room).startTail(store)
-    return room
-  })
+  const store = getRoomPlane().call()
+  const result = await tryCreateRoom(store, id, options)
+  if (result.kind === 'closing') throw new RoomError('ROOM_CLOSING', `Room is closing: ${id}`)
+  let room: ServerRoom
+  if (result.kind === 'created') room = result.room
+  else room = await openRoom(store, { id, ...configFromHead(result.head) })
+  if (tail) await ServerRoom.handleOf(room).startTail(store)
+  return room
 }
 
 const AFTER_HOOKS = [
@@ -202,35 +197,33 @@ function allowRoom(room: Room, permissions: RoomPermissions): void {
 }
 
 async function joinRoom(id: string, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
-  const { handle, joining } = await roomCall(async (store) => {
-    const config = await requireRoom(store, id)
-    // A view made for a join alone counts no member until a handle reads its roster.
-    const replica =
-      RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
-    const handle = ServerRoom.handleOf(replica.handle())
-    return { handle, joining: await handle.admitParticipant(store, options) }
-  })
+  const store = getRoomPlane().call()
+  const config = await requireRoom(store, id)
+  // A view made for a join alone counts no member until a handle reads its roster.
+  const replica =
+    RoomReplica.of(config.inc) ?? RoomReplica.seeded(id, config, await requireRoomMeta(store, id, config), null)
+  const handle = ServerRoom.handleOf(replica.handle())
+  const joining = await handle.admitParticipant(store, options)
   if (joining === null) return null
   return await handle.finishJoin(joining)
 }
 
 async function listRooms(prefix: string): Promise<RoomInfo[]> {
-  return await roomCall(async (store) => {
-    const rooms: RoomInfo[] = []
-    let cursor: string | undefined
-    do {
-      const page = await store.reads.directoryList(prefix, cursor)
-      cursor = page.cursor
-      // `DIRECTORY_PAGE_SIZE` reads at once, each at its room's authority: a
-      // Cloudflare page holds a page per region.
-      for (let at = 0; at < page.entries.length; at += DIRECTORY_PAGE_SIZE) {
-        const chunk = page.entries.slice(at, at + DIRECTORY_PAGE_SIZE)
-        const listed = await allSettledOrThrow(chunk.map((entry) => listedRoom(store, entry)))
-        for (const info of listed) if (info !== null) rooms.push(info)
-      }
-    } while (cursor !== undefined)
-    return rooms
-  })
+  const store = getRoomPlane().call()
+  const rooms: RoomInfo[] = []
+  let cursor: string | undefined
+  do {
+    const page = await store.reads.directoryList(prefix, cursor)
+    cursor = page.cursor
+    // `DIRECTORY_PAGE_SIZE` reads at once, each at its room's authority: a
+    // Cloudflare page holds a page per region.
+    for (let at = 0; at < page.entries.length; at += DIRECTORY_PAGE_SIZE) {
+      const chunk = page.entries.slice(at, at + DIRECTORY_PAGE_SIZE)
+      const listed = await allSettledOrThrow(chunk.map((entry) => listedRoom(store, entry)))
+      for (const info of listed) if (info !== null) rooms.push(info)
+    }
+  } while (cursor !== undefined)
+  return rooms
 }
 
 /** A directory entry as `Room.list()` lists it, while its listing is repaired; null once
@@ -267,10 +260,9 @@ async function countListedRoom(store: RoomStore, room: RoomIncarnation): Promise
 
 // The new meta is already saved. A failed cleanup must leave the write successful.
 async function writeMeta(id: string, write: RoomMetaWrite): Promise<void> {
-  const { room, dropLeft } = await roomCall(async (store) => {
-    const room = await requireRoom(store, id)
-    return { room, dropLeft: await writeRoomMeta(store, id, room, write) }
-  })
+  const store = getRoomPlane().call()
+  const room = await requireRoom(store, id)
+  const dropLeft = await writeRoomMeta(store, id, room, write)
   if (dropLeft) await dropReplacedMetaGenerations(getRoomPlane().direct, room).catch(reportRoomError)
 }
 
@@ -286,12 +278,11 @@ async function hostRoom(room: Room, run: RunHost): Promise<RemoteParticipant> {
 
 async function closeRoom(id: string): Promise<void> {
   assertRoomId(id)
-  await roomCall(async (store) => {
-    const head = await store.reads.readHead(id)
-    if (head === null) return
-    const closed = await closeWithParts(store, { id, inc: configFromHead(head).inc })
-    if (closed !== null) cancelClose(id, closed)
-  })
+  const store = getRoomPlane().call()
+  const head = await store.reads.readHead(id)
+  if (head === null) return
+  const closed = await closeWithParts(store, { id, inc: configFromHead(head).inc })
+  if (closed !== null) cancelClose(id, closed)
 }
 
 /** Closes each part of the room, then the room, unless a server came to host a part meanwhile: that one closes too.
@@ -333,32 +324,28 @@ async function resolveParticipantRef(
 }
 
 async function removeParticipant(id: string, ref: OwnedParticipantRef, cause: LeaveCause): Promise<void> {
-  await roomCall(async (store) => {
-    const incarnation = await findRoom(store, id)
-    if (incarnation === null) {
-      // An `{ identity }` matches nobody in a room that is missing or closed;
-      // an `{ id }` names one who isn't there.
-      if (ref.kind === 'id') throw roomNotFoundError(id)
-      return
-    }
-    assertUsage(
-      ref.kind !== 'id' || ref.id !== incarnation.inc,
-      "Room.removeParticipant() can't remove the room's host",
-    )
-    // No tab goes while another tab's leave would be refused for its size.
-    const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
-    const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
-    // Each eviction goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
-  })
+  const store = getRoomPlane().call()
+  const incarnation = await findRoom(store, id)
+  if (incarnation === null) {
+    // An `{ identity }` matches nobody in a room that is missing or closed;
+    // an `{ id }` names one who isn't there.
+    if (ref.kind === 'id') throw roomNotFoundError(id)
+    return
+  }
+  assertUsage(ref.kind !== 'id' || ref.id !== incarnation.inc, "Room.removeParticipant() can't remove the room's host")
+  // No tab goes while another tab's leave would be refused for its size.
+  const leavesFit = commitFitsBeforeWriting(store, { commits: (members) => leaveCommits(members, cause) })
+  const members = await resolveParticipantRef(store, incarnation, ref, leavesFit)
+  // Each eviction goes on after another failed, so the failure is told once every one settled.
+  await eachInFlight(members, (member) => evictMember(store, incarnation, member, cause))
 }
 
 async function getRoomParticipants(id: string, identity: string | undefined): Promise<ParticipantInfo[]> {
-  const members = await roomCall(async (store) => {
-    const incarnation = await requireRoom(store, id)
-    if (identity === undefined) return (await reapAndReadRoster(store, incarnation)).members
-    return await reapAndResolveIdentity(store, incarnation, identity)
-  })
+  const store = getRoomPlane().call()
+  const incarnation = await requireRoom(store, id)
+  let members: MemberSnapshot[]
+  if (identity === undefined) members = (await reapAndReadRoster(store, incarnation)).members
+  else members = await reapAndResolveIdentity(store, incarnation, identity)
   return members
     .filter((member) => !member.hidden)
     .map((member) => ({
@@ -372,15 +359,14 @@ async function getRoomParticipants(id: string, identity: string | undefined): Pr
 
 async function publishToRoom(id: string, data: unknown): Promise<RoomSendReceipt> {
   const record = encodeRoomRecord({ __r: 'data', from: '', data } satisfies RoomDataEnvelope)
-  return await roomCall(async (store) => {
-    const step = () => requireRoom(store, id)
-    const send = async ({ inc }: RoomIncarnation) => {
-      const target = { roomId: id, inc, lane: SEMANTIC_LANE }
-      const commit = acceptedOrThrow(id, await commitLane(store, target, record))
-      return { seq: commit.seq, timestamp: commit.timestamp }
-    }
-    return await store.send(id, { bytes: () => record.byteLength, step, send })
-  })
+  const store = getRoomPlane().call()
+  const step = () => requireRoom(store, id)
+  const send = async ({ inc }: RoomIncarnation) => {
+    const target = { roomId: id, inc, lane: SEMANTIC_LANE }
+    const commit = acceptedOrThrow(id, await commitLane(store, target, record))
+    return { seq: commit.seq, timestamp: commit.timestamp }
+  }
+  return await store.send(id, { bytes: () => record.byteLength, step, send })
 }
 
 async function sendToParticipant(
@@ -388,29 +374,28 @@ async function sendToParticipant(
   ref: OwnedParticipantRef,
   message: unknown,
 ): Promise<RoomSendReceipt | RoomSendReceipt[]> {
-  return await roomCall(async (store) => {
-    const dms = new DmEnvelopes(message)
-    const step = async () => {
-      const incarnation = await requireRoom(store, id)
-      const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
-      return { incarnation, members }
+  const store = getRoomPlane().call()
+  const dms = new DmEnvelopes(message)
+  const step = async () => {
+    const incarnation = await requireRoom(store, id)
+    const members = await resolveParticipantRef(store, incarnation, ref, commitFitsBeforeWriting(store, dms))
+    return { incarnation, members }
+  }
+  const send = async ({ incarnation, members }: Awaited<ReturnType<typeof step>>) => {
+    if (ref.kind === 'id') {
+      return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
     }
-    const send = async ({ incarnation, members }: Awaited<ReturnType<typeof step>>) => {
-      if (ref.kind === 'id') {
-        return deliveredOrThrow(id, await sendDm(store, incarnation, ref.id, dms.of(ref.id)))
-      }
-      const receipts: RoomSendReceipt[] = []
-      // Each send goes on after another failed, so the failure is told once every one settled.
-      await eachInFlight(members, async (member) => {
-        const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
-        // A tab that left since the user's tabs were read is skipped: the
-        // others still get the message.
-        if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
-      })
-      return receipts
-    }
-    return await store.send(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })
-  })
+    const receipts: RoomSendReceipt[] = []
+    // Each send goes on after another failed, so the failure is told once every one settled.
+    await eachInFlight(members, async (member) => {
+      const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
+      // A tab that left since the user's tabs were read is skipped: the
+      // others still get the message.
+      if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
+    })
+    return receipts
+  }
+  return await store.send(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })
 }
 
 /** Each member's DM of `message`. The size check is given the first member's,
