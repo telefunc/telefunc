@@ -12,7 +12,6 @@ import type {
   CheckedIn,
   CommitAccepted,
   CommitOptions,
-  CommitResult,
   CommitTarget,
   DirectoryEntry,
   DirectoryPage,
@@ -266,12 +265,7 @@ class PostgresRoomDriver implements RoomDriver {
     return { ...result, counters: new Map(Object.entries(result.counters)) }
   }
 
-  async commitLane(
-    target: CommitTarget,
-    payload: Uint8Array,
-    opts?: CommitOptions,
-    until?: number,
-  ): Promise<CommitResult> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number) {
     const route = this.route(target, opts)
     const reliable = this.kit.isMessageLane(target.lane) && !opts?.lossy
     if (target.lane.kind !== 'inbox' && target.lane.kind !== 'control') {
