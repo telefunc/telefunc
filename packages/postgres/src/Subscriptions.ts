@@ -80,9 +80,9 @@ class Attempt extends DriverAttempt {
     this.started.resolve()
   }
 
+  /** Its deliveries stay, as their messages can still arrive. */
   away(): void {
     if (this.state() !== 'ready') return
-    this.failDeliveries()
     this.deadline = performance.now() + Math.max(MIN_HISTORY, getBroadcastConfig().reconnectTimeout)
     this.transition('away')
   }
