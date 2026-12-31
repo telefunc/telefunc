@@ -50,6 +50,8 @@ html:root {
 }
 </style>`
 
+const codeLangIconStyle = { marginBottom: '0.5px', height: '11.5px' }
+
 const config: Config = {
   headHtml,
   name: 'Telefunc',
@@ -78,6 +80,13 @@ const config: Config = {
   umamiId: 'd03d0873-19dc-42c4-a250-cf8500171a9e',
 
   choices: {
+    codeLang: {
+      choices: [
+        { name: 'TypeScript', icon: '/icons/typescript.svg', iconStyle: codeLangIconStyle },
+        { name: 'JavaScript', icon: '/icons/javascript.svg', iconStyle: codeLangIconStyle },
+      ],
+      default: 'TypeScript',
+    },
     frameworks: {
       choices: [
         { name: 'Vike', icon: iconVike, iconMono: true },
