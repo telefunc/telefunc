@@ -26,6 +26,7 @@ type Props = { scene: Scene; actions: Actions; isCopy?: boolean }
 const Screen = memo(function Screen({ scene, actions, isCopy = false }: Props) {
   const { viewer, open, text, ai, signUps, pointers, isInHand } = scene
   const own = { viewer, actions, isCopy }
+  const isOpen = open.progress >= 0.002
   return (
     <div className="screen" data-person={people[viewer]} aria-hidden={isCopy && !isInHand}>
       <div className="screen-bar">
@@ -39,16 +40,20 @@ const Screen = memo(function Screen({ scene, actions, isCopy = false }: Props) {
         onPointerCancel={actions.cancel}
         onPointerLeave={actions.leave}
       >
-        {columns.map((name, i) => (
-          <div key={name} className="column" style={{ left: `calc(12px + ${i} * (100cqw - 16px) / 3)` }}>
-            {name}
-          </div>
-        ))}
-        {cards.map((card) => (
-          <BoardCard key={card.id} card={card} state={scene.cards[card.id]} {...own} />
-        ))}
-        <SignUps signUps={signUps} onTouch={actions.touch} />
-        <Sheet open={open} place={scene.cards[open.id].place} text={text} ai={ai} isInHand={isInHand} {...own} />
+        <div inert={isOpen}>
+          {columns.map((name, i) => (
+            <div key={name} className="column" style={{ left: `calc(12px + ${i} * (100cqw - 16px) / 3)` }}>
+              {name}
+            </div>
+          ))}
+          {cards.map((card) => (
+            <BoardCard key={card.id} card={card} state={scene.cards[card.id]} {...own} />
+          ))}
+          <SignUps signUps={signUps} onTouch={actions.touch} />
+        </div>
+        {isOpen && (
+          <Sheet open={open} place={scene.cards[open.id].place} text={text} ai={ai} isInHand={isInHand} {...own} />
+        )}
         {pointers.map((pointer) => (
           <PointerMark key={pointer.person} pointer={pointer} isOwn={pointer.person === viewer} />
         ))}
@@ -96,7 +101,11 @@ type SheetProps = Own & Pick<Scene, 'open' | 'text' | 'ai' | 'isInHand'> & { pla
 const Sheet = memo(function Sheet({ open, place, text, ai, isInHand, ...own }: SheetProps) {
   const { viewer, actions, isCopy } = own
   const { id, progress } = open
-  if (progress < 0.002) return null
+  const returnTo = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    // The card can take focus once the sheet is gone.
+    return () => returnTo.current?.focus({ preventScroll: true })
+  }, [])
   const card = cards.find((other) => other.id === id)
   const near = 1 - progress
   const opacity = clamp(progress * 2.2 - 1.2)
@@ -114,7 +123,7 @@ const Sheet = memo(function Sheet({ open, place, text, ai, isInHand, ...own }: S
     if (event.key !== 'Escape') return
     actions.close(viewer, event)
     const body = event.currentTarget.closest('.screen-body')
-    body?.querySelector<HTMLElement>(`[data-card=${id}]`)?.focus({ preventScroll: true })
+    returnTo.current = body?.querySelector<HTMLElement>(`[data-card=${id}]`) ?? null
   }
   return (
     <div
