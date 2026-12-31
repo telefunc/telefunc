@@ -25,11 +25,11 @@ function App() {
         {!session && refusal && (
           <Unavailable message={refusal} start={openAnotherRoom} busy={isOpening} retry={reopen} />
         )}
-        {session && <Workspace session={session} refusal={refusal} isOpening={isOpening} onReconnect={reopen} />}
+        {session && <Workspace session={session} isOpening={isOpening} onReconnect={reopen} />}
         <Toaster
-          position="top-center"
-          offset={66}
-          mobileOffset={66}
+          position="bottom-center"
+          offset={20}
+          mobileOffset={20}
           toastOptions={{ unstyled: true, className: TOAST }}
         />
       </LazyMotion>

@@ -1,17 +1,19 @@
 export { Header }
 
 import { Check, ChevronDown } from 'lucide-react'
-import { type RefObject } from 'react'
+import { type ReactNode, type RefObject } from 'react'
 import { useCode, useMembers, useShared } from './hooks'
-import { YourName } from './YourName'
+import { Kbd } from './ui/kbd'
 import { RoomBar } from './RoomBar'
-import { inviteLink } from './visitor'
+import { inviteLink, rememberName } from './visitor'
 import { PROBLEMS, type Problem } from './problems'
 import { countPassed } from './run'
-import type { Session } from './session'
+import { openAnotherRoom, type Session } from './session'
 import { runsOf } from './shared'
 type Props = {
   session: Session
+  connection: ReactNode
+  onCommands: () => void
   problem: Problem
   lines: ReadonlyMap<string, number>
   /** Who runs the tests. */
@@ -22,10 +24,23 @@ type Props = {
   share: RefObject<HTMLDialogElement | null>
 }
 
-function Header({ session, problem, runnerId, followedId, lines, onFollow, onOpenProblem, share }: Props) {
+function Header(props: Props) {
+  const { session, problem, runnerId, followedId, lines, onFollow } = props
+  const { onOpenProblem, share, connection, onCommands } = props
+
+  async function rename(name: string) {
+    const { me, doc } = session
+    try {
+      await me.updateMeta({ name })
+      rememberName(me.meta.name)
+      // y-codemirror.next draws a new name only on a new caret.
+      doc.awareness(me).setLocalStateField('cursor', null)
+    } catch {}
+  }
+
   const people = useMembers(session).map(({ id, meta, isConnected }) => {
     const member = { id, ...meta, away: isConnected === false }
-    if (id === session.me.id) return { ...member, detail: 'You' }
+    if (id === session.me.id) return { ...member, rename }
     const line = lines.get(id)
     let detail = 'Follow'
     if (line) detail = `Follow · Line ${line}`
@@ -35,20 +50,24 @@ function Header({ session, problem, runnerId, followedId, lines, onFollow, onOpe
   })
   return (
     <RoomBar
-      title={<ProblemMenu session={session} problem={problem} onOpen={onOpenProblem} />}
+      title={<ProblemMenu session={session} problem={problem} onOpen={onOpenProblem} onCommands={onCommands} />}
       people={people}
       panel={share}
+      connection={connection}
       link={inviteLink(session.room.id)}
       access="Anyone with the link can edit here."
-    >
-      <YourName session={session} />
-    </RoomBar>
+    />
   )
 }
 
-type ProblemMenuProps = { session: Session; problem: Problem; onOpen: (problem: Problem) => void }
+type ProblemMenuProps = {
+  session: Session
+  problem: Problem
+  onOpen: (problem: Problem) => void
+  onCommands: () => void
+}
 
-function ProblemMenu({ session, problem, onOpen }: ProblemMenuProps) {
+function ProblemMenu({ session, problem, onOpen, onCommands }: ProblemMenuProps) {
   return (
     <>
       <button className="problem-title min-w-0" popoverTarget="problems">
@@ -68,6 +87,10 @@ function ProblemMenu({ session, problem, onOpen }: ProblemMenuProps) {
             onOpen={() => onOpen(other)}
           />
         ))}
+        <button popoverTarget="problems" popoverTargetAction="hide" onClick={onCommands}>
+          Commands <Kbd keys="Mod+K" />
+        </button>
+        <button onClick={openAnotherRoom}>New room</button>
       </div>
     </>
   )

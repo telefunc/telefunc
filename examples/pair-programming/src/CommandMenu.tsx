@@ -58,7 +58,7 @@ function CommandMenu({ session, problem, isRunning, followedId, actions, onOpenC
         </CommandGroup>
         <CommandGroup heading="People">
           <CommandItem onSelect={after(actions.invite)}>
-            <Link2 /> Share the room or change your name
+            <Link2 /> Share the room
           </CommandItem>
           {others.map(({ id, meta }) => (
             <CommandItem key={id} value={`Follow ${meta.name} ${id}`} onSelect={after(() => actions.follow(id))}>
@@ -84,7 +84,7 @@ function CommandMenu({ session, problem, isRunning, followedId, actions, onOpenC
             <SunMoon /> Switch between light and dark
           </CommandItem>
           <CommandItem onSelect={after(actions.openAnotherRoom)}>
-            <Plus /> Open a new room
+            <Plus /> New room
           </CommandItem>
         </CommandGroup>
       </CommandList>

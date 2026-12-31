@@ -12,13 +12,10 @@ import { runStarter, runTests } from './run'
 import { openAnotherRoom, type Session } from './session'
 import { codeOf, openedOf, runsOf } from './shared'
 import { RunBar, Tests } from './Tests'
-import { Button } from './ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
 import { useIsNarrow } from './window'
 import { switchTheme, Connection } from './RoomBar'
-import { Kbd } from './ui/kbd'
-import { Command } from 'lucide-react'
 
 const CARD = 'relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-line bg-surface'
 
@@ -29,14 +26,12 @@ const CommandMenu = lazy(async () => ({ default: (await import('./CommandMenu'))
 
 type Props = {
   session: Session
-  /** Why the page couldn't join the room again. */
-  refusal: string | undefined
   isOpening: boolean
   onReconnect: () => void
 }
 
 /** The page once it's in a room. */
-function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
+function Workspace({ session, isOpening, onReconnect }: Props) {
   const { doc, progress, me } = session
   const members = useMembers(session)
   const isConnected = useIsConnected(session)
@@ -146,8 +141,15 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
         onFollow={setFollowedId}
         onOpenProblem={actions.openProblem}
         share={share}
+        onCommands={openMenu}
+        connection={
+          <>
+            {isConnected === false && isClosed === false && <Connection />}
+            {isClosed && <Connection message="Connection lost" busy={isOpening} retry={onReconnect} />}
+          </>
+        }
       />
-      <main className="min-h-0 flex-1 px-3 pt-3 max-sm:px-2 max-sm:pt-2">
+      <main className="min-h-0 flex-1 p-3 max-sm:p-2">
         {!isNarrow && (
           <ResizablePanelGroup>
             <ResizablePanel minSize="35%">
@@ -191,15 +193,6 @@ function Workspace({ session, refusal, isOpening, onReconnect }: Props) {
           </ResizablePanelGroup>
         )}
       </main>
-      <footer className="flex items-center gap-3 px-4 py-1 text-[13px] text-soft">
-        {isConnected === false && isClosed === false && <Connection />}
-        {isClosed && <Connection message={refusal ?? 'Connection lost'} busy={isOpening} retry={onReconnect} />}
-        {isConnected && <span className="font-mono">{problem.id}.ts</span>}
-        {isConnected && lines.has(me.id) && <span className="tabular-nums">Line {lines.get(me.id)}</span>}
-        <Button className="ml-auto" variant="ghost" size="small" onClick={openMenu}>
-          <Command /> Commands <Kbd keys="Mod+K" />
-        </Button>
-      </footer>
       {isMenuOpen && (
         <Suspense>
           <CommandMenu

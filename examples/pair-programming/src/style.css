@@ -29,7 +29,7 @@
 
 #problems {
   @media (min-width: 641px) {
-    inset-inline: 46px auto;
+    inset-inline: 56px auto;
   }
   & button {
     justify-content: space-between;
@@ -227,14 +227,4 @@
 .quick-info-aliasName,
 .quick-info-className {
   color: var(--code-type);
-}
-
-footer .room-notice {
-  position: static;
-  margin: 0;
-  padding: 4px 8px;
-  box-shadow: none;
-  & button {
-    min-width: max-content;
-  }
 }

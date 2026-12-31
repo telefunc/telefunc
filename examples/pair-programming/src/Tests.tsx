@@ -14,8 +14,8 @@ type TestsProps = { problem: Problem; run: Run | undefined; isRunning: boolean }
 function Tests({ problem, run, isRunning }: TestsProps) {
   return (
     <div className="px-4 py-3.5 max-sm:pt-0 max-sm:pb-2">
-      <h1 className="text-lg tracking-tight font-semibold max-sm:sr-only">{problem.title}</h1>
-      <p className="mt-1 max-sm:mt-0 leading-relaxed max-sm:leading-5 text-pretty text-soft">{problem.task}</p>
+      <h1 className="sr-only">{problem.title}</h1>
+      <p className="leading-relaxed max-sm:leading-5 text-pretty text-soft">{problem.task}</p>
       <ol className="mt-4 grid gap-2 max-sm:mt-2 max-sm:gap-1" aria-label="Tests">
         {problem.tests.map((test, index) => (
           <TestRow

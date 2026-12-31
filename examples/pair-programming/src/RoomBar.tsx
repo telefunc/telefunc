@@ -1,19 +1,28 @@
 export { RoomBar, Unavailable, Connection, switchTheme }
 
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { LIMITS } from './limits'
 
-type Person = { id: string; name: string; color: string; away?: boolean; detail?: string; follow?: () => void }
+type Person = {
+  id: string
+  name: string
+  color: string
+  away?: boolean
+  detail?: string
+  follow?: () => void
+  rename?: (name: string) => void
+}
 
 type Props = {
   panel: RefObject<HTMLDialogElement | null>
+  connection: ReactNode
   title: ReactNode
   people: Person[]
   link: string
   access: string
-  children?: ReactNode
 }
 
-function RoomBar({ panel, title, people, link, access, children }: Props) {
+function RoomBar({ panel, title, connection, people, link, access }: Props) {
   const field = useRef<HTMLInputElement>(null)
   const [copied, setCopied] = useState(false)
 
@@ -29,8 +38,11 @@ function RoomBar({ panel, title, people, link, access, children }: Props) {
 
   return (
     <header className="room-bar">
-      <img src="/telefunc.svg" alt="" width="26" height="26" />
+      <a className="room-logo" href="https://telefunc.com" aria-label="Telefunc">
+        <img src="/telefunc.svg" alt="" width="26" height="26" />
+      </a>
       <div className="room-title">{title}</div>
+      {connection}
       <button
         disabled={people.length === 0}
         className="people-button"
@@ -46,21 +58,7 @@ function RoomBar({ panel, title, people, link, access, children }: Props) {
       <div id="people" className="room-menu" popover="auto">
         <strong>People here</strong>
         {people.map((person) => (
-          <button
-            key={person.id}
-            disabled={person.follow === undefined}
-            onClick={(event) => {
-              event.currentTarget.parentElement?.hidePopover()
-              person.follow?.()
-            }}
-          >
-            <Face person={person} />
-            <span>{person.name}</span>
-            <small>
-              {person.away && 'Offline'}
-              {person.away !== true && person.detail}
-            </small>
-          </button>
+          <PersonRow key={person.id} person={person} />
         ))}
       </div>
       <button className="room-action" onClick={() => panel.current?.showModal()}>
@@ -96,9 +94,52 @@ function RoomBar({ panel, title, people, link, access, children }: Props) {
         <a href={link} target="_blank" rel="noreferrer">
           Open in a new tab ↗
         </a>
-        {children}
       </dialog>
     </header>
+  )
+}
+
+function PersonRow({ person }: { person: Person }) {
+  const { name, rename, follow } = person
+  if (rename) {
+    return (
+      <label>
+        <Face person={person} />
+        <input
+          key={name}
+          aria-label="Your name"
+          defaultValue={name}
+          maxLength={LIMITS.nameLength}
+          autoComplete="nickname"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.currentTarget.value = name
+            if (event.key === 'Enter') event.currentTarget.blur()
+          }}
+          onBlur={(event) => {
+            const next = event.target.value.trim()
+            event.target.value = name
+            if (next && next !== name) rename(next)
+          }}
+        />
+        <small>You</small>
+      </label>
+    )
+  }
+  return (
+    <button
+      disabled={follow === undefined}
+      onClick={(event) => {
+        event.currentTarget.parentElement?.hidePopover()
+        follow?.()
+      }}
+    >
+      <Face person={person} />
+      <span>{name}</span>
+      <small>
+        {person.away && 'Offline'}
+        {person.away !== true && person.detail}
+      </small>
+    </button>
   )
 }
 
@@ -139,11 +180,13 @@ function Connection({ message, retry, busy }: ConnectionProps) {
 function Unavailable({ message, start, retry, busy }: ConnectionProps & { start: () => void }) {
   return (
     <main className="room-error" role="alert">
-      <img src="/telefunc.svg" width="36" height="36" alt="" />
+      <a className="room-logo" href="https://telefunc.com" aria-label="Telefunc">
+        <img src="/telefunc.svg" width="36" height="36" alt="" />
+      </a>
       <h1>{message ?? 'This link is incomplete.'}</h1>
       <div>
         <button className="room-action" onClick={start}>
-          Start a new room
+          New room
         </button>
         {retry && (
           <button onClick={retry} disabled={busy}>
