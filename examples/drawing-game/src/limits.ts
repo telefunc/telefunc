@@ -5,7 +5,7 @@ export const LIMITS = {
   players: 12,
   /** Pages that play at the same time from one address: a class or an office. */
   seatsPerAddress: 40,
-  name: 16,
+  name: 24,
   guess: 40,
   requestsPerSecond: 5,
   penMovesPerSecond: 60,

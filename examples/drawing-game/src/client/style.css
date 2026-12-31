@@ -20,9 +20,6 @@
   background: white;
   border-radius: 12px;
 }
-#root .room-notice {
-  top: calc(var(--bar) + 108px);
-}
 @media (max-width: 370px) {
   .room-title {
     font-size: 14px;
@@ -30,22 +27,6 @@
   }
   .room-bar .people-button .room-face:nth-child(n + 2) {
     display: none;
-  }
-}
-
-@container app (height < 35rem) {
-  @media (width < 48rem) {
-    .game-table:has(.players input) {
-      grid-template-areas: 'top' 'stage' 'side';
-      .side {
-        display: flex;
-      }
-      .dock,
-      .side section,
-      .players li:not(:has(input)) {
-        display: none;
-      }
-    }
   }
 }
 
@@ -99,24 +80,35 @@
     height: calc(100% - var(--bar));
   }
   .game-table {
-    @apply mx-auto grid max-w-[96rem] gap-4 p-3 md:px-5 md:pb-5;
-    grid-template-areas: 'top' 'stage' 'side' 'dock';
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    --gap: 16px;
+    --header: 64px;
+    --tools: 86px;
+    --frame: 6px;
+    --fixed: calc(var(--bar) + var(--header) + var(--tools) + 4 * var(--gap));
+    --available: calc(100cqh - var(--fixed));
+    --paper-width: calc((var(--available) - 2 * var(--frame)) * 4 / 3);
+    --drawing: calc(round(down, var(--paper-width), 4px) + 2 * var(--frame));
+    @apply mx-auto grid max-w-[96rem] justify-center content-center;
+    padding: var(--gap);
+    gap: var(--gap);
+    grid-template-areas: 'top .' 'stage side' 'dock .';
+    grid-template-columns: minmax(0, var(--drawing)) clamp(15rem, 24vw, 22rem);
+    grid-template-rows: var(--header) auto var(--tools);
   }
-  @media (width >= 48rem) {
+  @media (width < 62rem) {
     .game-table {
-      grid-template-areas: 'top side' 'stage side' 'dock side';
-      grid-template-columns: minmax(0, 1fr) clamp(15rem, 24vw, 22rem);
-      grid-template-rows: auto minmax(0, 1fr) auto;
-      column-gap: 24px;
+      --gap: 12px;
+      --tools: 146px;
+      grid-template-areas: 'top' 'stage' 'side' 'dock';
+      grid-template-columns: minmax(0, var(--drawing));
+      grid-template-rows: var(--header) auto minmax(0, 1fr) auto;
     }
   }
   @media (48rem <= width < 62rem) and (height > 40rem) {
     .game-table {
-      grid-template-areas: 'top top' 'stage stage' 'dock dock' 'side side';
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr) auto 10rem;
+      --tools: calc(8.5rem + 11rem);
+      grid-template-areas: 'top' 'stage' 'dock' 'side';
+      grid-template-rows: var(--header) auto 8.5rem 10rem;
     }
     .game-table .side {
       @apply flex-row;
@@ -131,22 +123,24 @@
   }
   .side {
     grid-area: side;
-    @apply flex min-h-0 min-w-0 flex-col gap-3 md:rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
+    contain: size;
+    @apply flex min-h-0 min-w-0 flex-col gap-3;
   }
   .stage {
     grid-area: stage;
-    container-type: size;
-    @apply grid aspect-4/3 max-h-[50cqh] w-full place-items-center md:aspect-auto md:max-h-none;
+    min-width: 0;
+    padding: var(--frame);
   }
   .dock {
     grid-area: dock;
-    @apply min-w-0 md:justify-self-center md:w-full md:max-w-[32rem];
+    @apply min-w-0 self-start;
     &:has(.swatch) {
-      @apply rounded-2xl md:max-w-none md:w-fit md:border md:border-(--line) md:bg-card md:p-3;
+      @apply justify-self-center rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
     }
   }
   .players {
     @apply flex min-h-0 flex-col gap-1 overflow-y-auto md:max-h-[60%];
+    @apply md:rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
   }
   @media (width < 48rem) {
     .players {
@@ -154,22 +148,10 @@
     }
     .players > li {
       @apply min-w-0 min-h-11 flex-auto gap-1.5 rounded-xl bg-card px-2;
-      &:has(input) {
-        flex-basis: 100%;
-      }
     }
     .players small,
     .players svg {
       display: none;
-    }
-  }
-  .own-name {
-    @apply flex min-w-0 min-h-9 cursor-pointer items-center gap-1.5;
-    span {
-      @apply truncate font-semibold underline decoration-dotted underline-offset-4;
-    }
-    small {
-      @apply text-xs opacity-65;
     }
   }
   .initial {
@@ -180,36 +162,48 @@
       @apply max-md:hidden;
     }
     .game-table {
-      @apply max-md:gap-2;
       @media (width < 48rem) {
+        --gap: 8px;
+        --tools: 44px;
         grid-template-areas: 'top' 'stage' 'dock';
-        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-rows: var(--header) auto var(--tools);
       }
     }
-    .stage {
-      @apply max-md:aspect-auto max-md:max-h-none;
+    .dock:has(.swatch) {
+      @apply max-md:w-full max-md:overflow-x-auto;
+      & > div {
+        @apply max-md:w-max max-md:flex-row;
+      }
+      & .swatch {
+        @apply max-md:size-5;
+      }
     }
   }
 
   /* The drawing */
   .paper {
-    width: min(100cqw, 100cqh * 4 / 3);
+    width: 100%;
     @apply relative aspect-4/3 rounded-2xl bg-white shadow-paper;
     canvas {
-      @apply block size-full rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring;
+      @apply block size-full rounded-2xl outline-none;
     }
     canvas.mine {
       @apply cursor-crosshair touch-none;
     }
   }
   .time-left {
-    @apply pointer-events-none absolute -inset-1.5 size-[calc(100%+0.75rem)] overflow-visible;
+    position: absolute;
+    inset: calc(-1 * var(--frame));
+    width: calc(100% + 2 * var(--frame));
+    height: calc(100% + 2 * var(--frame));
+    pointer-events: none;
     rect {
       x: 2px;
       y: 2px;
       width: calc(100% - 4px);
       height: calc(100% - 4px);
       rx: 20px;
+      ry: 20px;
       fill: none;
       stroke: var(--turn);
       stroke-width: 4px;
@@ -240,7 +234,7 @@
     @apply min-w-0 cursor-pointer rounded-xl px-2 py-2.5 text-lg font-bold md:py-6 lg:text-2xl;
     background: color-mix(in srgb, var(--turn) 30%, white);
     @apply transition-[scale] duration-200 hover:scale-104 active:scale-96;
-    @apply outline-none focus-visible:ring-3 focus-visible:ring-ring;
+    @apply outline-none;
   }
   @container (width < 34rem) {
     .sheet:has(.choice) > div {
@@ -267,7 +261,7 @@
 
   /* The word */
   .header {
-    @apply grid h-16 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2 text-center md:grid-cols-[4rem_minmax(0,1fr)_4rem];
+    @apply grid h-(--header) grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2 text-center md:grid-cols-[4rem_minmax(0,1fr)_4rem];
   }
   .header h1 {
     @apply text-base font-semibold max-[370px]:text-sm;
@@ -282,10 +276,13 @@
     @apply flex h-[1.15em] font-extrabold justify-center;
   }
   .letter {
-    @apply mr-[0.1em] inline-block w-[0.7em] text-center leading-[1.1];
+    @apply inline-block w-[0.7em] text-center leading-[1.1];
+  }
+  .word[data-known='false'] {
+    gap: 0.1em;
   }
   .word[data-known='true'] .letter {
-    @apply mr-0 w-auto whitespace-pre;
+    @apply w-auto whitespace-pre;
   }
   .hidden-letter {
     @apply h-[0.9em] rounded-xs border-b-[0.1em] border-current;
@@ -358,7 +355,7 @@
   .print {
     @apply grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 p-2;
     @apply rounded-xl bg-white text-left shadow-paper transition-[scale,rotate] duration-300;
-    @apply outline-none focus-visible:ring-3 focus-visible:ring-ring;
+    @apply outline-none;
     canvas {
       @apply col-span-full mb-1 aspect-4/3 w-full;
     }

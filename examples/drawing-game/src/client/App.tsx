@@ -15,7 +15,7 @@ import { DEFAULT_TOOL } from './tool'
 import Tools from './Tools'
 import { GameBar } from './GameBar'
 import { newGame } from './storage'
-import { Connection, Unavailable } from './RoomBar'
+import { Unavailable } from './RoomBar'
 import { artistOf } from './wording'
 
 const Podium = lazy(() => import('./Podium'))
@@ -29,9 +29,9 @@ function App({ client }: { client: GameClient }) {
           <Screen client={client} view={view} />
         </div>
         <Toaster
-          position="top-center"
-          offset={66}
-          mobileOffset={66}
+          position="bottom-center"
+          offset={20}
+          mobileOffset={20}
           visibleToasts={1}
           toastOptions={{ className: 'toast' }}
         />
@@ -59,9 +59,7 @@ function Screen({ client, view }: { client: GameClient; view: View }) {
   }
   return (
     <>
-      <GameBar state={state} view={view} />
-      {status === 'reconnecting' && <Connection />}
-      {status === 'lost' && <Connection message="Connection lost" retry={retry} />}
+      <GameBar client={client} state={state} view={view} />
       {state.phase === 'podium' && (
         <Suspense>
           <Podium client={client} view={view} state={state} />
@@ -89,15 +87,13 @@ function Table({ client, view, state }: { client: GameClient; view: View; state:
       </div>
       <Board client={client} view={view} state={state} tool={tool} />
       <aside className="side">
-        <Players client={client} view={view} state={state} />
+        <Players view={view} state={state} />
         <Chat view={view} state={state} />
       </aside>
-      {(isDrawing || !isMine) && (
-        <div className="dock">
-          {isDrawing && <Tools client={client} tool={tool} onPick={setTool} />}
-          {!isMine && <GuessForm client={client} view={view} state={state} />}
-        </div>
-      )}
+      <div className="dock">
+        {isDrawing && <Tools client={client} tool={tool} onPick={setTool} />}
+        {!isMine && <GuessForm client={client} view={view} state={state} />}
+      </div>
     </main>
   )
 }

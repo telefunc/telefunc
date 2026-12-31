@@ -14,7 +14,7 @@ function ToggleGroupItem({ className, ...props }: Toggle.Props<string>) {
     <Toggle
       className={cn(
         'grid cursor-pointer place-items-center outline-none transition-transform',
-        'duration-150 focus-visible:ring-3 focus-visible:ring-ring active:scale-90 [&_svg]:size-5',
+        'duration-150 active:scale-90 [&_svg]:size-5',
         className,
       )}
       {...props}

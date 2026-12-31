@@ -1,10 +1,21 @@
 export { RoomBar, Unavailable, Connection, Face }
 
 import { useRef, useState, type ReactNode } from 'react'
+import { Avatar } from './Avatar'
+import { newGame } from './storage'
+import { LIMITS } from '../limits'
 
-type Person = { id: string; name: string; color: string; away?: boolean; detail?: string; follow?: () => void }
+type Person = {
+  id: string
+  name: string
+  color: string
+  away?: boolean
+  detail?: string
+  rename?: (name: string) => void
+}
 
 type Props = {
+  connection: ReactNode
   title: ReactNode
   people: Person[]
   link: string
@@ -13,7 +24,7 @@ type Props = {
   onShare: () => void
 }
 
-function RoomBar({ title, people, link, access, children, onShare }: Props) {
+function RoomBar({ title, connection, people, link, access, children, onShare }: Props) {
   const panel = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const [copied, setCopied] = useState(false)
@@ -30,8 +41,21 @@ function RoomBar({ title, people, link, access, children, onShare }: Props) {
 
   return (
     <header className="room-bar">
-      <img src="/telefunc.svg" alt="" width="26" height="26" />
-      <div className="room-title">{title}</div>
+      <a className="room-logo" href="https://telefunc.com" aria-label="Telefunc">
+        <img src="/telefunc.svg" alt="" width="26" height="26" />
+      </a>
+      <div className="room-title">
+        <button popoverTarget="room-actions">
+          <span>{title}</span>
+          <svg viewBox="0 0 24 24" aria-hidden>
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        <div className="room-menu" id="room-actions" popover="auto">
+          <button onClick={newGame}>New game</button>
+        </div>
+      </div>
+      {connection}
       <button
         disabled={people.length === 0}
         className="people-button"
@@ -47,21 +71,7 @@ function RoomBar({ title, people, link, access, children, onShare }: Props) {
       <div id="people" className="room-menu" popover="auto">
         <strong>People here</strong>
         {people.map((person) => (
-          <button
-            key={person.id}
-            disabled={person.follow === undefined}
-            onClick={(event) => {
-              event.currentTarget.parentElement?.hidePopover()
-              person.follow?.()
-            }}
-          >
-            <Face person={person} />
-            <span>{person.name}</span>
-            <small>
-              {person.away && 'Offline'}
-              {person.away !== true && person.detail}
-            </small>
-          </button>
+          <PersonRow key={person.id} person={person} />
         ))}
         <small className="credit">
           More doodles from{' '}
@@ -120,10 +130,48 @@ function RoomBar({ title, people, link, access, children, onShare }: Props) {
   )
 }
 
+function PersonRow({ person }: { person: Person }) {
+  const { name, rename } = person
+  if (rename) {
+    return (
+      <label>
+        <Face person={person} />
+        <input
+          key={name}
+          aria-label="Your name"
+          defaultValue={name}
+          maxLength={LIMITS.name}
+          autoComplete="nickname"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.currentTarget.value = name
+            if (event.key === 'Enter') event.currentTarget.blur()
+          }}
+          onBlur={(event) => {
+            const next = event.target.value.trim()
+            event.target.value = name
+            if (next && next !== name) rename(next)
+          }}
+        />
+        <small>You</small>
+      </label>
+    )
+  }
+  return (
+    <div>
+      <Face person={person} />
+      <span>{name}</span>
+      <small>
+        {person.away && 'Offline'}
+        {person.away !== true && person.detail}
+      </small>
+    </div>
+  )
+}
+
 function Face({ person }: { person: Person }) {
   return (
-    <span className="room-face" style={{ backgroundColor: person.color }} data-away={person.away} title={person.name}>
-      {person.name.slice(0, 1).toUpperCase()}
+    <span className="room-face" data-away={person.away} title={person.name}>
+      <Avatar player={person} className="size-full" />
     </span>
   )
 }
@@ -157,11 +205,13 @@ function Connection({ message, retry, busy }: ConnectionProps) {
 function Unavailable({ message, start, retry, busy }: ConnectionProps & { start: () => void }) {
   return (
     <main className="room-error" role="alert">
-      <img src="/telefunc.svg" width="36" height="36" alt="" />
+      <a className="room-logo" href="https://telefunc.com" aria-label="Telefunc">
+        <img src="/telefunc.svg" width="36" height="36" alt="" />
+      </a>
       <h1>{message ?? 'This link is incomplete.'}</h1>
       <div>
         <button className="room-action" onClick={start}>
-          Start a new room
+          New game
         </button>
         {retry && (
           <button onClick={retry} disabled={busy}>

@@ -6,7 +6,6 @@ import { COMPUTER, type GameState, type Line } from '../shared'
 import { Face } from './RoomBar'
 import type { View } from './GameClient'
 import { SPRING } from './motion'
-import { artistOf, nameOf } from './wording'
 
 type Props = { view: View; state: GameState }
 
@@ -20,7 +19,9 @@ function Chat({ view, state }: Props) {
 
   return (
     <section className="flex min-h-0 flex-1 flex-col justify-end" aria-label="Guesses">
-      {lines.length === 0 && <p className="p-2 text-muted-foreground">{emptyText(view, state)}</p>}
+      {lines.length === 0 && state.players.length === 2 && state.artist === COMPUTER && (
+        <p className="p-2 text-muted-foreground">You play with the computer until friends join.</p>
+      )}
       <ol ref={list} className="flex flex-col gap-1.5 overflow-y-auto overscroll-contain" aria-live="polite">
         {lines.map((line, i) => (
           <ChatLine key={i} line={line} state={state} />
@@ -52,12 +53,4 @@ function ChatLine({ line, state }: { line: Line; state: GameState }) {
       )}
     </m.li>
   )
-}
-
-function emptyText(view: View, state: GameState): string {
-  const isAlone = state.players.length === 2 && state.players.some(({ id }) => id === COMPUTER)
-  if (state.artist === view.playerId) return 'Guesses show up here.'
-  if (isAlone) return 'You play with the computer until friends join.'
-  if (state.phase === 'choosing') return 'The next drawing starts in a moment.'
-  return `Watch ${nameOf(artistOf(state))} draw, and type what you see.`
 }

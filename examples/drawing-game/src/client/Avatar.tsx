@@ -5,7 +5,7 @@ import { cn } from 'cn'
 import { useEffect, useState } from 'react'
 import type { Player } from '../shared'
 
-type Props = { player: Player; className?: string; isCutOut?: boolean }
+type Props = { player: Pick<Player, 'id' | 'name' | 'color'>; className?: string; isCutOut?: boolean }
 
 /** The creature of a player on their color, or cut out of it. Its first letter until it's there. */
 function Avatar({ player, className, isCutOut = false }: Props) {
