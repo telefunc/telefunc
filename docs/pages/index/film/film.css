@@ -16,13 +16,11 @@
   border-radius: 28px;
   color: var(--text);
   background: radial-gradient(ellipse 50% 80% at 50% 45%, #191914, #070708 80%);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 9%);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 50px 90px -50px
+    rgb(20 20 12 / 60%);
 }
 .film * {
   box-sizing: border-box;
-}
-:root:not(.dark) .film {
-  box-shadow: 0 50px 90px -50px rgb(20 20 12 / 60%);
 }
 .film-picture {
   position: relative;
