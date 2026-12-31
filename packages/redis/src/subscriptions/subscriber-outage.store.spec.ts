@@ -56,9 +56,9 @@ const OUTAGES = [
     reported: false,
   },
   {
-    name: 'the room closed on purpose, and the view listens to a track: it closes with `NetworkError`, and no lane is reported closed',
+    name: 'the room closed on purpose, and the view listens to a track: it closes normally',
     during: (_at: StandaloneRow, id: string) => Room.close(id),
-    closes: 'NetworkError',
+    closes: 'closed',
     reported: false,
   },
   {
