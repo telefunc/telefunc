@@ -319,6 +319,14 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :root,
+  .choice,
+  .print {
+    transition: none;
+  }
+  .choice {
+    scale: none;
+  }
   .beat {
     animation: none;
   }

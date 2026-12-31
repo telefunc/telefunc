@@ -34,6 +34,7 @@ function ChatLine({ line, state }: { line: Line; state: GameState }) {
   const player = state.players.find(({ id }) => id === line.playerId)
   return (
     <m.li
+      layout="position"
       initial={{ opacity: 0, y: 12, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={SPRING}
