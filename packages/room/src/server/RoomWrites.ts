@@ -99,7 +99,7 @@ class RoomWrites {
   private readonly pendingWrites = new Map<string, Set<Promise<unknown>>>()
   /** The last publish in call order, by key: a member's id for its text, `meta:<id>` for
    *  its meta writes, and its lane key for a binary lane. */
-  private readonly publishTurns = new Map<string, Promise<void>>()
+  private readonly publishTurns = new Map<string, { sent: Promise<void>; awaitingRule: boolean }>()
 
   private readonly owner: PermissionsOwner
   private readonly incarnation: RoomIncarnation
@@ -120,7 +120,7 @@ class RoomWrites {
 
   /** The connection of the page holding the member, which its holder here saw change. */
   async setMemberConnected(id: string, connected: boolean): Promise<void> {
-    await this.inCallOrder(`meta:${id}`, async () => {
+    await this.inCallOrder(`meta:${id}`, undefined, false, async () => {
       // Its holder saw the page's connection change: work that tells no answer.
       const event = await setMemberConnection(getRoomPlane().direct, this.incarnation, id, connected)
       if (event !== null) this.replica.applyControl(event)
@@ -133,14 +133,22 @@ class RoomWrites {
   async writeMetaInOrder(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaUpdate> {
     const { id } = member
     const store = getRoomPlane().call()
-    const writing = this.inCallOrder(`meta:${id}`, async () => {
-      const admitted = await this.admitMeta(member, write)
-      const args = { id, write: admitted, claims: this.claims }
+    const rule = pageRule(this.owner, 'meta', member.actor)
+    return this.inCallOrder(`meta:${id}`, id, rule !== null, async (_, admitted) => {
+      if (member.actor === 'page') {
+        if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+        const sender = this.memberSender(id)
+        const proposed = metaAfter(sender.meta, write)
+        const checked = member.shield.check('meta', proposed)
+        if (checked !== proposed) write = declaredOnly(write, checked)
+        if (rule) await rule(sender, metaAfter(sender.meta, write))
+      }
+      admitted()
+      const args = { id, write, claims: this.claims }
       const { update, event } = await setMemberMeta(store, this.incarnation, args)
       this.replica.applyControl(event)
       return update
     })
-    return this.writeBeforeLeave(id, writing)
   }
 
   async publishText(publish: TextPublish): Promise<ChannelPublishAck> {
@@ -173,15 +181,20 @@ class RoomWrites {
   private async publish(input: PublishInput): Promise<ChannelPublishAck> {
     const { from, message, retain, lossy, lane, key, track } = publishedAs(input)
     const store = getRoomPlane().call()
-    const publishing = this.inCallOrder(key, async (sent) => {
-      const { sender, stamp } = await this.admitPublish(input.actor, from, message, track)
+    const rule = pageRule(this.owner, 'publish', input.actor)
+    const { sender, commit } = await this.inCallOrder(key, from, rule !== null, async (sent, admitted) => {
+      if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
+      const sender = this.memberSender(from)
+      const stamp = this.stampedSender(from, sender)
+      if (rule) await rule(sender, message, { track })
+      admitted()
       let payload: Uint8Array
       if (input.kind === 'text') {
         const envelope: RoomDataEnvelope = { __r: 'data', from, data: message, ...stamp }
         payload = encodeRoomRecord(envelope)
       } else {
-        const admitted = this.replica.admitTrack(from, input.frame.track)
-        if (admitted !== null) await admitted
+        const admission = this.replica.admitTrack(from, input.frame.track)
+        if (admission !== null) await admission
         payload = input.framed
       }
       const target = { roomId: this.incarnation.id, inc: this.incarnation.inc, lane }
@@ -191,7 +204,6 @@ class RoomWrites {
       sent()
       return { sender, commit: acceptedOrThrow(this.incarnation.id, await committing) }
     })
-    const { sender, commit } = await this.writeBeforeLeave(from, publishing)
     const receipt: Omit<ChannelPublishAck, 'key'> = { seq: commit.seq, timestamp: commit.timestamp }
     const onAfterPublish = this.owner.permissions?.onAfterPublish
     // A replaced publish never committed: the receipt is the newer one's, whose own hook runs.
@@ -213,52 +225,49 @@ class RoomWrites {
     return commit
   }
 
-  // Leave waits for commits. A hook or a private reply can itself depend on leave.
+  // A rule, a hook or a private reply can itself depend on leave.
   async waitForWrites(id: string): Promise<void> {
     const writes = this.pendingWrites.get(id)
     if (writes) await Promise.allSettled(writes)
   }
 
-  private async writeBeforeLeave<T>(id: string, call: Promise<T>): Promise<T> {
+  private writeBeforeLeave(id: string, call: Promise<unknown>): void {
     const writes = getOrCreate(this.pendingWrites, id, () => new Set())
     writes.add(call)
-    try {
-      return await call
-    } finally {
+    const done = () => {
       writes.delete(call)
       if (writes.size === 0) this.pendingWrites.delete(id)
     }
+    void call.then(done, done)
   }
 
   /** A member's publishes on one lane leave in call order: each starts once the one
    *  before it was sent to the backend (its rule ran and its commit went out) or failed,
    *  never waiting on that commit's answer, which the backend keeps in sending order. */
-  private async inCallOrder<T>(key: string, publish: (sent: () => void) => Promise<T>): Promise<T> {
+  private async inCallOrder<T>(
+    key: string,
+    id: string | undefined,
+    hasRule: boolean,
+    publish: (sent: () => void, admitted: () => void) => Promise<T>,
+  ): Promise<T> {
     const previous = this.publishTurns.get(key)
-    const turn = createDeferred()
-    this.publishTurns.set(key, turn.promise)
-    try {
-      await previous
-      return await publish(turn.resolve)
-    } finally {
-      turn.resolve()
-      if (this.publishTurns.get(key) === turn.promise) this.publishTurns.delete(key)
+    const { promise, resolve } = createDeferred()
+    const turn = { sent: promise, awaitingRule: hasRule || previous?.awaitingRule === true }
+    this.publishTurns.set(key, turn)
+    // A rule can call leave. Nothing queued behind it can hold up that leave either.
+    const admitted = () => {
+      if (!turn.awaitingRule) return
+      turn.awaitingRule = false
+      if (id !== undefined) this.writeBeforeLeave(id, writing)
     }
-  }
-
-  /** What a page's `me.setMeta()` or `me.updateMeta()` passes before it is saved: the member's new
-   *  meta has to fit the room's type, and the `meta` rule of `Room.allow()` has to allow it. */
-  private async admitMeta(member: MemberActor, write: MemberMetaWrite): Promise<MemberMetaWrite> {
-    if (member.actor === 'server') return write
-    const rule = pageRule(this.owner, 'meta', member.actor)
-    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const sender = this.memberSender(member.id)
-    const proposed = metaAfter(sender.meta, write)
-    const checked = member.shield.check('meta', proposed)
-    let admitted = write
-    if (checked !== proposed) admitted = declaredOnly(write, checked)
-    if (rule !== null) await rule(sender, metaAfter(sender.meta, admitted))
-    return admitted
+    const writing = Promise.resolve(previous?.sent).then(() => publish(resolve, admitted))
+    if (id !== undefined && !turn.awaitingRule) this.writeBeforeLeave(id, writing)
+    try {
+      return await writing
+    } finally {
+      resolve()
+      if (this.publishTurns.get(key) === turn) this.publishTurns.delete(key)
+    }
   }
 
   /** Whether the room allows a presence a page sent for `from`. */
@@ -279,21 +288,6 @@ class RoomWrites {
       else toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
       return false
     }
-  }
-
-  /** The sender as its rule sees it, with its stamp. */
-  private async admitPublish(
-    actor: Actor,
-    from: string,
-    payload: unknown,
-    track: string | null,
-  ): Promise<{ sender: Sender; stamp: SenderStamp }> {
-    if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const rule = pageRule(this.owner, 'publish', actor)
-    const sender = this.memberSender(from)
-    const stamp = this.stampedSender(from, sender)
-    if (rule !== null) await rule(sender, payload, { track })
-    return { sender, stamp }
   }
 
   /** `sender` with the meta seq it reflects, read before a rule waits: a meta
@@ -364,15 +358,17 @@ class RoomWrites {
 
   // Only a rule or hook needs the recipient. The commit itself checks membership and size.
   private async publishDm(input: DmInput, store = getRoomPlane().call()): Promise<RoomSendReceipt> {
-    const { info, after } = await this.writeBeforeLeave(input.from, this.sendToRecipient(store, input))
+    const rule = pageRule(this.owner, 'send', input.actor)
+    const sending = this.sendToRecipient(store, input, rule)
+    if (!rule) this.writeBeforeLeave(input.from, sending)
+    const { info, after } = await sending
     if (after) await runAfterHook(after)
     return info
   }
 
-  private async sendToRecipient(store: RoomStore, input: DmInput) {
-    const { actor, from, to, data, ackId, field } = input
+  private async sendToRecipient(store: RoomStore, input: DmInput, rule: ReturnType<typeof pageRule<'send'>>) {
+    const { from, to, data, ackId, field } = input
     if (this.replica.model.closed) throw roomClosedError(this.incarnation.id)
-    const rule = pageRule(this.owner, 'send', actor)
     // A page may name anyone: what is no member's id makes no lane.
     if (!isMemberId(to)) throw participantGoneError(to)
     const onAfterSend = this.owner.permissions?.onAfterSend
@@ -388,7 +384,9 @@ class RoomWrites {
     const send = async (target: Sender | null) => {
       if (!target) throw participantGoneError(to)
       if (rule !== null) await rule(sender, target, data)
-      const info = await this.commitDm(store, envelope)
+      const committing = this.commitDm(store, envelope)
+      if (rule) this.writeBeforeLeave(from, committing)
+      const info = await committing
       return { info, after: () => onAfterSend?.(sender, target, data, info) }
     }
     const entry = this.replica.model.entry(to)

@@ -30,7 +30,8 @@ this one too, applies the event to its model, and its views tell their listeners
 
 Each public call gets a `RoomStore`. If the store is away or busy and refused a step before it ran, the call
 repeats that step within one `reconnectTimeout`. Background work uses `RoomPlane.direct` and keeps its own schedule.
-A participant's leave waits for its earlier writes to commit, without waiting for private replies or after-hooks.
+A participant's leave waits for writes that have passed their rules to commit. A rule, a private reply or an after-hook
+can itself await leave.
 
 Each write names its actor, a page or server code. Before a page's, `RoomWrites` or `Admissions` asks what `Room.allow()`
 was given (`server/PageRules.ts`); server code's is never asked.
