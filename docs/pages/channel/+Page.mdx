@@ -225,7 +225,7 @@ With <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or
 
 ## When the connection drops{#reconnection}
 
-Telefunc reconnects automatically. Messages sent while offline arrive in order within the <Link href="/channel-config">time and memory limits</Link>. A `lossy` message can be skipped.
+Telefunc reconnects automatically. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>. Past a limit, you get an error. A `lossy` message can be skipped.
 
 To show the connection status in the browser, read `isConnected` and `isClosed` whenever `onChange()` runs:
 
