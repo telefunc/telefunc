@@ -61,7 +61,7 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
       if (pluginData === 'telefunc') return
       const result = await build.resolve(path, { resolveDir, kind, pluginData: 'telefunc' })
       if (result.errors.length) return { errors: result.errors }
-      if (server === false) browserFiles.add(toPosixPath(result.path))
+      if (!server) browserFiles.add(toPosixPath(result.path))
       return { path: result.path + '#telefunc', namespace: 'telefunc', pluginData: result.path }
     })
 
@@ -90,6 +90,6 @@ function telefunc(context: BuilderContext, isDev: boolean): Plugin {
 function checkBrowserInputs({ metafile }: BuildResult) {
   if (metafile === undefined) return
   for (const file of Object.keys(metafile.inputs)) {
-    assertUsage(TELEFUNC_SCRIPT_RE.test(file) === false, `Import ${file} with its .telefunc suffix.`)
+    assertUsage(!TELEFUNC_SCRIPT_RE.test(file), `Import ${file} with its .telefunc suffix.`)
   }
 }

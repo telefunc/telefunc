@@ -35,7 +35,7 @@ function pluginNitro(): NitroPlugin[] {
       analog: {
         setup({ registerTransformFilter }) {
           // Angular would replace the browser stub with the server code it compiled from disk.
-          registerTransformFilter((_, id) => TELEFUNC_FILE_RE.test(id) === false)
+          registerTransformFilter((_, id) => !TELEFUNC_FILE_RE.test(id))
         },
       },
       config: {
@@ -78,7 +78,7 @@ function pluginNitro(): NitroPlugin[] {
           }
           if (name !== 'ssr') return
           const analog = hasPlugin(config, '@analogjs/vite-plugin-nitro')
-          if (analog === false && hasPlugin(config, 'nuxt:server-entry') === false) return
+          if (!analog && !hasPlugin(config, 'nuxt:server-entry')) return
           const chunk = Object.values(bundle).find(
             (chunk) => chunk.type === 'chunk' && chunk.facadeModuleId === '\0' + serverEntryVirtualId,
           )
