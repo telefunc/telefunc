@@ -49,6 +49,8 @@ function pluginDev(): Plugin[] {
         handler(server) {
           return async () => {
             addTelefuncMiddleware(server.middlewares)
+            // Vite forwards the calls to the app's own server, which takes the WebSocket too
+            if (server.config.server.proxy?.['/_telefunc']) return
             if (server.httpServer && !isCloudflarePlugin) {
               // Dynamic import to avoid loading crossws at build time
               // Skip for @cloudflare/vite-plugin: it runs the worker in its own
