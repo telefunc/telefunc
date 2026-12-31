@@ -50,7 +50,7 @@ function messageLostError(): RoomError {
 function messagesDroppedError(): RoomError {
   return new RoomError(
     'DM_INBOX_OVERFLOW',
-    'Private messages were dropped: too many arrived before the participant called listen(). Call it right after join()',
+    'Private messages were dropped: over 2 MiB arrived before the participant called listen(). Call it right after join()',
   )
 }
 
