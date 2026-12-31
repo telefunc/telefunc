@@ -4,6 +4,7 @@ import { afterEach, describe, expect, inject, it, vi } from 'vitest'
 import postgres from 'postgres'
 import { config } from 'telefunc'
 import { failure } from './Connection.js'
+import { channel } from './Subscriptions.js'
 import { forwarder } from '../../redis/test/forwarder.js'
 import { backend, pool, ready, stores } from '../test/stores.js'
 
@@ -53,6 +54,26 @@ for (const { host, version } of stores) {
       const results = await Promise.allSettled(sends)
       expect(results.every((result) => result.status === 'rejected')).toBe(true)
       expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the previous message in replay when Postgres refuses its replacement', async () => {
+      config.broadcast = { maxKeyMemory: 2048 }
+      const app = pool(host)
+      const server = backend(app)
+      const name = channel('broadcast', crypto.randomUUID())
+      const route = { name, channels: [name], kind: 'text' as const, lossy: false }
+      const text = 'x'.repeat(1500)
+      await server.sends.send(route, text, true)
+      vi.spyOn(server.connection, 'query').mockRejectedValueOnce(failure(null))
+      const refused = server.sends.send(route, text, true, performance.now())
+      const weather = server.publish({ key: 'weather', kind: 'text' }, 'sunny')
+      await expect(refused).rejects.toMatchObject({ code: 'unreachable' })
+      await weather
+      const sql = 'select from telefunc.messages m join telefunc.lanes l on l.id = m.lane where l.name = $1'
+      const replay = () => app.query(sql + ' and m.replay_until > m.sent_at', [name])
+      expect((await replay()).rowCount).toBe(1)
+      await server.sends.send(route, text, true)
+      expect((await replay()).rowCount).toBe(1)
     })
 
     it('warns that a send left unanswered past the reconnect timeout may have gone out', async () => {

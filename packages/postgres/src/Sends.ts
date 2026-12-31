@@ -81,7 +81,6 @@ class Sends {
   }
 
   private async flush(): Promise<void> {
-    const evicted: string[] = []
     while (this.waiting.length) {
       const first = this.waiting[0]
       if (!first) break
@@ -97,33 +96,40 @@ class Sends {
       const batch = this.waiting.splice(0, count)
       try {
         await this.subscriptions.beforeSend(channels)
-        const results = await this.publish(batch, first.reliable, evicted)
+        const results = await this.publish(batch, first.reliable)
         if (!results) continue
         for (const [i, result] of results.entries()) batch[i]?.answer.resolve(result)
       } catch (error) {
         for (const item of batch) item.answer.reject(error)
       }
-      evicted.length = 0
       this.waitingBytes.release(bytes)
     }
     this.busy = false
   }
 
-  private async publish(batch: Waiting[], reliable: boolean, evicted: string[]): Promise<CommitResult[] | void> {
+  private async publish(batch: Waiting[], reliable: boolean): Promise<CommitResult[] | void> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
     let unanswered: BackendError | undefined
-    if (reliable && reconnectTimeout) this.keep(batch, evicted)
+    const added: Kept[] = []
+    const evicted = new Set<Kept>()
+    if (reliable && reconnectTimeout) this.keep(batch, added, evicted)
+    const tokens = []
+    const now = performance.now()
+    for (const message of evicted) if (message.until > now) tokens.push(message.token)
     const frames = JSON.stringify(batch.map((item) => item.frame))
-    const args = [this.connection.server, number, frames, String(reconnectTimeout), JSON.stringify(evicted)]
+    const args = [this.connection.server, number, frames, String(reconnectTimeout), JSON.stringify(tokens)]
     for (;;) {
       try {
         const results = await this.connection.query<CommitResult[] | null>(publish, args, 'message')
         if (!results) throw unansweredWrite('message', 'failed', 'Postgres lost the answer to this publish.')
+        if (!unanswered) this.remove(evicted)
         this.outage = undefined
         this.connection.collectLater()
         return results
       } catch (error) {
+        if (!unanswered && error instanceof NotRunError) this.remove(added)
+        else if (!unanswered) this.remove(evicted)
         if (!transient(error) || !reliable) throw unanswered ?? error
         this.outage ??= new Outage()
         const outage = this.outage
@@ -162,11 +168,11 @@ class Sends {
   }
 
   // The newest messages fit first. A message leaves both budgets when either one fills.
-  private keep(batch: Waiting[], evicted: string[]): void {
+  private keep(batch: Waiting[], added: Kept[], evicted: Set<Kept>): void {
     const { reconnectTimeout, maxMemory, maxKeyMemory } = getBroadcastConfig()
     const now = performance.now()
+    const routes = new Set<Budget>()
     for (const { frame, bytes } of batch) {
-      if (frame.keep) continue
       const size = bytes - WaitingBytes.overhead + 128
       if (size > maxKeyMemory || size > maxMemory) continue
       const key = frame.name + frame.kind
@@ -179,22 +185,36 @@ class Sends {
         budget.messages.add(message)
         budget.bytes += size
       }
-      this.trim(route, maxKeyMemory, now, evicted)
-      this.trim(this.kept, maxMemory, now, evicted)
+      added.push(message)
+      routes.add(route)
+    }
+    let total = this.kept.bytes
+    for (const route of routes) {
+      let bytes = route.bytes
+      for (const message of route.messages) {
+        if (bytes <= maxKeyMemory) break
+        evicted.add(message)
+        bytes -= message.bytes
+        total -= message.bytes
+      }
+    }
+    for (const message of this.kept.messages) {
+      if (message.until > now && total <= maxMemory) break
+      if (evicted.has(message)) continue
+      evicted.add(message)
+      total -= message.bytes
     }
   }
 
-  private trim(budget: Budget, limit: number, now: number, evicted: string[]): void {
-    for (const message of budget.messages) {
-      if (message.until > now && budget.bytes <= limit) break
+  private remove(messages: Iterable<Kept>): void {
+    for (const message of messages) {
       const route = this.keys.get(message.key)
       if (!route) continue
-      for (const list of [route, this.kept]) {
-        list.messages.delete(message)
-        list.bytes -= message.bytes
+      for (const budget of [route, this.kept]) {
+        budget.messages.delete(message)
+        budget.bytes -= message.bytes
       }
       if (!route.bytes) this.keys.delete(message.key)
-      if (message.until > now) evicted.push(message.token)
     }
   }
 }
