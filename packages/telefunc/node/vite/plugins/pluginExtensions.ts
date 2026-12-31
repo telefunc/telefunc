@@ -4,7 +4,6 @@ import { isCSSRequest, type Plugin } from 'vite'
 import path from 'node:path'
 import { addExtensionImports } from '../../shared/addExtensionImports.js'
 import { getExtensions, type Extensions } from '../../shared/extensionImports.js'
-import { hasProp } from '../../../utils/hasProp.js'
 import { toPosixPath } from '../../../utils/path.js'
 
 function pluginExtensions(): Plugin[] {
@@ -16,13 +15,12 @@ function pluginExtensions(): Plugin[] {
       enforce: 'post',
       config(config) {
         extensions = getExtensions(toPosixPath(path.resolve(config.root ?? '')))
-        // Vite's scanner doesn't see the imports this plugin adds: without this, it re-runs its optimizer when it meets them
-        const optimizeDeps = { include: extensions.client }
-        // Vitest loads the browser's extensions in Node.
-        if (extensions.client.length && hasProp(config, 'test', 'object') && config.test.environment === 'jsdom') {
-          return { optimizeDeps, test: { execArgv: ['--conditions=browser'] } }
+        return {
+          optimizeDeps: {
+            // Vite's scanner doesn't see the imports this plugin adds: without this, it re-runs its optimizer when it meets them
+            include: extensions.client,
+          },
         }
-        return { optimizeDeps }
       },
       transform: {
         filter: { code: 'telefunc', id: { exclude: /node_modules/ } },
