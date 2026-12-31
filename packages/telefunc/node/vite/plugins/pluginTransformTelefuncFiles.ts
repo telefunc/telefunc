@@ -14,9 +14,8 @@ function pluginTransformTelefuncFiles(): Plugin[] {
   let isDev: boolean
   return [
     {
-      // Dev plugins can reject server imports before the app finishes compiling.
+      // Vite can reject server imports or bundle a Node worker for the browser.
       name: 'telefunc:hideServerImports',
-      apply: 'serve',
       enforce: 'pre',
       transform: {
         filter: { id: TELEFUNC_SCRIPT_RE, code: 'import' },
