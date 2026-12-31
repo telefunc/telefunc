@@ -59,16 +59,16 @@
   color: var(--dp-color-text);
 }
 
-.landing :is(.comparison, .screencasts a, .features a) {
+.landing :is(.comparison, .screencasts a) {
   background: var(--surface);
   border-radius: 16px;
   box-shadow: 0 0 0 1px var(--edge);
 }
-.landing :is(.screencasts, .features, .stack, .next, .llms-txt, footer) a,
+.landing :is(.screencasts, .stack, .next, .llms-txt, footer) a,
 .copy-prompt {
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
-.landing :is(.screencasts, .features) a:active {
+.landing .screencasts a:active {
   transform: scale(0.98);
 }
 .landing :is(.stack, .next, .llms-txt, footer) a:active {
@@ -244,61 +244,6 @@
   text-underline-offset: 4px;
 }
 
-.features {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-.landing .features a {
-  display: block;
-  position: relative;
-  height: 100%;
-  padding: var(--space);
-}
-.features strong {
-  display: block;
-  padding-right: 24px;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 28px;
-  letter-spacing: -0.025em;
-  color: var(--dp-color-heading);
-}
-.features span {
-  display: block;
-  margin-top: 8px;
-  text-wrap: pretty;
-}
-.features i {
-  position: absolute;
-  top: calc(var(--space) + 9px);
-  right: var(--space);
-  width: 10px;
-  height: 10px;
-  border: solid currentColor;
-  border-width: 2px 2px 0 0;
-  transform: rotate(45deg);
-  transition: transform var(--motion, 180ms) var(--dp-ease-out);
-}
-.feature-soon {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-  grid-column: 1 / -1;
-  padding: 8px var(--space) 0;
-  color: var(--dp-color-muted);
-}
-.feature-soon :is(strong, span, em) {
-  margin: 0;
-  padding: 0;
-  font-size: 15px;
-  font-style: normal;
-  color: inherit;
-}
-.feature-soon em {
-  margin-left: auto;
-}
 .stack > div {
   display: grid;
   grid-template-columns: 15% 1fr;
@@ -335,15 +280,9 @@
   mask: center / contain no-repeat;
 }
 @media (hover: hover) {
-  .landing :is(.screencasts, .features) a:hover {
+  .landing .screencasts a:hover {
     color: var(--ink);
     background: var(--brand);
-  }
-  .features a:hover strong {
-    color: inherit;
-  }
-  .features a:hover i {
-    transform: translateX(4px) rotate(45deg);
   }
   .screencasts a:hover svg {
     transform: translate(2px, -2px);
@@ -395,9 +334,6 @@
   }
 }
 @media (max-width: 1000px) {
-  .features {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .stack > div {
     grid-template-columns: 120px 1fr;
   }
@@ -418,8 +354,7 @@
   }
 }
 @media (max-width: 700px) {
-  .landing .screencasts,
-  .features {
+  .landing .screencasts {
     grid-template-columns: minmax(0, 1fr);
   }
   .stack dd {
@@ -444,13 +379,6 @@
   }
   .landing .comparison th:first-child {
     padding-inline: 12px 6px;
-  }
-  .feature-soon {
-    display: grid;
-    grid-template-columns: 1fr auto;
-  }
-  .feature-soon span {
-    grid-area: 2 / 1 / 3 / -1;
   }
   .next {
     gap: 16px;
