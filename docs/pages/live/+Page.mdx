@@ -1,9 +1,12 @@
 import { Link, Tabs } from '@gemstack/docpress'
+import { DatabaseTabs } from './DatabaseTabs'
+import DrizzleSql from './DrizzleSql.mdx'
+import WorkerPostgres from './WorkerPostgres.mdx'
 import DrizzleSetup from './DrizzleSetup.mdx'
 import KyselySetup from './KyselySetup.mdx'
 import PrismaSetup from './PrismaSetup.mdx'
 
-End a database query with `.live()`, and every screen that shows it stays up to date. When your app writes to your database, Telefunc finds the screens whose rows changed and runs their queries again.
+End a database query with `.live()` to keep every screen that shows it up to date.
 
 You keep your database and your ORM. There's no hosted service or paid tier.
 
@@ -15,10 +18,9 @@ npm install @telefunc/live
 
 ## 2. Wrap your database
 
-Where your app creates it:
+Use the <Link href="/database">to-do table</Link> from Learn or the same columns in your database.
 
-<Tabs choice={'orms'} />
-<Tabs choice={'databases'} />
+<DatabaseTabs />
 
 :::Choice{#Prisma}
 <PrismaSetup />
@@ -34,26 +36,24 @@ Where your app creates it:
 
 ## 3. Return a live query
 
-<Tabs choice={'orms'} />
+Read and write the <Link href="/authentication#3-use-it-in-your-functions">signed-in user's</Link> to-dos:
 
 :::Choice{#Prisma}
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
-import { db } from './prisma/db'
+import { getSignedInUser } from './getSignedInUser'
+import { Todo } from './prisma/db'
 
 export async function onLoad() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  return await db.orm.public.Todo.where({ userId: user.id }).all().live() // [!code highlight]
+  const user = getSignedInUser()
+  return await Todo.where({ userId: user.id }).all().live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  await db.orm.public.Todo.create({ userId: user.id, text })
+  const user = getSignedInUser()
+  await Todo.create({ userId: user.id, text })
 }
 ```
 :::
@@ -64,19 +64,17 @@ export async function onNewTodo(text: string) {
 // Environment: server
 
 import { eq } from 'drizzle-orm'
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 import { todos } from './schema'
 
 export async function onLoad() {
-  const { user } = getContext()
-  if (!user) throw Abort()
+  const user = getSignedInUser()
   return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort()
+  const user = getSignedInUser()
   await db.insert(todos).values({ userId: user.id, text })
 }
 ```
@@ -87,19 +85,17 @@ export async function onNewTodo(text: string) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 
 export async function onLoad() {
-  const { user } = getContext()
-  if (!user) throw Abort()
+  const user = getSignedInUser()
   const mine = db.selectFrom('todos').selectAll().where('userId', '=', user.id)
   return await mine.execute().live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const { user } = getContext()
-  if (!user) throw Abort()
+  const user = getSignedInUser()
   await db.insertInto('todos').values({ userId: user.id, text }).execute()
 }
 ```
@@ -356,40 +352,38 @@ Arguments go after the function: `watch(onLoadProject, projectId)`.
 
 ## Rows, counts and raw SQL
 
-<Tabs choice={'orms'} />
-
 :::Choice{#Prisma}
 ```ts ts-only
-await db.orm.public.Todo.first({ id }).live()
-await db.orm.public.Todo.where({ isDone: false }).aggregate((todo) => ({ open: todo.count() })).live()
+const mine = Todo.where({ userId: getSignedInUser().id })
+await mine.first({ id }).live()
+await mine.aggregate((todo) => ({ total: todo.count() })).live()
 ```
 :::
 
 :::Choice{#Drizzle}
 ```ts ts-only
-import { eq, sql } from 'drizzle-orm'
-
-await db.select().from(todos).where(eq(todos.id, id)).limit(1).live()
-await db.$count(todos, eq(todos.isDone, false)).live()
-await db.execute(sql`select * from todos`).live() // Postgres
-await db.all(sql`select * from todos`).live() // Cloudflare D1
+const mine = eq(todos.userId, getSignedInUser().id)
+await db.select().from(todos).where(mine).limit(1).live()
+await db.$count(todos, mine).live()
 ```
+
+<DrizzleSql />
 :::
 
 :::Choice{#Kysely}
 ```ts ts-only
 import { sql } from 'kysely'
 
-await db.selectFrom('todos').selectAll().where('id', '=', id).executeTakeFirst().live()
-await sql`select * from todos`.execute(db).live()
+const user = getSignedInUser()
+const mine = db.selectFrom('todos').where('userId', '=', user.id)
+await mine.selectAll().where('id', '=', id).executeTakeFirst().live()
+await sql`select * from todos where "userId" = ${user.id}`.execute(db).live()
 ```
 :::
 
 ## Return several queries as one
 
-Combine them with `derived()`:
-
-<Tabs choice={'orms'} />
+Return five to-dos and the total with `derived()`:
 
 :::Choice{#Prisma}
 ```ts ts-only
@@ -397,17 +391,17 @@ Combine them with `derived()`:
 // Environment: server
 
 import { derived } from '@telefunc/live'
-import { Abort, getContext } from 'telefunc'
-import { db } from './prisma/db'
+import { getSignedInUser } from './getSignedInUser'
+import { Todo } from './prisma/db'
 
 export async function onLoadSidebar() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  const [lists, todos] = await Promise.all([
-    db.orm.public.List.where({ userId: user.id }).all().live(),
-    db.orm.public.Todo.where({ userId: user.id }).all().live(),
+  const user = getSignedInUser()
+  const mine = Todo.where({ userId: user.id })
+  const [items, count] = await Promise.all([
+    mine.limit(5).all().live(),
+    mine.aggregate((todo) => ({ total: todo.count() })).live(),
   ])
-  return derived(() => ({ lists: lists.data, todos: todos.data })) // [!code highlight]
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
 }
 ```
 :::
@@ -419,18 +413,18 @@ export async function onLoadSidebar() {
 
 import { derived } from '@telefunc/live'
 import { eq } from 'drizzle-orm'
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
-import { lists, todos } from './schema'
+import { todos } from './schema'
 
 export async function onLoadSidebar() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  const [myLists, myTodos] = await Promise.all([
-    db.select().from(lists).where(eq(lists.userId, user.id)).live(),
-    db.select().from(todos).where(eq(todos.userId, user.id)).live(),
+  const user = getSignedInUser()
+  const mine = eq(todos.userId, user.id)
+  const [items, count] = await Promise.all([
+    db.select().from(todos).where(mine).limit(5).live(),
+    db.$count(todos, mine).live(),
   ])
-  return derived(() => ({ lists: myLists.data, todos: myTodos.data })) // [!code highlight]
+  return derived(() => ({ items: items.data, total: count.data })) // [!code highlight]
 }
 ```
 :::
@@ -441,17 +435,17 @@ export async function onLoadSidebar() {
 // Environment: server
 
 import { derived } from '@telefunc/live'
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 
 export async function onLoadSidebar() {
-  const { user } = getContext()
-  if (!user) throw Abort()
-  const [lists, todos] = await Promise.all([
-    db.selectFrom('lists').selectAll().where('userId', '=', user.id).execute().live(),
-    db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute().live(),
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').where('userId', '=', user.id)
+  const [items, count] = await Promise.all([
+    mine.selectAll().limit(5).execute().live(),
+    mine.select((eb) => eb.fn.countAll().as('total')).executeTakeFirstOrThrow().live(),
   ])
-  return derived(() => ({ lists: lists.data, todos: todos.data })) // [!code highlight]
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
 }
 ```
 :::
@@ -475,9 +469,13 @@ With several servers, add <Link href="/postgres">Postgres</Link> or <Link href="
 
 ### Cloudflare Workers
 
-Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> first, which exports `TelefuncDurableObject`. Then add your database to `cloudflare.config.ts`:
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> and add your database:
 
-<Tabs choice={'databases'} hide={['SQLite']} />
+<Tabs choice={'databases'} />
+
+:::Choice{#SQLite}
+For SQLite on Workers, choose **Cloudflare D1**.
+:::
 
 :::Choice{#Postgres}
 ```ts ts-only
@@ -504,32 +502,9 @@ Turn off [Hyperdrive](https://developers.cloudflare.com/hyperdrive/)'s [query ca
 npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
 ```
 
-Connect in each telefunction, since a Worker can't keep a connection between requests:
+In <Link href="#2-wrap-your-database">step 2</Link>, replace everything from `const pool` onward:
 
-```ts ts-only
-// prisma/db.ts
-// Environment: server
-
-import { env } from 'cloudflare:workers'
-// ...the other imports stay
-
-export function connect() {
-  const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
-  return livePrisma(postgres({ contract, pg: pool }), pool)
-}
-```
-
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-export async function onLoad() {
-  const db = connect() // [!code highlight]
-  const { user } = getContext()
-  if (!user) throw Abort()
-  return await db.orm.public.Todo.where({ userId: user.id }).all().live()
-}
-```
+<WorkerPostgres />
 :::
 
 :::Choice{id="Cloudflare D1"}

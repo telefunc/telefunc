@@ -1,3 +1,13 @@
+```ts ts-only
+// types.ts
+
+import type { Generated } from 'kysely'
+
+export type Database = {
+  todos: { id: Generated<number>; userId: string; text: string }
+}
+```
+
 :::Choice{#Postgres}
 ```ts ts-only
 // db.ts
@@ -33,6 +43,10 @@ export const db = liveKysely(kysely, database) // [!code highlight]
 :::
 
 :::Choice{id="Cloudflare D1"}
+```shell
+npm install kysely-d1
+```
+
 ```ts ts-only
 // db.ts
 // Environment: server

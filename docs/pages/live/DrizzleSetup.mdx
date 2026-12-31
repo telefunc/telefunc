@@ -1,5 +1,18 @@
 :::Choice{#Postgres}
 ```ts ts-only
+// schema.ts
+// Environment: server
+
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+
+export const todos = pgTable('todos', {
+  id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+  userId: text('user_id').notNull(),
+  text: text('text').notNull(),
+})
+```
+
+```ts ts-only
 // db.ts
 // Environment: server
 

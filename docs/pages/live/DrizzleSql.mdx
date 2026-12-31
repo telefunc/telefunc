@@ -1,0 +1,28 @@
+:::Choice{#Postgres}
+```ts ts-only
+import { sql } from 'drizzle-orm'
+
+const user = getSignedInUser()
+await db.execute(sql`select * from todos where user_id = ${user.id}`).live()
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+import { sql } from 'drizzle-orm'
+
+await db.select({ text: sql<string>`text` })
+  .from(todos)
+  .where(eq(todos.userId, getSignedInUser().id))
+  .live()
+```
+:::
+
+:::Choice{id="Cloudflare D1"}
+```ts ts-only
+import { sql } from 'drizzle-orm'
+
+const user = getSignedInUser()
+await db.all(sql`select * from todos where user_id = ${user.id}`).live()
+```
+:::
