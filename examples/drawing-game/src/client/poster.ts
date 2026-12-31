@@ -26,7 +26,7 @@ async function drawPoster(pictures: Picture[], ranking: Player[]): Promise<Blob>
   // A new size clears the canvas and its styles
   canvas.height = cardsTop + rows * (CARD.height + CARD.label + GAP) + 64
 
-  context.fillStyle = ranking[0].color
+  context.fillStyle = `color-mix(in srgb, ${ranking[0].color} 34%, white)`
   context.fillRect(0, 0, canvas.width, canvas.height)
   text(context, whoWon(ranking, ''), { x: MARGIN, y: 128, font: `800 84px ${FONT}` })
   for (const { player, label, x, row } of scores) {

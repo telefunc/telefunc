@@ -1,47 +1,69 @@
 @import 'tailwindcss';
 
-/* The page takes the color of whoever draws, and at the end of whoever won. */
-@property --turn {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: #ffc21f;
+:root {
+  --turn: #d07a10;
+  --background: color-mix(in srgb, var(--turn) 5%, var(--paper));
+  --card: var(--panel);
+  --foreground: var(--text);
+  --muted-foreground: var(--quiet);
+  --secondary: var(--shade);
+  --primary: var(--text);
+  --primary-foreground: var(--panel);
+  --urgent: light-dark(#cc1f3a, #ff8a94);
+}
+.qr {
+  justify-content: center;
+  height: 176px;
+  margin-top: 16px;
+}
+.qr img {
+  background: white;
+  border-radius: 12px;
+}
+#root .room-notice {
+  top: calc(var(--bar) + 108px);
+}
+@media (max-width: 370px) {
+  .room-title {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .room-bar .people-button .room-face:nth-child(n + 2) {
+    display: none;
+  }
 }
 
-:root {
-  color-scheme: light dark;
-  --background: light-dark(
-    color-mix(in oklab, var(--turn) 40%, white),
-    color-mix(in oklab, var(--turn) 17%, #101115)
-  );
-  --card: light-dark(white, color-mix(in oklab, var(--turn) 9%, #1e1f25));
-  --foreground: light-dark(#17171c, #f7f7f5);
-  --muted-foreground: light-dark(#5d5e68, #b3b4bd);
-  --secondary: light-dark(#f0f0f3, #33343c);
-  --primary: light-dark(#17171c, #f7f7f5);
-  --primary-foreground: light-dark(white, #17171c);
-  --ring: light-dark(#2f6bff, #8db4ff);
-  --urgent: light-dark(#cc1f3a, #ff8a94);
-  transition: --turn 0.9s;
+@container app (height < 35rem) {
+  @media (width < 48rem) {
+    .game-table:has(.players input) {
+      grid-template-areas: 'top' 'stage' 'side';
+      .side {
+        display: flex;
+      }
+      .dock,
+      .side section,
+      .players li:not(:has(input)) {
+        display: none;
+      }
+    }
+  }
 }
-:root[data-theme='light'] {
-  color-scheme: light;
-}
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-/* The end looks the same in both, on the winner's full color. */
-:root:has(.podium) {
-  color-scheme: light;
-  --background: var(--turn);
+
+@media (width < 360px) {
+  .dock .tool,
+  .dock button:not(.swatch) {
+    width: 40px;
+  }
+  .dock .gap-1 {
+    gap: 2px;
+  }
 }
 
 @theme inline {
-  --font-sans: 'Gabarito Variable', system-ui, sans-serif;
+  --font-sans: var(--ui);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
-  --color-popover: var(--card);
-  --color-popover-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -57,12 +79,8 @@
 }
 
 @layer base {
-  /* Everything grows with a large window. */
-  :root {
-    font-size: clamp(16px, 0.6vw + 0.6rem, 20px);
-  }
   body {
-    @apply overflow-hidden overscroll-none bg-background text-foreground antialiased;
+    @apply overflow-hidden overscroll-none bg-background text-foreground text-sm antialiased;
   }
   [hidden] {
     display: none !important;
@@ -76,77 +94,100 @@
     height: var(--height, 100dvh);
   }
 
-  /* The table: the drawing with its dock, and the people beside it, or below on a phone. */
+  .game-table,
+  .podium {
+    height: calc(100% - var(--bar));
+  }
   .game-table {
-    @apply mx-auto grid h-full max-w-[100rem] gap-3 p-3 md:gap-x-6 md:p-5;
-    grid-template-areas: 'top invite' 'stage stage' 'side side' 'dock dock';
-    grid-template-columns: minmax(0, 1fr) auto;
+    @apply mx-auto grid max-w-[96rem] gap-4 p-3 md:px-5 md:pb-5;
+    grid-template-areas: 'top' 'stage' 'side' 'dock';
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
   }
   @media (width >= 48rem) {
     .game-table {
-      grid-template-areas: 'top invite' 'stage side';
-      grid-template-columns: minmax(0, 1fr) clamp(16rem, 22vw, 21rem);
-      grid-template-rows: 4.75rem minmax(0, 1fr);
+      grid-template-areas: 'top side' 'stage side' 'dock side';
+      grid-template-columns: minmax(0, 1fr) clamp(15rem, 24vw, 22rem);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      column-gap: 24px;
+    }
+  }
+  @media (48rem <= width < 62rem) and (height > 40rem) {
+    .game-table {
+      grid-template-areas: 'top top' 'stage stage' 'dock dock' 'side side';
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto 10rem;
+    }
+    .game-table .side {
+      @apply flex-row;
+    }
+    .game-table .players {
+      @apply max-h-full w-[45%];
     }
   }
   .top {
     grid-area: top;
     @apply self-center;
   }
-  .invite {
-    grid-area: invite;
-    @apply grid self-center;
-  }
   .side {
     grid-area: side;
-    @apply flex min-h-0 flex-col gap-2 md:gap-4 md:rounded-3xl md:bg-card md:p-3;
+    @apply flex min-h-0 min-w-0 flex-col gap-3 md:rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
   }
   .stage {
     grid-area: stage;
     container-type: size;
-    @apply grid aspect-4/3 max-h-[60cqh] w-full place-items-center md:mb-8 md:aspect-auto md:max-h-none;
+    @apply grid aspect-4/3 max-h-[50cqh] w-full place-items-center md:aspect-auto md:max-h-none;
   }
   .dock {
     grid-area: dock;
-    @apply z-10 md:rounded-full md:bg-card md:p-2 md:shadow-float;
-  }
-  @media (width >= 48rem) {
-    .dock {
-      grid-area: stage;
-      place-self: end center;
-      &:has(.swatch) {
-        border-radius: 1.5rem;
-        padding: 0.5rem 0.75rem;
-      }
+    @apply min-w-0 md:justify-self-center md:w-full md:max-w-[32rem];
+    &:has(.swatch) {
+      @apply rounded-2xl md:max-w-none md:w-fit md:border md:border-(--line) md:bg-card md:p-3;
     }
   }
-
   .players {
-    @apply flex shrink-0 gap-1 max-md:-mx-3 max-md:overflow-x-auto max-md:px-3 md:flex-col;
-    scrollbar-width: none;
+    @apply flex min-h-0 flex-col gap-1 overflow-y-auto md:max-h-[60%];
   }
   @media (width < 48rem) {
+    .players {
+      @apply flex-row flex-wrap gap-1.5 max-h-[7rem];
+    }
     .players > li {
-      @apply bg-card;
+      @apply min-w-0 min-h-11 flex-auto gap-1.5 rounded-xl bg-card px-2;
+      &:has(input) {
+        flex-basis: 100%;
+      }
+    }
+    .players small,
+    .players svg {
+      display: none;
     }
   }
   .own-name {
-    @apply flex min-w-0 cursor-pointer items-baseline gap-1.5;
+    @apply flex min-w-0 min-h-9 cursor-pointer items-center gap-1.5;
     span {
       @apply truncate font-semibold underline decoration-dotted underline-offset-4;
     }
     small {
-      @apply text-base opacity-65;
+      @apply text-xs opacity-65;
     }
   }
   .initial {
-    @apply grid size-full place-items-center font-bold text-dark;
+    @apply grid size-full place-items-center font-bold text-white;
   }
-  /* A phone with its keyboard open: the drawing and the guess matter. */
-  @container app (height < 34rem) {
-    .players {
+  @container app (height < 35rem) {
+    .side {
       @apply max-md:hidden;
+    }
+    .game-table {
+      @apply max-md:gap-2;
+      @media (width < 48rem) {
+        grid-template-areas: 'top' 'stage' 'dock';
+        grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+    }
+    .stage {
+      @apply max-md:aspect-auto max-md:max-h-none;
     }
   }
 
@@ -171,7 +212,7 @@
       rx: 20px;
       fill: none;
       stroke: var(--turn);
-      stroke-width: 5px;
+      stroke-width: 4px;
       stroke-dasharray: 1 1;
       stroke-linecap: round;
       animation: run-out linear both;
@@ -185,16 +226,33 @@
     }
   }
   .credit {
-    @apply absolute top-3 right-4 text-xs font-medium text-black/55 underline-offset-2 hover:underline;
+    @apply block mt-2 p-2.5 text-xs leading-5 text-muted-foreground border-t border-(--line);
+    & a {
+      @apply underline underline-offset-2;
+    }
   }
   .sheet {
+    overflow: auto;
     @apply absolute inset-0 grid place-content-center justify-items-center gap-3 rounded-2xl p-4;
     @apply text-center text-dark md:gap-5;
   }
   .choice {
-    @apply cursor-pointer rounded-2xl bg-(--turn) px-5 py-2.5 text-xl font-bold md:py-10 md:text-2xl;
+    @apply min-w-0 cursor-pointer rounded-xl px-2 py-2.5 text-lg font-bold md:py-6 lg:text-2xl;
+    background: color-mix(in srgb, var(--turn) 30%, white);
     @apply transition-[scale] duration-200 hover:scale-104 active:scale-96;
     @apply outline-none focus-visible:ring-3 focus-visible:ring-ring;
+  }
+  @container (width < 34rem) {
+    .sheet:has(.choice) > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .choice {
+      padding-block: 8px;
+      font-size: 16px;
+    }
+    .sheet:has(.choice) h2 {
+      display: none;
+    }
   }
   .gains {
     @apply absolute inset-x-2 bottom-4 flex flex-wrap justify-center gap-2 md:bottom-12;
@@ -209,11 +267,19 @@
 
   /* The word */
   .header {
-    @apply grid h-17 grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-3 md:grid-cols-[5rem_1fr_5rem];
+    @apply grid h-16 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2 text-center md:grid-cols-[4rem_minmax(0,1fr)_4rem];
+  }
+  .header h1 {
+    @apply text-base font-semibold max-[370px]:text-sm;
+  }
+  .header [role='timer'],
+  .word,
+  .podium-title {
+    font-family: 'Gabarito Variable', var(--ui);
   }
   .word {
-    font-size: min(2.75rem, 118cqw / var(--letters));
-    @apply flex h-[1.15em] font-extrabold md:justify-center;
+    font-size: min(2.25rem, 114cqw / var(--letters));
+    @apply flex h-[1.15em] font-extrabold justify-center;
   }
   .letter {
     @apply mr-[0.1em] inline-block w-[0.7em] text-center leading-[1.1];
@@ -232,7 +298,7 @@
     @apply text-lg font-bold text-dark shadow-float;
   }
   .swatch {
-    @apply h-9 rounded-xl p-0.5 md:size-7 md:rounded-full md:p-0.5;
+    @apply h-11 rounded-xl p-0.5 md:size-7 md:rounded-full md:p-0.5;
     > span {
       @apply size-full rounded-[inherit] ring-1 ring-black/15 ring-inset;
     }
@@ -241,7 +307,7 @@
     }
   }
   .tool {
-    @apply size-10 rounded-full hover:bg-secondary;
+    @apply size-10 max-sm:size-11 rounded-full hover:bg-secondary;
     &[data-pressed] {
       @apply bg-primary text-primary-foreground;
     }
@@ -249,7 +315,9 @@
 
   /* The end */
   .podium {
-    @apply mx-auto grid h-full max-w-[90rem] content-start gap-5 overflow-y-auto p-4 text-dark;
+    background: color-mix(in srgb, var(--turn) 34%, white);
+    color-scheme: light;
+    @apply mx-auto grid max-w-[90rem] content-start gap-5 overflow-y-auto p-4 text-dark;
     @apply md:grid-cols-[1.15fr_1fr] md:content-stretch md:gap-10 md:overflow-hidden md:p-8;
   }
   .podium-title {
@@ -301,7 +369,7 @@
     --normal-text: var(--primary-foreground);
     --normal-border: transparent;
     font-family: var(--font-sans);
-    border-radius: 999px;
+    border-radius: 12px;
   }
   .beat {
     animation: beat 1s ease-out;
@@ -319,7 +387,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .beat {
+  .beat,
+  .time-left rect {
     animation: none;
   }
 }

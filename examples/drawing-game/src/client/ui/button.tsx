@@ -7,9 +7,9 @@ import { cn } from 'cn'
 
 const looks = cva(
   [
-    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full font-semibold',
-    'whitespace-nowrap outline-none transition-[scale,background-color,opacity] duration-150 select-none',
-    'focus-visible:ring-3 focus-visible:ring-ring active:scale-96',
+    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[9px] font-semibold',
+    'whitespace-nowrap outline-none transition-[scale,opacity] duration-150 select-none',
+    'active:scale-96',
     'disabled:pointer-events-none disabled:opacity-60 [&_svg]:size-5 [&_svg]:shrink-0',
   ],
   {

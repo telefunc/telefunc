@@ -44,7 +44,7 @@ function GuessForm({ client, view, state }: Props) {
   if (hasSecret(view, state)) placeholder = 'Talk to those who know it'
   if (state.phase !== 'drawing') placeholder = 'Say something'
   return (
-    <form className="relative flex w-full gap-2 md:w-96" onSubmit={guess}>
+    <form className="relative flex w-full gap-2" onSubmit={guess}>
       <AnimatePresence>
         {note && state.phase === 'drawing' && (
           <m.p

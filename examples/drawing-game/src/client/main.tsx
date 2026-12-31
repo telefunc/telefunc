@@ -3,7 +3,8 @@ import './style.css'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { GameClient } from './GameClient'
-import { gameIdOfPage } from './storage'
+import { gameIdOfPage, newGame } from './storage'
+import { Unavailable } from './RoomBar'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root.')
@@ -17,5 +18,7 @@ const fit = () => {
 viewport?.addEventListener('resize', fit)
 fit()
 
-const client = new GameClient(gameIdOfPage())
-createRoot(root).render(<App client={client} />)
+const app = createRoot(root)
+const gameId = gameIdOfPage()
+if (/^[a-z0-9]{20}$/.test(gameId)) app.render(<App client={new GameClient(gameId)} />)
+else app.render(<Unavailable start={newGame} />)

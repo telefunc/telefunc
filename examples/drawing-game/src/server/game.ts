@@ -3,11 +3,13 @@ export { Game }
 export type { GameRoom }
 
 import { Room, type LocalParticipant } from '@telefunc/room'
+import { colors } from '../guests'
 import { LIMITS } from '../limits'
 import { addMark, COMPUTER, NEW_GAME, visibleShapes } from '../shared'
 import type { Answers, CatchUp, GameState, Line, Message, Pen } from '../shared'
 import type { Phase, Picture, Player, Secret } from '../shared'
 import { doodle, recognize } from './computer'
+import { openingDrawing, openingWord } from './opening'
 import { Request, type Shape } from './messages'
 import { hide, judge, newName, pickWords } from './words'
 
@@ -28,9 +30,6 @@ const FOREVER_MS = 2 ** 31 - 1
 
 const COMPUTER_DRAWS_EVERY_MS = 120
 const COMPUTER_GUESSES_EVERY_MS = 3_000
-
-/** Dark text is readable on each of them. */
-const COLORS = ['#ff7f50', '#4d9dff', '#ffc21f', '#33c481', '#ff7eb6', '#25c2c7', '#9d86ff', '#ff6464']
 
 class Game {
   private readonly room: GameRoom
@@ -121,6 +120,7 @@ class Game {
   }
 
   private async chooseWord(artist: Player): Promise<string> {
+    if (artist.id === COMPUTER && this.state.turn === 1) return openingWord()
     const alone = this.playersHere().some((player) => player.id === COMPUTER)
     this.choices = pickWords(3, { used: this.usedWords, alone })
     if (artist.id === COMPUTER) return this.choices[0]
@@ -169,7 +169,9 @@ class Game {
 
   /** Draws step by step. Returns what draws the rest at once. */
   private drawDoodle(word: string): () => void {
-    const steps = doodle(word)
+    let steps: Shape[]
+    if (this.state.turn === 1) steps = openingDrawing(word)
+    else steps = doodle(word)
     const publish = (shape: Shape) => {
       const mark = { ...shape, turn: this.state.turn }
       this.send(this.host.publish({ mark }))
@@ -306,8 +308,12 @@ class Game {
     const known = this.players.get(id)
     if (known) return known
     let name = 'Computer'
-    if (id !== COMPUTER) name = newName([...this.players.values()].map((player) => player.name))
-    const color = COLORS[this.players.size % COLORS.length]
+    let color = '#d07a10'
+    if (id !== COMPUTER) {
+      const people = [...this.players.values()].filter((player) => player.id !== COMPUTER)
+      name = newName(people.map((player) => player.name))
+      color = colors[people.length % colors.length]
+    }
     const player = { id, name, color, score: 0, gain: 0 }
     this.players.set(id, player)
     return player

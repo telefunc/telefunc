@@ -8,8 +8,8 @@ function Input({ className, ...props }: Base.Props) {
   return (
     <Base
       className={cn(
-        'h-11 w-full min-w-0 rounded-full bg-secondary px-5 font-medium outline-none',
-        'placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring',
+        'h-11 w-full min-w-0 rounded-[9px] bg-card border border-(--line) px-4 font-medium text-base outline-none',
+        'placeholder:text-muted-foreground',
         className,
       )}
       {...props}

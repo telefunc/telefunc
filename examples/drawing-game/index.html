@@ -2,14 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, interactive-widget=resizes-content" />
-    <meta name="description" content="Draw a word, and your friends guess it. A game made with Telefunc." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="description" content="Draw a word, and your friends guess it." />
+    <meta name="robots" content="noindex" />
     <title>Draw and guess</title>
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/telefunc.svg" />
     <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/room.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="opening" role="status"><img src="/telefunc.svg" width="36" height="36" alt="Opening…" /></div></div>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>
 </html>

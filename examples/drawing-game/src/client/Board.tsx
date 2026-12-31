@@ -44,11 +44,6 @@ function Board({ client, view, state, tool }: Props) {
         <div ref={pen} className="pencil" aria-hidden hidden>
           <Pencil />
         </div>
-        {state.artist === COMPUTER && isTimed && (
-          <a className="credit" href="https://quickdraw.withgoogle.com/data" target="_blank">
-            Doodle: Google’s Quick, Draw!
-          </a>
-        )}
         <AnimatePresence>
           <Notice key={state.phase} client={client} view={view} state={state} />
         </AnimatePresence>
