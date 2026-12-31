@@ -19,6 +19,15 @@ function Editor({ session, connection }: { session: Session; connection: ReactNo
   useEffect(() => {
     if (editor) return dragToDrawLines(editor)
   }, [editor])
+  // Help normally focuses a link in its hidden header. Escape needs focus inside the dialog.
+  useEffect(() => {
+    return editor?.onChange((_, { openDialog }) => {
+      if (openDialog?.name !== 'help') return
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('.HelpDialog:not(:focus-within) .Modal__content')?.focus(),
+      )
+    })
+  }, [editor])
   useRememberView(editor, session)
 
   return (
