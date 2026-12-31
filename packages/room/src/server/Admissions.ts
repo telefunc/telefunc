@@ -164,11 +164,9 @@ class Admissions {
     // that closed meanwhile takes no one.
     if (!this.owner.holds(id) || this.model.closed) admission.abandon()
     try {
-      // The member's inbox delivers (within the horizon) before its join
-      // applies, which the driver sees to.
-      const inbox = { member: id, ready: this.replica.openInbox(store, id) }
-      // Awaited once the join applied; where the join fails, that failure is the admission's.
-      void markHandled(inbox.ready)
+      // Cloudflare takes the inbox in the join itself.
+      const ready = markHandled(this.replica.openInbox(id))
+      const inbox = { member: id, ready: () => store.ready(ready) }
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave
       // always follows its join. Not sent once the admission was abandoned,
@@ -189,9 +187,7 @@ class Admissions {
         this.model.applyLeave(id, { type: 'left' })
         return false
       }
-      // An inbox that fails after the join was written tells the join may have
-      // run, though the member is then evicted.
-      await inbox.ready
+      await inbox.ready()
       admission.assertLive(this.model)
       this.underWay.delete(id)
       if (replaced.length > 0) join.replaces = replaced.map((member) => member.id)

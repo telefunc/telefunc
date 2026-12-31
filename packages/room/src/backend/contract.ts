@@ -363,7 +363,7 @@ type JoinOperationOptions = OperationOptions & {
   /** The member's inbox, which delivers before the join applies: a member's join is
    *  visible only once its private messages reach it. Cloudflare registers the
    *  inbox in the join's own transaction. */
-  inbox: { member: string; ready: Promise<void> }
+  inbox: { member: string; ready: () => Promise<void> }
 }
 
 /** An operation that ran: its plan's value, each counted counter as it left it, and its commit. */

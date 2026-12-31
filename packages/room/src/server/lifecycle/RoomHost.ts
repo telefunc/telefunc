@@ -94,7 +94,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   protected async takeFor(store: RoomStore, run: HostRun, gone: string | null): Promise<HostRecord> {
     const { incarnation } = this.replica
     // Before it takes the host: a message to the host waits here until the app listens.
-    await this.replica.openInbox(store, incarnation.inc)
+    await store.ready(this.replica.openInbox(incarnation.inc))
     const { signs } = getRoomPlane()
     const taker = { claim: run.claim, server: signs?.server ?? null, gone }
     const record = await takeHost(store, incarnation, this.lease, taker)

@@ -91,7 +91,7 @@ describe('AuthoritySync', () => {
           join: { __r: 'join', id: 'ana', meta: { name: 'Ana' }, joinedAt: Date.now() },
           unique: false,
           replaced: [],
-          options: { inbox: { member: 'ana', ready: Promise.resolve() } },
+          options: { inbox: { member: 'ana', ready: () => Promise.resolve() } },
         })
         check = authority.checkCoverage(1, authority.coveredSeq)
       })
