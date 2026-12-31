@@ -248,7 +248,7 @@ function getText(time: number, viewer: Person): Scene['text'] {
     const isNamed = hasNamedCaret(MIA, now)
     carets.set(MIA, { person: MIA, start, end: start, isBlinking: getBlink(now), isNamed })
   }
-  return { value: lines.join('\n'), carets: [...carets.values()] }
+  return { value: lines.join('\n'), carets: [...carets.values()], scroll: 0 }
 }
 
 /** Whether someone's name is at their caret, and not at their pointer */

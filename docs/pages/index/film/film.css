@@ -211,19 +211,22 @@
   border-width: 0 0 1.5px 1.5px;
   transform: translateY(-1px) rotate(45deg);
 }
-/* The text field lies on its text: the same letters at the same places */
+/* The text field lies on its text: the same letters at the same places. Four lines, and the others when it scrolls. */
 .note {
   position: absolute;
+  z-index: 1;
   top: 92px;
-  right: 28px;
-  left: 28px;
+  right: 0;
+  left: 0;
+  height: 108px;
+  overflow: clip;
 }
 .film .note :is(.note-text, textarea) {
   display: block;
   width: 100%;
-  height: 108px;
   margin: 0;
-  padding: 0;
+  /* On the right, there's room for a name after a full line */
+  padding: 0 40px 0 28px;
   border: 0;
   font-family: inherit;
   font-size: 16px;
@@ -237,7 +240,10 @@
 .film .note textarea {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  height: 100%;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  scroll-padding-block: 3px;
   outline: 0;
   resize: none;
   user-select: text;
@@ -265,8 +271,9 @@
 [data-person='Mia'] {
   --person: #7a4ff0;
 }
-/* It takes no room, so the letters stay where they are */
-.caret {
+/* They take no room, so the letters stay where they are */
+.caret,
+.caret-name {
   position: relative;
 }
 .caret::before {
@@ -285,22 +292,21 @@
 .caret[data-own='true'][data-blinking='true']::before {
   opacity: 0;
 }
-.caret b {
+.caret-name {
+  transition: opacity 160ms;
+}
+.caret-name b {
   position: absolute;
-  bottom: calc(100% - 1px);
-  left: -1px;
+  top: 1px;
+  left: 5px;
   padding: 1px 6px;
-  border-radius: 5px 5px 5px 0;
+  border-radius: 5px;
   font-size: 11px;
   font-style: normal;
   font-weight: 600;
   line-height: 16px;
   color: #fff;
   background: var(--person);
-  transition: opacity 160ms;
-}
-.caret[data-own='true'] b {
-  display: none;
 }
 .film .ai {
   bottom: 16px;
@@ -363,6 +369,11 @@
 }
 .ai-answer {
   position: absolute;
+  /* No more lines than the box has room for */
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   top: 34px;
   left: 16px;
   width: calc(100cqw - 88px);

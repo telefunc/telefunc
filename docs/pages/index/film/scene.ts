@@ -34,7 +34,7 @@ type Scene = {
   cards: Record<CardId, { place: Point; lift: number; tilt: number; received: number }>
   /** The open card, and how far it has grown into its document: from 0 to 1 */
   open: { id: CardId; progress: number }
-  text: { value: string; carets: Caret[] }
+  text: { value: string; carets: Caret[]; scroll: number }
   ai: {
     isPressed: boolean
     opened: number /** For how long it has been thinking */

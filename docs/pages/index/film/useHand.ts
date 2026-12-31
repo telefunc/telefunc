@@ -20,6 +20,11 @@ const IDLE_OUTSIDE = 2500
 /** How long everything takes to go back to its place, in ms */
 const SETTLE = 900
 
+/** The text of the film that the visitor writes in */
+function getField() {
+  return document.querySelector<HTMLTextAreaElement>('.film textarea:focus')
+}
+
 /** From where they started to where they are */
 function getSelection({ selectionStart, selectionEnd, selectionDirection }: HTMLTextAreaElement): [number, number] {
   if (selectionDirection === 'backward') return [selectionEnd, selectionStart]
@@ -83,8 +88,8 @@ function useHand({ begin, end }: Options) {
         // Without motion, everything is at its place at once
         let passed = Math.min(0.05, (now - last) / 1000)
         if (isStill) passed = 1
-        const field = document.activeElement
-        if (field instanceof HTMLTextAreaElement) hand.current.select(writer.current, ...getSelection(field))
+        const field = getField()
+        if (field) hand.current.select(writer.current, ...getSelection(field), field.scrollTop)
         hand.current.step(passed)
       }
       last = now

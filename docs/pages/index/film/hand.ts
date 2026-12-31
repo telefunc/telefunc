@@ -31,6 +31,7 @@ class Hand {
   private signUps: Scene['signUps']
   private texts: Partial<Record<CardId, string>> = {}
   private caret: { person: Person; start: number; end: number } | undefined
+  private scroll = 0
   private askedAt = NEVER
   private answer: string | undefined
   private grip: Grip | undefined
@@ -141,6 +142,7 @@ class Hand {
     this.texts[id] ??= `${cards.find((card) => card.id === id)?.text}\n`
     const end = this.text.length
     this.caret = { person, start: end, end }
+    this.scroll = 0
     this.send(person, places.margin, 1)
   }
 
@@ -161,9 +163,10 @@ class Hand {
     this.send(person, { w: 0.4, x: 0, y: places.lines[0] + 27 * line }, 0.6, 0.9)
   }
 
-  /** Where the visitor writes, and what they have selected */
-  select(person: Person, start: number, end: number) {
+  /** Where the visitor writes, what they have selected, and how far they have scrolled the text */
+  select(person: Person, start: number, end: number, scroll: number) {
     this.caret = { person, start, end }
+    this.scroll = scroll
   }
 
   ask() {
@@ -215,7 +218,7 @@ class Hand {
       viewer,
       cards: Object.fromEntries(all) as Scene['cards'],
       open: { id: this.openId, progress: this.open[viewer].at },
-      text: { value: this.text, carets: this.getCarets() },
+      text: { value: this.text, carets: this.getCarets(), scroll: this.scroll },
       ai: getAi(this.time - this.askedAt + ASKED, this.answer),
       signUps: this.signUps,
       pointers: this.getPointers(viewer),

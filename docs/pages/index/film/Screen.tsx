@@ -136,12 +136,10 @@ function Sheet({ scene, actions, isCopy }: Props) {
   )
 }
 
-const LINES = 4
-
 /** A text field, and over the same letters what the other person writes and selects */
 function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) {
   const { viewer, isInHand } = scene
-  const { value, carets } = scene.text
+  const { value, carets, scroll } = scene.text
   const ref = useRef<HTMLTextAreaElement>(null)
   const written = useRef<string>(undefined)
   const isWriter = isInHand && carets[0]?.person === viewer
@@ -149,17 +147,22 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
   useEffect(() => {
     const field = ref.current
     if (!field || field.value === value) return
-    // What the visitor wrote last is ahead of the film. Set again, it would also lose their caret and what they can undo.
-    if (isInHand && field.value === written.current) return
+    // What the visitor writes is ahead of the film. Set again, it would also lose their caret and what they can undo.
+    if (field.matches(':focus') && field.value === written.current) return
     field.value = value
-  }, [value, isInHand])
+  }, [value])
   useEffect(() => {
-    if (!isWriter || !matchMedia('(hover: hover)').matches) return
-    ref.current?.focus({ preventScroll: true })
+    const field = ref.current
+    if (!field || !isWriter || field.matches(':focus') || !matchMedia('(hover: hover)').matches) return
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(field.value.length, field.value.length)
+    field.scrollTop = field.scrollHeight
   }, [isWriter])
+  useEffect(() => {
+    if (ref.current && !isWriter) ref.current.scrollTop = scroll
+  }, [isWriter, scroll])
 
   const write = ({ currentTarget }: SyntheticEvent<HTMLTextAreaElement>) => {
-    if (currentTarget.scrollHeight > currentTarget.clientHeight) document.execCommand('undo')
     written.current = currentTarget.value
     actions.write(viewer, currentTarget.value)
   }
@@ -168,11 +171,10 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
   if (isWriter) shown = []
   return (
     <div className="note" style={{ opacity, transform: `translateY(${10 * (1 - opacity)}px)` }}>
-      <NoteText value={value} carets={shown} viewer={viewer} />
+      <NoteText value={value} carets={shown} scroll={scroll} viewer={viewer} />
       <textarea
         ref={ref}
         aria-label="Text"
-        rows={LINES}
         tabIndex={Number(isCopy) * -1}
         spellCheck={false}
         defaultValue={value}
@@ -184,19 +186,22 @@ function Note({ scene, actions, isCopy, opacity }: Props & { opacity: number }) 
   )
 }
 
-function NoteText({ value, carets, viewer }: Scene['text'] & { viewer: Person }) {
-  const ends = carets.flatMap(({ start, end }) => [start, end])
+function NoteText({ value, carets, scroll, viewer }: Scene['text'] & { viewer: Person }) {
+  const ends = carets.flatMap(({ start, end }) => [start, end, getLineEnd(value, end)])
   const cuts = [...new Set([0, ...ends, value.length])].sort((a, b) => a - b)
   return (
-    <div className="note-text" aria-hidden="true">
+    <div className="note-text" aria-hidden="true" style={{ transform: `translateY(${-scroll}px)` }}>
       {cuts.map((from, i) => {
         const part = value.slice(from, cuts[i + 1] ?? from)
         const owner = carets.find(({ start, end }) => from >= Math.min(start, end) && from < Math.max(start, end))
         return (
           <Fragment key={i}>
-            {carets.map(
-              (caret) => caret.end === from && <CaretMark key={caret.person} caret={caret} viewer={viewer} />,
-            )}
+            {carets.map((caret) => (
+              <Fragment key={caret.person}>
+                {caret.end === from && <CaretMark caret={caret} viewer={viewer} />}
+                {getLineEnd(value, caret.end) === from && caret.person !== viewer && <CaretName caret={caret} />}
+              </Fragment>
+            ))}
             {owner && (
               <mark data-person={people[owner.person]} data-own={owner.person === viewer}>
                 {part}
@@ -212,11 +217,22 @@ function NoteText({ value, carets, viewer }: Scene['text'] & { viewer: Person })
   )
 }
 
+function getLineEnd(text: string, from: number) {
+  const end = text.indexOf('\n', from)
+  if (end === -1) return text.length
+  return end
+}
+
 function CaretMark({ caret, viewer }: { caret: Caret; viewer: Person }) {
-  const { person, isBlinking, isNamed } = caret
+  const { person, isBlinking } = caret
+  return <i className="caret" data-person={people[person]} data-own={person === viewer} data-blinking={isBlinking} />
+}
+
+/** At the end of the line, where it never covers a letter */
+function CaretName({ caret: { person, isNamed } }: { caret: Caret }) {
   return (
-    <i className="caret" data-person={people[person]} data-own={person === viewer} data-blinking={isBlinking}>
-      <b style={{ opacity: Number(isNamed) }}>{people[person]}</b>
+    <i className="caret-name" data-person={people[person]} style={{ opacity: Number(isNamed) }}>
+      <b>{people[person]}</b>
     </i>
   )
 }
