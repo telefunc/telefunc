@@ -6,7 +6,7 @@ import { openAnotherRoom, useSession } from './session'
 import { Unavailable } from './RoomBar'
 import { Workspace } from './Workspace'
 
-const TOAST = 'mx-auto w-fit! rounded-lg border border-line bg-raised px-3 py-2 text-[13px] shadow-md'
+const TOAST = 'inset-x-0 mx-auto w-fit! rounded-lg border border-line bg-raised px-3 py-2 text-[13px] shadow-md'
 
 // Loads after the page shows
 const loadAnimations = async () => (await import('./animations')).default
@@ -27,6 +27,7 @@ function App() {
         )}
         {session && <Workspace session={session} isOpening={isOpening} onReconnect={reopen} />}
         <Toaster
+          className="max-[601px]:w-auto!"
           position="bottom-center"
           offset={20}
           mobileOffset={20}

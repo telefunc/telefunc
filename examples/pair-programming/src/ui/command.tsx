@@ -43,7 +43,12 @@ function CommandDialog({ title, children, ...props }: CommandDialogProps) {
 
 function CommandInput(props: ComponentProps<typeof CommandPrimitive.Input>) {
   return (
-    <div className="flex items-center gap-2.5 border-b border-line px-4">
+    <div
+      className={cn(
+        'flex items-center gap-2.5 rounded-t-[15px] border-b border-line px-4',
+        'focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-focus',
+      )}
+    >
       <Search className="size-4 text-soft" />
       <CommandPrimitive.Input className="h-12 flex-1 bg-transparent text-sm max-sm:text-base outline-none" {...props} />
     </div>
