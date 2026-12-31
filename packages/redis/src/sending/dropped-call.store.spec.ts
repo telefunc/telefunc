@@ -2,6 +2,7 @@ import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
 import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../../test/stores.js'
 import type { RedisCommand } from '../commands/commands.js'
 import { RedisConnection } from '../connection/RedisConnection.js'
@@ -11,12 +12,37 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-type Call = { name: string; before?: (id: string) => Promise<unknown>; call: (id: string) => Promise<unknown> }
+type Call = {
+  name: string
+  before?: (id: string) => Promise<unknown>
+  call: (id: string) => Promise<unknown>
+  check: (id: string) => Promise<void>
+}
 
 const CALLS: readonly Call[] = [
-  { name: 'Room.create()', call: (id) => Room.create(id) },
-  { name: 'Room.setMeta()', before: (id) => Room.create(id), call: (id) => Room.setMeta(id, { topic: 'new' }) },
-  { name: 'Room.close()', before: (id) => Room.create(id), call: (id) => Room.close(id) },
+  {
+    name: 'Room.create()',
+    call: (id) => Room.create(id),
+    async check(id) {
+      expect((await Room.get(id))?.id).toBe(id)
+    },
+  },
+  {
+    name: 'Room.setMeta()',
+    before: (id) => Room.create(id),
+    call: (id) => Room.setMeta(id, { topic: 'new' }),
+    async check(id) {
+      expect((await Room.get(id))?.meta.topic).toBe('new')
+    },
+  },
+  {
+    name: 'Room.close()',
+    before: (id) => Room.create(id),
+    call: (id) => Room.close(id),
+    async check(id) {
+      expect(await getRoomPlane().direct.reads.readHead(id)).toMatchObject({ state: 'closed', currentInc: null })
+    },
+  },
 ]
 
 /** Subscribes `receive` to `id`, and gives its publish. */
@@ -79,22 +105,20 @@ function droppingAt(
 
 describe.runIf(runs)('a call whose connection to the store drops', () => {
   for (const [i, store] of STORES.entries()) {
-    for (const [c, { name, before, call }] of CALLS.entries()) {
+    for (const [c, { name, before, call, check }] of CALLS.entries()) {
       it(`${store.name}: ${name} recovers when disconnected before its first command`, async () => {
         const admin = await reached(store)
         const id = `dropped-first-${i}-${c}`
         await before?.(id)
-        const held = await snapshot(admin)
         droppingAt(
           () => true,
           async (connection) => connection.client.disconnect(true),
         )
         await call(id)
         vi.restoreAllMocks()
-        const changed = changedKeys(held, await snapshot(admin))
         admin.disconnect()
 
-        expect(changed.length).toBeGreaterThan(0)
+        await check(id)
       }, 60_000)
 
       it(`${store.name}: ${name} dropped while its first write waits at the store may have run`, async () => {
