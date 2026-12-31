@@ -92,6 +92,17 @@ html:root.dark {
   background: var(--brand);
   box-shadow: var(--choice-edge);
 }
+/* The categories' icons are black */
+:root.dark :is(.category-tab.is-current, .category-tab:hover) img {
+  filter: invert(1);
+}
+:root.dark .category-tab:not(.is-current, :hover) .category-tab-icon {
+  filter: invert(1) opacity(0.65);
+}
+body #menu-modal-wrapper .nav-item-level-1 img {
+  background: var(--brand);
+  box-shadow: var(--choice-edge);
+}
 
 /* The page's title, on the landing page's chevrons */
 .doc-page .page-header {
@@ -240,7 +251,7 @@ html
 
 /* The page and the current section, beside DocPress' reading progress */
 :root:not(.dark) #nav-left .nav-item-level-2.is-active,
-#menu-modal-wrapper .nav-item-level-2.is-active {
+body #menu-modal-wrapper .nav-item-level-2.is-active {
   color: var(--brand-ink);
   background: var(--brand);
   box-shadow: var(--brand-edge);

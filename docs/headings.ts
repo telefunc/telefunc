@@ -8,9 +8,12 @@ import type {
   HeadingDefinition,
   HeadingDetachedDefinition as HeadingDetachedDefinition_,
 } from '@gemstack/docpress'
-import { iconEyes, iconGear, iconPlug, iconScroll, iconSeedling } from '@gemstack/docpress' with {
-  type: 'vike:pointer',
-}
+import iconApi from './icons/nav/api.svg'
+import iconDemos from './icons/nav/demos.svg'
+import iconGuides from './icons/nav/guides.svg'
+import iconIntegrations from './icons/nav/integrations.svg'
+import iconLearn from './icons/nav/learn.svg'
+
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {
   category: CategoryNames | 'Miscellaneous'
 }
@@ -36,7 +39,7 @@ const headings = [
   {
     level: 1,
     title: 'Learn',
-    titleIcon: iconSeedling,
+    titleIcon: iconLearn,
     color: '#74d717',
   },
   {
@@ -134,7 +137,7 @@ const headings = [
   {
     level: 1,
     title: 'Guides',
-    titleIcon: iconScroll,
+    titleIcon: iconGuides,
     color: '#ffd511',
   },
   {
@@ -212,7 +215,7 @@ const headings = [
   {
     level: 1,
     title: 'Demos',
-    titleIcon: iconEyes,
+    titleIcon: iconDemos,
     color: '#bd55dd',
   },
   {
@@ -245,7 +248,7 @@ const headings = [
   {
     level: 1,
     title: 'Integrations',
-    titleIcon: iconPlug,
+    titleIcon: iconIntegrations,
     color: '#ff9d2e',
   },
   {
@@ -277,7 +280,7 @@ const headings = [
   {
     level: 1,
     title: 'API',
-    titleIcon: iconGear,
+    titleIcon: iconApi,
     color: '#80c1db',
   },
   {
