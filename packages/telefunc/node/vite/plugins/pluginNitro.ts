@@ -8,15 +8,6 @@ import { assert } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { getExtensions } from '../../shared/extensionImports.js'
-import { TELEFUNC_FILE_RE, TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
-
-const JSX_FILE_RE = /\.[jt]sx$/
-
-type NitroPlugin = Plugin & { analog: { setup(context: AnalogContext): void } }
-
-type AnalogContext = {
-  registerTransformFilter(filter: (code: string, id: string) => boolean): void
-}
 
 type AnalogOptions = {
   ssr?: boolean
@@ -25,24 +16,17 @@ type AnalogOptions = {
 }
 
 // Nitro runs the server of a Nuxt or Analog app, apart from Vite.
-function pluginNitro(): NitroPlugin[] {
+function pluginNitro(): Plugin[] {
   let pendingServerBuild: ViteBuilder | undefined
   return [
     {
       name: 'telefunc:pluginNitro',
-      analog: {
-        setup({ registerTransformFilter }) {
-          // Angular would replace the browser stub with the server code it compiled from disk.
-          registerTransformFilter((_, id) => !TELEFUNC_FILE_RE.test(id))
-        },
-      },
       config: {
         order: 'pre',
         handler(config, { command }) {
+          if (command !== 'build') return
           const options = getAnalogOptions(config.plugins)
-          if (options === undefined) return
-          if (command === 'build') addAnalogPluginDir(options, config.root)
-          return { oxc: { include: [TELEFUNC_SCRIPT_RE, JSX_FILE_RE] } }
+          if (options) addAnalogPluginDir(options, config.root)
         },
       },
       configureServer: {
@@ -55,11 +39,13 @@ function pluginNitro(): NitroPlugin[] {
           addNitroPlugin(nitro, devPlugin)
         },
       },
-      async buildApp(builder) {
-        const { config } = builder
-        if (hasPlugin(config, '@analogjs/vite-plugin-nitro') && getAnalogOptions(config.plugins)?.ssr === false) {
-          pendingServerBuild = builder
-        }
+      buildApp: {
+        order: 'pre',
+        async handler(builder) {
+          const { config } = builder
+          if (!hasPlugin(config, '@analogjs/vite-plugin-nitro')) return
+          if (getAnalogOptions(config.plugins)?.ssr === false) pendingServerBuild = builder
+        },
       },
       buildStart() {
         // Analog builds the pages alongside the client when it prerenders routes.
