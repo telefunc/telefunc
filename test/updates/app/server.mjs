@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parentPort, workerData } from 'node:worker_threads'
 import { Telefunc } from 'telefunc/node'
 import { Broadcast } from 'telefunc'
@@ -53,7 +53,11 @@ const telefunctions = {
         if (existsSync(backend)) return readFileSync(backend)
         return null
       },
-      save: (bytes) => writeFileSync(backend, bytes),
+      save(bytes) {
+        const file = backend + '.' + version
+        writeFileSync(file, bytes)
+        renameSync(file, backend)
+      },
     })
     Doc.allow(doc, { edit: true })
     return { room, doc }
