@@ -6,7 +6,7 @@
 // - `string`: `serve({ request })`, answered with `httpResponse.body`, as examples/cloudflare-workers and examples/next.
 // And on Deno's `node:http`:
 // - `node`: `serve({ url, method, readable, headers })`, answered with `httpResponse.body`, as an Express app does under
-//   Deno (examples/babel);
+//   Deno;
 // - `framework`: `serve({ request })` with a `Request` a framework built of it (frameworkRequest.fixture.ts, as Hono's
 //   and srvx's Node servers build one: its body `Readable.toWeb(req)`, its signal the framework's own), answered with
 //   `httpResponse.body`.
@@ -15,24 +15,20 @@
 // that settled. It prints `READY {"control":<port>,"entries":{<entry>:<port>,…}}` once every entry listens.
 
 import { createServer } from 'node:http'
-import { dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Telefunc } from './deno.js'
 import { serve } from '../node/server/telefunc.js'
 import { config, getServerConfig } from '../node/server/serverConfig.js'
-import { TELEFUNC_FILE, WINDOW_MS, sendRest, startCall } from './deno.upload.client.fixture.js'
-import { seen } from './deno.upload.telefunc.js'
+import { WINDOW_MS, sendRest, startCall } from './deno.upload.client.fixture.js'
+import { keepsFile, seen } from './deno.upload.telefunc.js'
 import { frameworkRequest } from './frameworkRequest.fixture.js'
 
-config.root = dirname(fileURLToPath(import.meta.url))
-config.telefuncFiles = [`${config.root}${TELEFUNC_FILE}`]
-config.disableNamingConvention = true
 config.channel = { connectTtl: WINDOW_MS }
 
 /** How long a row's telefunction may take to settle once its client's rest is done. */
 const SETTLE_MS = 5000
 
-const telefunc = new Telefunc()
+const telefunctions = { keepsFile }
+const telefunc = new Telefunc({ telefunctions })
 
 /** Each entry's port. */
 const entries = {
@@ -40,15 +36,19 @@ const entries = {
     async (request, info) => (await telefunc.serve({ request, info })) ?? new Response(null, { status: 404 }),
   ),
   stream: await listenDeno(async (request) => {
-    const httpResponse = await serve({ request })
+    const httpResponse = await serve({ request, telefunctions })
     return new Response(httpResponse.getReadableWebStream(), responseInit(httpResponse))
   }),
   string: await listenDeno(async (request) => {
-    const httpResponse = await serve({ request })
+    const httpResponse = await serve({ request, telefunctions })
     return new Response(httpResponse.body, responseInit(httpResponse))
   }),
-  node: await listenNode((req) => serve({ url: req.url, method: req.method, readable: req, headers: req.headers })),
-  framework: await listenNode((req) => serve({ request: frameworkRequest(req, `http://127.0.0.1${req.url}`) })),
+  node: await listenNode((req) =>
+    serve({ url: req.url, method: req.method, readable: req, headers: req.headers, telefunctions }),
+  ),
+  framework: await listenNode((req) =>
+    serve({ request: frameworkRequest(req, `http://127.0.0.1${req.url}`), telefunctions }),
+  ),
 }
 const control = await listenDeno(async (request) => {
   const { entry, row } = await request.json()

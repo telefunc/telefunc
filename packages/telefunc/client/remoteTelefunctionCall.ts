@@ -9,7 +9,6 @@ import { getClientExtensionTypes } from './clientConfig.js'
 import type { ClientState } from './clientState.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
-import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
 import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
 import { closeCall, setCloseHandlers } from './close.js'
@@ -35,9 +34,9 @@ function remoteTelefunctionCall(
   return callTelefunction({ telefunctionName, telefuncFilePath }, telefunctionArgs, null)
 }
 
-/** The bundler gives the stub to the browser and to React Native. */
+/** The bundler gives the stub to the browser. */
 function assertStubCallable(): void {
-  if (isBrowser() || isReactNative()) return
+  if (isBrowser()) return
   const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
   assertUsage(
     !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),

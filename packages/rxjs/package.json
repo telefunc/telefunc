@@ -43,7 +43,7 @@
   },
   "peerDependencies": {
     "telefunc": "workspace:*",
-    "rxjs": ">=7.0.0"
+    "rxjs": ">=7.8.0"
   },
   "devDependencies": {
     "telefunc": "workspace:*",

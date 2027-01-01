@@ -1,15 +1,13 @@
 export { configUser as config }
 export { resolveClientConfig, getClientExtensionTypes }
-export { getStreamTransport }
 
-import { assertUsage, assertWarning } from '../utils/assert.js'
+import { assertUsage } from '../utils/assert.js'
 import { isObject } from '../utils/isObject.js'
 import type { TelefuncClientExtension } from './extensions.js'
 import { assertTelefuncUrl } from './remoteTelefunctionCall/assertTelefuncUrl.js'
 import type { Endpoint } from './remoteTelefunctionCall/resolveEndpoint.js'
 import {
   DEFAULT_CLIENT_CHANNEL_TRANSPORTS,
-  DEFAULT_STREAM_TRANSPORT,
   parseStreamConfig,
   validateChannelTransports,
   type ChannelTransports,
@@ -36,11 +34,6 @@ type ConfigUser = {
   telefuncUrl?: string
   /** Additional headers sent along Telefunc HTTP requests */
   headers?: Record<string, string>
-  /**
-   * @deprecated Use `headers` instead.
-   * @see headers
-   */
-  httpHeaders?: Record<string, string>
   /** Custom fetch implementations */
   fetch?: typeof globalThis.fetch
   /** Configuration for streamed telefunction results. */
@@ -110,7 +103,7 @@ const configUser: ConfigUser = new Proxy({} as ConfigUser, {
 /** The endpoint of the `.telefunc` files' stubs. */
 function resolveClientConfig(): Endpoint {
   return {
-    headers: configState.headers ?? configState.httpHeaders,
+    headers: configState.headers,
     telefuncUrl: configState.telefuncUrl || '/_telefunc',
     fetch: configState.fetch,
     stream: configState.stream.transport ? { ...configState.stream } : undefined,
@@ -127,10 +120,6 @@ function getClientExtensionTypes() {
   }
 }
 
-function getStreamTransport(config: { stream?: StreamConfigUser }): StreamTransport {
-  return (config.stream && config.stream.transport) || DEFAULT_STREAM_TRANSPORT
-}
-
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 
@@ -144,17 +133,6 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       '`config.headers` should be an object of strings',
     )
     configState.headers = val as Record<string, string>
-  } else if (prop === 'httpHeaders') {
-    // TO-DO/next-major-release: remove
-    assertWarning(false, '`config.httpHeaders` (client-side) is deprecated, use `config.headers` instead', {
-      onlyOnce: true,
-      showStackTrace: true,
-    })
-    assertUsage(
-      typeof val === 'object' && val !== null && Object.values(val).every((v) => typeof v === 'string'),
-      '`config.httpHeaders` should be an object of strings',
-    )
-    configState.httpHeaders = val as Record<string, string>
   } else if (prop === 'fetch') {
     assertUsage(typeof val === 'function', '`config.fetch` should be a function')
     configState.fetch = val as typeof globalThis.fetch

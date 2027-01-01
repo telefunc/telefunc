@@ -1,30 +1,15 @@
 export { FileDownload }
 export { BlobDownload }
-export { isFileDownload }
-export { isBlobDownload }
 
 import { LazyBlob, LazyFile } from '../../LazyFile.js'
 import type { StreamSource, FileDownloadMetadata, BlobDownloadMetadata, DownloadProgress } from '../../types.js'
-import { isObject } from '../../../../utils/isObject.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { randomUuid } from '../../../../utils/randomUuid.js'
-
-const FILE_DOWNLOAD_BRAND = Symbol.for('telefunc.client.FileDownload')
-const BLOB_DOWNLOAD_BRAND = Symbol.for('telefunc.client.BlobDownload')
-
-function isFileDownload(value: unknown): value is FileDownload {
-  return isObject(value) && value[FILE_DOWNLOAD_BRAND] === true
-}
-
-function isBlobDownload(value: unknown): value is BlobDownload {
-  return isObject(value) && value[BLOB_DOWNLOAD_BRAND] === true
-}
 
 /** File-shaped streaming download. Inherits Blob/File methods (`stream`/`arrayBuffer`/
  *  `text`/`slice`) from `LazyFile`; overrides `bytes` to use the StreamSource's built-in
  *  onChunk hook for progress + cancel detection. */
 class FileDownload extends LazyFile {
-  readonly [FILE_DOWNLOAD_BRAND] = true
   private readonly core: DownloadCore
 
   constructor(metadata: FileDownloadMetadata, source: StreamSource) {
@@ -71,7 +56,6 @@ class FileDownload extends LazyFile {
 
 /** Blob-shaped streaming download. Same shape as FileDownload minus name/lastModified. */
 class BlobDownload extends LazyBlob {
-  readonly [BLOB_DOWNLOAD_BRAND] = true
   private readonly core: DownloadCore
 
   constructor(metadata: BlobDownloadMetadata, source: StreamSource) {
@@ -122,7 +106,7 @@ class BlobDownload extends LazyBlob {
 type Consumption = { take: () => void; giveBack: () => void }
 
 /** Holds the state, source, and methods shared by FileDownload and BlobDownload —
- *  everything except `saveToMemory` (return type differs) and the brand. */
+ *  everything except `saveToMemory` (return type differs). */
 class DownloadCore {
   loaded = 0
   private readonly total: number | undefined

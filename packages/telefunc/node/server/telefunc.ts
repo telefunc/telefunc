@@ -1,8 +1,9 @@
-export { nodeAdapter, serve, serveDurableObject, serveNode, telefunc }
+export { nodeAdapter, serve, serveDurableObject, serveNode }
 export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
-import { Telefunc, composeContext } from './context/getContext.js'
+import { composeContext } from './context/getContext.js'
+export type {} from './context/TelefuncNamespace.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -174,15 +175,6 @@ async function serveNode(
   res.flushHeaders()
   await httpResponse.pipe(res)
   return true
-}
-
-/** @deprecated `telefunc()` is deprecated, use `new Telefunc()` instead, see https://telefunc.com/Telefunc */
-async function telefunc(httpRequest: HttpRequest): Promise<HttpResponse> {
-  // TO-DO/next-major-release: remove
-  assertWarning(false, '`telefunc()` is deprecated, use `new Telefunc()` instead, see https://telefunc.com/Telefunc', {
-    onlyOnce: true,
-  })
-  return serve(httpRequest)
 }
 
 function resolveHttpRequest(
