@@ -14,7 +14,7 @@ npm install @telefunc/redis ioredis
 In your server entry, connect every server to the same Redis (version 5 or later):
 
 ```ts
-// +server.ts in Vike
+// Your server entry
 // Environment: server
 
 import IORedis from 'ioredis'
@@ -32,7 +32,7 @@ installRedis(redis)
 Replace the `installRedis()` call to give your app its own prefix. The default is `tf:`.
 
 ```ts
-// +server.ts in Vike
+// Your server entry
 // Environment: server
 
 installRedis(redis, { prefix: 'my-app:' })
@@ -55,7 +55,7 @@ const redis = new Cluster([{ host: '127.0.0.1', port: 7000 }])
 For Sentinel, replace the `redis` client:
 
 ```ts
-// +server.ts in Vike
+// Your server entry
 // Environment: server
 
 const redis = new IORedis({
@@ -75,7 +75,7 @@ redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*'
 Then connect as that user, with the same prefix:
 
 ```ts
-// +server.ts in Vike
+// Your server entry
 // Environment: server
 
 import IORedis from 'ioredis'
