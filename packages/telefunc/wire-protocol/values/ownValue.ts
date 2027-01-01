@@ -16,10 +16,14 @@ type ValueLifetime = {
 /** Closes `value` once the app lets it go, and aborts it once its call aborts, at once if it did; forgets both once it
  *  ends on its own. */
 function ownValue(value: object, lifetime: ValueLifetime, owner: { abort: CallAbort; gcRegistry: GcRegistry }): void {
-  const forgetGc = owner.gcRegistry.register(value, lifetime.close)
-  const forgetAbort = owner.abort.onAbort(lifetime.abort)
+  const { close, abort, onEnd } = lifetime
+  const forgetAbort = owner.abort.onAbort(abort)
+  const forgetGc = owner.gcRegistry.register(value, () => {
+    forgetAbort()
+    return close()
+  })
   // Forgotten at its end, as the value may keep what its owner returned, which keeps the value.
-  lifetime.onEnd?.(() => {
+  onEnd?.(() => {
     forgetGc()
     forgetAbort()
   })

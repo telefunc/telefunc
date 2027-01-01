@@ -26,7 +26,7 @@ import type { Session } from './Session.js'
 import { REQUEST_KIND } from '../../wire/requestKind.js'
 import { getHttpBaseUrl } from '../../../utils/getHttpBaseUrl.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
-import { endOfWire } from './readAnswer.js'
+import { endOfWire } from '../../readAnswer.js'
 import { onUnopenedEnd } from '../../../workarounds/node22UndiciWebSocketError.js'
 
 type PieceFrame = Extract<DecodedFrame, { tag: typeof TAG.PIECE }>

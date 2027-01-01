@@ -1,7 +1,7 @@
 export { createRequestReplacer }
 
 import type { ClientReplacerContext, ReplacerType, TypeContract } from '../../types.js'
-import type { AbortError } from '../../../../shared/Abort.js'
+import type { ValueLifetime } from '../../ownValue.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { fileReplacer } from './file.js'
 import { blobReplacer } from './blob.js'
@@ -19,11 +19,7 @@ const clientRequestTypes: ReplacerType<TypeContract, ClientReplacerContext>[] = 
 
 function createRequestReplacer(
   context: ClientReplacerContext,
-  onReplaced: (replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }) => void,
+  onReplaced: (replaced: { value: unknown } & ValueLifetime) => void,
   extensionTypes: ReplacerType<TypeContract, ClientReplacerContext>[],
 ) {
   const allTypes = [...clientRequestTypes, ...extensionTypes]
@@ -35,8 +31,9 @@ function createRequestReplacer(
         !serializingMetadata,
         `Request wire type ${type.prefix} cannot be nested inside another request type's metadata.`,
       )
-      const { metadata, close, abort } = type.replace(value, context)
-      onReplaced({ value, close, abort })
+      const { metadata, close, abort, onEnd } = type.replace(value, context)
+      // Files and blobs travel in the request body and have nothing to close.
+      if (type !== fileReplacer && type !== blobReplacer) onReplaced({ value, close, abort, onEnd })
       serializingMetadata = true
       try {
         return {

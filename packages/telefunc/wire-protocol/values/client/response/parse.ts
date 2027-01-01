@@ -1,7 +1,9 @@
-export { parseResponse }
+export { parseResponse, parseResult, readText }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { assert, assertWarning } from '../../../../utils/assert.js'
+import { parse, type Reviver } from '@brillout/json-serializer/parse'
+import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
+import { formatTelefuncId, type TelefuncId } from '../../../../shared/TelefuncId.js'
+import { STATUS_CODE_SUCCESS, STATUS_CODE_THROW_ABORT } from '../../../../shared/constants.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { hasProp } from '../../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
@@ -11,7 +13,7 @@ import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
-import { ConnectionError } from '../../../../client/ConnectionError.js'
+import { NetworkError } from '../../../../shared/NetworkError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
@@ -48,38 +50,27 @@ type HandOut = Parameters<typeof createStreamingReviver>[1]
 
 // ===== Public entry point =====
 
-/** Single entry point for all response transports.
- *
- *  Detects the transport from response headers / body and delegates to
- *  the right reviver — the caller never needs to know which transport
- *  was used.
- *
- *  - `application/octet-stream` → HTTP binary stream
- *  - `text/event-stream`        → SSE stream
- *  - text                       → plain or channel-pump streaming */
 async function parseResponse(
   response: Response,
   callContext: CallContext,
   connection: ClientConnectionOptions,
-): Promise<unknown> {
-  const contentType = response.headers.get('content-type') ?? ''
-  const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
-
+  contentType: string,
+) {
   let body: string
   let streamReader: InlineStreamReader | null = null
   try {
-    if (isStreaming) {
+    if (contentType !== 'text/plain') {
       // HTTP streaming (binary / SSE)
       assert(response.body)
-      const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-      streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
+      const reader = response.body.getReader()
+      streamReader = new InlineStreamReader(reader, callContext, contentType === 'text/event-stream')
       body = textDecoder.decode(await streamReader.readMetadata())
     } else {
       // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
       body = await readText(response, callContext.abort)
     }
   } catch (err) {
-    for (const close of callContext.requestCloseHandlers) void close()
+    streamReader?.cancel()
     throw err
   }
   return reviveResponse(body, callContext, connection, streamReader)
@@ -87,12 +78,30 @@ async function parseResponse(
 
 async function readText(response: Response, abort: CallAbort): Promise<string> {
   try {
-    return await response.text()
-  } catch {
-    if (abort.signal.aborted) return await abort.rejectCall()
+    return await abort.race(response.text())
+  } catch (cause) {
+    if (abort.signal.aborted) throw cause
     // The connection was lost during the download.
-    throw new ConnectionError()
+    throw new NetworkError('No Server Connection', false, { cause })
   }
+}
+
+function parseResult(body: string, call: TelefuncId, status: number, reviver?: Reviver) {
+  let parsed: unknown
+  try {
+    parsed = parse(body, { reviver })
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+  }
+  if (isObject(parsed) && Object.hasOwn(parsed, 'ret')) {
+    if (status === STATUS_CODE_SUCCESS && !Object.hasOwn(parsed, 'abort')) return parsed
+    if (status === STATUS_CODE_THROW_ABORT && parsed.abort === true) return parsed
+  }
+  assertUsage(
+    false,
+    `The answer to ${formatTelefuncId(call)} has no valid result for status ${status}. ` +
+      'Pass on the status, headers and body of telefunc.serve() unchanged, see https://telefunc.com/serve',
+  )
 }
 
 // ===== Response revival =====
@@ -102,7 +111,7 @@ async function reviveResponse(
   callContext: CallContext,
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
-): Promise<unknown> {
+) {
   let isLive = callContext.usesChannels
   /** What this response handed out: the page can have the same object from an earlier one. */
   const handedOutHere = new WeakSet<object>()
@@ -144,12 +153,12 @@ async function reviveResponse(
     callAgain: callContext.callAgain,
   }
 
-  const allCloseHandlers = [...callContext.requestCloseHandlers]
+  const responseCloseHandlers: CloseHandler[] = []
   const handOut: HandOut = (revived) => {
     const { value, unwrapped, abort, close, closeCall, onEnd } = revived
     // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
     if (isObjectOrFunction(value) && handedOutHere.has(value)) return value
-    allCloseHandlers.push(close)
+    responseCloseHandlers.push(close)
 
     if (value instanceof PendingValue) {
       const forgetAbort = callContext.abort.onAbort(abort)
@@ -174,21 +183,20 @@ async function reviveResponse(
     return handedOut
   }
 
-  let parsed: unknown
+  let parsed
   try {
     const extensionResponseTypes = await loadResponseTypes(body, callContext)
     const reviver = createStreamingReviver(context, handOut, extensionResponseTypes)
-    parsed = parse(body, { reviver })
+    parsed = parseResult(body, callContext, STATUS_CODE_SUCCESS, reviver)
     if (pendingValues.length > 0) {
-      parsed = await resolvePendingValues(parsed, pendingValues)
+      await resolvePendingValues(parsed, pendingValues)
     }
     demuxer?.valuesHandedOut()
   } catch (err) {
     bodyStreamReader?.cancel()
-    for (const close of allCloseHandlers) close()
+    for (const close of responseCloseHandlers) close()
     throw err
   }
-  if (!isObject(parsed)) return parsed
 
   const { ret } = parsed
   if (isLive && isObjectOrFunction(ret)) {
@@ -196,7 +204,7 @@ async function reviveResponse(
     addCloseHandlers(ret, callContext.requestCloseHandlers)
   }
 
-  return { ret }
+  return parsed
 }
 
 /** The extensions' response types, with those of each lazy extension whose
@@ -320,8 +328,16 @@ class FrameDemuxer {
 
   create(index: number): StreamSource {
     this.totalConsumers++
-    const readNextChunk = () => this.readNextChunkForIndex(index)
-    const cancel = () => this.cancelIndex(index)
+    let ended: (() => void) | undefined
+    const readNextChunk = async () => {
+      const chunk = await this.readNextChunkForIndex(index)
+      if (!chunk) ended?.()
+      return chunk
+    }
+    const cancel = () => {
+      this.cancelIndex(index)
+      ended?.()
+    }
     const isCancelled = () => this.cancelledIndices.has(index)
     const readOwnedChunk = async () => {
       const chunk = await readNextChunk()
@@ -329,7 +345,10 @@ class FrameDemuxer {
     }
     return {
       readNextChunk,
-      bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts),
+      onEnd(callback) {
+        ended = callback
+      },
+      bytes: (opts) => readChunksToBytes({ readNextChunk, cancel, isCancelled, readOptions: opts }),
       // Pulls only as the consumer reads, so a waiting index is one the app reads and an unread one counts toward the cap.
       stream: (opts) =>
         createReadableChunkStream({

@@ -79,10 +79,9 @@ export const DEFAULT_SERVER_CHANNEL_TRANSPORTS: ChannelTransports = [CHANNEL_TRA
  *  unloads, and the page will come back. */
 export const WS_CLOSE_PAGE_LEFT = 4000
 
-/** The version of the channel wire, which each channel request names in its URL. A server on another version refuses
- *  the page's channels with `WS_CLOSE_WIRE_VERSION` or `STATUS_CODE_WIRE_VERSION`, which the page reports as a page to
- *  reload: those two never change. */
+/** Raise only for incompatible changes to calls, streams, channels or add-on messages. Never within 0.5.x. */
 export const WIRE_VERSION = 9
+// These codes stay the same so a page on another version knows to reload.
 export const WS_CLOSE_WIRE_VERSION = 4001
 export const STATUS_CODE_WIRE_VERSION = 409
 

@@ -59,7 +59,13 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     // Aborted before it's made, the call reads none of its arguments.
     result = abort.rejectCall()
   } else {
-    result = startCall({ id, args, abort, options }, client)
+    try {
+      result = startCall({ id, args, abort, options }, client)
+    } catch (err) {
+      abort.release()
+      throw err
+    }
+    if (options?.signal) result = result.finally(() => abort.release())
   }
   setAbortController(result, abort.controller)
   setCloseHandlers(result, [() => closeCall(result)])
@@ -87,7 +93,12 @@ function startCall(call: Call<unknown[] | string>, client: ClientState | null): 
   }
   const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
   const callAgain = callAgainOf(id, client, options, serializedCall)
-  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  const result = makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  if (!serialized.usesChannels) return result
+  return result.catch((err) => {
+    abort.controller.abort()
+    throw err
+  })
 }
 
 /** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):

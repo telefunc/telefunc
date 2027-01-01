@@ -166,7 +166,7 @@ async function hello({ name }) {
 
 import { hello } from './hello.telefunc.js'
 
-const { message } = await hello('Eva')
+const { message } = await hello({ name: 'Eva' })
 ```
 
 The `hello.telefunc.js` file is never loaded in the browser: instead Telefunc transforms `hello.telefunc.js` into the following:
@@ -178,12 +178,15 @@ import { __remoteTelefunctionCall } from 'telefunc/client'
 export const hello = (...args) => __remoteTelefunctionCall('/hello.telefunc.js', 'hello', args)
 ```
 
-When `hello('Eva')` is called in the browser-side, the following happens:
+When `hello({ name: 'Eva' })` is called in the browser-side, the following happens:
  1. On the browser-side, the `__remoteTelefunctionCall()` function makes an HTTP request to the server.
     ```
-    POST /_telefunc HTTP/1.1
+    POST /_telefunc?wire=9 HTTP/1.1
+    x-telefunc-request: txt
+
     {
-      "path": "/hello.telefunc.js:hello",
+      "file": "/hello.telefunc.js",
+      "name": "hello",
       "args": [{"name": "Eva"}]
     }
     ```
@@ -206,7 +209,7 @@ When `hello('Eva')` is called in the browser-side, the following happens:
     ```
     HTTP/1.1 200 OK
     {
-      "return": {
+      "ret": {
         "message": "Welcome Eva"
       }
     }
@@ -226,8 +229,9 @@ Anyone — not just your frontend — can remotely call your telefunctions.
 For example, anyone can call the `hello()` telefunction we've seen in the previous section by opening a Linux terminal and making this HTTP request:
 
 ```bash
-curl https://your-website.com/_telefunc --data '{
-   "path": "/hello.telefunc.js:hello",
+curl 'https://your-website.com/_telefunc?wire=9' -H 'x-telefunc-request: txt' --data '{
+   "file": "/hello.telefunc.js",
+   "name": "hello",
    "args": [{"name": "Elisabeth"}]
  }'
 ```
@@ -250,9 +254,10 @@ This `run()` telefunction essentially exposes the entire database to the world a
 anyone can make this HTTP request:
 
 ```bash
-curl https://your-website.com/_telefunc --data '{
-    "path": "/run.telefunc.js:run",
-    "args": ["SELECT login, password FROM users;"]
+curl 'https://your-website.com/_telefunc?wire=9' -H 'x-telefunc-request: txt' --data '{
+    "file": "/sql.telefunc.js",
+    "name": "run",
+    "args": ["SELECT 1"]
   }'
 ```
 

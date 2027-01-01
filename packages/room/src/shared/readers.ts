@@ -92,7 +92,7 @@ function leaveCauseOf(fields: Record<string | symbol, unknown>): WireLeaveCause 
 }
 
 function metaEntryOf(value: unknown): RoomMetaEntry {
-  assert(Array.isArray(value) && value.length === 4, 'A meta entry is not four items')
+  assert(Array.isArray(value) && value.length >= 4, 'A meta entry needs four items')
   const [key, entry, placeSeq, placeIndex]: unknown[] = value
   return [textOf(key, 'A meta key'), entry, numberOf(placeSeq, 'A meta place'), numberOf(placeIndex, 'A meta place')]
 }

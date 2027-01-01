@@ -48,7 +48,7 @@ import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
+import { asksLater, endOfWire, readAnswer, refusedAnswer, telefuncEndOf, type HttpAnswer } from '../../readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
@@ -461,7 +461,7 @@ class SseTransport implements UpgradeSource {
       abortController.abort()
       return null
     }
-    const answer = readAnswer(response, 'event-stream')
+    const answer = readAnswer(response, 'text/event-stream')
     const refusedBy = telefuncEndOf(answer)
     if (refusedBy) {
       this.failOpen(stage, abortController, refusedBy)
@@ -497,13 +497,12 @@ class SseTransport implements UpgradeSource {
     // Its metadata first, which the server classifies the POST by: `streamRequest: true` has it
     // acknowledge the upload with a STREAM_REQUEST_OPEN_ACK on the event stream.
     const asking = body.push(encodeSseRequestMetadata({ connId: this.connId, streamRequest: true }))
-    const fetch = this.postAndRead(body.readable, abort.signal, { duplex: 'half' })
     // The POST ends with its body or when cut on the way; `ended` handles its rejection if openStream exits. Its records
     // count toward what the server's receipts say it read, a batch POST's don't, as a POST tried again would count twice.
     const upload: StreamUpload = {
       body,
       abort,
-      ended: answerOf(fetch),
+      ended: this.postAndRead(body.readable, abort.signal, { duplex: 'half' }),
       sender: new StreamSender({
         path: link.path,
         ...recordWriter(body),
@@ -1076,7 +1075,7 @@ class SseTransport implements UpgradeSource {
   }
 
   /** Abort a batch POST past its deadline. The refusal path decides what to retry. */
-  private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<Response> {
+  private async postWithDeadline(body: Blob, wireSignal: AbortSignal): Promise<HttpAnswer | null> {
     const post = new AbortController()
     const abort = () => post.abort()
     const deadline = setTimeout(abort, SSE_POST_FLOOR_MS + (body.size * 1000) / SSE_POST_MIN_BYTES_PER_S)
@@ -1147,16 +1146,38 @@ class SseTransport implements UpgradeSource {
   /** The answer to a POST that went on `wire`, read; null where none came. `left` where the page left that wire
    *  meanwhile: an answer, however late, says nothing of the wire after it, so this is where it stops, before the size
    *  it would teach, the refusal it would count and the round trip it would sample. */
-  private async answerOn(request: Promise<Response>, wire: AbortController): Promise<HttpAnswer | null | 'left'> {
-    const answer = await answerOf(request)
+  private async answerOn(
+    request: Promise<HttpAnswer | null>,
+    wire: AbortController,
+  ): Promise<HttpAnswer | null | 'left'> {
+    const answer = await request
     return wire === this.transportAbort ? answer : 'left'
   }
 
-  /** Chrome reports a POST whose response is left unread as canceled. */
-  private async postAndRead(body: BodyInit, signal: AbortSignal, extra?: { duplex: 'half' }): Promise<Response> {
-    const response = await this.post(body, signal, extra)
-    await response.arrayBuffer()
-    return response
+  private async postAndRead(
+    body: BodyInit,
+    signal: AbortSignal,
+    extra?: { duplex: 'half' },
+  ): Promise<HttpAnswer | null> {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    try {
+      const response = await this.post(body, signal, extra)
+      const answer = readAnswer(response, 'text/plain')
+      if (answer.tag !== 'expected' || !response.body) return answer
+      // Chrome reports a POST whose response is left unread as canceled.
+      reader = response.body.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) return answer
+        if (value.byteLength === 0) continue
+        reader.cancel().catch(() => {})
+        return refusedAnswer(response)
+      }
+    } catch {
+      return null
+    } finally {
+      reader?.releaseLock()
+    }
   }
 
   /** A PING that passes the POST out, alone. Its answer goes to the decision every POST's goes to: a refusal is counted
@@ -1396,15 +1417,6 @@ function createSseEventStreamReader(
   }
 
   return { cancel, readNextEntry }
-}
-
-/** The answer to `request`, read; null where none came. */
-async function answerOf(request: Promise<Response>): Promise<HttpAnswer | null> {
-  try {
-    return readAnswer(await request, 'ok')
-  } catch {
-    return null
-  }
 }
 
 /** Why a wire ends whose batch POST got `answer`: null where none came, a dropped connection. */

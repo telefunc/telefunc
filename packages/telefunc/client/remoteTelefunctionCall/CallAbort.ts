@@ -7,13 +7,20 @@ import { makeAbortError, throwAbortError } from './errors.js'
 /** A call's abort: by the caller's `signal`, or by `abort(call)`. */
 class CallAbort {
   readonly controller = new AbortController()
+  // The call itself, then each value still listening for its abort.
+  private remaining = 1
+  private readonly forward = () => this.controller.abort()
 
   constructor(
     readonly id: TelefuncId,
-    signal: AbortSignal | undefined,
+    private readonly parent: AbortSignal | undefined,
   ) {
-    if (signal?.aborted) this.controller.abort()
-    else signal?.addEventListener('abort', () => this.controller.abort(), { once: true })
+    if (parent?.aborted) this.controller.abort()
+    else parent?.addEventListener('abort', this.forward, { once: true })
+  }
+
+  release(): void {
+    if (--this.remaining === 0) this.parent?.removeEventListener('abort', this.forward)
   }
 
   get signal(): AbortSignal {
@@ -30,7 +37,14 @@ class CallAbort {
       return () => {}
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    return () => signal.removeEventListener('abort', onAbort)
+    this.remaining++
+    let listening = true
+    return () => {
+      if (!listening) return
+      listening = false
+      signal.removeEventListener('abort', onAbort)
+      this.release()
+    }
   }
 
   /** `value`, unless the call aborts first: it then fails as `rejectCall()` does. */
