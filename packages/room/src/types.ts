@@ -36,7 +36,8 @@ export type {
   RoomSnapshotView,
 }
 
-import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import type { ChannelPublishInfo } from 'telefunc/client'
+import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
@@ -435,9 +436,9 @@ interface LocalParticipant<
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */
-  publish(data: Pub, options?: PublishOptions): Promise<ChannelPublishAck>
+  publish(data: Pub, options?: PublishOptions): Promise<ChannelPublishInfo>
   /** Publish binary, optionally on a named track with per-frame metadata. */
-  publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishAck>
+  publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishInfo>
 
   /** Send privately; `{ ack: true }` waits for the reply the recipient's `listen()`
    *  callback returns, and resolves to it. */
