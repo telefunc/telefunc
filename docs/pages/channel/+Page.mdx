@@ -238,13 +238,23 @@ Both `Broadcast` and `BroadcastChannel` accept `lossy: true` on `publish()` and 
 
 ## Delivery guarantees{#delivery}
 
-Messages arrive in order for each key. Each message adds one to `seq`, counting text and binary together. A gap can mean you <Link href="/broadcast-config">missed a message</Link>:
+✅ **Nothing lost when a connection drops** — a page that comes back gets what it missed.<br />
+✅ **Nothing twice** — it skips what it already had.<br />
+✅ **In order** — everyone sees the messages of a key or a room in the same order.
 
-```ts
-// Environment: server
+| You ask | The answer |
+|---|---|
+| How long can a page be away? | <Link href="/channel-config">A minute by default</Link>. After that, the channel closes with a `NetworkError`. |
+| What if a server loses Postgres, Redis or its Durable Object? | It catches up too, within <Link href="/broadcast-config">its own limits</Link>. |
+| What if my server restarts? | Its channels, rooms and documents close on the page with a `NetworkError`. Call the telefunction again to open them. With Postgres, Redis or Cloudflare, the room is still there. Live queries come back by themselves. |
+| What do I know once `await publish()` is through? | Telefunc has the message. To wait for an answer, use `{ ack: true }` on a <Link href="#acknowledgements">channel</Link> or a <Link href="/room#send-a-private-message">private message</Link>. |
+| And if it throws? | The message may have arrived anyway, so sending it again can deliver it twice. |
+| What about `{ lossy: true }`? | Whoever falls behind skips to the newest, and an outage can skip that one too. Send the final value without it. |
+| What does someone get who comes later? | On a channel or a broadcast, only what you send from then on. A room can <Link href="/room#give-late-joiners-the-current-state">keep the latest message</Link>. Documents and live queries start with the current state. |
 
-Broadcast.subscribe('orders', (order, { seq, timestamp }) => printLabel(order))
-```
+Each track of a room and each person's private messages have an order of their own.
+
+If a message must never count twice, such as an order, give it an ID and skip the ones you've seen. Postgres can also repeat a message if it crashes before it confirms it.
 
 To load something and then follow it, wait until the subscription is active:
 
