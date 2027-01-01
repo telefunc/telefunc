@@ -4,7 +4,7 @@ import NodeServer from './NodeServer.mdx'
 
 You can use Telefunc without a plugin. Put your functions in one object and give the client its type.
 
-> Coming from tRPC? See <Link href="/trpc" />.
+> <Link href="/trpc">Coming from tRPC?</Link>
 
 ## 1. Write your functions{#functions}
 
@@ -44,7 +44,7 @@ Here's a complete Node.js server with Hono.
 
 <NodeServer />
 
-For Express, Bun, Deno and Cloudflare, see <Link href="/Telefunc#runtimes" />. For NestJS, see <Link href="/nestjs" />.
+See <Link href="/Telefunc#runtimes">the setup for Express, Bun, Deno and Cloudflare Workers</Link> or the <Link href="/nestjs">NestJS guide</Link>.
 
 ### Connect your dev server{#proxy}
 
@@ -93,7 +93,6 @@ render(todos) // Buy milk, Buy bread
 | `onNewTodo(text: string)` | `onNewTodo: shield(z.string(), async (text) => { /* ... */ })` |
 | `await onNewTodo(text)` | `await api.onNewTodo(text)` |
 
-Next, <Link href="/authentication">tell your functions who's signed in</Link>.
 
 ## Add-on packages
 
@@ -114,3 +113,5 @@ import '@telefunc/room/client'
 ```
 
 For <Link href="/live">live queries</Link>, you only need `import '@telefunc/live/client'` in `api.ts`.
+
+Next, <Link href="/authentication">tell your functions who's signed in</Link>.

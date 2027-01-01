@@ -37,12 +37,12 @@ See <Link href="/start/object#own-server">a complete server</Link>.
 
 ## Runtimes
 
-| Runtime | Import | Pass to `serve()` | For WebSocket |
+| Runtime | Import | Pass to `telefunc.serve()` | For WebSocket |
 |---|---|---|---|
 | Node.js | `telefunc/node` | `{ request }`, or `{ req, res }` | Nothing to do |
 | Bun | `telefunc/bun` | `{ request, server }` | `Bun.serve({ websocket: telefunc.websocket })` |
 | Deno | `telefunc/deno` | `{ request, info }` | Nothing to do |
-| Cloudflare | `telefunc/cloudflare` | `{ request }` | Export `telefunc.TelefuncDurableObject` |
+| Cloudflare Workers | `telefunc/cloudflare` | `{ request }` | Export `telefunc.TelefuncDurableObject` |
 
 If you run a `node:http` server such as Express on Bun or Deno, use `telefunc/node`.
 
@@ -55,7 +55,7 @@ For <Link href="/getContext">`getContext()`</Link>, pass `context` as an object 
 - `telefunc.serve()` handles one request.
 - `telefunc.installWebSocket(server)` enables WebSocket on a Node.js HTTP server before its first telefunction call. Otherwise that call enables it for you.
 
-## Return
+## `telefunc.serve()` return value{#return}
 
 You can pass every request to `await telefunc.serve()`:
 
@@ -71,7 +71,7 @@ You can pass every request to `await telefunc.serve()`:
 | `telefunctions` | Your functions, if you use Telefunc <Link href="/start/object">without a plugin</Link> |
 | `client` | The <Link href="/createClient#server-side-rendering">`createClient()`</Link> client that calls them directly while your server renders a page |
 
-Cloudflare has <Link href="/stream/cloudflare#configuration">a few more</Link>.
+See the <Link href="/stream/cloudflare#configuration">Cloudflare Workers options</Link>.
 
 ## See also
 

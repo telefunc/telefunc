@@ -18,7 +18,7 @@ test('greets the visitor', async () => {
 
 If your function calls <Link href="/getContext">`getContext()`</Link>, set the context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
-For example, check that <Link href="/permissions#getcontext-wrapping">`onLoad()`</Link> refuses a signed-out request:
+Check that <Link href="/permissions#getcontext-wrapping">`onLoad()`</Link> refuses the call when nobody is signed in.
 
 ```ts
 // TodoList.telefunc.test.ts

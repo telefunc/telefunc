@@ -11,7 +11,7 @@ const steps = [
   },
   {
     isServer: false,
-    title: 'Telefunc sends the name, the arguments and the file',
+    title: 'Telefunc sends the function name, arguments and file path',
     code: 'POST /_telefunc  { "name": "onNewTodo", "args": ["Buy milk"], "file": "/src/TodoList.telefunc.ts" }',
   },
   {

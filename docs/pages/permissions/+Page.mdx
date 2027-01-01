@@ -18,9 +18,9 @@ export async function onDeleteTodo(id: number) {
 }
 ```
 
-<Link href="/Abort">`throw Abort()`</Link> stops the call, and the browser gets an error without details. To set `user`, see <Link href="/authentication" />.
+<Link href="/Abort">`throw Abort()`</Link> stops the call, and the browser gets an error without details. <Link href="/authentication#2-hand-it-to-your-functions">Pass `user` with each request</Link>.
 
-## Check it once for many functions{#getcontext-wrapping}
+## Share a permission check across functions{#getcontext-wrapping}
 
 Put the check into a function of its own:
 
@@ -51,17 +51,8 @@ export async function onLoad() {
 
 ## Tell the page why{#tell-the-page-why}
 
-The value you pass to `Abort()` reaches the browser. Handle it once for all your calls:
+The value you pass to `Abort()` reaches the browser. <Link href="/onAbort">Handle it once for all your calls</Link>.
 
-```ts ts-only
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  if (err.abortValue === 'signed-out') window.location.href = '/login'
-})
-```
 
 ## Streams, rooms and documents{#streams-rooms-and-documents}
 

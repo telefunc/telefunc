@@ -14,7 +14,7 @@ On your server, from `@telefunc/yjs`:
 | `Doc.allow(doc, { read?, edit? })` | Sets the rules for reading and editing. By default, the page can only read. |
 | `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
 
-Opening and closing wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for your store to come back.
+Opening and closing wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for your store to come back.
 
 ## `doc`{#doc}
 

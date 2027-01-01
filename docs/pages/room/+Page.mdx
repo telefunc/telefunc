@@ -1,6 +1,6 @@
 import { Link, RepoLink } from '@gemstack/docpress'
 
-Show who's on a page and let people chat or share their cursors, as in the <Link href="/demos/kanban">Kanban demo</Link>.
+Show who's on a page and let people chat or share their cursors, as in the <Link href="/demos/kanban">Kanban board</Link>.
 
 ## 1. Install it{#install}
 
@@ -93,7 +93,7 @@ A page can do only what `Room.allow()` says. Pass `true`, or a function that dec
 
 ### Join as the signed-in user{#control-who-can-join-and-post}
 
-Check <Link href="/authentication">who can see the room</Link> before you return it. Join on the server to give each participant a trusted `identity`:
+Check <Link href="/permissions">who can see the room</Link> before you return it. Join on the server to give each participant a trusted `identity`:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -112,7 +112,7 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-We left out `meta` and `join`, so the page can't change its name or join again. See all <Link href="/room-methods#room-allow-permissions">permissions</Link>.
+Without `meta` and `join`, the page can't change its name or join again. See all <Link href="/room-methods#room-allow-permissions">permissions</Link>.
 
 ## Send a private message
 
@@ -131,7 +131,7 @@ if (other) {
 }
 ```
 
-Without `ack: true` you get a receipt. If nobody answers, `send()` throws: see <Link href="/errors#roomerror">`RoomError`</Link>.
+If nobody answers in time, `send()` throws a <Link href="/errors#roomerror">`RoomError`</Link>.
 
 ## Send from the server
 

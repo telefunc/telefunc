@@ -20,7 +20,7 @@ export async function getUser(headers: Headers) {
 
 ## 2. Pass it to your functions{#2-hand-it-to-your-functions}
 
-Wrap your requests in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. Start from the handler in <Link href="/start" />:
+Wrap <Link href="/start#set-it-up">your request handler</Link> in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
 <Tabs choice={'frameworks'} />
 
@@ -246,7 +246,7 @@ See <Link href="/permissions#getcontext-wrapping">how to use `getSignedInUser()`
 Better Auth sets the session cookie on its own route. Use <Link href="/onAbort">`onAbort()`</Link> to handle signed-out calls in one place:
 
 ```ts ts-only
-// signedOut.ts
+// onAbort.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'

@@ -17,7 +17,7 @@ export async function onLoad() {
 }
 ```
 
-## Provide
+## Provide context{#provide}
 
 Wrap each request in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
@@ -28,7 +28,7 @@ Wrap each request in <Link href="/provideTelefuncContext">`provideTelefuncContex
 const response = await provideTelefuncContext({ user }, () => telefunc.serve({ request }))
 ```
 
-To get the current user in your framework, see <Link href="/authentication" />.
+See <Link href="/authentication">how to find the signed-in user in your framework</Link>.
 
 ## Types{#typescript}
 
@@ -122,7 +122,7 @@ const { abort, onClose } = getContext()
 onClose(onBan(user.id, () => abort('banned'))) // [!code highlight]
 ```
 
-On the page, `room.onClose(err)` gets an `Abort` with `'banned'` in `err.abortValue`.
+On the page, the `room.onClose()` callback receives an `Abort` with `'banned'` in `err.abortValue`.
 
 ## See also
 

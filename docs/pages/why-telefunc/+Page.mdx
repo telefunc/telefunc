@@ -29,7 +29,7 @@ A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and
 
 Your code writes to Postgres, SQLite or Cloudflare D1, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
 
-There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where it is.
+There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where you have it.
 
 </WithPicture>
 
@@ -37,7 +37,7 @@ There's no lock-in. Telefunc is an MIT-licensed library in your app, and your da
 
 <WithPicture picture={lessToWrite}>
 
-A button that saves a todo takes 14 lines with Telefunc, and 33 with a Next.js route and Zod.
+A button that saves a to-do takes 14 lines with Telefunc, and 33 with a Next.js route and Zod.
 
 When a phone loses its connection for a few seconds in a tunnel, it gets what it missed once it's back. Your agent doesn't write a line for that.
 
@@ -49,7 +49,7 @@ When a phone loses its connection for a few seconds in a tunnel, it gets what it
 
 Anyone can open the browser's console and call your functions with whatever they like. An agent forgets that now and then, and so do people.
 
-Where your code says `text: string`, a `42` never reaches your function. In a room or a document, no page can write until you allow it.
+By default, Telefunc's plugin rejects `42` for `text: string` before your function runs. In a room or a document, no page can write until you allow it.
 
 </WithPicture>
 
@@ -57,7 +57,7 @@ Where your code says `text: string`, a `42` never reaches your function. In a ro
 
 <div className="named">
 
-**<Link href="/demos/kanban">A task board</Link>** Move a card, and it moves on every screen.
+**<Link href="/demos/kanban">Kanban board</Link>** Move a card, and it moves on every screen.
 
 **<Link href="/demos/drawing-game">A drawing game</Link>** One of you draws, and the others guess the word.
 

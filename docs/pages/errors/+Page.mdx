@@ -19,13 +19,13 @@ What `await onNewTodo()` throws in the browser. Import the classes from `telefun
 
 `send()` and `publish()` throw these, and `onClose(err)` gets the ones that close the channel. After a normal `close()`, `err` is `null`.
 
-| Error | When | What to do |
-|---|---|---|
-| `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Read `err.abortValue` |
-| `NetworkError` | The page was <Link href="/delivery#reconnection">away too long</Link>. `err.isChannel` is `true`. | Call the telefunction again |
-| `ChannelClosedError` | You sent on a closed channel | Call the telefunction again |
-| `ChannelOverflowError` from `send()` or `publish()` | You send faster than the other side reads. Only this message failed, and the channel stays open. | Await each `send()` |
-| `ChannelOverflowError` in `onClose()` | A page fell too far behind a broadcast | Subscribe again, or send with `lossy: true` |
+| Error | When |
+|---|---|
+| `Abort` | Either side called `abort(value)`, or a callback threw an `Abort`. The value is in `err.abortValue`. |
+| `NetworkError` | The page was <Link href="/delivery#reconnection">away too long</Link>. Call the telefunction again. `err.isChannel` is `true`. |
+| `ChannelClosedError` | You sent on a closed channel. Call the telefunction again. |
+| `ChannelOverflowError` | You send faster than the other side reads. Await each `send()`. Only this message failed, and the channel stays open. |
+| `ChannelOverflowError` in `onClose()` | A page fell too far behind a broadcast. Subscribe again, or send with `lossy: true`. |
 
 ## `BackendError`{#backenderror}
 

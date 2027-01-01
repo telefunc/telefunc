@@ -27,7 +27,7 @@ import { OrdersService } from './orders.service.js'
 export class AppModule {}
 ```
 
-Pass the service to your telefunctions. Use <Link href="/shield">`shield()`</Link> to check arguments and `getSignedInUser()` to get the customer. Put `auth.ts` and `getSignedInUser.ts` from <Link href="/authentication" /> in `server/src/`:
+Put <Link href="/authentication">`auth.ts` and `getSignedInUser.ts`</Link> in `server/src/` and pass `OrdersService` to your telefunctions.
 
 ```ts ts-only
 // server/src/telefunctions.ts
@@ -78,7 +78,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
 })
 ```
 
-<Link href="/Telefunc">`telefunc.serve()`</Link> handles Telefunc calls. Other requests go to your NestJS routes. Connect `getUser()` to <Link href="/authentication#sign-people-in">your login</Link> to pass the signed-in user through <Link href="/getContext">context</Link>.
+<Link href="/Telefunc">`telefunc.serve()`</Link> handles Telefunc calls. Other requests go to your NestJS routes.
 
 ## 4. Call them from your frontend{#client}
 
@@ -97,7 +97,7 @@ const order = await api.onNewOrder('product-xyz', 3)
 
 ## If your server is on another domain{#different-domain}
 
-Pass its URL and send the login cookie with each request:
+Pass its URL and send the session cookie with each request:
 
 ```ts ts-only
 // client/src/orders.ts

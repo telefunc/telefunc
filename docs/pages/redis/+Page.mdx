@@ -81,7 +81,7 @@ Connect with `redis://telefunc:your-password@localhost:6379` and pass the same p
 
 ## When Redis is away{#errors}
 
-Room calls and broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Redis to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves.
+Room calls and broadcasts wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for Redis to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves.
 
 If Redis restarts without persistence, it loses its rooms, and `room.onClose()` runs.
 
@@ -93,4 +93,4 @@ If Redis restarts without persistence, it loses its rooms, and `room.onClose()` 
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/delivery">Delivery guarantees</Link>
+- <Link href="/delivery" />

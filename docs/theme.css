@@ -187,9 +187,13 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   }
 }
 
-/* No word stands alone in the last line */
+/* No word stands alone in the last line. Chrome ignores it around code with a cloned box. */
 .doc-page .page-content :is(p, li) {
   text-wrap: pretty;
+}
+.doc-page .page-content :is(p, li) code {
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
 }
 
 /* A name in a table stays whole. A table that needs more room than a phone has scrolls by itself. */
@@ -214,33 +218,47 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   }
 }
 
-/* Settings: on a phone, each has its name and default in one line, and what it does below */
+/* On a phone, a setting or a method has its name in one line, and what it does below */
 @media (max-width: 640px) {
-  .doc-page .settings table {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3)))) {
     overflow: visible;
     background: none;
   }
-  .doc-page .settings thead {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    thead {
     position: absolute;
     clip-path: inset(50%);
   }
-  .doc-page .settings tbody {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    tbody {
     display: block;
   }
-  .doc-page .settings tr {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    tr {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: auto 1fr;
     gap: 6px 12px;
     padding: 14px 0;
     border-bottom: 1px solid var(--line);
   }
-  .doc-page .settings :is(td, td:last-child) {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    :is(td, td:last-child) {
     min-width: 0;
     padding: 0;
     border: 0;
   }
-  .doc-page .settings td:last-child {
+  .doc-page
+    :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
+    td:last-child {
     grid-column: 1 / -1;
+  }
+  .doc-page .page-content td:first-child {
+    font-weight: 600;
   }
 }
 

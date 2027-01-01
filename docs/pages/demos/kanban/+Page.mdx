@@ -5,7 +5,7 @@ Move a card, and everyone who has this board open sees it move. This is a real a
 
 <LiveDemo demo="kanban" />
 
-Press **Share**, and open the link on your phone or in a second tab: your cursor shows up there. Then open the same card on both, and type.
+Move your cursor and watch it appear on the other screen. Then open the same card on both screens and type.
 
 ## How it's made
 
@@ -133,7 +133,7 @@ Open `http://localhost:3000` in two tabs. The database and its first cards are s
 
 1. Replace the `tasks` table with your own data.
 2. Change the query in `getTasks`, and keep `.live()` at the end.
-3. Say who's signed in with <Link href="/Telefunc">`context`</Link>, and check it at the top of each function.
+3. Pass the signed-in user in the <Link href="/stream/cloudflare#context">Worker's `context` function</Link> and check permissions in each telefunction.
 4. Keep `joinBoard` for the cursors and `openTask` for the shared text, or leave them out. Each works without the others.
 
 When it's ready, <RepoLink path="/examples/kanban-board" text="the example’s readme" /> shows how to put it online.

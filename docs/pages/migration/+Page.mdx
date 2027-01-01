@@ -41,4 +41,4 @@ export const onRename = shield(t.number, t.string, async (id, text) => { // [!co
 }) // [!code ++]
 ```
 
-In `.telefunc.ts` files, remove it and give each argument a type: <Link href="/shield">your types are enough</Link>.
+In `.telefunc.ts` files, <Link href="/shield#typescript-automatic">type each argument</Link>. Remove `shield()` only if the types cover every rule.

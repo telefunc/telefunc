@@ -8,7 +8,7 @@ To open your first room, follow the <Link href="/room">Rooms guide</Link>.
 
 Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
 
-If your server loses its connection to the store, room calls wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for it to come back.
+If your server loses its connection to the store, room calls wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for it to come back.
 
 | Method | Description |
 |---|---|
@@ -35,7 +35,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Returns your participant. Set `selfDelivery: false` to skip your own publishes. |
-| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
+| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user ID, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`. The callback gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |

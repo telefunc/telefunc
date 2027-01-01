@@ -171,7 +171,7 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 
 ## Live queries
 
-<Link href="/live">Live queries</Link> reach every Worker without Redis or sticky sessions. For D1, choose **Cloudflare D1** in <Link href="/live#wrap-your-database">the setup</Link>.
+<Link href="/live">Live queries</Link> reach every Worker without Redis or sticky sessions. For D1, select **Cloudflare D1** at the <Link href="/live">top of the guide</Link>.
 
 For Postgres, [connect through Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and turn off its [cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which would return old rows:
 
@@ -213,11 +213,7 @@ Each region then has 4, and Telefunc spreads the people over them. Cloudflare [b
 
 With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North America gets three. Include `locationFallback` (by default `weur`) in the map: it takes the people from all other regions.
 
-## Delivery guarantees
-
-See <Link href="/delivery">what arrives, and when</Link>, and <Link href="/broadcast-config">how long a Durable Object keeps messages</Link>.
-
-## Configuration
+## Options{#configuration}
 
 <div className="settings">
 
@@ -239,4 +235,5 @@ Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/worker
 ## See also
 
 - <Link href="/Telefunc" />
-- <Link href="/room" />
+- <Link href="/delivery" />
+- <Link href="/broadcast-config" />

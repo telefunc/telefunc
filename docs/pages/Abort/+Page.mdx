@@ -61,10 +61,10 @@ Room.allow(room, {
 })
 ```
 
-On the page, `room.onClose(err)` gets the `Abort`. The same goes for channels and documents, and for your participant's `me.onLeave(err)`. Everyone else stays connected.
+On the page, the `room.onClose()` and `me.onLeave()` callbacks receive the `Abort`. So do the `onClose()` callbacks for channels and documents. Everyone else stays connected.
 
 To do it from somewhere else on your server, such as an admin's click, use <Link href="/getContext#abort">`getContext().abort(value)`</Link>.
 
 ## See also
 
-- <Link href="/permissions#getcontext-wrapping">Check permissions once for many functions</Link>
+- <Link href="/permissions#getcontext-wrapping">Share a permission check across functions</Link>

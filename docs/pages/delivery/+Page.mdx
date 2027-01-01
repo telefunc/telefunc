@@ -5,7 +5,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 <Checks>
 
-- **Nothing lost when a connection drops** — a page that comes back gets what it missed.
+- **Nothing lost when a connection drops** — a page that comes back within a minute gets what it missed.
 - **Nothing twice** — it skips what it already had.
 - **In order** — everyone sees the messages of a key or a room in the same order.
 
@@ -15,7 +15,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 ## A page goes offline{#reconnection}
 
-It has <Link href="/channel-config">a minute</Link> to come back. After that, its channels close with a `NetworkError`. Call the telefunction again to open new ones.
+It has <Link href="/channel-config">a minute</Link> to come back, and you can change that. Then its channels close with a `NetworkError`. Call the telefunction again to open new ones.
 
 ## Your server restarts
 

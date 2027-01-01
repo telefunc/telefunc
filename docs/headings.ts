@@ -130,7 +130,7 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Stream',
+    title: 'Streams',
     url: '/stream',
   },
   {
@@ -237,7 +237,7 @@ const headings = [
   },
   {
     level: 4,
-    title: 'Server Middleware',
+    title: 'Server middleware',
   },
   {
     level: 2,
@@ -426,7 +426,7 @@ function migrations() {
   return (
     [
       {
-        title: '`provideTelefuncContext()` Migration',
+        title: '`provideTelefuncContext()` migration',
         url: '/migration/provideTelefuncContext',
       },
     ] as const

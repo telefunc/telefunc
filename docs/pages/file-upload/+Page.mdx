@@ -37,7 +37,7 @@ With `file.stream()`, your server saves each part as it arrives. For a small fil
 Pass a <Link href="/stream#callback">callback</Link> to tell the page how many bytes you've saved:
 
 ```ts ts-only
-// Upload.telefunc.ts
+// FileUpload.telefunc.ts
 // Environment: server
 
 export async function onUpload(file: File, onProgress: (bytes: number) => void) {
@@ -52,7 +52,7 @@ export async function onUpload(file: File, onProgress: (bytes: number) => void) 
 ```
 
 ```ts ts-only
-// Upload.ts
+// FileUpload.ts
 // Environment: client
 
 await onUpload(file, (saved) => showProgress(saved, file.size))

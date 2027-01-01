@@ -23,7 +23,7 @@ export const api = createClient<Telefunctions>()
 
 import { api } from './api'
 
-const todos = await api.onNewTodo('Buy milk')
+const todos = await api.onNewTodo('Buy bread')
 render(todos)
 ```
 
@@ -62,7 +62,7 @@ export const api = createClient<Telefunctions>({
 
 > In <Link href="/react-native">React Native</Link>, pass the full URL of your server.
 
-## Server-side rendering
+## Server rendering{#server-side-rendering}
 
 Share `api` with your server and pass it to `new Telefunc()`:
 
@@ -87,7 +87,7 @@ When you render a page, give the call its <Link href="/provideTelefuncContext">c
 const todos = await provideTelefuncContext({ user }, () => api.onLoad())
 ```
 
-On your server, `api.onLoad()` runs directly, without HTTP or JSON serialization. In the browser it calls your server over HTTP. Either way, <Link href="/shield">`shield()`</Link> checks the arguments and <Link href="/getContext">`getContext()`</Link> gives you the user.
+On your server, `api.onLoad()` runs directly without HTTP or JSON serialization. In the browser it calls your server over HTTP.
 
 > For a client you bind to your server, use a pathname such as `'/_telefunc'`.
 
@@ -132,7 +132,7 @@ Set up the binding in `wrangler.jsonc`:
 }
 ```
 
-## Several servers
+## Several clients{#several-servers}
 
 Create one client per server. Each has its own URL, headers and `fetch`. You can also serve two sets of telefunctions on the same server. Route each path to its own <Link href="/Telefunc">`Telefunc` instance</Link>:
 
