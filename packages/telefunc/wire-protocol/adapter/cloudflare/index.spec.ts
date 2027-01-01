@@ -148,6 +148,7 @@ describe('cloudflare adapter entrypoint', () => {
     const { get, fetch } = exportDurableObject()
     const tf = new Telefunc()
     const request = new Request(`https://telefunc.test/_telefunc?session=my-token&home=oc&wire=${WIRE_VERSION}`, {
+      method: 'POST',
       headers: { 'x-telefunc-request': 'txt', 'x-telefunc-server-hello': '{}' },
     })
 
@@ -184,6 +185,7 @@ describe('cloudflare adapter entrypoint', () => {
     await expect(
       tf.serve({
         request: new Request(`https://telefunc.test/_telefunc?wire=${WIRE_VERSION}`, {
+          method: 'POST',
           headers: { 'x-telefunc-request': 'txt' },
         }),
       }),
@@ -207,6 +209,7 @@ describe('cloudflare adapter entrypoint', () => {
 
     await tf.serve({
       request: new Request(`https://telefunc.test/_telefunc?wire=${WIRE_VERSION}`, {
+        method: 'POST',
         headers: { 'x-telefunc-request': 'txt' },
       }),
     })
