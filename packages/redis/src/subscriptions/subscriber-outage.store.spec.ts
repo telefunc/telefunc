@@ -831,6 +831,22 @@ console.log((await Room.join(id)).id)`,
 // Hold replies until the subscriber sees even the large frame. A short command timeout would retry it sooner.
 describe.runIf(runs)('a broadcast whose command connection drops', () => {
   for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: a room call waits only until reconnectTimeout for a store that connects but isn't ready`, async () => {
+      const { command, admin, host } = await rows.reached(store)
+      onTestFinished(() => {
+        config.broadcast = {}
+        command.flow('toClient')
+        admin.disconnect()
+      })
+      await Room.create(`unready-${i}`)
+      config.broadcast = { reconnectTimeout: 500 }
+      command.hold('toClient')
+      command.to(host)
+      await command.until(() => command.waiting('toClient'))
+      await expect(Room.get(`unready-${i}`)).rejects.toMatchObject({ code: 'unreachable' })
+      await expect(Room.publish(`unready-${i}`, 'hello')).rejects.toMatchObject({ code: 'unreachable' })
+    }, 20_000)
+
     it(`${store.name}: a publish whose answer is lost after it ran reaches subscribers once`, async () => {
       const { command, admin, host } = await rows.reached(store)
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})

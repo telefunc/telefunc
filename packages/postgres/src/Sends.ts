@@ -140,9 +140,8 @@ class Sends {
         this.expire(outage, error)
         // Postgres may have committed the statement. Only the same batch number can recover its answers.
         unanswered ??= error
-        const until = Math.min(...batch.map((item) => item.until ?? outage.expiresAt(item.madeAt)))
-        const left = until - performance.now()
-        if (left <= 0) throw unanswered
+        const left = this.expireSent(batch, outage, unanswered)
+        if (left === Infinity) throw unanswered
         await sleep(Math.min(outage.nextDelay(), left))
       }
     }
@@ -154,6 +153,18 @@ class Sends {
     this.waiting.unshift(...batch)
     const left = this.expire(outage, error)
     if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
+  }
+
+  /** Rejects the messages of an unanswered statement whose time is up. Returns how long the next one has. */
+  private expireSent(batch: Waiting[], outage: Outage, error: BackendError): number {
+    const now = performance.now()
+    let next = Infinity
+    for (const item of batch) {
+      const until = item.until ?? outage.expiresAt(item.madeAt)
+      if (until > now) next = Math.min(next, until)
+      else item.answer.reject(error)
+    }
+    return next - now
   }
 
   private expire(outage: Outage, error: BackendError): number {

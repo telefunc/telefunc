@@ -2,7 +2,7 @@ export { roomStatics }
 export type { ParticipantInfo }
 
 import { assert, assertUsage } from '../utils/assert.js'
-import { isObject } from 'telefunc/__internal'
+import { BackendError, NotRunError, isObject } from 'telefunc/__internal'
 import { getRoomPlane } from '../backend/plane.js'
 import { DIRECTORY_PAGE_SIZE, type DirectoryEntry, type RoomHead } from '../backend/contract.js'
 import type { RoomStore } from '../backend/RoomStore.js'
@@ -385,12 +385,18 @@ async function sendToParticipant(
     }
     const receipts: RoomSendReceipt[] = []
     // Each send goes on after another failed, so the failure is told once every one settled.
-    await eachInFlight(members, async (member) => {
-      const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
-      // A tab that left since the user's tabs were read is skipped: the
-      // others still get the message.
-      if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
-    })
+    try {
+      await eachInFlight(members, async (member) => {
+        const commit = await sendDm(store, incarnation, member.id, dms.of(member.id))
+        // A tab that left since the user's tabs were read is skipped: the
+        // others still get the message.
+        if (commit.kind !== 'gone') receipts.push(deliveredOrThrow(id, commit))
+      })
+    } catch (error) {
+      if (!receipts.length || !(error instanceof NotRunError)) throw error
+      const sent = 'The message went out to another tab of the user: sending it again can deliver it twice.'
+      throw new BackendError({ code: error.code, message: `${sent} ${error.message}` })
+    }
     return receipts
   }
   return await store.send(id, { bytes: () => encodeRoomRecord(message).byteLength, step, send })

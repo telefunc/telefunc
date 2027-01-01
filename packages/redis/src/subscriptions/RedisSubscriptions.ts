@@ -568,6 +568,7 @@ class RedisSubscriptions {
     let starts: Starts | null
     let loss: Loss | null = null
     try {
+      if (!this.connection.isReady) await this.connection.nextReady()
       starts = await ordering()
       // A resume delivers what the starts count that reached this connection. A frame
       // published just before the read can still be on its way, and the acknowledgment

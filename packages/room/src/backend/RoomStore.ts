@@ -140,9 +140,7 @@ class RoomStore {
 
   compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext) {
     assertHeadNextWellFormed(next)
-    const exchange = () => this.driver.compareExchangeHead(roomId, expected, next)
-    if (expected.form === 'finalize') return this.run('once', exchange)
-    return this.run('write', exchange)
+    return this.run('write', () => this.driver.compareExchangeHead(roomId, expected, next))
   }
 
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange) {
@@ -154,9 +152,11 @@ class RoomStore {
     return this.run('write', () => this.driver.checkIn(...args))
   }
 
-  // The transport can repeat a message with the same id. A second commit here would give it a new one.
+  // The driver repeats messages itself. Only a refused close goes again here.
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions) {
-    const result = await this.run('once', () => this.driver.commitLane(target, payload, opts, this.until))
+    let kind: 'write' | 'once' = 'once'
+    if (opts?.closingLease !== undefined) kind = 'write'
+    const result = await this.run(kind, () => this.driver.commitLane(target, payload, opts, this.until))
     if (result.kind === 'accepted') assertDriverOrdering(result)
     return result
   }

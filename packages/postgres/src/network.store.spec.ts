@@ -98,11 +98,16 @@ for (const { host, version } of stores) {
         config.broadcast = { reconnectTimeout: 200 }
         proxy.hold('toClient')
         const sent = server.publish(route, 'held')
+        const room = { name: 'chat', channels: ['chat'], kind: 'text' as const, lossy: false }
+        const later = server.sends.send(room, 'later', true, performance.now() + 10_000)
         await proxy.until(() => proxy.waiting('toClient'))
         proxy.to('')
         await expect(sent).rejects.toMatchObject({
           message: expect.stringContaining('The message may have been sent:'),
         })
+        proxy.to(host, 5432)
+        proxy.flow('toClient')
+        await expect(later).resolves.toHaveProperty('seq')
       } finally {
         proxy.close()
       }
