@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../constants.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Links } from './Links.js'
 import type { HttpResponse } from '../../../node/server/runTelefunc.js'
@@ -146,7 +147,7 @@ describe('cloudflare adapter entrypoint', () => {
   it('routes by the home its page names and forwards routing headers', async () => {
     const { get, fetch } = exportDurableObject()
     const tf = new Telefunc()
-    const request = new Request('https://telefunc.test/_telefunc?session=my-token&home=oc', {
+    const request = new Request(`https://telefunc.test/_telefunc?session=my-token&home=oc&wire=${WIRE_VERSION}`, {
       headers: { 'x-telefunc-request': 'txt', 'x-telefunc-server-hello': '{}' },
     })
 
@@ -182,7 +183,9 @@ describe('cloudflare adapter entrypoint', () => {
 
     await expect(
       tf.serve({
-        request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
+        request: new Request(`https://telefunc.test/_telefunc?wire=${WIRE_VERSION}`, {
+          headers: { 'x-telefunc-request': 'txt' },
+        }),
       }),
     ).rejects.toThrow('Cloudflare doesn\'t know the Durable Object "TelefuncDurableObject"')
   })
@@ -203,7 +206,9 @@ describe('cloudflare adapter entrypoint', () => {
     const tf = new Telefunc({ jurisdiction: 'eu' })
 
     await tf.serve({
-      request: new Request('https://telefunc.test/_telefunc', { headers: { 'x-telefunc-request': 'txt' } }),
+      request: new Request(`https://telefunc.test/_telefunc?wire=${WIRE_VERSION}`, {
+        headers: { 'x-telefunc-request': 'txt' },
+      }),
     })
 
     expect(jurisdiction).toHaveBeenCalledWith('eu')

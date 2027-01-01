@@ -2,12 +2,10 @@ export { handleChannelLeaveRequest }
 
 import type { Readable } from 'node:stream'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
-import { STATUS_CODE_WIRE_VERSION } from '../../constants.js'
-import { WIRE_VERSION_REFUSAL, type Refusal } from '../../refusal.js'
+import type { Refusal } from '../../refusal.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
 import { LEAVE_MAX_BYTES, parseJsonPayload, parseLeavePayload } from '../../wire/payloads.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
-import { namesWireVersion } from '../../wire/requestKind.js'
 import { getChannelMux } from './ChannelMux.js'
 import { okResponse, refuse, type ChannelHttpResponse } from './channelHttpResponse.js'
 
@@ -21,7 +19,6 @@ async function handleChannelLeaveRequest(
   request: Request,
   readable: Readable | undefined,
 ): Promise<ChannelHttpResponse> {
-  if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
   const source = readable ?? request.body
   if (!source) return refuse(UNREADABLE_LEAVE)
   const mux = getChannelMux()

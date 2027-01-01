@@ -2,6 +2,7 @@
 // of its own in context, as the Cloudflare adapter's session scope does. A `.live()` query on Deno, where telefunc's
 // context is gone after the telefunction's first `await`. And a `.live()` query whose `Live` a call drops.
 
+import { WIRE_VERSION } from '../../../telefunc/dist/wire-protocol/constants.js'
 import assert from 'node:assert'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -305,7 +306,7 @@ describe('a `.live()` query whose client leaves while the broker opens its liste
     const requests: WeakRef<Request>[] = []
     // In a function of its own: the test's frame doesn't hold the request.
     const call = (client: AbortController) => {
-      const request = new Request('http://localhost/_telefunc', {
+      const request = new Request(`http://localhost/_telefunc?wire=${WIRE_VERSION}`, {
         method: 'POST',
         headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
         body: JSON.stringify({ name: 'rows', args: [] }),
@@ -362,7 +363,7 @@ describe('a `.live()` query whose client leaves while the ORM still returns its 
       },
     }
     const client = new AbortController()
-    const request = new Request('http://localhost/_telefunc', {
+    const request = new Request(`http://localhost/_telefunc?wire=${WIRE_VERSION}`, {
       method: 'POST',
       headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
       body: JSON.stringify({ name: 'rows', args: [] }),

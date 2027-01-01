@@ -79,7 +79,7 @@ const OVER_BACKLOG = WIRE_RECV_BACKLOG_BASE_FRAMES + 2 * CREDIT_MSG_WINDOW_MAX +
 
 /** Attaches `onChannelPair()`'s two channels at indexes 0 and 1 on a raw test WebSocket. */
 async function openChannelPair() {
-  const call = await fetch(`${getServerUrl()}/_telefunc`, {
+  const call = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/pages/channel/MaxMemory.telefunc.ts', name: 'onChannelPair', args: [] }),

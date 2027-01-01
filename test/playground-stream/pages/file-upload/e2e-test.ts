@@ -1,5 +1,6 @@
 export { testFileUpload }
 
+import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult } from '../../e2e-utils'
 import type { LaneView } from '../../lane'
@@ -35,7 +36,7 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
       bodies.map(
         ({ kind, body }) =>
           new Promise<{ status: number; text: string; socket: unknown }>((resolve, reject) => {
-            const req = request(`${getServerUrl()}/_telefunc`, {
+            const req = request(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
               method: 'POST',
               agent,
               headers: { 'x-telefunc-request': kind, 'content-length': body.byteLength },
@@ -60,7 +61,7 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
 async function post(kind: 'bin' | 'txt', body: BodyInit, cookie?: string) {
   const headers: Record<string, string> = { 'x-telefunc-request': kind }
   if (cookie !== undefined) headers.cookie = cookie
-  const response = await fetch(`${getServerUrl()}/_telefunc`, { method: 'POST', headers, body })
+  const response = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, { method: 'POST', headers, body })
   return {
     status: response.status,
     text: await response.text(),
@@ -400,7 +401,7 @@ function testFileUpload(lane: LaneView) {
     test('file upload: 413 on a 2 GiB metadata length before the body arrives', async () => {
       const started = Date.now()
       const status = await new Promise<number>((resolve, reject) => {
-        const url = `${getServerUrl()}/_telefunc`
+        const url = `${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`
         const options = { method: 'POST', headers: { 'x-telefunc-request': 'bin' } }
         const req = url.startsWith('https:')
           ? requestOverTls(url, { ...options, rejectUnauthorized: false })

@@ -8,6 +8,7 @@
 // commit from abort. The paired sse-only run is the control: no `/_telefunc` WebSocket may ever open.
 export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
+import { WIRE_VERSION_REFUSAL } from '../../../../packages/telefunc/wire-protocol/refusal'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, getResult, holdTelefuncFin } from '../../e2e-utils'
@@ -290,19 +291,20 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
         ws.onclose = (event) => resolve({ code: event.code, reason: event.reason })
         ws.onerror = () => reject(new Error('The WebSocket failed before it closed'))
       })
-      expect(closed).deep.equal({ code: 4001, reason: 'reload the page' })
+      expect(closed).deep.equal({ code: 4001, reason: WIRE_VERSION_REFUSAL.reason })
     })
-  if (transports.includes('sse'))
-    test('a page on another wire version is told to reload: its SSE request is refused `reload`', async () => {
-      const resp = await fetch(`${getServerUrl()}/_telefunc?_telefunc=sse&wire=${OLD_WIRE_VERSION}`, {
+  for (const kind of ['txt', 'bin', 'sse']) {
+    test(`a page on another wire version is told to reload before the server reads its ${kind} request`, async () => {
+      const resp = await fetch(`${getServerUrl()}/_telefunc?_telefunc=${kind}&wire=${OLD_WIRE_VERSION}`, {
         method: 'POST',
-        headers: { 'x-telefunc-request': 'sse' },
+        headers: { 'x-telefunc-request': kind },
         body: new Uint8Array(4),
       })
       expect(resp.status).toBe(409)
       expect(resp.headers.get('content-type')).toMatch(/^text\/vnd\.telefunc\.refusal; kind=reload;/)
-      expect(await resp.text()).toBe('The server runs another wire version: reload the page.')
+      expect(await resp.text()).toBe(WIRE_VERSION_REFUSAL.reason)
     })
+  }
   if (transports.includes('ws'))
     test('WebSocket upgrades with forged or odd Origin headers are all refused, and the log stays bounded', async () => {
       const origins = [

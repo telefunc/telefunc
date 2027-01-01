@@ -17,6 +17,7 @@ import {
   REQUEST_KIND_HEADER,
   isTelefuncHttpRequest,
 } from '../../wire-protocol/wire/requestKind.js'
+import { STATUS_CODE_WIRE_VERSION } from '../../wire-protocol/constants.js'
 import { holdUploadResponse } from '../../workarounds/denoUploadResponseHold.js'
 import { assertTelefunctions, type Telefunctions } from './runTelefunc/telefunctions.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
@@ -107,9 +108,10 @@ async function runRequest(
   try {
     const context = composeContext(await resolveContext(httpRequest.context, httpRequestResolved.request))
     const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
-    // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
+    // An HTTP/1.1 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
     const { readable } = httpRequestResolved
-    if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
+    const refused = httpResponse.statusCode === 400 || httpResponse.statusCode === STATUS_CODE_WIRE_VERSION
+    if (refused && readable && isHttp1Request(readable) && !readable.readableEnded) {
       httpResponse.headers.push(['Connection', 'close'])
     }
     return httpResponse

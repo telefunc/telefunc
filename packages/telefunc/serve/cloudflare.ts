@@ -44,12 +44,7 @@ import {
   type ServerEnd,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
-import {
-  REQUEST_KIND,
-  getRequestKind,
-  isChannelRequestKind,
-  namesWireVersion,
-} from '../wire-protocol/wire/requestKind.js'
+import { REQUEST_KIND, getRequestKind } from '../wire-protocol/wire/requestKind.js'
 import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
@@ -376,7 +371,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           headers: { 'Content-Type': refusalContentType(REQUEST_KIND_REFUSAL) },
         })
       }
-      if (requestKind !== null && isChannelRequestKind(requestKind) && !namesWireVersion(request)) {
+      if (requestKind === REQUEST_KIND.WRONG_VERSION) {
         return new Response(WIRE_VERSION_REFUSAL.reason, {
           status: STATUS_CODE_WIRE_VERSION,
           headers: { 'Content-Type': refusalContentType(WIRE_VERSION_REFUSAL) },

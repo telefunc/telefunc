@@ -8,6 +8,7 @@ export {
   SHORT_RECONNECT,
 }
 
+import { WIRE_VERSION_REFUSAL, refusalContentType } from '../../../../packages/telefunc/wire-protocol/refusal'
 import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Page, Request, Response, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, withPacedLink, getResult, countConnections, defined, withRoute } from '../../e2e-utils'
@@ -1652,9 +1653,8 @@ function testSseRefusals(lane: LaneView) {
               ? { status: 409, contentType: 'text/plain', body: 'Conflict' }
               : {
                   status: 409,
-                  contentType:
-                    'text/vnd.telefunc.refusal; kind=reload; reason="The server runs another wire version: reload the page."',
-                  body: 'The server runs another wire version: reload the page.',
+                  contentType: refusalContentType(WIRE_VERSION_REFUSAL),
+                  body: WIRE_VERSION_REFUSAL.reason,
                 },
           )
         }
@@ -1665,7 +1665,7 @@ function testSseRefusals(lane: LaneView) {
             expect(await countedOf(id)).deep.equal(['past a plain 409'])
           } else {
             void sendCounted('refused with a marked 409')
-            expect(await countedEnd()).toMatch(/server was updated since this page loaded/)
+            expect(await countedEnd()).toContain(WIRE_VERSION_REFUSAL.reason)
             expect(refused).toBe(1)
           }
         })
@@ -1757,14 +1757,13 @@ function testSseRecoveryRefused() {
       answers.push(409)
       await route.fulfill({
         status: 409,
-        contentType:
-          'text/vnd.telefunc.refusal; kind=reload; reason="The server runs another wire version: reload the page."',
-        body: 'The server runs another wire version: reload the page.',
+        contentType: refusalContentType(WIRE_VERSION_REFUSAL),
+        body: WIRE_VERSION_REFUSAL.reason,
       })
     }
     await withRoute(isSseUrl, badGatewayThenUpdated, async () => {
       await cutWire()
-      expect(await countedEnd()).toMatch(/server was updated since this page loaded/)
+      expect(await countedEnd()).toContain(WIRE_VERSION_REFUSAL.reason)
       expect(answers.slice(0, 2)).deep.equal([502, 409])
     })
     expectLog('the server responded with a status of 502', { filter: (log) => log.logSource === 'Browser Error' })

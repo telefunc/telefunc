@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../wire-protocol/constants.js'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
@@ -25,7 +26,7 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProdu
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
-    url: '/_telefunc',
+    url: `/_telefunc?wire=${WIRE_VERSION}`,
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body: stringify(body),
@@ -216,7 +217,9 @@ describe('createClient()', () => {
 
   it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
     const session = new Session({ url: '/_telefunc?_telefunc=txt&token=a=b&foo=1#top', perCall: true })
-    expect(session.requestUrl('bin')).toBe(`/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}#top`)
+    expect(session.requestUrl('bin')).toBe(
+      `/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}&wire=${WIRE_VERSION}#top`,
+    )
   })
 })
 

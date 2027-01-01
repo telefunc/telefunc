@@ -1,5 +1,6 @@
 export { testFunction }
 
+import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import * as http from 'node:http'
 import * as os from 'node:os'
@@ -161,7 +162,10 @@ function testFunction(lane: LaneView) {
   // Preview only: in development, telefunc logs a GET or HEAD as a malformed request.
   for (const method of isDev ? [] : ['GET', 'HEAD']) {
     test(`function: a ${method} request to /_telefunc gets an answer`, async () => {
-      const response = await fetch(`${getServerUrl()}/_telefunc`, { method, headers: { 'x-telefunc-request': 'txt' } })
+      const response = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
+        method,
+        headers: { 'x-telefunc-request': 'txt' },
+      })
       expect(response.status).toBe(400)
       expect(await response.text()).toBe(method === 'GET' ? 'Malformed Telefunc Request' : '')
     })

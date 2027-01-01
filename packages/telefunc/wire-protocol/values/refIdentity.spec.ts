@@ -16,7 +16,7 @@ import { mimeTypeOf } from '../readAnswer.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
 import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
-import { STREAM_TRANSPORT } from '../constants.js'
+import { STREAM_TRANSPORT, WIRE_VERSION } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
 import type { AbortError } from '../../shared/Abort.js'
 import type {
@@ -661,7 +661,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
         },
       },
     )
-    const request = new Request('http://localhost/_telefunc', {
+    const request = new Request(`http://localhost/_telefunc?wire=${WIRE_VERSION}`, {
       method: 'POST',
       body,
       headers: { 'x-telefunc-request': 'txt' },
@@ -676,7 +676,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       serverConfig: getServerConfig(),
     })
     expect(parsed.isMalformedRequest).toBe(false)
-    if (parsed.isMalformedRequest || parsed.isChannelRequest) throw new Error('expected a telefunction request')
+    if (parsed.isMalformedRequest || parsed.response) throw new Error('expected a telefunction request')
 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()

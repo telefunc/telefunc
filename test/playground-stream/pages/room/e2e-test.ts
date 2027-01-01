@@ -14,6 +14,7 @@ export {
   testRoomStaleRead,
   testRoomListenerContext,
 }
+import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Response, WebSocket } from 'playwright-chromium'
 import { startFaultyLink } from '../../faulty-link'
@@ -1975,7 +1976,7 @@ function testRoomMalformedAnswer() {
 function testRoomListenerContext() {
   test("Room and Broadcast listeners withhold both requests' context", async () => {
     const call = async (name: string, user: string, args: unknown[] = []) => {
-      const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
+      const response = await page.request.post(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
         headers: { 'x-telefunc-request': 'txt', 'x-test-user': user },
         data: { file: '/pages/room/Room.telefunc.ts', name, args },
       })
@@ -2007,7 +2008,7 @@ function testRoomFailingBackend(lane: LaneView) {
   testRoomListenerContext()
 
   test('room: a memory-backed join retains metadata larger than a Redis row', async () => {
-    const response = await page.request.post(`${getServerUrl()}/_telefunc`, {
+    const response = await page.request.post(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
       headers: { 'x-telefunc-request': 'txt' },
       data: { file: '/pages/room/Room.telefunc.ts', name: 'onLargeMemoryJoin', args: [] },
     })

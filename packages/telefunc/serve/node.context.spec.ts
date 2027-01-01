@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../wire-protocol/constants.js'
 import { expect, test, vi } from 'vitest'
 import { Telefunc } from './node.js'
 import { config } from '../node/server/serverConfig.js'
@@ -10,7 +11,7 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProdu
 config.disableNamingConvention = true
 registerTelefunction(async () => getContext<{ user?: string }>().user, 'whoami', '/whoami.telefunc.ts')
 
-function call({ path = '/_telefunc', kind = 'txt', method = 'POST' } = {}): Request {
+function call({ path = `/_telefunc?wire=${WIRE_VERSION}`, kind = 'txt', method = 'POST' } = {}): Request {
   const body = method === 'POST' ? JSON.stringify({ file: '/whoami.telefunc.ts', name: 'whoami', args: [] }) : null
   return new Request(`http://localhost${path}`, { method, headers: { 'x-telefunc-request': kind }, body })
 }

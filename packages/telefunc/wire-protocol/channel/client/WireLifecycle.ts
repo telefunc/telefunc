@@ -8,6 +8,7 @@ import { assert } from '../../../utils/assert.js'
 import { reportUncaught } from '../../../utils/reportUncaught.js'
 import { assertProtocol } from '../../wire/protocolViolation.js'
 import { endCauseOf } from '../endCause.js'
+import { WIRE_VERSION_REFUSAL } from '../../refusal.js'
 import { NetworkError } from '../../../shared/NetworkError.js'
 import {
   CHANNEL_IDLE_TIMEOUT_MS,
@@ -586,7 +587,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     }
     // No reconnect reaches a server that speaks another wire version.
     if (end.kind === 'wrong-wire-version') {
-      const err = new NetworkError('The server was updated since this page loaded: reload the page.', true)
+      const err = new NetworkError(WIRE_VERSION_REFUSAL.reason, true)
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
       this.dispose()
       return

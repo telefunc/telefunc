@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../packages/telefunc/wire-protocol/constants'
 import { expect, fetch, getServerUrl, test } from '@brillout/test-e2e'
 import { upgradeStatus } from '../utils'
 import { runPreview } from './previewTest'
@@ -9,7 +10,7 @@ test("the server's first request, a WebSocket handshake, is refused as `config.c
 })
 
 test('telefunction call, at a URL of the app', async () => {
-  const response = await fetch(getServerUrl() + '/api/tf', {
+  const response = await fetch(`${getServerUrl()}/api/tf?wire=${WIRE_VERSION}`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }),
@@ -20,7 +21,7 @@ test('telefunction call, at a URL of the app', async () => {
 })
 
 test('telefunction call, of one the server passes in `telefunctions`', async () => {
-  const response = await fetch(getServerUrl() + '/api/tf', {
+  const response = await fetch(`${getServerUrl()}/api/tf?wire=${WIRE_VERSION}`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ name: 'ping', args: [] }),
@@ -29,7 +30,7 @@ test('telefunction call, of one the server passes in `telefunctions`', async () 
 })
 
 test('a refused call logs nothing when `config.log.shieldErrors` is `false`', async () => {
-  const response = await fetch(getServerUrl() + '/api/tf', {
+  const response = await fetch(`${getServerUrl()}/api/tf?wire=${WIRE_VERSION}`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: [42] }),

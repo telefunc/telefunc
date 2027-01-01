@@ -5,7 +5,8 @@ import { describeAnswer, mimeTypeOf } from '../../wire-protocol/readAnswer.js'
 import { parseResponse, parseResult, readText } from '../../wire-protocol/values/client/response/parse.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import type { LazyResponseTypes } from '../extensions.js'
-import { REFUSAL_MEDIA_TYPE } from '../../wire-protocol/refusal.js'
+import { NetworkError } from '../../shared/NetworkError.js'
+import { REFUSAL_MEDIA_TYPE, WIRE_VERSION_REFUSAL, parseRefusal } from '../../wire-protocol/refusal.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM } from '../../wire-protocol/wire/requestKind.js'
 import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
@@ -16,7 +17,7 @@ import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
 import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
-import { SESSION_HOME_HEADER, type ChannelTransports } from '../../wire-protocol/constants.js'
+import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION, type ChannelTransports } from '../../wire-protocol/constants.js'
 import {
   STATUS_CODE_SUCCESS,
   STATUS_CODE_THROW_ABORT,
@@ -89,7 +90,8 @@ async function makeHttpRequest(callContext: {
   }
 
   const status = response.status
-  const type = mimeTypeOf(response)?.essence
+  const mime = mimeTypeOf(response)
+  const type = mime?.essence
   const knownStatus = status === STATUS_CODE_SUCCESS || ERROR_STATUSES.has(status)
   const inline = type === 'application/octet-stream' || type === 'text/event-stream'
   const validType = type === 'text/plain' || (status === STATUS_CODE_SUCCESS && inline && response.body)
@@ -100,6 +102,9 @@ async function makeHttpRequest(callContext: {
     const call = formatTelefuncId(callContext)
     if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
     assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
+    if (status === STATUS_CODE_WIRE_VERSION && mime?.essence === REFUSAL_MEDIA_TYPE) {
+      if (parseRefusal(mime.value).kind === 'reload') throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false)
+    }
     if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
       assertUsage(
         false,

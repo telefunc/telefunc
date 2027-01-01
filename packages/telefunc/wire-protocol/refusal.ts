@@ -5,7 +5,7 @@ export type { Refusal, RefusalContentType }
 import { STATUS_BODY_MALFORMED_REQUEST } from '../shared/constants.js'
 import { END_CAUSE, refusalCauseOf, type RefusalCause } from './channel/endCause.js'
 
-/** The media type of Telefunc's own refusals of the page's channel requests, so that the page tells them from an answer
+/** The media type of Telefunc's own refusals of the page's requests, so that the page tells them from an answer
  *  of anything in front of the server, at the headers, from any origin (`Content-Type` is a CORS-safelisted response
  *  header). Used unregistered until its owner registers it (RFC 6838 section 3.2, the vendor tree); a registration
  *  states UTF-8 text, the parameter `kind` and its four values, `channel`, `cause` and `reason`. */
@@ -40,10 +40,10 @@ type Refusal = { kind: RefusalKind; channel?: number; cause?: number; reason: st
 
 type RefusalContentType = `${typeof REFUSAL_MEDIA_TYPE}; kind=${RefusalKind}${string}`
 
-/** A page on another wire version reloads: none of its frames could be read. Every adapter that answers it says this. */
+/** Every adapter sends the same refusal before reading a request on another version. */
 const WIRE_VERSION_REFUSAL = {
   kind: 'reload',
-  reason: 'The server runs another wire version: reload the page.',
+  reason: 'This page and the server are running different versions. Reload the page.',
 } as const satisfies Refusal
 
 /** A request whose `x-telefunc-request` header is missing, invalid or contradicts its `_telefunc` URL parameter, as
