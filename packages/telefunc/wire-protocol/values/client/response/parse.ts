@@ -1,7 +1,9 @@
-export { parseResponse }
+export { parseResponse, parseResult, readText }
 
-import { parse } from '@brillout/json-serializer/parse'
-import { assert, assertWarning } from '../../../../utils/assert.js'
+import { parse, type Reviver } from '@brillout/json-serializer/parse'
+import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
+import { formatTelefuncId, type TelefuncId } from '../../../../shared/TelefuncId.js'
+import { STATUS_CODE_SUCCESS, STATUS_CODE_THROW_ABORT } from '../../../../shared/constants.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { hasProp } from '../../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
@@ -48,37 +50,27 @@ type HandOut = Parameters<typeof createStreamingReviver>[1]
 
 // ===== Public entry point =====
 
-/** Single entry point for all response transports.
- *
- *  Detects the transport from response headers / body and delegates to
- *  the right reviver — the caller never needs to know which transport
- *  was used.
- *
- *  - `application/octet-stream` → HTTP binary stream
- *  - `text/event-stream`        → SSE stream
- *  - text                       → plain or channel-pump streaming */
 async function parseResponse(
   response: Response,
   callContext: CallContext,
   connection: ClientConnectionOptions,
-): Promise<unknown> {
-  const contentType = response.headers.get('content-type') ?? ''
-  const isStreaming = contentType.includes('application/octet-stream') || contentType.includes('text/event-stream')
-
+  contentType: string,
+) {
   let body: string
   let streamReader: InlineStreamReader | null = null
   try {
-    if (isStreaming) {
+    if (contentType !== 'text/plain') {
       // HTTP streaming (binary / SSE)
       assert(response.body)
-      const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
-      streamReader = new InlineStreamReader(reader, callContext, contentType.includes('text/event-stream'))
+      const reader = response.body.getReader()
+      streamReader = new InlineStreamReader(reader, callContext, contentType === 'text/event-stream')
       body = textDecoder.decode(await streamReader.readMetadata())
     } else {
       // Text response: plain or channel-pump streaming (each streaming value owns its own channel).
       body = await readText(response, callContext.abort)
     }
   } catch (err) {
+    streamReader?.cancel()
     for (const close of callContext.requestCloseHandlers) void close()
     throw err
   }
@@ -95,6 +87,24 @@ async function readText(response: Response, abort: CallAbort): Promise<string> {
   }
 }
 
+function parseResult(body: string, call: TelefuncId, status: number, reviver?: Reviver) {
+  let parsed: unknown
+  try {
+    parsed = parse(body, { reviver })
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+  }
+  if (isObject(parsed) && Object.hasOwn(parsed, 'ret')) {
+    if (status === STATUS_CODE_SUCCESS && !Object.hasOwn(parsed, 'abort')) return parsed
+    if (status === STATUS_CODE_THROW_ABORT && parsed.abort === true) return parsed
+  }
+  assertUsage(
+    false,
+    `The answer to ${formatTelefuncId(call)} has no valid result for status ${status}. ` +
+      'Pass on the status, headers and body of telefunc.serve() unchanged, see https://telefunc.com/serve',
+  )
+}
+
 // ===== Response revival =====
 
 async function reviveResponse(
@@ -102,7 +112,7 @@ async function reviveResponse(
   callContext: CallContext,
   connection: ClientConnectionOptions,
   bodyStreamReader: InlineStreamReader | null,
-): Promise<unknown> {
+) {
   let isLive = callContext.usesChannels
   /** What this response handed out: the page can have the same object from an earlier one. */
   const handedOutHere = new WeakSet<object>()
@@ -174,13 +184,13 @@ async function reviveResponse(
     return handedOut
   }
 
-  let parsed: unknown
+  let parsed
   try {
     const extensionResponseTypes = await loadResponseTypes(body, callContext)
     const reviver = createStreamingReviver(context, handOut, extensionResponseTypes)
-    parsed = parse(body, { reviver })
+    parsed = parseResult(body, callContext, STATUS_CODE_SUCCESS, reviver)
     if (pendingValues.length > 0) {
-      parsed = await resolvePendingValues(parsed, pendingValues)
+      await resolvePendingValues(parsed, pendingValues)
     }
     demuxer?.valuesHandedOut()
   } catch (err) {
@@ -188,7 +198,6 @@ async function reviveResponse(
     for (const close of allCloseHandlers) close()
     throw err
   }
-  if (!isObject(parsed)) return parsed
 
   const { ret } = parsed
   if (isLive && isObjectOrFunction(ret)) {
@@ -196,7 +205,7 @@ async function reviveResponse(
     addCloseHandlers(ret, callContext.requestCloseHandlers)
   }
 
-  return { ret }
+  return parsed
 }
 
 /** The extensions' response types, with those of each lazy extension whose

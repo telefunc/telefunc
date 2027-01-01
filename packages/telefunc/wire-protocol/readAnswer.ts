@@ -1,8 +1,8 @@
-export { readAnswer, asksLater, endOfWire, telefuncEndOf }
+export { mimeTypeOf, describeAnswer, readAnswer, asksLater, endOfWire, telefuncEndOf }
 export type { HttpAnswer }
 
-import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
-import type { TransportEnd } from './WireLifecycle.js'
+import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from './refusal.js'
+import type { TransportEnd } from './channel/client/WireLifecycle.js'
 
 /** A MIME type's `type/subtype`, each an HTTP token, with the whitespace around it, up to its parameters. */
 const MIME_ESSENCE = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/
@@ -41,7 +41,7 @@ function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAns
   if (expected) return { tag: 'expected' }
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
   const { status } = response
-  const answer = describeAnswer(response, status)
+  const answer = describeAnswer(response)
   const retryAfterMs = retryAfterMsOf(response)
   if (status === 413) return { tag: 'tooLarge', answer, retryAfterMs }
   return { tag: 'refused', status, answer, retryAfterMs }
@@ -119,10 +119,10 @@ function splitHeaderValue(value: string): string[] {
 }
 
 /** A response's status and `Content-Type`, as an error message names them. */
-function describeAnswer(response: Response, status: number): string {
+function describeAnswer(response: Response): string {
   const contentType = response.headers.get('content-type')
   const type = contentType === null ? ' and no Content-Type' : ` ${contentType}`
-  return `${status}${type}${response.body ? '' : ' and no body'}`
+  return `${response.status}${type}${response.body ? '' : ' and no body'}`
 }
 
 /** The wait a `Retry-After` asks for, in seconds or as a date (RFC 9110, section 10.2.3); 0 without one, or where a

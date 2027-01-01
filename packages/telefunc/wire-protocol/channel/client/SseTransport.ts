@@ -48,7 +48,7 @@ import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from './readAnswer.js'
+import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from '../../readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 

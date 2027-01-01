@@ -12,6 +12,7 @@ import { config as clientConfig } from '../../client/clientConfig.js'
 import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
+import { Abort } from './Abort.js'
 import { abort } from '../../client/abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
@@ -103,6 +104,27 @@ describe('createClient()', () => {
     await anonymous.greet('b')
     await withContext(alice.greet, { headers: { AUTHORIZATION: 'admin' } })('c')
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
+  })
+
+  it('rejects an abort whose HTTP status was lost', async () => {
+    const save = async () => {
+      throw Abort('denied')
+    }
+    const response = await call({ name: 'save', args: [] }, { save })
+    expect(response.statusCode).toBe(403)
+    const fetch = async () => new Response(response.getReadableWebStream(), { headers: response.headers })
+    const client = createClient<{ save: typeof save }>({ fetch })
+    await expect(client.save()).rejects.toThrow()
+  })
+
+  it('cancels a stream that lost its Content-Type without reading it', async () => {
+    const cancel = vi.fn()
+    const pull = vi.fn((controller: ReadableStreamDefaultController) => controller.close())
+    const body = new ReadableStream({ pull, cancel }, { highWaterMark: 0 })
+    const client = createClient<typeof telefunctions>({ fetch: async () => new Response(body) })
+    await expect(client.greet('Bob')).rejects.toThrow()
+    expect(pull).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
