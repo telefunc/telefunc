@@ -1,4 +1,4 @@
-export { firstAnswer }
+export { firstAnswer, isUnreachable }
 
 import { NetworkError } from 'telefunc/client'
 import { createDeferred } from 'telefunc/__internal'
@@ -34,7 +34,7 @@ async function firstAnswer<T>(
     } catch (err) {
       if (!running.delete(own)) return
       // It got no answer: the other one still may.
-      if (err instanceof NetworkError && running.size > 0) return
+      if (isUnreachable(err) && running.size > 0) return
       answer.reject(err)
     }
     settle()
@@ -48,4 +48,8 @@ async function firstAnswer<T>(
   live?.onReconnect(startAgain, { signal: answered.signal })
   void start()
   return await answer.promise
+}
+
+function isUnreachable(err: unknown): boolean {
+  return err instanceof NetworkError && !err.needsReload
 }
