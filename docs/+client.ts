@@ -1,3 +1,5 @@
+export { selectStack }
+
 import config from './+docpress'
 
 const frameworkKey = 'docpress:choice:frameworks'
@@ -26,22 +28,18 @@ window.addEventListener('storage', ({ key }) => {
   select(uiFrameworkKey, available[0])
 })
 
-selectStack()
-window.navigation?.addEventListener('currententrychange', ({ from }) => {
-  if (from.url && new URL(from.url).search === location.search) return
-  selectStack()
-})
-
 function selectStack() {
   if (!location.search || !config.choices) return
-  const params = new URLSearchParams(location.search)
+  const url = new URL(location.href)
   for (const group of ['frameworks', 'runtime', 'orms', 'databases']) {
     const { choices } = config.choices[group]
-    const value = params.get(group)
+    const value = url.searchParams.get(group)
     if (value && choices.some((item) => item === value || (typeof item === 'object' && item.name === value))) {
       select(`docpress:choice:${group}`, value)
+      url.searchParams.delete(group)
     }
   }
+  if (url.href !== location.href) history.replaceState(history.state, '', url)
 }
 
 function select(key: string, value: string) {
