@@ -2,10 +2,8 @@ export { pluginNuxt }
 
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { serverEntryVirtualId } from '@brillout/vite-plugin-server-entry/plugin'
 import type { Plugin, ResolvedConfig } from 'vite'
-import { assert } from '../../../utils/assert.js'
-import { toPosixPath } from '../../../utils/path.js'
+import { getNitroPluginSource } from './getNitroPluginSource.js'
 
 // Nitro runs the server of a Nuxt app, apart from Vite: it's told how to load the telefunctions.
 function pluginNuxt(): Plugin[] {
@@ -26,24 +24,18 @@ function pluginNuxt(): Plugin[] {
         handler({ dir }, bundle) {
           const { name, config } = this.environment
           if (name !== 'ssr' || !hasPlugin(config, 'nuxt:server-entry')) return
-          const chunk = Object.values(bundle).find(
-            (chunk) => chunk.type === 'chunk' && chunk.facadeModuleId === '\0' + serverEntryVirtualId,
-          )
-          if (chunk === undefined) return
-          assert(dir)
-          const entry = toPosixPath(path.resolve(dir, chunk.fileName))
+          const source = getNitroPluginSource(dir, bundle, config.root)
+          if (source === undefined) return
           const nitro = getNitroOptions(config.root)
           if (nitro === undefined) return
-          // Nitro drops imports used only for their side effects.
-          nitro.moduleSideEffects.push(entry)
-          addNitroPlugin(nitro, `import ${JSON.stringify(entry)}; export default () => {}`)
+          addNitroPlugin(nitro, source)
         },
       },
     },
   ]
 }
 
-type NitroOptions = { virtual: Record<string, unknown>; moduleSideEffects: string[]; plugins: string[] }
+type NitroOptions = { virtual: Record<string, unknown>; plugins: string[] }
 
 function getNitroOptions(root: string): NitroOptions | undefined {
   const { tryUseNitro } = createRequire(path.join(root, 'package.json'))('nuxt/kit')

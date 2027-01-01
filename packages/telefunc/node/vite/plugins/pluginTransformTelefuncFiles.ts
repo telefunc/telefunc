@@ -1,6 +1,7 @@
 export { pluginTransformTelefuncFiles }
 
 import type { Plugin } from 'vite'
+import { TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
 import { closeCompiler } from '../../shared/transformer/shields/compiler/compilers.js'
 import { transformTelefuncFileServerSide } from '../../shared/transformer/transformTelefuncFileServerSide.js'
@@ -13,8 +14,19 @@ function pluginTransformTelefuncFiles(): Plugin[] {
   let isDev: boolean
   return [
     {
-      name: 'telefunc:pluginTransformTelefuncFiles',
+      // Vite can reject server imports or bundle a Node worker for the browser.
+      name: 'telefunc:hideServerImports',
       enforce: 'pre',
+      transform: {
+        filter: { id: TELEFUNC_SCRIPT_RE, code: 'import' },
+        handler(code, id, options) {
+          if (!options?.ssr) return transformTelefuncFileClientSide(code, id, root)
+        },
+      },
+    },
+    {
+      name: 'telefunc:pluginTransformTelefuncFiles',
+      enforce: 'post',
       configResolved: {
         order: 'pre',
         handler(config) {
@@ -25,7 +37,6 @@ function pluginTransformTelefuncFiles(): Plugin[] {
         },
       },
       transform: {
-        order: 'pre',
         filter: {
           id: '**/*.telefunc.*',
         },
