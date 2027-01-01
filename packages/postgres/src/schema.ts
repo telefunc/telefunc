@@ -221,20 +221,21 @@ end $$;`
 // A second installer checks the schema in a new statement after taking the lock.
 const schema = `
 do $install$
+declare
+  schema_owner name;
 begin
   perform pg_advisory_xact_lock(hashtextextended('telefunc.install', 0));
-  if exists (select from pg_namespace where nspname = 'telefunc') then
-    if not exists (select from pg_class where relnamespace = 'telefunc'::regnamespace) and
-       not exists (select from pg_proc where pronamespace = 'telefunc'::regnamespace) and
-       obj_description('telefunc'::regnamespace, 'pg_namespace') is null then
-      null;
-    elsif not exists (
-      select from pg_namespace where nspname = 'telefunc' and pg_get_userbyid(nspowner) = current_user
-        and obj_description(oid, 'pg_namespace') = 'telefunc 1'
-    ) then raise sqlstate 'TF001';
-    else return; end if;
-  else
+  select pg_get_userbyid(nspowner) into schema_owner from pg_namespace where nspname = 'telefunc';
+  if not found then
     create schema telefunc;
+  elsif schema_owner <> current_user then
+    raise sqlstate 'TF001';
+  elsif obj_description('telefunc'::regnamespace, 'pg_namespace') = 'telefunc 1' then
+    return;
+  elsif exists (select from pg_class where relnamespace = 'telefunc'::regnamespace) or
+        exists (select from pg_proc where pronamespace = 'telefunc'::regnamespace) or
+        obj_description('telefunc'::regnamespace, 'pg_namespace') is not null then
+    raise sqlstate 'TF001';
   end if;
   comment on schema telefunc is 'telefunc 1';
   ${tables}
