@@ -129,6 +129,10 @@ const config: Config = {
       choices: ['Live query', 'Regular query'],
       default: 'Live query',
     },
+    postgresDrivers: {
+      choices: ['pg', 'Postgres.js'],
+      default: 'pg',
+    },
     schemas: {
       choices: ['Zod', 'Valibot', 'ArkType'],
       default: 'Zod',
