@@ -132,6 +132,7 @@ type StreamReadOptions = {
 }
 
 type StreamSource = {
+  onEnd?: (callback: () => void) => void
   readNextChunk: () => Promise<Uint8Array<ArrayBuffer> | null>
   /** Buffers all chunks into a single Uint8Array. By default throws on cancel
    *  mid-stream or on `expectedSize` mismatch. */

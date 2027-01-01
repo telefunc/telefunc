@@ -330,15 +330,23 @@ class FrameDemuxer {
   create(index: number): StreamSource {
     this.totalConsumers++
     const readNextChunk = () => this.readNextChunkForIndex(index)
-    const cancel = () => this.cancelIndex(index)
+    let ended: (() => void) | undefined
+    const cancel = () => {
+      this.cancelIndex(index)
+      ended?.()
+    }
     const isCancelled = () => this.cancelledIndices.has(index)
     const readOwnedChunk = async () => {
       const chunk = await readNextChunk()
+      if (!chunk) ended?.()
       return chunk && ownIndexedPayload(chunk)
     }
     return {
       readNextChunk,
-      bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts),
+      onEnd(callback) {
+        ended = callback
+      },
+      bytes: (opts) => readChunksToBytes(readNextChunk, isCancelled, opts).finally(ended),
       // Pulls only as the consumer reads, so a waiting index is one the app reads and an unread one counts toward the cap.
       stream: (opts) =>
         createReadableChunkStream({
