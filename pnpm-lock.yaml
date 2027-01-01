@@ -1120,6 +1120,15 @@ importers:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
+  test/updates:
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      miniflare:
+        specifier: 5.20261217.1
+        version: 5.20261217.1(@types/node@26.1.2)
+
 packages:
 
   '@ag-ui/core@0.0.49':
