@@ -227,7 +227,7 @@ export async function onOpenCard(cardId: string) {
 import { onOpenCard } from './Board.telefunc'
 
 const { doc } = await onOpenCard('42')
-showEditor(doc, me)
+showEditor(doc)
 onCloseCard(() => doc.leave()) // Stay on the board
 ```
 

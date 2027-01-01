@@ -186,7 +186,7 @@ body #menu-modal-wrapper .nav-item-level-1 img {
     font-size: min(0.92em, 6.1vw);
     letter-spacing: -0.04em;
   }
-  .doc-page .page-header .copy-page-button {
+  .doc-page .page-header:has(.page-breadcrumb) .copy-page-button {
     position: absolute;
     top: -4px;
     right: 0;

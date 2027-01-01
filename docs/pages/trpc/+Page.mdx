@@ -3,6 +3,8 @@ import Client from '../start/object/Client.mdx'
 
 You can keep your Zod schemas and database functions when you move from tRPC to Telefunc.
 
+<div className="renamed">
+
 | In tRPC | In Telefunc |
 |---|---|
 | A router | An <Link href="/start/object">object of functions</Link> |
@@ -12,6 +14,8 @@ You can keep your Zod schemas and database functions when you move from tRPC to 
 | `protectedProcedure` | A function you call first |
 | `throw new TRPCError(…)` | <Link href="/Abort">`throw Abort(…)`</Link> |
 | `.subscription()` | An async generator or a live query |
+
+</div>
 
 ## Your router{#router}
 

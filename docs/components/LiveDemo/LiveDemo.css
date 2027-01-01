@@ -99,6 +99,7 @@
   opacity: 0;
 }
 .live-demo figcaption {
+  text-wrap: balance;
   margin-top: 16px;
   font-size: 14px;
   text-align: center;
