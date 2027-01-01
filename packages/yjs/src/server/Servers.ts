@@ -22,8 +22,10 @@ type Owner = {
   onCarets: () => void
   /** Resolves once the host has the edits made here. */
   handIn: () => Promise<void>
-  /** This server saves the doc, which is to close: throws where it can't. */
+  /** Saves the doc on its host. Throws if it cannot be saved. */
   save: () => Promise<void>
+  /** Whether all that this server got as the host is saved. */
+  isSaved: () => boolean
   onEnd: (cause: PartEnd) => void
 }
 
@@ -172,6 +174,17 @@ class Servers implements PartOwner {
     }
   }
 
+  async requestSave(): Promise<void> {
+    try {
+      if (this.hasEnded && this.isAhead) throw new Error('[@telefunc/yjs] The doc closed with edits unconfirmed')
+      await this.opened.requestSave()
+    } catch (error) {
+      // The host that received our edits may have left. Check again on retry.
+      this.confirmed = 0
+      throw error
+    }
+  }
+
   /** Closes the doc on every server. */
   async close(): Promise<void> {
     await this.opened.close()
@@ -249,6 +262,10 @@ class Servers implements PartOwner {
 
   save(): Promise<void> {
     return this.owner.save()
+  }
+
+  isSaved(): boolean {
+    return this.owner.isSaved()
   }
 
   onEnd(cause: PartEnd): void {

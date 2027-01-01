@@ -22,7 +22,12 @@ type DocName = {
 type OpenDoc = DocName & (DocStore | { load?: undefined; save?: undefined })
 
 /** Which doc, where it is stored and how often the room had closed it when the app opened it. */
-type DocHome = DocName & { inc: string; store: AppStore | null; closes: number | null }
+type DocHome = DocName & {
+  inc: string
+  store: AppStore | null
+  closes: number | null
+  edits?: 'pending' | 'included' | Error
+}
 
 // On the doc itself, as an app and a library of its may each load a copy of this package
 const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
@@ -40,12 +45,22 @@ class Doc extends PageDoc {
     super(roomId, JSON.stringify([roomId, home.name]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== HeldDocs) ServerDoc.getOrCreate(home).edit(this, update)
+      if (origin === HeldDocs.origin) return
+      home.edits = 'pending'
+      ServerDoc.getOrCreate(home).edit(this, update)
     })
   }
 
+  /** Closes this copy. On a server, waits for your edits to be saved if you passed `save`. If it throws, you can retry
+   *  while the doc is open. If it throws because the doc closed, every later call throws too. */
+  override async leave(): Promise<void> {
+    await super.leave()
+    const { edits } = this[HOME]
+    if (edits instanceof Error) throw edits
+  }
+
   protected override async disconnect(): Promise<void> {
-    await ServerDoc.handIn(this[HOME])
+    if (this[HOME].edits) await ServerDoc.saveBeforeLeave(this)
     if (!this.isClosed) this._close(null)
   }
 

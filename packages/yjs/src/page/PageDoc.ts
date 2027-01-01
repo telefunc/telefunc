@@ -30,6 +30,13 @@ class PageDoc extends Y.Doc {
     super({ guid })
     this._carets = new PageCarets(roomId)
     this.on('update', () => this.tell(this.changeListeners))
+    this.on('destroy', () => {
+      this.changeListeners.clear()
+      this.closeListeners.clear()
+      this.disconnectListeners.clear()
+      this.reconnectListeners.clear()
+      this.errorListeners.clear()
+    })
   }
 
   /** The Yjs awareness of the doc, for your editor: the carets of everyone in the room who has the doc open, and yours
@@ -76,7 +83,7 @@ class PageDoc extends Y.Doc {
   /** Calls `callback` when the doc closed: with `null` after `Doc.close()` or `leave()`, an `Abort` if the call was aborted
    *  or the page lost read access, or a `NetworkError` if disconnected. After that one, call your telefunction again:
    *  it returns this same doc, open again. An error after `leave()` says that your last edits may be lost. On a server, a
-   *  `NetworkError` if it missed edits while disconnected. */
+   *  `NetworkError` if it lost its connection to the backend, or an error if it edited a doc that had already closed. */
   readonly onClose = (callback: (err: Error | null) => void, options?: ListenerOptions): (() => void) => {
     if (this.closed && !options?.signal?.aborted) this.call(callback, this.closed.err)
     return this.closeListeners.add(callback, options)
