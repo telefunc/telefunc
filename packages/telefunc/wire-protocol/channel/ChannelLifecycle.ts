@@ -90,7 +90,8 @@ class ChannelLifecycle {
   /** `connected` and `stopped` as the change callbacks last heard of them. */
   private toldConnected = false
   private toldStopped = false
-  private isConnected = false
+  /** Undefined until the first open, unless the response already established the connection. */
+  private isConnected: boolean | undefined
   private closeListeners = new Listeners<ChannelCloseCallback>()
   /** Counts pending cleanup callbacks and the active dispatch loop. */
   private runningCleanup = 0
@@ -130,9 +131,14 @@ class ChannelLifecycle {
     this.reconnectWindowMs = reconnectWindowMs
   }
 
-  /** It opened, and its peer hasn't gone away since, nor has it closed. */
+  markConnectedByResponse(): void {
+    if (this.isConnected !== undefined) return
+    this.isConnected = true
+    this.toldConnected = true
+  }
+
   get connected(): boolean {
-    return this.isConnected
+    return this.isConnected === true
   }
 
   get ended(): boolean {
@@ -196,18 +202,20 @@ class ChannelLifecycle {
       this.fireReconnect()
       return
     }
+    const reconnect = this.isConnected === false
     this.didFireOpen = true
     this.isConnected = true
     this.openedDeferred?.resolve()
     this.tellChange()
     this.invokeAll(this.openListeners)
     this.openListeners.clear()
+    if (reconnect) this.invokeAll(this.reconnectListeners)
   }
 
   /** Its peer attached again, also while closing: the onReconnect
    *  callbacks run if it was disconnected. */
   fireReconnect(): void {
-    if (!this.didFireOpen || this.isConnected || this.closeFired) return
+    if (this.isConnected !== false || this.closeFired) return
     this.isConnected = true
     this.tellChange()
     this.invokeAll(this.reconnectListeners)
