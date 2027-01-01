@@ -3,10 +3,10 @@ export type { Field, FieldWindow }
 
 import { type Box, getBoxes, getLines, getNear, getRoom, getRow } from './boxes'
 import { type Beam, getBeam, getLook } from './light'
+import { type Logo, createLogo } from './logo'
 import { getMark } from './mark'
 import { type Moment, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
-import { type Swell, createSwell } from './swell'
 
 const MAX_PIXELS = 8_300_000
 const CELL = 26
@@ -49,8 +49,7 @@ function createField(): Field {
     const pointer = { x: 0, y: 0, strength: 0 }
     const target = { x: 0, y: 0, strength: 0 }
     let press: { x: number; y: number; at: number } | undefined
-    let swell: Swell | undefined
-    const hero = page.querySelector('.hero')
+    let logo: Logo | undefined
     let scale = 1
     let cell = CELL
     let middle = 0
@@ -74,6 +73,7 @@ function createField(): Field {
     const measure = () => {
       contents = [...getBoxes(page, TEXTS, getLines), ...getBoxes(page, BLOCKS, getRow)]
       heroBottom = getBoxes(page, '.hero', getRow)[0].bottom
+      logo = undefined
     }
     const forgetInks = () => {
       inks = new Map()
@@ -148,7 +148,7 @@ function createField(): Field {
         return (x: number) => {
           const room = getRoom(x, y - top, near)
           // Behind the headline, the arrows are seen only in the light.
-          if (y - top < heroBottom) return { room, rest: 0, mark: 0, beam: swell?.getBeam(x, y, now) ?? STILL }
+          if (y - top < heroBottom) return { room, rest: 0, mark: 0, beam: logo?.getBeam(x, y - top) ?? STILL }
           const mark = getMark(x - shift, y, clientWidth, clientHeight)
           return { room, rest: ink.alpha * (0.2 + 1.3 * mark), mark, beam: STILL }
         }
@@ -170,10 +170,10 @@ function createField(): Field {
       pointer.y += (target.y - pointer.y) * 0.12
       pointer.strength += (target.strength - pointer.strength) * 0.08
       if (press && now - press.at > 1000 * RIPPLE_SECONDS) press = undefined
-      if (swell?.isOver(now)) swell = undefined
+      const isLogoMoving = logo?.move(now)
       draw(now)
       const distance = Math.hypot(target.x - pointer.x, target.y - pointer.y)
-      if (press || swell || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
+      if (press || isLogoMoving || distance > 0.5 || Math.abs(target.strength - pointer.strength) > 0.01) wake()
     }
     const wake = () => {
       frame ||= requestAnimationFrame(loop)
@@ -190,13 +190,15 @@ function createField(): Field {
       press = { x: clientX, y: clientY, at: performance.now() }
       wake()
     }
-    const sweep = () => {
-      if (isStill.matches || swell || !hero) return
-      swell = createSwell(hero)
+    const turnLogo = ({ type, target, relatedTarget }: PointerEvent | FocusEvent) => {
+      if (isStill.matches || !(target instanceof Element)) return
+      const hero = target.closest('.hero')
+      const button = target.closest('.action')
+      // From one part of the button to another
+      if (!hero || !button || (relatedTarget instanceof Node && button.contains(relatedTarget))) return
+      logo ??= createLogo(hero, page)
+      logo.turn(type === 'pointerover' || type === 'focusin')
       wake()
-    }
-    const send = ({ target }: Event) => {
-      if (target instanceof Element && target.closest('.action')) sweep()
     }
     const hidePointer = () => {
       target.strength = 0
@@ -208,8 +210,9 @@ function createField(): Field {
     addEventListener('scroll', wake, options)
     addEventListener('pointermove', movePointer, options)
     addEventListener('pointerdown', pressPointer, options)
-    addEventListener('pointerover', send, options)
-    addEventListener('focusin', send, options)
+    for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout'] as const) {
+      addEventListener(type, turnLogo, options)
+    }
     document.documentElement.addEventListener('pointerleave', hidePointer, options)
     const theme = new MutationObserver(forgetInks)
     theme.observe(document.documentElement, { attributeFilter: ['class'] })

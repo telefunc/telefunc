@@ -22,13 +22,7 @@ type HeadingsURL = ExtractHeadingUrl<(typeof headings)[number]> | ExtractHeading
 type ExtractCategoryName<C> = C extends { name: infer N extends string } ? N : C extends string ? C : never
 type CategoryNames = ExtractCategoryName<(typeof categories)[number]>
 
-const categories = [
-  'Get started',
-  'Guides',
-  'API',
-  'Demos',
-  'Miscellaneous',
-] as const satisfies Config['categories']
+const categories = ['Get started', 'Guides', 'API', 'Demos', 'Miscellaneous'] as const satisfies Config['categories']
 
 const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
@@ -136,8 +130,8 @@ const headings = [
   },
   {
     level: 2,
-    title: 'What you can return',
-    url: '/realtime',
+    title: 'Stream',
+    url: '/stream',
   },
   {
     level: 2,
@@ -154,11 +148,6 @@ const headings = [
     level: 2,
     title: 'Shared documents',
     url: '/yjs',
-  },
-  {
-    level: 2,
-    title: 'Stream',
-    url: '/stream',
   },
   {
     level: 2,

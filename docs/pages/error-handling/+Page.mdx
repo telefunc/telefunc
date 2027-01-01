@@ -29,6 +29,24 @@ import { onBug } from 'telefunc'
 onBug((err) => Sentry.captureException(err))
 ```
 
+## Return what the user can fix{#expected-errors}
+
+TypeScript knows the type of what you return, but not of what you throw:
+
+```ts
+// SignUp.telefunc.ts
+// Environment: server
+
+export async function onSignUp(email: string) {
+  if (await db.users.has(email)) {
+    return { error: 'This email is already taken.' }
+  }
+  /* ... */
+}
+```
+
+Use <Link href="/Abort">`throw Abort()`</Link> for what the user may not do.
+
 ## Which error you get{#error-flows}
 
 | On your server | In the browser | Use it for |

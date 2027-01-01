@@ -40,28 +40,7 @@ if (result.success) await onNewTodo(result.data)
 else showError(result.error.issues[0].message) // "Write something first."
 ```
 
-## Return what only your server knows{#return-an-error}
-
-```ts ts-only
-// SignUp.telefunc.ts
-// Environment: server
-
-export async function onSignUp(email: string) {
-  const taken = await db.users.has(email)
-  if (taken) return { error: 'This email is already taken.' }
-
-  await db.users.insert({ email })
-  return { error: null }
-}
-```
-
-```ts ts-only
-// SignUp.ts
-// Environment: client
-
-const { error } = await onSignUp(input.value)
-if (error) showError(error)
-```
+If a name or an email is already taken, only your server knows. <Link href="/error-handling#expected-errors">Return it</Link>.
 
 For several arguments, a form with several fields and other schema libraries, see <Link href="/shield" />.
 

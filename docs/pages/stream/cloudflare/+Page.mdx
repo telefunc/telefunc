@@ -1,4 +1,6 @@
 import { Link } from '@gemstack/docpress'
+import { WidePicture } from '../../why-telefunc/WithPicture'
+import { topology } from './topology'
 
 For plain calls and async generators, use <Link href="/serve">`serve()`</Link>. For rooms and other live connections, add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-objects/) to your Worker.
 
@@ -183,15 +185,21 @@ They work across regions, with nothing else to set up. Publish from anywhere in 
 
 ## Scaling
 
-Each room has its own Durable Object, which also holds the room's documents, and so has each broadcast key. It's close to where the room or the key was first used, and you can have as many as you like.
+Your Worker sends each page to the Durable Object that holds the connections of its region. Each room has a Durable Object of its own:
 
-People's connections go through other Durable Objects, one for each region. If they get too busy, use more:
+<WidePicture picture={topology} />
+
+A room's Durable Object is close to where the room was first used. Its documents use it too, and each broadcast key has one of its own. You can have as many as you like.
+
+If the one with the connections gets too busy, use more:
 
 ```ts
 const telefunc = new Telefunc({ scale: 4 })
 ```
 
-Each region then has 4, and Telefunc spreads the people over them. You can also choose the number for each region, with `scale: { weur: 5, enam: 3 }`. Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pricing/) them for the time people are connected.
+Each region then has 4, and Telefunc spreads the people over them. A room still sends each message only once to a region. You can also choose the number for each region, with `scale: { weur: 5, enam: 3 }`.
+
+Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pricing/) them for the time people are connected.
 
 ## Configuration
 
