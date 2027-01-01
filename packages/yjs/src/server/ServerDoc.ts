@@ -57,9 +57,12 @@ class ServerDoc {
     return getOrCreate(copies, keyOf(home), () => new ServerDoc(home, copies))
   }
 
-  /** Resolves once the server that saves the doc has every edit made here. */
-  static async handIn(doc: { inc: string; name: string }): Promise<void> {
-    await copiesHere().get(keyOf(doc))?.handIn()
+  static async saveBeforeLeave(doc: { inc: string; name: string }): Promise<void> {
+    const copy = copiesHere().get(keyOf(doc))
+    if (copy === undefined) return
+    if (copy.servers.isHost) return await copy.save()
+    await copy.handIn()
+    if (copy.storage) await copy.servers.requestSave()
   }
 
   private async handIn(): Promise<void> {
@@ -67,7 +70,7 @@ class ServerDoc {
     this.flush()
     const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
-    await servers.agree().catch(handleCallbackBug)
+    await servers.agree()
   }
 
   /** Before the doc closes: throws where it can't be saved. */

@@ -45,6 +45,7 @@ class Servers implements PartOwner {
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
   private confirmed = 0
+  private saved = 0
   /** The edits made here that wait to go out. */
   private readonly sending = new Set<Promise<void>>()
   /** Resolves with the host's answer. */
@@ -170,6 +171,14 @@ class Servers implements PartOwner {
     } catch {
       this.opened.endAs('failed')
     }
+  }
+
+  async requestSave(): Promise<void> {
+    if (this.made === this.saved) return
+    // A later edit may reach the host while it saves.
+    const { confirmed } = this
+    await this.opened.requestSave()
+    this.saved = Math.max(this.saved, confirmed)
   }
 
   /** Closes the doc on every server. */

@@ -45,7 +45,7 @@ class Doc extends PageDoc {
   }
 
   protected override async disconnect(): Promise<void> {
-    await ServerDoc.handIn(this[HOME])
+    await ServerDoc.saveBeforeLeave(this[HOME])
     if (!this.isClosed) this._close(null)
   }
 

@@ -13,7 +13,7 @@ import { acceptedOrThrow, commitLane } from '../lanes/lanes.js'
 import { PART_SAVE_MS } from '../common/constants.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { partCellKey } from '../store/cells.js'
-import { answerPart, closePart, readPart, releasePart, takePart } from '../store/part.js'
+import { answerPart, closePart, readPart, releasePart, savePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
 
@@ -69,6 +69,11 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   /** Closes it on every server, without what this one didn't hand in. */
   async close(): Promise<void> {
     await closePart(getRoomPlane().call(), this.replica.incarnation, this.name)
+  }
+
+  async requestSave(): Promise<void> {
+    const saved = await savePart(getRoomPlane().call(), this.replica.incarnation, this.name)
+    if (saved === false) throw new Error(`The host didn't confirm that it saved "${this.name}"`)
   }
 
   async handIn(): Promise<void> {

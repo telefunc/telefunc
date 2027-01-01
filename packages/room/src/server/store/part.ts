@@ -228,10 +228,9 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 
 const ASK_AGAIN_MS = 100
 
-/** Resolves once the part's host has saved what the servers share, and throws where it can't.
- *  A host that doesn't answer is gone. */
-async function savePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
-  const { value } = await runOperation(store, room, ASK_PART, { name })
+/** False if the host is gone. A close can proceed then, but a server leaving needs a confirmed save. */
+async function savePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<boolean> {
+  const { value, commit } = await runOperation(store, room, ASK_PART, { name })
   const until = Date.now() + PART_ANSWER_MS
   let record = value
   while (record?.asked && Date.now() < until) {
@@ -239,8 +238,11 @@ async function savePart(store: RoomStore, room: RoomIncarnationId, name: string)
     const read = await readPart(store, room, name)
     record = read.record
   }
-  if (record?.refused === undefined) return
-  throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+  if (record?.refused !== undefined) throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+  if (record?.holder == null || record.asked || record.closing !== undefined) return false
+  // A save already requested by another server may predate our edits.
+  if (value?.asked && commit === undefined) return await savePart(store, room, name)
+  return true
 }
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
