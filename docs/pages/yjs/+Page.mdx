@@ -418,7 +418,7 @@ Opening or closing a document can wait up to <Link href="/broadcast-config">`rec
 | `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
 | `Doc.allow(doc, { read?, edit? })` | Lets the page edit. It can read what you return. |
 | `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
-| `doc.leave()` | Sends the last edits, and closes the document on this page only. |
+| `doc.leave()` | Sends the last edits, and closes the document on this page only. On your server, it waits until your edits are saved. |
 | `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
 | `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
 | `doc.isConnected` | Whether your changes reach the server right now. |
