@@ -20,6 +20,7 @@ begin
   if to_regprocedure('telefunc.milliseconds()') is null then
     if exists (
       select from pg_depend where refclassid = 'pg_namespace'::regclass and refobjid = 'telefunc'::regnamespace
+        and classid <> 'pg_default_acl'::regclass
     ) then raise sqlstate 'TF001'; end if;
     create table telefunc.migrations (id int primary key, at timestamptz not null default now());
   end if;

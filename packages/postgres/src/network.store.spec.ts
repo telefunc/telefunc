@@ -128,6 +128,9 @@ for (const { host, version } of stores) {
         code: 'denied',
       })
       await admin.query('create schema telefunc authorization "OrderService"')
+      await admin.query(
+        'alter default privileges for role "OrderService" in schema telefunc grant select on tables to public',
+      )
       await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
       const app = pool(host, 5432, 'OrderService')
       await backend(app).publish(route, 'ok')
