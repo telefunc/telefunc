@@ -17,7 +17,7 @@ begin
   elsif schema_owner <> current_user then
     raise sqlstate 'TF001';
   end if;
-  if not exists (select from pg_tables where schemaname = 'telefunc' and tablename = 'migrations') then
+  if to_regprocedure('telefunc.milliseconds()') is null then
     if exists (
       select from pg_depend where refclassid = 'pg_namespace'::regclass and refobjid = 'telefunc'::regnamespace
     ) then raise sqlstate 'TF001'; end if;
