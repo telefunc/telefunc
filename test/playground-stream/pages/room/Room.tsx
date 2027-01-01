@@ -772,6 +772,7 @@ function Room() {
         // @ts-expect-error The meta has no `name`.
         const joinBadError = await refusalName(room.join())
         const me = await room.join({ meta: { name: 'A' } })
+        // @ts-expect-error The name is required.
         const metaBadError = await refusalName(me.updateMeta({ name: undefined }))
         const received: string[] = []
         room.subscribe((data) => received.push(data.text))
