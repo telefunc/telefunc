@@ -619,7 +619,10 @@ class Links {
     let sent = false
     try {
       const waited = entry.options?.writes && carrier.kind === 'open' && carrier.opening !== 'done'
-      if (waited) await this.opened(line, carrier)
+      if (waited) {
+        await this.opened(line, carrier)
+        this.checkWanted(line.target.name, entry.options)
+      }
       sent = true
       const answering = send(carrier)
       if (waited) this.pump(line)
