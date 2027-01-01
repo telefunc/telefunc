@@ -62,6 +62,7 @@ await preloadBundledEntry()
 /** The extension a Durable Object belongs to, kept in its storage so that its alarm()
  *  finds the extension after an eviction. */
 const EXTENSION_STORAGE_KEY = 'telefunc:extension'
+type StoredExtension = { name: string; schema: number }
 
 /** A Durable Object takes a WebSocket message of 32 MiB at most. */
 const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
@@ -168,7 +169,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private readonly member = broadcast.member(this.ctx.id.toString(), this.links)
     private session: ChannelMux | undefined
     /** The extension this Durable Object's storage is known to hold. */
-    private storedExtension: string | undefined
+    private storedExtension: StoredExtension | undefined
     private extension: { name: string; durableObject: CloudflareExtensionDurableObject } | undefined
     /** Its own: a cleanup can do I/O only for the Durable Object that registered it. */
     private readonly gcRegistry = new GcRegistry()
@@ -193,8 +194,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     private sequences = (): SequenceBlocks => (this.keySequences ??= new SequenceBlocks(this.ctx.storage.sql))
 
-    private getStoredExtension = (): string | undefined =>
-      (this.storedExtension ??= this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY))
+    private getStoredExtension = (): StoredExtension | undefined =>
+      (this.storedExtension ??= this.ctx.storage.kv.get<StoredExtension>(EXTENSION_STORAGE_KEY))
 
     /** The `durableObject` of the extension `name`, built synchronously, so that concurrent first calls share it. */
     private getExtensionDurableObject = (name: string): CloudflareExtensionDurableObject => {
@@ -219,19 +220,20 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** That of the extension this Durable Object belongs to, if it belongs to one. */
     private ownExtension = (): CloudflareExtensionDurableObject | undefined => {
-      const name = this.getStoredExtension()
+      const name = this.getStoredExtension()?.name
       if (name === undefined) return undefined
       return this.getExtensionDurableObject(name)
     }
 
     /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
     private claimedBy = (name: string): CloudflareExtensionDurableObject => {
-      const storedName = this.getStoredExtension()
+      const storedName = this.getStoredExtension()?.name
       assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
       const durableObject = this.getExtensionDurableObject(name)
       if (storedName === undefined) {
-        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
-        this.storedExtension = name
+        const stored = { name, schema: 1 }
+        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, stored)
+        this.storedExtension = stored
       }
       return durableObject
     }
