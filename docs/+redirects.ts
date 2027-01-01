@@ -34,7 +34,7 @@ const redirects = {
   '/root': '/config#on-your-server',
   '/telefuncFiles': '/start/object',
   '/vite-plugin': '/start?frameworks=Vite',
-  '/webpack-plugin': '/start',
+  '/webpack-plugin': '/why-telefunc#what-the-browser-downloads',
   '/babel-plugin': '/start/object',
   '/nuxt': '/start?frameworks=Nuxt',
   '/svelte-kit': '/start?frameworks=SvelteKit',
