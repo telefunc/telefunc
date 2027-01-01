@@ -1,6 +1,6 @@
 export { useTaskSession }
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Abort, NetworkError } from 'telefunc/client'
 import '@telefunc/yjs/client'
@@ -35,24 +35,19 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined, 
     if (listedAt && doc?.isClosed && !closedWith && !error) void refetch({ cancelRefetch: false })
   }, [listedAt, doc, closedWith, error, refetch])
 
-  // The task opens before the board's room is joined, or without it.
-  const awareness = useMemo(() => doc?.awareness(me), [doc, me])
-
   useEffect(() => {
     if (!taskId || !me) return
     me.updatePresence({ editing: { taskId } })
     return () => me.updatePresence({ editing: undefined })
   }, [taskId, me])
 
-  return {
-    doc,
-    awareness,
-    isClosed,
-    problem: error ? openErrorMessage(error) : isClosed ? closedMessage(closedWith) : undefined,
-    /** Opens it, or opens it again with what was written meanwhile. */
-    retry: isClosed && !(closedWith instanceof NetworkError) ? undefined : () => void refetch(),
-    isOpening: isFetching,
-  }
+  let problem
+  let retry
+  if (error) problem = openErrorMessage(error)
+  else if (isClosed) problem = closedMessage(closedWith)
+  if (open && (error || closedWith instanceof NetworkError)) retry = () => void refetch()
+  // slopzero-ignore render-phase-impurity-or-ref-access: The document reuses the same awareness for each participant.
+  return { doc, awareness: doc?.awareness(me), isClosed, problem, retry, isOpening: isFetching }
 }
 
 function openErrorMessage(err: Error): string {

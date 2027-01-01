@@ -112,7 +112,8 @@ function initials(name: string): string {
 function linkHost(url: string): string {
   try {
     const host = new URL(url).hostname.replace(WWW_PREFIX, '')
-    return host === 'github.com' ? 'GitHub' : host || 'Link'
+    if (host === 'github.com') return 'GitHub'
+    return host || 'Link'
   } catch {
     return 'Link'
   }

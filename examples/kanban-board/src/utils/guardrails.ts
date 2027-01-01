@@ -102,7 +102,7 @@ function isClean(...texts: string[]): boolean {
   })
 }
 
-/** `!` can separate words or stand in for `i` ("shit!", "sh!t", "sh!t!you"): checks contiguous `!`-split runs joined by `i`. */
+/** `!` can separate words or stand in for `i`, even in the same word. */
 function hasBlockedPart(word: string): boolean {
   const parts = word.split('!')
   for (let i = 0; i < parts.length; i++) {

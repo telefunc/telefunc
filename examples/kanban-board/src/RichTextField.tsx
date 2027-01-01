@@ -1,7 +1,7 @@
 export { RichTextField }
 
 import { useEffect, useRef } from 'react'
-import { EditorContent, Node, useEditor, type Editor } from '@tiptap/react'
+import { EditorContent, Node, useEditor, type Editor, type Extensions } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
@@ -48,7 +48,7 @@ function RichTextField({
   doc: Y.Doc
   field: 'title' | 'description'
   awareness: Awareness
-  placeholder?: string
+  placeholder: string
   autoFocus?: boolean
   disabled?: boolean
   ariaLabel: string
@@ -60,54 +60,60 @@ function RichTextField({
   const disabledRef = useRef(Boolean(disabled))
   disabledRef.current = Boolean(disabled)
 
+  let className = 'editor'
+  let contentClass = 'editor__content'
+  let schema: Extensions
+  if (isTitle) {
+    className += ' editor--single'
+    contentClass += ' editor__content--single'
+    schema = [SingleLineDoc, PlainParagraph, PlainText]
+  } else {
+    schema = [
+      StarterKit.configure({
+        undoRedo: false,
+        heading: false,
+        blockquote: false,
+        codeBlock: false,
+        horizontalRule: false,
+      }),
+    ]
+  }
+
   const editor = useEditor(
     {
       editable: !disabled,
-      autofocus: autoFocus ? 'end' : false,
+      autofocus: autoFocus && 'end',
       shouldRerenderOnTransaction: !isTitle,
       extensions: [
-        ...(isTitle
-          ? [SingleLineDoc, PlainParagraph, PlainText]
-          : [
-              StarterKit.configure({
-                undoRedo: false,
-                heading: false,
-                blockquote: false,
-                codeBlock: false,
-                horizontalRule: false,
-              }),
-            ]),
+        ...schema,
         Collaboration.configure({ document: doc, field }),
         CollaborationCaret.configure({ provider: { awareness }, render: renderCaret }),
-        ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
+        Placeholder.configure({ placeholder }),
       ],
       editorProps: {
         attributes: {
-          class: isTitle ? 'editor__content editor__content--single' : 'editor__content',
+          class: contentClass,
           role: 'textbox',
           'aria-label': ariaLabel,
-          ...(isTitle ? {} : { 'aria-multiline': 'true' }),
+          ...(!isTitle && { 'aria-multiline': 'true' }),
         },
         // The editor would keep Escape to itself, and the dialog stay open.
         handleDOMEvents: { keydown: (_view, event) => event.key === 'Escape' },
-        handleKeyDown: isTitle
-          ? (_view, event) => {
-              if (event.key !== 'Enter') return false
-              event.preventDefault()
-              if (!disabledRef.current) submitRef.current?.()
-              return true
-            }
-          : undefined,
-        handlePaste: isTitle
-          ? (view, event) => {
-              event.preventDefault()
-              const plain = event.clipboardData?.getData('text/plain') ?? ''
-              const raw = plain || htmlToPlainText(event.clipboardData?.getData('text/html') ?? '')
-              const clean = raw.replace(COLLAPSE_WHITESPACE, ' ').trim()
-              if (clean) view.dispatch(view.state.tr.insertText(clean))
-              return true
-            }
-          : undefined,
+        handleKeyDown(_view, event) {
+          if (!isTitle || event.key !== 'Enter') return false
+          event.preventDefault()
+          if (!disabledRef.current) submitRef.current?.()
+          return true
+        },
+        handlePaste(view, event) {
+          if (!isTitle) return false
+          event.preventDefault()
+          const plain = event.clipboardData?.getData('text/plain') ?? ''
+          const raw = plain || htmlToPlainText(event.clipboardData?.getData('text/html') ?? '')
+          const clean = raw.replace(COLLAPSE_WHITESPACE, ' ').trim()
+          if (clean) view.dispatch(view.state.tr.insertText(clean))
+          return true
+        },
       },
     },
     [doc, awareness, field],
@@ -118,16 +124,18 @@ function RichTextField({
   }, [editor, disabled])
 
   return (
-    <div className={isTitle ? 'editor editor--single' : 'editor'}>
+    <div className={className}>
       {!isTitle && editor && (
         <div className="editor__toolbar" role="toolbar" aria-label="Formatting">
           {TOOLS.map(({ label, title, mark, run }) => {
             const active = editor.isActive(mark)
+            let toolClass = 'editor__tool'
+            if (active) toolClass += ' editor__tool--active'
             return (
               <button
                 key={mark}
                 type="button"
-                className={active ? 'editor__tool editor__tool--active' : 'editor__tool'}
+                className={toolClass}
                 title={title}
                 aria-label={title}
                 aria-pressed={active}

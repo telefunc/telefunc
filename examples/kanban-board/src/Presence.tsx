@@ -55,13 +55,16 @@ function useEditingByTask(joined: Joined | undefined): ReadonlyMap<string, Peer[
         if (list) list.push(peer)
         else next.set(taskId, [peer])
       }
-      setByTask((prev) => (sameEditingByTask(prev, next) ? prev : next))
+      setByTask((prev) => {
+        if (sameEditingByTask(prev, next)) return prev
+        return next
+      })
     })
   }, [joined])
   return byTask
 }
 
-/** Exponential smoothing time constant (ms) for remote cursor rAF interpolation (absorbs cross-region network jitter). */
+/** Smooth out uneven delays between cursor updates. */
 const CURSOR_SMOOTHING_MS = 65
 
 const JOIN_DELAYS_MS = [0, 500, 1000, 2000, 4000]
@@ -80,7 +83,7 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
     void join()
     return () => {
       unmounted = true
-      if (current) void leave(current)
+      if (current) void close(current)
     }
     async function join() {
       for (const delay of JOIN_DELAYS_MS) {
@@ -97,7 +100,7 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
       setStatus('error')
     }
     function enter(entered: Joined) {
-      if (unmounted) return void leave(entered)
+      if (unmounted) return void close(entered)
       current = entered
       current.me.onLeave(() => {
         if (unmounted === false) retry()
@@ -114,15 +117,6 @@ function useRoom(boardId: string): { joined: Joined | undefined; status: RoomSta
   }, [status, retry])
 
   return { joined, status, retry }
-}
-
-async function leave(joined: Joined) {
-  try {
-    await joined.me.leave()
-  } catch {
-    // Closing the handle below cleans up the connection even if leave failed.
-  }
-  await close(joined)
 }
 
 function usePeople(joined?: Joined) {
@@ -252,7 +246,10 @@ function RemoteCursors({
       }
       schedule()
       // Re-render only when peers appear, leave, or reconnect.
-      setRemotes((prev) => (sameRemotes(prev, active) ? prev : active))
+      setRemotes((prev) => {
+        if (sameRemotes(prev, active)) return prev
+        return active
+      })
     })
     return () => {
       observer.disconnect()
@@ -267,6 +264,13 @@ function RemoteCursors({
     <div ref={overlay} className="cursors" aria-hidden>
       {[...remotes].map(([id, { name, color, ink, isConnected }]) => {
         const motion = motionsRef.current.get(id)
+        const style: React.CSSProperties = { visibility: 'hidden' }
+        if (motion?.initialized) {
+          style.visibility = 'visible'
+          style.transform = `translate3d(${motion.x}px, ${motion.y}px, 0)`
+        }
+        let className = 'cursor'
+        if (!isConnected) className += ' cursor--offline'
         return (
           <div
             key={id}
@@ -274,11 +278,8 @@ function RemoteCursors({
               if (el) elsRef.current.set(id, el)
               else elsRef.current.delete(id)
             }}
-            className={isConnected ? 'cursor' : 'cursor cursor--offline'}
-            style={{
-              visibility: motion?.initialized ? 'visible' : 'hidden',
-              transform: motion?.initialized ? `translate3d(${motion.x}px, ${motion.y}px, 0)` : undefined,
-            }}
+            className={className}
+            style={style}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M1 1l5.5 14 2-6 6-2z" fill={color} stroke="white" strokeWidth="1.2" strokeLinejoin="round" />

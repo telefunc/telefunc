@@ -11,7 +11,9 @@ const TaskCard = memo(function TaskCard({
   task: Task
   editors?: readonly Peer[]
 }) {
-  const host = task.url ? linkHost(task.url) : ''
+  let title = `Open ${task.code}`
+  const host = task.url && linkHost(task.url)
+  if (host && host !== 'Link') title += ` on ${host}`
   return (
     <>
       <div className="card__top">
@@ -21,7 +23,7 @@ const TaskCard = memo(function TaskCard({
             href={task.url}
             target="_blank"
             rel="noopener noreferrer"
-            title={host === 'Link' ? `Open ${task.code}` : `Open ${task.code} on ${host}`}
+            title={title}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
           >
