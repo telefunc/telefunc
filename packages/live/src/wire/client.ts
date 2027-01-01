@@ -10,9 +10,9 @@ import { assertUsage, usageError } from '../util/assert.js'
 import { firstAnswer } from '../live/firstAnswer.js'
 import { callEach, callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
-import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
+import { EXTENSION_NAME, LIVE_PREFIX, type LiveMetadata } from './shared.js'
 
-type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
+type LiveContract = TypeContract<unknown, unknown, LiveMetadata>
 type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
 type CallAgain = ClientReviverContext['callAgain']
 
