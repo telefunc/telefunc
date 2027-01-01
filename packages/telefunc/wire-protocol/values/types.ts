@@ -40,6 +40,7 @@ export type {
   DownloadProgress,
 }
 
+import type { ValueLifetime } from './ownValue.js'
 import type { ServerChannel } from '../channel/server/ServerChannel.js'
 import type { ServerBroadcast } from '../channel/server/ServerBroadcast.js'
 import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js'
@@ -71,10 +72,7 @@ type TypeContract<V = unknown, R = unknown, M extends Record<string, unknown> = 
 type ReplacerType<C extends TypeContract = TypeContract, Context = unknown> = {
   prefix: string
   detect(value: unknown): value is C['value']
-  replace(
-    value: C['value'],
-    context: Context,
-  ): { metadata: C['metadata']; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+  replace(value: C['value'], context: Context): { metadata: C['metadata'] } & ValueLifetime
 }
 
 /** Streaming replacer: replacer + producer factory for chunk-based streaming. */
@@ -218,11 +216,7 @@ type ClientReplacerContext = {
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ClientChannel<ClientToServer, ServerToClient>
-  sendStream(createProducer: () => StreamingProducer): {
-    metadata: { channelId: string }
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }
+  sendStream(createProducer: () => StreamingProducer): { metadata: { channelId: string } } & ValueLifetime
 }
 
 // ===== Metadata =====

@@ -59,7 +59,13 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     // Aborted before it's made, the call reads none of its arguments.
     result = abort.rejectCall()
   } else {
-    result = startCall({ id, args, abort, options }, client)
+    try {
+      result = startCall({ id, args, abort, options }, client)
+    } catch (err) {
+      abort.release()
+      throw err
+    }
+    if (options?.signal) result = result.finally(() => abort.release())
   }
   setAbortController(result, abort.controller)
   setCloseHandlers(result, [() => closeCall(result)])
