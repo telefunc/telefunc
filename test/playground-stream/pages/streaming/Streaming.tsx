@@ -83,6 +83,16 @@ function Streaming() {
       </button>
 
       <button
+        id="test-stream-in-response"
+        onClick={async () => {
+          const response = new Response(await onReturnReadableStream())
+          setResult(JSON.stringify(await response.text()))
+        }}
+      >
+        ReadableStream in a Response
+      </button>
+
+      <button
         id="test-async-generator"
         onClick={async () => {
           const gen = onReturnAsyncGenerator()
