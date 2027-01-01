@@ -179,7 +179,7 @@ describe('ChangeFeed', () => {
   })
 
   for (const failure of ['throws', 'never settles'] as const) {
-    it(`sends a change again once its publish ${failure}`, { timeout: 20_000 }, async () => {
+    it(`tells the other server the table changed when a publish ${failure}`, { timeout: 20_000 }, async () => {
       const transport = failingOnce(failure)
       const received: Change[] = []
       const writer = new ChangeFeed(transport, 'app', () => {})
@@ -188,7 +188,8 @@ describe('ChangeFeed', () => {
       const start = performance.now()
       writer.publish([todo1])
       writer.publish([todo2])
-      await vi.waitFor(() => expect(received).toEqual([todo1, todo2]), { timeout: 15_000 })
+      const unknown: Change = { table: 'public.todos', kind: 'unknown' }
+      await vi.waitFor(() => expect(received).toEqual([unknown, todo2]), { timeout: 15_000 })
       // A publish that never settles is given up on after 10 s.
       if (failure === 'never settles') expect(performance.now() - start).toBeGreaterThanOrEqual(10_000 - 5)
     })
