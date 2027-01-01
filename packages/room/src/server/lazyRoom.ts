@@ -9,6 +9,7 @@ import type {
   ParticipantMeta,
   ParticipantRef,
   PresenceState,
+  ReadonlyMeta,
   RemoteParticipant,
   Room as RoomInstance,
   RoomGetOptions,
@@ -46,8 +47,6 @@ type Room<
   Pres extends PresenceState = PresenceState,
 > = RoomInstance<M, P, Pub, Pres>
 
-type MetaOf<R> = R extends { meta: infer M } ? M & object : RoomMeta
-
 type RoomStatic = {
   create: typeof create
   get: typeof get
@@ -56,8 +55,8 @@ type RoomStatic = {
   host: typeof host
   join: typeof join
   list: typeof list
-  setMeta<R extends RoomOrId>(room: R, meta: MetaOf<R>): Promise<void>
-  updateMeta<R extends RoomOrId>(room: R, meta: StateUpdate<MetaOf<R>>): Promise<void>
+  setMeta<M extends RoomMeta>(room: Room<M, any, any, any> | string, meta: NoInfer<M | ReadonlyMeta<M>>): Promise<void>
+  updateMeta<M extends RoomMeta>(room: Room<M, any, any, any> | string, meta: NoInfer<StateUpdate<M>>): Promise<void>
   close(room: RoomOrId): Promise<void>
   removeParticipant: typeof removeParticipant
   publish: typeof publish
