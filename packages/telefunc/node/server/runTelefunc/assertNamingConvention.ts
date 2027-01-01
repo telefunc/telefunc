@@ -21,8 +21,8 @@ async function assertNamingConvention(
 }
 
 function assertStartsWithOn(exportName: string, telefuncFilePath: string) {
-  if (/on[A-Z]/.test(exportName)) return
-  if (!/on/.test(exportName)) {
+  if (/^on[A-Z]/.test(exportName)) return
+  if (!exportName.startsWith('on')) {
     assertWarning(
       false,
       `We recommend the name of your telefunction ${exportName}() (${telefuncFilePath}) to start with "on", see https://telefunc.com/best-practices#naming-convention`,
@@ -30,7 +30,7 @@ function assertStartsWithOn(exportName: string, telefuncFilePath: string) {
     )
   } else {
     assertWarning(
-      /on[A-Z]/.test(exportName),
+      false,
       `The name of your telefunction ${exportName}() (${telefuncFilePath}) starts with "on" but isn't followed by a capital letter, see https://telefunc.com/best-practices#naming-convention`,
       { onlyOnce: true },
     )

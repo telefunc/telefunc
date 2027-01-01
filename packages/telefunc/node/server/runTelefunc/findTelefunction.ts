@@ -1,14 +1,13 @@
 export { findTelefunction }
 
 import { formatTelefuncId } from '../../../shared/TelefuncId.js'
-import { assert, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
+import { assert, assertUsage, errorPrefix as projectErrorPrefix } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
 import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import type { Telefunction } from '../types.js'
 import { assertFileCatalog, getFileCatalog } from './loadTelefuncFiles.js'
 import type { Telefunctions } from './telefunctions.js'
 import { assertNamingConvention } from './assertNamingConvention.js'
-import { assertTelefunction } from './assertTelefunction.js'
 import pc from '@brillout/picocolors'
 
 type FindContext = {
@@ -53,7 +52,11 @@ async function findInFiles(runContext: FindContext, telefuncFilePath: string): P
   if (!fileExports && !runContext.telefunctions) await assertFileCatalog(catalog)
   if (fileExports && Object.hasOwn(fileExports, telefunctionName)) {
     const telefunction = fileExports[telefunctionName]
-    assertTelefunction(telefunction, telefunctionName, telefuncFilePath)
+    assertUsage(
+      isCallable<Telefunction>(telefunction),
+      `Cannot call ${telefunctionName} in ${telefuncFilePath} because it isn't a function. ` +
+        'Move shared values to a separate file, see https://telefunc.com/warning/non-function-export',
+    )
     if (!runContext.serverConfig.disableNamingConvention) {
       await assertNamingConvention(telefunction, telefunctionName, telefuncFilePath, runContext.appRootDir)
     }
