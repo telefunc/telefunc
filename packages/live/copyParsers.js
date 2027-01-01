@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { brotliCompressSync } from 'node:zlib'
 
+copyFileSync(new URL('../../LICENSE.md', import.meta.url), new URL('LICENSE.md', import.meta.url))
+
 const postgres = new URL('./dist/dialects/postgres/', import.meta.url)
 const sqlite = new URL('./dist/dialects/sqlite/', import.meta.url)
 

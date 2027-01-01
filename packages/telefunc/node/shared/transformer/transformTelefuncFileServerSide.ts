@@ -16,6 +16,7 @@ const DEFAULT_NAME = '__telefunc_default'
 type ServerOptions = {
   root: string
   isDev: boolean
+  source?: string
   shield?: typeof config.shield
   extensions?: Extensions
   /** Tell the bundler which other files to watch or include in its cache key. */
@@ -34,7 +35,12 @@ async function transformTelefuncFileServerSide(src: string, id: string, options:
   }
 
   const { body } = parseModule(src, id).program
-  const exports = getExportList(src, id, body)
+  let exports = getExportList(src, id, body)
+  // A compiler can add exports of its own to the server module.
+  if (options.source !== undefined && options.source !== src) {
+    const names = new Set(getExportList(options.source, id).map(({ exportName }) => exportName))
+    exports = exports.filter(({ exportName }) => names.has(exportName))
+  }
   const { magicString, getMagicStringResult } = getMagicString(src, id)
   makeAssignable(body, new Set(exports.map(({ localName }) => localName)), magicString)
   // At the end, it moves no line of the app. The app's calls run after it, those within the file too.

@@ -48,18 +48,18 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "lib0": "^0.2.85"
+    "lib0": "^0.2.121"
   },
   "peerDependencies": {
     "@telefunc/room": "workspace:*",
     "telefunc": "workspace:*",
-    "y-protocols": ">=1.0.6",
-    "yjs": "^13.6.26"
+    "y-protocols": ">=1.0.7",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@telefunc/room": "workspace:*",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   }

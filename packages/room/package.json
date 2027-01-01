@@ -66,15 +66,15 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@brillout/json-serializer": "^0.5.27"
+    "@brillout/json-serializer": "^0.5.28"
   },
   "peerDependencies": {
     "telefunc": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260305.1",
-    "@types/node": "^24.0.4",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^26.6.12",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

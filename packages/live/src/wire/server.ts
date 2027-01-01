@@ -6,9 +6,9 @@ import { isObject } from 'telefunc/__internal'
 import type { ReplacerType, ServerReplacerContext, TypeContract } from 'telefunc'
 import { assertUsage } from '../util/assert.js'
 import { LIVE, type LiveCell } from '../live/live.js'
-import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
+import { EXTENSION_NAME, LIVE_PREFIX, type LiveMetadata } from './shared.js'
 
-type LiveContract = TypeContract<LiveCell<unknown>, unknown, { data: unknown; channelId: string }>
+type LiveContract = TypeContract<LiveCell<unknown>, unknown, LiveMetadata>
 
 const liveReplacer: ReplacerType<LiveContract, ServerReplacerContext> = {
   prefix: LIVE_PREFIX,

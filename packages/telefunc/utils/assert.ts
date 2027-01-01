@@ -1,7 +1,6 @@
 export { assert }
 export { assertUsage }
 export { assertWarning }
-export { assertInfo }
 export { getProjectError }
 export { errorPrefix }
 
@@ -15,7 +14,6 @@ const errorPrefix = `[telefunc@${projectInfo.projectVersion}]`
 const internalErrorPrefix = red(`${errorPrefix}[Bug]`)
 const usageErrorPrefix = red(`${errorPrefix}[Wrong Usage]`)
 const warningPrefix = yellow(`${errorPrefix}[Warning]`)
-const infoPrefix = blue(`${errorPrefix}[Info]`)
 
 const numberOfStackTraceLinesToRemove = 2
 
@@ -99,29 +97,9 @@ function assertWarning(
   }
 }
 
-function assertInfo(condition: unknown, errorMessage: string, { onlyOnce }: { onlyOnce: boolean }): void {
-  if (condition) {
-    return
-  }
-  const msg = `${infoPrefix} ${errorMessage}`
-  if (onlyOnce) {
-    const { alreadyLogged } = globalObject
-    const key = msg
-    if (alreadyLogged.has(key)) {
-      return
-    } else {
-      alreadyLogged.add(key)
-    }
-  }
-  console.log(msg)
-}
-
 function red<Str extends string>(str: Str) {
   return pc.red(pc.bold(str))
 }
 function yellow<Str extends string>(str: Str) {
   return pc.yellow(pc.bold(str))
-}
-function blue<Str extends string>(str: Str) {
-  return pc.blue(pc.bold(str))
 }

@@ -41,7 +41,7 @@ function rewritten(
     query.strings = [statement.text]
     query.args = known.args
     query.tagged = false
-    if (query.built) query.built = null
+    query.built = null
   }
   return statement
 }

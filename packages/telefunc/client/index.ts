@@ -1,13 +1,10 @@
-import { config } from './clientConfig.js'
-export { config }
+export { config } from './clientConfig.js'
 export type {
   ConfigUser as ClientConfig,
   ChannelConfigUser as ChannelConfig,
   StreamConfigUser as StreamConfig,
 } from './clientConfig.js'
-// TO-DO/next-major: remove this redundant export
-export { config as telefuncConfig }
-export { onAbort, onTelefunctionRemoteCallError } from './remoteTelefunctionCall/onAbort.js'
+export { onAbort } from './remoteTelefunctionCall/onAbort.js'
 export { abort } from './abort.js'
 export { close } from './close.js'
 export { Abort, type AbortError } from '../shared/Abort.js'

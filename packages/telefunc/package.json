@@ -12,12 +12,12 @@
   },
   "dependencies": {
     "@brillout/import": "^0.2.7",
-    "@brillout/json-serializer": "^0.5.27",
-    "@brillout/picocolors": "^1.0.28",
+    "@brillout/json-serializer": "^0.5.28",
+    "@brillout/picocolors": "^1.0.31",
     "@brillout/vite-plugin-server-entry": "^0.7.26",
     "crossws": "0.4.17",
-    "magic-string": "^0.30.17",
-    "oxc-parser": "^0.163.0",
+    "magic-string": "^1.5.4",
+    "oxc-parser": "^0.165.1",
     "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
@@ -60,25 +60,10 @@
       "browser": "./dist/client/poisen-pills/vite.js",
       "default": "./dist/node/vite/index.js"
     },
-    "./webpack/loader": {
-      "types": "./dist/node/webpack/loader.d.ts",
-      "browser": "./dist/client/poisen-pills/webpack/loader.js",
-      "default": "./dist/node/webpack/loader.js"
-    },
     "./next": {
       "types": "./dist/node/next/index.d.ts",
       "browser": "./dist/client/poisen-pills/next.js",
       "default": "./dist/node/next/index.js"
-    },
-    "./nuxt": {
-      "types": "./dist/node/nuxt/index.d.ts",
-      "browser": "./dist/client/poisen-pills/nuxt.js",
-      "default": "./dist/node/nuxt/index.js"
-    },
-    "./babel": {
-      "types": "./dist/node/babel/plugin.d.ts",
-      "browser": "./dist/client/poisen-pills/babel.js",
-      "default": "./dist/node/babel/plugin.js"
     },
     "./__internal/loadBuildEntry": {
       "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
@@ -124,39 +109,23 @@
     "./dist/client/poisen-pills/**"
   ],
   "devDependencies": {
-    "@babel/core": "7.29.0",
-    "@babel/parser": "7.29.0",
-    "@babel/types": "7.29.0",
-    "@cloudflare/workers-types": "^4.20260305.1",
-    "@hono/node-server": "^1.19.19",
-    "@nuxt/types": "^2.18.1",
-    "@types/express": "^5.0.3",
-    "@types/node": "^24.0.4",
-    "@types/react": "^19.2.14",
-    "hono": "^4.10.4",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@hono/node-server": "^2.2.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "hono": "^5.0.7",
     "next": "^16.5.3",
-    "react": "^19.2.4",
-    "react-streaming": "^0.4.17",
-    "vite": "^8.0.16"
+    "react": "^19.3.1",
+    "react-streaming": "^0.4.29",
+    "vite": "^8.4.6"
   },
   "peerDependencies": {
-    "@babel/core": ">=7.0.0",
-    "@babel/parser": ">=7.0.0",
-    "@babel/types": ">=7.0.0",
-    "react": ">=18.0.0",
-    "react-streaming": ">=0.3.3",
-    "vite": ">=6.3.0"
+    "react": ">=19.0.0",
+    "react-streaming": ">=0.4.0",
+    "vite": ">=8.0.0"
   },
   "peerDependenciesMeta": {
-    "@babel/core": {
-      "optional": true
-    },
-    "@babel/parser": {
-      "optional": true
-    },
-    "@babel/types": {
-      "optional": true
-    },
     "vite": {
       "optional": true
     },
@@ -168,13 +137,10 @@
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "files": [
-    "dist/",
-    "*.d.ts",
-    "react-streaming/*.d.ts",
-    "*.js"
+    "dist/"
   ],
   "keywords": [
     "rpc",

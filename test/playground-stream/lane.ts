@@ -235,7 +235,7 @@ function streamSuite(lane: LaneView) {
 
   testFileUpload(lane)
 
-  testFileDownload(lane)
+  testFileDownload()
 
   testStreaming(lane)
   if (!inDocker) testStreamingRequestContext()

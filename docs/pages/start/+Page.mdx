@@ -92,6 +92,8 @@ cd my-app
 :::
 
 :::Choice{id="Analog"}
+Create an Analog app and install its dependencies:
+
 ```shell
 npm create analog@latest my-app -- --template latest --skipTailwind true
 cd my-app
@@ -154,7 +156,7 @@ import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [tanstackStart(), react(), telefunc()], // [!code highlight]
+  plugins: [tanstackStart(), react(), telefunc()], // [!code ++]
 })
 ```
 
@@ -187,11 +189,13 @@ npm install telefunc
 // vite.config.ts
 
 import { reactRouter } from '@react-router/dev/vite'
+import tailwindcss from '@tailwindcss/vite'
 import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [reactRouter(), telefunc()], // [!code highlight]
+  plugins: [tailwindcss(), reactRouter(), telefunc()], // [!code ++]
+  resolve: { tsconfigPaths: true },
 })
 ```
 
@@ -215,7 +219,7 @@ export { handler as loader, handler as action }
 ```ts
 // app/routes.ts
 
-import { type RouteConfig, index, route } from '@react-router/dev/routes'
+import { type RouteConfig, index, route } from '@react-router/dev/routes' // [!code ++]
 
 export default [
   index('routes/home.tsx'),
@@ -232,12 +236,13 @@ npm install telefunc
 ```ts
 // vite.config.ts
 
+import adapter from '@sveltejs/adapter-auto'
 import { sveltekit } from '@sveltejs/kit/vite'
 import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [sveltekit(), telefunc()], // [!code highlight]
+  plugins: [sveltekit({ adapter: adapter() }), telefunc()], // [!code ++]
 })
 ```
 
@@ -305,7 +310,7 @@ export default defineConfig({
   plugins: [
     solid({
       ssr: true,
-      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code highlight]
+      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code ++]
       extensions: ['.jsx', '.tsx'],
     }),
     fileRoutes({ types: true }),
@@ -406,37 +411,40 @@ No server yet? Run `ng add @angular/ssr` first. Render your pages in the browser
 :::
 
 :::Choice{id="Analog"}
+Install Telefunc and Nitro 3:
+
 ```shell
-npm install telefunc
+npm install telefunc nitro
 ```
+
+Add Telefunc and import `nitro` from `nitro/vite`:
 
 ```ts ts-only
 // vite.config.ts
 
 import analog from '@analogjs/platform'
 import angular from '@analogjs/vite-plugin-angular'
-import nitro from '@analogjs/vite-plugin-nitro'
+import { nitro } from 'nitro/vite' // [!code highlight]
 import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
+  plugins: [telefunc(), analog(), angular(), nitro()], // [!code ++]
 })
 ```
+
+Handle calls in a server middleware:
 
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineEventHandler } from 'h3'
+import { defineMiddleware } from 'nitro'
 import { Telefunc } from 'telefunc/node'
 
 const telefunc = new Telefunc()
 
-export default defineEventHandler(async ({ node: { req, res } }) => {
-  const isHandled = await telefunc.serve({ req, res })
-  return isHandled || undefined
-})
+export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
 ```
 :::
 
@@ -708,6 +716,8 @@ import { TodoList } from '../TodoList'
 })
 export default class HomePage {}
 ```
+
+Start the dev server:
 
 ```shell
 npm run dev

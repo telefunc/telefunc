@@ -19,11 +19,11 @@ npm install vike-react-query @tanstack/react-query
 // pages/+config.ts
 
 import vikeReact from 'vike-react/config'
-import vikeReactQuery from 'vike-react-query/config'
+import vikeReactQuery from 'vike-react-query/config' // [!code ++]
 import type { Config } from 'vike/types'
 
 export default {
-  extends: [vikeReact, vikeReactQuery], // [!code highlight]
+  extends: [vikeReact, vikeReactQuery], // [!code ++]
 } satisfies Config
 ```
 
@@ -40,14 +40,14 @@ npm install @tanstack/react-query @tanstack/react-router-ssr-query
 ```tsx ts-only
 // src/router.tsx
 
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query' // [!code ++]
 import { createRouter } from '@tanstack/react-router'
-import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
+import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query' // [!code ++]
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
   const router = createRouter({ routeTree })
-  setupRouterSsrQueryIntegration({ router, queryClient: new QueryClient() }) // [!code highlight]
+  setupRouterSsrQueryIntegration({ router, queryClient: new QueryClient() }) // [!code ++]
   return router
 }
 ```
@@ -64,7 +64,7 @@ Let Angular render your pages on each visit:
 import { RenderMode, type ServerRoute } from '@angular/ssr'
 
 export const serverRoutes: ServerRoute[] = [
-  { path: '**', renderMode: RenderMode.Server }, // [!code highlight]
+  { path: '**', renderMode: RenderMode.Server }, // [!code ++]
 ]
 ```
 
@@ -93,15 +93,10 @@ Let Analog render your pages on each visit:
 ```ts ts-only
 // vite.config.ts
 
-export default defineConfig({
-  plugins: [
-    telefunc(),
-    analog({ prerender: { routes: [] } }), // [!code highlight]
-    angular(),
-    nitro(),
-  ],
-})
+analog({ prerender: { routes: [] } }), // [!code ++]
 ```
+
+Render your list with the page:
 
 ```ts ts-only
 // src/app/pages/index.page.ts
@@ -114,29 +109,6 @@ import { TodoList } from '../TodoList'
   template: '<todo-list />', // [!code highlight]
 })
 export default class HomePage {}
-```
-
-Pass the user to your telefunctions while a page renders:
-
-```ts ts-only
-// src/main.server.ts
-// Environment: server
-
-import '@angular/platform-server/init'
-import { render } from '@analogjs/router/server'
-import type { ServerContext } from '@analogjs/router/tokens'
-import { provideTelefuncContext } from 'telefunc'
-import { App } from './app/app'
-import { config } from './app/app.config.server'
-import { getUser } from './app/auth'
-
-const renderPage = render(App, config)
-
-export default async function renderWithUser(url: string, html: string, context: ServerContext) {
-  const headers = new Headers({ cookie: context.req.headers.cookie ?? '' })
-  const user = await getUser(headers)
-  return provideTelefuncContext({ user }, () => renderPage(url, html, context)) // [!code highlight]
-}
 ```
 
 </OnlyIn>

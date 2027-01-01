@@ -297,17 +297,8 @@ function staleStart(where: string): BackendError {
 function sentence(kind: Kind, where: string, tagged: string, cluster: boolean): string {
   switch (kind) {
     case 'replica':
-      // A Cluster client reaches each slot's primary by itself: ioredis hands a write to
-      // a replica only while it holds no connection to the slot's primary, so no other
-      // client would help. TODO: remove once the ioredis peer range starts at 6.1.0,
-      // which fixed https://github.com/redis/ioredis/issues/2274
-      if (cluster) {
-        return (
-          `A replica of the Redis Cluster at ${where} refused a write of Telefunc's Redis backend${tagged}, as ioredis ` +
-          "sent it there while it held no connection to the slot's primary: a later call reaches the primary once " +
-          "ioredis reads the Cluster's slots again"
-        )
-      }
+      if (cluster)
+        return `A replica of the Redis Cluster at ${where} refused a write of Telefunc's Redis backend${tagged}`
       return (
         `Telefunc's Redis backend reached a replica at ${where}, which refuses writes${tagged}: give installRedis() a ` +
         'client of the primary'

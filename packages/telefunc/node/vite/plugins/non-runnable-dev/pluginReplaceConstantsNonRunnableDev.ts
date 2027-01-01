@@ -1,5 +1,5 @@
 export { pluginReplaceConstantsNonRunnableDev }
-export { DYNAMIC_IMPORT }
+export { DYNAMIC_IMPORT, IS_NON_RUNNABLE_DEV }
 
 import { isDevCheck } from '../../../../utils/isDev.js'
 import { isRunnableDevEnvironment } from '../../../../utils/isRunnableDevEnvironment.js'

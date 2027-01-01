@@ -2,8 +2,7 @@ export { runSteps, STEP }
 
 import { assert } from '../../../util/assert.js'
 import { inOneTransaction } from '../beforeCommit.js'
-import { closedConnection } from '../errors.js'
-import type { Query, Reserved, Result } from './postgresJs.js'
+import type { Query, Reserved } from './postgresJs.js'
 import { throwIfCancelled } from './query.js'
 import type { Target } from './target.js'
 
@@ -38,31 +37,10 @@ async function runSteps(query: Query, steps: string[], { live, sql, connection, 
         running = undefined
       }
     })
-    // On postgres.js 4, one result for each statement.
-    if (query.built === undefined) query.resolve(asOneText(results))
-    else query.resolve(results)
+    query.resolve(results)
   } catch (err) {
-    if (closedConnection(err)) reserved = undefined
     query.reject(err as Error)
   } finally {
     reserved?.release()
   }
-}
-
-/** The results of a text's statements as postgres.js 3 gives them: a new result for each statement with rows after
- *  another; one without rows sets its command and count on the result before it. A captured write's result keeps an
- *  empty list of columns once its hidden ones are taken. */
-function asOneText(results: Result[]): Result {
-  const [first, ...rest] = results
-  assert(first)
-  const merged = [first]
-  let last = first
-  for (const result of rest) {
-    if (result.columns?.length) {
-      merged.push(result)
-      last = result
-    } else Object.assign(last, { command: result.command, count: result.count })
-  }
-  if (merged.length === 1) return first
-  return merged as Result
 }

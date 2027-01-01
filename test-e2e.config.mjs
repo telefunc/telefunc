@@ -122,10 +122,6 @@ function getCiJobs() {
       setups: setupModern,
     },
     {
-      name: 'React Native',
-      setups,
-    },
-    {
       name: 'Cloudflare',
       setups: setupModern,
     },
