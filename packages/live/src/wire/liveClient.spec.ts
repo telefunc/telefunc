@@ -414,7 +414,8 @@ describe('a Live in the browser', () => {
       throw new ConnectionError()
     }
     state.write()
-    await vi.waitFor(() => expect(calledAt).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(REFETCH_WINDOW)
+    expect(calledAt).toHaveLength(1)
     // While the first call runs, then while the call waits to be made again: as to other tables the value was derived
     // from.
     state.write()
@@ -422,7 +423,8 @@ describe('a Live in the browser', () => {
     failing.resolve()
     await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)
     state.write()
-    await vi.waitFor(() => expect(live.data).toBe(3))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(live.data).toBe(3)
     expect(calledAt).toHaveLength(2)
     expect(at(calledAt, 1) - failedAt).toBeGreaterThanOrEqual(atLeast(500))
     await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)

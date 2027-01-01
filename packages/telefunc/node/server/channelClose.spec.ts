@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { ServerReplay } from '../../wire-protocol/channel/server/ServerReplay.js'
@@ -191,6 +192,7 @@ describe('self-initiated close', () => {
     page.closeAck()
 
     // close() hasn't resolved yet — outbound ack still pending
+    await setImmediate()
     expect(channel._phase).not.toBe('ended')
 
     // Ack arrives → close resolves
@@ -224,6 +226,7 @@ describe('self-initiated close', () => {
     page.closeDone()
 
     // close() hasn't resolved — async onClose still running
+    await setImmediate()
     expect(didFinishOnClose).toBe(false)
     expect(channel._phase).not.toBe('ended')
 
@@ -358,8 +361,8 @@ describe('peer-initiated close', () => {
 
     // The page's deadline passes: its verdict ends the server's end.
     page.closeTimedOut()
-    work.resolve('done')
     expect(channel._phase).toBe('ended')
+    work.resolve('done')
     await expect(channel.closed).resolves.toHaveProperty('message', expect.stringContaining('Channel close timed out'))
   })
 
@@ -379,12 +382,14 @@ describe('peer-initiated close', () => {
 
     page.closeRequest(100)
 
+    await setImmediate()
     expect(didFinishOnClose).toBe(false)
     expect(channel._phase).not.toBe('ended')
 
     expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK])
     finish.resolve()
-    await vi.waitFor(() => expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK, TAG.CLOSE_DONE]))
+    await setImmediate()
+    expect(tagsOf(frames)).toEqual([TAG.CLOSE_ACK, TAG.CLOSE_DONE])
     expect(didFinishOnClose).toBe(true)
     page.closeDone()
     expect(channel._phase).toBe('ended')

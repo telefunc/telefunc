@@ -180,7 +180,8 @@ describe('SSE batch POSTs behind a size cap', () => {
       refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
       grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
-      await vi.waitFor(() => expect(posts).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(posts).toHaveLength(1)
       // Past the throttle and the idle delay, within the second the answer asked to wait.
       await vi.advanceTimersByTimeAsync(450)
       expect(posts).toHaveLength(1)

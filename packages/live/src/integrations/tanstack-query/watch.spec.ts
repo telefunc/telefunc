@@ -214,7 +214,8 @@ describe('watch()', () => {
     expect(values).toHaveLength(1)
     const remounted = new QueryObserver(client, options)
     const stopRemounted = remounted.subscribe(() => {})
-    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(2))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(remounted.getCurrentResult().data).toBe(2)
     // Unmounted, before it went stale: closed once it does.
     stopRemounted()
     at(values, 1).goStale()
