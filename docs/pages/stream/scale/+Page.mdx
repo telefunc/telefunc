@@ -1,21 +1,25 @@
 import { Link } from '@gemstack/docpress'
 
-One server is enough to start with. When you add a second one, set up two things. Your functions stay as they are.
+**Environment**: server.
 
-1. <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so people on different servers share the same rooms, documents, broadcasts and live queries. If your app already has a Postgres database, use that. For voice, video or very many messages, use Redis.
-2. <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
+You can run the same telefunctions on several servers.
 
-Plain calls and `async function*` need neither. On <Link href="/stream/cloudflare">Cloudflare</Link>, both are done for you.
+- Enable <Link href="#sticky-sessions">sticky sessions</Link> for channels, rooms and callbacks.
+- To share rooms, documents, broadcasts and live queries across servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. If you already use Postgres, start there. For voice, video or a high volume of messages, use Redis.
+
+> Plain calls and streams that finish in one HTTP response, such as an `async function*` with the default <Link href="/transport">transport</Link>, need neither.
 
 ## Sticky sessions
 
-Tell your load balancer to send the `/_telefunc` requests of one browser to the same server.
+Route each browser's `/_telefunc` requests to the same server so it can reconnect to its channels.
+
+Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above the proxy's upstream idle timeout to avoid 502 responses.
 
 ### Nginx
 
-```nginx
-# Inside the http block, e.g. /etc/nginx/conf.d/my-app.conf
+In the `http` block, use `ip_hash` to route by client IP:
 
+```nginx
 upstream telefunc {
   ip_hash;
   server app1:3000;
@@ -26,23 +30,19 @@ map $http_upgrade $connection_upgrade {
   default upgrade;
   '' close;
 }
+```
 
-server {
-  listen 80;
+In your `server` block:
 
-  location / {
-    proxy_pass http://telefunc;
-  }
-
-  location /_telefunc {
-    proxy_pass http://telefunc;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade; # WebSocket
-    proxy_set_header Connection $connection_upgrade;
-    proxy_set_header X-Forwarded-Host $http_host; # WebSocket origin check
-    proxy_buffering off; # SSE
-    proxy_read_timeout 1h;
-  }
+```nginx
+location /_telefunc {
+  proxy_pass http://telefunc;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade; # WebSocket
+  proxy_set_header Connection $connection_upgrade;
+  proxy_set_header X-Forwarded-Host $http_host; # WebSocket origin check
+  proxy_buffering off; # SSE
+  proxy_read_timeout 1h;
 }
 ```
 
@@ -81,6 +81,18 @@ example.com {
 ### AWS
 
 In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
+
+### Check it
+
+Add a response header with the server's name. In your browser's Network tab, check that every `/_telefunc` request reaches the same server, even after you go offline briefly and reconnect.
+
+## Broadcast
+
+If you only need broadcasts, use your own broker with <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Sharing rooms across servers requires Postgres, Redis or Cloudflare.
+
+## Cloudflare
+
+On <Link href="/stream/cloudflare">Cloudflare Workers</Link>, Telefunc routes each session and shares rooms and broadcasts across regions for you. Increase capacity with <Link href="/stream/cloudflare#scaling">`scale`</Link>.
 
 ## See also
 

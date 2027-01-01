@@ -2,20 +2,22 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Turn an HTTP request into an HTTP response, and send it yourself. You need `serve()` only where <Link href="/Telefunc">`new Telefunc()`</Link> doesn't fit, such as a platform it doesn't support. It works in any runtime, without WebSocket. On Cloudflare, <Link href="/stream/cloudflare">rooms and channels need a Durable Object</Link>.
+Use `serve()` to send the response yourself in any runtime.
+
+> For WebSocket, use <Link href="/Telefunc">`new Telefunc()`</Link>. On Cloudflare, channels need a <Link href="/stream/cloudflare">Durable Object</Link>.
 
 ## Web `Request`
 
-```ts
+```ts ts-only
+// server.ts
 // Environment: server
 
 import { serve } from 'telefunc'
 
-// A fetch-style handler (Hono, Cloudflare Workers, Deno, Bun, ...)
-async function handler(request: Request): Promise<Response> {
+async function handler(request: Request) {
   const httpResponse = await serve({ request })
 
-  // Pass on the status, headers and body unchanged.
+  // Return the body as it arrives
   return new Response(httpResponse.getReadableWebStream(), {
     status: httpResponse.statusCode,
     headers: httpResponse.headers
@@ -25,30 +27,34 @@ async function handler(request: Request): Promise<Response> {
 
 ## Node.js `req`
 
+In your Express handler for `/_telefunc`:
+
 ```ts
+// server.ts
 // Environment: server
 
-import express from 'express'
-import { serve } from 'telefunc'
-
-const app = express()
-
-app.all('/_telefunc', async (req, res) => {
-  const httpResponse = await serve({
-    url: req.originalUrl,
-    method: req.method,
-    readable: req,
-    headers: req.headers
-  })
-
-  res.status(httpResponse.statusCode)
-  for (const [name, value] of httpResponse.headers) {
-    res.setHeader(name, value)
-  }
-  await httpResponse.pipe(res)
+const httpResponse = await serve({
+  url: req.originalUrl,
+  method: req.method,
+  readable: req,
+  headers: req.headers
 })
 
-app.listen(3000)
+res.status(httpResponse.statusCode)
+for (const [name, value] of httpResponse.headers) res.setHeader(name, value)
+await httpResponse.pipe(res)
+```
+
+## With context
+
+To give your functions the signed-in user, pass `context` with the request:
+
+```ts
+// server.ts
+// Environment: server
+
+const context = { user: await getUser(request.headers) }
+const httpResponse = await serve({ request, context })
 ```
 
 ## Options

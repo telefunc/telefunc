@@ -5,11 +5,12 @@ import { Link } from '@gemstack/docpress'
 Change how long live connections wait, and how much memory they use. They carry your <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link>.
 
 ```ts
+// server.ts
 // Environment: server
 
 import { config } from 'telefunc'
 
-config.channel.reconnectTimeout = 120_000
+config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to reconnect
 ```
 
 | Setting | Default | What it does |
@@ -17,18 +18,20 @@ config.channel.reconnectTimeout = 120_000
 | `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
 | `connectTtl` | `15_000` | How long a new channel waits for the browser to connect (ms) |
 | `pingInterval` | `5_000` | How long the browser waits with no traffic before sending a ping (ms) |
-| `maxMemory` | 25% of the memory, or 64 MiB on Cloudflare | What all channels together may hold for browsers that are behind |
-| `maxChannelMemory` | `'320m'` | The same, for one channel |
+| `maxMemory` | 25% of the process memory, or 64 MiB on Cloudflare | Memory shared by all channels for pending messages |
+| `maxChannelMemory` | `'320m'` | Memory for one channel within that limit |
 | `allowedOrigins` | `[]` | Other origins that may open a <Link href="/transport#websocket">WebSocket</Link> |
+
+> Specify memory in bytes or use a string such as `'64m'` or `'1g'`. Choose the <Link href="/transport#channel-transport">transport</Link> in the browser.
 
 ## When to change them
 
 | What you see | What to do |
 |---|---|
-| `NetworkError` for people with a bad connection | Raise `reconnectTimeout` |
-| `ChannelOverflowError` | <Link href="/channel#backpressure">Await each `send()`</Link>. If one message is larger than the limit, raise `maxChannelMemory` |
+| `NetworkError` with `isChannel: true` after a long disconnect | Raise `reconnectTimeout` |
+| `ChannelOverflowError` | <Link href="/channel#backpressure">Await each `send()`</Link>. If one message is too large, raise `maxChannelMemory` or `maxMemory` |
 | Your server uses too much memory | Lower `maxMemory` |
 
-For connections between servers, see <Link href="/broadcast-config" />.
+When the channel's buffer fills up, `send()` can wait for space. If you send again while it waits, the second send fails and the channel stays open.
 
-Set this in <Link href="/config#on-your-server">your server entry</Link>.
+Set these limits in <Link href="/config#on-your-server">your server entry</Link>. For connections between servers, see <Link href="/broadcast-config" />.

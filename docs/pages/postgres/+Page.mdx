@@ -1,11 +1,10 @@
 import { Link, Tabs } from '@gemstack/docpress'
-import TryRoom from '../../components/TryRoom.mdx'
 
 **Environment**: server.
 
 Use Postgres to share <Link href="/room">rooms</Link>, <Link href="/channel#broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
 
-For voice, video or very many messages, use <Link href="/redis">Redis</Link>.
+> For voice, video or a high volume of messages, use <Link href="/redis">Redis</Link>.
 
 ## Install
 
@@ -26,52 +25,55 @@ npm install @telefunc/postgres postgres
 
 ## Connect to Postgres{#use-postgres-js}
 
-Set `DATABASE_URL` on every server to the same direct address for Postgres 14 or later. Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
+Point every server at the same Postgres database (14 or later). Telefunc needs a direct connection for notifications. Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
 
-Add this to your server entry:
+Call `installPostgres()` in your server entry before you use Broadcast or Room. You can pass your existing pool or SQL client:
 
 :::Choice{#pg}
 ```ts
-// Your server entry
+// server.ts
 // Environment: server
 
 import pg from 'pg'
 import { installPostgres } from '@telefunc/postgres'
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const pool = new pg.Pool({ connectionString: 'postgres://db.example.com/shop' })
 installPostgres(pool)
 ```
 :::
 
 :::Choice{id="Postgres.js"}
 ```ts
-// Your server entry
+// server.ts
 // Environment: server
 
 import postgres from 'postgres'
 import { installPostgres } from '@telefunc/postgres'
 
-const url = process.env.DATABASE_URL
-if (!url) throw new Error('Set DATABASE_URL')
-const sql = postgres(url)
+const sql = postgres('postgres://db.example.com/shop')
 installPostgres(sql)
 ```
 :::
 
-Telefunc creates its tables in the `telefunc` schema. Leave that schema out of your app's migrations.
+On first use, Telefunc creates the `telefunc` schema. Leave it out of your app's migrations.
 
-- **In Postgres:** allow up to five more connections per server, in addition to your pool.
-- **In your load balancer:** enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+> If your app can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
+
+Allow up to five extra connections per server (one for notifications and four for queries). Enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> on your load balancer.
 
 ## Errors
 
-Room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Postgres to come back. Then they reject with a `BackendError`, with the <Link href="/redis#errors">same codes as with Redis</Link>.
+Room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Postgres to come back. If it stays unavailable, you get a `BackendError` with the <Link href="/redis#errors">same codes as with Redis</Link>.
 
-If Postgres crashes, up to about 0.6 seconds of the latest messages and room changes can be lost. Your own tables stay as durable as before.
+## If Postgres restarts
 
-## Try it
+After a normal restart, your servers catch up within the <Link href="/broadcast-config">time and memory limits</Link>.
 
-<TryRoom />
+A crash clears the messages kept for replay. With the [default Postgres settings](https://www.postgresql.org/docs/current/wal-async-commit.html), you can also lose about 0.6 seconds of recent room changes. Telefunc leaves the durability of your app's own writes unchanged.
+
+## Limitations
+
+A message can be up to 28 MiB. For larger files, send a link.
 
 ## See also
 

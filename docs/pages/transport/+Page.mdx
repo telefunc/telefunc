@@ -2,46 +2,60 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-A call that returns data is one HTTP request. For <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>, you can choose how they travel. The defaults suit most apps:
+A plain call takes one HTTP request. For <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>, you can choose how they travel. Start with the defaults:
 
 ```js
+// main.ts
 // Environment: client
 
 import { config } from 'telefunc/client'
 
-config.stream.transport = 'binary-inline'
-config.channel.transports = ['sse', 'ws']
+config.stream.transport = 'binary-inline' // Stream in the HTTP response
+config.channel.transports = ['sse', 'ws'] // Start on SSE and upgrade to WebSocket
 ```
 
 Set this in <Link href="/config#in-the-browser">the code that runs on every page</Link>.
 
-A <Link href="/createClient">`createClient()`</Link> client doesn't read these. Set them <Link href="#for-one-call">for each call</Link>.
+> A <Link href="/createClient">`createClient()`</Link> client doesn't read these. Set them <Link href="#for-one-call">for each call</Link>.
 
 ## Stream transport
 
-For an <Link href="/stream#async-generator">`async function*`</Link>, <Link href="/stream#multiple-promise">promises</Link> and <Link href="/stream#readable-stream">`ReadableStream`</Link>.
+Use `stream.transport` for <Link href="/stream#async-generator">async generators</Link>, <Link href="/stream#multiple-promise">promises</Link> and <Link href="/stream#readable-stream">`ReadableStream`</Link>.
 
-| Value | How it travels | Choose it when |
+### Comparison{#stream-comparison}
+
+| `stream.transport` | HTTP response | Reconnects |
 |---|---|---|
-| `'binary-inline'` | In the response of the call | It works: it's the fastest |
-| `'sse-inline'` | In the response, as Server-Sent Events | A proxy or CDN holds the response back until it's complete |
-| `'channel'` | Over the channel connection | A stream should continue after the network was gone |
+| `'binary-inline'` | Binary chunks (`application/octet-stream`) | No |
+| `'sse-inline'` | Server-Sent Events (`text/event-stream`) | No |
+| `'channel'` | `text/plain`, then the stream travels over a channel | ✅ |
+
+### When to use what{#stream-choice}
+
+- Start with `'binary-inline'` for the least overhead.
+- Use `'sse-inline'` if a proxy or CDN buffers binary responses but lets events through.
+- Use `'channel'` to <Link href="/channel#reconnection">resume after a dropped connection</Link>.
 
 ## Channel transport
 
-For <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link>. They share one connection.
+<Link href="/channel">Channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link> share a connection to the same server URL by default.
 
-| Value | How it travels |
-|---|---|
-| `['sse', 'ws']` | Starts with Server-Sent Events, and moves to WebSocket in the background if your server supports it |
-| `['sse']` | Server-Sent Events only. <Link href="/stream/scale#nginx">Turn off proxy buffering</Link>. |
-| `['ws']` | WebSocket only |
+### Comparison{#channel-comparison}
 
-WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. There, it works by itself, except with `Bun.serve()`, which needs <Link href="/Telefunc#runtimes">one line</Link>. <Link href="/serve">`serve()`</Link> doesn't support it.
+| Transport | How it travels | Reconnects | Server |
+|---|---|---|---|
+| `'sse'` | HTTP requests and Server-Sent Events | ✅ | <Link href="/serve">`serve()`</Link> or <Link href="/Telefunc">`new Telefunc()`</Link> |
+| `'ws'` | WebSocket in both directions | ✅ | `new Telefunc()` |
+
+### When to use what{#channel-choice}
+
+SSE works through most proxies. <Link href="/stream/scale#nginx">Turn off buffering</Link> so each message arrives right away. WebSocket is a good fit for frequent messages in both directions, such as a voice call.
 
 ### WebSocket
 
-A WebSocket is accepted from pages of the same origin. If your pages are served from another one, allow it on your server:
+With `Bun.serve()`, add <Link href="/Telefunc#runtimes">`websocket: telefunc.websocket`</Link>.
+
+By default, the server accepts WebSocket connections from pages of the same origin. For another origin, allow it on your server in addition to setting up CORS:
 
 ```ts
 // server.ts
@@ -55,17 +69,32 @@ config.channel.allowedOrigins = ['https://app.example.com']
 
 `'https://*.example.com'` allows every subdomain, one level deep.
 
+## Recommended setup
+
+| What you want | Client setting |
+|---|---|
+| Stream in the HTTP response (default) | `config.stream.transport = 'binary-inline'` |
+| Stream through a proxy that buffers binary data | `config.stream.transport = 'sse-inline'` |
+| Resume a stream after reconnecting | `config.stream.transport = 'channel'` |
+| Start on SSE and upgrade to WebSocket in the background (default) | `config.channel.transports = ['sse', 'ws']` |
+| SSE only | `config.channel.transports = ['sse']` |
+| WebSocket from the start | `config.channel.transports = ['ws']` |
+
 ## For one call
 
 Use <Link href="/withContext">`withContext()`</Link>:
 
 ```js
+// AiChat.ts
 // Environment: client
 
 import { onAsk } from './AiChat.telefunc'
 import { withContext } from 'telefunc/client'
 
-const ask = withContext(onAsk, { stream: { transport: 'channel' } })
+const ask = withContext(onAsk, {
+  stream: { transport: 'channel' },
+  channel: { transports: ['ws'] },
+})
 for await (const words of ask('Tell me a joke')) show(words)
 ```
 

@@ -2,9 +2,12 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Answers the calls to your telefunctions:
+Use `new Telefunc()` to answer telefunction calls on your server.
+
+## Setup
 
 ```ts
+// server.ts
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
@@ -13,14 +16,24 @@ const telefunc = new Telefunc()
 
 const response = await telefunc.serve({
   request,
-  // What getContext() returns
-  context: { user: await getUser(request.headers) }
+  // Look up the user only for telefunction calls
+  context: async () => ({ user: await getUser(request.headers) })
 })
 ```
 
-For the complete code of a server, see <Link href="/start/object#own-server" />.
+With Express, pass the Node.js objects directly to avoid converting the streams:
 
-`serve()` returns nothing when a request isn't for Telefunc (or `false`, with `req` and `res`). So you can pass it every request, and answer the others yourself.
+```ts
+// server.ts
+// Environment: server
+
+app.use(async (req, res, next) => {
+  const handled = await telefunc.serve({ req, res })
+  if (!handled) next()
+})
+```
+
+See <Link href="/start/object#own-server">a complete server</Link>.
 
 ## Runtimes
 
@@ -31,11 +44,25 @@ For the complete code of a server, see <Link href="/start/object#own-server" />.
 | Deno | `telefunc/deno` | `{ request, info }` | Nothing to do |
 | Cloudflare | `telefunc/cloudflare` | `{ request }` | Export `telefunc.TelefuncDurableObject` |
 
-On Bun and Deno, a server made with `node:http`, such as Express, takes `telefunc/node` as well.
+If you run a `node:http` server such as Express on Bun or Deno, use `telefunc/node`.
 
-All of them take `context`, too. On Cloudflare, you pass it to `new Telefunc()` instead, as a function: see <Link href="/stream/cloudflare#context" />.
+> With `Deno.serve()`, set `"unstable": ["no-legacy-abort"]` in `deno.json` so [`request.signal` only aborts on a disconnect](https://docs.deno.com/runtime/reference/deno_serve_legacy_abort/).
 
-A server made with `node:http` takes WebSockets from the first call it gets. To have them before that, call `telefunc.installWebSocket(server)`.
+For <Link href="/getContext">`getContext()`</Link>, pass `context` as an object or a function that returns one. On Cloudflare, pass the function to <Link href="/stream/cloudflare#context">`new Telefunc()`</Link>.
+
+## Methods
+
+- `telefunc.serve()` handles one request.
+- `telefunc.installWebSocket(server)` enables WebSocket on a Node.js HTTP server before its first telefunction call. Otherwise that call enables it for you.
+
+## Return
+
+You can pass every request to `await telefunc.serve()`:
+
+| Input | Telefunc request | Other route |
+|---|---|---|
+| Web `Request` | A `Response` for you to return | `undefined` |
+| Node.js `req` and `res` | `true` (response already sent) | `false` |
 
 ## Options
 

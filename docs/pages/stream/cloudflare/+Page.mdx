@@ -2,11 +2,17 @@ import { Link } from '@gemstack/docpress'
 import { WidePicture } from '../../why-telefunc/WithPicture'
 import { topology } from './topology'
 
-For plain calls and async generators, use <Link href="/serve">`serve()`</Link>. For rooms and other live connections, add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-objects/) to your Worker.
+Add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-objects/) to your Worker for live connections.
+
+✅ Browsers reconnect to the same Durable Object.<br />
+✅ Rooms and broadcasts work across regions.<br />
+✅ You can scale each region separately.
+
+> For plain calls and async generators alone, <Link href="/serve">`serve()`</Link> is enough.
 
 ## Setup
 
-Install Telefunc, Vite, and Cloudflare's Vite plugin and command line:
+Set `"type": "module"` in `package.json` and install the packages:
 
 ```bash
 npm install telefunc
@@ -28,15 +34,12 @@ export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 export default {
   async fetch(request: Request) {
     const response = await telefunc.serve({ request })
-    if (response) return response
-
-    // Your app's other routes
-    return new Response('Not found', { status: 404 })
+    return response ?? new Response('Not found', { status: 404 })
   },
 }
 ```
 
-Tell Cloudflare about the Worker and its Durable Object:
+Declare the Durable Object. Use a compatibility date of `2026-11-17` or later for <Link href="/onClose#context-signal">`context.signal`</Link>:
 
 ```ts ts-only
 // cloudflare.config.ts
@@ -70,20 +73,7 @@ export default defineConfig({
 })
 ```
 
-Add your page as `index.html`, next to `vite.config.ts`:
-
-```html
-<!-- index.html -->
-
-<!doctype html>
-<html>
-  <body>
-    <script type="module" src="./main.ts"></script>
-  </body>
-</html>
-```
-
-Add the <Link href="/channel#new-channel">clock example</Link> with the browser code in `main.ts` and the telefunction in `Clock.telefunc.ts`. Run `npx vite dev` to develop.
+Load `main.ts` from `index.html` with `<script type="module" src="./main.ts"></script>`. For example, put the <Link href="/channel#new-channel">clock</Link> in `main.ts` and `Clock.telefunc.ts`. Run `npx vite dev` to develop.
 
 Put it online, with your new functions for everyone at once:
 
@@ -91,13 +81,14 @@ Put it online, with your new functions for everyone at once:
 npx cf deploy --durable-objects-code-update-mode immediate
 ```
 
-For the types of your Worker, such as `Env`, add `.cloudflare/types` to `include` in your `tsconfig.json`.
+For Worker types such as `Env`, add `.cloudflare/types` to `include` in your `tsconfig.json`.
 
 ## Vike
 
 {/* TODO: @cloudflare/vite-plugin 2 once https://github.com/vikejs/vike/pull/3910 is released */}
+Start with the <Link href="/start#set-it-up">Vike setup</Link> and add Cloudflare's plugin:
+
 ```shell
-npm install telefunc hono @vikejs/hono
 npm install --save-dev @cloudflare/vite-plugin@1 wrangler
 ```
 
@@ -105,41 +96,26 @@ npm install --save-dev @cloudflare/vite-plugin@1 wrangler
 // vite.config.ts
 
 import { cloudflare } from '@cloudflare/vite-plugin'
-import react from '@vitejs/plugin-react'
-import { telefunc } from 'telefunc/vite' // [!code ++]
-import vike from 'vike/plugin'
-import { defineConfig } from 'vite'
+// Keep your other imports
 
 export default defineConfig({
   plugins: [
-    vike(),
-    react(),
-    telefunc(), // [!code ++]
-    cloudflare({ viteEnvironment: { name: 'ssr' } }),
+    // Keep your other plugins, including telefunc()
+    cloudflare({ viteEnvironment: { name: 'ssr' } }), // [!code ++]
   ],
 })
 ```
+
+Switch the import in your Hono server and export the Durable Object. Keep your routes:
 
 ```ts
 // +server.ts
 // Environment: server
 
-import vike from '@vikejs/hono'
-import { Hono } from 'hono'
-import { Telefunc } from 'telefunc/cloudflare' // [!code highlight]
+import { Telefunc } from 'telefunc/cloudflare'
 
-const app = new Hono()
 const telefunc = new Telefunc()
-
-export const TelefuncDurableObject = telefunc.TelefuncDurableObject // [!code highlight]
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-vike(app)
-
-export default { fetch: app.fetch }
+export const TelefuncDurableObject = telefunc.TelefuncDurableObject
 ```
 
 ```jsonc
@@ -150,15 +126,11 @@ export default { fetch: app.fetch }
   "main": "vike:server",
   "compatibility_date": "2026-12-17",
   "durable_objects": {
-    "bindings": [
-      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }
-    ],
+    "bindings": [{ "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" }],
     // Everyone gets your new functions right after a deploy
     "code_update_strategy": { "mode": "immediate" }
   },
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }
-  ]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelefuncDurableObject"] }]
 }
 ```
 
@@ -166,7 +138,7 @@ Run `npx vike dev` to develop, and `npx vike build && npx wrangler deploy` to pu
 
 ## Context
 
-Tell your functions who's calling, for <Link href="/getContext">`getContext()`</Link>:
+The `context` function runs in the Durable Object. Use it to tell your telefunctions <Link href="/getContext">who's calling</Link>:
 
 ```ts ts-only
 // worker.ts
@@ -179,9 +151,18 @@ const telefunc = new Telefunc({
 })
 ```
 
+## Session affinity
+
+Telefunc automatically routes each browser's channels back to the same Durable Object.
+
+> If you use a proxy, keep the `session` and `home` query parameters and the `x-telefunc-home` response header. For a cross-origin client, add `x-telefunc-home` to `Access-Control-Expose-Headers`.
+
 ## Rooms and broadcasts
 
-They work across regions, with nothing else to set up. Publish from anywhere in your Worker, also from a cron trigger or a queue consumer, and listen in a telefunction.
+<Link href="/room#install">Rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link> work across regions.
+
+- Call `Room.publish()` or `Broadcast.publish()` anywhere in your Worker, including a cron trigger or queue consumer.
+- Listen on the server in a telefunction or a channel handler. The subscription ends if Cloudflare evicts the Durable Object that holds it.
 
 ## Scaling
 
@@ -197,9 +178,15 @@ If the one with the connections gets too busy, use more:
 const telefunc = new Telefunc({ scale: 4 })
 ```
 
-Each region then has 4, and Telefunc spreads the people over them. A room still sends each message only once to a region. You can also choose the number for each region, with `scale: { weur: 5, enam: 3 }`.
+Each region then has 4, and Telefunc spreads the people over them. Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pricing/) them for the time people are connected. A room still sends each message only once to a region.
 
-Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pricing/) them for the time people are connected.
+### Per-region scale
+
+With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North America gets three. Include `locationFallback` (by default `weur`) in the map: it takes the people from all other regions.
+
+## Delivery guarantees
+
+See <Link href="/channel#delivery">what a publish guarantees</Link> and <Link href="/broadcast-config">how long a Durable Object keeps messages</Link>.
 
 ## Configuration
 
@@ -211,6 +198,10 @@ Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pr
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
 | `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
 | `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
+
+## Workers Free
+
+Workers Free allows 10 ms of [CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per HTTP request. If your Worker exceeds the limit, Cloudflare stops it and returns error 1102.
 
 ## See also
 

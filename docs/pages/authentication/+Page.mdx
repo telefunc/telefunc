@@ -1,32 +1,28 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Find the user of each request once, and all your functions know who's calling.
+Look up the signed-in user once per request and read it in any telefunction with <Link href="/getContext">`getContext()`</Link>.
 
 ## 1. Find the user
 
-Create `auth.ts` next to your `TodoList`, with a test user:
+Use your app's session. For example, with [Better Auth](https://better-auth.com/docs/installation):
 
 ```ts ts-only
 // auth.ts
 // Environment: server
 
-type User = { id: string; name: string }
+import { auth } from './better-auth' // Your Better Auth setup
 
-export async function getUser(_headers: Headers): Promise<User | null> {
-  return { id: '1', name: 'Test user' }
-}
-
-// Tells TypeScript what your functions get
-declare global {
-  namespace Telefunc {
-    interface Context {
-      user: User | null
-    }
-  }
+export async function getUser(headers: Headers) {
+  const session = await auth.api.getSession({ headers })
+  return session?.user ?? null // No session means nobody is signed in
 }
 ```
 
 ## 2. Pass it to your functions{#2-hand-it-to-your-functions}
+
+Add the user to the handler from <Link href="/start" />. Keep the rest of the file.
+
+> Pass `context` to `serve()` for telefunction calls. To include calls made while <Link href="/ssr#context">rendering the page</Link>, wrap the whole request in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
 
 <Tabs choice={'frameworks'} />
 
@@ -35,18 +31,11 @@ declare global {
 // app/api/telefunc/route.ts
 // Environment: server
 
-import { Telefunc } from 'telefunc/node'
-import { getUser } from '../../auth' // [!code ++]
+import { getUser } from '../../auth'
 
-const telefunc = new Telefunc()
-
-async function handler(request: Request) {
-  const context = { user: await getUser(request.headers) } // [!code ++]
-  const response = await telefunc.serve({ request, context }) // [!code highlight]
-  return response ?? new Response('Not found', { status: 404 })
-}
-
-export { handler as GET, handler as POST }
+// In handler()
+const context = { user: await getUser(request.headers) }
+const response = await telefunc.serve({ request, context }) // [!code highlight]
 ```
 :::
 
@@ -55,65 +44,50 @@ export { handler as GET, handler as POST }
 // src/start.ts
 // Environment: server
 
-import { createMiddleware, createStart } from '@tanstack/react-start'
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
 
 const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
-  const user = await getUser(request.headers) // [!code ++]
-  return provideTelefuncContext({ user }, async () => { // [!code ++]
+  const user = await getUser(request.headers)
+  return provideTelefuncContext({ user }, async () => {
     const response = await telefunc.serve({ request })
     return response ?? next()
-  }) // [!code ++]
+  })
 })
-
-export const startInstance = createStart(() => ({
-  requestMiddleware: [telefuncMiddleware],
-}))
 ```
 :::
 
 :::Choice{id="React Router"}
-```ts
+```ts ts-only
 // app/root.tsx
 // Environment: server
 
-import { provideTelefuncContext } from 'telefunc' // [!code ++:2]
+import { provideTelefuncContext } from 'telefunc'
 import { getUser } from './auth'
-// Keep the other imports
 
-export const middleware: Route.MiddlewareFunction[] = [ // [!code ++:6]
+export const middleware: Route.MiddlewareFunction[] = [
   async ({ request }, next) => {
     const user = await getUser(request.headers)
     return provideTelefuncContext({ user }, next)
   },
 ]
-
-// Keep the rest of the file
 ```
 :::
 
 :::Choice{id="SvelteKit"}
-```ts
+```ts ts-only
 // src/hooks.server.ts
 // Environment: server
 
-import type { Handle } from '@sveltejs/kit/hooks'
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
 
 export const handle: Handle = async ({ event, resolve }) => {
-  const user = await getUser(event.request.headers) // [!code ++]
-  return provideTelefuncContext({ user }, async () => { // [!code ++]
+  const user = await getUser(event.request.headers)
+  return provideTelefuncContext({ user }, async () => {
     const response = await telefunc.serve({ request: event.request })
     return response ?? resolve(event)
-  }) // [!code ++]
+  })
 }
 ```
 :::
@@ -137,26 +111,20 @@ export default defineNitroPlugin(({ h3App }) => {
 :::
 
 :::Choice{id="Solid"}
-```ts
+```ts ts-only
 // src/middleware.ts
 // Environment: server
 
-import type { StartMiddleware } from '@solidjs/vite-plugin'
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
 
 const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
-  const user = await getUser(request.headers) // [!code ++]
-  return provideTelefuncContext({ user }, async () => { // [!code ++]
+  const user = await getUser(request.headers)
+  return provideTelefuncContext({ user }, async () => {
     const response = await telefunc.serve({ request })
     return response ?? next()
-  }) // [!code ++]
+  })
 }
-
-export default [telefuncMiddleware]
 ```
 :::
 
@@ -165,19 +133,15 @@ export default [telefuncMiddleware]
 // src/middleware.ts
 // Environment: server
 
-import { defineMiddleware } from 'astro:middleware'
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
 
 export const onRequest = defineMiddleware(async ({ request }, next) => {
-  const user = await getUser(request.headers) // [!code ++]
-  return provideTelefuncContext({ user }, async () => { // [!code ++]
+  const user = await getUser(request.headers)
+  return provideTelefuncContext({ user }, async () => {
     const response = await telefunc.serve({ request })
     return response ?? next()
-  }) // [!code ++]
+  })
 })
 ```
 :::
@@ -200,42 +164,36 @@ app.use('*', async (c, next) => {
 :::
 
 :::Choice{id="Angular"}
-Replace the `app.use()` that you added:
+Update the `app.use()` handler:
 
 ```ts ts-only
 // src/server.ts
 // Environment: server
 
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { getUser } from './app/auth' // [!code ++]
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './app/auth'
 
 app.use(async (req, res, next) => {
-  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
-  const user = await getUser(headers) // [!code ++]
-  await provideTelefuncContext({ user }, async () => { // [!code ++]
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' })
+  const user = await getUser(headers)
+  await provideTelefuncContext({ user }, async () => {
     const isHandled = await telefunc.serve({ req, res })
     if (!isHandled) next()
-  }) // [!code ++]
+  })
 })
 ```
 :::
 
 :::Choice{id="Analog"}
-Pass the user to your telefunctions and to the page as it renders:
-
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineMiddleware } from 'nitro'
-import { provideTelefuncContext } from 'telefunc' // [!code ++]
-import { Telefunc } from 'telefunc/node'
-import { getUser } from '../../app/auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../../app/auth'
 
 export default defineMiddleware(async ({ req }, next) => {
-  const user = await getUser(req.headers) // [!code ++]
+  const user = await getUser(req.headers)
   return provideTelefuncContext({ user }, async () => { // [!code highlight]
     const response = await telefunc.serve({ request: req })
     return response ?? next()
@@ -245,18 +203,15 @@ export default defineMiddleware(async ({ req }, next) => {
 :::
 
 :::Choice{id="Vite"}
-```ts
+```ts ts-only
 // server.ts
 // Environment: server
 
-import { Telefunc } from 'telefunc/node'
-import { getUser } from './src/auth' // [!code ++]
-
-const telefunc = new Telefunc()
+import { getUser } from './src/auth'
 
 export default {
   async fetch(request: Request) {
-    const context = { user: await getUser(request.headers) } // [!code ++]
+    const context = { user: await getUser(request.headers) }
     return telefunc.serve({ request, context }) // [!code highlight]
   },
 }
@@ -265,7 +220,7 @@ export default {
 
 ## 3. Use it in your functions
 
-If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
+Declare <Link href="/getContext#typescript">the type of `user`</Link> once in your app. If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
 
 ```ts ts-only
 // getSignedInUser.ts
@@ -280,39 +235,11 @@ export function getSignedInUser() {
 }
 ```
 
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
+See <Link href="/permissions#getcontext-wrapping">how to use `getSignedInUser()` in your telefunctions</Link>.
 
-import { getSignedInUser } from './getSignedInUser'
+## 4. Send signed-out users to the login page{#sign-people-in}
 
-export async function onLoad() {
-  const user = getSignedInUser()
-  return await db.todos.list({ userId: user.id })
-}
-```
-
-## 4. Sign people in{#sign-people-in}
-
-If you use [Better Auth](https://better-auth.com/docs/installation), add the import and replace `getUser()` in `auth.ts`:
-
-```ts ts-only
-// auth.ts
-// Environment: server
-
-import { auth } from './better-auth' // Your Better Auth setup
-
-export async function getUser(headers: Headers): Promise<User | null> {
-  const session = await auth.api.getSession({ headers }) // [!code ++:2]
-  return session?.user ?? null
-}
-
-// Keep the rest of the file
-```
-
-Better Auth signs people in through a route of its own, which also sets the cookie.
-
-Redirect to your login page when a browser call fails with `Abort('signed-out')`:
+Better Auth sets the session cookie on its own route. Use <Link href="/onAbort">`onAbort()`</Link> to handle signed-out calls in one place:
 
 ```ts ts-only
 // signedOut.ts
