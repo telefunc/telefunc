@@ -17,6 +17,11 @@ import iconSvelte from './pages/index/sections/stack/svelte.svg'
 import iconTanStack from './pages/index/sections/stack/tanstack.svg'
 import iconVike from './pages/index/sections/stack/vike.svg'
 import iconVite from './pages/index/sections/stack/vite.svg'
+import iconDrizzle from './pages/index/sections/stack/drizzle.svg'
+import iconKysely from './pages/index/sections/stack/kysely.svg'
+import iconPostgres from './pages/index/sections/stack/postgresql.svg'
+import iconPrisma from './pages/index/sections/stack/prisma.svg'
+import iconSqlite from './pages/index/sections/stack/sqlite.svg'
 import { categories, headings, headingsDetached } from './headings'
 import { PROJECT_VERSION } from './utils/PROJECT_VERSION.js'
 import './theme.css'
@@ -116,6 +121,22 @@ const config: Config = {
     uiFrameworks: {
       choices: ['React', 'Vue', 'Solid', 'Svelte', 'Angular'],
       default: 'React',
+    },
+    databases: {
+      choices: [
+        { name: 'Postgres', icon: iconPostgres, iconMono: true },
+        { name: 'SQLite', icon: iconSqlite, iconMono: true },
+        { name: 'Cloudflare D1', icon: iconCloudflare },
+      ],
+      default: 'Postgres',
+    },
+    orms: {
+      choices: [
+        { name: 'Prisma', icon: iconPrisma, iconMono: true },
+        { name: 'Drizzle', icon: iconDrizzle, iconMono: true },
+        { name: 'Kysely', icon: iconKysely, iconMono: true },
+      ],
+      default: 'Prisma',
     },
     postgresDrivers: {
       choices: ['pg', 'Postgres.js'],

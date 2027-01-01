@@ -58,11 +58,11 @@ const stack = [
   {
     title: 'Database',
     tools: [
-      { name: 'Prisma', href: '/live#2-wrap-your-database', icon: iconPrisma },
-      { name: 'Drizzle', href: '/live#2-wrap-your-database', icon: iconDrizzle },
-      { name: 'Kysely', href: '/live#2-wrap-your-database', icon: iconKysely },
-      { name: 'PostgreSQL', href: '/live#2-wrap-your-database', icon: iconPostgres },
-      { name: 'SQLite', href: '/live#2-wrap-your-database', icon: iconSqlite },
+      { name: 'Prisma', href: '/live?orms=Prisma#wrap-your-database', icon: iconPrisma },
+      { name: 'Drizzle', href: '/live?orms=Drizzle#wrap-your-database', icon: iconDrizzle },
+      { name: 'Kysely', href: '/live?orms=Kysely#wrap-your-database', icon: iconKysely },
+      { name: 'PostgreSQL', href: '/live?databases=Postgres#wrap-your-database', icon: iconPostgres },
+      { name: 'SQLite', href: '/live?databases=SQLite#wrap-your-database', icon: iconSqlite },
       { name: 'Redis', href: '/redis', icon: iconRedis },
     ],
   },

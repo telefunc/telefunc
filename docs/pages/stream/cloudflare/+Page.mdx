@@ -169,6 +169,30 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 - Call `Room.publish()` or `Broadcast.publish()` anywhere in your Worker, including a cron trigger or queue consumer.
 - Listen on the server in a telefunction or a channel handler. The subscription ends if Cloudflare evicts the Durable Object that holds it.
 
+## Live queries
+
+<Link href="/live">Live queries</Link> reach every Worker without Redis or sticky sessions. For D1, choose **Cloudflare D1** in <Link href="/live#wrap-your-database">the setup</Link>.
+
+For Postgres, [connect through Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and turn off its [cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which would return old rows:
+
+```shell
+npx cf hyperdrive edit <hyperdrive-id> --caching-disabled
+```
+
+Then connect once in each telefunction, with `const db = connect()`:
+
+```ts
+// db.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+
+export function connect() {
+  const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
+  return liveDrizzle(drizzle({ client: pool })) // Or livePrisma(), liveKysely()
+}
+```
+
 ## Scaling
 
 Your Worker sends each page to the Durable Object that holds the connections of its region. Each room has a Durable Object of its own:

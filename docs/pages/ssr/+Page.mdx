@@ -157,15 +157,7 @@ const { data: todos } = useSuspenseQuery({
 })
 ```
 
-In a data loader, the rows are in `live.data`. Pass them to your query as `initialData`:
-
-```ts
-// loader.ts
-// Environment: server
-
-const live = await onLoad()
-return live.data
-```
+In a data loader, return the rows with `(await onLoad()).data` and pass them to your query as `initialData`.
 
 ## The signed-in user{#context}
 

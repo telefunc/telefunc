@@ -1,7 +1,39 @@
-import { Link } from '@gemstack/docpress'
+import { Link, Tabs } from '@gemstack/docpress'
 
 Read and write your database directly in a telefunction:
 
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Todo } from './prisma/db'
+
+export async function onNewTodo(text: string) {
+  await Todo.create({ text })
+  return await Todo.all()
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './db'
+import { todos } from './schema'
+
+export async function onNewTodo(text: string) {
+  await db.insert(todos).values({ text })
+  return await db.select().from(todos)
+}
+```
+:::
+
+:::Choice{#Kysely}
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
@@ -9,10 +41,11 @@ Read and write your database directly in a telefunction:
 import { db } from './db'
 
 export async function onNewTodo(text: string) {
-  await db.todos.insert({ text })
-  return await db.todos.list()
+  await db.insertInto('todos').values({ text }).execute()
+  return await db.selectFrom('todos').selectAll().execute()
 }
 ```
+:::
 
 ```ts
 // TodoList.ts
@@ -25,19 +58,6 @@ render(todos) // Includes the new to-do
 ```
 
 Your database credentials stay on the server because Telefunc never sends the code in `.telefunc.ts` files to the browser.
-
-## Use your ORM
-
-Here's the same insert with three different ORMs:
-
-```ts
-// Prisma 8 (Postgres)
-await db.orm.public.Todo.create({ text })
-// Drizzle
-await db.insert(todos).values({ text })
-// Kysely
-await db.insertInto('todos').values({ text }).execute()
-```
 
 For setup, see [Prisma](https://www.prisma.io/docs/getting-started), [Drizzle](https://orm.drizzle.team/docs/get-started) or [Kysely](https://www.kysely.dev/docs/getting-started).
 
