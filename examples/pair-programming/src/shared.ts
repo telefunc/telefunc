@@ -1,4 +1,4 @@
-// What a room's two documents hold: `doc` the code, which pages write, and `progress` the rest, which the server writes.
+// Pages write the code in `doc`. The server writes everything else in `progress`.
 export { codeOf, runsOf, openedOf }
 export type { Run, Opened }
 

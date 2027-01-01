@@ -78,7 +78,6 @@ type RunBarProps = {
   problem: Problem
   run: Run | undefined
   isRunning: boolean
-  /** Edited since last run the last run. */
   isOutdated: boolean
   isConnected: boolean
   onRun: () => void

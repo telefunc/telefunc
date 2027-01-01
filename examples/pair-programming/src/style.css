@@ -19,7 +19,6 @@
 }
 
 :root {
-  --ui: 'Instrument Sans Variable', system-ui, sans-serif;
   --ring: light-dark(#6752c7, #b6a8ff);
   --code-keyword: light-dark(#1d5fd0, #82aaff);
   --code-string: light-dark(#1a7441, #9ad6a5);
