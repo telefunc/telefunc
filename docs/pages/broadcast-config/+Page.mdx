@@ -23,12 +23,10 @@ config.broadcast = {
 
 When a server reconnects to Redis, <Link href="/postgres">Postgres</Link> or a Durable Object on Cloudflare
 within `reconnectTimeout`, it receives the messages it missed in order, as long as they fit in `maxMemory` and
-`maxKeyMemory` and are still available. With Redis and Postgres, Telefunc also sends the reliable messages it queued
-while disconnected.
+`maxKeyMemory` and are still available. Messages it published meanwhile are sent then, too. Messages sent with
+`lossy: true` can be skipped.
 
-Calls to <Link href="/room">rooms</Link> wait up to `reconnectTimeout` for the store to come back. In a room,
-`maxKeyMemory` applies separately to the room's messages, each participant's tracks individually and each
-participant's incoming private messages. On Redis, a key can take up to twice `maxKeyMemory`.
+Calls to <Link href="/room">rooms</Link> wait up to `reconnectTimeout` for the store to come back.
 
 > On Cloudflare, the Durable Object keeps messages in memory, so if it restarts while your server still needs those messages, the affected room or channel closes.
 

@@ -92,7 +92,7 @@ type BroadcastConfigUser = {
    * Durable Object on Cloudflare, can be away and still receive every message it missed, as
    * far as `maxMemory` and `maxKeyMemory` allow. On Cloudflare, the Durable Object keeps
    * messages in memory, so a restart can close a room or channel that missed messages.
-   * With Redis and Postgres, the server also sends reliable messages it queued meanwhile.
+   * Messages the server published meanwhile are sent then, too.
    * Room calls wait up to `reconnectTimeout` for the store to come back.
    *
    * https://telefunc.com/broadcast-config
@@ -112,9 +112,7 @@ type BroadcastConfigUser = {
   maxMemory?: number | string
   /**
    * About how much memory a broadcast key's text messages can use, and its binary
-   * messages, each within `maxMemory`. In a room: its messages, each track of each
-   * participant, and the private messages to each participant. On Redis, a key can take
-   * up to twice this amount.
+   * messages, each within `maxMemory`.
    *
    * https://telefunc.com/broadcast-config
    *
