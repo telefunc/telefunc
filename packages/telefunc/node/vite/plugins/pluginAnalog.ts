@@ -20,8 +20,8 @@ function pluginAnalog(): Plugin[] {
       apply: 'build',
       config: {
         order: 'pre',
-        handler(config) {
-          const options = getAnalogOptions(config.plugins)
+        async handler(config) {
+          const options = await getAnalogOptions(config.plugins)
           if (options) nitroPluginDir = addNitroPluginDir(options, config.root)
         },
       },
@@ -69,8 +69,9 @@ function addNitroPluginDir(options: AnalogOptions, root = process.cwd()) {
   return path.join(workspace, dir, 'plugins')
 }
 
-function getAnalogOptions(plugins: readonly unknown[] = []): AnalogOptions | undefined {
-  const all = plugins.flat(Infinity)
+async function getAnalogOptions(plugins: readonly unknown[] = []): Promise<AnalogOptions | undefined> {
+  const resolved = await Promise.all(plugins.flat(Infinity))
+  const all = resolved.flat(Infinity)
   if (!all.some((plugin) => hasProp(plugin, 'name') && plugin.name === '@analogjs/vite-plugin-nitro')) return
   for (const plugin of all) {
     if (hasProp(plugin, 'api', 'object') && hasProp(plugin.api, 'analogOptions', 'object')) {
