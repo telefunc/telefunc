@@ -11,6 +11,7 @@ export {
   readPart,
   readOpenParts,
   savePart,
+  confirmSave,
   answerPart,
   closePart,
   partRecordIn,
@@ -23,6 +24,7 @@ export {
 
 import type { CellExpectation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
+import { getRoomPlane } from '../../backend/plane.js'
 import type { HostHolder, PartRecord } from '../../shared/protocol.js'
 import { fieldsOf, partRecordOf } from '../../shared/readers.js'
 import { PART_ANSWER_MS, PART_CLOSING_MS } from '../common/constants.js'
@@ -85,17 +87,23 @@ type ReleasePartArgs = {
   claim: string
   /** Its server is gone, and what it was saving may still arrive. */
   isGone: boolean
+  /** Its server saved all that it got as the host. */
+  isSaved: boolean
 }
 
 /** The part's record once `claim` hosts it no longer. */
 const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | null> = {
   name: 'releasePart',
-  plan(tx, { name, claim, isGone }) {
+  plan(tx, { name, claim, isGone, isSaved }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record?.holder?.claim !== claim) return record
     const { closing, asked, refused, ...rest } = record
     const released: PartRecord = { ...rest, holder: null }
     if (isGone && closing !== undefined) released.closing = closing
+    if (isSaved) {
+      released.turn++
+      released.saved = { turn: released.turn, claim }
+    }
     return partChanged(tx, name, released)
   },
 }
@@ -127,6 +135,7 @@ const ANSWER_PART: RoomOperation<'answerPart', AnswerPartArgs, PartRecord | null
     const { asked, ...rest } = record
     const answered: PartRecord = { ...rest, turn: record.turn + 1 }
     if (refused !== null) answered.refused = refused
+    else answered.saved = { turn: record.turn, claim }
     return partChanged(tx, name, answered)
   },
 }
@@ -190,7 +199,7 @@ function releasesOf(cells: ReadonlyMap<string, Uint8Array>, leases: readonly str
   for (const [key, raw] of cells) {
     const holder = partRecordIn(raw)?.holder
     if (!holder || !leases.includes(holder.lease)) continue
-    releases.push({ name: partNameOf(key), claim: holder.claim, isGone: true })
+    releases.push({ name: partNameOf(key), claim: holder.claim, isGone: true, isSaved: false })
   }
   return releases
 }
@@ -240,8 +249,48 @@ async function savePart(store: RoomStore, room: RoomIncarnationId, name: string)
     const read = await readPart(store, room, name)
     record = read.record
   }
-  if (record?.refused === undefined) return
-  throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+  if (record?.refused !== undefined) throw refusedError(name, record.refused)
+}
+
+/** Whether the part's host saved what this server handed in, which opened the part after `closes` closes. False where
+ *  nobody says so: another server took over, the part closed, or no answer came. Throws where the host can't save. */
+async function confirmSave(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  name: string,
+  closes: number | null,
+): Promise<boolean> {
+  const until = Date.now() + PART_ANSWER_MS
+  const here = getRoomPlane().signs?.server
+  const { value, commit } = await runOperation(store, room, ASK_PART, { name })
+  let askedClaim = value?.holder?.claim
+  // A request already in progress may predate what was handed in. Any later one covers it.
+  let needed = value?.turn ?? 0
+  if (commit === undefined) needed++
+  let record = value
+  while (record && Date.now() < until) {
+    const { holder, closing, refused, saved } = record
+    if (saved && saved.claim === askedClaim && saved.turn >= needed) return true
+    askedClaim ??= holder?.claim
+    if (holder && holder.claim !== askedClaim) {
+      // Another server took over, and may lack what was handed in
+      if (here === undefined || holder.server !== here) return false
+      askedClaim = holder.claim
+    }
+    if (refused !== undefined) throw refusedError(name, refused)
+    if (closing === undefined && closes !== null && record.closes > closes) return false
+    if (holder && closing === undefined && !record.asked) {
+      record = (await runOperation(store, room, ASK_PART, { name })).value
+      continue
+    }
+    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+    record = (await readPart(store, room, name)).record
+  }
+  return false
+}
+
+function refusedError(name: string, refused: string): Error {
+  return new Error(`"${name}" can't be saved, so it stays open: ${refused}`)
 }
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */

@@ -92,12 +92,19 @@ class DocStorage {
   /** The doc is to close: saves at once what isn't saved, and throws where that fails, to be saved later. */
   async trySave(): Promise<void> {
     do {
-      await Promise.all(this.late)
+      if (this.late.size > 0) {
+        await raceTimeout(Promise.all(this.late), TIME_LIMIT_MS, () => {
+          throw new Error('[@telefunc/yjs] A previous save is still running after another 30 seconds')
+        })
+      }
       this.hurry()
-      if (!this.running) return
+      if (!this.running) break
       this.next ??= createDeferred()
       await this.next.promise
     } while (this.late.size > 0)
+    if (this.unsavedSince !== null && !this.owner.isSaver()) {
+      throw new Error('[@telefunc/yjs] The host changed before this server could save the document')
+    }
   }
 
   /** The doc closes: saves at once what isn't saved. `Doc.close()` waits for a save that begins within the time limit. */

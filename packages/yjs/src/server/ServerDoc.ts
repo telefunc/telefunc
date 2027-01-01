@@ -1,5 +1,6 @@
 export { HOME, ServerDoc }
 
+import { RoomError } from '@telefunc/room'
 import type { PartEnd } from '@telefunc/room/__internal/server'
 import { NetworkError } from 'telefunc'
 import { getOrCreate, handleCallbackBug, hostLocal, markHandled, Tick, unrefTimer } from 'telefunc/__internal'
@@ -50,6 +51,7 @@ class ServerDoc {
   /** Whether it saves the doc itself, whoever hosts it. */
   private isAlone = false
   private hasEnded = false
+  private unusedTimer: ReturnType<typeof setTimeout> | undefined
 
   /** This server's copy, shared by every call of `Doc.open()`. */
   static getOrCreate(home: DocHome): ServerDoc {
@@ -57,9 +59,28 @@ class ServerDoc {
     return getOrCreate(copies, keyOf(home), () => new ServerDoc(home, copies))
   }
 
-  /** Resolves once the server that saves the doc has every edit made here. */
-  static async handIn(doc: { inc: string; name: string }): Promise<void> {
-    await copiesHere().get(keyOf(doc))?.handIn()
+  static async saveBeforeLeave(held: Doc): Promise<void> {
+    // The app may still hold the edited doc after this server let go of its copy.
+    const home = held[HOME]
+    const copy = ServerDoc.getOrCreate(home)
+    try {
+      await copy.opening
+    } catch (error) {
+      // The host has the edits an idle copy let go of, and the room waits for it to save.
+      if (home.edits === 'included' && error instanceof RoomError && error.code === 'ROOM_CLOSED') return
+      throw error
+    }
+    if (!copy.include(held)) return
+    if (copy.servers.isHost) return await copy.save()
+    await copy.handIn()
+    if (!copy.storage) return
+    try {
+      await copy.servers.requestSave()
+    } catch (error) {
+      // No later call can save the edits of a doc that closed.
+      if (held.isClosed && home.edits === 'included' && error instanceof Error) home.edits = error
+      throw error
+    }
   }
 
   private async handIn(): Promise<void> {
@@ -67,10 +88,10 @@ class ServerDoc {
     this.flush()
     const { isOpening, servers } = this
     if (isOpening || servers.isHost || !servers.isAhead) return
-    await servers.agree().catch(handleCallbackBug)
+    await servers.agree()
   }
 
-  /** Before the doc closes: throws where it can't be saved. */
+  /** Flushes pending edits and waits for storage. */
   private async save(): Promise<void> {
     try {
       await this.opening
@@ -94,6 +115,7 @@ class ServerDoc {
       onCarets: () => this.tick.due(),
       handIn: () => this.handIn(),
       save: () => this.save(),
+      isSaved: () => !this.isOpening && this.storage?.isBusy === false,
       onEnd: (cause) => void this.endAs(cause),
     })
     if (home.store) {
@@ -132,7 +154,7 @@ class ServerDoc {
     this.isOpening = false
     this.flush()
     storage?.saveSoon()
-    unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
+    this.unusedTimer = unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
   }
 
   edit(held: Doc, update: Uint8Array): void {
@@ -151,7 +173,12 @@ class ServerDoc {
     const closes = this.servers.closes
     home.closes ??= closes
     if (this.hasEnded || closes === null || home.closes !== closes) {
-      held._close(null)
+      if (home.edits === 'pending') {
+        home.edits = new Error(`The document "${home.name}" closed before this edit could be saved.`)
+        held._close(home.edits)
+      } else {
+        held._close(null)
+      }
       return false
     }
     assertUsage(
@@ -162,6 +189,7 @@ class ServerDoc {
     const isNew = this.heldDocs.add(held, this.doc)
     if (isNew && hadContent) update = Y.encodeStateAsUpdate(held)
     if (update) Y.applyUpdate(this.doc, update, held)
+    if (home.edits === 'pending') home.edits = 'included'
     return true
   }
 
@@ -263,6 +291,7 @@ class ServerDoc {
     while (this.pages.size === 0 && !this.hasEnded) {
       this.flush()
       if (this.isInGoodHands) {
+        if (this.storage && this.isSaver) this.settleEdits()
         this.end()
         await this.leave()
       } else {
@@ -270,6 +299,13 @@ class ServerDoc {
       }
     }
     this.isLeaving = false
+  }
+
+  private settleEdits(error?: Error): void {
+    for (const held of this.heldDocs.held()) {
+      const home = held[HOME]
+      if (home.edits === 'included') home.edits = error
+    }
   }
 
   /** Saved where this server saves, and with the other servers. */
@@ -324,6 +360,7 @@ class ServerDoc {
 
   private end(): void {
     this.hasEnded = true
+    clearTimeout(this.unusedTimer)
     this.copies.delete(keyOf(this.home))
     this.stopFollowing()
     this.tick.stop()
@@ -336,8 +373,10 @@ class ServerDoc {
   /** The docs of the app's code close too: an edit made in one later would open the doc again. */
   private closePages(cause: PartEnd): void {
     if (cause === 'failed') {
+      const error = messagesLostError()
+      if (!this.isInGoodHands || (this.storage && !this.isSaver)) this.settleEdits(error)
       this.abortPages()
-      this.heldDocs.close(messagesLostError())
+      this.heldDocs.close(error)
       return
     }
     for (const page of this.pages) void page.channel.close()
@@ -351,7 +390,7 @@ class ServerDoc {
 
 function messagesLostError(): NetworkError {
   return new NetworkError(
-    'Doc closed: this server was disconnected from its broadcast backend, and edits made meanwhile are gone. Open the doc again.',
+    'This server lost its connection to the broadcast backend. Recent edits may be lost. Open the doc again.',
     true,
   )
 }

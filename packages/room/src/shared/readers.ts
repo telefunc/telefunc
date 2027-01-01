@@ -28,6 +28,7 @@ import type {
   HostHolder,
   HostRecord,
   PartRecord,
+  PartSave,
   MemberMetaUpdate,
   RoomCtrlEnvelope,
   RoomDmEnvelope,
@@ -209,9 +210,15 @@ function partRecordOf(fields: Record<string | symbol, unknown>): PartRecord {
   const record: PartRecord = { turn, closes, holder: hostHolderOf(fields.holder) }
   if (fields.closing !== undefined) record.closing = numberOf(fields.closing, "A part's closing time")
   if (fields.asked !== undefined) record.asked = true
+  if (fields.saved !== undefined) record.saved = partSaveOf(fields.saved)
   const refused = optionalText(fields.refused, "Why a part can't be saved")
   if (refused !== undefined) record.refused = refused
   return record
+}
+
+function partSaveOf(value: unknown): PartSave {
+  const { turn, claim } = fieldsOf(value, "A part's save")
+  return { turn: numberOf(turn, "A part's saved turn"), claim: textOf(claim, 'The claim that saved a part') }
 }
 
 function hostHolderOf(value: unknown): HostHolder | null {
