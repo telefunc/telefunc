@@ -3,12 +3,12 @@ export { redirects }
 import type { HeadingsURL } from './headings'
 
 // A redirect's target must be an existing page
-type Target = HeadingsURL | `${HeadingsURL}#${string}`
+type Target = HeadingsURL | `${HeadingsURL}#${string}` | `${HeadingsURL}?${string}`
 
 const redirects = {
-  '/remix': '/start',
-  '/next': '/start',
-  '/angular': '/start',
+  '/remix': '/start?frameworks=React%20Router',
+  '/next': '/start?frameworks=Next.js',
+  '/angular': '/start?frameworks=Angular',
   '/server-integration': '/authentication',
   '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
@@ -33,13 +33,13 @@ const redirects = {
   '/disableNamingConvention': '/config#disablenamingconvention',
   '/root': '/best-practices#keep-it-next-to-its-component',
   '/telefuncFiles': '/start/object',
-  '/vite-plugin': '/start',
+  '/vite-plugin': '/start?frameworks=Vite',
   '/webpack-plugin': '/start',
   '/babel-plugin': '/start/object',
-  '/nuxt': '/start',
-  '/svelte-kit': '/start',
-  '/react-router': '/start',
-  '/vike': '/start',
+  '/nuxt': '/start?frameworks=Nuxt',
+  '/svelte-kit': '/start?frameworks=SvelteKit',
+  '/react-router': '/start?frameworks=React%20Router',
+  '/vike': '/start?frameworks=Vike',
   '/install': '/start/object',
   '/initial-data': '/ssr',
 } satisfies Record<string, Target>
