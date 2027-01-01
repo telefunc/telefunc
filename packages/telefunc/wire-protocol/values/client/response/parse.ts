@@ -71,7 +71,6 @@ async function parseResponse(
     }
   } catch (err) {
     streamReader?.cancel()
-    for (const close of callContext.requestCloseHandlers) void close()
     throw err
   }
   return reviveResponse(body, callContext, connection, streamReader)
@@ -155,12 +154,12 @@ async function reviveResponse(
     callAgain: callContext.callAgain,
   }
 
-  const allCloseHandlers = [...callContext.requestCloseHandlers]
+  const responseCloseHandlers: CloseHandler[] = []
   const handOut: HandOut = (revived) => {
     const { value, unwrapped, abort, close, closeCall, onEnd } = revived
     // An adopted value keeps exact identity and shares its tracked owner's lifecycle.
     if (isObjectOrFunction(value) && handedOutHere.has(value)) return value
-    allCloseHandlers.push(close)
+    responseCloseHandlers.push(close)
 
     if (value instanceof PendingValue) {
       const forgetAbort = callContext.abort.onAbort(abort)
@@ -196,7 +195,7 @@ async function reviveResponse(
     demuxer?.valuesHandedOut()
   } catch (err) {
     bodyStreamReader?.cancel()
-    for (const close of allCloseHandlers) close()
+    for (const close of responseCloseHandlers) close()
     throw err
   }
 

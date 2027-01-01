@@ -87,7 +87,12 @@ function startCall(call: Call<unknown[] | string>, client: ClientState | null): 
   }
   const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
   const callAgain = callAgainOf(id, client, options, serializedCall)
-  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  const result = makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  if (!serialized.usesChannels) return result
+  return result.catch((err) => {
+    abort.controller.abort()
+    throw err
+  })
 }
 
 /** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):

@@ -121,7 +121,6 @@ async function makeHttpRequest(callContext: {
   const call = formatTelefuncId(callContext)
   const body = await readText(response, callContext.abort)
   if (status === STATUS_CODE_TOO_LARGE) {
-    callContext.abort.controller.abort()
     if (!body.startsWith(STATUS_BODY_TOO_LARGE)) proxyLimit(call)
     assertUsage(
       false,
