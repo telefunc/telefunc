@@ -8,7 +8,6 @@ export {
   SHORT_RECONNECT,
 }
 
-import { WIRE_VERSION_REFUSAL, refusalContentType } from '../../../../packages/telefunc/wire-protocol/refusal'
 import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import type { Page, Request, Response, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, withPacedLink, getResult, countConnections, defined, withRoute } from '../../e2e-utils'
@@ -1635,6 +1634,8 @@ async function serverFaults(): Promise<string[]> {
   return Object.keys(await serverState()).filter((key) => /^(bug|unhandledRejection):/.test(key))
 }
 
+const reloadRefusal = { status: 409, contentType: 'text/vnd.telefunc.refusal; kind=reload', body: 'Reload' }
+
 /** What the page does with refusals of its SSE requests, and with a server that closes its connections. */
 function testSseRefusals(lane: LaneView) {
   const { isDev, inDocker } = lane
@@ -1648,15 +1649,8 @@ function testSseRefusals(lane: LaneView) {
         const refuseOnce: Parameters<Page['route']>[1] = async (route) => {
           if (refused > 0 || !isSseRequest(route.request(), 'posts')) return route.fallback()
           refused++
-          await route.fulfill(
-            answer === 'plain'
-              ? { status: 409, contentType: 'text/plain', body: 'Conflict' }
-              : {
-                  status: 409,
-                  contentType: refusalContentType(WIRE_VERSION_REFUSAL),
-                  body: WIRE_VERSION_REFUSAL.reason,
-                },
-          )
+          if (answer === 'plain') return route.fulfill({ status: 409, contentType: 'text/plain', body: 'Conflict' })
+          await route.fulfill(reloadRefusal)
         }
         await withRoute(isSseUrl, refuseOnce, async () => {
           if (answer === 'plain') {
@@ -1665,7 +1659,7 @@ function testSseRefusals(lane: LaneView) {
             expect(await countedOf(id)).deep.equal(['past a plain 409'])
           } else {
             void sendCounted('refused with a marked 409')
-            expect(await countedEnd()).toContain(WIRE_VERSION_REFUSAL.reason)
+            expect(await countedEnd()).deep.include({ isChannel: true, needsReload: true })
             expect(refused).toBe(1)
           }
         })
@@ -1737,7 +1731,11 @@ function testSseRecoveryRefused() {
     }
     await withRoute(isSseUrl, badGateway, async () => {
       await cutWire()
-      expect(await countedEnd()).toBe('Server rejected SSE connection with 502 text/html')
+      expect(await countedEnd()).deep.equal({
+        message: 'Server rejected SSE connection with 502 text/html',
+        isChannel: true,
+        needsReload: false,
+      })
       expect(refused).greaterThanOrEqual(2)
     })
     expectLog('the server responded with a status of 502', { filter: (log) => log.logSource === 'Browser Error' })
@@ -1755,15 +1753,11 @@ function testSseRecoveryRefused() {
         return route.fulfill({ status: 502, contentType: 'text/html', body: '<!doctype html><p>Bad Gateway</p>' })
       }
       answers.push(409)
-      await route.fulfill({
-        status: 409,
-        contentType: refusalContentType(WIRE_VERSION_REFUSAL),
-        body: WIRE_VERSION_REFUSAL.reason,
-      })
+      await route.fulfill(reloadRefusal)
     }
     await withRoute(isSseUrl, badGatewayThenUpdated, async () => {
       await cutWire()
-      expect(await countedEnd()).toContain(WIRE_VERSION_REFUSAL.reason)
+      expect(await countedEnd()).deep.include({ isChannel: true, needsReload: true })
       expect(answers.slice(0, 2)).deep.equal([502, 409])
     })
     expectLog('the server responded with a status of 502', { filter: (log) => log.logSource === 'Browser Error' })
@@ -1793,7 +1787,7 @@ function testSseStalledChannel() {
       // The first cut drops the wire; from the next, the stuck data goes in POSTs of its own and the wire stays.
       await autoRetry(() => expect(cut).greaterThanOrEqual(2))
       expect(await sendCounted('beside it', 'beside')).toBe('ack:beside it')
-      expect(await stuckEnd).toMatch(
+      expect((await stuckEnd).message).toMatch(
         /the server hasn't confirmed what the page sent on it for over 2 s of reconnects\. The last try: The request carrying it got no answer/,
       )
       expect(await sendCounted('after it ended', 'beside')).toBe('ack:after it ended')

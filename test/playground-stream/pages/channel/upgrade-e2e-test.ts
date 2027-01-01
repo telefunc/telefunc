@@ -8,7 +8,6 @@
 // commit from abort. The paired sse-only run is the control: no `/_telefunc` WebSocket may ever open.
 export { testUpgrade, testOtherWireVersionAndOrigins, testWebSocketUnanswered }
 
-import { WIRE_VERSION_REFUSAL } from '../../../../packages/telefunc/wire-protocol/refusal'
 import { page, test, expect, expectLog, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import type { Page, Request, WebSocket, WebSocketRoute } from 'playwright-chromium'
 import { navigate, getResult, holdTelefuncFin } from '../../e2e-utils'
@@ -282,6 +281,7 @@ const bytesOf = (message: string | Buffer) =>
 /** What a page on another wire version is told, and the refusals of forged or odd Origin headers. */
 function testOtherWireVersionAndOrigins(lane: LaneView) {
   const { transports } = lane
+  const reason = 'This page and the server are running different versions. Reload the page.'
   if (transports.includes('ws'))
     test('a page on another wire version is told to reload: its WebSocket opens, then closes with the code a page reloads on', async () => {
       const url = new URL(`/_telefunc?_telefunc=ws&wire=${OLD_WIRE_VERSION}`, getServerUrl())
@@ -291,10 +291,10 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
         ws.onclose = (event) => resolve({ code: event.code, reason: event.reason })
         ws.onerror = () => reject(new Error('The WebSocket failed before it closed'))
       })
-      expect(closed).deep.equal({ code: 4001, reason: WIRE_VERSION_REFUSAL.reason })
+      expect(closed).deep.equal({ code: 4001, reason })
     })
   for (const kind of ['txt', 'bin', 'sse']) {
-    test(`a page on another wire version is told to reload before the server reads its ${kind} request`, async () => {
+    test(`a page on another wire version gets a reload refusal for its ${kind} request`, async () => {
       const resp = await fetch(`${getServerUrl()}/_telefunc?_telefunc=${kind}&wire=${OLD_WIRE_VERSION}`, {
         method: 'POST',
         headers: { 'x-telefunc-request': kind },
@@ -302,7 +302,7 @@ function testOtherWireVersionAndOrigins(lane: LaneView) {
       })
       expect(resp.status).toBe(409)
       expect(resp.headers.get('content-type')).toMatch(/^text\/vnd\.telefunc\.refusal; kind=reload;/)
-      expect(await resp.text()).toBe(WIRE_VERSION_REFUSAL.reason)
+      expect(await resp.text()).toBe(reason)
     })
   }
   if (transports.includes('ws'))
