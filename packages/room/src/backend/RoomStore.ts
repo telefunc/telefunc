@@ -152,7 +152,7 @@ class RoomStore {
     return this.run('write', () => this.driver.checkIn(...args))
   }
 
-  // A driver repeats a message itself, with the same id. Only the commit that closes a room goes again here.
+  // The driver repeats messages itself. Only a refused close goes again here.
   async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions) {
     let kind: 'write' | 'once' = 'once'
     if (opts?.closingLease !== undefined) kind = 'write'

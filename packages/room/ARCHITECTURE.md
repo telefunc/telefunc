@@ -30,7 +30,7 @@ this one too, applies the event to its model, and its views tell their listeners
 
 Each public call gets a `RoomStore`. If the store is away or busy and refused a step before it ran, the call
 repeats that step within one `reconnectTimeout`. A message goes through its driver's own sender, which keeps the order
-and repeats it only while the store is away. Background work uses `RoomPlane.direct` and keeps its own schedule.
+and decides when it goes again. Background work uses `RoomPlane.direct` and keeps its own schedule.
 A participant's leave waits for writes that have passed their rules to commit. A rule, a private reply or an after-hook
 can itself await leave.
 
