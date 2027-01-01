@@ -43,9 +43,20 @@ For one call only, pass the type to it: `getContext<{ user: User }>()`.
 
 In the telefunction and the helpers it calls. For a function you return or a listener, read it first and keep it in a variable.
 
-In a middleware, a test, or while you render a page on the server, provide a context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
-
 On Deno, call it before the first `await` ([denoland/deno#37184](https://github.com/denoland/deno/issues/37184)).
+
+## Calls your server makes{#server-calls}
+
+Your server calls a telefunction itself while it renders a page, or in a test. Give that call its context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
+
+```ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { onLoad } from './TodoList.telefunc'
+
+const todos = await provideTelefuncContext({ user }, () => onLoad())
+```
 
 ## What's always there
 

@@ -34,8 +34,8 @@
 }
 @media (hover: hover) {
   .landing .news:hover {
-    color: var(--ink);
-    background: var(--brand);
+    color: var(--on-tint);
+    background: linear-gradient(var(--tint) 0 0) var(--surface);
   }
   .news:hover span {
     color: inherit;

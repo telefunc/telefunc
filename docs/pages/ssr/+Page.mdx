@@ -129,6 +129,25 @@ If `onLoad()` ends in `.live()` as in <Link href="/realtime" />, choose **Live q
 
 View the source of your page. Your to-dos are in the HTML.
 
+## The signed-in user{#context}
+
+Your server makes this call, so your server tells it who's signed in. Wrap each request once, for example with Hono:
+
+```ts
+// server/index.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
+
+app.use('*', async (c, next) => {
+  const user = await getUser(c.req.raw.headers)
+  return provideTelefuncContext({ user }, next) // [!code highlight]
+})
+```
+
+Your function gets the user from <Link href="/getContext">`getContext()`</Link>. See <Link href="/authentication" /> for your framework.
+
 ## Pre-rendered pages{#pre-rendering}
 
 Pre-render only content that's the same for everyone.

@@ -3,6 +3,8 @@
   --page: #f3f2ec;
   --edge: rgb(20 20 12 / 14%);
   --surface: #fff;
+  --tint: color-mix(in srgb, var(--brand) 20%, transparent);
+  --on-tint: var(--dp-color-heading);
   --space: clamp(20px, 2.4vw, 32px);
   --section-gap: clamp(72px, 9vw, 120px);
   --gutter: clamp(16px, 4vw, 48px);
@@ -12,6 +14,8 @@
   --page: #0b0b0c;
   --edge: rgb(255 255 255 / 12%);
   --surface: #141517;
+  --tint: color-mix(in srgb, var(--brand) 7%, transparent);
+  --on-tint: var(--brand);
 }
 /* As wide as the top bar */
 @media (width > 1015px) {
@@ -198,9 +202,10 @@
   text-wrap: balance;
 }
 .landing .comparison tr > :nth-child(2) {
-  border-color: rgb(20 20 12 / 20%);
-  background: var(--brand);
-  color: var(--ink);
+  background: var(--tint);
+}
+.landing .comparison td:nth-child(2) {
+  color: var(--on-tint);
 }
 .comparison svg {
   display: block;
@@ -274,21 +279,20 @@
 }
 @media (hover: hover) {
   .landing .use-cases a:hover {
-    color: var(--ink);
-    background: var(--brand);
+    background: linear-gradient(var(--tint) 0 0) var(--surface);
   }
-  .use-cases a:hover small {
-    color: inherit;
+  .use-cases a:hover span {
+    color: var(--on-tint);
   }
   .use-cases a:hover svg {
     transform: translate(2px, -2px);
   }
   .landing :is(.stack, .next, footer, .llms-txt) a:hover {
-    color: var(--ink);
-    background: var(--brand);
+    color: var(--on-tint);
+    background: var(--tint);
   }
   .landing :is(.next, footer, .llms-txt) a:hover {
-    box-shadow: 0 0 0 4px var(--brand);
+    box-shadow: 0 0 0 4px var(--tint);
     border-radius: 4px;
   }
 }
