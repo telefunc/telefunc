@@ -1,4 +1,5 @@
 import { Link, RepoLink } from '@gemstack/docpress'
+import RunInBrowser from '../../components/RunInBrowser.mdx'
 
 Show who's on a page, and let people chat or share their cursors. See it running in the <Link href="/demos/kanban">Kanban demo</Link>.
 
@@ -10,7 +11,7 @@ npm install @telefunc/room
 
 ## 2. Open a room on your server{#create-and-join-a-room}
 
-Say what a page can do in it, and return it:
+Create a public lobby next to `TodoList`.
 
 ```ts ts-only
 // Lobby.telefunc.ts
@@ -47,20 +48,29 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' })
 ```
 
-Open the page in a second tab. The first one prints `Alice hello` again.
+<RunInBrowser file="Lobby" />
+
+Open the page in a second tab. The first tab's browser console prints `Alice hello`.
 
 ## Show who's here
 
 ```tsx
-// Lobby.tsx
+// Members.tsx
 // Environment: client
 
 import { useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
 import type { onGetLobby } from './Lobby.telefunc'
 
 type Lobby = Awaited<ReturnType<typeof onGetLobby>>
 
-export function Members({ room }: { room: Lobby }) {
+export function showMembers(room: Lobby) {
+  const list = document.createElement('div')
+  document.body.append(list)
+  createRoot(list).render(<Members room={room} />)
+}
+
+function Members({ room }: { room: Lobby }) {
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
   return (
     <ul>
@@ -75,9 +85,22 @@ export function Members({ room }: { room: Lobby }) {
 }
 ```
 
+Show the list after you join the lobby.
+
+```ts
+// Lobby.ts
+// Environment: client
+
+import { showMembers } from './Members'
+
+showMembers(room)
+```
+
+Open a second tab. Both lists show Alice twice.
+
 ## Show everyone's cursor
 
-Add a board to <Link href="#3-join-it-from-your-page">`Lobby.ts`</Link> and measure each cursor from its top left:
+Add a canvas after `me.publish()` in <Link href="#3-join-it-from-your-page">the file where you joined</Link>.
 
 ```ts
 // Lobby.ts
@@ -112,7 +135,7 @@ Move your pointer over the board. The other tab shows your name beside it.
 
 ## Decide what people can do{#control-who-can-join-and-post}
 
-Join on your server, and nobody can pretend to be someone else:
+Join on the server so that each message comes from the <Link href="/authentication">signed-in user</Link>.
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -123,12 +146,12 @@ import { Room } from '@telefunc/room'
 
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
-  if (!user || !(await canRead(user, roomId))) throw Abort()
+  if (!user || !(await canRead(user, roomId))) throw Abort() // Your access check
 
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, {
     presence: true,
-    publish: (_from, message) => !isSpam(message),
+    publish: (_from, message) => !isSpam(message), // Your filter
   })
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
   return { room, me }
@@ -139,33 +162,34 @@ See all <Link href="/room-methods#room-allow-permissions">permissions</Link>.
 
 ## Send a private message
 
-Add `send: true` to `Room.allow()`. Then, on your page:
+Add `send: true` to the lobby's `Room.allow()` and message another participant.
 
 ```ts
 // Lobby.ts
 // Environment: client
 
-me.listen((message, { from }) => showPrivateMessage(from?.meta.name, message))
+me.listen((message, { from }) => console.log(from?.meta.name, message))
 
 const other = room.getParticipants().find((p) => p.id !== me.id)
 if (other) await me.send(other, 'Shall we start?')
 ```
 
-Get an answer back with `{ ack: true }`:
+To get a reply, replace that code and pass `{ ack: true }`.
 
-```js
-// Game.js
+```ts
+// Lobby.ts
 // Environment: client
 
-// The other player
-me.listen((move) => {
-  if (isLegal(move)) return 'ok'
-  return 'illegal'
-})
+me.listen(() => 'Ready!')
 
-// You
-const answer = await me.send(opponent, { move: 'e4' }, { ack: true })
+const other = room.getParticipants().find((p) => p.id !== me.id)
+if (other) {
+  const answer = await me.send(other, 'Shall we start?', { ack: true })
+  console.log(other.meta.name, answer)
+}
 ```
+
+Open a second tab. Its console prints `Alice Ready!`.
 
 ## Send from the server
 
@@ -177,7 +201,7 @@ import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
 export async function onAnnounceWinner(roomId: string, userId: string) {
-  if (!getContext().user?.isModerator) throw Abort()
+  if (!isModerator(getContext().user)) throw Abort() // Your role check
   await Room.publish(roomId, { text: 'The match is over.' })
   // To the person who joined with this identity
   await Room.send(roomId, { identity: userId }, { text: 'You won!' })
@@ -186,7 +210,13 @@ export async function onAnnounceWinner(roomId: string, userId: string) {
 
 ## Keep the chat history
 
-Save each message in `publish`, and return the latest ones with the room:
+Install Zod to check each message.
+
+```bash
+npm install zod
+```
+
+Replace `Chat.telefunc.ts` to save messages in your chat table.
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -201,7 +231,7 @@ type ChatMessage = z.infer<typeof ChatMessage>
 
 export async function onJoinChat(roomId: string) {
   const { user } = getContext()
-  if (!user || !(await canRead(user, roomId))) throw Abort()
+  if (!user || !(await canRead(user, roomId))) throw Abort() // Your access check
 
   // `tail` keeps the messages that arrive while the history loads
   const room = await Room.getOrCreate<RoomMeta, ParticipantMeta, ChatMessage>(roomId, { tail: true })
@@ -229,7 +259,7 @@ const { room, me, history } = await onJoinChat('general')
 
 // A message can be in the history and arrive too
 const messages = new Map(history.map((message) => [message.id, message]))
-render(messages)
+render(messages) // Your message list
 room.subscribe((message) => {
   messages.set(message.id, message)
   render(messages)
@@ -248,7 +278,7 @@ import { Abort, getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
 export async function onRemove(roomId: string, userId: string) {
-  if (!getContext().user?.isModerator) throw Abort()
+  if (!isModerator(getContext().user)) throw Abort() // Your role check
   await db.bans.insert({ roomId, userId }) // Check it in `canRead()`
   await Room.removeParticipant(roomId, { identity: userId, reason: 'Please be nice.' })
 }
@@ -281,7 +311,7 @@ await Room.close('lobby') // For everyone
 
 ## Run a game or a bot on the server
 
-`Room.host()` runs it on one server at a time. If that server stops, another one takes over:
+Run the game on one server at a time. If that server stops, another that called `Room.host()` for the same room takes over.
 
 ```ts ts-only
 // Game.telefunc.ts
