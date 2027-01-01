@@ -1,6 +1,6 @@
 export { useTaskSession }
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Abort, NetworkError } from 'telefunc/client'
 import '@telefunc/yjs/client'
@@ -29,6 +29,9 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
   const [closedWith, setClosedWith] = useState<Error | null>(null)
   useEffect(() => doc?.onClose(setClosedWith), [doc])
 
+  // The task opens before the board's room is joined, or without it.
+  const awareness = useMemo(() => doc?.awareness(me), [doc, me])
+
   useEffect(() => {
     if (!taskId || !me) return
     me.updatePresence({ editing: { taskId } })
@@ -37,8 +40,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
 
   return {
     doc,
-    // The task opens before the board's room is joined, or without it.
-    awareness: doc?.awareness(me),
+    awareness,
     isClosed,
     problem: error ? openErrorMessage(error) : isClosed ? closedMessage(closedWith) : undefined,
     /** Opens it, or opens it again with what was written meanwhile. */

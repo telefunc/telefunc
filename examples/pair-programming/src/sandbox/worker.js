@@ -33,6 +33,7 @@ onmessage = async ({ data: { code, tests, limits, equalSource, inspectSource }, 
 
   try {
     const pairs = tests.map(({ call, expected }) => `[async () => (${call}), ${expected}]`)
+    // slopzero-ignore implied-eval: it runs what the two people wrote
     const start = new Function('console', 'exports', `${code}\nreturn [${pairs}]`)
     for (const pair of start(console, {})) send(await resultOf(pair))
     send({ type: 'end' })
@@ -44,6 +45,7 @@ onmessage = async ({ data: { code, tests, limits, equalSource, inspectSource }, 
 /** What a library's CommonJS file exports. */
 function load(source) {
   const module = { exports: {} }
+  // slopzero-ignore implied-eval: the frame has no network to import it from
   new Function('module', 'exports', source)(module, module.exports)
   return module.exports
 }
