@@ -1,0 +1,12 @@
+import{n}from"../chunks/chunk-BLXQ4ufn.js";import{n as e,t}from"../chunks/chunk-Tflsgghl.js";import{j as r,t as a}from"../chunks/chunk-BIMmAgUh.js";import{i}from"../chunks/chunk-CHaKyXoj.js";var o=n({default:()=>u,pageSectionsExport:()=>c}),s=r(),c=[];function l(n){let e={a:`a`,li:`li`,p:`p`,ul:`ul`,...a(),...n.components};return s.jsxs(s.Fragment,{children:[s.jsxs(e.p,{children:[`Example of using Telefunc with `,s.jsx(e.a,{href:`https://reactrouter.com`,children:`React Router`}),`:`]}),`
+`,s.jsxs(e.ul,{children:[`
+`,s.jsxs(e.li,{children:[`
+`,s.jsx(i,{timestamp:`09.2025`,repo:`arnaudsm/telefunc-react-router-demo`}),`
+`]}),`
+`]}),`
+`,s.jsxs(e.p,{children:[`Example with `,s.jsx(e.a,{href:`https://remix.run`,children:`Remix`}),` (React Router was `,s.jsx(e.a,{href:`https://remix.run/blog/merging-remix-and-react-router`,children:`formerly known as Remix`}),`):`]}),`
+`,s.jsxs(e.ul,{children:[`
+`,s.jsxs(e.li,{children:[`
+`,s.jsx(i,{timestamp:`06.2024`,repo:`overshom/remix-telefunc-demo`}),`
+`]}),`
+`]})]})}function u(n={}){let{wrapper:e}={...a(),...n.components};return e?s.jsx(e,{...n,children:s.jsx(l,{...n})}):l(n)}var d={hasServerOnlyHook:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!1}},isClientRuntimeLoaded:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!0}},onBeforeRenderEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},dataEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},guardEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},onRenderClient:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/renderer/onRenderClient`,fileExportPathToShowToUser:[]},valueSerialized:{type:`pointer-import`,value:e}},onCreatePageContext:{type:`cumulative`,definedAtData:[{filePathToShowToUser:`@brillout/docpress/renderer/onCreatePageContext`,fileExportPathToShowToUser:[]}],valueSerialized:[{type:`pointer-import`,value:t}]},Page:{type:`standard`,definedAtData:{filePathToShowToUser:`/pages/react-router/+Page.mdx`,fileExportPathToShowToUser:[]},valueSerialized:{type:`plus-file`,exportValues:o}},hydrationCanBeAborted:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/config`,fileExportPathToShowToUser:[`default`,`hydrationCanBeAborted`]},valueSerialized:{type:`js-serialized`,value:!0}}};export{d as configValuesSerialized};

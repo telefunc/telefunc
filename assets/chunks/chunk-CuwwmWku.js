@@ -1,0 +1,1 @@
+import{c as e,n,r,t}from"./chunk-D8Y4V122.js";e();async function i(e,i){r(e,`navigate`),t();let{keepScrollPosition:a,overwriteLastHistoryEntry:o,pageContext:s}=i??{};await n({isClientSideNavigation:!0,isTriggeredByUserAction:!0,scrollTarget:{preserveScroll:a??!1},urlOriginal:e,overwriteLastHistoryEntry:o,pageContextInitClient:s})}export{i as navigate};

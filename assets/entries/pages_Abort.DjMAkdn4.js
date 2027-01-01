@@ -1,0 +1,17 @@
+import{n}from"../chunks/chunk-BLXQ4ufn.js";import{n as t,t as e}from"../chunks/chunk-Tflsgghl.js";import{c,j as i,t as a}from"../chunks/chunk-BIMmAgUh.js";var o=n({default:()=>u,pageSectionsExport:()=>r}),s=i(),r=[{pageSectionId:`see-also`,pageSectionLevel:2,pageSectionTitle:`See also`}];function l(n){let t={blockquote:`blockquote`,code:`code`,li:`li`,p:`p`,strong:`strong`,ul:`ul`,...a(),...n.components};return s.jsxs(s.Fragment,{children:[s.jsxs(t.p,{children:[s.jsx(t.strong,{children:`Environment`}),`: server.`]}),`
+`,s.jsxs(t.p,{children:[`Use `,s.jsx(t.code,{children:`throw Abort()`}),` to implement permissions and other guards, see `,s.jsx(c,{href:`/permissions`}),`.`]}),`
+`,s.jsxs(t.blockquote,{children:[`
+`,s.jsxs(t.p,{children:[s.jsx(t.code,{children:`Abort`}),` is Telefunc's way of identifying expected errors, and passing error data to the client. Other errors (e.g., `,s.jsx(t.code,{children:`throw new Error()`}),`) are treated as unexpected (bugs), see `,s.jsx(c,{href:`/abort-vs-error`}),`.`]}),`
+`]}),`
+`,s.jsxs(t.p,{children:[`Throwing `,s.jsx(t.code,{children:`Abort(reason)`}),` in a rule of `,s.jsx(c,{href:`/room`,children:s.jsx(t.code,{children:`Room.allow()`})}),` or `,s.jsx(c,{href:`/yjs`,children:s.jsx(t.code,{children:`Doc.allow()`})}),` closes everything the telefunction returned to that page.`]}),`
+`,s.jsxs(t.p,{children:[`You can also call `,s.jsx(t.code,{children:`throw Abort(someValue)`}),` for implementing `,s.jsx(t.code,{children:`getContext()`}),` wrappers, see `,s.jsx(c,{href:`/permissions#getcontext-wrapping`,doNotInferSectionTitle:!0}),`.`]}),`
+`,s.jsxs(t.p,{children:[`To abort a call after the telefunction returned, use `,s.jsx(c,{href:`/getContext#abort-and-close`,children:s.jsx(t.code,{children:`getContext().abort(value)`})}),`.`]}),`
+`,s.jsx(`h2`,{id:`see-also`,children:`See also`}),`
+`,s.jsxs(t.ul,{children:[`
+`,s.jsxs(t.li,{children:[`
+`,s.jsx(c,{href:`/permissions`}),`
+`]}),`
+`,s.jsxs(t.li,{children:[`
+`,s.jsx(c,{href:`/onAbort`}),`
+`]}),`
+`]})]})}function u(n={}){let{wrapper:t}={...a(),...n.components};return t?s.jsx(t,{...n,children:s.jsx(l,{...n})}):l(n)}var d={hasServerOnlyHook:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!1}},isClientRuntimeLoaded:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!0}},onBeforeRenderEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},dataEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},guardEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},onRenderClient:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/renderer/onRenderClient`,fileExportPathToShowToUser:[]},valueSerialized:{type:`pointer-import`,value:t}},onCreatePageContext:{type:`cumulative`,definedAtData:[{filePathToShowToUser:`@brillout/docpress/renderer/onCreatePageContext`,fileExportPathToShowToUser:[]}],valueSerialized:[{type:`pointer-import`,value:e}]},Page:{type:`standard`,definedAtData:{filePathToShowToUser:`/pages/Abort/+Page.mdx`,fileExportPathToShowToUser:[]},valueSerialized:{type:`plus-file`,exportValues:o}},hydrationCanBeAborted:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/config`,fileExportPathToShowToUser:[`default`,`hydrationCanBeAborted`]},valueSerialized:{type:`js-serialized`,value:!0}}};export{d as configValuesSerialized};

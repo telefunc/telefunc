@@ -1,0 +1,27 @@
+import{n}from"../chunks/chunk-BLXQ4ufn.js";import{n as t,t as e}from"../chunks/chunk-Tflsgghl.js";import{c,j as i,t as a}from"../chunks/chunk-BIMmAgUh.js";var o=n({default:()=>u,pageSectionsExport:()=>r}),s=i(),r=[{pageSectionId:`see-also`,pageSectionLevel:2,pageSectionTitle:`See also`}];function l(n){let t={a:`a`,blockquote:`blockquote`,code:`code`,em:`em`,figure:`figure`,li:`li`,p:`p`,pre:`pre`,span:`span`,strong:`strong`,ul:`ul`,...a(),...n.components};return s.jsxs(s.Fragment,{children:[s.jsxs(t.p,{children:[s.jsx(t.strong,{children:`Environment`}),`: server.`]}),`
+`,s.jsxs(t.p,{children:[`To track bugs, use `,s.jsx(t.code,{children:`onBug()`}),`:`]}),`
+`,s.jsx(t.figure,{"data-rehype-pretty-code-figure":``,children:s.jsx(t.pre,{tabIndex:`0`,"data-language":`ts`,"data-theme":`docpress-light docpress-dark`,children:s.jsxs(t.code,{"data-language":`ts`,"data-theme":`docpress-light docpress-dark`,style:{display:`grid`},children:[s.jsxs(t.span,{"data-line":``,children:[s.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`import`}),s.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:` { onBug } `}),s.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`from`}),s.jsx(t.span,{style:{"--shiki-light":`#0A3069`,"--shiki-dark":`#A5D6FF`},children:` 'telefunc'`})]}),`
+`,s.jsx(t.span,{"data-line":``,children:` `}),`
+`,s.jsxs(t.span,{"data-line":``,children:[s.jsx(t.span,{style:{"--shiki-light":`#7548C9`,"--shiki-dark":`#D2A8FF`},children:`onBug`}),s.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`((`}),s.jsx(t.span,{style:{"--shiki-light":`#953800`,"--shiki-dark":`#FFA657`},children:`err`}),s.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`) `}),s.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`=>`}),s.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:` {`})]}),`
+`,s.jsx(t.span,{"data-line":``,children:s.jsx(t.span,{style:{"--shiki-light":`#5C646C`,"--shiki-dark":`#8B949E`},children:`  // ...`})}),`
+`,s.jsx(t.span,{"data-line":``,children:s.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`})`})})]})})}),`
+`,s.jsxs(t.p,{children:[`This allows you, for example, to install the tracker code of some tracking service (`,s.jsx(t.a,{href:`https://sentry.io/`,children:`Sentry`}),`, `,s.jsx(t.a,{href:`https://www.bugsnag.com/`,children:`Bugsnag`}),`, `,s.jsx(t.a,{href:`https://rollbar.com/`,children:`Rollbar`}),`, ...).`]}),`
+`,s.jsxs(t.p,{children:[s.jsx(t.code,{children:`onBug()`}),` is called:`]}),`
+`,s.jsxs(t.ul,{children:[`
+`,s.jsxs(t.li,{children:[`When a telefunction throws an error `,s.jsxs(t.strong,{children:[`that is not `,s.jsx(t.code,{children:`Abort()`})]}),`. (The telefunction has a bug.)`]}),`
+`,s.jsx(t.li,{children:`When Telefunc throws an error. (Telefunc has a bug.)`}),`
+`,s.jsxs(t.li,{children:[`When the broadcast backend rejects a server subscription. (See `,s.jsx(c,{href:`/channel#broadcast`,children:s.jsx(t.code,{children:`Broadcast`})}),`.)`]}),`
+`]}),`
+`,s.jsxs(t.blockquote,{children:[`
+`,s.jsxs(t.p,{children:[s.jsx(t.code,{children:`throw Abort()`}),` does `,s.jsx(t.em,{children:`not`}),` trigger `,s.jsx(t.code,{children:`onBug()`}),`. Telefunc handles `,s.jsx(t.code,{children:`Abort`}),` as an expected error, and returns the error data (if any) as part of a >= `,s.jsx(t.code,{children:`4xx`}),` response, see `,s.jsx(c,{href:`/abort-vs-error`}),`.`]}),`
+`,s.jsxs(t.p,{children:[`A client that disconnects mid-upload or mid-channel does `,s.jsx(t.em,{children:`not`}),` trigger `,s.jsx(t.code,{children:`onBug()`}),` either.`]}),`
+`]}),`
+`,s.jsx(`h2`,{id:`see-also`,children:`See also`}),`
+`,s.jsxs(t.ul,{children:[`
+`,s.jsxs(t.li,{children:[`
+`,s.jsx(c,{href:`/error-handling`}),`
+`]}),`
+`,s.jsxs(t.li,{children:[`
+`,s.jsx(c,{href:`/abort-vs-error`}),`
+`]}),`
+`]})]})}function u(n={}){let{wrapper:t}={...a(),...n.components};return t?s.jsx(t,{...n,children:s.jsx(l,{...n})}):l(n)}var d={hasServerOnlyHook:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!1}},isClientRuntimeLoaded:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!0}},onBeforeRenderEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},dataEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},guardEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},onRenderClient:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/renderer/onRenderClient`,fileExportPathToShowToUser:[]},valueSerialized:{type:`pointer-import`,value:t}},onCreatePageContext:{type:`cumulative`,definedAtData:[{filePathToShowToUser:`@brillout/docpress/renderer/onCreatePageContext`,fileExportPathToShowToUser:[]}],valueSerialized:[{type:`pointer-import`,value:e}]},Page:{type:`standard`,definedAtData:{filePathToShowToUser:`/pages/onBug/+Page.mdx`,fileExportPathToShowToUser:[]},valueSerialized:{type:`plus-file`,exportValues:o}},hydrationCanBeAborted:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/config`,fileExportPathToShowToUser:[`default`,`hydrationCanBeAborted`]},valueSerialized:{type:`js-serialized`,value:!0}}};export{d as configValuesSerialized};

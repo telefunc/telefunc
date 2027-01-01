@@ -1,0 +1,24 @@
+import{n}from"../chunks/chunk-BLXQ4ufn.js";import{n as t,t as e}from"../chunks/chunk-Tflsgghl.js";import{c,j as i,t as a}from"../chunks/chunk-BIMmAgUh.js";import{s}from"../chunks/chunk-CHaKyXoj.js";var o=n({default:()=>d,pageSectionsExport:()=>l}),r=i(),l=[{pageSectionId:`see-also`,pageSectionLevel:2,pageSectionTitle:`See also`}];function u(n){let t={a:`a`,blockquote:`blockquote`,code:`code`,figure:`figure`,li:`li`,p:`p`,pre:`pre`,span:`span`,strong:`strong`,ul:`ul`,...a(),...n.components};return r.jsxs(r.Fragment,{children:[r.jsxs(t.p,{children:[r.jsx(t.strong,{children:`Environment`}),`: client.`]}),`
+`,r.jsx(t.p,{children:`Send additional HTTP headers to be sent along Telefunc HTTP requests.`}),`
+`,r.jsx(t.p,{children:`Usually used for sending authentication headers.`}),`
+`,r.jsx(t.figure,{"data-rehype-pretty-code-figure":``,children:r.jsx(t.pre,{tabIndex:`0`,"data-language":`ts`,"data-theme":`docpress-light docpress-dark`,children:r.jsxs(t.code,{"data-language":`ts`,"data-theme":`docpress-light docpress-dark`,style:{display:`grid`},children:[r.jsx(t.span,{"data-line":``,children:r.jsx(t.span,{style:{"--shiki-light":`#5C646C`,"--shiki-dark":`#8B949E`},children:`// Environment: client`})}),`
+`,r.jsx(t.span,{"data-line":``,children:` `}),`
+`,r.jsxs(t.span,{"data-line":``,children:[r.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`import`}),r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:` { config } `}),r.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`from`}),r.jsx(t.span,{style:{"--shiki-light":`#0A3069`,"--shiki-dark":`#A5D6FF`},children:` 'telefunc/client'`})]}),`
+`,r.jsx(t.span,{"data-line":``,children:` `}),`
+`,r.jsxs(t.span,{"data-line":``,children:[r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`config.headers `}),r.jsx(t.span,{style:{"--shiki-light":`#C1202B`,"--shiki-dark":`#FF7B72`},children:`=`}),r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:` {`})]}),`
+`,r.jsxs(t.span,{"data-line":``,children:[r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`  Authorization: `}),r.jsx(t.span,{style:{"--shiki-light":`#0A3069`,"--shiki-dark":`#A5D6FF`},children:"`Bearer ${"}),r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`token`}),r.jsx(t.span,{style:{"--shiki-light":`#0A3069`,"--shiki-dark":`#A5D6FF`},children:"}`"})]}),`
+`,r.jsx(t.span,{"data-line":``,children:r.jsx(t.span,{style:{"--shiki-light":`#1F2328`,"--shiki-dark":`#E6EDF3`},children:`}`})})]})})}),`
+`,r.jsxs(t.blockquote,{children:[`
+`,r.jsxs(t.p,{children:[`To set headers on a `,r.jsx(t.strong,{children:`single call`}),` rather than globally, use `,r.jsx(c,{href:`/withContext`,children:r.jsx(`code`,{children:`withContext()`})}),`. A client from `,r.jsx(c,{href:`/createClient`,children:r.jsx(t.code,{children:`createClient()`})}),` has its own `,r.jsx(t.code,{children:`headers`}),` option.`]}),`
+`]}),`
+`,r.jsx(s,{}),`
+`,r.jsx(`h2`,{id:`see-also`,children:`See also`}),`
+`,r.jsxs(t.ul,{children:[`
+`,r.jsxs(t.li,{children:[`
+`,r.jsx(c,{href:`/fetch`}),`
+`]}),`
+`,r.jsxs(t.li,{children:[`
+`,r.jsx(c,{href:`/permissions`}),`
+`]}),`
+`,r.jsx(t.li,{children:r.jsx(t.a,{href:`https://github.com/telefunc/telefunc/issues/167`,children:`#167 - Dynamic headers?`})}),`
+`]})]})}function d(n={}){let{wrapper:t}={...a(),...n.components};return t?r.jsx(t,{...n,children:r.jsx(u,{...n})}):u(n)}var f={hasServerOnlyHook:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!1}},isClientRuntimeLoaded:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:!0}},onBeforeRenderEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},dataEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},guardEnv:{type:`computed`,definedAtData:null,valueSerialized:{type:`js-serialized`,value:null}},onRenderClient:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/renderer/onRenderClient`,fileExportPathToShowToUser:[]},valueSerialized:{type:`pointer-import`,value:t}},onCreatePageContext:{type:`cumulative`,definedAtData:[{filePathToShowToUser:`@brillout/docpress/renderer/onCreatePageContext`,fileExportPathToShowToUser:[]}],valueSerialized:[{type:`pointer-import`,value:e}]},Page:{type:`standard`,definedAtData:{filePathToShowToUser:`/pages/headers/+Page.mdx`,fileExportPathToShowToUser:[]},valueSerialized:{type:`plus-file`,exportValues:o}},hydrationCanBeAborted:{type:`standard`,definedAtData:{filePathToShowToUser:`@brillout/docpress/config`,fileExportPathToShowToUser:[`default`,`hydrationCanBeAborted`]},valueSerialized:{type:`js-serialized`,value:!0}}};export{f as configValuesSerialized};
