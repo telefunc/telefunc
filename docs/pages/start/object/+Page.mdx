@@ -336,17 +336,19 @@ const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
 export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
 ```
 
-Add these lines to `src/main.server.ts` so your pages can call the functions while they render:
+Load the list in the browser:
 
 ```ts ts-only
-// src/main.server.ts
-// Environment: server
+// src/app/pages/index.page.ts
 
-import { Telefunc } from 'telefunc/node'
-import { api } from './app/api'
-import { telefunctions } from './app/telefunctions'
+import { Component } from '@angular/core'
+import { TodoList } from '../TodoList'
 
-new Telefunc({ telefunctions, client: api }) // [!code highlight]
+@Component({
+  imports: [TodoList],
+  template: '@defer { <todo-list /> }',
+})
+export default class HomePage {}
 ```
 :::
 
