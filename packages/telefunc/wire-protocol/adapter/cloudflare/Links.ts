@@ -21,8 +21,9 @@ import type {
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
 } from './linkProtocol.js'
-import { CallNotSent, CallTimedOut, contextEnded, notConnected, restoredError } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, notConnected, restoredError } from './transientRetry.js'
 import { CLOUDFLARE_RETRY_WINDOW_MS, isAnswer, isAway, isOverloaded } from './transientRetry.js'
+import { contextEnded } from '../../../workarounds/workerdContextEnded.js'
 import { OpenTurns } from './OpenTurns.js'
 import { TakePace } from './TakePace.js'
 import {
