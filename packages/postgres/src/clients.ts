@@ -1,15 +1,13 @@
 export { clients }
-export type { AppClient, Clients, Session }
+export type { Clients, Session }
 
 import { raceTimeout } from 'telefunc/__internal'
+import type { AppClient, Pool } from './AppClient.js'
 import { failure } from './Connection.js'
 import { assertUsage } from './assert.js'
 import type pg from 'pg'
 import type postgres from 'postgres'
 
-type Sql = { unsafe: (...args: never[]) => unknown; options: object }
-type Pool = { totalCount: number; connect: (...args: never[]) => unknown; options: object }
-type AppClient = Pool | Sql
 type Hooks = { notify(channel: string, payload: string): void; closed(): void }
 type Args = (string | null)[]
 class Session {

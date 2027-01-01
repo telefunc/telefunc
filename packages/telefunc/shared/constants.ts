@@ -9,3 +9,6 @@ export const STATUS_CODE_SHIELD_VALIDATION_ERROR = 422 // "Unprocessable Content
 export const STATUS_BODY_SHIELD_VALIDATION_ERROR = 'Shield Validation Error'
 export const STATUS_CODE_INTERNAL_SERVER_ERROR = 500 // "Internal Server Error"
 export const STATUS_BODY_INTERNAL_SERVER_ERROR = 'Internal Server Error'
+
+export const WEB_WORKER_ERROR =
+  'A .telefunc file cannot be called inside a Web Worker: call your telefunctions with createClient() instead, see https://telefunc.com/createClient'

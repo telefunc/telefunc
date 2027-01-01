@@ -3,7 +3,8 @@ export { stores, pool, backend, ready }
 import pg from 'pg'
 import { afterEach, inject } from 'vitest'
 import type { DriverAttempt } from 'telefunc/__internal'
-import { clients, type AppClient } from '../src/clients.js'
+import type { AppClient } from '../src/AppClient.js'
+import { clients } from '../src/clients.js'
 import { Connection } from '../src/Connection.js'
 import { PostgresBackend } from '../src/PostgresBackend.js'
 

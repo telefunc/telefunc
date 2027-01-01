@@ -1,6 +1,7 @@
 export { pluginTransformTelefuncFiles }
 
 import type { Plugin } from 'vite'
+import { WEB_WORKER_ERROR } from '../../../shared/constants.js'
 import { TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
 import { closeCompiler } from '../../shared/transformer/shields/compiler/compilers.js'
@@ -18,15 +19,20 @@ function pluginTransformTelefuncFiles(): Plugin[] {
       name: 'telefunc:hideServerImports',
       enforce: 'pre',
       transform: {
-        filter: { id: TELEFUNC_SCRIPT_RE, code: 'import' },
+        order: 'pre',
+        filter: { id: TELEFUNC_SCRIPT_RE },
         handler(code, id, options) {
-          if (!options?.ssr) return transformTelefuncFileClientSide(code, id, root)
+          if (options?.ssr) return { meta: { telefuncSource: code } }
+          if (code.includes('import')) return transformTelefuncFileClientSide(code, id, root)
         },
       },
     },
     {
       name: 'telefunc:pluginTransformTelefuncFiles',
       enforce: 'post',
+      config() {
+        return { worker: { plugins: () => [pluginWorker()] } }
+      },
       configResolved: {
         order: 'pre',
         handler(config) {
@@ -44,11 +50,12 @@ function pluginTransformTelefuncFiles(): Plugin[] {
           assert(id.includes('.telefunc'))
           const isClientSide = !options?.ssr
           if (isClientSide) return transformTelefuncFileClientSide(code, id, root)
-          if (!this.meta.watchMode) return transformTelefuncFileServerSide(code, id, { root, isDev })
+          const source = this.getModuleInfo(id)?.meta.telefuncSource
+          if (!this.meta.watchMode) return transformTelefuncFileServerSide(code, id, { root, isDev, source })
           const addDependencies = (files: string[]) => {
             for (const file of files) this.addWatchFile(file)
           }
-          return transformTelefuncFileServerSide(code, id, { root, isDev, addDependencies })
+          return transformTelefuncFileServerSide(code, id, { root, isDev, source, addDependencies })
         },
       },
       // The end of a build, or of the development server
@@ -61,4 +68,17 @@ function pluginTransformTelefuncFiles(): Plugin[] {
       },
     },
   ]
+}
+
+// Vite builds each Web Worker with its own plugins.
+function pluginWorker(): Plugin {
+  return {
+    name: 'telefunc:worker',
+    load: {
+      filter: { id: TELEFUNC_SCRIPT_RE },
+      handler() {
+        this.error(WEB_WORKER_ERROR)
+      },
+    },
+  }
 }

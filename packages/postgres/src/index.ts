@@ -1,7 +1,8 @@
 export { installPostgres }
 
 import { installBackend } from 'telefunc/__internal'
-import { clients, type AppClient } from './clients.js'
+import type { AppClient } from './AppClient.js'
+import { clients } from './clients.js'
 import { Connection } from './Connection.js'
 import { PostgresBackend } from './PostgresBackend.js'
 
