@@ -62,6 +62,12 @@ function getCiJobs() {
       setups: [ubuntu],
     },
 
+    {
+      name: 'Updates',
+      command: 'pnpm run test:updates',
+      setups: [ubuntu],
+    },
+
     // @brillout/test-e2e
     {
       name: 'Vite',

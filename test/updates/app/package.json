@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "ioredis": "5.10.1",
+    "pg": "8.23.1",
+    "rxjs": "7.8.2",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
+  }
+}
