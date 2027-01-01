@@ -25,7 +25,11 @@
   "// Explanation: https://gist.github.com/brillout/553253e27a43ccfc01ec6c38880d1360": "",
   "exports": {
     ".": {
-      "types": "./dist/node/server/index.d.ts",
+      "types": {
+        "worker": "./dist/node/server/index.d.ts",
+        "browser": "./dist/client/server.d.ts",
+        "default": "./dist/node/server/index.d.ts"
+      },
       "worker": "./dist/node/server/index.js",
       "browser": "./dist/client/server.js",
       "default": "./dist/node/server/index.js"
@@ -183,7 +187,11 @@
     "typescript"
   ],
   "description": "Remote functions.",
-  "repository": "https://github.com/telefunc/telefunc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/telefunc/telefunc.git",
+    "directory": "packages/telefunc"
+  },
   "homepage": "https://telefunc.com",
   "license": "MIT"
 }
