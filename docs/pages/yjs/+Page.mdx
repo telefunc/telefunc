@@ -257,7 +257,24 @@ await db.cards.delete(cardId)
 
 To close the board and all its documents, call `await Room.close(room)`. Both calls wait for the last save. If it fails, they throw and leave the document open.
 
-> To restore an older version, replace the contents of the open document. A page that was offline can bring back its edits when it opens the same name again.
+## Restore an older version{#restore}
+
+Write the old text into the document, as if somebody had typed it. Everyone who has it open sees it at once:
+
+```ts ts-only
+// History.telefunc.ts
+// Environment: server
+
+const doc = await Doc.open({ room, name: 'text', load, save }) // As in onOpenDoc()
+const text = doc.getText('content')
+doc.transact(() => {
+  text.delete(0, text.length)
+  text.insert(0, oldText)
+})
+await doc.leave() // Saved
+```
+
+Don't put the old bytes back into your database. A page that was offline still has the newer text, and would add it again.
 
 ## When the connection is lost{#reconnect}
 
