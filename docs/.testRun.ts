@@ -5,10 +5,8 @@ import { test, expect, run, fetchHtml, page, getServerUrl, autoRetry } from '@br
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   run(cmd, {
     tolerateError({ logSource, logText }) {
-      // The /start page includes the guides for all frameworks.
-      if (logSource === 'stderr') return logText.includes('Some chunks are larger than 700 kB after minification')
       // Chrome logs this for the landing page's canvas when it has no GPU.
-      return logText.includes('GPU stall due to ReadPixels')
+      return logSource !== 'stderr' && logText.includes('GPU stall due to ReadPixels')
     },
   })
 

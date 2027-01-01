@@ -23,8 +23,9 @@ function TodoFolder({ path, file, children }: Props) {
 
 type FrameworkProps = { framework: string; children: ReactNode }
 
-function OnlyIn({ framework, children }: FrameworkProps) {
-  return useFramework() === framework && children
+function OnlyIn({ framework, fallbackFor, children }: FrameworkProps & { fallbackFor?: string }) {
+  const selected = useFramework()
+  return (selected === framework || selected === fallbackFor) && children
 }
 
 function NotIn({ framework, children }: FrameworkProps) {

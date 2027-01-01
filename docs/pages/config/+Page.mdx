@@ -80,6 +80,8 @@ config.maxPayloadSize = '4m'
 | <Link href="/channel-config">`channel`</Link> | Memory and timeouts of live connections |
 | <Link href="/broadcast-config">`broadcast`</Link> | Messages between servers and your own broker |
 
+If you set `config.root`, use the absolute path to your client app, such as `/home/alice/shop/apps/web` in a monorepo. Keep your `.telefunc.ts` files inside that folder.
+
 ### `maxPayloadSize`
 
 **Default**: `'1m'{:ts}`

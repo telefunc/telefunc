@@ -1,6 +1,6 @@
 import { Link } from '@gemstack/docpress'
 import { CallSteps } from '../../components/CallSteps/CallSteps'
-import { Prompt } from './Prompt'
+import { CopyPrompt, PROMPT } from '../../components/CopyPrompt/CopyPrompt'
 import { WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
 import { lessToWrite } from './pictures/lessToWrite'
@@ -9,7 +9,10 @@ import { yourServer } from './pictures/yourServer'
 
 A live app often ends up with two systems: an API for calls, and a second one for everything that changes while you look at it. With Telefunc, both are the same thing: a function on your server.
 
-<Prompt />
+<div className="prompt">
+  <p>{PROMPT}</p>
+  <CopyPrompt />
+</div>
 
 ## One function instead of two systems
 
@@ -109,6 +112,8 @@ export const onNewTodo = (...args) =>
 ```
 
 So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
+
+With webpack, `telefunc/webpack/loader` makes this change. In Next.js, `withTelefunc()` sets up the loader for you.
 
 ### What the server checks
 
