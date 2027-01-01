@@ -18,21 +18,11 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
   test('DOM', async () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto(getServerUrl() + '/')
-    const film = page.locator('.film').first()
-    await film.getByRole('button', { name: 'Play' }).waitFor()
-    const screens = film.locator('.screen')
-    await screens.first().getByRole('button', { name: 'Pricing page' }).press('ArrowLeft')
+    const tour = page.locator('.tour')
+    await tour.getByRole('button', { name: 'Play' }).waitFor()
+    await tour.getByRole('button', { name: 'Files' }).click()
     await autoRetry(async () => {
-      for (const screen of [screens.first(), screens.nth(1)]) {
-        const card = await screen.locator('[data-card="pricing"]').evaluate(center)
-        const column = await screen.getByText('Doing', { exact: true }).evaluate(center)
-        expect(card).to.be.closeTo(column, 1)
-      }
+      expect(await tour.textContent()).toContain('Saved beach.jpg')
     })
   })
-}
-
-function center(element: Element) {
-  const { left, width } = element.getBoundingClientRect()
-  return left + width / 2
 }

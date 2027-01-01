@@ -7,7 +7,7 @@ import { speech, TRAVEL } from './examples'
 /** How long a syllable is, in seconds */
 const SYLLABLE = 0.22
 
-/** From 0 to 1: how loud someone is, as the browser hears it. It swells while they talk, and a little with each syllable. */
+/** How loud someone is in the browser, from 0 to 1 */
 function getLoudness(name: string, time: number) {
   // What you say starts in the browser, and what the AI says comes from the server
   const heard = time - TRAVEL * Number(name === 'AI')
@@ -105,5 +105,3 @@ function Voice({ name, color, x, back, Icon, time }: (typeof voices)[number] & {
     </>
   )
 }
-
-const SIZE = 12

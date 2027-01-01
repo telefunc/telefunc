@@ -5,8 +5,7 @@ import { Check } from '../../../components/Picture/Parts'
 import { FileShape } from '../features/Pictures'
 import { clamp, glide, spring } from '../time'
 import { Call } from './Call'
-import { day, members, messages, orders, question, records, time as hour, TRAVEL, upload, words } from './examples'
-import { Lines } from './Lines'
+import { day, hour, members, messages, orders, question, TRAVEL, upload, words } from './examples'
 import { brighten, enter, glow } from './motion'
 
 type View = { time: number }
@@ -20,12 +19,11 @@ const pictures: Record<string, (view: View) => ReactNode> = {
   Files: Upload,
 }
 
-/** What comes out of an example: what the user sees in the browser, and what your server has. Both fill their side. */
-function Results({ name, side, time }: View & { name: string; side: 'browser' | 'server' }) {
-  if (side === 'server') return <Lines lines={records[name]} time={time} />
+/** What the user sees in the browser */
+function Results({ name, outcome, time }: View & { name: string; outcome: string }) {
   const Picture = pictures[name]
   return (
-    <svg className="tour-result" viewBox="0 0 360 126" aria-hidden="true">
+    <svg className="tour-result" viewBox="0 0 360 126" role="img" aria-label={outcome}>
       <Picture time={time} />
     </svg>
   )

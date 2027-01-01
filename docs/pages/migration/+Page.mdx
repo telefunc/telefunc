@@ -91,7 +91,7 @@ type Todo = typeof Todo // [!code --]
 type Todo = shield.infer<typeof Todo> // [!code ++]
 ```
 
-Arguments are checked in development too, and when your server calls a telefunction itself. Fix the calls that fail.
+Arguments are checked in development too, and when your server calls a telefunction itself.
 
 A page can send 1 MB with a call, and files and streams don't count. For more, set `config.maxPayloadSize = '4m'` on your server.
 
@@ -114,8 +114,6 @@ declare global { // [!code ++]
   }
 }
 ```
-
-In `tsconfig.json`, set `"module": "preserve"` and `"moduleResolution": "bundler"`.
 
 If your server calls telefunctions itself, call them inside `provideTelefuncContext()`:
 
@@ -171,8 +169,7 @@ channel.closed.then((err) => { // [!code ++]
 
 - Set `config.channel` before your server creates its first channel.
 - Set `pingInterval` and `reconnectTimeout` to `1000` or more.
-- If your page and your server are on different domains, set <Link href="/transport#websocket">`allowedOrigins`</Link>.
-- In a broadcast transport of your own, number the messages of each key from 1.
+- If your page and your server have different origins, also just different ports, set <Link href="/transport#websocket">`allowedOrigins`</Link>.
 
 ## 8. Cloudflare Workers{#cloudflare}
 
@@ -186,7 +183,7 @@ await telefunc.serve({ request, env }) // [!code --]
 await telefunc.serve({ request }) // [!code ++]
 ```
 
-In `wrangler.jsonc`, remove Telefunc's KV namespace. If `TelefuncDurableObject` is in `new_classes`, replace it with a class that uses SQLite. Telefunc kept only the numbers of your broadcasts in it.
+In `wrangler.jsonc`, remove Telefunc's KV namespace. If `TelefuncDurableObject` is in `new_classes`, replace it with a class that uses SQLite. The old class holds only the counters of your broadcasts.
 
 ```jsonc
 // wrangler.jsonc
@@ -227,6 +224,7 @@ For Expo, Babel, and webpack without Next.js, remove `telefunc/babel` or `telefu
 // Environment: server
 
 import { Telefunc } from 'telefunc/node'
+import { hello } from './hello.telefunc.mjs' // [!code ++]
 
 config.telefuncFiles = [require.resolve('./hello.telefunc.mjs')] // [!code --]
 const telefunc = new Telefunc({ telefunctions: { hello } }) // [!code ++]
@@ -256,6 +254,7 @@ On Nuxt 2, update to Nuxt 4, and replace `telefunc/nuxt` with <Link href="/start
 
 | You see | Do this |
 |---|---|
+| TypeScript doesn't find `telefunc/client` | Set `"moduleResolution": "bundler"` in `tsconfig.json` |
 | The build stops at an argument whose type depends on a type parameter | Give the argument a concrete type, such as `Partial<User>` |
 | `NaN` or `Infinity` is refused | Send `null`, and type the argument `number \| null` |
 | A function that you return refuses its arguments | Type it, such as `(id: string) => Promise<string>` |

@@ -222,14 +222,6 @@ function Channels({ move }: SceneProps) {
   )
 }
 
-function FileIcon() {
-  return (
-    <g id="feature-file">
-      <FileShape />
-    </g>
-  )
-}
-
 function FileShape() {
   return (
     <>
@@ -246,7 +238,9 @@ function Files({ move }: SceneProps) {
   return (
     <>
       <g transform="translate(76 67)">
-        <FileIcon />
+        <g id="feature-file">
+          <FileShape />
+        </g>
       </g>
       <g transform="translate(160 67)">
         <Arrows move={move} start={0.65} end={1.9} />

@@ -4,10 +4,11 @@ import React, { type ReactNode, useRef } from 'react'
 import { useArrows } from '../arrows/useArrows'
 import { glide } from '../time'
 import { Code } from './Code'
+import { Lines } from './Lines'
 import { PauseButton } from './PauseButton'
 import { Results } from './Results'
 import { Switch } from './Switch'
-import { examples } from './examples'
+import { examples, records } from './examples'
 import { useTime } from './useTime'
 import './tour.css'
 
@@ -27,7 +28,7 @@ function Tour() {
   const { time, setTime, isPaused, toggle } = useTime(ref, { start: CHANGE, still: STILL, length })
   const current = Math.floor(time / DURATION)
   const local = time - current * DURATION
-  const { name, browser, server, signals } = examples[current]
+  const { name, outcome, browser, server, signals } = examples[current]
   const shown = glide(local / CHANGE) - glide((local - DURATION + CHANGE) / CHANGE)
   useArrows(ref, local, signals)
 
@@ -46,11 +47,11 @@ function Tour() {
         <div className="screens">
           <Side name="In the browser" file="App.ts" shown={shown}>
             <Code {...browser} time={local} />
-            <Results name={name} side="browser" time={local} />
+            <Results name={name} outcome={outcome} time={local} />
           </Side>
           <Side name="On your server" file="App.telefunc.ts" shown={shown}>
             <Code {...server} time={local} />
-            <Results name={name} side="server" time={local} />
+            <Lines lines={records[name]} time={local} />
           </Side>
         </div>
       </div>

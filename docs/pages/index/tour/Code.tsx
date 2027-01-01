@@ -1,8 +1,8 @@
 export { Code }
 
 import React from 'react'
-import { glide } from '../time'
 import type { Light } from './examples'
+import { glow } from './motion'
 
 const KEYWORDS = 'import|from|export|async|function\\*?|const|return|await|yield\\*?|for|of|new'
 const TOKENS = new RegExp(`('[^']*'|\`[^\`]*\`)|\\b(${KEYWORDS})(?![\\w(])|(\\w+)(?=\\()`, 'g')
@@ -37,5 +37,5 @@ function Tokens({ line }: { line: string }) {
 
 function getLight(lights: Light[], line: number, time: number) {
   const own = lights.filter(([lit]) => lit === line)
-  return Math.max(0, ...own.map(([, from, to]) => glide((time - from) / 0.18) - glide((time - to) / 0.42)))
+  return Math.max(0, ...own.map(([, from, to]) => glow(time, from, to)))
 }

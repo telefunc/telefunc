@@ -1,5 +1,5 @@
-export { examples, records, TRAVEL, orders, members, messages, day, time, question, words, speech, upload }
-export type { Example, Light }
+export { examples, records, TRAVEL, orders, members, messages, day, hour, question, words, speech, upload }
+export type { Light }
 
 import type { Signal } from '../arrows/picture'
 import { burst, space, spark } from './signals'
@@ -17,6 +17,8 @@ const HEIGHT = 152
 type Light = [line: number, from: number, to: number]
 type Example = {
   name: string
+  /** What comes out of it, for those who don't see the picture */
+  outcome: string
   browser: { code: string; lights: Light[] }
   server: { code: string; lights: Light[] }
   signals: Signal[]
@@ -35,7 +37,7 @@ const messages = [
 ]
 /** Mia writes the day while you write the time */
 const day = { text: 'Friday', from: 2.2, to: 4.4 }
-const time = { text: 'noon', from: 2.8, to: 4 }
+const hour = { text: 'noon', from: 2.8, to: 4 }
 const question = 'What’s new?'
 const words = ['Search', 'is', 'now', 'twice', 'as', 'fast.'].map((text, i) => ({ text, at: 1.8 + i * 0.52 }))
 /** A live call: both can talk at the same time. */
@@ -69,7 +71,7 @@ const records: Record<string, Line[]> = {
   Documents: [
     { name: 'Text', text: 'Meet … at …', at: 1.2 },
     { name: 'Mia', text: day.text, at: day.from, to: day.to },
-    { name: 'Ben', text: time.text, at: time.from + TRAVEL, to: time.to + TRAVEL },
+    { name: 'Ben', text: hour.text, at: hour.from + TRAVEL, to: hour.to + TRAVEL },
   ],
   Streams: words.map(({ text, at }, i) => ({ name: `${i + 1}`, text, at: at - 0.2 })),
   Channels: speech.map(({ person, text, from, to }) => {
@@ -99,6 +101,7 @@ const starts: Light = [0, CALL + TRAVEL, 1.24]
 const examples: Example[] = [
   {
     name: 'Live queries',
+    outcome: 'The number of today’s orders goes up with each new order.',
     browser: {
       code: `import { onLoad } from './App.telefunc'
 
@@ -118,6 +121,7 @@ live.onChange(() => show(live.data))`,
   },
   {
     name: 'Rooms',
+    outcome: 'Leo, Ben and Mia are in the room. Mia asks “Ready to ship?”, and Ben answers “Ship it!”',
     browser: {
       code: `import { onChat } from './App.telefunc'
 
@@ -140,6 +144,7 @@ await me.publish({ text: 'Ship it!' })`,
   },
   {
     name: 'Documents',
+    outcome: 'You and Mia write “Meet Friday at noon” together.',
     browser: {
       code: `import { onEdit } from './App.telefunc'
 
@@ -147,7 +152,7 @@ const { doc } = await onEdit()
 const text = doc.getText('notes')
 text.observe(() => show(text.toString()))
 text.insert(text.length, 'noon')`,
-      lights: [calls, [5, time.from, time.to], [4, day.from + TRAVEL, day.to + TRAVEL]],
+      lights: [calls, [5, hour.from, hour.to], [4, day.from + TRAVEL, day.to + TRAVEL]],
     },
     server: {
       code: `export async function onEdit() {
@@ -159,12 +164,13 @@ text.insert(text.length, 'noon')`,
       lights: [starts, [2, 1.3, 1.5], [4, 1.5, 1.7]],
     },
     signals: travel([
-      ...every(0.3, time.from, time.to).map((at) => fromBrowser(at, 0.75)),
+      ...every(0.3, hour.from, hour.to).map((at) => fromBrowser(at, 0.75)),
       ...every(0.3, day.from, day.to).map((at) => fromServer(at, 0.25)),
     ]),
   },
   {
     name: 'Streams',
+    outcome: 'The answer appears word by word: “Search is now twice as fast.”',
     browser: {
       code: `import { onNews } from './App.telefunc'
 
@@ -184,6 +190,7 @@ for await (const word of text)
   },
   {
     name: 'Channels',
+    outcome: 'Ben and an AI are on a call, and can talk at the same time.',
     browser: {
       code: `import { onTalk } from './App.telefunc'
 
@@ -216,6 +223,7 @@ channel.listenBinary(play)`,
   },
   {
     name: 'Files',
+    outcome: 'The progress of beach.jpg goes up to 100%, then it’s saved.',
     browser: {
       code: `import { onUpload } from './App.telefunc'
 
