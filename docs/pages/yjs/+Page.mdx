@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import RunInBrowser from '../../components/RunInBrowser.mdx'
 
 Return a [Yjs](https://yjs.dev) document from a telefunction, and people edit it together.
 
@@ -10,7 +11,7 @@ npm install @telefunc/yjs @telefunc/room yjs y-protocols
 
 ## 2. Open a document on your server{#open-a-document-together}
 
-Open a temporary draft for the <Link href="/authentication#3-use-it-in-your-functions">signed-in user</Link>:
+Set up <Link href="/authentication">the signed-in user</Link> and create this file next to `TodoList`.
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -44,13 +45,15 @@ text.observe(() => console.log(text.toString()))
 text.insert(0, 'Hello ')
 ```
 
+<RunInBrowser file="Editor" />
+
 Open the page in a second tab. The first tab's console prints `Hello Hello`.
 
 ## Save the document
 
-To keep the draft after everyone leaves, load and save its bytes in your database:
+In `onOpenDoc()`, replace the `Doc.open()` call to save the draft in your database.
 
-```ts
+```ts ts-only
 // Editor.telefunc.ts
 // Environment: server
 
@@ -64,7 +67,7 @@ const doc = await Doc.open({
 
 ## Choose your rooms and documents
 
-A room is about people. A document is what they edit. One room can hold many documents:
+One room can hold many documents:
 
 ```text
 Room board:7         Ana, Ben, chat
@@ -72,8 +75,7 @@ Room board:7         Ana, Ben, chat
 └─ Document card:42  open by both
 ```
 
-- **Who should see each other?** They join the same room.
-- **What do you load, save or protect separately?** Each gets its own document.
+Put people who should see each other in the same room. Give each item you save or protect separately its own document.
 
 | You build | Room | Documents in it |
 |---|---|---|
@@ -83,7 +85,7 @@ Room board:7         Ana, Ben, chat
 
 ## Add a chat and mouse pointers
 
-For a shared text, use your app's `canOpen` and `canEdit` checks and join its room:
+Replace the server file with one that uses your app's permissions and document table.
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -99,7 +101,7 @@ type Presence = { pointer?: { x: number; y: number } } // [!code ++]
 
 export async function onOpenDoc(docId: string) {
   const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
+  if (!user || !(await canOpen(user, docId))) throw Abort() // Your access check
 
   const room = await Room.getOrCreate<
     RoomMeta, MemberMeta, Message, Presence // [!code ++]
@@ -107,7 +109,7 @@ export async function onOpenDoc(docId: string) {
   Room.allow(room, { publish: true, presence: true }) // [!code ++]
   const me = await room.join({ // [!code ++]
     identity: user.id, // [!code ++]
-    meta: { name: user.name, color: user.color }, // [!code ++]
+    meta: { name: user.name, color: '#2563eb' }, // [!code ++]
   }) // [!code ++]
 
   const doc = await Doc.open({
@@ -121,15 +123,18 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-On your page:
+Replace the browser file to connect your chat form and editor.
 
 ```ts
 // Editor.ts
 // Environment: client
 
+import { close } from 'telefunc/client'
+import { onOpenDoc } from './Editor.telefunc'
+
 const { room, me, doc } = await onOpenDoc('42')
 
-// Chat
+// Your chat form and message list
 room.subscribe(({ text }, { from }) => showMessage(from?.meta.name, text))
 chatForm.onsubmit = (event) => {
   event.preventDefault()
@@ -137,7 +142,7 @@ chatForm.onsubmit = (event) => {
   chatForm.reset()
 }
 
-// Mouse pointers, measured from the top left of the editor
+// Your editor and its pointers
 editorArea.onpointermove = ({ clientX, clientY }) => {
   const { left, top } = editorArea.getBoundingClientRect()
   me.updatePresence({ pointer: { x: clientX - left, y: clientY - top } })
@@ -150,8 +155,7 @@ room.onPresence((people) => {
   })))
 })
 
-// The user leaves. `close` is from 'telefunc/client'.
-await close({ room, me, doc })
+editorDialog.onclose = () => close({ room, me, doc }) // Your editor dialog
 ```
 
 ## Give each card its own document
@@ -174,7 +178,7 @@ export async function onOpenBoard(boardId: string) {
   Room.allow(room, { presence: true })
   const me = await room.join({
     identity: user.id,
-    meta: { name: user.name, color: user.color },
+    meta: { name: user.name, color: '#2563eb' },
   })
   return { room, me }
 }
@@ -209,9 +213,11 @@ showPeople(room)
 const { doc } = await onOpenCard('42')
 const editor = showEditor(doc, me)
 
-// The user closes the card and stays on the board
-editor.destroy()
-await doc.leave()
+// Close your card dialog without leaving the board
+cardDialog.onclose = async () => {
+  editor.destroy()
+  await doc.leave()
+}
 ```
 
 ## Keep several files in one document
@@ -230,18 +236,20 @@ For a drawing, see the <Link href="/demos/whiteboard">whiteboard demo</Link>.
 
 ## Show who's writing{#show-whos-writing}
 
-Pass `doc.awareness(me)` to your editor's caret extension. The next example does it.
+Pass `doc.awareness(me)` to your editor's caret extension.
 
 ## Use it with TipTap{#use-it-with-tiptap}
 
-For [TipTap](https://tiptap.dev), use the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>:
+For [TipTap](https://tiptap.dev), keep the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>.
 
 ```bash
 npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
 ```
 
+Replace the browser file with this React component and remove the `import('./Editor')` effect.
+
 ```tsx ts-only
-// RichEditor.tsx
+// Editor.tsx
 // Environment: client
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -254,20 +262,24 @@ import { onOpenDoc } from './Editor.telefunc'
 
 type Session = Awaited<ReturnType<typeof onOpenDoc>>
 
-// Render it with key={docId}
 export function RichEditor({ docId }: { docId: string }) {
   const [session, setSession] = useState<Session | null>(null)
   const opening = useRef<Promise<Session>>(undefined)
 
   async function open() {
-    opening.current = onOpenDoc(docId)
-    setSession(await opening.current)
+    const call = onOpenDoc(docId)
+    opening.current = call
+    const result = await call
+    if (opening.current === call) setSession(result)
   }
 
   useEffect(() => {
     void open()
-    return () => void opening.current?.then(close)
-  }, [])
+    return () => {
+      void opening.current?.then(close)
+      opening.current = undefined
+    }
+  }, [docId])
 
   if (!session) return <p>Opening…</p>
   return <Editor {...session} onReconnect={open} />
@@ -297,9 +309,29 @@ function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void })
 }
 ```
 
+Render the editor below your list.
+
+```tsx
+// pages/index/+Page.tsx
+
+import { RichEditor } from './Editor'
+import TodoList from './TodoList'
+
+export default function Page() {
+  return (
+    <>
+      <TodoList />
+      <RichEditor key="42" docId="42" />
+    </>
+  )
+}
+```
+
+Open two tabs. Type in one to see the text and caret in the other.
+
 ## Decide who may read and edit
 
-Pass functions, and you can take someone's access away while they have the document open:
+Replace the `Doc.allow()` call in the shared editor to check permissions while the document is open.
 
 ```ts
 // Environment: server
@@ -310,23 +342,30 @@ Doc.allow(doc, {
 })
 ```
 
-A refused edit is undone. Tell the user:
+In `Editor`, tell the user when an edit is undone.
 
 ```ts
 // Environment: client
 
-doc.onError(() => toast('Your last changes were undone'))
+useEffect(() => {
+  return doc.onError(() => toast('Your last changes were undone')) // Your notification
+}, [doc])
 ```
 
 ### Moderate what people write
 
-Check an edit before anyone else sees it. `after` is the document with the edit:
+To check TipTap edits, replace the same `Doc.allow()` call with both checks.
 
 ```ts
 // Environment: server
 
 Doc.allow(doc, {
-  edit: ({ after }) => !isSpam(after.getText('content').toString()),
+  read: () => canOpen(user, docId),
+  edit: async ({ after }) => {
+    if (!(await canEdit(user, docId))) return false
+    const content = after.getXmlFragment('default')
+    return !isSpam(content.toString()) // Your filter for TipTap's XML
+  },
 })
 ```
 
