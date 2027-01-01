@@ -1,4 +1,4 @@
-export { Page, Task, FunctionSign }
+export { Page, FunctionSign }
 
 import React from 'react'
 
@@ -12,17 +12,6 @@ function Page({ x, y, width, height }: Box) {
       {[0, 1, 2].map((i) => (
         <circle key={i} cx={x + 15 + i * 8} cy={y + 14} r="2.2" fill="#5d6068" />
       ))}
-    </>
-  )
-}
-
-function Task({ title }: { title: string }) {
-  return (
-    <>
-      <circle cx="5.5" r="5" fill="none" stroke="#83858a" strokeWidth="1.4" />
-      <text x="19" y="4.2" fontSize="12.5">
-        {title}
-      </text>
     </>
   )
 }

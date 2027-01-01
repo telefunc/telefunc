@@ -18,6 +18,14 @@
   margin-bottom: 0;
 }
 
+.wide-picture {
+  margin-block: 24px 28px;
+}
+.wide-picture .picture:last-child {
+  display: none;
+  max-height: 560px;
+}
+
 .prompt {
   display: flex;
   justify-content: space-between;
@@ -40,6 +48,48 @@
   display: none;
 }
 
+/* As the landing page's comparison: hairlines, and Telefunc's column is yellow */
+.answers {
+  overflow: hidden;
+  margin-top: 28px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.doc-page .answers table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.doc-page .answers :is(th, td) {
+  padding: 14px 20px;
+  border: 0;
+  text-align: left;
+  vertical-align: top;
+  text-wrap: pretty;
+  background: none;
+}
+.doc-page .answers tbody td {
+  border-top: 1px solid var(--line);
+}
+.doc-page .answers :is(th, td:first-child) {
+  font-weight: 600;
+  color: var(--dp-color-heading);
+}
+.doc-page .answers tr > :last-child {
+  border-color: rgb(20 20 12 / 20%);
+  background: var(--brand);
+  color: var(--ink);
+}
+.answers th:first-child {
+  width: 27%;
+}
+
 /* Each name stands in a column of its own */
 .doc-page .why-not p {
   position: relative;
@@ -60,12 +110,24 @@
 }
 
 @media (max-width: 640px) {
+  .wide-picture .picture:first-child {
+    display: none;
+  }
+  .wide-picture .picture:last-child {
+    display: block;
+  }
   .with-picture {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
   .with-picture .picture {
     margin-top: 0;
+  }
+  .doc-page .answers table {
+    font-size: 14px;
+  }
+  .doc-page .answers :is(th, td) {
+    padding: 12px 8px;
   }
   .prompt {
     flex-direction: column;

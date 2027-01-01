@@ -14,7 +14,7 @@ const yourServer = {
   Scene,
   duration: 4.6,
   label:
-    'Your server and your database in one place. The server writes a row to the database, and both open pages show it.',
+    'Your server and your database in one place. The server writes a row to the database, and both open pages show it as a new shape on their board.',
 }
 
 function Scene({ move }: SceneProps) {
@@ -28,8 +28,8 @@ function Scene({ move }: SceneProps) {
           <Arrows move={move} start={ARRIVES - 0.5} end={ARRIVES - 0.1} />
         </g>
       ))}
-      <Rows move={move} y={32} />
-      <Rows move={move} y={128} />
+      <Board move={move} y={32} />
+      <Board move={move} y={128} />
     </>
   )
 }
@@ -55,7 +55,7 @@ function Server({ move }: SceneProps) {
   )
 }
 
-/** Each row of the database is a disc, and a line on the pages */
+/** Each row of the database is a disc, and a shape on the pages */
 function Database({ move }: SceneProps) {
   return (
     <g transform="translate(82 176)">
@@ -90,24 +90,19 @@ function Disc({ side = '#8f9198', top = '#e9e9e6' }) {
   )
 }
 
-function Rows({ move, y }: SceneProps & { y: number }) {
+/** The board on a page: the circle is new */
+function Board({ move, y }: SceneProps & { y: number }) {
   return (
     <>
       <Page x={196} y={y} width={100} height={80} />
-      <g transform={`translate(211 ${y + 30})`}>
-        <Row width={56} />
-        <g transform="translate(0 12)">
-          <Row width={44} />
-        </g>
-        <g transform="translate(0 24)">
-          <Row width={62} />
-        </g>
-        <g transform="translate(0 36)">
-          <g {...move((time) => ({ opacity: returns(time, ARRIVES) }))}>
-            <Row width={50} />
-            <g fill="var(--brand)" {...move((time) => ({ opacity: lit(time, ARRIVES + 0.9) }))}>
-              <Row width={50} />
-            </g>
+      <g transform={`translate(196 ${y})`} fill="none" stroke="#f5f5f3" strokeWidth="1.8">
+        <rect x="15" y="30" width="26" height="16" rx="4" />
+        <path d="M47 38H60M56 34 60 38 56 42" />
+        <rect x="66" y="27" width="20" height="20" rx="2" fill="#93dfac" stroke="none" />
+        <g {...move((time) => ({ opacity: returns(time, ARRIVES) }))}>
+          <NewShape />
+          <g stroke="var(--brand)" {...move((time) => ({ opacity: lit(time, ARRIVES + 0.9) }))}>
+            <NewShape />
           </g>
         </g>
       </g>
@@ -115,8 +110,8 @@ function Rows({ move, y }: SceneProps & { y: number }) {
   )
 }
 
-function Row({ width }: { width: number }) {
-  return <rect y="-2" width={width} height="4" rx="2" />
+function NewShape() {
+  return <ellipse cx="40" cy="60" rx="20" ry="8" />
 }
 
 /** Yellow from its first moment on */

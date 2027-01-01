@@ -16,7 +16,7 @@ const checked = {
   Scene,
   duration: 7,
   label:
-    'A page sends two values to a function. The text “Buy milk” passes the check and reaches the function. The number 42 is turned back at the check, and never reaches it.',
+    'A page sends two values to a function. The board’s name, “Hike plan”, passes the check and reaches the function. The number 42 is turned back at the check, and never reaches it.',
 }
 const lanes = { right: 84, wrong: 156 }
 
@@ -41,7 +41,7 @@ function Scene({ move }: SceneProps) {
 
       <g transform={`translate(64 ${lanes.right})`}>
         <g {...move((time) => ({ opacity: isThere(time), transform: translate(accepted(time), 0) }))}>
-          <Value width={66}>Buy milk</Value>
+          <Value width={66}>Hike plan</Value>
         </g>
       </g>
       <g transform={`translate(47 ${lanes.wrong})`}>
