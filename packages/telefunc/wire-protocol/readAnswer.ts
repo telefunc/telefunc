@@ -122,8 +122,11 @@ function splitHeaderValue(value: string): string[] {
 /** A response's status and `Content-Type`, as an error message names them. */
 function describeAnswer(response: Response): string {
   const contentType = response.headers.get('content-type')
-  const type = contentType === null ? ' and no Content-Type' : ` ${contentType}`
-  return `${response.status}${type}${response.body ? '' : ' and no body'}`
+  let answer = String(response.status)
+  if (contentType === null) answer += ' and no Content-Type'
+  else answer += ` ${contentType}`
+  if (!response.body) answer += ' and no body'
+  return answer
 }
 
 /** The wait a `Retry-After` asks for, in seconds or as a date (RFC 9110, section 10.2.3); 0 without one, or where a
