@@ -1,7 +1,7 @@
 export { LOAD, POINT, SHARE, TALK, MERGE, MERGED, DRAW, CONNECT, duration, lit, travel, talking, running }
 export type { Part, Stop }
 
-import { pulse, translate } from '../../../../components/Picture/motion'
+import { moves, pulse, translate } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
 
 /** The board opens */
@@ -47,13 +47,13 @@ function lit(part: Part, time: number) {
 
 type Stop = { at: number; x: number; y: number }
 
-/** From stop to stop. It goes back to the first one while nobody sees it. */
-function travel(time: number, stops: Stop[], seconds = 0.95) {
+/** From stop to stop */
+function travel(time: number, stops: Stop[]) {
   let { x, y } = stops[0]
   for (const [i, stop] of stops.entries()) {
     if (i === 0) continue
     const before = stops[i - 1]
-    const way = 1 - glide((time - 0.5) / 0.05) + glide((time - stop.at) / seconds)
+    const way = moves(time, stop.at)
     x += (stop.x - before.x) * way
     y += (stop.y - before.y) * way
   }

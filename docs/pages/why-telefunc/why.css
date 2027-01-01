@@ -8,7 +8,7 @@
 .with-picture .picture {
   margin-top: calc((1lh - 1cap) / 2 + 0.048em);
 }
-.doc-page :is(.with-picture, .why-not) p {
+.doc-page :is(.with-picture, .named) p {
   text-wrap: pretty;
 }
 .doc-page .with-picture p:first-child {
@@ -52,61 +52,57 @@
   display: none;
 }
 
-/* As the landing page's comparison: hairlines, and Telefunc's column is yellow */
-.answers {
-  overflow: hidden;
-  margin-top: 28px;
-  border-radius: 16px;
-  background: var(--panel);
-  box-shadow: 0 0 0 1px var(--line-strong);
+/* Two columns of large sentences. What Telefunc does is the one to read. */
+.contrast {
+  margin-block: 36px 16px;
 }
-.doc-page .answers table {
+.doc-page .contrast table {
   display: table;
   width: 100%;
   margin: 0;
   table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 15px;
-  line-height: 1.4;
+  border-collapse: collapse;
 }
-.doc-page .answers :is(th, td) {
-  padding: 14px 20px;
+.doc-page .contrast :is(th, td) {
+  padding: 22px 28px 22px 0;
   border: 0;
   text-align: left;
   vertical-align: top;
-  text-wrap: pretty;
+  text-wrap: balance;
+  color: var(--dp-color-muted);
   background: none;
 }
-.doc-page .answers tbody td {
-  border-top: 1px solid var(--line);
+.doc-page .contrast th {
+  padding-block: 0 16px;
+  font-size: 15px;
+  font-weight: 500;
 }
-.doc-page .answers :is(th, td:first-child) {
-  font-weight: 600;
+.doc-page .contrast td {
+  border-top: 1px solid var(--line-strong);
+  font-size: 21px;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+}
+.doc-page .contrast :is(th, td):last-child {
   color: var(--dp-color-heading);
 }
-.doc-page .answers tr > :last-child {
-  border-color: rgb(20 20 12 / 20%);
-  background: var(--brand);
-  color: var(--ink);
-}
-.answers th:first-child {
-  width: 27%;
+.doc-page .contrast td:last-child {
+  font-weight: 600;
 }
 
 /* Each name stands in a column of its own */
-.doc-page .why-not p {
+.doc-page .named p {
   position: relative;
   margin: 0;
   padding: 20px 0 20px 176px;
 }
-.doc-page .why-not p:first-child {
+.doc-page .named p:first-child {
   padding-top: 0;
 }
-.doc-page .why-not p + p {
+.doc-page .named p + p {
   border-top: 1px solid var(--line);
 }
-.doc-page .why-not strong {
+.doc-page .named strong {
   position: absolute;
   left: 0;
   font-weight: 600;
@@ -127,11 +123,12 @@
   .with-picture .picture {
     margin-top: 0;
   }
-  .doc-page .answers table {
-    font-size: 14px;
+  .doc-page .contrast :is(th, td) {
+    padding-right: 14px;
   }
-  .doc-page .answers :is(th, td) {
-    padding: 12px 8px;
+  .doc-page .contrast td {
+    padding-block: 18px;
+    font-size: 17px;
   }
   .prompt {
     flex-direction: column;
@@ -140,10 +137,10 @@
   .prompt .copy-prompt {
     width: 100%;
   }
-  .doc-page .why-not p {
+  .doc-page .named p {
     padding-left: 0;
   }
-  .doc-page .why-not strong {
+  .doc-page .named strong {
     position: static;
     display: block;
     margin-bottom: 4px;

@@ -1,4 +1,4 @@
-export { translate, pulse, signal, appear, returns }
+export { translate, pulse, signal, appear, returns, moves }
 export type { Motion }
 
 import { glide } from '../../pages/index/film/time'
@@ -19,6 +19,11 @@ function signal(start: number, end: number, index: number): Motion {
 
 function appear(opacity: number) {
   return { opacity, transform: `scale(${0.72 + 0.28 * opacity})` }
+}
+
+/** How far something has come that leaves `at` its moment. It goes back to its start while nobody sees it. */
+function moves(time: number, at: number) {
+  return 1 - glide((time - 0.5) / 0.05) + glide((time - at) / 0.95)
 }
 
 /** There on the first frame, gone right after it, and back `at` its moment */

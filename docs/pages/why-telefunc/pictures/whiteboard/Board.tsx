@@ -2,7 +2,7 @@ export { Board }
 
 import React, { type ReactNode } from 'react'
 import type { SceneProps } from '../../../../components/Picture/Parts'
-import { appear, type Motion, pulse, returns } from '../../../../components/Picture/motion'
+import { appear, type Motion, moves, pulse, returns } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
 import { Page } from '../Parts'
 import { CONNECT, DRAW, LOAD, POINT, SHARE, type Stop, TALK, talking, travel } from './story'
@@ -209,6 +209,5 @@ function WayToLunch({ move }: SceneProps) {
 }
 
 function drawn(time: number, at: number) {
-  const size = 1 - glide((time - 0.5) / 0.05) + glide((time - at) / 0.95)
-  return { opacity: 1 - glide(time / 0.5) + glide((time - at) / 0.3), transform: `scale(${size})` }
+  return { opacity: 1 - glide(time / 0.5) + glide((time - at) / 0.3), transform: `scale(${moves(time, at)})` }
 }

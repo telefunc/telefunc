@@ -5,9 +5,11 @@ import { WidePicture, WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
 import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
-import { yourServer } from './pictures/yourServer'
+import { yourDatabase } from './pictures/yourDatabase'
 
-Ask your agent for a whiteboard where people draw together and talk. It needs an API, live pointers, shapes that stay in sync, voice, and a check of who may come in. That's five parts to connect, or one function.
+Convex and Firestore ask you to keep your live data in their database. Telefunc works with the one you have.
+
+It's a library in your app. Your page calls a function on your server, and what the function returns can stay up to date: a list from your Postgres, who's online, or a text that people edit together.
 
 <div className="prompt">
   <p>{PROMPT}</p>
@@ -18,54 +20,47 @@ Ask your agent for a whiteboard where people draw together and talk. It needs an
 
 <WidePicture picture={fiveParts} />
 
-Without Telefunc, an API opens and saves the boards. Pointers go over a library such as Socket.IO. Shapes that two people move at once need one such as Hocuspocus. Voice needs a service such as LiveKit. And each of them has to know who you are, and which board you may open.
+Take a whiteboard where people draw together and talk. Here's one way to build it: tRPC opens the boards, Socket.IO carries the pointers, Hocuspocus keeps the shapes in sync, and LiveKit carries the voices. That's four APIs for your agent to connect, four places that check who may come in, and a media server beside your app.
 
-With Telefunc, the page calls one function. It checks who you are and returns <Link href="/demos/whiteboard">the board</Link>: the shapes, the people and their pointers. In a small group, voice goes through the same room: your page records it, and the other pages play it.
+With Telefunc, the page calls one function. It checks who you are, and returns <Link href="/demos/whiteboard">the board</Link>: the shapes, the people and their pointers. In a small group, voice goes the same way: your page records it, and the other pages play it. That's one function, one check, and the app you deploy anyway.
 
-<div className="answers">
+## Your database stays yours
 
-| | Without Telefunc | With Telefunc |
-|---|---|---|
-| Your agent connects | An API, pointers, sync and voice | One function |
-| Who may open a board | Checked in four places | Checked in one |
-| TypeScript checks | The API. You share the other types by hand | What the page sends, and what it gets |
-| After a short network drop | Each part reconnects by itself | One connection comes back, with what was missed |
-| You deploy | Your app, and you set up a voice service | Your app |
-| You own | The boards. A service runs the voice | All of it |
+<WidePicture picture={yourDatabase} />
+
+<div className="contrast">
+
+| Convex or Firestore | Telefunc |
+|---|---|
+| Your functions run in their backend, or talk to it. | Your functions run in the app you have. |
+| You write the rules again, in their backend. | Your own checks decide who sees what. |
+| To leave, you move your data and replace every query. | If you leave, your data is where it was. |
 
 </div>
+
+Your pages follow what your app writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Nothing is copied to a second database. Telefunc is MIT-licensed, there's no paid version, and it sends no usage data.
 
 ## Less for your agent to get wrong
 
 <WithPicture picture={lessToWrite}>
 
-An agent connects these parts quickly. The hard part shows later: a phone on a slow network falls behind, a short drop loses messages, and a renamed field breaks a page without an error.
+The first version works on your laptop. The hard part shows later: a phone on a slow network falls behind, a short drop loses messages, and a renamed field breaks a page without an error.
 
-With Telefunc, that part is already written and tested. What your agent doesn't write, it can't get wrong. Even a single button gets smaller: one function in place of a request, a schema, a route and a check.
-
-</WithPicture>
-
-## Your server, your database
-
-<WithPicture picture={yourServer}>
-
-Telefunc is a library in your app, not a service. Your pages follow what your app writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Nothing is copied to a second database, and there's no paid version.
-
-If you ever leave, your functions stay. They're ordinary async functions that a route can call.
+In Telefunc, that part is written and tested. Your agent writes the function, and the page that calls it. Even a single button gets smaller: one function in place of a request, a schema, a route and a check.
 
 </WithPicture>
 
-## Safe before anyone thinks of it
+## Safe by default
 
 <WithPicture picture={checked}>
 
-An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
+What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
 
 </WithPicture>
 
 ## Not only whiteboards
 
-<div className="why-not">
+<div className="named">
 
 **Team chat** Messages from your database, who's online, and who's typing.
 
@@ -77,19 +72,19 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 </div>
 
-## Why not …{#why-not}
+## When something else fits better
 
-<div className="why-not">
+<div className="named">
 
 **tRPC?** It has typed calls and subscriptions too. It leaves the rest to you: which change concerns which page, who's in a room, and texts that people edit together. If your app only needs calls, it's a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
 
 **Server Actions?** They're made for saving something, in React. In Next.js, a page sends them one after another, so they aren't for loading data. Telefunc's functions also load data and keep it up to date, and they work the same way in every framework.
 
-**Convex?** Its live queries read from its own database, which it can also host for you. Choose it when you want to start without a server and a database of your own. Choose Telefunc when you want to keep yours.
+**Convex?** A backend with a database of its own, which it can also host for you. Choose it to start without a server and a database. Choose Telefunc to keep the ones you have.
 
 **Ably?** It runs the realtime part as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
 
-**Socket.IO?** It carries messages between your pages and your server. What each message means, who may send it, and how a page catches up after a drop is your code. Choose it when you want to write that part yourself.
+**Socket.IO?** It carries messages between your pages and your server. What each message means and who may send it is your code. Choose it when you want to write that part yourself.
 
 **LiveKit?** It runs voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
 
@@ -126,6 +121,10 @@ console.log(todo.text)
 
 <CallSteps />
 
+If someone sends `42` in place of the text, the server replies with HTTP `422`, and `onNewTodo()` doesn't run. You can also <Link href="/validation">check the length of the text</Link> with a schema.
+
+A function can also return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. All of them share one connection, which comes back by itself after a short network drop.
+
 ### What the browser downloads
 
 The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
@@ -143,11 +142,3 @@ export const onNewTodo = (...args) =>
 So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
 
 With webpack, `telefunc/webpack/loader` makes this change. In Next.js, `withTelefunc()` sets up the loader for you.
-
-### What the server checks
-
-Telefunc's plugin turns `text: string` into a check, in development and production. If someone sends `42`, the server replies with HTTP `422` before `onNewTodo()` runs. You can also <Link href="/validation">check the length of the text</Link> with a schema.
-
-### When data keeps coming
-
-A function can return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. Telefunc keeps one connection open for all of them, and connects again after a short network drop. A <Link href="/stream">stream</Link>, such as an AI's answer, arrives in the response of its own call.

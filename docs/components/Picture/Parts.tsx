@@ -8,21 +8,21 @@ import './Picture.css'
 
 type SceneProps = { move: Picture['move'] }
 
-type ArrowsProps = SceneProps & { start: number; end: number; color?: string }
+type ArrowsProps = SceneProps & { start: number; end: number }
 
-function Arrows({ move, start, end, color }: ArrowsProps) {
-  return <Chevrons move={move} light={(i) => signal(start, end, i)} color={color} />
+function Arrows({ move, start, end }: ArrowsProps) {
+  return <Chevrons move={move} light={(i) => signal(start, end, i)} />
 }
 
-type ChevronsProps = SceneProps & { light: (index: number) => Motion; color?: string }
+type ChevronsProps = SceneProps & { light: (index: number) => Motion }
 
-function Chevrons({ move, light, color = 'var(--brand)' }: ChevronsProps) {
+function Chevrons({ move, light }: ChevronsProps) {
   return (
     <g fill="none" stroke="#edefef" strokeWidth="2.4">
       {[0, 1, 2].map((i) => (
         <g key={i} transform={`translate(${i * 13 - 13} 0)`}>
           <path d="M-3 -5.3 2.8 0 -3 5.3" opacity={0.19 + i * 0.13} />
-          <path d="M-3 -5.3 2.8 0 -3 5.3" stroke={color} {...move(light(i))} />
+          <path d="M-3 -5.3 2.8 0 -3 5.3" stroke="var(--brand)" {...move(light(i))} />
         </g>
       ))}
     </g>
