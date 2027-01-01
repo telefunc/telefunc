@@ -82,7 +82,12 @@ class ChannelStreamSource implements StreamSource {
   }
 
   readonly bytes = (opts?: StreamReadOptions) =>
-    readChunksToBytes(this.readNextChunk, () => this.cancelled, opts).finally(this.ended)
+    readChunksToBytes({
+      readNextChunk: this.readNextChunk,
+      cancel: this.cancel,
+      isCancelled: () => this.cancelled,
+      readOptions: opts,
+    })
 
   /** Pulls only as the consumer reads, so the channel's credit reflects what the app took, not what a stream's queue
    *  holds. */
