@@ -7,20 +7,18 @@ import { PauseButton } from '../film/PauseButton'
 import { useTime } from '../film/useTime'
 import { Browser, Server } from './Code'
 import { Results } from './Results'
-import { DURATION, EXAMPLES, STILL, getScene } from './story'
-import '../film/film.css'
+import { LENGTH, STILL, getScene } from './story'
 import './how.css'
 
-/** @param seconds How long each example is there */
-function HowItWorks({ seconds = DURATION }: { seconds?: number }) {
+function HowItWorks() {
   const reducedMotion = useReducedMotion()
   const ref = useRef<HTMLDivElement>(null)
-  const { time, isPaused, toggle } = useTime(ref, { reducedMotion, start: 0, still: STILL, length: EXAMPLES * seconds })
+  const { time, isPaused, toggle } = useTime(ref, { reducedMotion, start: 0, still: STILL, length: LENGTH })
   const ready = reducedMotion !== undefined
 
   let moment = STILL
   if (ready) moment = time
-  const scene = getScene(moment, seconds)
+  const scene = getScene(moment)
   useArrows(ref, scene.time, scene.signals)
   return (
     <div className="film how-film">

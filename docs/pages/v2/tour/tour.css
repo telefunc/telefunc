@@ -1,0 +1,156 @@
+.tour-names {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 16px;
+}
+.landing .tour-names button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 99px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  color: #a4a6ab;
+  background: none;
+  cursor: pointer;
+  transition: color 240ms, background-color 240ms;
+}
+.landing .tour-names button[aria-pressed='true'] {
+  color: #f5f5f3;
+  background: rgb(255 255 255 / 11%);
+}
+@media (hover: hover) {
+  .landing .tour-names button:hover {
+    color: #f5f5f3;
+  }
+}
+.tour .film-picture {
+  padding-top: 16px;
+}
+.tour .screen-body {
+  height: 340px;
+}
+/* The longest line has 44 characters */
+.landing .tour .code-line {
+  font-size: min(15px, calc((100cqw - 32px) / 26.6));
+}
+.tour .how-result {
+  top: 188px;
+}
+
+.tour .how-tasks em {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--muted);
+}
+.tour .how-avatar[data-person='You'] {
+  background: #91c6ff;
+}
+
+.landing .tour-note {
+  padding: 12px 16px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.tour-note p {
+  height: 28px;
+  line-height: 28px;
+  white-space: pre;
+}
+.landing .tour-note-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--heading);
+}
+.tour-caret {
+  position: relative;
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin-left: 1px;
+  vertical-align: -0.2em;
+  background: #cdaaff;
+}
+.tour-caret[data-person='You'] {
+  background: #91c6ff;
+}
+.tour-caret b {
+  position: absolute;
+  left: 8px;
+  top: -1px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 19px;
+  letter-spacing: 0;
+  color: #181823;
+  background: inherit;
+}
+
+.tour-voice {
+  width: 100%;
+  height: 100%;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.tour-talk p {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 44px;
+  border-top: 1px solid var(--line);
+}
+.tour-talk b {
+  width: 36px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.tour-file p {
+  display: flex;
+  justify-content: space-between;
+  height: 44px;
+  line-height: 44px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  border-top: 1px solid var(--line);
+}
+.landing .tour .tour-file code {
+  padding: 0;
+  font-family: var(--dp-font-mono);
+  font-size: 14px;
+  color: inherit;
+  background: none;
+}
+.tour-file > div {
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 10%);
+}
+.tour-file i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+  transform-origin: 0 0;
+}
+
+@media (max-width: 700px) {
+  .tour-names {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    padding: 12px 8px 4px;
+  }
+  /* Between the screens */
+  .landing .tour .film-pause {
+    top: calc(50% + 48px);
+  }
+}
