@@ -57,7 +57,13 @@ After a normal restart, your servers catch up within the <Link href="/broadcast-
 
 ## Errors
 
-If a publish fails with `BackendError`, check `outcome`. With `not-run`, retry after resolving the cause. With `may-have-run`, the message may already have arrived. Check application state before publishing again.
+While Postgres is unreachable, room calls and reliable broadcasts wait up to
+<Link href="/broadcast-config">`reconnectTimeout`</Link> for it to come back. Messages sent with `lossy: true`
+can be skipped.
+
+If a call waits too long, it rejects with a `BackendError`. Read <Link href="/redis#errors">`err.code` and
+`err.message`</Link> to find out what went wrong. If a write may have gone through, check the current state
+before trying again.
 
 ## Limitations
 

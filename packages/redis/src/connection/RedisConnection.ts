@@ -1,5 +1,6 @@
 export { RedisConnection }
 
+import { BackendError, NotRunError } from 'telefunc/__internal'
 import { assert } from '../assert.js'
 import {
   connectsAlike,
@@ -23,7 +24,7 @@ import { LostConnections } from './LostConnections.js'
 import type { OutgoingMessage } from '../ordering/messageId.js'
 import type { RawCommand } from '../commands/rawCommands.js'
 import { redisFailure } from './redisFailure.js'
-import type { Invocation, RedisCommand } from '../commands/commands.js'
+import type { Invocation, RedisCommand, RedisWrite } from '../commands/commands.js'
 import { list } from '../commands/replies.js'
 import { RedisSubscriptions } from '../subscriptions/RedisSubscriptions.js'
 import { WaitingSends } from '../sending/WaitingSends.js'
@@ -93,18 +94,16 @@ class RedisConnection {
     return wasReady(this.commands)
   }
 
-  /** The app ended the client the commands go out on, which never connects again. */
-  get hasEnded(): boolean {
-    return this.commands.status === 'end'
-  }
-
   /** The command client's next `ready`; rejects, as the backend reports it, once a connect fails first. */
   async nextReady(): Promise<void> {
     const client = this.commands
     try {
       await nextReady(client)
     } catch (error) {
-      throw redisFailure(error, client, false)
+      const failure = redisFailure(error, client, false)
+      // Waiting for a client that the app ended would never help.
+      if (this.commands.status === 'end' && failure instanceof NotRunError) throw new BackendError(failure)
+      throw failure
     }
   }
 
@@ -125,10 +124,14 @@ class RedisConnection {
    *  dispatch proves of a request that `writes`, or can't (`redisFailure()`). A
    *  socket that lost a script (SCRIPT FLUSH) answers NOSCRIPT before running
    *  it, and the request goes once more. */
-  private async dispatch(writes: boolean, request: () => StoreRequest): Promise<unknown> {
-    // A failure here says it wrote nothing: it was never handed over.
-    if (!this.isReady) await this.nextReady()
+  private async dispatch(writes: RedisWrite, request: () => StoreRequest): Promise<unknown> {
     const client = this.commands
+    if (!this.isReady) {
+      // Redis can take minutes to load its data. The caller decides how long it waits.
+      if (this.wasReady && client.status !== 'end') throw this.unreachable()
+      // A failure here says it wrote nothing: it was never handed over.
+      await this.nextReady()
+    }
     let sent = request()
     try {
       return await sendRequest(client, sent).catch((error: unknown) => {
@@ -137,7 +140,7 @@ class RedisConnection {
         return sendRequest(client, sent)
       })
     } catch (error) {
-      throw redisFailure(error, client, writes && sent.mayHaveRun(error))
+      throw redisFailure(error, client, sent.mayHaveRun(error) && writes)
     }
   }
 
@@ -185,6 +188,7 @@ class RedisConnection {
   private makeCommandClient(redis: RedisClient): RedisClient {
     const commands = createCommandClient(redis)
     this.lost.watch(commands)
+    commands.on('ready', () => this.subscriptions.retryConnection())
     if (!isCluster(commands)) return commands
     /** Each slot's master at the last refresh that listed it. */
     const masters: (string | undefined)[] = []
@@ -235,9 +239,9 @@ class RedisConnection {
     }
     const args = [String(keys.length), ...keys, ...argv]
     const client = this.commands
-    const answers = list(await this.dispatch(true, () => new StoreRequest(packed, args, false, messages)))
+    const answers = list(await this.dispatch(command.writes, () => new StoreRequest(packed, args, false, messages)))
     return answers.map((answer) => {
-      if (isReplyError(answer)) return redisFailure(answer, client, true)
+      if (isReplyError(answer)) return redisFailure(answer, client, command.writes)
       return answer
     })
   }

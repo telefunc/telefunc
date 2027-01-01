@@ -186,8 +186,12 @@ declare
   lock_id bigint;
 begin
   perform set_config('synchronous_commit', 'off', true);
-  insert into telefunc.senders values (sender, 0, null, 0) on conflict do nothing;
-  select * into last_send from telefunc.senders where server = sender for update;
+  -- Collection can delete an expired sender between the insert and the lock.
+  loop
+    insert into telefunc.senders values (sender, 0, null, 0) on conflict do nothing;
+    select * into last_send from telefunc.senders where server = sender for update;
+    exit when found;
+  end loop;
   if last_send.batch > number then return null; end if;
   if last_send.batch = number then return last_send.answers; end if;
 

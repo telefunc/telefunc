@@ -217,16 +217,19 @@ await sleep(1_000)`,
       it(`${store.name}: Room.close() closes a room while a doc in which nobody typed can't be loaded`, async () => {
         await reached(store)
         const id = `doc-unread-${i}`
+        const loading = Promise.withResolvers<void>()
         const opening = Doc.open({
           room: await Room.getOrCreate(id),
           name: 'text',
           async load() {
+            loading.resolve()
             await sleep(1_000)
             throw new Error('The database is locked')
           },
           save() {},
         })
-        const opened = expect(opening).rejects.toThrow()
+        const opened = expect(opening).rejects.toThrow('The database is locked')
+        await loading.promise
         await Room.close(id)
         const room = await Room.get(id)
         await opened

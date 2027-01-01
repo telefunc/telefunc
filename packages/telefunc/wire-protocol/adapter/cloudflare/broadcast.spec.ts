@@ -20,6 +20,7 @@ import { KeptMessages, type Place } from './KeptMessages.js'
 import { SERVERS_EXTENSION, type ServerMethods } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import type {
+  Frame,
   BroadcastDelivery,
   BroadcastForwardRequest,
   BroadcastPublishRequest,
@@ -34,8 +35,10 @@ import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast
 import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { config } from '../../../node/server/serverConfig.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import type { Links } from './Links.js'
+import { markHandled } from '../../../utils/markHandled.js'
+import { Links } from './Links.js'
 
 vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
 
@@ -181,6 +184,34 @@ function createBroadcast(namespace = createBasicNamespace(), scale = 2): Cloudfl
     getNamespace: () => namespace,
   })
 }
+
+it('sends a write only over an open link, and what follows it after it', async () => {
+  const peer = createBasicNamespace().get('chat')
+  const lost = Object.assign(new Error('Network connection lost.'), { retryable: true })
+  const take = vi.fn(async (frames: Frame[]) => frames.map(() => ({ ok: true as const, value: null })))
+  const end = { take, [Symbol.dispose]() {} }
+  const opening = createDeferred<void>()
+  vi.spyOn(peer, 'telefuncLink')
+    .mockReturnValueOnce(Object.assign(markHandled(Promise.reject(lost)), end))
+    .mockReturnValue(Object.assign(opening.promise, end))
+  const links = new Links({ peer: () => peer })
+  const call = (method: string, options?: { writes: true }) =>
+    links.call({ name: 'chat' }, (stub) => stub.telefuncDurableObjectCall('room', method, []), {
+      opensLink: true,
+      ...options,
+    })
+  await expect(call('leave', { writes: true })).rejects.toMatchObject({ reason: 'not connected' })
+  expect(take).not.toHaveBeenCalled()
+
+  const calls = [call('updateMeta', { writes: true }), call('publish')]
+  opening.resolve()
+  await Promise.all(calls)
+  expect(take.mock.calls.flatMap(([frames]) => frames)).toMatchObject([{ method: 'updateMeta' }, { method: 'publish' }])
+
+  take.mockRejectedValueOnce(lost)
+  await expect(call('leave', { writes: true })).rejects.toBe(lost)
+  links.close()
+})
 
 describe('cloudflare broadcast routing', () => {
   it('uses the six default canonical buckets for mapped Cloudflare locations', () => {
@@ -1169,7 +1200,9 @@ describe.runIf(hasNodeSqlite)("a subscriber's `ready` on Cloudflare", () => {
       await vi.advanceTimersByTimeAsync(63_000)
       state.away = undefined
       subscriber()
-      const why = "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'"
+      const why =
+        "BackendError: Telefunc can't reach the Durable Object 'telefunc:broadcast:authority:room:test'. " +
+        'The message may have been sent: sending it again can deliver it twice.'
       expect({ late: await late, heard }).toEqual({ late: why, heard: ['one', 'two'] })
     })
 

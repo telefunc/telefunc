@@ -53,6 +53,7 @@ class RoomCalls {
 
   async commitLane(
     args: Parameters<CloudflareRoomAuthorityStub['commitLane']>,
+    until?: number,
   ): Promise<CommitWire | DroppedCommit | ReplacedCommit> {
     const [commit, payload, opts] = args
     const { lane } = commit
@@ -67,6 +68,7 @@ class RoomCalls {
     if (isMessageLane(lane) && slot === undefined) {
       id = links.nextMessageId()
       options.outlastsOutage = true
+      options.retryUntil = until
     }
     const invoke = (peer: TelefuncExtensionStub) => roomAuthorityStub(peer).commitLane(commit, payload, opts, id)
     if (slot === undefined) return links.call(target, invoke, { ...options, barrier })
@@ -129,6 +131,7 @@ class RoomSession extends RoomCalls {
       deadline: Date.now() + ROOM_JOIN_DEADLINE_MS,
       paused: true,
       opensLink: true,
+      writes: true,
       bytes,
     })
   }

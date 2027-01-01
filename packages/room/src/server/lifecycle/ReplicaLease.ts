@@ -53,7 +53,7 @@ class ReplicaLease {
     this.views.delete(end)
     try {
       const key = await view
-      if (key) await removeView(getRoomPlane().direct, this.incarnation, key)
+      if (key) await removeView(getRoomPlane().call(), this.incarnation, key)
     } catch (error) {
       reportRoomError(error)
     }
@@ -99,7 +99,8 @@ class ReplicaLease {
 
   /** Where it fails, the lease that hosts them lapses, as nothing renews it any more. */
   async evictDisconnected(ids: readonly string[]): Promise<void> {
-    await eachInFlight(ids, (id) => this.evict(id))
+    const store = getRoomPlane().call()
+    await eachInFlight(ids, (id) => this.evict(id, store))
   }
 
   private async evictAgain(id: string): Promise<void> {
@@ -111,15 +112,15 @@ class ReplicaLease {
     }
   }
 
-  private async evict(id: string): Promise<void> {
-    await getRoomPlane().call((store) => evictMember(store, this.incarnation, { id }, { type: 'disconnected' }))
+  private async evict(id: string, store = getRoomPlane().direct): Promise<void> {
+    await evictMember(store, this.incarnation, { id }, { type: 'disconnected' })
   }
 
   /** The stub ends' views' keys, in order; none and the views lost if the write failed. */
   private async writeViews(ends: View[]): Promise<string[]> {
     try {
       return await holdViews(
-        getRoomPlane().direct,
+        getRoomPlane().call(),
         this.incarnation,
         this.lease,
         ends.map((end) => end.id),

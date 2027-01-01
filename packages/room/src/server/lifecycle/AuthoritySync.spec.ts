@@ -91,7 +91,7 @@ describe('AuthoritySync', () => {
           join: { __r: 'join', id: 'ana', meta: { name: 'Ana' }, joinedAt: Date.now() },
           unique: false,
           replaced: [],
-          options: { inbox: { member: 'ana', ready: Promise.resolve() } },
+          options: { inbox: { member: 'ana', ready: () => Promise.resolve() } },
         })
         check = authority.checkCoverage(1, authority.coveredSeq)
       })
@@ -111,7 +111,7 @@ describe('AuthoritySync', () => {
     authority.controlDelivered({ seq: 1, timestamp: 0 })
     // The close dropped the room's lanes, and its closed frame reaches the view while the check reads the control lane.
     await getRoomPlane().direct.dropIncarnation(room.id, room.inc)
-    const check = authority.catchUpMembers()
+    const check = authority.catchUpMembers(getRoomPlane().call())
     model.applyClosed()
     await check
     expect(applyControl).not.toHaveBeenCalled()

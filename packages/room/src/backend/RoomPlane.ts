@@ -1,8 +1,8 @@
 export { RoomPlane }
 
 import {
-  BackendCall,
   SharedSubscriptions,
+  getBroadcastConfig,
   type BackendListener,
   type BackendSubscription,
   type SourceRules,
@@ -10,9 +10,7 @@ import {
 import type { RoomDriver, RoomSubscriptionSource, ServerSigns } from './contract.js'
 import { roomSubscriptionSourceKey } from './laneKey.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS } from '../server/common/constants.js'
-import { RoomStore, roomReads } from './RoomStore.js'
-
-type RoomPlaneOptions = { driver: RoomDriver }
+import { RoomStore } from './RoomStore.js'
 
 const laneSources: SourceRules<RoomSubscriptionSource> = {
   key: roomSubscriptionSourceKey,
@@ -23,36 +21,24 @@ const laneSources: SourceRules<RoomSubscriptionSource> = {
   },
 }
 
-/** What Room's server code reaches the store by: `call(work)` for a public call, whose
- *  writes are counted in its account, and `direct` for work that tells no answer; and the
- *  lane subscriptions, shared by source and host. */
 class RoomPlane {
-  private readonly driver: RoomDriver
-  /** The store with no account: background work and its reads, and a call
-   *  whose only write is its last step. */
+  readonly turns = new Map<string, Promise<void>>()
+  // Tries each step once, for work that comes back by itself and for checks that may fail.
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
   readonly signs: ServerSigns | undefined
-  /** `RoomDriver.maxMessageBytes`. */
+  readonly checkInMs: number
+  readonly closesUnheld: boolean
   readonly maxMessageBytes: number
   private readonly subscriptions: SharedSubscriptions<RoomSubscriptionSource>
 
-  constructor({ driver }: RoomPlaneOptions) {
-    this.driver = driver
+  constructor(private readonly driver: RoomDriver) {
+    this.checkInMs = driver.checkInMs ?? ROOM_HEARTBEAT_INTERVAL_MS
+    this.closesUnheld = driver.closesUnheld === true
     this.signs = driver.signs
     this.maxMessageBytes = driver.maxMessageBytes
-    this.direct = new RoomStore(driver, roomReads(driver))
+    this.direct = new RoomStore(driver, this)
     this.subscriptions = new SharedSubscriptions({ driver, sources: laneSources })
-  }
-
-  /** `RoomDriver.checkInMs`. */
-  get checkInMs(): number {
-    return this.driver.checkInMs ?? ROOM_HEARTBEAT_INTERVAL_MS
-  }
-
-  /** `RoomDriver.closesUnheld`. */
-  get closesUnheld(): boolean {
-    return this.driver.closesUnheld === true
   }
 
   /** `RoomDriver.serverName()`, or a new random name where the backend doesn't name servers. */
@@ -60,10 +46,10 @@ class RoomPlane {
     return this.driver.serverName?.() ?? crypto.randomUUID()
   }
 
-  /** The value of `work`, a public call whose steps go through `store`; its answer is
-   *  read at its close (`BackendCall.run`). */
-  call<T>(work: (store: RoomStore) => Promise<T>): Promise<T> {
-    return BackendCall.run((account) => work(new RoomStore(this.driver, this.direct.reads, account)))
+  // A public call waits for the store to come back, with one timeout for all its steps.
+  call(): RoomStore {
+    const until = Math.floor(performance.now()) + getBroadcastConfig().reconnectTimeout
+    return new RoomStore(this.driver, this, until)
   }
 
   subscribeLane(source: RoomSubscriptionSource, listener: BackendListener<Uint8Array>): BackendSubscription {
@@ -71,7 +57,7 @@ class RoomPlane {
     return this.subscriptions.subscribe({ source, delivers: 'binary', listener })
   }
 
-  /** `RoomDriver.relay()`: presence, which no store or call account sees. */
+  /** `RoomDriver.relay()`: presence, which the store never sees. */
   relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     return this.driver.relay(roomId, inc, payload)
   }

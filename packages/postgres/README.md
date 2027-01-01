@@ -30,4 +30,6 @@ const sql = postgres(process.env.DATABASE_URL)
 installPostgres(sql)
 ```
 
+Room calls wait up to [`reconnectTimeout`](https://telefunc.com/broadcast-config) for Postgres to come back.
+
 See the [Postgres guide](https://telefunc.com/postgres) for connection requirements, restart recovery, errors and limits.

@@ -7,7 +7,7 @@ import { createDeferred, type Deferred } from '../../../utils/createDeferred.js'
 import { markHandled } from '../../../utils/markHandled.js'
 import { raceTimeout } from '../../../utils/raceTimeout.js'
 import { utf8ByteLength } from '../../../utils/utf8ByteLength.js'
-import { BackendError } from '../../backend/BackendError.js'
+import { type BackendError, NotRunError, unansweredWrite } from '../../backend/BackendError.js'
 import type { MessageId } from '../../backend/HeardSenders.js'
 import { Outage } from '../../backend/Outage.js'
 import { ChannelOverflowError } from '../../channel/channelErrors.js'
@@ -21,8 +21,9 @@ import type {
   TelefuncBroadcastStub,
   TelefuncExtensionStub,
 } from './linkProtocol.js'
-import { CallNotSent, CallTimedOut, restoredError } from './transientRetry.js'
+import { CallNotSent, CallTimedOut, notConnected, restoredError } from './transientRetry.js'
 import { CLOUDFLARE_RETRY_WINDOW_MS, isAnswer, isAway, isOverloaded } from './transientRetry.js'
+import { contextEnded } from '../../../workarounds/workerdContextEnded.js'
 import { OpenTurns } from './OpenTurns.js'
 import { TakePace } from './TakePace.js'
 import {
@@ -44,11 +45,16 @@ type CallOptions = {
   /** It waits while the target is away, and goes again, in its place, where it got no answer. As a publish's,
    *  its answer may wait on later hops. */
   outlastsOutage?: true
+  // A room call stops scheduling retries at this performance.now() time. Its last attempt can still finish.
+  retryUntil?: number
   wanted?: () => boolean
   deadline?: number
   paused?: boolean
   bytes?: number
   opensLink?: boolean
+  /** It changes something, so it goes once the link is open. If one that went with the opening failed,
+   *  nothing could tell whether it ran. */
+  writes?: true
   /** Wait until fewer than this many calls to the target are still awaiting an answer. */
   maxInFlight?: number
 }
@@ -93,6 +99,8 @@ type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boole
 type OpenCarrier = {
   kind: 'open'
   end: LinkStub
+  /** Whether the peer has answered on it. Later calls stay behind a write that waits for that. */
+  opening: 'sent' | 'awaited' | 'done'
   /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
   pending: PendingTake | null
   /** The takes the peer hasn't answered. */
@@ -118,7 +126,7 @@ type Line = PressureLine<Entry> & {
   carrier: Carrier
   /** The lasting frames that got no answer: they go again before `queue`, in the order they went. */
   again: Entry[]
-  retryTimer?: ReturnType<typeof setTimeout>
+  retry?: { timer: ReturnType<typeof setTimeout>; at: number }
   /** When the peer last answered, or had nothing to answer. */
   answeredAt: number
   answerTimer?: ReturnType<typeof setTimeout>
@@ -489,7 +497,7 @@ class Links {
     const { slot, barrier } = entry
     if (entry.send === undefined || line.carrier.kind === 'draining') return 'stop'
     // One at a time tries a target that is away.
-    if (line.outage !== null && (line.inFlight > 0 || line.retryTimer !== undefined)) return 'stop'
+    if (line.outage !== null && (line.inFlight > 0 || line.retry !== undefined)) return 'stop'
     if (pass.passed !== undefined && slot === undefined) return 'stop'
     if (slot !== undefined && pass.passed?.has(barrier)) return 'skip'
     const held = heldBack(pass, entry)
@@ -516,6 +524,7 @@ class Links {
     assert(line.carrier.kind !== 'draining')
     if (line.carrier.kind === 'unary' && entry.opens) line.carrier = { kind: 'closed' }
     this.shift(line, entry)
+    if (entry.lasting?.mayHaveRun && this.pausedFor(line.target.name)) return this.goAgain(line, entry, entry.lasting)
     try {
       this.checkWanted(line.target.name, entry.options)
     } catch (error) {
@@ -527,7 +536,14 @@ class Links {
         const peer = this.peer(line.target)
         if (entry.opens) {
           const end = peer.telefuncLink()
-          line.carrier = { kind: 'open', end, pending: null, unanswered: new Set(), pace: new TakePace() }
+          line.carrier = {
+            kind: 'open',
+            end,
+            opening: 'sent',
+            pending: null,
+            unanswered: new Set(),
+            pace: new TakePace(),
+          }
         } else {
           line.carrier = { kind: 'unary', peer }
         }
@@ -541,8 +557,9 @@ class Links {
       if (paced && line.carrier.kind === 'open') this.paceTake(line.carrier, now)
       void this.dispatch(line, entry, send, line.carrier)
     } catch (error) {
-      this.rejectEntry(entry, error)
-      this.fail(line, error)
+      const failure = notConnected(line.target.name, error)
+      this.rejectEntry(entry, failure)
+      this.fail(line, failure)
     }
   }
 
@@ -599,14 +616,27 @@ class Links {
     send: (carrier: ActiveCarrier) => Promise<unknown>,
     carrier: ActiveCarrier,
   ): Promise<void> {
+    let sent = false
     try {
-      const answer = await send(carrier)
+      const waited = entry.options?.writes && carrier.kind === 'open' && carrier.opening !== 'done'
+      if (waited) {
+        await this.opened(line, carrier)
+        this.checkWanted(line.target.name, entry.options)
+      }
+      sent = true
+      const answering = send(carrier)
+      if (waited) {
+        carrier.opening = 'done'
+        this.pump(line)
+      }
+      const answer = await answering
       line.outage = null
       this.answerEntry(entry, answer)
     } catch (error) {
       this.pauseIfOverloaded(line.target.name, error)
       if (!isAway(error)) line.outage = null
       if (entry.lasting !== undefined && goesAgain(entry.lasting, error)) this.goAgain(line, entry, entry.lasting)
+      else if (!sent || contextEnded(error)) this.rejectEntry(entry, notConnected(line.target.name, error))
       else this.rejectEntry(entry, error)
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
@@ -626,28 +656,55 @@ class Links {
     }
   }
 
+  /** Waits until the peer has answered on `carrier`. Calls made meanwhile stay behind. */
+  private async opened(line: Line, carrier: OpenCarrier): Promise<void> {
+    const { name, answersWithin = CLOUDFLARE_RETRY_WINDOW_MS } = line.target
+    carrier.opening = 'awaited'
+    await raceTimeout(Promise.resolve(carrier.end), answersWithin, () => {
+      throw new CallTimedOut(name)
+    })
+    if (line.carrier !== carrier) throw new CallNotSent(name, 'not connected')
+    line.answeredAt = Date.now()
+  }
+
   /** `entry` found its target away: it goes before those that went after it. */
   private goAgain(line: Line, entry: Entry, lasting: Lasting): void {
+    const now = performance.now()
+    const until = entry.options?.retryUntil ?? Infinity
+    line.outage ??= new Outage()
+    const pause = this.pausedFor(line.target.name)
+    if (now + pause >= until) {
+      this.expire(line)
+      return this.rejectEntry(entry, unreachableError(line.target.name, true))
+    }
     lasting.mayHaveRun = true
     const before = line.again.findLastIndex((other) => (other.lasting?.number ?? 0) < lasting.number)
     line.again.splice(before + 1, 0, entry)
-    line.outage ??= new Outage()
-    if (line.retryTimer !== undefined) return
-    const delay = Math.max(line.outage.nextDelay(), this.pausedFor(line.target.name))
-    line.retryTimer = setTimeout(() => {
-      line.retryTimer = undefined
-      this.expire(line)
+    // Replies can arrive out of order. An earlier frame can bring the next attempt forward.
+    const pending = line.retry
+    if (pending && (before >= 0 || pending.at <= until)) return
+    clearTimeout(pending?.timer)
+    const next = pending?.at ?? now + Math.max(line.outage.nextDelay(), pause)
+    const at = Math.min(next, until)
+    const retry = () => {
+      line.retry = undefined
+      this.expire(line, line.again[0])
       this.pump(line)
-    }, delay)
+    }
+    line.retry = { timer: setTimeout(retry, Math.ceil(at - now)), at }
   }
 
   /** Rejects what waited for its target as long as it may. */
-  private expire(line: Line): void {
+  private expire(line: Line, retry?: Entry): void {
     const { outage, target } = line
     if (outage === null) return
-    for (const entry of [...waitingOf(line)]) {
+    const now = performance.now()
+    for (const entry of waitingOf(line)) {
       const { lasting } = entry
-      if (lasting === undefined || outage.expiresAt(lasting.madeAt) > performance.now()) continue
+      if (!lasting) continue
+      const until = entry.options?.retryUntil
+      if (until !== undefined && entry === retry) continue
+      if ((until ?? outage.expiresAt(lasting.madeAt)) > now) continue
       this.shift(line, entry)
       this.rejectEntry(entry, unreachableError(target.name, lasting.mayHaveRun))
     }
@@ -667,7 +724,7 @@ class Links {
   }
 
   private remove(line: Line): void {
-    clearTimeout(line.retryTimer)
+    clearTimeout(line.retry?.timer)
     this.lines.delete(line.target.name)
   }
 
@@ -882,9 +939,10 @@ function waits(line: Line, entry: Entry): boolean {
   return blockedBy(line, entry) !== undefined
 }
 
-/** What keeps `entry` waiting on `line`: too many calls in flight, its full window, or the
- *  unary calls in flight before it opens a link. */
-function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | 'calls' | undefined {
+/** What keeps `entry` waiting on `line`: a write that waits for the link to open, too many calls in
+ *  flight, its full window, or the unary calls in flight before it opens a link. */
+function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'opening' | 'unary' | 'calls' | undefined {
+  if (line.carrier.kind === 'open' && line.carrier.opening === 'awaited') return 'opening'
   const max = entry.options?.maxInFlight
   if (max !== undefined && line.inFlight >= max) return 'calls'
   const window = windowOf(entry)
@@ -915,10 +973,9 @@ function goesAgain({ mayHaveRun }: Lasting, error: unknown): boolean {
 }
 
 function unreachableError(target: string, mayHaveRun: boolean): BackendError {
-  let outcome: BackendError['outcome'] = 'not-run'
-  if (mayHaveRun) outcome = 'may-have-run'
   const message = `Telefunc can't reach the Durable Object '${target}'`
-  return new BackendError({ code: 'unreachable', outcome, message })
+  if (mayHaveRun) return unansweredWrite('message', 'unreachable', message + '.')
+  return new NotRunError({ code: 'unreachable', message })
 }
 
 function queueBudgetError(target: string): ChannelOverflowError {
@@ -935,10 +992,12 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
 
 /** Sends `take` through `carrier`, and settles each of its calls as the peer answered its
  *  frame, or all where the take itself failed. */
-async function sendTake({ end, pace, unanswered }: OpenCarrier, take: PendingTake): Promise<void> {
+async function sendTake(carrier: OpenCarrier, take: PendingTake): Promise<void> {
+  const { end, pace, unanswered } = carrier
   unanswered.add(take)
   try {
     const results = await end.take(take.frames)
+    if (carrier.opening === 'sent') carrier.opening = 'done'
     assert(results.length === take.answers.length)
     if (take.paced) pace.answered(take, Date.now())
     for (const [i, result] of results.entries()) {

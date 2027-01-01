@@ -25,10 +25,9 @@ class KeepBudget {
 
   /** How a message with `payloadBytes` is kept, which it counts. */
   keep(payloadBytes: number): Keep {
-    const { reconnectTimeout: ms, maxMemory, maxKeyMemory } = getBroadcastConfig()
+    const { reconnectTimeout: ms, maxMemory, maxKeyMemory: listBytes } = getBroadcastConfig()
     this.turn(ms)
     const bytes = payloadBytes + FRAME_BYTES
-    const listBytes = Math.floor(maxKeyMemory / 2)
     if (bytes > listBytes || this.recent + this.older + bytes > maxMemory) return { ms, listBytes: 0 }
     this.recent += bytes
     return { ms, listBytes }

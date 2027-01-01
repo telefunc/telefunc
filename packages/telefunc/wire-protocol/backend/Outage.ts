@@ -5,7 +5,7 @@ import { getBroadcastConfig } from '../../node/server/serverConfig.js'
 const RETRY_DELAY_MIN_MS = 50
 const RETRY_DELAY_MAX_MS = 2_000
 
-/** From when a store can't be reached: how often it is tried, and how long a publish waits for it. */
+/** From when a store can't be reached: how often it is tried, and how long a call waits for it. */
 class Outage {
   private readonly since = performance.now()
   private retryDelay = RETRY_DELAY_MIN_MS
@@ -17,7 +17,7 @@ class Outage {
     return delay
   }
 
-  /** When a publish made at `madeAt` (`performance.now()`) waited for `config.broadcast.reconnectTimeout`. */
+  /** When a call made at `madeAt` (`performance.now()`) waited for `config.broadcast.reconnectTimeout`. */
   expiresAt(madeAt: number): number {
     return Math.max(madeAt, this.since) + getBroadcastConfig().reconnectTimeout
   }

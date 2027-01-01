@@ -1,7 +1,6 @@
 export { RedisRoomDriver }
 
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
-import { BackendCall } from 'telefunc/__internal'
 import type {
   CellCounter,
   CellsExchange,
@@ -21,12 +20,12 @@ import type {
   OperationValue,
   OperationWrites,
   RoomDriver,
-  SteppedMessage,
   RoomHead,
   ServerSigns,
   CellSelector,
-  CellsBeside,
+  CellScan,
   CellsRead,
+  StoreStep,
   CheckIn,
   CheckedIn,
   CommitOptions,
@@ -48,7 +47,6 @@ import {
   channelKey,
   directoryIndexKey,
   directoryTagsKey,
-  headKey,
   incarnationInvalidationChannel,
   incarnationKeysKey,
   keptKeys,
@@ -90,13 +88,13 @@ class RedisRoomDriver implements RoomDriver {
   readonly maxMessageBytes = PUBLISH_MAX_BYTES
   private readonly connection: RedisConnection
   private readonly kit: RoomPlaneKit
-  private readonly stepped
+  readonly waitingBytes
   private readonly operations
 
   constructor({ connection, kit }: RedisRoomDriverOptions) {
+    this.waitingBytes = connection.sends.waitingBytes
     this.connection = connection
     this.signs = new kit.SignRounds((round) => connection.run(REDIS_COMMANDS.serverSigns, round))
-    this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.applyOperation.bind(this))
     this.kit = kit
   }
@@ -122,22 +120,11 @@ class RedisRoomDriver implements RoomDriver {
     })
   }
 
-  async *readCellPages(
-    roomId: string,
-    inc: string,
-    cellPrefix: string,
-    beside?: CellsBeside,
-  ): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
+    const scan = { roomId, inc, cellPrefix: prefix, beside, pageSize: this.kit.CELL_PAGE_SIZE }
     let after: string | undefined
     do {
-      const page = await this.connection.run(REDIS_COMMANDS.readCellPage, {
-        roomId,
-        inc,
-        cellPrefix,
-        after,
-        pageSize: this.kit.CELL_PAGE_SIZE,
-        beside,
-      })
+      const page = await read(() => this.connection.run(REDIS_COMMANDS.readCellPage, { ...scan, after }))
       yield page
       if (page.kind === 'stale-incarnation') return
       after = page.after
@@ -231,10 +218,9 @@ class RedisRoomDriver implements RoomDriver {
     const { fence, outcome } = await this.connection.sends.send({
       place: () => commitSendPlace(channels),
       bytes: () => payload.byteLength,
-      outlastsOutage: false,
       turn: 'alone',
       run: operate,
-      message,
+      message: null,
       kept: null,
     })
     if (outcome.kind !== 'done') {
@@ -245,16 +231,19 @@ class RedisRoomDriver implements RoomDriver {
     return { kind: 'done', counters: outcome.counters, commit: fencedCommit(outcome.commit, fence) }
   }
 
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number): Promise<CommitResult> {
     const { connection } = this
     const route = commitRoute(connection.prefix, target, this.kit)
     const { laneKey, channels } = route
     const owned = Buffer.from(payload)
     const lossy = opts?.lossy === true
     const message = new OutgoingMessage(lossy)
-    const outlastsOutage = this.kit.isMessageLane(target.lane) && !lossy
     let keep: Keep | null = null
-    if (outlastsOutage) keep = connection.kept.keep(owned.byteLength)
+    let retry: OutgoingMessage | null = null
+    if (this.kit.isMessageLane(target.lane) && !lossy) {
+      keep = connection.kept.keep(owned.byteLength)
+      retry = message
+    }
     const run = (redis: Pick<RedisConnection, 'run'>) =>
       this.sendCommit(redis, target, route, { payload: owned, message, keep }, opts)
     // A close commits under its lease, which would lapse before the wait ends.
@@ -275,26 +264,12 @@ class RedisRoomDriver implements RoomDriver {
     return connection.sends.send({
       place: () => commitSendPlace(channels),
       bytes: () => owned.byteLength,
-      outlastsOutage,
       turn,
       run,
-      message,
+      message: retry,
+      until,
       kept,
     })
-  }
-
-  sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
-    const queue = headKey(this.connection.prefix, roomId)
-    const step = this.connection.sends.send({
-      place: () => ({ queue, channels: [], failsOn: [] }),
-      bytes: message.bytes,
-      outlastsOutage: true,
-      turn: 'free',
-      run: message.step,
-      message: null,
-      kept: null,
-    })
-    return this.stepped.send(roomId, step, message)
   }
 
   /** A delivered payload is published, and a stored one is also committed,
@@ -450,29 +425,29 @@ class RedisRoomDriver implements RoomDriver {
   /** Each page, and the manifest last, goes only while no live head names the
    *  incarnation: where one does, the drop stops there. An incarnation no head names gets
    *  no commit, so nothing adds to its manifest while it is paged. */
-  async dropIncarnation(roomId: string, inc: string): Promise<void> {
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
     const manifest = incarnationKeysKey(this.connection.prefix, roomId, inc)
-    await BackendCall.run(async (call) => {
-      let cursor = '0'
-      let dropping: Promise<boolean> | undefined
-      do {
-        // A page's scan needs the last one's cursor, not its drop, which the manifest doesn't see.
-        const [[next, keys], dropped] = await Promise.all([
-          this.connection.send(RAW_COMMANDS.sscan, manifest, cursor, 'COUNT', String(LANE_PAGE_SIZE)),
-          dropping,
-        ])
-        if (dropped === false) return
-        cursor = next
-        if (keys.length > 0) {
-          const page = { roomId, inc, keys, kit: this.kit }
-          dropping = call.write(() => this.connection.run(REDIS_COMMANDS.dropPage, page))
-        } else {
-          dropping = undefined
-        }
-      } while (cursor !== '0')
-      if ((await dropping) === false) return
-      await call.write(() => this.connection.run(REDIS_COMMANDS.dropIncarnation, { roomId, inc }))
-    })
+    let cursor = '0'
+    let dropping: Promise<boolean> | undefined
+    do {
+      // The next scan can overlap the drop, but a failed scan must wait for it too.
+      const [scan, drop] = await Promise.allSettled([
+        step(() => this.connection.send(RAW_COMMANDS.sscan, manifest, cursor, 'COUNT', String(LANE_PAGE_SIZE))),
+        dropping,
+      ])
+      if (scan.status === 'rejected') throw scan.reason
+      if (drop.status === 'rejected') throw drop.reason
+      if (drop.value === false) return
+      const [next, keys] = scan.value
+      cursor = next
+      dropping = undefined
+      if (keys.length > 0) {
+        const page = { roomId, inc, keys, kit: this.kit }
+        dropping = step(() => this.connection.run(REDIS_COMMANDS.dropPage, page))
+      }
+    } while (cursor !== '0')
+    if ((await dropping) === false) return
+    await step(() => this.connection.run(REDIS_COMMANDS.dropIncarnation, { roomId, inc }))
   }
 
   directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {

@@ -5,8 +5,9 @@ import type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
-  CellsBeside,
+  CellScan,
   CellsRead,
+  StoreStep,
   CheckIn,
   CheckedIn,
   CommitAccepted,
@@ -44,6 +45,11 @@ import type {
 } from 'telefunc/__internal'
 import {
   CLOUDFLARE_BUCKETS,
+  WaitingBytes,
+  unansweredWrite,
+  CallNotSent,
+  NotRunError,
+  isAway,
   ChannelOverflowError,
   currentCloudflareHostKey,
   currentCloudflareMember,
@@ -70,10 +76,22 @@ class CloudflareRoomDriver implements RoomDriver {
   readonly checkInMs = 30 * 60_000
   /** A room's authority does, on its alarm. */
   readonly closesUnheld = true
+  readonly waitingBytes = new WaitingBytes()
   private readonly kit: CloudflarePlaneKit
 
   constructor(kit: CloudflarePlaneKit) {
     this.kit = kit
+  }
+
+  failure(error: unknown, kind: 'read' | 'write'): unknown {
+    const message = "Telefunc can't reach the room's Durable Object."
+    if (error instanceof CallNotSent) {
+      if (error.reason === 'paused') return new NotRunError({ code: 'unavailable', message })
+      if (error.reason === 'not connected') return new NotRunError({ code: 'unreachable', message })
+    }
+    if (!isAway(error)) return error
+    if (kind === 'read') return new NotRunError({ code: 'unreachable', message })
+    return unansweredWrite('call', 'unreachable', message)
   }
 
   hostKey(): string {
@@ -91,17 +109,13 @@ class CloudflareRoomDriver implements RoomDriver {
     return session.subscribe(source, receiver)
   }
 
-  get forSteps(): RoomDriver {
-    return new StepRoomDriver(this.kit)
-  }
-
   async readHead(roomId: string): Promise<RoomHead | null> {
     return this.call(roomId, (authority) => authority.readHead())
   }
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     const place = { roomId, bucket: this.bucketHere() }
-    return this.call(roomId, (authority) => authority.compareExchangeHead(expected, next, place), {
+    return this.write(roomId, (authority) => authority.compareExchangeHead(expected, next, place), {
       bytes: next.head.config.byteLength,
     })
   }
@@ -119,10 +133,12 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.readExpiringCells(inc, keys))
   }
 
-  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
     let cursor: string | undefined
     do {
-      const page = await this.call(roomId, (authority) => authority.readCellPage(inc, prefix, cursor, beside))
+      const page = await read(() =>
+        this.call(roomId, (authority) => authority.readCellPage(inc, prefix, cursor, beside)),
+      )
       yield page
       if (page.kind === 'stale-incarnation') return
       cursor = page.cursor
@@ -132,14 +148,19 @@ class CloudflareRoomDriver implements RoomDriver {
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     let bytes = 0
     for (const mutation of exchange.mutations) bytes += mutation.bytes?.byteLength ?? 0
-    return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), { bytes })
+    return this.write(roomId, (authority) => authority.compareExchangeCells(inc, exchange), { bytes })
   }
 
-  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  async commitLane(
+    target: CommitTarget,
+    payload: Uint8Array,
+    opts?: CommitOptions,
+    until?: number,
+  ): Promise<CommitResult> {
     // Through a link, a view would carry its whole buffer across Workers RPC and keep it
     // while it waits.
     const args: Parameters<RoomCalls['commitLane']>[0] = [target, new Uint8Array(payload), opts]
-    const wire = await rowLimited(this.overLinks((calls) => calls.commitLane(args)))
+    const wire = await rowLimited(this.overLinks((calls) => calls.commitLane(args, until)))
     if (wire.kind !== 'accepted') return wire
     return acceptedCommit(target.lane, wire)
   }
@@ -171,7 +192,7 @@ class CloudflareRoomDriver implements RoomDriver {
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
     const { call, bytes } = encodeOperationCall(operationRequest(operation, args))
-    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), { bytes })
+    const answer = await this.write(roomId, (authority) => authority.runOperation(inc, call), { bytes })
     return operationResult(answer)
   }
 
@@ -206,8 +227,8 @@ class CloudflareRoomDriver implements RoomDriver {
     return this.call(roomId, (authority) => authority.listRetained(inc, of))
   }
 
-  async dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.dropIncarnation(inc))
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
+    return step(() => this.write(roomId, (authority) => authority.dropIncarnation(inc)))
   }
 
   // A room's listing is kept by its own authority, which lists what its head lists, with
@@ -215,11 +236,11 @@ class CloudflareRoomDriver implements RoomDriver {
   // or a delete sends it and waits for the directory.
 
   async directoryPut(roomId: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.directoryShow())
+    return this.write(roomId, (authority) => authority.directoryShow())
   }
 
   async directoryDelete(roomId: string, version: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.directoryShow(version))
+    return this.write(roomId, (authority) => authority.directoryShow(version))
   }
 
   async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
@@ -240,14 +261,18 @@ class CloudflareRoomDriver implements RoomDriver {
     return []
   }
 
-  protected call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
+  private call<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, options))
   }
 
-  /** Over the session's links, or its own outside one: only over links does a call go again. */
-  protected async overLinks<T>(run: (calls: RoomCalls) => Promise<T>): Promise<T> {
+  private write<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
+    return this.call(roomId, invoke, { ...options, writes: true })
+  }
+
+  // A commit keeps its message id on the session's links, or on its own outside a session.
+  private async overLinks<T>(run: (calls: RoomCalls) => Promise<T>): Promise<T> {
     const session = currentRoomSession()
     if (session !== null) return await run(session)
     const links = this.kit.openLinks()
@@ -267,18 +292,6 @@ class CloudflareRoomDriver implements RoomDriver {
    *  a cron or queue handler has none. */
   private bucketHere(): string {
     return currentCloudflareMember()?.bucket ?? this.kit.locationFallback
-  }
-}
-
-/** The driver as a message's step calls it (`RoomDriver.forSteps`). */
-class StepRoomDriver extends CloudflareRoomDriver {
-  protected override call<T>(
-    roomId: string,
-    invoke: Invoke<CloudflareRoomAuthorityStub, T>,
-    options?: CallOptions,
-  ): Promise<T> {
-    const lasting: CallOptions = { ...options, outlastsOutage: true }
-    return rowLimited(this.overLinks((calls) => calls.callAuthority(roomId, invoke, lasting)))
   }
 }
 

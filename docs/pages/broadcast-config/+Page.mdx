@@ -21,7 +21,12 @@ config.broadcast = {
 }
 ```
 
-A server that is disconnected from Redis or <Link href="/postgres">Postgres</Link>, or from a key's Durable Object on Cloudflare, for less than `reconnectTimeout` receives the messages it missed, in order, while they fit in `maxMemory` and in half of `maxKeyMemory`. What it publishes meanwhile goes out once it is connected again. These settings also apply to <Link href="/room">rooms</Link>, where `maxKeyMemory` is for the room's messages, for each track of each participant, and for the private messages to each participant.
+When a server reconnects to Redis, <Link href="/postgres">Postgres</Link> or a Durable Object on Cloudflare
+within `reconnectTimeout`, it receives the messages it missed in order, as long as they fit in `maxMemory` and
+`maxKeyMemory` and are still available. Messages it published meanwhile are sent then, too. Messages sent with
+`lossy: true` can be skipped.
+
+Calls to <Link href="/room">rooms</Link> wait up to `reconnectTimeout` for the store to come back.
 
 > On Cloudflare, the Durable Object keeps messages in memory, so if it restarts while your server still needs those messages, the affected room or channel closes.
 

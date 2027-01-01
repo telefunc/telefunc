@@ -64,7 +64,7 @@ function beforeOperation(id: string, name: string, before: () => Promise<void>):
 }
 
 function refused(): Promise<void> {
-  return Promise.reject(new BackendError({ code: 'denied', outcome: 'not-run', message: 'refused before dispatch' }))
+  return Promise.reject(new BackendError({ code: 'denied', message: 'refused before dispatch' }))
 }
 
 /** The participants a read lists, the room's count, and whether a send to `member` by id is told it is gone. */
@@ -194,7 +194,7 @@ describe.runIf(runs)('a member joined under a lease the reader’s lease scan mi
         this: RedisRoomDriver,
         ...read: Parameters<RedisRoomDriver['readCellPages']>
       ): AsyncGenerator<CellsRead> {
-        const [roomId, , prefix] = read
+        const { roomId, prefix } = read[0]
         if (roomId === id && prefix === 'm:' && holding) {
           holding = false
           await held.promise
@@ -256,7 +256,7 @@ describe.runIf(runs)('a lease id that its server reused after the lease was remo
         const result = await runJoin.bind(this)(roomId, inc, join, args, options)
         if (roomId === id && lost) {
           lost = false
-          throw new BackendError({ code: 'unreachable', outcome: 'may-have-run', message: 'the reply was lost' })
+          throw new BackendError({ code: 'unreachable', message: 'the reply was lost' })
         }
         return result
       }

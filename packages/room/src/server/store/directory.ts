@@ -32,8 +32,7 @@ async function listRoom(store: RoomStore, room: RoomIncarnation, expiresAt: numb
 /** A listed incarnation no head names as current has no owner left (its close finished,
  *  or was interrupted and its tombstone lapsed), so it is dropped with its listing, at
  *  the version read with it: a create whose head exchange came after `head` was read
- *  lists its room again, which that delete leaves. Its writes are steps of the call
- *  `store` is of, which a listing that needs no repair doesn't mark as having written. */
+ *  lists its room again, which that delete leaves. */
 async function repairRoomIndex(store: RoomStore, listed: DirectoryEntry, head: RoomHead | null): Promise<void> {
   const { roomId: id, incTag, version } = listed
   if (head?.currentInc === incTag) return
@@ -83,7 +82,7 @@ async function sweepDueRoom(plane: RoomPlane, due: DirectoryEntry): Promise<void
   const { roomId, incTag } = due
   const head = await plane.direct.reads.readHead(roomId)
   if (head?.currentInc !== incTag) {
-    return await plane.call((store) => repairRoomIndex(store, due, head))
+    return await repairRoomIndex(plane.direct, due, head)
   }
   if (head.state !== 'closing') {
     return await listRoom(
@@ -98,7 +97,7 @@ async function sweepDueRoom(plane: RoomPlane, due: DirectoryEntry): Promise<void
   }
   const lease = head.closeLease
   assert(lease !== undefined) // a closing head carries its close lease
-  if (await plane.call((store) => takeOverClose(store, roomId, head))) return
+  if (await takeOverClose(plane.direct, roomId, head)) return
   // Its lease holds by the store's clock, or a closer took it over since: due at
   // the lease's end, and not in this sweep.
   await plane.direct.directoryPut(roomId, incTag, lease.until, ROOM_HEARTBEAT_INTERVAL_MS)

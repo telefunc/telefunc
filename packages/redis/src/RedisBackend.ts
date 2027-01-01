@@ -54,14 +54,17 @@ class RedisBackend implements BroadcastDriver {
       }
     }
     let turn: 'package' | 'free' = 'package'
-    if (lossy) turn = 'free'
+    let retry: OutgoingMessage | null = message
+    if (lossy) {
+      turn = 'free'
+      retry = null
+    }
     return connection.sends.send({
       place: () => broadcastSendPlace(prefix, route),
       bytes: () => Buffer.byteLength(owned),
-      outlastsOutage: !lossy,
       turn,
       run: (redis) => redis.run(REDIS_COMMANDS.publish, { route, payload: owned, message, keep }),
-      message,
+      message: retry,
       kept,
     })
   }

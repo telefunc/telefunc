@@ -19,7 +19,7 @@ const META_DROP_CELL_PREFIX = 'meta:drop:'
 const META_DROP_PENDING_CELL_KEY = 'meta:drop:pending'
 const META_KEY_CELL_PREFIX = 'meta:k:'
 
-const refused = () => new BackendError({ code: 'denied', outcome: 'not-run', message: 'the store refused the read' })
+const refused = () => new BackendError({ code: 'denied', message: 'the store refused the read' })
 const outcomeOf = (call: Promise<unknown>) =>
   call.then(
     () => 'resolved',

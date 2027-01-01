@@ -67,19 +67,23 @@ describe.runIf(runs)("a run of a room's host that ended", () => {
       const hosts: LocalParticipant[] = []
       const heard: unknown[] = []
       room.subscribe((message) => heard.push(message))
-      await Room.host(room, (_room, host) => void hosts.push(host))
-
       const { promise: released, resolve: release } = Promise.withResolvers<void>()
       const { commitLane } = RedisRoomDriver.prototype
-      vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementationOnce(async function (
-        this: RedisRoomDriver,
-        ...args
-      ) {
-        await released
-        return await commitLane.apply(this, args)
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+      let late: Promise<unknown> | undefined
+      await Room.host(room, (_room, host) => {
+        hosts.push(host)
+        vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementationOnce(async function (
+          this: RedisRoomDriver,
+          ...args
+        ) {
+          await released
+          return await commitLane.apply(this, args)
+        })
+        late = host.publish('late')
+        throw new Error('the run ends')
       })
-      const late = hosts[0]?.publish('late')
-      await hosts[0]?.leave()
+      expect(reported).toHaveBeenCalledOnce()
       await Room.host(await Room.getOrCreate(id), (_room, host) => void hosts.push(host))
       release()
       await expect(late).rejects.toMatchObject({ code: 'PARTICIPANT_NOT_FOUND' })

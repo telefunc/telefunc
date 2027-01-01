@@ -3,10 +3,11 @@ export type { KeptMessage, Send, SendPlace }
 
 import {
   BackendError,
+  NotRunError,
   ChannelOverflowError,
   createDeferred,
-  getBroadcastConfig,
   Outage,
+  WaitingBytes,
   markHandled,
   raceTimeout,
   unrefTimer,
@@ -33,17 +34,16 @@ type KeptMessage<Result> = {
 }
 
 type Send<Result> = {
+  until?: number
   place: () => SendPlace
   bytes: () => number
-  /** Whether it waits for Redis to be back, and goes again after a try that may have run. */
-  outlastsOutage: boolean
   /** How it goes to a Cluster, which can refuse one now and take the next: `'package'`, with the ones
    *  before and after it, or `'alone'`, each once the one before it was answered; `'free'`, once
    *  no other kind of its queue is before it. */
   turn: 'package' | 'alone' | 'free'
   /** Hands it to Redis: each time the same bytes. */
   run: (redis: Pick<RedisConnection, 'run'>) => Promise<Result>
-  /** Null for one that commits no message. */
+  /** Only a reliable message has an identity to send again. */
   message: OutgoingMessage | null
   /** Null where Redis doesn't keep it. */
   kept: KeptMessage<Result> | null
@@ -64,12 +64,9 @@ type Line = {
   away: Outage | null
 }
 
-/** What a waiting send takes beyond its message, its promises and callbacks, measured and rounded up. A participant's
- *  publish takes the most. */
-const WAITING_SEND_OVERHEAD_BYTES = 8 * 1024
 /** How long a send waits for our own new subscriptions on its channels. */
 const NEW_SUBSCRIPTION_WAIT_MS = 60_000
-/** The most a package takes, `WAITING_SEND_OVERHEAD_BYTES` counted for each message: 100 small messages or so,
+/** The most a package takes, `WaitingBytes.overhead` counted for each message: 100 small messages or so,
  *  as Redis serves nobody else while it runs one. */
 const PACKAGE_MAX_BYTES = 1024 * 1024
 
@@ -91,7 +88,7 @@ class WaitingSends {
   /** On a Cluster, by queue: what waits for the answer of the one, or the package, on its way. */
   private readonly turns = new Map<string, Waiting[]>()
   private sendsMade = 0
-  private heldBytes = 0
+  readonly waitingBytes = new WaitingBytes()
   private outageReported = false
 
   constructor(private readonly connection: RedisConnection) {}
@@ -131,14 +128,10 @@ class WaitingSends {
     return this.connection.subscriptions.establishingOn(channel).length > 0
   }
 
-  /** One send may wait alone, whatever its size. */
   private hold(waiting: Waiting): boolean {
-    if (this.heldBytes > 0 && this.heldBytes + waiting.bytes > getBroadcastConfig().maxMemory) {
-      waiting.reject(overflowError())
-      return false
-    }
-    this.heldBytes += waiting.bytes
-    return true
+    if (this.waitingBytes.tryHold(waiting.bytes)) return true
+    waiting.reject(overflowError())
+    return false
   }
 
   private join(waiting: Waiting): void {
@@ -151,7 +144,7 @@ class WaitingSends {
     const before = line.sends.findLastIndex(({ number }) => number < waiting.number)
     line.sends.splice(before + 1, 0, waiting)
     if (failure !== null) this.foundAway(line, failure)
-    else if (line.outage !== null && !waiting.send.outlastsOutage) this.giveUp(line, waiting, line.outage)
+    else if (line.outage !== null && waiting.send.message === null) this.giveUp(line, waiting, line.outage)
     if (known !== undefined) return
     this.lines.set(queue, line)
     void this.serve(line)
@@ -159,13 +152,13 @@ class WaitingSends {
 
   private leave(line: Line, waiting: Waiting): void {
     line.sends.splice(line.sends.indexOf(waiting), 1)
-    this.heldBytes -= waiting.bytes
+    this.waitingBytes.release(waiting.bytes)
   }
 
   /** The first `count` of `sends`, which wait no longer. */
   private take(sends: Waiting[], count: number): Waiting[] {
     const taken = sends.splice(0, count)
-    for (const { bytes } of taken) this.heldBytes -= bytes
+    for (const { bytes } of taken) this.waitingBytes.release(bytes)
     return taken
   }
 
@@ -186,13 +179,18 @@ class WaitingSends {
 
   /** Once Redis is back and no subscription is new, or none of the line's sends is left. */
   private async passable(line: Line): Promise<void> {
-    if (line.outage !== null && line.away !== null) await this.untilExpired(line, sleep(line.away.nextDelay()))
+    const [first] = line.sends
+    if (first && line.outage && line.away) {
+      const left = first.expiresAt(line.away) - performance.now()
+      if (left <= 0) this.expire(line, line.away)
+      else await sleep(Math.min(line.away.nextDelay(), Math.ceil(left)))
+    }
     while (!this.connection.isReady && line.sends.length > 0) {
       if (this.connection.wasReady) line.away ??= new Outage()
       try {
         await this.untilExpired(line, this.connection.nextReady())
       } catch (error) {
-        if (!isAway(error) || this.connection.hasEnded) throw error
+        if (!isAway(error)) throw error
         this.foundAway(line, error)
       }
     }
@@ -214,7 +212,7 @@ class WaitingSends {
     for (;;) {
       const [first] = line.sends
       if (first === undefined) return
-      const left = away.expiresAt(first.madeAt) - performance.now()
+      const left = first.expiresAt(away) - performance.now()
       if (await raceTimeout(isBack, Math.max(0, left), () => false)) return
       this.expire(line, away)
     }
@@ -352,7 +350,7 @@ class WaitingSends {
       console.error(failure)
     }
     if (line.outage === null) {
-      for (const waiting of [...line.sends]) if (!waiting.send.outlastsOutage) this.giveUp(line, waiting, failure)
+      for (const waiting of [...line.sends]) if (waiting.send.message === null) this.giveUp(line, waiting, failure)
     }
     line.outage = failure
     line.away ??= new Outage()
@@ -361,17 +359,18 @@ class WaitingSends {
   private expire(line: Line, away: Outage): void {
     const now = performance.now()
     for (const waiting of [...line.sends]) {
-      if (away.expiresAt(waiting.madeAt) <= now)
-        this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
+      if (waiting.expiresAt(away) <= now) this.giveUp(line, waiting, line.outage ?? this.connection.unreachable())
     }
   }
 
   /** Rejects a send with `error`, which says what keeps Redis from taking it. */
   private giveUp(line: Line, waiting: Waiting, error: unknown): void {
     this.leave(line, waiting)
-    if (!(error instanceof BackendError)) return waiting.reject(error)
-    const { code, message } = error
-    waiting.reject(new BackendError({ code, message, outcome: 'not-run' }))
+    // An earlier send may have lost its answer. A send still waiting never went out.
+    if (error instanceof BackendError && error.code === 'unreachable') {
+      return waiting.reject(this.connection.unreachable())
+    }
+    waiting.reject(error)
   }
 }
 
@@ -397,9 +396,13 @@ class WaitingSend<Result> {
     this.number = number
     this.madeAt = madeAt
     this.place = send.place()
-    this.bytes = send.bytes() + WAITING_SEND_OVERHEAD_BYTES
+    this.bytes = send.bytes() + WaitingBytes.overhead
     this.answer = this.settled.promise
     if (failure !== null) this.failed(failure)
+  }
+
+  expiresAt(away: Outage): number {
+    return this.send.until ?? away.expiresAt(this.madeAt)
   }
 
   /** Tries it: null once it is settled, else why Redis is away. */
@@ -417,7 +420,7 @@ class WaitingSend<Result> {
   private failed(failure: BackendError): void {
     this.failure = failure
     const { message, kept } = this.send
-    if (message === null || failure.outcome === 'not-run') return
+    if (message === null || failure instanceof NotRunError) return
     message.mayHaveRun()
     this.unanswered ??= failure
     this.mayBeKept = kept !== null
@@ -436,8 +439,8 @@ class WaitingSend<Result> {
 }
 
 /** Whether `send`, which failed with `error`, may go once Redis is back. */
-function canGoLater({ outlastsOutage }: Send<unknown>, error: unknown): error is BackendError {
-  return outlastsOutage && isAway(error)
+function canGoLater({ message }: Send<unknown>, error: unknown): error is BackendError {
+  return message !== null && isAway(error)
 }
 
 /** How many of `sends`, from the first, go at once. */

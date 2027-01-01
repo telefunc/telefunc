@@ -40,7 +40,7 @@ describe.runIf(runs)('a join whose meta is past the size the store commits, on a
       // The primary serves every slot, so its keys are the Cluster's.
       const admin = nodes.primary.admin
       expect(await oversizeJoin({ room, admin, subscribers: (channels) => subscribers(nodes, channels) })).toEqual({
-        answer: { name: 'ChannelOverflowError', outcome: 'none' },
+        answer: { name: 'ChannelOverflowError' },
         changed: [],
         inboxes: 1,
         whileHeld: [1],

@@ -6,6 +6,7 @@ import {
   DriverAttempt,
   createDeferred,
   getOrCreate,
+  getBroadcastConfig,
   heldFrameBytes,
   markHandled,
   MemoryAccount,
@@ -201,6 +202,7 @@ class RedisSubscriptions {
     this.unconfirmed.set(attempt, undefined)
     if (this.socket.phase === 'connected') this.syncChannels()
     else if (this.socket.phase === 'idle') void this.connect()
+    else if (attempt.noRetry) this.retryConnection()
     return attempt
   }
 
@@ -270,6 +272,13 @@ class RedisSubscriptions {
     this.disconnect()
     this.outageReported = false
     this.reconnectDelay = RETRY_DELAY_MIN_MS
+  }
+
+  // The command connection got through while the subscriber was waiting for its next try.
+  retryConnection(): void {
+    if (this.socket.phase !== 'waiting') return
+    clearTimeout(this.socket.timer)
+    void this.connect()
   }
 
   private async connect(): Promise<void> {
@@ -382,8 +391,11 @@ class RedisSubscriptions {
   private loseAll(error: unknown): void {
     this.disconnect()
     for (const attempt of this.attempts()) {
-      attempt.lose(error)
-      this.unconfirmed.set(attempt, undefined)
+      if (attempt.noRetry) attempt.fail(this.failure(error))
+      else {
+        attempt.lose(error)
+        this.unconfirmed.set(attempt, undefined)
+      }
     }
   }
 
@@ -556,6 +568,7 @@ class RedisSubscriptions {
     let starts: Starts | null
     let loss: Loss | null = null
     try {
+      if (!this.connection.isReady) await this.connection.nextReady()
       starts = await ordering()
       // A resume delivers what the starts count that reached this connection. A frame
       // published just before the read can still be on its way, and the acknowledgment
@@ -569,7 +582,7 @@ class RedisSubscriptions {
       // other failure (a command-connection error, `READONLY` during a failover,
       // `LOADING`) is tried again, as a drop is: the attempt awaits confirmation
       // meanwhile, and the shared subscriber connection stays.
-      if (isRefusal(error)) return attempt.fail(error)
+      if (isRefusal(error) || attempt.noRetry) return attempt.fail(error)
       return this.retryRead(attempt, error)
     }
     if (!this.isCurrent(id)) return
@@ -692,6 +705,11 @@ class RedisAttempt extends DriverAttempt implements LaneRoute {
   /** It has never been ready, and hasn't ended. */
   get establishing(): boolean {
     return this.state() === 'establishing'
+  }
+
+  get noRetry(): boolean {
+    if (!this.establishing || this.invalidationChannel === null) return false
+    return getBroadcastConfig().reconnectTimeout === 0
   }
 
   async unsubscribe(): Promise<void> {

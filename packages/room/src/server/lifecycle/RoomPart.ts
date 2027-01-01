@@ -2,13 +2,14 @@ export { RoomPart }
 export type { PartOwner, PartEnd }
 
 import { raceTimeout, type BackendListener, type BackendSubscription } from 'telefunc/__internal'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { CommitTarget } from '../../backend/contract.js'
 import { isRoomError } from '../../shared/RoomError.js'
 import type { PartRecord } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { LaneSubscription, type LaneAddress, type LaneSubscriptionOwner } from '../lanes/LaneSubscription.js'
-import { acceptedOrThrow, commitLane, withinRoomHorizon } from '../lanes/lanes.js'
+import { acceptedOrThrow, commitLane } from '../lanes/lanes.js'
 import { PART_SAVE_MS } from '../common/constants.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { partCellKey } from '../store/cells.js'
@@ -58,15 +59,16 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
 
   /** False where it is being closed. */
   async open(): Promise<boolean> {
+    const store = getRoomPlane().call()
     this.lane.start()
-    await withinRoomHorizon(this.lane.ready)
-    await this.take(null)
+    await store.ready(this.lane.ready)
+    await this.take(null, store)
     return this.isOpen
   }
 
   /** Closes it on every server, without what this one didn't hand in. */
   async close(): Promise<void> {
-    await closePart(getRoomPlane().direct, this.replica.incarnation, this.name)
+    await closePart(getRoomPlane().call(), this.replica.incarnation, this.name)
   }
 
   async handIn(): Promise<void> {
@@ -159,14 +161,15 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     return { claim: crypto.randomUUID() }
   }
 
-  protected takeFor({ claim }: PartRun, gone: string | null): Promise<PartRecord> {
-    const { signs, direct } = getRoomPlane()
+  protected takeFor(store: RoomStore, { claim }: PartRun, gone: string | null): Promise<PartRecord> {
+    const { signs } = getRoomPlane()
     const taker = { name: this.name, closes: this.closes, claim, server: signs?.server ?? null, gone }
-    return takePart(direct, this.replica.incarnation, this.lease, taker)
+    return takePart(store, this.replica.incarnation, this.lease, taker)
   }
 
-  protected releaseClaim(claim: string): Promise<PartRecord | null> {
-    return releasePart(getRoomPlane().direct, this.replica.incarnation, { name: this.name, claim, isGone: false })
+  protected releaseClaim(store: RoomStore, claim: string): Promise<PartRecord | null> {
+    const release = { name: this.name, claim, isGone: false }
+    return releasePart(store, this.replica.incarnation, release)
   }
 
   protected heard({ closes, closing }: PartRecord): void {
@@ -253,7 +256,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     } catch (error) {
       refused = String(error).slice(0, REFUSED_MAX_LENGTH)
     }
-    await answerPart(getRoomPlane().direct, this.replica.incarnation, { name: this.name, claim, refused })
+    await answerPart(getRoomPlane().call(), this.replica.incarnation, { name: this.name, claim, refused })
   }
 
   private hostChanged(): void {

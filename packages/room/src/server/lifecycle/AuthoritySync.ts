@@ -1,7 +1,6 @@
 export { AuthoritySync }
 export type { AuthorityChange, AuthoritySyncOwner }
 
-import { assert } from '../../utils/assert.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { createDeferred, raceTimeout, unrefTimer, type OrderingInfo } from 'telefunc/__internal'
 import { getRoomPlane } from '../../backend/plane.js'
@@ -47,15 +46,11 @@ type AuthoritySyncOptions = {
 /** The repairs a gap asks for, each due `ROOM_META_REPAIR_MS` after it. */
 type Repair = 'control' | 'meta' | 'memberMeta'
 
-/** A roster refresh under way, with its account of writes: the calls that wait
- *  on it take its writes into theirs. */
-type Refresh = { store: RoomStore; done: Promise<void> }
-
 /** Keeps a replica's view in step with the authority: its roster and meta
  *  reads, the repairs a gap asks for, and what the control lane covers,
  *  which the heartbeat checks. */
 class AuthoritySync {
-  private pendingRefresh: Refresh | null = null
+  private pendingRefresh: Promise<void> | null = null
   /** The repairs due `ROOM_META_REPAIR_MS` after the first gap that asked for each. */
   private readonly repairsDue = new Set<Repair>()
   /** Every control seq at or below it reached this view, as a frame or
@@ -85,24 +80,22 @@ class AuthoritySync {
   }
 
   ensureRoster(): Promise<void> {
-    if (this.pendingRefresh !== null) return this.pendingRefresh.done
+    if (this.pendingRefresh !== null) return this.pendingRefresh
     if (this.model.closed || this.current()) return Promise.resolve()
     return this.refreshMembers()
   }
 
-  /** What a new handle reads of a view it shares: nothing while the view is current, else
-   *  the meta and the roster. The roster's refresh, which another caller may have
-   *  started, is work of the call `store` is of: its writes count as that call's. */
   async catchUp(store: RoomStore): Promise<void> {
     if (this.model.closed || this.current()) return
     if (!(await this.reconcileMeta(store))) return
-    const refresh = this.refresh()
-    await store.join(refresh.store, refresh.done)
+    // A refresh started by a heartbeat can fail while this lookup still has time to wait.
+    await store.run('write', () => this.refreshMembers(store))
   }
 
   async reconcileAuthority(): Promise<void> {
-    if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    await this.refreshMembers()
+    const store = getRoomPlane().call()
+    if (this.model.closed || !(await this.reconcileMeta(store))) return
+    await this.refreshMembers(store)
   }
 
   /** The control seq this view covers, which a check takes before it reads the authority's. */
@@ -122,26 +115,26 @@ class AuthoritySync {
   }
 
   /** A refused unique join's check, which reads the control lane's mark itself. */
-  async catchUpMembers(): Promise<void> {
+  async catchUpMembers(store: RoomStore): Promise<void> {
     const before = this.covered
-    await this.checkCoverage(await this.controlMark(getRoomPlane().direct), before)
+    await this.checkCoverage(await this.controlMark(store), before, store)
   }
 
   /** The control lane was found at `mark`, once this view covered `before`: the roster is
    *  read again only where that is past what the view covers, or the lane doesn't deliver
    *  to it. One that nothing here needs or is reading stays unread: once needed, it is read
    *  anew. What the lanes missed goes out, after a roster read where there is one. */
-  async checkCoverage(mark: number, before: number): Promise<void> {
+  async checkCoverage(mark: number, before: number, store = getRoomPlane().call()): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
     if (mark < before) {
       this.controlRewound()
-      if (!(await this.reconcileMeta(getRoomPlane().direct))) return
+      if (!(await this.reconcileMeta(store))) return
     }
     this.baseline ??= mark
     // A read already running may predate the mark.
-    if (!this.covers(mark)) await this.pendingRefresh?.done.catch(() => {})
-    if (!this.covers(mark)) return await this.refreshMembers()
+    if (!this.covers(mark)) await this.pendingRefresh?.catch(() => {})
+    if (!this.covers(mark)) return await this.refreshMembers(store)
     this.cover(mark)
     this.owner.deliverMissed()
   }
@@ -225,7 +218,7 @@ class AuthoritySync {
     this.repairSoon('meta', () => {
       const model = this.model
       if (model.metaWaiting && !model.closed) {
-        void this.reconcileMeta(getRoomPlane().direct).catch(reportRoomError)
+        void this.reconcileMeta(getRoomPlane().call()).catch(reportRoomError)
       }
     })
   }
@@ -239,23 +232,8 @@ class AuthoritySync {
     })
   }
 
-  /** One roster refresh at a time; concurrent callers join it. A wait that
-   *  tells no outcome awaits it alone. */
-  refreshMembers(): Promise<void> {
-    return this.refresh().done
-  }
-
-  private refresh(): Refresh {
-    if (this.pendingRefresh === null) {
-      let opened: RoomStore | undefined
-      const done = getRoomPlane().call((store) => {
-        opened = store
-        return this.refreshOnce(store)
-      })
-      assert(opened !== undefined) // `call()` hands its work the store before it awaits anything
-      this.pendingRefresh = { store: opened, done }
-    }
-    return this.pendingRefresh
+  refreshMembers(store = getRoomPlane().call()): Promise<void> {
+    return (this.pendingRefresh ??= this.refreshOnce(store))
   }
 
   private async refreshOnce(store: RoomStore): Promise<void> {
@@ -271,10 +249,10 @@ class AuthoritySync {
    *  read tells it. What the lane committed before the current subscription never
    *  arrives. A view the lane doesn't deliver to, or whose check-in is still to find where
    *  it started, or a first roster, which narrates nothing, waits for nothing. */
-  private async framesUnderWay(): Promise<void> {
+  private async framesUnderWay(store: RoomStore): Promise<void> {
     const { baseline } = this
     if (baseline === null || !this.current()) return
-    const mark = await this.controlMark(getRoomPlane().direct)
+    const mark = await this.controlMark(store)
     if (mark <= Math.max(baseline, this.received, this.covered)) return
     const reached = createDeferred()
     const waiter = { seq: mark, reached: () => reached.resolve() }
@@ -328,7 +306,7 @@ class AuthoritySync {
     try {
       const roster = await reapAndReadRoster(store, this.incarnation)
       // Who sent one of these may have left too.
-      await this.framesUnderWay()
+      await this.framesUnderWay(store)
       const listed = new Set(roster.members.map((member) => member.id))
       const unlisted: string[] = []
       for (const id of this.model.memberIds()) if (!listed.has(id)) unlisted.push(id)

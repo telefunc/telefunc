@@ -1,9 +1,47 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
+import { atPage } from '../../redis/test/page.js'
+import { PostgresRoomDriver } from './PostgresRoomDriver.js'
 import { atAnotherServer, databases, rows } from '../test/documents.js'
 
 for (const store of databases) {
+  it(`${store.name} finishes a publish before the participant leaves`, async () => {
+    await rows(store)
+    const room = await Room.create(crypto.randomUUID())
+    const me = await room.join()
+    const { commitLane } = PostgresRoomDriver.prototype
+    const commit = vi.spyOn(PostgresRoomDriver.prototype, 'commitLane')
+    commit.mockImplementationOnce(async function (this: PostgresRoomDriver, ...args) {
+      await sleep(300)
+      return commitLane.call(this, ...args)
+    })
+    try {
+      const [receipt] = await Promise.all([me.publish('bye'), me.leave()])
+      expect(receipt.key).toBe(room.id)
+    } finally {
+      commit.mockRestore()
+      await Room.close(room)
+    }
+  })
+
+  it(`${store.name} lets a publish rule remove the participant before refusing the message`, async () => {
+    await rows(store)
+    const room = await Room.create(crypto.randomUUID())
+    const me = await room.join()
+    Room.allow(room, {
+      async publish() {
+        await me.leave()
+        return false
+      },
+    })
+    const page = await atPage(me)
+    await expect(page.publish('spam')).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
+    expect(await Room.getParticipants(room.id)).toHaveLength(0)
+    await Room.close(room)
+  })
+
   it(`${store.name} carries a private request and reply, and takes over the host of a killed server`, async () => {
     const { host, admin } = await rows(store)
     const id = crypto.randomUUID()

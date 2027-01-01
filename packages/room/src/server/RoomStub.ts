@@ -473,6 +473,7 @@ class RoomStub implements LaneHolder, BroadcastEndOwner, TailHoldOwner {
    *  the room release ingestion. */
   beginTail(seed: TailEntry[]): void {
     this.tail = new TailHold({ owner: this, seed })
+    this.tail.startLease()
   }
 
   get roomId(): string {

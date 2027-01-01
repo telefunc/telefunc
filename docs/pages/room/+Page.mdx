@@ -457,6 +457,8 @@ Use `room.onClose()` to clean up. A room also closes automatically after all par
 
 Install the <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link> backend and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
+Room calls wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for the store to come back.
+
 ## Methods
 
 ### `Room.*`
@@ -523,7 +525,7 @@ Properties: `id`, `meta`, `count`, `isEmpty`, `isClosed`, `isConnected` (`false`
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
 | `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
-| `leave()` | Leave the room. |
+| `leave()` | Wait for messages already on their way, then leave. To make sure your last message arrived, await `publish()` first. |
 | `onLeave(cb)` | Call `cb(err)` when you leave, <Link href="#room">as `room.onClose()` gets it</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
 

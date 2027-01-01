@@ -2,7 +2,6 @@ export { Admission, Admissions }
 export type { AdmissionsOwner }
 
 import { markHandled } from 'telefunc/__internal'
-import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { NormalizedJoinOptions } from '../shared/arguments.js'
@@ -115,10 +114,8 @@ class Admissions {
     for (const admission of this.underWay.values()) admission.abandon()
   }
 
-  /** Both join paths, as steps of the call `store` is of: a page's passes its rule, then that
-   *  of the meta it chose, the holder takes the member, then the member commits. Its after-join
-   *  hook runs once that call answered (`afterJoin()`). False where the identity of a unique
-   *  one is taken. */
+  /** Runs the page's rules before admission and the hook only after a successful join.
+   *  Returns false if another member has the requested unique identity. */
   async admit(store: RoomStore, admission: Admission, hold: () => void): Promise<boolean> {
     const { actor, id, meta, identity, unique } = admission
     const checkJoin = pageRule(this.owner, 'join', actor)
@@ -130,11 +127,12 @@ class Admissions {
     const holders = await this.identityHolders(store, admission)
     if (unique === 'reject' && holders.length > 0) return false
     hold()
-    return await this.commitAdmission(store, admission, holders)
+    const joined = await this.commitAdmission(store, admission, holders)
+    if (joined) await this.afterJoin(admission)
+    return joined
   }
 
-  /** The after-join hook of `admission`, which committed: app code after its call answered. */
-  async afterJoin({ id, meta, identity, joinedAt, hidden }: Admission): Promise<void> {
+  private async afterJoin({ id, meta, identity, joinedAt, hidden }: Admission): Promise<void> {
     if (hidden) return // a hidden participant has no post-join hook
     const onAfterJoin = this.owner.permissions?.onAfterJoin
     if (onAfterJoin) await runAfterHook(() => onAfterJoin({ id, meta, identity }, { joinedAt }))
@@ -164,11 +162,9 @@ class Admissions {
     // that closed meanwhile takes no one.
     if (!this.owner.holds(id) || this.model.closed) admission.abandon()
     try {
-      // The member's inbox delivers (within the horizon) before its join
-      // applies, which the driver sees to.
-      const inbox = { member: id, ready: this.replica.openInbox(id) }
-      // Awaited once the join applied; where the join fails, that failure is the admission's.
-      void markHandled(inbox.ready)
+      // Cloudflare takes the inbox in the join itself.
+      const ready = markHandled(this.replica.openInbox(id))
+      const inbox = { member: id, ready: () => store.ready(ready) }
       admission.assertLive(this.model)
       // The member's record and its join event are one write, so its leave
       // always follows its join. Not sent once the admission was abandoned,
@@ -189,9 +185,7 @@ class Admissions {
         this.model.applyLeave(id, { type: 'left' })
         return false
       }
-      // An inbox that fails after the join was written tells the join may have
-      // run, though the member is then evicted.
-      await inbox.ready
+      await inbox.ready()
       admission.assertLive(this.model)
       this.underWay.delete(id)
       if (replaced.length > 0) join.replaces = replaced.map((member) => member.id)
@@ -206,7 +200,7 @@ class Admissions {
       let cause: LeaveCause
       if (lost) cause = { type: 'disconnected' }
       else cause = { type: 'left' }
-      await this.evictOrLater({ id, meta: this.model.metaOf(id) }, cause)
+      await this.evictOrLater(store, { id, meta: this.model.metaOf(id) }, cause)
       this.underWay.delete(id)
       this.model.applyLeave(id, cause)
       throw error
@@ -215,9 +209,9 @@ class Admissions {
 
   /** Evicts `member`; where that fails, the failure is reported and the
    *  heartbeat evicts it again. */
-  async evictOrLater(member: Removed, cause: LeaveCause): Promise<void> {
+  async evictOrLater(store: RoomStore, member: Removed, cause: LeaveCause): Promise<void> {
     try {
-      await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
+      await evictMember(store, this.replica.incarnation, member, cause)
     } catch (error) {
       reportRoomError(error)
       this.replicaLease.evictLater(member.id)

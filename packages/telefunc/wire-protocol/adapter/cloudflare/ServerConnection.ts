@@ -13,7 +13,14 @@ import { viewedInvoke, type CallOptions, type Invoke, type Links, type LinkTarge
 import type { TelefuncExtensionStub } from './linkProtocol.js'
 import { SERVER_LEFT, type ServerHello } from './ConnectedServers.js'
 import { FIRST_PLACE, isUpTo, payloadBytes, type MissedMessages, type Place } from './KeptMessages.js'
-import { CallTimedOut, CLOUDFLARE_RETRY_WINDOW_MS, isAnswer, TransientRetry } from './transientRetry.js'
+import {
+  CallNotSent,
+  CallTimedOut,
+  CLOUDFLARE_RETRY_WINDOW_MS,
+  isAnswer,
+  notConnected,
+  TransientRetry,
+} from './transientRetry.js'
 
 // A session Durable Object's connection to an object it takes messages from. It tells the
 // object that this server is there, for as long as it is, and each write of what the
@@ -184,11 +191,12 @@ class ServerConnection {
     { tookBy, ...options }: CallOptions & { tookBy: (answer: T) => boolean },
   ): Promise<T> {
     const retry = new TransientRetry()
+    let sentOn: Opened | undefined
     for (;;) {
       const opened = this.current ?? this.open()
-      let sent = false
+      const previous = sentOn
       const writeWhenOpen = whenOpen(opened, (peer: TelefuncExtensionStub) => {
-        sent = true
+        sentOn = opened
         return write(peer, opened.name)
       })
       try {
@@ -199,10 +207,13 @@ class ServerConnection {
       } catch (error) {
         // The scope refused is another attempt's, which ended: the next connection opens without it.
         if (error instanceof ScopeRefused) continue
+        // A later pause says nothing about a write sent on an earlier connection.
+        if (!previous && error instanceof CallNotSent) throw error
+        if (!sentOn) throw notConnected(this.options.target.name, error)
         const reason = retry.reasonFor(error)
         const delay = retry.delayAfter(error)
         // A copy of a call the object didn't answer may still reach it, on this connection.
-        if (sent && !isAnswer(error)) this.broke(opened, error)
+        if (sentOn === opened && !isAnswer(error)) this.broke(opened, error)
         // Its page left: it isn't sent again, so it needs no connection.
         if (delay === null || attempt.state() === 'closed') throw reason
         await new Promise((resolve) => setTimeout(resolve, delay))
@@ -248,7 +259,13 @@ class ServerConnection {
   private windowNow(): TransientRetry {
     if (this.openedInWindow && this.windowOver()) this.retry = null
     if (this.retry === null) this.openedInWindow = false
-    this.retry ??= new TransientRetry()
+    this.retry ??= new TransientRetry(() => {
+      if (this.options.extension === null || !getBroadcastConfig().reconnectTimeout) return false
+      return this.wanted().some((attempt) => {
+        if (attempt.state() === 'establishing') return true
+        return attempt.state() === 'away' && !attempt.outlasted()
+      })
+    })
     return this.retry
   }
 

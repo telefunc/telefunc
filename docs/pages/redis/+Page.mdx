@@ -87,7 +87,7 @@ try {
   await Broadcast.publish('chat', { text: 'hello' })
 } catch (err) {
   if (!(err instanceof BackendError)) throw err
-  console.error(err.code, err.outcome, err.message)
+  console.error(err.code, err.message)
 }
 ```
 
@@ -98,9 +98,14 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-While Redis is disconnected or restarting, publishes and private messages (except `lossy` ones) wait until it is back, for up to `broadcast.reconnectTimeout` (one minute by default) after Telefunc notices the outage. If Redis comes back in time, subscribers receive what they missed once, in order, within the <Link href="/broadcast-config">memory limits</Link>. If one can't be sent again and Redis may have run it, it rejects with `outcome: 'may-have-run'`. Calls like `Room.get()` fail right away. A cut connection or a failover needs nothing from you. A Redis that restarts without persistence comes back without its rooms, so they close and `onClose()` runs.
+While Redis is disconnected or loading its data, room calls and reliable broadcasts wait up to
+`broadcast.reconnectTimeout` (one minute by default) for it to come back. Messages sent with
+`lossy: true` can be skipped. If Redis comes back in time, subscribers receive what they missed once, in order,
+within the <Link href="/broadcast-config">memory limits</Link>. A cut connection or a failover needs nothing
+from you. A Redis that restarts without persistence comes back without its rooms, so they close and `onClose()` runs.
 
-Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
+If a call waits too long, it rejects with a `BackendError`. If its message says a write may have gone through,
+check the current state before retrying. Repeating a publish or private send can deliver it twice.
 
 ## Subscriptions
 
