@@ -55,8 +55,10 @@ It also works after the telefunction returned: in a function you returned, a cha
 Room.allow(room, {
   join: true,
   publish: (from, message) => {
-    if (bannedUsers.has(from.identity)) throw Abort('banned') // Closes the room for this page
-    return Message.safeParse(message).success // false refuses only this message
+    // Closes the room for this page
+    if (bannedUsers.has(from.identity)) throw Abort('banned')
+    // false refuses only this message
+    return Message.safeParse(message).success
   },
 })
 ```

@@ -43,7 +43,8 @@ import { Kysely } from 'kysely'
 import { D1Dialect } from 'kysely-d1'
 import type { Database } from './types'
 
-const kysely = new Kysely<Database>({ dialect: new D1Dialect({ database: env.DB }) })
+const dialect = new D1Dialect({ database: env.DB })
+const kysely = new Kysely<Database>({ dialect })
 
 export const db = liveKysely(kysely, env.DB) // [!code highlight]
 ```

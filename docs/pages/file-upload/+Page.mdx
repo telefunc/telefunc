@@ -60,7 +60,9 @@ export async function onUploadWithProgress(
 
 import { onUploadWithProgress } from './FileUpload.telefunc'
 
-if (file) await onUploadWithProgress(file, (saved) => showProgress(saved, file.size))
+if (file) {
+  await onUploadWithProgress(file, (saved) => showProgress(saved, file.size))
+}
 ```
 
 ## Upload several files

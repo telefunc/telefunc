@@ -25,7 +25,9 @@ Wrap each request in <Link href="/provideTelefuncContext">`provideTelefuncContex
 // server.ts
 // Environment: server
 
-const response = await provideTelefuncContext({ user }, () => telefunc.serve({ request }))
+const response = await provideTelefuncContext({ user }, () =>
+  telefunc.serve({ request }),
+)
 ```
 
 See <Link href="/authentication">how to find the signed-in user in your framework</Link>.

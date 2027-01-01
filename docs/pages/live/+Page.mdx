@@ -205,7 +205,10 @@ export async function onLoadSidebar() {
   const mine = db.selectFrom('todos').where('userId', '=', user.id)
   const [items, count] = await Promise.all([
     mine.selectAll().limit(5).execute().live(),
-    mine.select((eb) => eb.fn.countAll().as('total')).executeTakeFirstOrThrow().live(),
+    mine
+      .select((eb) => eb.fn.countAll().as('total'))
+      .executeTakeFirstOrThrow()
+      .live(),
   ])
   return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
 }

@@ -42,7 +42,9 @@ import { createClient } from 'telefunc/client'
 import type { Telefunctions } from './server/telefunctions'
 
 // Replace 192.168.1.20 with your computer's address
-const api = createClient<Telefunctions>({ url: 'http://192.168.1.20:3000/_telefunc' })
+const api = createClient<Telefunctions>({
+  url: 'http://192.168.1.20:3000/_telefunc',
+})
 
 export default function App() {
   async function greet() {

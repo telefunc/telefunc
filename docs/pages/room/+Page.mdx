@@ -43,7 +43,7 @@ const room = await onGetLobby()
 room.subscribe(({ text }, { from }) => showMessage(from?.meta.name, text))
 
 const me = await room.join({ meta: { name: 'Alice' } })
-await me.publish({ text: 'hello' }) // Everyone sees "Alice: hello", including Alice
+await me.publish({ text: 'hello' }) // Everyone sees "Alice: hello", Alice too
 ```
 
 To only watch, subscribe without joining. To skip your own messages, join with `selfDelivery: false`.
@@ -109,12 +109,13 @@ import { getSignedInUser } from './getSignedInUser'
 
 type Member = { name: string }
 const Message = z.object({ text: z.string().min(1).max(500) })
+type Message = z.infer<typeof Message>
 
 export async function onJoinChat(roomId: string) {
   const user = getSignedInUser()
   if (!(await canRead(user, roomId))) throw Abort()
   const friends = await db.friends.of(user.id)
-  const room = await Room.getOrCreate<RoomMeta, Member, z.infer<typeof Message>>(roomId)
+  const room = await Room.getOrCreate<RoomMeta, Member, Message>(roomId)
   Room.allow(room, {
     presence: true,
     publish: (_from, message) => Message.safeParse(message).success,
@@ -160,7 +161,11 @@ Join on your server, as in `onJoinChat()`, and nobody can choose another `identi
 // Environment: server
 
 // The newest tab stays. With 'reject', the first one stays and you get null.
-const me = await room.join({ identity: user.id, meta: { name: user.name }, unique: 'replace' })
+const me = await room.join({
+  identity: user.id,
+  meta: { name: user.name },
+  unique: 'replace', // [!code highlight]
+})
 ```
 
 ### Do something after a message{#hooks}
@@ -212,7 +217,8 @@ import { getSignedInUser } from './getSignedInUser'
 export async function onAnnounceWinner(roomId: string, userId: string) {
   if (!isModerator(getSignedInUser())) throw Abort()
   await Room.publish(roomId, { text: 'The match is over.' })
-  await Room.send(roomId, { identity: userId }, { text: 'You won!' }) // All tabs of this user
+  // All tabs of this user
+  await Room.send(roomId, { identity: userId }, { text: 'You won!' })
 }
 ```
 
@@ -226,8 +232,13 @@ Give what changes all the time a track of its own. With `lossy: true`, someone w
 // Match.ts
 // Environment: client
 
-room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'ship' })
-onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
+room.subscribe((position, { from }) => {
+  moveShip(from.id, position)
+}, { track: 'ship' })
+
+onShipMove((position) => {
+  me.publish(position, { track: 'ship', lossy: true })
+})
 ```
 
 Only pages that subscribe to a track get its messages.
@@ -238,7 +249,8 @@ Only pages that subscribe to a track get its messages.
 // Match.ts
 // Environment: client
 
-await me.publish({ phase: 'voting' }, { retain: true }) // Also for everyone who subscribes later
+// Also for everyone who subscribes later
+await me.publish({ phase: 'voting' }, { retain: true })
 ```
 
 The room keeps the last one. On a track, it keeps the last one of each person who's still there.
@@ -254,7 +266,9 @@ Save each message before you allow it. With `tail: true`, the room holds new mes
 // Inside onJoinChat(), after the access check
 const Message = z.object({ id: z.uuid(), text: z.string().min(1).max(500) })
 type Message = z.infer<typeof Message>
-const room = await Room.getOrCreate<RoomMeta, Member, Message>(roomId, { tail: true })
+const room = await Room.getOrCreate<RoomMeta, Member, Message>(roomId, {
+  tail: true, // [!code highlight]
+})
 Room.allow(room, {
   publish: async (_from, message, { track }) => {
     const result = Message.safeParse(message)
@@ -298,7 +312,10 @@ import { getSignedInUser } from './getSignedInUser'
 export async function onRemove(roomId: string, userId: string) {
   if (!isModerator(getSignedInUser())) throw Abort()
   await db.bans.insert({ roomId, userId }) // Check it in canRead()
-  await Room.removeParticipant(roomId, { identity: userId, reason: 'Please be nice.' })
+  await Room.removeParticipant(roomId, {
+    identity: userId,
+    reason: 'Please be nice.',
+  })
 }
 ```
 
@@ -342,7 +359,10 @@ A room closes by itself 20 seconds after the last person is gone, and after 5 mi
 // Lobby.telefunc.ts
 // Environment: server
 
-const room = await Room.getOrCreate('lobby', { departureTimeout: Infinity, emptyTimeout: Infinity })
+const room = await Room.getOrCreate('lobby', {
+  departureTimeout: Infinity,
+  emptyTimeout: Infinity,
+})
 ```
 
 ## Several servers{#run-on-multiple-servers}
@@ -378,7 +398,9 @@ To encode only while someone is watching:
 // Video.ts
 // Environment: client
 
-const updateCamera = () => setCameraActive(me.demand.some(({ track }) => track === 'camera'))
+function updateCamera() {
+  setCameraActive(me.demand.some(({ track }) => track === 'camera'))
+}
 updateCamera()
 me.onChange(updateCamera)
 ```

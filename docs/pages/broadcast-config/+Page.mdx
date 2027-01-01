@@ -53,7 +53,9 @@ type BroadcastTransport = {
   sendBinary(key: string, payload: Uint8Array): Receipt | Promise<Receipt>
   listenBinary(key: string, onMessage: Listener<Uint8Array>): BroadcastUnsubscribe
 }
-type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Promise<void> }
+type BroadcastUnsubscribe =
+  | (() => void)
+  | { unsubscribe: () => void; opened: Promise<void> }
 ```
 
 - Forward each payload unchanged with the receipt that `send()` or `sendBinary()` returned. Increase `seq` by one per key across all servers, counting text and binary together. Telefunc treats a gap as a lost message. Set `timestamp` to a Unix timestamp in milliseconds.
