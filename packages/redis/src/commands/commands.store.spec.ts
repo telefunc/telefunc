@@ -3,7 +3,8 @@
 // runs in Docker; a machine without Docker skips them, as the Docker e2e tests do, and CI runs them.
 import { Redis } from 'ioredis'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { BackendError, Broadcast } from 'telefunc'
+import { Broadcast } from 'telefunc'
+import { NotRunError } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
 import { REDIS_COMMANDS, type RedisCommand } from './commands.js'
@@ -246,7 +247,7 @@ async function trial(
     return { failure: `${call.name}, ${fault.name}: ran and changed ${key}` }
   }
   const told = String(failure)
-  if (failure instanceof BackendError && diff.length === 0 && published === 0) return { refused: failure.message }
+  if (failure instanceof NotRunError && diff.length === 0 && published === 0) return { refused: failure.message }
   return {
     failure: `${call.name}, ${fault.name}: told ${told}; changed ${diff.slice(0, 3).join(', ') || 'nothing'}, published ${published}`,
   }
