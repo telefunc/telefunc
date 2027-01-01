@@ -70,7 +70,7 @@ async function makeHttpRequest(callContext: {
   let response: Response
   try {
     const fetch = callContext.fetch ?? globalThis.fetch
-    response = await fetch(requestUrl, {
+    const request = fetch(requestUrl, {
       method: 'POST',
       body: callContext.httpRequestBody,
       credentials: 'same-origin',
@@ -81,10 +81,9 @@ async function makeHttpRequest(callContext: {
       },
       signal: callContext.abort.signal,
     })
+    response = await callContext.abort.race(request)
   } catch (err) {
-    if (callContext.abort.signal.aborted) {
-      throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, undefined)
-    }
+    if (callContext.abort.signal.aborted) throw err
     throw new ConnectionError()
   }
 
@@ -120,8 +119,8 @@ async function makeHttpRequest(callContext: {
   }
 
   const call = formatTelefuncId(callContext)
+  const body = await readText(response, callContext.abort)
   if (status === STATUS_CODE_TOO_LARGE) {
-    const body = await response.text().catch(() => '')
     callContext.abort.controller.abort()
     if (!body.startsWith(STATUS_BODY_TOO_LARGE)) proxyLimit(call)
     assertUsage(
@@ -130,7 +129,6 @@ async function makeHttpRequest(callContext: {
     )
   }
 
-  const body = await readText(response, callContext.abort)
   if (status === STATUS_CODE_THROW_ABORT) {
     const parsed = parseResult(body, callContext, status)
     throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, parsed.ret)
