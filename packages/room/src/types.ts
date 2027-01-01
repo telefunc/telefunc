@@ -4,7 +4,10 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
-  JoinArguments,
+  GetOrCreateOptions,
+  OptionsArgument,
+  StateUpdate,
+  MetaUpdate,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -35,7 +38,8 @@ export type {
   RoomSnapshotView,
 }
 
-import type { ChannelPublishAck, ChannelPublishInfo, TELEFUNC_SHIELDS } from 'telefunc/__internal'
+import type { ChannelPublishInfo } from 'telefunc/client'
+import type { TELEFUNC_SHIELDS } from 'telefunc/__internal'
 
 /** Type-only shields, generated from `P`, `Pub` and `Pres` and enforced at server ingress. */
 type RoomShield<P, Pub, Pres> = {
@@ -69,11 +73,12 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
 
-/** A presence update: the presence's keys, where an optional one also takes `undefined`,
- *  which deletes it. */
-type PresenceUpdate<T> = {
+/** An optional key also takes `undefined` to delete it, even with exact optional properties. */
+type StateUpdate<T> = {
   readonly [K in keyof T]: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
 }
+/** A generic function can pass on a `Partial` of the metadata it was given or reads. */
+type MetaUpdate<T> = Partial<T | ReadonlyMeta<T> | StateUpdate<T>>
 
 /** A verified sender: a plain `{ id, meta, identity }`, or a live
  *  `RemoteParticipant`, which has the same fields. */
@@ -163,9 +168,16 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
 /** One membership by id, or all memberships of an app identity. */
 type ParticipantRef = { id: string } | { identity: string }
 
-type RoomOptions<M extends RoomMeta = RoomMeta> = {
-  /** Room metadata, visible to all observers. Default: `{}`. */
-  meta?: M
+type InitialMeta<M> = {
+  /** Metadata visible to all observers. Defaults to `{}` where no key is required. */
+  meta: M
+}
+type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
+type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
+
+type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, keyof RoomGetOptions>
+type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
+interface RoomSetup extends RoomGetOptions {
   /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
    *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
@@ -179,12 +191,8 @@ type RoomGetOptions = {
   tail?: boolean
 }
 
-type JoinMeta<P extends ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
-  meta: P
-}
 /** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
-type CommonJoinOptions<P extends ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
+type CommonJoinOptions<P extends ParticipantMeta> = MetaOption<P> & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -217,8 +225,6 @@ type UniqueJoinOptions<
    *  removes them, with the reason `'replaced'`. */
   unique: U
 }
-
-type JoinArguments<P extends ParticipantMeta> = {} extends P ? [options?: JoinOptions<P>] : [options: JoinOptions<P>]
 
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
@@ -340,7 +346,7 @@ type Room<
    *  keys is required. Returns your own participant handle. */
   join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
   join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
-  join(...args: JoinArguments<P>): Promise<LocalParticipant<P, Pub, Pres>>
+  join(...args: OptionsArgument<JoinOptions<P>>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
@@ -430,9 +436,9 @@ interface LocalParticipant<
   readonly isConnected: boolean
 
   /** Publish a message to the whole room. */
-  publish(data: Pub, options?: PublishOptions): Promise<ChannelPublishAck>
+  publish(data: Pub, options?: PublishOptions): Promise<ChannelPublishInfo>
   /** Publish binary, optionally on a named track with per-frame metadata. */
-  publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishAck>
+  publishBinary(data: Uint8Array, options?: BinaryPublishOptions): Promise<ChannelPublishInfo>
 
   /** Send privately; `{ ack: true }` waits for the reply the recipient's `listen()`
    *  callback returns, and resolves to it. */
@@ -456,7 +462,7 @@ interface LocalParticipant<
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
+  updateMeta(meta: MetaUpdate<P>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
@@ -465,7 +471,7 @@ interface LocalParticipant<
    *  you leave. Pass `null` to clear it. */
   setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
-  updatePresence(presence: PresenceUpdate<Pres>): void
+  updatePresence(presence: StateUpdate<Pres>): void
 
   leave(): Promise<void>
   /** You left: with `null` where you left or the room closed, `Abort` where your server removed

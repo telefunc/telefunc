@@ -13,8 +13,7 @@ const readableStreamReplacer: StreamingReplacerType<ReadableStreamRequestContrac
   replace: (value, context) => {
     // Before its channel opens: a stream that can't be read opens none.
     assertUsage(!value.locked, 'A ReadableStream given to a telefunction must be unlocked: nothing else may read it.')
-    const { metadata, close, abort } = context.sendStream(() => readableStreamReplacer.createProducer(value))
-    return { metadata, close, abort }
+    return context.sendStream(() => readableStreamReplacer.createProducer(value))
   },
   createProducer: (value) =>
     createStreamProducer(value, (chunk) => {

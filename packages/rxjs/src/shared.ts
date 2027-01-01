@@ -311,5 +311,8 @@ function channelEnds(channel: SubjectChannel | ObservableChannel) {
     abort(abortError: { abortValue: unknown }) {
       channel.abort(abortError.abortValue)
     },
+    onEnd(callback: () => void) {
+      channel.onClose(callback)
+    },
   }
 }

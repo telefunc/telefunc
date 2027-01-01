@@ -47,6 +47,10 @@ class MissedMarks {
   }
 
   private write(session: string, at: number): void {
-    this.sql.exec('INSERT OR REPLACE INTO telefunc_missed (session, at) VALUES (?, ?)', session, at)
+    this.sql.exec(
+      'INSERT INTO telefunc_missed (session, at) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET at = excluded.at',
+      session,
+      at,
+    )
   }
 }

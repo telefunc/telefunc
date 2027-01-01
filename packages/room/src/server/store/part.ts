@@ -38,7 +38,10 @@ const NEVER_HOSTED: PartRecord = { turn: 0, closes: 0, holder: null }
 
 function partRecordIn(raw: Uint8Array | undefined): PartRecord | null {
   if (raw === undefined) return null
-  return partRecordOf(fieldsOf(decodeRoomRecord(raw), "A part's record"))
+  const fields = fieldsOf(decodeRoomRecord(raw), "A part's record")
+  const record = partRecordOf(fields)
+  if (record.holder !== null) record.holder = { ...fieldsOf(fields.holder, "A part's holder"), ...record.holder }
+  return { ...fields, ...record }
 }
 
 type TakePartArgs = {
@@ -61,7 +64,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
     const record = partRecordIn(tx.cell(partCellKey(name))) ?? NEVER_HOSTED
-    const { holder, closing, asked } = record
+    const { holder, closing, refused, ...rest } = record
     if (closes !== null && closes < record.closes) return record
     if (closing !== undefined && closing > tx.now) return record
     const isHosted = holder !== null && closing === undefined
@@ -73,9 +76,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     // A failover may have lost closes that the taker knows of
     const closed = Math.max(record.closes, closes ?? 0)
     const turn = Math.max(record.turn, closed) + 1
-    const taken: PartRecord = { turn, closes: closed, holder: taker }
-    if (asked) taken.asked = asked
-    return partChanged(tx, name, taken)
+    return partChanged(tx, name, { ...rest, turn, closes: closed, holder: taker })
   },
 }
 
@@ -92,8 +93,8 @@ const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | n
   plan(tx, { name, claim, isGone }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record?.holder?.claim !== claim) return record
-    const { turn, closes, closing } = record
-    const released: PartRecord = { turn, closes, holder: null }
+    const { closing, asked, refused, ...rest } = record
+    const released: PartRecord = { ...rest, holder: null }
     if (isGone && closing !== undefined) released.closing = closing
     return partChanged(tx, name, released)
   },
@@ -105,8 +106,8 @@ const ASK_PART: RoomOperation<'askPart', { name: string }, PartRecord | null> = 
   plan(tx, { name }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record === null || record.holder === null || record.closing !== undefined || record.asked) return record
-    const { turn, closes, holder } = record
-    return partChanged(tx, name, { turn: turn + 1, closes, holder, asked: true })
+    const { refused, ...rest } = record
+    return partChanged(tx, name, { ...rest, turn: record.turn + 1, asked: true })
   },
 }
 
@@ -123,8 +124,8 @@ const ANSWER_PART: RoomOperation<'answerPart', AnswerPartArgs, PartRecord | null
   plan(tx, { name, claim, refused }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record?.holder?.claim !== claim || !record.asked) return record
-    const { turn, closes, holder } = record
-    const answered: PartRecord = { turn: turn + 1, closes, holder }
+    const { asked, ...rest } = record
+    const answered: PartRecord = { ...rest, turn: record.turn + 1 }
     if (refused !== null) answered.refused = refused
     return partChanged(tx, name, answered)
   },
@@ -137,8 +138,8 @@ const CLOSE_PART: RoomOperation<'closePart', { name: string }, PartRecord | null
   plan(tx, { name }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record === null) return null
-    const { turn, closes, holder, closing } = record
-    const closed: PartRecord = { turn: turn + 1, closes: closes + 1, holder }
+    const { turn, closes, holder, closing, asked, refused, ...rest } = record
+    const closed: PartRecord = { ...rest, turn: turn + 1, closes: closes + 1, holder }
     if (holder !== null) closed.closing = tx.now + PART_CLOSING_MS
     else if (closing !== undefined) closed.closing = closing
     return partChanged(tx, name, closed)
@@ -147,7 +148,7 @@ const CLOSE_PART: RoomOperation<'closePart', { name: string }, PartRecord | null
 
 function partChanged(tx: OperationTx, name: string, record: PartRecord): PartRecord {
   tx.write({ key: partCellKey(name), bytes: encodeRoomRecord(record) })
-  tx.commit(encodeRoomRecord({ __r: 'part', name, ...record }))
+  tx.commit(encodeRoomRecord({ __r: 'part', name, ...partRecordOf(record) }))
   return record
 }
 

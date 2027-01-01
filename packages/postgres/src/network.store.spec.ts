@@ -120,11 +120,18 @@ for (const { host, version } of stores) {
       )
       const route = { key: 'denied', kind: 'text' } as const
       await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
+      await admin.query('create table telefunc.migrations (id serial primary key, name text)')
+      await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
+      expect((await admin.query('select * from telefunc.migrations')).rows).toEqual([])
       await admin.query('drop schema telefunc cascade; create role "OrderService" login password \'test\'')
       await expect(backend(pool(host, 5432, 'OrderService')).publish(route, '')).rejects.toMatchObject({
         code: 'denied',
       })
       await admin.query('create schema telefunc authorization "OrderService"')
+      await admin.query(
+        'alter default privileges for role "OrderService" in schema telefunc grant select on tables to public',
+      )
+      await expect(backend(admin).publish(route, '')).rejects.toMatchObject({ code: 'denied' })
       const app = pool(host, 5432, 'OrderService')
       await backend(app).publish(route, 'ok')
       await backend(app).publish(route, 'again')

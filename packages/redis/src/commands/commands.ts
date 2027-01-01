@@ -38,7 +38,17 @@ import type {
 import { assert } from '../assert.js'
 import { scriptOf, type StoreScript } from '../connection/ioredis.js'
 import { keptMsMax, type Keep } from '../sending/KeepBudget.js'
-import { WORD, ID_BYTES, COMMIT_BYTES, ID_AT, PREV_AT, HEADER_BYTES, LANE, BROADCAST } from '../ordering/orderLayout.js'
+import {
+  WORD,
+  ID_BYTES,
+  COMMIT_BYTES,
+  ID_AT,
+  PREV_AT,
+  SIZE_AT,
+  HEADER_BYTES,
+  LANE,
+  BROADCAST,
+} from '../ordering/orderLayout.js'
 import type { OutgoingMessage } from '../ordering/messageId.js'
 import { bytes, bytesList, eachPair, eachTriple, json, list, number, text, texts, twoOf } from './replies.js'
 import {
@@ -266,14 +276,14 @@ end
 `
 
 // The ordering frame orderingFrame.ts reads: four u32 big-endian words, the commit's id
-// and its lane predecessor's, then the payload.
+// and its lane predecessor's, the header length, then the payload.
 const u64Words = (n: string) => `math.floor(${n} / 4294967296), ${n} % 4294967296`
 const REDIS_ORDERING_FRAME_LUA = `
 local function tf_u64(n)
   return struct.pack('>I4I4', ${u64Words('n')})
 end
 local function tf_ordering_frame(seq, ts, id, prev, payload)
-  return tf_u64(seq) .. tf_u64(ts) .. id .. prev .. payload
+  return tf_u64(seq) .. tf_u64(ts) .. id .. prev .. string.char(${HEADER_BYTES}) .. payload
 end
 `
 
@@ -294,19 +304,24 @@ const ORDER_RECORD_LUA = `
 local function tf_lane_order(raw)
   local no_id = string.rep('\\0', ${ID_BYTES})
   if not raw then return 0, no_id, ${NO_COMMIT_LUA}, 0, 0 end
-  if #raw ~= ${LANE.bytes} then return nil end
+  if #raw < ${LANE.bytes} then return nil end
   local place, id, reliable, kept_started, kept_bytes = struct.unpack('${LANE.format}', raw)
   if not (${countOk('place')}) or (place == 0) ~= (id == no_id) then return nil end
   return place, id, reliable, kept_started, kept_bytes
 end
 `
 
+// A later server may have appended fields. Keep them when writing the fields we know.
+const KEEP_ORDER_TAIL_LUA = 'if raw and #raw > #record then record = record .. string.sub(raw, #record + 1) end'
+
 // What COMMIT and an operation's control commit write alike: a lane's order record, its
 // frame's PUBLISH and the reply. The lane's local subscriptions awaiting the commit find
 // their fence token ahead of its frame, after a byte no frame starts with.
 const COMMIT_PRELUDE = `${REDIS_ORDERING_FRAME_LUA}${ORDER_RECORD_LUA}
-local function tf_order_record(place, id, reliable, kept_started, kept_bytes)
-  return struct.pack('${LANE.format}', place, id, reliable, kept_started, kept_bytes)
+local function tf_order_record(raw, place, id, reliable, kept_started, kept_bytes)
+  local record = struct.pack('${LANE.format}', place, id, reliable, kept_started, kept_bytes)
+  ${KEEP_ORDER_TAIL_LUA}
+  return record
 end
 local function tf_publish(channel, token, frame)
   if token ~= '' then frame = string.char(${REDIS_DELIVERY_FENCE_BYTE}) .. token .. frame end
@@ -409,7 +424,8 @@ for i = 2, #ARGV do wanted[ARGV[i]] = true end
 for i = #KEYS, 1, -1 do
   for _, frame in ipairs(redis.call('LRANGE', KEYS[i], 1, -1)) do
     if wanted[string.sub(frame, at + ${ID_AT + 1}, at + ${PREV_AT})] then
-      found[#found + 1] = string.sub(frame, at + 1, at + ${HEADER_BYTES})
+      local size = string.byte(frame, at + ${SIZE_AT + 1}) or 0
+      found[#found + 1] = string.sub(frame, at + 1, at + size)
     end
   end
 end
@@ -434,7 +450,7 @@ local text_reliable, binary_reliable = ${NO_COMMIT_LUA}, ${NO_COMMIT_LUA}
 local text_started, text_bytes, binary_started, binary_bytes = 0, 0, 0, 0
 ${heldCallLua('local raw', 'string', "'GET', KEYS[1]", 'KEYS[1]')}
 if raw then
-  if #raw ~= ${BROADCAST.bytes} then ${orderRefusal('KEYS[1]')} end
+  if #raw < ${BROADCAST.bytes} then ${orderRefusal('KEYS[1]')} end
   seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
     text_started, text_bytes, binary_started, binary_bytes = struct.unpack('${BROADCAST.format}', raw)
   if not (${countOk('seq')} and ${countOk('text')} and ${countOk('binary')} and seq >= text + binary
@@ -454,7 +470,7 @@ else
   if keep_ms ~= '' then binary_reliable = ${commitLua('binary')} end
 end
 local frame = struct.pack('>I4I4I4I4I4I4', ${u64Words('place')}, ${u64Words('seq')}, ${u64Words('now')})
-  .. ARGV[3] .. prev .. ARGV[1]
+  .. ARGV[3] .. prev .. string.char(${HEADER_BYTES}) .. ARGV[1]
 ${allowedCall("'SET', KEYS[1], ''")}
 ${allowedCall("'PUBLISH', KEYS[2], ''")}
 ${KEEP_LUA}
@@ -463,9 +479,10 @@ if ARGV[2] == 'text' then
 else
   binary_started, binary_bytes = kept_started, kept_bytes
 end
-redis.call('SET', KEYS[1],
-  struct.pack('${BROADCAST.format}', seq, text, binary, text_id, binary_id, text_reliable, binary_reliable,
-    text_started, text_bytes, binary_started, binary_bytes))
+local record = struct.pack('${BROADCAST.format}', seq, text, binary, text_id, binary_id,
+  text_reliable, binary_reliable, text_started, text_bytes, binary_started, binary_bytes)
+${KEEP_ORDER_TAIL_LUA}
+redis.call('SET', KEYS[1], record)
 redis.call('PUBLISH', KEYS[2], frame)
 return {seq, now}
 `
@@ -1154,7 +1171,7 @@ if retain then
 end
 ${KEEP_LUA}
 if keep_ms ~= '' then reliable = ${commitLua('seq')} end
-local record = tf_order_record(seq, id, reliable, kept_started, kept_bytes)
+local record = tf_order_record(raw_order, seq, id, reliable, kept_started, kept_bytes)
 if member_lane then
   redis.call('HSET', order_key, lane_key, record)
 else
@@ -1320,7 +1337,7 @@ if #plan.trackLanes > 0 then
 end
 for _, cell in ipairs(plan.expiring) do tf_allowed('SET', KEYS[cell[3]], '', 'PX', '1') end
 local commit_keys, commit_argv = plan.commit[1], plan.commit[2]
-local order_key, base, prev, reliable, kept_started, kept_bytes
+local order_key, raw_order, base, prev, reliable, kept_started, kept_bytes
 if commit_keys then
   order_key = KEYS[commit_keys]
   tf_allowed('SET', order_key, '')
@@ -1339,7 +1356,7 @@ for _, count in ipairs(plan.counts) do
   ${countableLua(OPERATION_KEY.cellValues, 'count[1]', 'delta')}
 end
 if commit_keys then
-  ${heldCallLua('local raw_order', 'string', "'GET', order_key", 'order_key')}
+  ${heldCallLua('raw_order', 'string', "'GET', order_key", 'order_key')}
   ${laneOrderLua('order_key')}
 end
 -- The keys the writes below reach that no command above read: the cell keys a write reaches unread, the members'
@@ -1411,7 +1428,7 @@ local commit = 'null'
 if commit_keys then
   local payload, token, id = ARGV[commit_argv], ARGV[commit_argv + 1], ARGV[commit_argv + 2]
   local seq = base + 1
-  redis.call('SET', order_key, tf_order_record(seq, id, reliable, kept_started, kept_bytes))
+  redis.call('SET', order_key, tf_order_record(raw_order, seq, id, reliable, kept_started, kept_bytes))
   redis.call('SADD', incarnation_keys_key, order_key)
   tf_publish(KEYS[commit_keys + 1], token, tf_ordering_frame(seq, now, id, prev, payload))
   commit = tf_accepted(seq, now)

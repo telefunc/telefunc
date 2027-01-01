@@ -10,7 +10,6 @@ import {
   CREDIT_MSG_WINDOW_MAX,
   UPGRADE_EARLY_BYTES,
   WIRE_RECV_BACKLOG_BASE_FRAMES,
-  WIRE_VERSION,
   WS_CLOSE_PAGE_LEFT,
 } from '../../../../packages/telefunc/wire-protocol/constants'
 import {
@@ -39,7 +38,7 @@ function closeWebSockets() {
 
 /** Opens a raw test WebSocket tracking texts, READY early bytes, upgrades committed, and attached indexes. */
 async function openWebSocket() {
-  const url = new URL(`/_telefunc?_telefunc=ws&wire=${WIRE_VERSION}`, getServerUrl())
+  const url = new URL('/_telefunc?_telefunc=ws&wire=9', getServerUrl())
   url.protocol = 'ws:'
   const ws = new globalThis.WebSocket(url)
   webSockets.add(ws)
@@ -79,7 +78,7 @@ const OVER_BACKLOG = WIRE_RECV_BACKLOG_BASE_FRAMES + 2 * CREDIT_MSG_WINDOW_MAX +
 
 /** Attaches `onChannelPair()`'s two channels at indexes 0 and 1 on a raw test WebSocket. */
 async function openChannelPair() {
-  const call = await fetch(`${getServerUrl()}/_telefunc`, {
+  const call = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/pages/channel/MaxMemory.telefunc.ts', name: 'onChannelPair', args: [] }),

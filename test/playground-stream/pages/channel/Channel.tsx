@@ -20,7 +20,15 @@ import { LossySends, LossyFromPage, initialLossySendsState, type LossySendsState
 import { ChannelsQueued, AcksWaiting, initialSendsPastMemoryState, type SendsPastMemoryState } from './SendsPastMemory'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Abort as TelefuncAbort, abort, ChannelOverflowError, close, createClient, withContext } from 'telefunc/client'
+import {
+  Abort as TelefuncAbort,
+  abort,
+  ChannelOverflowError,
+  close,
+  createClient,
+  NetworkError,
+  withContext,
+} from 'telefunc/client'
 import {
   onChannelInit,
   onChannelAbortTest,
@@ -86,6 +94,8 @@ import {
   onChannelLateOpenAbort,
 } from './Channel.telefunc'
 
+type CountedEnd = { message: string; isChannel?: boolean; needsReload?: boolean }
+
 declare global {
   interface Window {
     /** The across-flip row's publish of `bytes`, and its send once the page took the new wire. */
@@ -109,8 +119,8 @@ declare global {
     ) => Promise<{ id: string } | { ended: string }>
     /** Sends `msg` on the channel `openCounted()` opened as `name`: its answer, or the message the send failed with. */
     sendCounted?: (msg: string, name?: string) => Promise<string>
-    /** How the channel `openCounted()` opened as `name` ended: the message it ended with. */
-    countedEnd?: (name?: string) => Promise<string>
+    /** How the channel `openCounted()` opened as `name` ended. */
+    countedEnd?: (name?: string) => Promise<CountedEnd>
     /** How many messages of the binary burst row arrived so far. */
     burstReceived?: number
   }
@@ -560,7 +570,7 @@ function ChannelDemo() {
     }
     const counted = new Map<
       string,
-      { channel: { send(msg: string, options: { ack: true }): Promise<string> }; end: Promise<string> }
+      { channel: { send(msg: string, options: { ack: true }): Promise<string> }; end: Promise<CountedEnd> }
     >()
     window.openCounted = async (
       transports,
@@ -569,13 +579,20 @@ function ChannelDemo() {
       const context = { connectionKey, ...(transports ? { transports } : {}) }
       const open = client ? api.onChannelCounted : onChannelCounted
       const { id, channel } = await openChannel(withContext(open, { channel: context }))
-      const end = new Promise<string>((resolve) =>
-        channel.onClose((err) => resolve(err instanceof Error ? err.message : String(err))),
+      const end = new Promise<CountedEnd>((resolve) =>
+        channel.onClose((err) => {
+          if (err instanceof NetworkError) {
+            const { message, isChannel, needsReload } = err
+            resolve({ message, isChannel, needsReload })
+          } else {
+            resolve({ message: err?.message ?? String(err) })
+          }
+        }),
       )
       counted.set(name, { channel, end })
       return Promise.race([
         new Promise<{ id: string }>((resolve) => channel.onOpen(() => resolve({ id }))),
-        end.then((ended) => ({ ended })),
+        end.then(({ message }) => ({ ended: message })),
       ])
     }
     window.sendCounted = (msg, name = '') =>

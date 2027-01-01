@@ -10,10 +10,10 @@ import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config as serverConfig } from 'telefunc'
 import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
-import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
+import { Abort, NetworkError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { REFETCH_WINDOW } from '../live/refetcher.js'
@@ -327,7 +327,7 @@ describe('a Live in the browser', () => {
     const calledAt: number[] = []
     const failing = async () => {
       calledAt.push(performance.now())
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.callAgain = failing
     state.write()
@@ -377,7 +377,7 @@ describe('a Live in the browser', () => {
     const calledAt: number[] = []
     const failing = async () => {
       calledAt.push(performance.now())
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.callAgain = failing
     state.write()
@@ -398,6 +398,10 @@ describe('a Live in the browser', () => {
   })
 
   it("makes the call waiting to be made again, and no other, when writes come while the server can't be reached", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
@@ -407,21 +411,23 @@ describe('a Live in the browser', () => {
       calledAt.push(performance.now())
       if (calledAt.length > 1) return call()
       await failing.promise
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.write()
-    await vi.waitFor(() => expect(calledAt).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(REFETCH_WINDOW)
+    expect(calledAt).toHaveLength(1)
     // While the first call runs, then while the call waits to be made again: as to other tables the value was derived
     // from.
     state.write()
     const failedAt = performance.now()
     failing.resolve()
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)
     state.write()
-    await vi.waitFor(() => expect(live.data).toBe(3))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(live.data).toBe(3)
     expect(calledAt).toHaveLength(2)
     expect(at(calledAt, 1) - failedAt).toBeGreaterThanOrEqual(atLeast(500))
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)
     expect(calledAt).toHaveLength(2)
   })
 
@@ -444,7 +450,7 @@ describe('a Live in the browser', () => {
     const live = call()
     live.onChange(() => {})
     state.callAgain = async () => {
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.write()
     await vi.waitFor(() => expect(state.signals).toHaveLength(1))

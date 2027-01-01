@@ -16,11 +16,11 @@ const STATE_MAX_LENGTH = 4096
 function caretsOf(json: string): Caret[] {
   const values: unknown = JSON.parse(json)
   if (!Array.isArray(values)) return []
-  return values.filter(isCaret)
+  return values.filter(isCaret).map(([me, clientID, state]) => [me, clientID, state])
 }
 
 function isCaret(value: unknown): value is Caret {
-  if (!Array.isArray(value) || value.length !== 3) return false
+  if (!Array.isArray(value) || value.length < 3) return false
   const [me, clientID, state] = value
   if (typeof me !== 'string' || !Number.isSafeInteger(clientID) || clientID < 0) return false
   return state === null || (typeof state === 'string' && state.length <= STATE_MAX_LENGTH)
