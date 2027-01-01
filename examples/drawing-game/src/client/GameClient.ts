@@ -91,6 +91,7 @@ class GameClient {
 
   /** Shows on this page at once, and is sent in small batches. */
   draw(shape: Shape): void {
+    if (shape.type === 'fill' && this.sketch.fills >= LIMITS.fillsPerDrawing) return
     this.sketch.add({ ...shape, turn: this.sketch.turn })
     addMark(this.unsent, shape)
     this.sending ??= setTimeout(() => this.sendMarks(), SEND_EVERY_MS)
