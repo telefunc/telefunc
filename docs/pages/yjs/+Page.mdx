@@ -21,11 +21,12 @@ Everyone who opens the same `name` in the same <Link href="/room">room</Link> ge
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort()
+  const user = getSignedInUser()
+  if (!(await canOpen(user, docId))) throw Abort()
   const room = await Room.getOrCreate(`doc:${docId}`)
   const doc = await Doc.open({ room, name: 'text' })
   Doc.allow(doc, { edit: true })
@@ -35,7 +36,7 @@ export async function onOpenDoc(docId: string) {
 
 ## 3. Edit it on your page
 
-You get a Yjs `Y.Doc`. For example, to edit its text with CodeMirror:
+To edit the returned `Y.Doc` with CodeMirror:
 
 ```bash
 npm install @codemirror/view y-codemirror.next
@@ -70,7 +71,7 @@ When you close the editor, call `editor.destroy()` and `await doc.leave()` to se
 
 ## Save the document
 
-Without storage, the document can disappear once everyone leaves. To keep it, pass `load` and `save` to `Doc.open()`:
+Without `load` and `save`, the document is gone once everyone has left:
 
 ```ts
 // Editor.telefunc.ts
@@ -103,7 +104,7 @@ export async function onOpenDoc(docId: string) {
   Room.allow(room, { publish: true, presence: true })
   const me = await room.join({
     identity: user.id,
-    meta: { name: user.name, color: user.color },
+    meta: { name: user.name, color: colorFor(user.id) },
   })
   return { room, me, doc }
 }
@@ -143,11 +144,13 @@ const extensions = [
 
 ## Decide who may read and edit{#control-who-can-edit}
 
-A page can read what you return. It can edit only if you allow it. To check access while the document is open, pass functions:
+A page can read what you return, and edit it only if you allow it. Pass functions to check again while the document is open:
 
 ```ts
 // Editor.telefunc.ts
 // Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
 
 Doc.allow(doc, {
   read: () => canOpen(user, docId),
@@ -157,7 +160,7 @@ Doc.allow(doc, {
 
 Your server checks `read` before sending changes and `edit` before applying them. If `read` returns `false`, the document closes on that page. Throwing <Link href="/Abort#close-everything">`Abort(reason)`</Link> in either rule closes everything the telefunction returned to that page.
 
-If `edit` refuses a change or it's <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes it:
+If `edit` refuses a change or an individual edit is <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes it:
 
 ```ts
 // Editor.ts
@@ -168,9 +171,9 @@ doc.onError(() => toast('Your last changes were undone'))
 
 ### Moderate what people write
 
-Read `after` to see what the document would look like with the edit. For example, check TipTap's XML in your `edit` rule:
+In your `edit` rule, `after` is the document with the change in it:
 
-```ts
+```ts ts-only
 // Editor.telefunc.ts
 // Environment: server
 
@@ -201,10 +204,15 @@ For the board, open each card in the board's room:
 // Board.telefunc.ts
 // Environment: server
 
+import { Room } from '@telefunc/room'
+import { Doc } from '@telefunc/yjs'
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
 export async function onOpenCard(cardId: string) {
-  const { user } = getContext()
+  const user = getSignedInUser()
   const { boardId } = await db.cards.get(cardId)
-  if (!user || !(await canOpen(user, boardId))) throw Abort()
+  if (!(await canOpen(user, boardId))) throw Abort()
   const room = await Room.getOrCreate(`board:${boardId}`)
   const doc = await Doc.open({ room, name: `card:${cardId}` })
   Doc.allow(doc, { edit: await canEdit(user, boardId) })
@@ -215,6 +223,8 @@ export async function onOpenCard(cardId: string) {
 ```ts
 // Board.ts
 // Environment: client
+
+import { onOpenCard } from './Board.telefunc'
 
 const { doc } = await onOpenCard('42')
 showEditor(doc, me)

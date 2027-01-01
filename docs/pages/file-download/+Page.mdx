@@ -70,11 +70,13 @@ playVideo(file)
 
 ## Download several files
 
-Return files and downloads together, even inside objects or arrays. You can track and cancel each download separately:
+You can track and cancel each download separately, even in an object or array:
 
 ```ts ts-only
 // Album.ts
 // Environment: client
+
+import { onDownloadAlbum } from './Album.telefunc'
 
 const { cover, songs } = await onDownloadAlbum()
 showCover(cover) // A File

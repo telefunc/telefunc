@@ -47,9 +47,9 @@ const stack = [
   {
     title: 'Server',
     tools: [
-      { name: 'Hono', href: '/start/object?runtime=Node#own-server', icon: iconHono },
+      { name: 'Hono', href: '/start/object#own-server', icon: iconHono },
       { name: 'NestJS', href: '/nestjs', icon: iconNest },
-      { name: 'Node.js', href: '/start/object?runtime=Node#own-server', icon: iconNode },
+      { name: 'Node.js', href: '/start/object#own-server', icon: iconNode },
       { name: 'Bun', href: '/Telefunc#runtimes', icon: iconBun },
       { name: 'Deno', href: '/Telefunc#runtimes', icon: iconDeno },
       { name: 'Cloudflare Workers', href: '/stream/cloudflare', icon: iconCloudflare },

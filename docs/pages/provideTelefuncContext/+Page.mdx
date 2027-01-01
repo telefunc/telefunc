@@ -2,26 +2,10 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-A call from the browser gets its context from <Link href="/Telefunc">`telefunc.serve()`</Link>. When you call a telefunction yourself, on your server or in a test, give it one:
-
-```ts
-// render.ts
-// Environment: server
-
-import { provideTelefuncContext } from 'telefunc'
-import { onLoad } from './TodoList.telefunc'
-
-const todos = await provideTelefuncContext({ user }, () => onLoad())
-```
-
-Everything inside the function gets that context from <Link href="/getContext">`getContext()`</Link>. You get back what the function returns.
-
-## Middleware
-
-Wrap your request handler once. Calls from the browser and calls you make while rendering a page can then share the same context:
+Give your telefunctions what they need to know about a request, such as the signed-in user. Wrap your request handler once:
 
 ```ts ts-only
-// server/index.ts
+// server.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
@@ -30,6 +14,23 @@ async function middleware(request: Request, next: () => Promise<Response>) {
   const user = await getUser(request.headers)
   return provideTelefuncContext({ user }, next)
 }
+```
+
+Calls from the browser and calls you make while rendering a page both get it from <Link href="/getContext">`getContext()`</Link>. See <Link href="/authentication#2-hand-it-to-your-functions">where the handler is in your framework</Link>.
+
+## For one call{#middleware}
+
+When you call a telefunction yourself, for example in a test:
+
+```ts
+// render.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
+import { onLoad } from './TodoList.telefunc'
+
+const todos = await provideTelefuncContext({ user }, () => onLoad())
 ```
 
 > If you pass `context` to `telefunc.serve()` or nest another `provideTelefuncContext()`, the inner context adds to the outer one and overrides matching keys.

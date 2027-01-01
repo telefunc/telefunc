@@ -112,8 +112,8 @@ live.onChange(() => show(live.data))`,
     },
     server: {
       code: `export async function onLoad() {
-  const rows = db.select().from(orders)
-  return await rows.live()
+  const count = db.$count(orders, eq(orders.day, today))
+  return await count.live()
 }`,
       lights: [starts, [2, 1.35, 1.6], [2, 2.85, 3.1], [2, 4.35, 4.6]],
     },
@@ -135,7 +135,7 @@ await me.publish({ text: 'Ship it!' })`,
       code: `export async function onChat() {
   const room = await Room.getOrCreate(id)
   Room.allow(room, { publish: true })
-  const me = await room.join({ meta: user })
+  const me = await room.join({ meta: { name: user.name } })
   return { room, me }
 }`,
       lights: [starts, [3, 1.3, 1.5], [4, 1.5, 1.7]],

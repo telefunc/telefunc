@@ -14,7 +14,7 @@ If your server loses its connection to the store, room calls wait up to <Link hr
 |---|---|
 | `Room.create(id, options?)` | Create a room. Throws if it exists. |
 | `Room.get(id, { tail? }?)` | Get a room by ID, or `null` if it doesn't exist. |
-| `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
+| `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
 | `Room.join(room, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
 | `Room.host(room, run)` | Run `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the remote participant. |
@@ -51,7 +51,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 
 To stop listening, call the function you get back. To remove several listeners together, pass `{ signal: controller.signal }` after each callback and call `controller.abort()`.
 
-Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
+Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`.
 
 For `onClose()` and all `onLeave()` callbacks, `err` is `null` on a normal close or departure. Removing a participant gives them an `Abort` with the reason in `err.abortValue` (`'replaced'` for `unique: 'replace'`). Removing the page's last participant closes its view with that error.
 
@@ -132,8 +132,8 @@ These work with `me.publish()` and `me.publishBinary()`:
 
 To record or encode something only while someone is watching, read `me.demand`:
 
-```js
-// Video.js
+```ts
+// Video.ts
 // Environment: client
 
 const updateCamera = () => setCameraActive(me.demand.some(({ track }) => track === 'camera'))
@@ -166,7 +166,7 @@ Viewers who fall behind skip to the latest frame, and new ones start with the la
 
 ## Load messages without a gap{#tail}
 
-With `tail: true`, the room holds messages sent without a track while your telefunction <Link href="/room#keep-the-chat-history">loads the history</Link>.
+With `tail: true`, the room holds messages sent without a track while your telefunction <Link href="/room#keep-the-chat-history">loads the history</Link>:
 
 ```ts
 // Chat.telefunc.ts
@@ -179,10 +179,10 @@ Return the room within 60 seconds. The page then has another 60 seconds to call 
 
 ## Timeouts
 
-A room closes on its own once nobody has it open. Change how long it waits:
+A room closes by itself once nobody has it open. Change how long it waits:
 
 ```ts
-// /server/index.ts
+// server.ts
 // Environment: server
 
 import { roomConfig } from '@telefunc/room'

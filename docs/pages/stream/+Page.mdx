@@ -58,7 +58,7 @@ export async function onSubscribe(onHeadline: (text: string) => void) {
 
 import { onSubscribe } from './News.telefunc'
 
-const unsubscribe = await onSubscribe(text => showHeadline(text))
+const unsubscribe = await onSubscribe((text) => showHeadline(text))
 stopButton.onclick = () => unsubscribe()
 ```
 

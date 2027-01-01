@@ -12,7 +12,7 @@ What the page gets from `const todos = await onLoad()`:
 |---|---|
 | `todos.data` | The latest result |
 | `todos.onChange(cb)` | Calls you after each update, and when `isConnected` or `isClosed` changes |
-| `todos.onStale(cb)` | Calls you once when the result may be out of date, to refetch it yourself. Use it or `onChange()`, not both |
+| `todos.onStale(cb)` | Calls you once when the result may be out of date, to refetch it yourself. Use it in place of `onChange()` |
 | `todos.onClose(cb)` | Tells you why the query ended: `cb(err)`, with `null` after `close()` |
 | `todos.onDisconnect(cb)` / `todos.onReconnect(cb)` | The page lost its connection or got it back |
 | `todos.isConnected` | Whether updates arrive right now |

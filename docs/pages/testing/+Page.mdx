@@ -3,22 +3,20 @@ import { Link } from '@gemstack/docpress'
 Telefunctions are plain functions. You can import and call them in a test without starting a server:
 
 ```ts
-// Welcome.telefunc.test.ts
+// Greeting.telefunc.test.ts
 // Environment: server
 
 import { expect, test } from 'vitest'
-import { onHello } from './Welcome.telefunc'
+import { onGreet } from './Greeting.telefunc'
 
 test('greets the visitor', async () => {
-  expect(await onHello('Eve')).toBe('Welcome, Eve')
+  expect(await onGreet({ name: 'Eve' })).toBe('Welcome to Telefunc, Eve.')
 })
 ```
 
 ## Provide context{#providing-context}
 
-If your function calls <Link href="/getContext">`getContext()`</Link>, set the context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
-
-Check that <Link href="/permissions#getcontext-wrapping">`onLoad()`</Link> refuses the call when nobody is signed in.
+Use <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link> to choose who's signed in. Here, nobody is:
 
 ```ts
 // TodoList.telefunc.test.ts

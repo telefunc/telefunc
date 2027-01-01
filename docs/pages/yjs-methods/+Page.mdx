@@ -10,7 +10,7 @@ On your server, from `@telefunc/yjs`:
 
 | Method | What it does |
 |---|---|
-| `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
+| `Doc.open({ room, name, load?, save? })` | Opens a document. Pass `load` and `save` together. Telefunc groups nearby edits into one `save`. |
 | `Doc.allow(doc, { read?, edit? })` | Sets the rules for reading and editing. By default, the page can only read. |
 | `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
 

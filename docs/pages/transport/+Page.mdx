@@ -2,9 +2,9 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-A plain call takes one HTTP request. For <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>, you can choose how they travel. Start with the defaults:
+These are the defaults for <Link href="/stream">streams</Link> and <Link href="/channel">channels</Link>:
 
-```js
+```ts
 // main.ts
 // Environment: client
 
@@ -14,7 +14,7 @@ config.stream.transport = 'binary-inline' // Stream in the HTTP response
 config.channel.transports = ['sse', 'ws'] // Start on SSE and upgrade to WebSocket
 ```
 
-Set this in <Link href="/config#in-the-browser">the code that runs on every page</Link>.
+A plain call takes one HTTP request. Change these settings in <Link href="/config#in-the-browser">code that runs on every page</Link>.
 
 > A <Link href="/createClient">`createClient()`</Link> client doesn't read these. Set them <Link href="#for-one-call">for each call</Link>.
 
@@ -60,7 +60,7 @@ config.channel.allowedOrigins = ['https://app.example.com']
 
 Use <Link href="/withContext">`withContext()`</Link>:
 
-```js
+```ts
 // AiChat.ts
 // Environment: client
 
@@ -71,7 +71,7 @@ const ask = withContext(onAsk, {
   stream: { transport: 'channel' },
   channel: { transports: ['ws'] },
 })
-for await (const words of ask('Tell me a joke')) show(words)
+for await (const words of ask('Tell me a joke')) appendText(words)
 ```
 
 ## See also

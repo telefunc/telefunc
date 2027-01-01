@@ -8,17 +8,17 @@ Call the functions you pass to <Link href="/Telefunc">`new Telefunc({ telefuncti
 ## Setup
 
 ```ts ts-only
-// api.ts
+// src/api.ts
 // Environment: server & client
 
 import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './server/telefunctions'
+import type { Telefunctions } from '../server/telefunctions'
 
 export const api = createClient<Telefunctions>()
 ```
 
 ```ts ts-only
-// TodoList.ts
+// src/TodoList.ts
 // Environment: client
 
 import { api } from './api'
@@ -40,7 +40,7 @@ For the server setup, see <Link href="/start/object" />. If your apps need diffe
 ## Options
 
 ```ts ts-only
-// api.ts
+// src/api.ts
 // Environment: server & client
 
 export const api = createClient<Telefunctions>({
@@ -72,8 +72,8 @@ Share `api` with your server and pass it to `new Telefunc()`:
 
 import { Telefunc } from 'telefunc/node'
 import { provideTelefuncContext } from 'telefunc'
-import { api } from '../api'
-import { telefunctions } from './telefunctions'
+import { api } from '../src/api'
+import { telefunctions } from './telefunctions.ts'
 
 const telefunc = new Telefunc({ telefunctions, client: api })
 ```
@@ -134,17 +134,12 @@ Set up the binding in `wrangler.jsonc`:
 
 ## Several clients{#several-servers}
 
-Create one client per server. Each has its own URL, headers and `fetch`. You can also serve two sets of telefunctions on the same server. Route each path to its own <Link href="/Telefunc">`Telefunc` instance</Link>:
+Create one for each server. One server can also answer both, with a <Link href="/Telefunc">`Telefunc` instance</Link> for each path:
 
 ```ts ts-only
-// api.ts
+// src/api.ts
 // Environment: client
 
 export const shop = createClient<ShopFunctions>({ url: '/shop' })
 export const billing = createClient<BillingFunctions>({ url: '/billing' })
 ```
-
-## See also
-
-- <Link href="/Telefunc" />
-- <Link href="/provideTelefuncContext" />

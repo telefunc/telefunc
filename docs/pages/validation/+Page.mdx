@@ -1,6 +1,6 @@
 import { Link } from '@gemstack/docpress'
 
-With <Link href="/shield#typescript-automatic">Telefunc's Vite or Next.js plugin</Link>, `onNewTodo(text: string)` rejects a number. For a rule such as "not empty", add a [Zod](https://zod.dev) schema.
+With <Link href="/shield#typescript-automatic">Telefunc's Vite or Next.js plugin</Link>, `onNewTodo(text: string)` rejects a number. For a rule such as "not empty", add a [Zod](https://zod.dev) schema:
 
 ```ts ts-only
 // Text.ts
@@ -25,7 +25,7 @@ export const onNewTodo = shield(Text, async (text) => {
 })
 ```
 
-An empty text is refused before your function runs.
+Telefunc's <Link href="/shield#typescript-automatic">automatic checks</Link> catch a number where you expect a string. The schema also rejects empty text before your function runs.
 
 ## Show the message in your form{#show-the-message-in-your-form}
 
@@ -34,6 +34,9 @@ Use the same schema on the page:
 ```ts ts-only
 // TodoList.ts
 // Environment: client
+
+import { Text } from './Text'
+import { onNewTodo } from './TodoList.telefunc'
 
 const result = Text.safeParse(input.value)
 if (result.success) await onNewTodo(result.data)
@@ -68,27 +71,7 @@ if (!result.success) {
 }
 ```
 
-## A check that needs your database{#a-check-that-only-your-server-can-do}
-
-Only your server knows if a name is taken. Add that check to the schema there:
-
-```ts ts-only
-// SignUp.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { User } from './User'
-
-const NewUser = User.extend({
-  name: User.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
-})
-
-export const onSignUp = shield(NewUser, async (user) => {
-  await db.users.insert(user)
-})
-```
-
-The page gets the message in a <Link href="/shield#validation-errors">`ShieldValidationError`</Link>. You can also <Link href="/error-handling#expected-errors">return it</Link>.
+If a name is already taken, only your server knows. <Link href="/error-handling#expected-errors">Return it</Link>.
 
 For other schema libraries, or none, see <Link href="/shield" />.
 

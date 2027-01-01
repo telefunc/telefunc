@@ -139,7 +139,7 @@ async function handler(request: Request) {
 export { handler as GET, handler as POST }
 ```
 
-> The Next.js plugin forwards calls from `/_telefunc` to `/api/telefunc`. You don't need to configure the client.
+> The Next.js plugin forwards `/_telefunc` to `/api/telefunc`.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -298,7 +298,7 @@ export default defineEventHandler((event) => {
 npm install telefunc
 ```
 
-```ts
+```ts ts-only
 // vite.config.ts
 
 import solid from '@solidjs/vite-plugin'
@@ -405,35 +405,31 @@ export default { fetch: app.fetch }
 npm install telefunc zod
 ```
 
-No server yet? Run `ng add @angular/ssr` first. Render your pages in the browser:
+If you don't have a server yet, run `ng add @angular/ssr` first.
 
 <AngularRoutes />
 :::
 
 :::Choice{id="Analog"}
-Install Telefunc and Nitro 3:
+Use [Nitro](https://nitro.build) 3:
 
 ```shell
 npm install telefunc nitro
 ```
-
-Add Telefunc and import `nitro` from `nitro/vite`:
 
 ```ts ts-only
 // vite.config.ts
 
 import analog from '@analogjs/platform'
 import angular from '@analogjs/vite-plugin-angular'
-import { nitro } from 'nitro/vite' // [!code highlight]
-import { telefunc } from 'telefunc/vite' // [!code ++]
+import { nitro } from 'nitro/vite' // [!code ++:2]
+import { telefunc } from 'telefunc/vite'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [telefunc(), analog(), angular(), nitro()], // [!code ++]
 })
 ```
-
-Handle calls in a server middleware:
 
 ```ts ts-only
 // src/server/middleware/telefunc.ts
@@ -449,7 +445,6 @@ export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
 :::
 
 :::Choice{id="Vite"}
-Install Telefunc and [Nitro](https://nitro.build).
 
 ```shell
 npm install telefunc nitro
@@ -457,7 +452,7 @@ npm install telefunc nitro
 
 <ViteConfig />
 
-> The plugin handles calls in Vite's dev and preview servers and loads each `.telefunc.ts` file on demand. Use Nitro for production.
+For production, use [Nitro](https://nitro.build):
 
 ```ts ts-only
 // server.ts
@@ -500,7 +495,7 @@ export async function onNewTodo(text: string) {
 :::
 
 :::Choice{id="SvelteKit"}
-> Your `.telefunc.ts` file stays on the server even outside `$lib/server`. You can keep it next to your component.
+> A `.telefunc.ts` file stays on the server even next to your component, outside `$lib/server`.
 :::
 
 ## 4. Call it from your component{#3-call-it-from-your-component}

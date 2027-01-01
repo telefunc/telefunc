@@ -6,38 +6,24 @@ A browser can send any ID, so check in your function who's calling and what they
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onDeleteTodo(id: number) {
-  const { user } = getContext()
+  const user = getSignedInUser()
   const todo = await db.todos.get(id)
-  if (!user || !todo) throw Abort()
-  if (todo.userId !== user.id && !user.isAdmin) throw Abort()
-
+  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
   await db.todos.delete(id)
 }
 ```
 
-<Link href="/Abort">`throw Abort()`</Link> stops the call, and the browser gets an error without details. <Link href="/authentication#2-hand-it-to-your-functions">Pass `user` with each request</Link>.
+<Link href="/Abort">`throw Abort()`</Link> stops the call, and the browser gets an error without details.
 
 ## Share a permission check across functions{#getcontext-wrapping}
 
-Put the check into a function of its own:
+<Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> refuses everyone who isn't signed in. Call it first in each function:
 
-```ts ts-only
-// getSignedInUser.ts
-// Environment: server
-
-import { Abort, getContext } from 'telefunc'
-
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  return user
-}
-```
-
-```ts ts-only
+```ts
 // TodoList.telefunc.ts
 // Environment: server
 
@@ -51,11 +37,10 @@ export async function onLoad() {
 
 ## Tell the page why{#tell-the-page-why}
 
-The value you pass to `Abort()` reaches the browser. <Link href="/onAbort">Handle it once for all your calls</Link>.
-
+Pass a value, such as `throw Abort('signed-out')`. It reaches the browser, where you can <Link href="/onAbort">handle it once for all your calls</Link>.
 
 ## Streams, rooms and documents{#streams-rooms-and-documents}
 
-Check before you return a stream, a channel or a live query. For a room or a document, also say what each person can do in it, with <Link href="/room#decide-what-people-can-do">`Room.allow()`</Link> and <Link href="/yjs">`Doc.allow()`</Link>.
+Check before you return a stream, a channel or a live query. For a room or a document, also say what each person can do in it, with <Link href="/room#decide-what-people-can-do">`Room.allow()`</Link> and <Link href="/yjs#control-who-can-edit">`Doc.allow()`</Link>.
 
 Next, <Link href="/validation">check what people type</Link>.

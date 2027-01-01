@@ -2,10 +2,10 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-Handle all calls your server refuses with <Link href="/Abort">`throw Abort()`</Link> in one place. For example, send people to the login page:
+Handle all calls your server refuses with <Link href="/Abort">`throw Abort()`</Link> in one place:
 
 ```ts
-// onAbort.ts
+// main.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'
@@ -15,7 +15,7 @@ onAbort((err) => {
 })
 ```
 
-`abortValue` is what you passed to `throw Abort('signed-out')` on the server. Import the file where your app starts.
+`abortValue` is what you passed to `throw Abort('signed-out')` on the server.
 
 If the page cancels a pending call, `onAbort()` gets `undefined` as the `abortValue`. Other errors don't trigger the hook. See <Link href="/error-handling" />.
 

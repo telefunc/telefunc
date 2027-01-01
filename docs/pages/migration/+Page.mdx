@@ -30,13 +30,16 @@ If you use them, update Node.js to 22.12, Vite to 8, Next.js to 16.5 and React t
 In `.telefunc.js` files, wrap each function that takes arguments:
 
 ```js
-// todos.telefunc.js
+// TodoList.telefunc.js
 // Environment: server
 
+import { shield } from 'telefunc'
+
+const t = shield.type
 shield(onRename, [t.number, t.string]) // [!code --]
 export async function onRename(id, text) { // [!code --]
 export const onRename = shield(t.number, t.string, async (id, text) => { // [!code ++]
-  await renameTodo(id, text)
+  await db.todos.update(id, { text })
 } // [!code --]
 }) // [!code ++]
 ```

@@ -4,7 +4,7 @@ Look up the signed-in user once per request and read it in any telefunction with
 
 ## 1. Find the user
 
-Use your app's session. For example, with [Better Auth](https://better-auth.com/docs/installation):
+Read your app's session, here with [Better Auth](https://better-auth.com/docs/installation):
 
 ```ts ts-only
 // auth.ts
@@ -61,11 +61,12 @@ const telefuncMiddleware = createMiddleware().server(async ({ request, next }) =
 :::
 
 :::Choice{id="React Router"}
-```ts ts-only
+```tsx ts-only
 // app/root.tsx
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
+import type { Route } from './+types/root'
 import { getUser } from './auth'
 
 export const middleware: Route.MiddlewareFunction[] = [
@@ -150,7 +151,6 @@ export const onRequest = defineMiddleware(async ({ request }, next) => {
 :::
 
 :::Choice{id="Vike"}
-Add this before your `/_telefunc` route:
 
 ```ts
 // +server.ts
@@ -159,6 +159,7 @@ Add this before your `/_telefunc` route:
 import { provideTelefuncContext } from 'telefunc'
 import { getUser } from './pages/index/auth'
 
+// Before the /_telefunc route
 app.use('*', async (c, next) => {
   const user = await getUser(c.req.raw.headers)
   return provideTelefuncContext({ user }, next) // [!code highlight]
@@ -167,7 +168,6 @@ app.use('*', async (c, next) => {
 :::
 
 :::Choice{id="Angular"}
-Update the `app.use()` handler:
 
 ```ts ts-only
 // src/server.ts
@@ -224,7 +224,7 @@ export default {
 
 ## 3. Use it in your functions
 
-Declare <Link href="/getContext#typescript">the type of `user`</Link> once in your app. If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
+Declare <Link href="/getContext#typescript">the type of `user`</Link> once in your app:
 
 ```ts ts-only
 // getSignedInUser.ts
@@ -239,14 +239,14 @@ export function getSignedInUser() {
 }
 ```
 
-See <Link href="/permissions#getcontext-wrapping">how to use `getSignedInUser()` in your telefunctions</Link>.
+Use this helper to <Link href="/Abort">refuse signed-out calls</Link> in <Link href="/permissions#getcontext-wrapping">your telefunctions</Link>.
 
 ## 4. Send signed-out users to the login page{#sign-people-in}
 
-Better Auth sets the session cookie on its own route. Use <Link href="/onAbort">`onAbort()`</Link> to handle signed-out calls in one place:
+Handle signed-out calls in one place with <Link href="/onAbort">`onAbort()`</Link>:
 
-```ts ts-only
-// onAbort.ts
+```ts
+// main.ts
 // Environment: client
 
 import { onAbort } from 'telefunc/client'

@@ -12,7 +12,7 @@ npm install telefunc
 
 ## 2. Write your telefunctions{#telefunctions}
 
-Say you have an `OrdersService`. Register it in your module:
+Register `OrdersService` in your module:
 
 ```ts ts-only
 // server/src/app.module.ts
@@ -21,13 +21,13 @@ Say you have an `OrdersService`. Register it in your module:
 import { OrdersService } from './orders.service.js'
 
 @Module({
-  // ...
+  /* ... */
   providers: [AppService, OrdersService], // [!code highlight]
 })
 export class AppModule {}
 ```
 
-Put <Link href="/authentication">`auth.ts` and `getSignedInUser.ts`</Link> in `server/src/` and pass `OrdersService` to your telefunctions.
+Put <Link href="/authentication">`auth.ts` and `getSignedInUser.ts`</Link> in `server/src/` and pass `OrdersService` to your telefunctions:
 
 ```ts ts-only
 // server/src/telefunctions.ts
@@ -51,7 +51,7 @@ export type Telefunctions = ReturnType<typeof createTelefunctions>
 
 ## 3. Add the middleware{#middleware}
 
-With NestJS's default Express adapter, add this after `NestFactory.create()` and before `app.listen()`.
+With NestJS's default Express adapter, add this after `NestFactory.create()` and before `app.listen()`:
 
 ```ts ts-only
 // server/src/main.ts
@@ -82,7 +82,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
 
 ## 4. Call them from your frontend{#client}
 
-Build your NestJS app to generate the types in `server/dist`. By default <Link href="/createClient">`createClient()`</Link> calls `/_telefunc` on the page's own server. In development, proxy that path to NestJS (including WebSocket connections).
+Build your NestJS app, and import the types from `server/dist`:
 
 ```ts ts-only
 // client/src/orders.ts

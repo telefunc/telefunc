@@ -19,11 +19,13 @@ try {
 
 ## Hear about bugs{#bugs}
 
-Your server logs the error of a function that crashes. The browser only learns that something went wrong, so nothing private leaks. To send the error to Sentry, for example, use <Link href="/onBug">`onBug()`</Link>:
+Your server logs a crash, and the browser learns no details. To send it to Sentry, for example, use <Link href="/onBug">`onBug()`</Link>:
 
-```ts ts-only
+```ts
+// server.ts
 // Environment: server
 
+import * as Sentry from '@sentry/node'
 import { onBug } from 'telefunc'
 
 onBug((err) => Sentry.captureException(err))
@@ -33,7 +35,7 @@ onBug((err) => Sentry.captureException(err))
 
 TypeScript knows the type of what you return, but not of what you throw:
 
-```ts
+```ts ts-only
 // SignUp.telefunc.ts
 // Environment: server
 

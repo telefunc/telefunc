@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Call your telefunction in your framework's data loader. The HTML then contains the first result.
+Call your telefunction in the data loader to include the first result in the HTML.
 
 <Tabs choice={'frameworks'} hide={['Vite']} />
 
@@ -27,7 +27,7 @@ const { data: todos } = await useAsyncData('todos', () => onLoad())
 :::
 
 :::Choice{id="Solid"}
-```ts
+```tsx
 // src/TodoList.tsx
 // Environment: server & client
 
@@ -39,7 +39,7 @@ const todos = createMemo(() => onLoad())
 :::
 
 :::Choice{id="TanStack Start"}
-```ts
+```tsx
 // src/routes/index.tsx
 // Environment: server & client
 
@@ -76,7 +76,7 @@ const todos = await onLoad()
 :::
 
 :::Choice{id="React Router"}
-```ts
+```tsx
 // app/routes/home.tsx
 // Environment: server
 
@@ -87,7 +87,7 @@ export const loader = () => onLoad()
 :::
 
 :::Choice{id="Next.js"}
-```ts
+```tsx
 // app/page.tsx
 // Environment: server
 
@@ -99,6 +99,18 @@ const todos = await onLoad()
 :::
 
 :::Choice{id="Angular"}
+Switch the route from <Link href="/start">client rendering</Link> to server rendering:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Server }, // [!code highlight]
+]
+```
+
 ```ts
 // src/app/TodoList.ts
 // Environment: server & client
@@ -126,7 +138,7 @@ new Telefunc({ telefunctions, client: api }) // [!code highlight]
 :::
 
 :::Choice{id="Analog"}
-```ts
+```tsx
 // src/app/TodoList.ts
 // Environment: server & client
 
@@ -141,7 +153,7 @@ export class TodoList {
 
 ## Live queries
 
-With [TanStack Query's server rendering](https://tanstack.com/query/latest/docs/framework/react/guides/ssr), use <Link href="/live#tanstack-query">`watch()`</Link>. The server renders the rows, and the browser keeps them up to date:
+With [TanStack Query's server rendering](https://tanstack.com/query/latest/docs/framework/react/guides/ssr), <Link href="/live#tanstack-query">`watch()`</Link> keeps the rendered rows up to date in the browser:
 
 ```ts
 // TodoList.tsx
@@ -152,7 +164,7 @@ import { watch } from '@telefunc/live/tanstack-query'
 import { onLoad } from './TodoList.telefunc'
 
 const { data: todos } = useSuspenseQuery({
-  queryKey: ['todos'],
+  queryKey: ['todos', userId],
   queryFn: watch(onLoad), // [!code highlight]
 })
 ```
@@ -175,7 +187,7 @@ const { data: todos } = useQuery({
 
 Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>. In a Next.js Server Component, pass the user with the call:
 
-```ts ts-only
+```tsx ts-only
 // app/page.tsx
 // Environment: server
 
@@ -190,12 +202,10 @@ const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code h
 
 ## Pre-rendered pages{#pre-rendering}
 
-Pre-render only content that's the same for everyone. Angular and Analog pre-render by default:
+Pre-render only content that's the same for everyone. Analog pre-renders by default, so turn it off for the others:
 
 ```ts ts-only
-// Angular: src/app/app.routes.server.ts
-export const serverRoutes: ServerRoute[] = [{ path: '**', renderMode: RenderMode.Server }]
+// vite.config.ts
 
-// Analog: vite.config.ts
 analog({ prerender: { routes: [] } })
 ```

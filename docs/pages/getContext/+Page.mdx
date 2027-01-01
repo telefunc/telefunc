@@ -12,7 +12,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onLoad() {
   const { user } = getContext()
-  if (!user) throw Abort()
+  if (!user) throw Abort('signed-out')
   return await db.todos.list({ userId: user.id })
 }
 ```
@@ -22,7 +22,7 @@ export async function onLoad() {
 Wrap each request in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
 ```ts ts-only
-// server/index.ts
+// server.ts
 // Environment: server
 
 const response = await provideTelefuncContext({ user }, () => telefunc.serve({ request }))
@@ -36,11 +36,12 @@ Declare the context once, and it's typed everywhere:
 
 ```ts ts-only
 // TelefuncContext.d.ts
+import type { getUser } from './auth'
 
 declare global {
   namespace Telefunc {
     interface Context {
-      user: null | { id: string }
+      user: Awaited<ReturnType<typeof getUser>>
     }
   }
 }
@@ -60,7 +61,7 @@ Outside a call or <Link href="/provideTelefuncContext">`provideTelefuncContext()
 
 ## Calls your server makes{#server-calls}
 
-Your server calls a telefunction itself while it renders a page, or in a test. Give that call its context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
+For server rendering or tests, wrap the call in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
 ```ts ts-only
 // render.ts
@@ -83,7 +84,7 @@ const todos = await provideTelefuncContext({ user }, () => onLoad())
 
 ## `close()`
 
-Close everything the telefunction returned to this page: rooms, documents, channels, streams and functions. You can call it at any time, also long after the telefunction returned:
+Close everything the telefunction returned to this page, at any time:
 
 ```ts ts-only
 // Auction.telefunc.ts
@@ -110,7 +111,7 @@ Other pages stay connected. To close a room for everyone, use <Link href="/room-
 
 ## `abort()`
 
-You can stop a call from anywhere on your server. The page gets the same error as with <Link href="/Abort">`throw Abort(value)`</Link>:
+You can stop a call from anywhere on your server:
 
 ```ts ts-only
 // Auction.telefunc.ts

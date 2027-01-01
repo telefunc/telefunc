@@ -48,7 +48,7 @@ await me.publish({ text: 'hello' }) // Everyone sees "Alice: hello", including A
 
 To only watch, subscribe without joining.
 
-Telefunc <Link href="/shield">checks</Link> what the page sends against these types. Here, nobody can join without a `name`.
+With the Vite or Next.js plugin, Telefunc <Link href="/shield#typescript-automatic">checks</Link> what the page sends against these types. Here, nobody can join without a `name`.
 
 ## Show who's here
 
@@ -99,12 +99,13 @@ Check <Link href="/permissions">who can see the room</Link> before you return it
 // Chat.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onJoinChat(roomId: string) {
-  const { user } = getContext()
-  if (!user || !(await canRead(user, roomId))) throw Abort()
+  const user = getSignedInUser()
+  if (!(await canRead(user, roomId))) throw Abort()
   const room = await Room.getOrCreate(roomId)
   Room.allow(room, { publish: (_from, message) => !isSpam(message) })
   const me = await room.join({ identity: user.id, meta: { name: user.name } })
@@ -139,11 +140,12 @@ If nobody answers in time, `send()` throws a <Link href="/errors#roomerror">`Roo
 // Announcements.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onAnnounceWinner(roomId: string, userId: string) {
-  if (!isModerator(getContext().user)) throw Abort()
+  if (!isModerator(getSignedInUser())) throw Abort()
   await Room.publish(roomId, { text: 'The match is over.' })
   await Room.send(roomId, { identity: userId }, { text: 'You won!' })
 }
@@ -153,12 +155,16 @@ The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`.
 
 ## Keep the chat history
 
-After the access check in `onJoinChat()`, save each message before you allow it. Use <Link href="/room-methods#tail">`tail: true`</Link> to hold messages while you load the history:
+After the access check in `onJoinChat()`, use <Link href="/room-methods#tail">`tail: true`</Link> to hold messages while you load the history:
 
 ```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
+import { Room, type RoomMeta } from '@telefunc/room'
+
+// Inside onJoinChat(), after the access check
+type Member = { name: string }
 type ChatMessage = { id: string; text: string }
 const room = await Room.getOrCreate<RoomMeta, Member, ChatMessage>(roomId, { tail: true })
 Room.allow(room, {
@@ -173,13 +179,15 @@ const me = await room.join({ identity: user.id, meta: { name: user.name } })
 return { room, me, history }
 ```
 
-Use the lobby's `RoomMeta` and `Member` types. Here, `isChatMessage()` checks the message and narrows its type to `ChatMessage`.
+`isChatMessage()` is your own check that the message has an `id` and a `text`.
 
 A message can be in the history and arrive live, so show each ID only once:
 
 ```ts
 // Chat.ts
 // Environment: client
+
+import { onJoinChat } from './Chat.telefunc'
 
 const { room, me, history } = await onJoinChat('general')
 history.forEach(showMessageOnce)
@@ -196,11 +204,12 @@ await me.publish({ id: crypto.randomUUID(), text: 'hello' })
 // Moderation.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onRemove(roomId: string, userId: string) {
-  if (!isModerator(getContext().user)) throw Abort()
+  if (!isModerator(getSignedInUser())) throw Abort()
   await db.bans.insert({ roomId, userId }) // Check it in canRead()
   await Room.removeParticipant(roomId, { identity: userId, reason: 'Please be nice.' })
 }

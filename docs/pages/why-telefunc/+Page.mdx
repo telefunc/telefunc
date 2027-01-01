@@ -47,7 +47,7 @@ When a phone loses its connection for a few seconds in a tunnel, it gets what it
 
 <WithPicture picture={checked}>
 
-Anyone can open the browser's console and call your functions with whatever they like. An agent forgets that now and then, and so do people.
+Anyone can call your functions from the browser console.
 
 By default, Telefunc's plugin rejects `42` for `text: string` before your function runs. In a room or a document, no page can write until you allow it.
 
@@ -96,11 +96,11 @@ You write a function on your server, import it in the browser, and call it:
 // Environment: server
 
 import { getSignedInUser } from './getSignedInUser'
-import { db } from './prisma/db'
+import { Todo } from './prisma/db'
 
 export async function onNewTodo(text: string) {
   const user = getSignedInUser()
-  return await db.orm.public.Todo.create({ userId: user.id, text })
+  return await Todo.create({ userId: user.id, text })
 }
 ```
 

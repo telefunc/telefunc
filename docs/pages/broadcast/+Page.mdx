@@ -10,7 +10,7 @@ Here's a public chat:
 
 import { BroadcastChannel } from 'telefunc'
 
-export async function onJoinChat() {
+export async function onOpenChat() {
   return new BroadcastChannel<string>({ key: 'chat:lobby' })
 }
 ```
@@ -19,9 +19,9 @@ export async function onJoinChat() {
 // Chat.ts
 // Environment: client
 
-import { onJoinChat } from './Chat.telefunc'
+import { onOpenChat } from './Chat.telefunc'
 
-const chat = await onJoinChat()
+const chat = await onOpenChat()
 chat.subscribe((text) => showMessage(text))
 sendButton.onclick = () => chat.publish(input.value)
 ```
@@ -77,7 +77,7 @@ stockFeed.on('price', ({ symbol, price }) => {
 
 ## Several servers
 
-To reach the pages on all your servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. <Link href="/stream/cloudflare#rooms-and-broadcasts">Cloudflare Workers</Link> need neither.
+With <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> and a store, a message reaches the pages on all your servers. Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. <Link href="/stream/cloudflare#rooms-and-broadcasts">Cloudflare Workers</Link> need neither.
 
 ## See also
 

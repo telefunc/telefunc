@@ -20,7 +20,7 @@ Put this file in `server/`.
 
 ## 2. Create the client{#client}
 
-Give <Link href="/createClient">`createClient()`</Link> the type of your functions. With `import type`, your server code stays on the server.
+Use `import type` with <Link href="/createClient">`createClient()`</Link> to keep server code out of the browser:
 
 ```ts ts-only
 // src/api.ts
@@ -34,9 +34,13 @@ export const api = createClient<Telefunctions>()
 
 ## 3. Serve them{#serve}
 
-Already have a server? Use the handler for <Link href="/start#set-it-up">your framework</Link>. Skip the Telefunc plugin, import `telefunctions` from `server/telefunctions.ts` and pass it to `new Telefunc({ telefunctions })`.
+In <Link href="/start#set-it-up">your framework's handler</Link>, skip the plugin and import `telefunctions` from `server/telefunctions.ts`:
 
-> In Next.js, pass `{ url: '/api/telefunc' }` to `createClient()` to match your route. In a Server Component, call `telefunctions.onLoad()` directly.
+```ts
+const telefunc = new Telefunc({ telefunctions })
+```
+
+> In Next.js, set `url: '/api/telefunc'` in `createClient()` to match the route. Call `telefunctions.onLoad()` directly in a Server Component.
 
 ### On a server of your own{#own-server}
 
@@ -48,7 +52,7 @@ See <Link href="/Telefunc#runtimes">the setup for Express, Bun, Deno and Cloudfl
 
 ### Connect your dev server{#proxy}
 
-If your frontend runs on a different port, forward `/_telefunc` to port 3000. With Vite, add a proxy to your config.
+If your frontend runs on another port, proxy `/_telefunc` to port 3000:
 
 ```ts
 // vite.config.ts
@@ -63,7 +67,7 @@ export default defineConfig({
 })
 ```
 
-With Angular CLI, put the same proxy in `proxy.conf.json` and start your app with `ng serve --proxy-config proxy.conf.json`.
+With Angular CLI, put the proxy in `proxy.conf.json` and start with `ng serve --proxy-config proxy.conf.json`:
 
 ```json
 {
@@ -92,7 +96,6 @@ render(todos) // Buy milk, Buy bread
 | Export `onLoad` from `TodoList.telefunc.ts` | Add `onLoad` to `telefunctions` |
 | `onNewTodo(text: string)` | `onNewTodo: shield(z.string(), async (text) => { /* ... */ })` |
 | `await onNewTodo(text)` | `await api.onNewTodo(text)` |
-
 
 ## Add-on packages
 

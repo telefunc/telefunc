@@ -10,7 +10,7 @@ Use Redis to share <Link href="/room">rooms</Link>, <Link href="/broadcast">broa
 npm install @telefunc/redis ioredis
 ```
 
-Connect every server to the same Redis (version 5 or later). Call `installRedis()` in your server entry before you use Broadcast or Room:
+In each server entry, connect to the same Redis (5 or later) before using Broadcast or Room:
 
 ```ts
 // server.ts
@@ -30,7 +30,7 @@ You can pass your existing [ioredis](https://github.com/redis/ioredis) client to
 
 ## Share Redis with another app
 
-Give your app its own prefix for both keys and channels. The default is `tf:`.
+Give your app its own prefix for keys and channels (default `tf:`):
 
 ```ts
 // server.ts
@@ -71,7 +71,7 @@ installRedis(redis)
 
 ## A Redis user of its own{#a-redis-user-of-its-own}
 
-On Redis 7 or later, create a user with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule. Use your prefix in place of `tf:`.
+On Redis 7 or later, create a user with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule. Use your prefix in place of `tf:`:
 
 ```bash
 redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +rpush +rpushx +lindex +llen +lrange +rename +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +zremrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +client\|id +client\|kill +cluster\|slots +cluster\|info +asking

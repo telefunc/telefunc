@@ -2,23 +2,23 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: client.
 
-Give one call an `AbortSignal`, extra headers or another URL.
+Give one call an `AbortSignal`, extra headers or another URL:
 
-```js
-// AiChat.js
+```ts
+// AiChat.ts
 // Environment: client
 
-import { onAsk } from './AiChat.telefunc'
 import { withContext } from 'telefunc/client'
+import { onAsk } from './AiChat.telefunc'
 
 const controller = new AbortController()
 stopButton.onclick = () => controller.abort()
 
 const ask = withContext(onAsk, { signal: controller.signal })
-for await (const words of ask('Tell me a joke')) show(words)
+for await (const words of ask('Tell me a joke')) appendText(words)
 ```
 
-You call `ask()` like `onAsk()`. The settings apply only to calls you make through `ask()`.
+Only calls through `ask()` use these settings.
 
 ## Options
 

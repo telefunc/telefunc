@@ -4,6 +4,7 @@ Your `.telefunc.ts` files should only export functions:
 
 ```ts ts-only
 // components/NewsletterForm.telefunc.ts
+// Environment: server
 
 // A function: right
 export async function onNewSubscription(email: string) {
@@ -21,10 +22,9 @@ Telefunc expects each export in a `.telefunc.ts` file to be callable from the br
 
 ## Solution
 
-Move non-function exports outside your `.telefunc.ts` file:
-
 ```ts ts-only
 // components/NewsletterForm.telefunc.ts
+// Environment: server
 
 import { isValidEmail } from './NewsletterForm/validation' // [!code ++]
 
@@ -37,6 +37,7 @@ export async function onNewSubscription(email: string) {
 <FileAdded>
 ```ts ts-only
 // components/NewsletterForm/validation.ts
+// Environment: server & client
 
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```

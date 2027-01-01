@@ -7,8 +7,6 @@ Five small programs, each with a mistake. Fix one, alone or together: everyone i
 
 ## How it's made
 
-One function on the server returns everything the page needs:
-
 | What you see | What the function returns | Package |
 |---|---|---|
 | Code that several people write | A Yjs document that pages can edit | <Link href="/yjs">`@telefunc/yjs`</Link> |
@@ -67,9 +65,9 @@ function openDoc(room: PeopleRoom, name: DocName) {
 
 ### Connect the editor
 
-The editor is [CodeMirror](https://codemirror.net). Its Yjs plugin takes the document and the cursors as they are:
+Pass the document and cursors to [CodeMirror](https://codemirror.net)'s Yjs plugin:
 
-```ts ts-only
+```tsx ts-only
 // src/Editor.tsx
 // Environment: client
 
@@ -78,7 +76,7 @@ const { me, doc } = await api.openRoom({ roomId, visitorKey, name })
 const extension = yCollab(doc.getText(problemId), doc.awareness(me))
 ```
 
-The snippets are shortened. The full code is in <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.
+Excerpts from <RepoLink path="/examples/pair-programming" />. Anyone can open this demo, so its server also limits how fast and how much people write.
 
 ### Where the code runs
 

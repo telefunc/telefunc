@@ -17,7 +17,7 @@ const steps = [
   {
     isServer: true,
     title: 'Telefunc checks the arguments, and runs your function',
-    code: 'return await db.orm.public.Todo.create({ userId: user.id, text })',
+    code: 'return await Todo.create({ userId: user.id, text })',
   },
   {
     isServer: true,

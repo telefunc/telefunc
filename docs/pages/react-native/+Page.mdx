@@ -31,7 +31,7 @@ Serve them with Node.js and Hono.
 
 ## 3. Call them from your app
 
-Connect your phone and computer to the same network. Replace `192.168.1.20` with your computer's address.
+Connect your phone and computer to the same network:
 
 ```tsx ts-only
 // App.tsx
@@ -41,6 +41,7 @@ import { Alert, Button } from 'react-native'
 import { createClient } from 'telefunc/client'
 import type { Telefunctions } from './server/telefunctions'
 
+// Replace 192.168.1.20 with your computer's address
 const api = createClient<Telefunctions>({ url: 'http://192.168.1.20:3000/_telefunc' })
 
 export default function App() {
@@ -52,7 +53,7 @@ export default function App() {
 }
 ```
 
-In a second terminal, start Expo and scan the QR code with Expo Go.
+In a second terminal, start Expo and scan the QR code with Expo Go:
 
 ```shell
 npx expo start

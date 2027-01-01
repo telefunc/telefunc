@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Use `throw Abort()` to stop a call when the user lacks permission. You can tell the page why:
+When someone lacks permission, use `throw Abort()` to refuse the call:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -23,7 +23,7 @@ To tell the user something they can fix, such as "This name is taken", return it
 
 ## Read the value in the browser
 
-`throw Abort()` works without a value. With one, you find it on the error:
+If you pass a value to `Abort()`, you can read it from the error:
 
 ```ts ts-only
 // TodoList.ts
@@ -45,13 +45,13 @@ To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`
 
 ## Close what a page has open{#close-everything}
 
-`Abort` works the same after the telefunction has returned. Throw it in a function you returned, in a channel's `listen()`, in a stream, or in a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link>, and everything the telefunction returned to that page closes:
+It also works after the telefunction returned: in a function you returned, a channel's `listen()`, a stream, or a rule of <Link href="/room">`Room.allow()`</Link> or <Link href="/yjs">`Doc.allow()`</Link>. Everything the telefunction returned to that page closes:
 
 ```ts ts-only
 // Chat.telefunc.ts
 // Environment: server
 
-// Inside onOpenChat(), after checking who signed in
+// Inside onJoinChat(), after checking who signed in
 Room.allow(room, {
   join: true,
   publish: async (from, message) => {

@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Broadcast works on one server out of the box. With <Link href="/stream/scale">several servers</Link>, choose how long each can stay disconnected from <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> and still catch up:
+With <Link href="/stream/scale">several servers</Link>, set how long each can disconnect and still catch up:
 
 ```ts
 // server.ts
@@ -18,8 +18,8 @@ config.broadcast.reconnectTimeout = 120_000 // Keep up to two minutes of message
 | Setting | Default | What it limits |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long to keep messages and let room calls wait (ms) |
-| `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
-| `maxKeyMemory` | `'4m'` | Memory per key |
+| `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per Durable Object on Cloudflare (capped at `'32m'` there) |
+| `maxKeyMemory` | `'4m'` | Memory per broadcast key, counted separately for text and binary messages, or per room message stream |
 
 </div>
 
@@ -31,7 +31,7 @@ When your server reconnects in time, it receives the messages still available wi
 
 If your server can't recover a missed message, the affected room or broadcast channel on that server closes with a `NetworkError`. For a room, `room.onClose()` receives the error.
 
-For `Broadcast.subscribe()`, Telefunc logs the loss by default. To refresh your data, use `onDeliveryLost`. It receives the `key` and the `reason`:
+For `Broadcast.subscribe()`, Telefunc logs it. To refresh your data, use `onDeliveryLost`, which gets the `key` and the `reason`:
 
 ```ts
 // server.ts
@@ -42,7 +42,7 @@ config.broadcast.onDeliveryLost = ({ key }) => refresh(key)
 
 ## Custom transports{#custom-transports}
 
-To use your own broker for <Link href="/broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare to work across servers.
+To use your own broker for <Link href="/broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare to work across servers:
 
 ```ts ts-only
 type Receipt = { seq: number; timestamp: number }

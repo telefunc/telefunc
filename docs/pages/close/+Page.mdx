@@ -9,12 +9,12 @@ Use `close()` to end a stream early, for example when someone leaves a chat:
 // Environment: client
 
 import { close } from 'telefunc/client'
-import { onChat } from './Chat.telefunc'
+import { onOpenChat } from './Chat.telefunc'
 
-const chat = onChat()
+const chat = onOpenChat()
 leaveButton.onclick = () => close(chat)
 const channel = await chat
-channel.listen((message) => showMessage(message))
+channel.subscribe((text) => showMessage(text))
 ```
 
 ## When to close
@@ -27,7 +27,7 @@ Use `close()` to let pending messages arrive, or `abort()` to stop immediately.
 
 ### `close()`
 
-Pass the call itself, as in `close(chat)` above. Telefunc waits for the response and closes the resources in it, including those in plain objects and arrays. You can also pass the result or a single resource.
+Pass the call, its result, or only one thing from it. Telefunc waits for the response and closes what's in it:
 
 ```ts ts-only
 // Board.ts
@@ -42,7 +42,7 @@ await close(board.notes) // Only the document
 
 ### `abort()`
 
-To stop at once, pass the call itself. If it's still pending, it rejects with an `Abort` error. If it already returned, what you're still reading from it rejects:
+To stop at once, pass the call itself. It rejects with an `Abort`, and so does what you still read from it:
 
 ```ts ts-only
 // Dashboard.ts

@@ -56,7 +56,7 @@ const created = await api.onCreateUser({ name: 'Alice' })
 
 ## Who's allowed{#permissions}
 
-Call <Link href="/authentication">`getSignedInUser()`</Link> first in each protected function.
+Call <Link href="/authentication">`getSignedInUser()`</Link> first in each protected function:
 
 ```ts ts-only
 // telefunctions.ts
@@ -65,7 +65,7 @@ Call <Link href="/authentication">`getSignedInUser()`</Link> first in each prote
 import { getSignedInUser } from './getSignedInUser'
 
 export const telefunctions = {
-  // ...
+  /* ... */
   onCreateUser: shield(z.object({ name: z.string() }), async (user) => {
     getSignedInUser() // Throws Abort('signed-out') if you're signed out
     return createUser(user.name)
@@ -75,7 +75,7 @@ export const telefunctions = {
 
 ## Your subscriptions{#subscriptions}
 
-You can keep your generator. Get its `signal` from <Link href="/getContext">`getContext()`</Link>.
+Keep your generator and get its `signal` from <Link href="/getContext">`getContext()`</Link>:
 
 ```ts ts-only
 // telefunctions.ts
@@ -86,7 +86,7 @@ import { getContext } from 'telefunc'
 import { events } from './server/events'
 
 export const telefunctions = {
-  // ...
+  /* ... */
   async *onPostAdd() {
     const { signal } = getContext()
     for await (const [post] of on(events, 'add', { signal })) yield post
@@ -107,4 +107,4 @@ for await (const post of api.onPostAdd()) showPost(post)
 
 ## Move one function at a time
 
-Keep `/trpc` and `/_telefunc` side by side. Each call you switch to `api` goes to `/_telefunc`.
+Keep `/trpc` and `/_telefunc` side by side as you switch calls to `api`.

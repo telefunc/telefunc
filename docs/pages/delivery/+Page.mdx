@@ -7,7 +7,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 - **Nothing lost when a connection drops** — a page that comes back within a minute gets what it missed.
 - **Nothing twice** — it skips what it already had.
-- **In order** — everyone sees the messages of a key or a room in the same order.
+- **In order** — everyone sees the messages of a key, or of a track in a room, in the same order.
 
 </Checks>
 
@@ -15,7 +15,7 @@ What you can rely on when you send a message, on a <Link href="/channel">channel
 
 ## A page goes offline{#reconnection}
 
-It has <Link href="/channel-config">a minute</Link> to come back, and you can change that. Then its channels close with a `NetworkError`. Call the telefunction again to open new ones.
+It has <Link href="/channel-config">a minute</Link> to come back. If it's away longer, or missed more than your server can hold, its channels close with a `NetworkError`. Call the telefunction again to open new ones.
 
 ## Your server restarts
 
@@ -49,7 +49,10 @@ They get what you send from then on. A room can also <Link href="/room-methods#m
 To load something and then follow it, subscribe first:
 
 ```ts
+// Orders.ts
 // Environment: server
+
+import { Broadcast } from 'telefunc'
 
 const unsubscribe = Broadcast.subscribe('orders', addOrder)
 await unsubscribe.opened // [!code highlight]

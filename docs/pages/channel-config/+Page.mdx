@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Change how long live connections wait, and how much memory they use. They carry your <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link>.
+Set time and memory limits for <Link href="/channel">channels</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link>:
 
 ```ts
 // server.ts
@@ -18,16 +18,18 @@ config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to rec
 | Setting | Default | What it does |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
+| `idleTimeout` | `60_000` or `reconnectTimeout`, whichever is shorter | How long to keep a connection open after its last channel closes (ms) |
 | `idleTimeout` | `60_000` or `reconnectTimeout` if shorter | How long to keep the connection open after the last channel closes (ms) |
 | `connectTtl` | `15_000` | How long a new channel waits for the browser to connect (ms) |
 | `pingInterval` | `5_000` | How long the browser waits with no traffic before sending a ping (ms) |
 | `maxMemory` | 25% of the process memory, or 64 MiB on Cloudflare | Memory shared by all channels for pending messages |
 | `maxChannelMemory` | `'320m'` | Memory for one channel within that limit |
 | `allowedOrigins` | `[]` | Other origins that may open a <Link href="/transport#websocket">WebSocket</Link> |
+| `transports` | `['sse', 'ws']` | Which channel transports the server accepts |
 
 </div>
 
-> Specify memory in bytes or use a string such as `'64m'` or `'1g'`. Choose the <Link href="/transport#channel-transport">transport</Link> in the browser.
+> Specify memory in bytes or use a string such as `'64m'` or `'1g'`. Choose <Link href="/transport#channel-transport">which to try first</Link> in the browser.
 
 ## When to change them
 

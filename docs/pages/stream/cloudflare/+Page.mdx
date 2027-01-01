@@ -44,7 +44,7 @@ export default {
 }
 ```
 
-Declare the Durable Object. Use a compatibility date of `2026-11-17` or later for <Link href="/onClose#context-signal">`context.signal`</Link>:
+Use a compatibility date of `2026-11-17` or later for <Link href="/onClose#context-signal">`context.signal`</Link>:
 
 ```ts ts-only
 // cloudflare.config.ts
@@ -100,7 +100,7 @@ npm install --save-dev @cloudflare/vite-plugin@1 wrangler
 ```ts
 // vite.config.ts
 
-import { cloudflare } from '@cloudflare/vite-plugin'
+import { cloudflare } from '@cloudflare/vite-plugin' // [!code ++]
 // Keep your other imports
 
 export default defineConfig({
@@ -111,7 +111,7 @@ export default defineConfig({
 })
 ```
 
-Switch the import in your Hono server and export the Durable Object. Keep your routes:
+In your Hono server, switch the import and export the Durable Object without changing your routes:
 
 ```ts
 // +server.ts
@@ -143,16 +143,16 @@ Run `npx vike dev` to develop, and `npx vike build && npx wrangler deploy` to pu
 
 ## Context
 
-The `context` function runs in the Durable Object. Use it to tell your telefunctions <Link href="/getContext">who's calling</Link>:
+Use the Durable Object's `context` function to tell your telefunctions <Link href="/getContext">who's calling</Link>:
 
 ```ts ts-only
 // worker.ts
 // Environment: server
 
+import { getUser } from './auth'
+
 const telefunc = new Telefunc({
-  context: async (request, env: Env) => ({
-    user: await getUserFromCookie(request, env),
-  }),
+  context: async (request) => ({ user: await getUser(request.headers) }),
 })
 ```
 
@@ -164,9 +164,7 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 
 ## Rooms and broadcasts
 
-<Link href="/room#install">Rooms</Link> and <Link href="/broadcast">broadcasts</Link> work across regions.
-
-- Call `Room.publish()` or `Broadcast.publish()` anywhere in your Worker, including a cron trigger or queue consumer.
+- Call <Link href="/room#install">`Room.publish()`</Link> or <Link href="/broadcast">`Broadcast.publish()`</Link> anywhere in your Worker, including a cron trigger or queue consumer.
 - Listen on the server in a telefunction or a channel handler. The subscription ends if Cloudflare evicts the Durable Object that holds it.
 
 ## Live queries
@@ -186,6 +184,9 @@ Then connect once in each telefunction, with `const db = connect()`:
 // Environment: server
 
 import { env } from 'cloudflare:workers'
+import { liveDrizzle } from '@telefunc/live/drizzle/postgres'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import pg from 'pg'
 
 export function connect() {
   const pool = new pg.Pool({ connectionString: env.HYPERDRIVE.connectionString })
@@ -199,11 +200,14 @@ Your Worker sends each page to the Durable Object that holds the connections of 
 
 <WidePicture picture={topology} />
 
-A room's Durable Object is close to where the room was first used. Its documents use it too, and each broadcast key has one of its own. You can have as many as you like.
+A room's Durable Object is close to where the room was first used. Its documents use it too, and each broadcast key has one of its own.
 
 If the one with the connections gets too busy, use more:
 
 ```ts
+// worker.ts
+// Environment: server
+
 const telefunc = new Telefunc({ scale: 4 })
 ```
 

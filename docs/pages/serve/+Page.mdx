@@ -53,6 +53,8 @@ To give your functions the signed-in user, pass `context` with the request:
 // server.ts
 // Environment: server
 
+import { getUser } from './auth'
+
 const context = { user: await getUser(request.headers) }
 const httpResponse = await serve({ request, context })
 ```
@@ -65,8 +67,6 @@ const httpResponse = await serve({ request, context })
 | `telefunctions` | Your functions, if you use Telefunc <Link href="/start/object">without a plugin</Link> |
 
 ## Response object
-
-`httpResponse` contains everything needed to send the response:
 
 <div className="settings">
 
@@ -82,8 +82,3 @@ const httpResponse = await serve({ request, context })
 </div>
 
 If an argument list exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the server responds with `413`.
-
-## See also
-
-- <Link href="/Telefunc" />
-- <Link href="/getContext" />

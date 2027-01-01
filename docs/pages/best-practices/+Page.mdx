@@ -1,7 +1,7 @@
 import { Link } from '@gemstack/docpress'
 import { Checks } from '../../components/Checks/Checks'
 
-Write one telefunction for each event in your UI. For example, give your **Mark all as completed** button its own function:
+Write one telefunction for each event in your UI:
 
 ```ts
 // TodoList.telefunc.ts
@@ -9,9 +9,9 @@ Write one telefunction for each event in your UI. For example, give your **Mark 
 
 import { getSignedInUser } from './getSignedInUser'
 
-export async function onMarkAllAsCompleted() {
+export async function onCompleteAll() {
   const user = getSignedInUser()
-  await db.todos.updateMany({ userId: user.id }, { completed: true })
+  return await db.todos.completeAll({ userId: user.id })
 }
 ```
 
@@ -19,9 +19,9 @@ export async function onMarkAllAsCompleted() {
 // TodoList.ts
 // Environment: client
 
-import { onMarkAllAsCompleted } from './TodoList.telefunc'
+import { onCompleteAll } from './TodoList.telefunc'
 
-await onMarkAllAsCompleted() // One call, even for 100 to-dos
+await onCompleteAll() // One call, even for 100 to-dos
 ```
 
 <Checks>
@@ -52,7 +52,7 @@ To turn off the development warnings, set <Link href="/config#disablenamingconve
 
 ## Share code between functions{#share-code-between-functions-not-functions-between-screens}
 
-If two components edit the same to-do, put the shared update and <Link href="/permissions">permission check</Link> in a regular server function. You can call <Link href="/getContext">`getContext()`</Link> there too.
+If two components edit the same to-do, put the shared update and <Link href="/permissions">permission check</Link> in a regular server function. You can call <Link href="/getContext">`getContext()`</Link> there too:
 
 ```ts ts-only
 // TodoItem.telefunc.ts
@@ -71,5 +71,3 @@ export async function onTodoCompleted(id: number) {
 ```
 
 Each telefunction accepts only what the user can change and returns only what the screen needs.
-
-> If both screens need exactly the same thing, you can share the component too.

@@ -25,9 +25,7 @@ npm install @telefunc/postgres postgres
 
 ## Connect to Postgres{#use-postgres-js}
 
-Point every server at the same Postgres database (14 or later). Telefunc needs a direct connection for notifications. Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
-
-Call `installPostgres()` in your server entry before you use Broadcast or Room. You can pass your existing pool or SQL client:
+Before using Broadcast or Room, connect every server directly to the same Postgres database (14 or later).
 
 :::Choice{#pg}
 ```ts
@@ -37,6 +35,7 @@ Call `installPostgres()` in your server entry before you use Broadcast or Room. 
 import pg from 'pg'
 import { installPostgres } from '@telefunc/postgres'
 
+// You can reuse your existing pool
 const pool = new pg.Pool({ connectionString: 'postgres://db.example.com/shop' })
 installPostgres(pool)
 ```
@@ -50,10 +49,13 @@ installPostgres(pool)
 import postgres from 'postgres'
 import { installPostgres } from '@telefunc/postgres'
 
+// You can reuse your existing client
 const sql = postgres('postgres://db.example.com/shop')
 installPostgres(sql)
 ```
 :::
+
+Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
 
 On first use, Telefunc creates the `telefunc` schema. Leave it out of your app's migrations.
 

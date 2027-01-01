@@ -40,7 +40,10 @@ Pass a <Link href="/stream#callback">callback</Link> to tell the page how many b
 // FileUpload.telefunc.ts
 // Environment: server
 
-export async function onUpload(file: File, onProgress: (bytes: number) => void) {
+export async function onUploadWithProgress(
+  file: File,
+  onProgress: (bytes: number) => void,
+) {
   const id = crypto.randomUUID()
   let saved = 0
   for await (const chunk of file.stream()) {
@@ -55,7 +58,9 @@ export async function onUpload(file: File, onProgress: (bytes: number) => void) 
 // FileUpload.ts
 // Environment: client
 
-await onUpload(file, (saved) => showProgress(saved, file.size))
+import { onUploadWithProgress } from './FileUpload.telefunc'
+
+if (file) await onUploadWithProgress(file, (saved) => showProgress(saved, file.size))
 ```
 
 ## Upload several files
@@ -75,6 +80,8 @@ export async function onUploadPhotos(photos: File[]) {
 // FileUpload.ts
 // Environment: client
 
+import { onUploadPhotos } from './FileUpload.telefunc'
+
 await onUploadPhotos(Array.from(input.files ?? [])) // <input type="file" multiple>
 ```
 
@@ -83,7 +90,7 @@ await onUploadPhotos(Array.from(input.files ?? [])) // <input type="file" multip
 Pass the pending call to <Link href="/close#abort">`abort()`</Link>:
 
 ```ts ts-only
-// Upload.ts
+// FileUpload.ts
 // Environment: client
 
 import { abort } from 'telefunc/client'

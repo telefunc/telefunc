@@ -214,7 +214,7 @@ export async function onLoadSidebar() {
 
 ## Which writes update the screen{#limitations}
 
-Telefunc sees every write through your wrapped database and calls `onLoad()` again if the result may have changed. So keep `onLoad()` read-only.
+With `onChange()` or `watch()`, a write through your wrapped database can trigger another call to `onLoad()` if the result may have changed. Keep `onLoad()` read-only.
 
 Writes from elsewhere, such as `psql` or another app, don't update the screen.
 

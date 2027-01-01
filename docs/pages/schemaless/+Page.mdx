@@ -5,9 +5,9 @@ If you write both the frontend and the server, you can use a function as your AP
 
 ## What's RPC?{#rpc}
 
-Calling a function on another computer is a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call) (RPC). For example, one click can mark all your to-dos as complete.
+Calling a function on another computer is a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call) (RPC). Here, one click completes all your to-dos:
 
-```ts ts-only
+```ts
 // TodoList.telefunc.ts
 // Environment: server
 
@@ -19,7 +19,7 @@ export async function onCompleteAll() {
 }
 ```
 
-```ts ts-only
+```ts
 // TodoList.ts
 // Environment: client
 

@@ -41,7 +41,7 @@ import { take } from 'rxjs'
 import { onStockPrice } from './StockPrice.telefunc'
 
 const price$ = await onStockPrice('AAPL')
-price$.pipe(take(10)).subscribe(price => updateChart(price))
+price$.pipe(take(10)).subscribe((price) => updateChart(price))
 ```
 
 After ten prices, `take(10)` unsubscribes and the timer stops on the server.
@@ -70,7 +70,7 @@ export async function onJoinEditor() {
 import { onJoinEditor } from './Editor.telefunc'
 
 const edits = await onJoinEditor()
-edits.subscribe(text => appendText(text))
+edits.subscribe((text) => appendText(text))
 edits.next('Hello') // Appears here once, and on the other pages
 ```
 
@@ -89,8 +89,8 @@ import { type Observable, bufferTime, filter } from 'rxjs'
 export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }>) {
   const sub = clicks$.pipe(
     bufferTime(5000),
-    filter(batch => batch.length > 0)
-  ).subscribe(batch => saveHeatmapBatch(batch))
+    filter((batch) => batch.length > 0)
+  ).subscribe((batch) => saveHeatmapBatch(batch))
   return { stop: async () => sub.unsubscribe() }
 }
 ```
@@ -103,7 +103,7 @@ import { fromEvent, map } from 'rxjs'
 import { onTrackClicks } from './Heatmap.telefunc'
 
 const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
-  map(e => ({ x: e.clientX, y: e.clientY }))
+  map((e) => ({ x: e.clientX, y: e.clientY }))
 )
 const { stop } = await onTrackClicks(clicks$)
 stopButton.onclick = () => stop()

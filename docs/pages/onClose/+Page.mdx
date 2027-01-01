@@ -31,7 +31,7 @@ export async function onWatchPrice(symbol: string) {
 
 ## `context.signal`
 
-Pass it to anything that takes an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal), such as `fetch()`, a database client or an AI library. The work stops when nobody waits for it:
+Pass the signal to anything that accepts an [`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal) to stop work when the call ends:
 
 ```ts
 // Report.telefunc.ts
@@ -66,4 +66,3 @@ Rooms, shared documents and live queries also have `onClose()`. See <Link href="
 ## See also
 
 - <Link href="/close" />
-- <Link href="/stream" />

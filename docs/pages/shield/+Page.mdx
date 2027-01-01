@@ -3,7 +3,7 @@ import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server.
 
-Check the arguments of a telefunction before it runs. Use a [Standard Schema](https://standardschema.dev) library such as [Zod](https://zod.dev) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
+Check arguments with a [Standard Schema](https://standardschema.dev) library such as [Zod](https://zod.dev) or Telefunc's <Link href="#built-in-types">built-in types</Link>:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -12,7 +12,7 @@ Check the arguments of a telefunction before it runs. Use a [Standard Schema](ht
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-const Text = z.string().trim().min(1)
+const Text = z.string().trim().min(1, 'Write something first.')
 
 export const onRename = shield(z.int(), Text, async (id, text) => {
   await db.todos.update(id, { text })
@@ -28,17 +28,18 @@ To check what people type in a form, follow <Link href="/validation">the guide</
 If the schema rejects an argument, the page gets a `ShieldValidationError`:
 
 ```ts ts-only
-// SignUp.ts
+// TodoList.ts
 // Environment: client
 
 import { ShieldValidationError } from 'telefunc/client'
+import { onRename } from './TodoList.telefunc'
 
 try {
-  await onSignUp({ name: 'Alice', email: 'alice@example.com' })
+  await onRename(1, '')
 } catch (err) {
   if (!(err instanceof ShieldValidationError)) throw err
   showIssues(err.issues)
-  // [{ argument: 0, path: ['name'], message: 'This name is taken.' }]
+  // [{ argument: 1, path: [], message: 'Write something first.' }]
 }
 ```
 
@@ -46,7 +47,7 @@ Each issue tells you which argument (starting at zero) and which field the schem
 
 ## Other schema libraries
 
-You can also use [Valibot](https://valibot.dev) or [ArkType](https://arktype.io). Pass either schema to `shield()`:
+You can pass [Valibot](https://valibot.dev) or [ArkType](https://arktype.io) schemas to `shield()` too:
 
 ```ts ts-only
 // Text.ts
@@ -104,7 +105,7 @@ Without a schema library, use `shield.type`:
 import { shield } from 'telefunc'
 
 const t = shield.type
-export const onTextChange = shield(t.number, t.string, async (id, text) => {
+export const onRename = shield(t.number, t.string, async (id, text) => {
   await db.todos.update(id, { text })
 })
 ```
@@ -130,11 +131,11 @@ You can mix built-in types with schemas in one object, and get its type with `sh
 // TodoList.telefunc.ts
 // Environment: server
 
-const Todo = { title: z.string(), image: shield.type.file }
-type Todo = shield.infer<typeof Todo> // { title: string; image: File }
+const Todo = { text: z.string(), image: shield.type.file }
+type Todo = shield.infer<typeof Todo> // { text: string; image: File }
 ```
 
-> Telefunc streams uploaded files to your server. Use `shield.type.file` for them. Zod's `z.file()` expects a native `File`.
+> Use `shield.type.file` for streamed uploads. Zod's `z.file()` expects a native `File`.
 
 ## All types
 

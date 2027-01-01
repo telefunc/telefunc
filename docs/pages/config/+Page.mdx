@@ -29,7 +29,7 @@ config.headers = { Authorization: `Bearer ${token}` }
 
 **Default**: `'/_telefunc'{:ts}`
 
-Telefunc answers at any URL. If your server routes requests by path, route the path you chose (here `/api/_telefunc`) to <Link href="/Telefunc">`telefunc.serve()`</Link>.
+If your server routes requests by path, point your chosen path (here `/api/_telefunc`) at <Link href="/Telefunc">`telefunc.serve()`</Link>.
 
 #### Different domain
 
@@ -46,7 +46,7 @@ Allow your frontend with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTT
 
 ### `headers`
 
-Use `headers` for an authentication token. If you use a cookie, the browser sends it automatically on the same origin. For another origin, allow credentials in your CORS settings and include the cookie:
+For a token, use `headers` as above. Cookies of the same origin need nothing. For another origin, allow credentials in your CORS settings, and send them:
 
 ```ts
 // main.ts
@@ -75,7 +75,7 @@ config.fetch = async (url, options) => {
 Set these in your server entry:
 
 ```ts
-// server/index.ts
+// server.ts
 // Environment: server
 
 import { config } from 'telefunc'
@@ -104,7 +104,7 @@ The Vite plugin finds your `.telefunc.ts` files, turns browser imports into HTTP
 
 **Default**: `'1m'{:ts}`
 
-The limit applies to the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>. When a document reopens, all the changes the server is missing count as one edit.
+The limit applies to the encoded arguments of one call, one channel or room message, or one edit of a <Link href="/yjs">shared document</Link>. When a document reopens, all the changes the server is missing count as one edit. If that edit is too large, the page keeps your changes and stays disconnected.
 
 The server refuses oversized calls with HTTP `413` before parsing the arguments. <Link href="/file-upload">Files</Link> and <Link href="/stream">streams</Link> don't count.
 
@@ -114,7 +114,7 @@ Use a number of bytes or a size such as `'64k'` or `'4m'`. The minimum is `'1k'`
 
 **Default**: `true`
 
-Telefunc <Link href="/shield#typescript-automatic">checks arguments against your TypeScript types</Link> in development and production. To turn off automatic checks in one environment, set `dev` or `prod` to `false`:
+<Link href="/shield#typescript-automatic">TypeScript checks</Link> run in development and production. To turn them off in one of them:
 
 ```ts
 // server.ts
@@ -129,9 +129,9 @@ Set `config.shield = false` to disable both. In your server file this turns off 
 
 **Default**: `{ shieldErrors: { dev: true, prod: true } }{:ts}`
 
-Your server logs each call from a page whose arguments have the wrong <Link href="/validation">type</Link>. While you develop, the log shows the arguments. In production it leaves them out, because they can hold passwords.
+Your server logs calls from the page with <Link href="/validation">invalid arguments</Link> but omits their values in production.
 
-The log includes the schema's error messages and the path to each invalid field, even in production. If these can contain user input, turn logging off there:
+The messages of your schemas and the names of the fields are logged in production too. If they can hold user input, turn it off there:
 
 ```ts
 // server.ts
@@ -146,7 +146,7 @@ To turn it off everywhere, set `config.log = { shieldErrors: false }`.
 
 **Default**: `false{:ts}`
 
-In development, Telefunc reminds you to start each name with `on` and a capital letter, as in `onNewTodo()`. The name helps you keep <Link href="/best-practices#naming-convention">one function for each event</Link>. To turn off the reminders about names and file locations:
+To turn off development reminders about <Link href="/best-practices#naming-convention">names and file locations</Link>:
 
 ```ts
 // server.ts
