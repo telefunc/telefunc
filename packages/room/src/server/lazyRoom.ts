@@ -3,7 +3,6 @@ export type { NormalizedRoomOptions }
 
 import type {
   OptionsArgument,
-  MetaUpdate,
   JoinOptions,
   UniqueJoinOptions,
   LocalParticipant,
@@ -18,6 +17,7 @@ import type {
   RoomOptions,
   RoomPermissions,
   RoomSendReceipt,
+  StateUpdate,
 } from '../types.js'
 import type { StopHost } from './lifecycle/HostRun.js'
 import type { ParticipantInfo } from './roomStatics.js'
@@ -57,7 +57,7 @@ type RoomStatic = {
   join: typeof join
   list: typeof list
   setMeta<R extends RoomOrId>(room: R, meta: MetaOf<R>): Promise<void>
-  updateMeta<R extends RoomOrId, K extends keyof MetaOf<R>>(room: R, meta: MetaUpdate<MetaOf<R>, K>): Promise<void>
+  updateMeta<R extends RoomOrId>(room: R, meta: StateUpdate<MetaOf<R>>): Promise<void>
   close(room: RoomOrId): Promise<void>
   removeParticipant: typeof removeParticipant
   publish: typeof publish

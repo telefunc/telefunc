@@ -5,7 +5,7 @@ export type {
   RoomMeta,
   RoomGetOptions,
   OptionsArgument,
-  MetaUpdate,
+  StateUpdate,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -71,15 +71,9 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
 
-/** Infer the keys being changed. Making every key optional would allow deleting required ones. */
-type MetaUpdate<M, K extends keyof M> = {
-  [I in K]: M extends Record<I, unknown> ? M[I] & ({} | null) : M[I] | undefined
-} & (string extends keyof M ? RoomMeta : object)
-
-/** A presence update: the presence's keys, where an optional one also takes `undefined`,
- *  which deletes it. */
-type PresenceUpdate<T> = {
-  readonly [K in keyof T]: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
+/** A metadata or presence update can omit unchanged keys and delete optional ones with `undefined`. */
+type StateUpdate<T> = {
+  readonly [K in keyof T]?: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
 }
 
 /** A verified sender: a plain `{ id, meta, identity }`, or a live
@@ -462,7 +456,7 @@ interface LocalParticipant<
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta<K extends keyof ReadonlyMeta<P>>(meta: MetaUpdate<ReadonlyMeta<P>, K>): Promise<void>
+  updateMeta(meta: StateUpdate<P>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
@@ -471,7 +465,7 @@ interface LocalParticipant<
    *  you leave. Pass `null` to clear it. */
   setPresence(presence: ReadonlyMeta<Pres> | null): void
   /** Merge presence per key; `undefined` deletes an optional key. */
-  updatePresence(presence: PresenceUpdate<Pres>): void
+  updatePresence(presence: StateUpdate<Pres>): void
 
   leave(): Promise<void>
   /** You left: with `null` where you left or the room closed, `Abort` where your server removed
