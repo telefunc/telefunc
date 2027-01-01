@@ -245,7 +245,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     if (this.model.closed) return
     // The host stays in the room: leaving it is handing it over, and whoever its run joined leaves.
     if (id === this.replica.incarnation.inc) {
-      await this.replica.host.handOver(this.claim)
+      await this.replica.host.handOver(this.claim, store)
       await this.joinedLeft
       return
     }

@@ -134,6 +134,7 @@ class Connection {
     })
     try {
       await this.probe(session, pool, probe, heard.promise)
+      if (!ended) await session.execute(`unlisten ${probe}`)
       if (ended) throw failure(null)
       this.listener = session
       this.installed = true
@@ -155,7 +156,6 @@ class Connection {
     await raceTimeout(heard, 2000, () => {
       throw usageError(DIRECT)
     })
-    await session.execute(`unlisten ${probe}`)
   }
 
   // A quiet connection can stop carrying notifications without a socket error.
