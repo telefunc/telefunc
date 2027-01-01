@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import RunInBrowser from '../../components/RunInBrowser.mdx'
 
 Send the part of an answer that's ready while the rest is still on its way.
 
@@ -17,7 +18,7 @@ Telefunc Stream is in beta, so an update can change its API.
 
 ## Values one after the other{#async-generator}
 
-Send the server time once a second with `yield`:
+Create these two files next to `TodoList` to send the server time once a second.
 
 ```ts
 // Clock.telefunc.ts
@@ -42,6 +43,8 @@ for await (const time of onClock()) {
 }
 ```
 
+<RunInBrowser file="Clock" />
+
 Open the page. Three timestamps appear in the browser console, one second apart.
 
 ### Stop an answer
@@ -62,27 +65,45 @@ export async function* onAsk(question: string): AsyncGenerator<string> {
 }
 ```
 
-Call `return()` to stop the stream:
+Call `return()` when the user clicks **Stop**.
 
 ```tsx
 // AiChat.tsx
 // Environment: client
 
+import { useState } from 'react'
 import { onAsk } from './AiChat.telefunc'
 
-const answer = onAsk('What did customers ask for this week?')
-stopButton.onclick = () => answer.return(undefined)
+export function AiChat() {
+  const [answer, setAnswer] = useState<ReturnType<typeof onAsk>>()
+  const [text, setText] = useState('')
 
-for await (const words of answer) {
-  show(words)
+  async function ask() {
+    const stream = onAsk('What did customers ask for this week?')
+    setAnswer(stream)
+    setText('')
+    try {
+      for await (const words of stream) setText((s) => s + words)
+    } finally {
+      setAnswer(undefined)
+    }
+  }
+
+  return (
+    <>
+      <button onClick={ask} disabled={!!answer}>Ask</button>
+      <button onClick={() => answer?.return(undefined)} disabled={!answer}>Stop</button>
+      <p>{text}</p>
+    </>
+  )
 }
 ```
 
-When the user stops the answer or leaves the page, `signal` stops the AI too.
+Render `<AiChat />`, click **Ask**, then **Stop**. The text stops growing and your AI client gets the abort signal.
 
 ## Updates while a call runs{#callback}
 
-Pass a function as an argument. Your server calls it, and it runs in the browser:
+Report progress as you import rows into your customer table.
 
 ```ts ts-only
 // Import.telefunc.ts
@@ -90,7 +111,7 @@ Pass a function as an argument. Your server calls it, and it runs in the browser
 
 export async function onImport(file: File, onProgress: (rowCount: number) => void) {
   let rowCount = 0
-  for await (const row of readRows(file)) {
+  for await (const row of readRows(file)) { // Your file parser
     await db.orm.public.Customer.create(row)
     rowCount++
     if (rowCount % 100 === 0) await onProgress(rowCount) // [!code highlight]
@@ -103,15 +124,32 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
 // Import.tsx
 // Environment: client
 
+import { useState } from 'react'
 import { onImport } from './Import.telefunc'
 
-const count = await onImport(file, (n) => setStatus(`Imported ${n} customers so far`))
-setStatus(`Finished importing ${count} customers`)
+export function Import() {
+  const [status, setStatus] = useState('')
+
+  async function upload(form: FormData) {
+    const file = form.get('file')
+    if (!(file instanceof File)) return
+    const count = await onImport(file, (n) => setStatus(`Imported ${n} customers so far`))
+    setStatus(`Finished importing ${count} customers`)
+  }
+
+  return (
+    <form action={upload}>
+      <input type="file" name="file" required />
+      <button>Import</button>
+      <output>{status}</output>
+    </form>
+  )
+}
 ```
 
 ## Functions for the page{#returned-functions}
 
-Return a function, and the browser can call it. It runs on your server, with what you loaded for it:
+Let a <Link href="/authentication">signed-in player</Link> check an answer without sending the solution to the browser.
 
 ```ts ts-only
 // Quiz.telefunc.ts
@@ -121,7 +159,7 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onOpenQuiz(quizId: string) {
   const { user } = getContext()
-  const quiz = await getQuiz(quizId)
+  const quiz = await getQuiz(quizId) // Your quiz
   if (!user || !quiz.players.includes(user.id)) throw Abort()
 
   return {
@@ -137,7 +175,7 @@ export async function onOpenQuiz(quizId: string) {
 
 import { onOpenQuiz } from './Quiz.telefunc'
 
-const { title, answer } = await onOpenQuiz(quizId)
+const { title, answer } = await onOpenQuiz('42')
 const isRight = await answer('Lisbon')
 ```
 
@@ -195,13 +233,18 @@ To send files, see <Link href="/file-upload" /> and <Link href="/file-download" 
 
 ## Clean up{#cleanup}
 
-Stop your timers and subscriptions when the stream is over:
+Clear the timer when the browser stops listening.
 
-```ts
+```ts ts-only
+// Timer.telefunc.ts
 // Environment: server
 
-const { onClose } = getContext()
-onClose(() => clearInterval(timer))
+import { getContext } from 'telefunc'
+
+export async function onTick(tick: (time: number) => void) {
+  const timer = setInterval(() => tick(Date.now()), 1000)
+  getContext().onClose(() => clearInterval(timer))
+}
 ```
 
 To end a stream from the browser, see <Link href="/close" />.
@@ -218,8 +261,8 @@ import { Abort, getContext } from 'telefunc'
 
 export async function onTeamFeed(teamId: string, onMessage: (text: string) => void) {
   const { user, onClose } = getContext()
-  if (!user?.teams.includes(teamId)) throw Abort() // [!code highlight]
-  onClose(teamFeed.subscribe(teamId, onMessage))
+  if (!user || !(await isMember(user, teamId))) throw Abort() // Your team check
+  onClose(teamFeed.subscribe(teamId, onMessage)) // Your feed
 }
 ```
 
@@ -227,18 +270,21 @@ The check runs when the stream opens. If someone can lose access while they're c
 
 ## Errors{#error-handling}
 
-An error during a stream arrives where you read it: in the `for await` loop, or at the promise you await.
+In `AiChat`, replace the `try` block in `ask()` to tell the user when the connection drops.
 
 ```ts
 // Environment: client
 
 import { NetworkError } from 'telefunc/client'
 
+// In ask()
 try {
-  for await (const words of onAsk(question)) show(words)
+  for await (const words of stream) setText((s) => s + words)
 } catch (err) {
-  if (err instanceof NetworkError) showMessage('The connection was lost.')
-  else throw err
+  if (!(err instanceof NetworkError)) throw err
+  setText('The connection was lost.')
+} finally {
+  setAnswer(undefined)
 }
 ```
 
