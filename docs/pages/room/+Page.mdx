@@ -11,7 +11,7 @@ npm install @telefunc/room
 
 ## 2. Open a room on your server{#create-and-join-a-room}
 
-Create a public lobby next to `TodoList`.
+Create a lobby next to `TodoList` and let anyone join with `Room.allow()`:
 
 ```ts ts-only
 // Lobby.telefunc.ts
@@ -58,19 +58,23 @@ Open the page in a second tab. The first tab's browser console prints `Alice hel
 // Members.tsx
 // Environment: client
 
-import { useSyncExternalStore } from 'react'
-import { createRoot } from 'react-dom/client'
-import type { onGetLobby } from './Lobby.telefunc'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { onGetLobby } from './Lobby.telefunc'
 
 type Lobby = Awaited<ReturnType<typeof onGetLobby>>
 
-export function showMembers(room: Lobby) {
-  const list = document.createElement('div')
-  document.body.append(list)
-  createRoot(list).render(<Members room={room} />)
+export function Members() {
+  const [room, setRoom] = useState<Lobby>()
+
+  useEffect(() => {
+    onGetLobby().then(setRoom)
+  }, [])
+
+  if (!room) return null
+  return <MemberList room={room} />
 }
 
-function Members({ room }: { room: Lobby }) {
+function MemberList({ room }: { room: Lobby }) {
   const { participants } = useSyncExternalStore(room.onChange, room.snapshot)
   return (
     <ul>
@@ -85,22 +89,13 @@ function Members({ room }: { room: Lobby }) {
 }
 ```
 
-Show the list after you join the lobby.
-
-```ts
-// Lobby.ts
-// Environment: client
-
-import { showMembers } from './Members'
-
-showMembers(room)
-```
+Import `{ Members }` from `./Members` and render `<Members />` next to `<TodoList />` on your page.
 
 Open a second tab. Both lists show Alice twice.
 
 ## Show everyone's cursor
 
-Add a canvas after `me.publish()` in <Link href="#3-join-it-from-your-page">the file where you joined</Link>.
+Add a canvas after `me.publish()` in <Link href="#3-join-it-from-your-page">the file where you joined</Link>:
 
 ```ts
 // Lobby.ts
@@ -135,7 +130,7 @@ Move your pointer over the board. The other tab shows your name beside it.
 
 ## Decide what people can do{#control-who-can-join-and-post}
 
-Join on the server so that each message comes from the <Link href="/authentication">signed-in user</Link>.
+Join on the server so that each message comes from the <Link href="/authentication">signed-in user</Link>:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -162,7 +157,7 @@ See all <Link href="/room-methods#room-allow-permissions">permissions</Link>.
 
 ## Send a private message
 
-Add `send: true` to the lobby's `Room.allow()` and message another participant.
+Add `send: true` to the lobby's `Room.allow()` and message another participant:
 
 ```ts
 // Lobby.ts
@@ -174,7 +169,7 @@ const other = room.getParticipants().find((p) => p.id !== me.id)
 if (other) await me.send(other, 'Shall we start?')
 ```
 
-To get a reply, replace that code and pass `{ ack: true }`.
+To get a reply, replace that code and pass `{ ack: true }`:
 
 ```ts
 // Lobby.ts
@@ -210,13 +205,13 @@ export async function onAnnounceWinner(roomId: string, userId: string) {
 
 ## Keep the chat history
 
-Install Zod to check each message.
+Install Zod to check each message:
 
 ```bash
 npm install zod
 ```
 
-Replace `Chat.telefunc.ts` to save messages in your chat table.
+Replace `Chat.telefunc.ts` to save messages in your chat table:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -311,7 +306,7 @@ await Room.close('lobby') // For everyone
 
 ## Run a game or a bot on the server
 
-Run the game on one server at a time. If that server stops, another that called `Room.host()` for the same room takes over.
+Run the game on one server at a time:
 
 ```ts ts-only
 // Game.telefunc.ts
@@ -359,6 +354,8 @@ room.subscribe(drawGame, { track: 'state' })
 const me = await room.join()
 onKeyPress((key) => me.send(host.id, { key }))
 ```
+
+If the server stops, another server that called `Room.host()` for the same room takes over.
 
 ## Stream audio or video
 

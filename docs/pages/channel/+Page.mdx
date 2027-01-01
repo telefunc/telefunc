@@ -15,7 +15,7 @@ Send messages both ways, at any time, for as long as the page is open.
 
 ## `new Channel()`
 
-Put these files next to `TodoList`. They replace the clock from <Link href="/stream#async-generator">Stream</Link>.
+Replace the clock from <Link href="/stream#async-generator">Stream</Link> or create these files next to `TodoList`:
 
 ```ts
 // Clock.telefunc.ts
@@ -47,7 +47,7 @@ The browser console prints a timestamp every second until you close the channel 
 
 ### Wait for an answer
 
-Call <Link href="#typescript">`onPlay()` below</Link> and use `ack` to get the new board back.
+Call <Link href="#typescript">`onPlay()` below</Link> and use `ack` to get the new board back:
 
 ```ts
 // Game.ts
@@ -106,7 +106,7 @@ for (const frame of frames) {
 
 ### Only the newest
 
-Send pointer positions on their own channel so a slow listener can skip to the newest one.
+Send pointer positions on their own channel so a slow listener can skip to the newest one:
 
 ```ts
 // Pointer.telefunc.ts
@@ -181,7 +181,7 @@ A page that has the channel can read and write everything on its key, so <Link h
 
 ### Notifications
 
-Use the <Link href="/authentication">signed-in user</Link>'s ID to reach all their tabs.
+Use the <Link href="/authentication">signed-in user</Link>'s ID to reach all their tabs:
 
 ```ts
 // Notifications.telefunc.ts
@@ -230,7 +230,7 @@ For bytes, there are `publishBinary()` and `subscribeBinary()`.
 
 ### Only the newest{#lossy-broadcast}
 
-Give each stock its own key.
+Give each stock its own key:
 
 ```ts
 // Prices.ts
@@ -245,7 +245,7 @@ stockFeed.on('price', ({ symbol, price }) => {
 
 ### What arrives{#delivery}
 
-Messages arrive in order for each key. The sequence number counts both text and binary messages.
+Messages arrive in order for each key. Read `seq` for the running count of text and binary messages:
 
 ```ts
 // Environment: server
@@ -265,9 +265,9 @@ const orders = await loadOrders()
 
 ## When the connection drops{#reconnection}
 
-Telefunc reconnects automatically. Within the <Link href="/channel-config">time and memory limits</Link>, it delivers each message once unless you set `lossy: true`. Past those limits, you get an error.
+Telefunc reconnects by itself. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>, unless you send them with `lossy: true`. Past the limits, you get an error.
 
-Log the connection status after `channel.listen()` in the clock example.
+Log the connection status after `channel.listen()` in the clock example:
 
 ```ts
 // Clock.ts

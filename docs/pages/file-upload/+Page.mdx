@@ -4,13 +4,13 @@ A file is an argument like any other. Pass the [`File`](https://developer.mozill
 
 ## Upload a file
 
-Create a folder in the root of your app.
+Create a folder in the root of your app:
 
 ```bash
 mkdir uploads
 ```
 
-Save each file as it arrives.
+Save each file as it arrives:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -112,7 +112,7 @@ Render `<Upload />` and pick a file. The progress bar fills and the page shows h
 
 ## Upload several files
 
-Add this function next to the first `onUpload()`.
+Add this function next to the first `onUpload()`:
 
 ```ts ts-only
 // FileUpload.telefunc.ts
@@ -123,7 +123,7 @@ export async function onUploadPhotos(photos: File[]) {
 }
 ```
 
-Replace the first form to let people choose several files.
+Replace the first form to let people choose several files:
 
 ```tsx
 // FileUpload.tsx

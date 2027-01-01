@@ -18,7 +18,7 @@ Telefunc Stream is in beta, so an update can change its API.
 
 ## Values one after the other{#async-generator}
 
-Create these two files next to `TodoList` to send the server time once a second.
+Create these two files next to `TodoList` to send the server time once a second:
 
 ```ts
 // Clock.telefunc.ts
@@ -65,7 +65,7 @@ export async function* onAsk(question: string): AsyncGenerator<string> {
 }
 ```
 
-Call `return()` when the user clicks **Stop**.
+Call `return()` when the user clicks **Stop**:
 
 ```tsx
 // AiChat.tsx
@@ -103,7 +103,7 @@ Render `<AiChat />`, click **Ask**, then **Stop**. The text stops growing and yo
 
 ## Updates while a call runs{#callback}
 
-Report progress as you import rows into your customer table.
+Report progress as you import rows into your customer table:
 
 ```ts ts-only
 // Import.telefunc.ts
@@ -149,7 +149,7 @@ export function Import() {
 
 ## Functions for the page{#returned-functions}
 
-Let a <Link href="/authentication">signed-in player</Link> check an answer without sending the solution to the browser.
+Let a <Link href="/authentication">signed-in player</Link> check an answer without sending the solution to the browser:
 
 ```ts ts-only
 // Quiz.telefunc.ts
@@ -233,7 +233,7 @@ To send files, see <Link href="/file-upload" /> and <Link href="/file-download" 
 
 ## Clean up{#cleanup}
 
-Clear the timer when the browser stops listening.
+Clear the timer when the browser stops listening:
 
 ```ts ts-only
 // Timer.telefunc.ts
@@ -270,7 +270,7 @@ The check runs when the stream opens. If someone can lose access while they're c
 
 ## Errors{#error-handling}
 
-In `AiChat`, replace the `try` block in `ask()` to tell the user when the connection drops.
+In `AiChat`, replace the `try` block in `ask()` to tell the user when the connection drops:
 
 ```ts
 // Environment: client

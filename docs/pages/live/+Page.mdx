@@ -9,7 +9,7 @@ import AngularNote from '../start/object/AngularNote.mdx'
 
 End a database query with `.live()` to keep every screen that shows it up to date.
 
-There's no hosted service or paid tier.
+You keep your database and your ORM. There's no hosted service or paid tier.
 
 ## 1. Install it
 
@@ -19,7 +19,7 @@ npm install @telefunc/live
 
 ## 2. Wrap your database
 
-Use the <Link href="/database">to-do table</Link> from Learn or the same columns in your database.
+Use the <Link href="/database">to-do table</Link> from Learn or the same columns in your database:
 
 <DatabaseTabs />
 
@@ -37,7 +37,7 @@ Use the <Link href="/database">to-do table</Link> from Learn or the same columns
 
 ## 3. Return a live query
 
-Set up <Link href="/authentication">the signed-in user</Link> and replace the to-do functions.
+Set up <Link href="/authentication">the signed-in user</Link> and replace the to-do functions:
 
 :::Choice{#Prisma}
 ```ts ts-only
@@ -104,7 +104,7 @@ export async function onNewTodo(text: string) {
 
 ## 4. Show it{#show-it}
 
-Replace `TodoList` to show the first result and each update.
+Replace `TodoList` to show the first result and each update:
 
 <Tabs choice={'uiFrameworks'} />
 
@@ -283,34 +283,26 @@ If your server renders the list, see <Link href="/ssr#live-queries" />.
 
 ### With TanStack Query{#tanstack-query}
 
-In a [TanStack Query](https://tanstack.com/query) app, use `watch()` as the query function.
+In a [TanStack Query](https://tanstack.com/query) app, use `watch()` as the query function:
 
 <Tabs choice={'uiFrameworks'} />
 
 :::Choice{#React}
-```bash
-npm install @tanstack/react-query
-```
-
-Replace `TodoList` in step 4.
-
 ```tsx ts-only
 // TodoList.tsx
 // Environment: client
 
 'use client' // Only in Next.js
 
-import { QueryClient, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { watch } from '@telefunc/live/tanstack-query'
-import { useState } from 'react'
 import { onLoad, onNewTodo } from './TodoList.telefunc'
 
 export default function TodoList() {
-  const [client] = useState(() => new QueryClient())
   const { data: todos = [] } = useQuery({
     queryKey: ['todos'],
     queryFn: watch(onLoad), // [!code highlight]
-  }, client)
+  })
 
   return (
     <>
@@ -386,7 +378,7 @@ Arguments go after the function: `watch(onLoadProject, projectId)`.
 
 ## Rows, counts and raw SQL
 
-Add these functions next to `onLoad()`.
+Add these functions next to `onLoad()`:
 
 :::Choice{#Prisma}
 ```ts ts-only

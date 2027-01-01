@@ -39,13 +39,13 @@ Click **Download invoice** and open `invoice.txt`. It reads `Coffee, $5`.
 
 ## Return a large file{#passthrough}
 
-Install the AWS client to stream a public video from your S3 bucket.
+Install the AWS client to stream a public video from your S3 bucket:
 
 ```bash
 npm install @aws-sdk/client-s3
 ```
 
-Wrap the stream in `download()`.
+Wrap the stream in `download()`:
 
 ```ts ts-only
 // Video.telefunc.ts
@@ -88,53 +88,46 @@ Render `<Video />` and click **Save video** to download your file.
 
 ## Show the progress, and cancel
 
-To play the video on the page, replace the **Save video** button with a player.
+To play the video on the page, replace the **Save video** button with a player:
 
 ```tsx
 // Video.tsx
 // Environment: client
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { onDownloadVideo } from './Video.telefunc'
 
 export function Video() {
-  const [percent, setPercent] = useState(0)
+  const [progress, setProgress] = useState(0)
   const [src, setSrc] = useState<string>()
-  const [transfer, setTransfer] = useState<{ cancel(): void }>()
-
-  useEffect(() => {
-    if (src) return () => URL.revokeObjectURL(src)
-  }, [src])
+  const [cancel, setCancel] = useState<() => void>()
 
   async function load() {
-    setPercent(0)
     const video = await onDownloadVideo()
     let cancelled = false
-    setTransfer({
-      cancel() {
-        cancelled = true
-        video.cancel()
-      },
-    })
+    function stop() {
+      cancelled = true
+      video.cancel()
+    }
+    setCancel(() => stop)
     video.onProgress((loaded, total) => {
-      if (total) setPercent(Math.round((loaded / total) * 100))
+      if (total) setProgress(loaded / total)
     })
     try {
-      const file = await video.saveToMemory()
-      setSrc(URL.createObjectURL(file))
+      setSrc(URL.createObjectURL(await video.saveToMemory()))
     } catch (err) {
       if (!cancelled) throw err
-      setPercent(0)
+      setProgress(0)
     } finally {
-      setTransfer(undefined)
+      setCancel(undefined)
     }
   }
 
   return (
     <>
-      <button onClick={load} disabled={!!transfer}>Load video</button>
-      <button onClick={transfer?.cancel} disabled={!transfer}>Cancel</button>
-      <progress value={percent} max={100} />
+      <button onClick={load} disabled={!!cancel}>Load video</button>
+      <button onClick={cancel} disabled={!cancel}>Cancel</button>
+      <progress value={progress} />
       <video src={src} controls />
     </>
   )

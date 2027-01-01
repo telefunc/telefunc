@@ -11,7 +11,7 @@ npm install @telefunc/yjs @telefunc/room yjs y-protocols
 
 ## 2. Open a document on your server{#open-a-document-together}
 
-Set up <Link href="/authentication">the signed-in user</Link> and create this file next to `TodoList`.
+Set up <Link href="/authentication">the signed-in user</Link> and create this file next to `TodoList`:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -51,7 +51,7 @@ Open the page in a second tab. The first tab's console prints `Hello Hello`.
 
 ## Save the document
 
-In `onOpenDoc()`, replace the `Doc.open()` call to save the draft in your database.
+In `onOpenDoc()`, replace the `Doc.open()` call to save the draft in your database:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -85,7 +85,7 @@ Put people who should see each other in the same room. Give each item you save o
 
 ## Add a chat and mouse pointers
 
-Replace the server file with one that uses your app's permissions and document table.
+Replace the server file with one that uses your app's permissions and document table:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -109,7 +109,7 @@ export async function onOpenDoc(docId: string) {
   Room.allow(room, { publish: true, presence: true }) // [!code ++]
   const me = await room.join({ // [!code ++]
     identity: user.id, // [!code ++]
-    meta: { name: user.name, color: '#2563eb' }, // [!code ++]
+    meta: { name: user.name, color: '#2563eb' }, // Your user's color // [!code ++]
   }) // [!code ++]
 
   const doc = await Doc.open({
@@ -123,7 +123,7 @@ export async function onOpenDoc(docId: string) {
 }
 ```
 
-Replace the browser file to connect your chat form and editor.
+Replace the browser file to connect your chat form and editor:
 
 ```ts
 // Editor.ts
@@ -178,7 +178,7 @@ export async function onOpenBoard(boardId: string) {
   Room.allow(room, { presence: true })
   const me = await room.join({
     identity: user.id,
-    meta: { name: user.name, color: '#2563eb' },
+    meta: { name: user.name, color: '#2563eb' }, // Your user's color
   })
   return { room, me }
 }
@@ -240,13 +240,13 @@ Pass `doc.awareness(me)` to your editor's caret extension.
 
 ## Use it with TipTap{#use-it-with-tiptap}
 
-For [TipTap](https://tiptap.dev), keep the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link>.
+Keep the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link> and install [TipTap](https://tiptap.dev):
 
 ```bash
 npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
 ```
 
-Replace the browser file with this React component and remove the `import('./Editor')` effect.
+Replace the browser file with this React component and remove the `import('./Editor')` effect:
 
 ```tsx ts-only
 // Editor.tsx
@@ -309,7 +309,7 @@ function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void })
 }
 ```
 
-Render the editor below your list.
+Render the editor below your list:
 
 ```tsx
 // pages/index/+Page.tsx
@@ -331,7 +331,7 @@ Open two tabs. Type in one to see the text and caret in the other.
 
 ## Decide who may read and edit
 
-Replace the `Doc.allow()` call in the shared editor to check permissions while the document is open.
+Replace the `Doc.allow()` call in the shared editor to check permissions while the document is open:
 
 ```ts
 // Environment: server
@@ -342,7 +342,7 @@ Doc.allow(doc, {
 })
 ```
 
-In `Editor`, tell the user when an edit is undone.
+In `Editor`, tell the user when an edit is undone:
 
 ```ts
 // Environment: client
@@ -354,7 +354,7 @@ useEffect(() => {
 
 ### Moderate what people write
 
-To check TipTap edits, replace the same `Doc.allow()` call with both checks.
+To check TipTap edits, replace the same `Doc.allow()` call with both checks:
 
 ```ts
 // Environment: server
