@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import RunInBrowser from '../../components/RunInBrowser.mdx'
 import { OnlyIn } from '../../components/TodoFolder'
 import AngularNote from '../start/object/AngularNote.mdx'
 
@@ -18,34 +19,35 @@ npm install @telefunc/rxjs rxjs
 
 ## From your server to the browser
 
+Create these files next to `TodoList`.
+
 ```ts ts-only
 // StockPrice.telefunc.ts
 // Environment: server
 
-import { interval, map } from 'rxjs'
+import { map, timer } from 'rxjs'
 
 export async function onStockPrice(symbol: string) {
-  return interval(1000).pipe(
-    map(() => ({ symbol, price: getLatestPrice(symbol), time: Date.now() }))
+  return timer(0, 1000).pipe(
+    map(i => ({ symbol, price: 151 + i }))
   )
 }
 ```
 
-```tsx
-// StockPrice.tsx
+```ts
+// StockPrice.ts
 // Environment: client
 
-import { filter, take } from 'rxjs'
+import { take } from 'rxjs'
 import { onStockPrice } from './StockPrice.telefunc'
 
 const price$ = await onStockPrice('AAPL')
-price$.pipe(
-  filter(p => p.price > 150),
-  take(10)
-).subscribe(p => updateChart(p))
+price$.pipe(take(10)).subscribe(p => console.log(p.symbol, p.price))
 ```
 
-When the browser unsubscribes, your server stops too.
+<RunInBrowser file="StockPrice" />
+
+The browser console prints `AAPL 151` through `AAPL 160`. After ten prices, `take(10)` unsubscribes and the server timer stops.
 
 ## From the browser to your server
 
@@ -59,13 +61,13 @@ export async function onTrackClicks(clicks$: Observable<{ x: number; y: number }
   const subscription = clicks$.pipe(
     bufferTime(5000),
     filter(batch => batch.length > 0)
-  ).subscribe(batch => saveHeatmapBatch(batch))
+  ).subscribe(batch => saveHeatmapBatch(batch)) // Your database writer
   return { stop: async () => subscription.unsubscribe() }
 }
 ```
 
-```tsx
-// Heatmap.tsx
+```ts
+// Heatmap.ts
 // Environment: client
 
 import { fromEvent, map } from 'rxjs'
@@ -75,12 +77,20 @@ const clicks$ = fromEvent<MouseEvent>(document, 'click').pipe(
   map(e => ({ x: e.clientX, y: e.clientY }))
 )
 const { stop } = await onTrackClicks(clicks$)
-stopButton.onclick = () => stop()
+const button = document.createElement('button')
+button.textContent = 'Stop'
+button.onclick = async () => {
+  await stop()
+  button.remove()
+}
+document.body.append(button)
 ```
+
+Load `Heatmap` in place of `StockPrice`. Click **Stop** to stop sending clicks.
 
 ## Between browsers
 
-Give each browser a `Subject` to send with, and pass what it sends on to everyone. The server adds who it's from:
+Use a `Subject` to share the cursors of <Link href="/authentication">signed-in users</Link>.
 
 ```ts
 // Whiteboard.telefunc.ts
@@ -102,15 +112,15 @@ export async function onCursors() {
 }
 ```
 
-```tsx
-// Whiteboard.tsx
+```ts
+// Whiteboard.ts
 // Environment: client
 
 import { onCursors } from './Whiteboard.telefunc'
 
 const { cursors, input } = await onCursors()
 
-cursors.subscribe(pos => drawCursor(pos.userId, pos.x, pos.y))
+cursors.subscribe(pos => drawCursor(pos.userId, pos.x, pos.y)) // Your whiteboard
 
 document.addEventListener('mousemove', e => {
   input.next({ x: e.clientX, y: e.clientY })
@@ -130,16 +140,20 @@ Angular's `rxResource()` turns the `Observable` into a signal, and unsubscribes 
 import { Component } from '@angular/core'
 import { rxResource } from '@angular/core/rxjs-interop'
 import { defer, switchAll } from 'rxjs'
-import { onMetrics } from './Dashboard.telefunc'
+import { onStockPrice } from './StockPrice.telefunc'
 
 @Component({
   selector: 'app-dashboard',
-  template: `CPU: {{ metrics.value()?.cpu }}%`,
+  template: `AAPL {{ quote.value()?.price }}`,
 })
 export class Dashboard {
-  metrics = rxResource({ stream: () => defer(() => onMetrics()).pipe(switchAll()) })
+  quote = rxResource({
+    stream: () => defer(() => onStockPrice('AAPL')).pipe(switchAll()),
+  })
 }
 ```
+
+Render `<app-dashboard />`. The price goes up once a second.
 
 ## See also
 
