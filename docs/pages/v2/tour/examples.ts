@@ -8,9 +8,9 @@ import { burst, space, spark } from '../../index/film/trail'
 const CALL = 0.8
 /** The front of the wave reaches the other side before its trail fades. */
 const TRAVEL = 0.2
-/** Where the results start, and how high a row of them is */
-const TOP = 188
-const ROW = 44
+/** Where the results start, and how high a row of them is. The arrows count from 40 pixels below the top of a screen. */
+const TOP = 204 - 40
+const ROW = 48
 
 /** A line of code is lit while it runs */
 type Light = [line: number, from: number, to: number]
@@ -47,7 +47,7 @@ const fromServer = (at: number, row: number) => spark(at, 1, { w: 0.5, x: 0, y: 
 const every = (seconds: number, from: number, to: number) =>
   Array.from({ length: Math.round((to - from) / seconds) }, (_, i) => from + i * seconds)
 
-const call = burst(CALL, 0, { w: 0.5, x: 0, y: 76 })
+const call = burst(CALL, 0, { w: 0.5, x: 0, y: 86 - 40 })
 /** What travels between the two sides, starting with the call */
 const travel = (signals: Signal[]) => [call, ...signals].map(space())
 const calls: Light = [2, CALL - 0.3, CALL]

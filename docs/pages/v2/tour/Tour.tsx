@@ -8,6 +8,7 @@ import { glide } from '../../index/film/time'
 import { useTime } from '../../index/film/useTime'
 import { Code } from './Code'
 import { Results } from './Results'
+import { Switch } from './Switch'
 import { examples } from './examples'
 import '../../index/film/film.css'
 import '../../index/how/how.css'
@@ -19,6 +20,8 @@ const DURATION = 9
 const CHANGE = 0.5
 /** When an example has shown everything */
 const STILL = 6.4
+
+const names = examples.map(({ name }) => name)
 
 /** One example after the other: the code on both sides, and what comes out of it */
 function Tour() {
@@ -39,9 +42,10 @@ function Tour() {
   }
   return (
     <div className="film how-film tour">
-      <p className="tour-name" style={{ opacity: shown }}>
-        {name}
-      </p>
+      <div className="tour-top">
+        <Switch names={names} current={current} progress={local / DURATION} onSelect={show} />
+        <PauseButton isPaused={isPaused} onClick={toggle} />
+      </div>
       <div ref={ref} className="film-picture">
         <div className="screens how">
           <Side name="In the browser" file="App.ts" shown={shown}>
@@ -53,21 +57,6 @@ function Tour() {
             <Results name={name} side="server" time={local} />
           </Side>
         </div>
-      </div>
-      <div className="tour-player">
-        {examples.map((example, i) => (
-          <button
-            key={example.name}
-            type="button"
-            aria-label={example.name}
-            title={example.name}
-            aria-pressed={i === current}
-            onClick={() => show(i)}
-          >
-            <i>{i === current && <i style={{ transform: `scaleX(${local / DURATION})` }} />}</i>
-          </button>
-        ))}
-        <PauseButton isPaused={isPaused} onClick={toggle} />
       </div>
     </div>
   )

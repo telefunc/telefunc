@@ -29,8 +29,8 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, red
     if (!isInView || isPaused || isHeld) return
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
-      // After a pause of the browser, the film goes on where it was
-      const passed = Math.min(0.1, (now - last) / 1000)
+      // After a pause of the browser, the film goes on where it was. The first frame may have begun before `last`.
+      const passed = Math.min(0.1, Math.max(0, (now - last) / 1000))
       last = now
       setTime((before) => (before + passed) % length)
       frame = requestAnimationFrame(play)

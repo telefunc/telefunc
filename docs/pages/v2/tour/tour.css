@@ -1,88 +1,120 @@
-.landing .tour-name {
-  position: relative;
-  padding-top: 22px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 28px;
-  text-align: center;
-  color: var(--heading);
-}
-.tour .film-picture {
-  padding-block: 18px 0;
-}
-.tour .screen-body {
-  height: 340px;
-}
-/* The longest line has 44 characters */
-.landing .tour .code-line {
-  font-size: min(15px, calc((100cqw - 32px) / 26.6));
-}
-
-/* Which example it is, and how much of it is left */
-.tour-player {
+/* All there is above the code: which example it is, and which side is where */
+.tour-top {
   position: relative;
   display: flex;
+  gap: 4px;
   align-items: center;
   justify-content: center;
-  height: 60px;
+  height: 64px;
 }
-/* 24 pixels from one to the next, for a finger */
-.landing .tour-player button {
-  padding: 10px 8.5px;
+.tour-switch {
+  position: relative;
+  display: flex;
+}
+.landing .tour-switch button {
+  position: relative;
+  flex: none;
+  padding: 0 15px;
   border: 0;
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 36px;
+  color: #a4a6ab;
   background: none;
   cursor: pointer;
+  transition: color 240ms;
 }
-.tour-player button > i {
-  display: block;
-  overflow: hidden;
-  width: 7px;
-  height: 7px;
-  border-radius: 4px;
-  background: rgb(255 255 255 / 26%);
-  transition: width 320ms cubic-bezier(0.3, 0, 0.1, 1), background-color 160ms;
-}
-.tour-player button[aria-pressed='true'] > i {
-  width: 38px;
-}
-.tour-player button > i > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--heading);
-  transform-origin: 0 0;
+.landing .tour-switch button[aria-pressed='true'] {
+  color: var(--heading);
 }
 @media (hover: hover) {
-  .tour-player button:hover > i {
-    background: rgb(255 255 255 / 50%);
+  .landing .tour-switch button:hover {
+    color: var(--heading);
   }
 }
-.landing .tour-player .film-pause {
+.tour-switch > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  height: 36px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 8%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%);
+}
+.tour-switch > i > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 9%) calc(100% - 20px),
+    transparent
+  );
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-switch {
+    scroll-behavior: smooth;
+  }
+  .tour-switch > i {
+    transition: transform 420ms cubic-bezier(0.3, 0, 0.1, 1), width 420ms
+      cubic-bezier(0.3, 0, 0.1, 1);
+  }
+}
+.landing .tour .film-pause {
   position: static;
+  flex: none;
   width: 36px;
   height: 36px;
-  margin-left: 4px;
-  padding: 0;
   transform: none;
   background: none;
 }
-.landing .tour-player .film-pause i {
-  overflow: visible;
+.tour .film-pause i {
   width: 9px;
   height: 11px;
-  border-radius: 0;
-  background: none;
 }
-.landing .tour-player .film-pause[data-paused='true'] i {
-  width: 0;
-  height: 0;
+
+.tour .film-picture {
+  padding-block: 0 40px;
+}
+.tour .screen {
+  position: relative;
+}
+.tour .screen-bar {
+  position: absolute;
+  inset: auto 0 100%;
+  height: 64px;
+  padding: 0 4px;
+  border: 0;
+}
+.tour .screen-bar strong {
+  font-size: 14.5px;
+  font-weight: 500;
+}
+.tour .screen + .screen .screen-bar {
+  text-align: right;
+}
+.tour .screen-bar em {
+  display: none;
+}
+.tour .screen-body {
+  height: 368px;
+  padding-top: 16px;
+  border-radius: 14px;
+}
+/* The longest line has 44 characters */
+.landing .tour .code-line {
+  height: 28px;
+  padding: 0 20px;
+  font-size: min(16px, calc((100cqw - 40px) / 26.6));
+  line-height: 28px;
 }
 
 .tour-result {
   position: absolute;
-  inset: 188px 16px 12px;
-  font-size: 15px;
+  inset: 204px 20px 16px;
+  font-size: 16px;
   color: var(--heading);
 }
 .tour-row {
@@ -90,16 +122,17 @@
   display: flex;
   gap: 12px;
   align-items: center;
-  height: 44px;
+  height: 48px;
   white-space: nowrap;
   color: var(--text);
   border-top: 1px solid var(--line);
 }
 [data-side='browser'] .tour-row {
   overflow: hidden;
-  height: 40px;
-  margin: 2px 0 4px;
+  height: 44px;
+  margin-bottom: 4px;
   padding-inline: 10px 14px;
+  translate: 0 2px;
   border: 0;
   border-radius: 10px;
   color: var(--heading);
@@ -110,7 +143,7 @@
 .tour-row > :is(svg, small, .tour-check) {
   flex: none;
   width: 18px;
-  margin-inline: 4px;
+  margin-inline: 5px;
 }
 .tour-row small {
   font: 14px var(--dp-font-mono);
@@ -134,7 +167,7 @@
 }
 .tour-lit {
   position: absolute;
-  inset: 0 -16px;
+  inset: 0 -20px;
   border-left: 3px solid var(--brand);
   background: linear-gradient(
     90deg,
@@ -181,8 +214,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   font-size: 13px;
   font-weight: 700;
@@ -206,7 +239,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
-  height: 44px;
+  height: 48px;
   color: var(--text);
 }
 .tour-people {
@@ -245,11 +278,11 @@
   box-shadow: none;
 }
 .landing [data-side='server'] .tour-page p {
-  height: calc(44px * var(--opened, 1));
-  font-size: 15px;
+  height: calc(48px * var(--opened, 1));
+  font-size: 16px;
   font-weight: 400;
   letter-spacing: 0;
-  line-height: 44px;
+  line-height: 48px;
   color: var(--text);
   border-top: 1px solid var(--line);
 }
@@ -300,7 +333,7 @@
   flex: 1;
   align-items: center;
   justify-content: space-between;
-  height: 24px;
+  height: 28px;
   margin-inline: 2px 6px;
 }
 .tour-wave i {
@@ -313,16 +346,50 @@
   background: var(--person);
 }
 
-@media (max-width: 1160px) {
-  .tour .film-picture {
-    padding-block: 14px 0;
+/* No room for the names of the sides beside those of the examples */
+@media (max-width: 900px) {
+  .tour .screen-bar {
+    position: static;
+    height: 40px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tour .screen-bar strong {
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .tour .screen-bar em {
+    display: block;
+  }
+  .tour .screen-body {
+    border-radius: 0 0 14px 14px;
   }
 }
 @media (max-width: 700px) {
-  .landing .tour-name {
-    padding-top: 16px;
+  .tour-top {
+    height: 56px;
+    padding: 0 8px;
+  }
+  .tour-switch {
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask: linear-gradient(
+      90deg,
+      transparent,
+      #000 20px calc(100% - 20px),
+      transparent
+    );
   }
   .tour .film-picture {
-    padding-block: 12px 0;
+    padding-block: 0 8px;
+  }
+  .tour-result {
+    inset-inline: 16px;
+  }
+  .landing .tour .code-line {
+    padding: 0 16px;
+    font-size: min(16px, calc((100cqw - 32px) / 26.6));
   }
 }
