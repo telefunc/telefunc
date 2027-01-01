@@ -9,7 +9,7 @@ import { yourServer } from './pictures/yourServer'
 
 <div className="lead">
 
-Your page calls a function on your server and gets a list of tasks. When someone adds one, everyone sees it. Convex and Firestore do that with data in their database. Telefunc does it with yours.
+Realtime usually means a new backend, with its own database and its own rules. With Telefunc, it's a function in the app you have.
 
 </div>
 
@@ -22,17 +22,17 @@ Your page calls a function on your server and gets a list of tasks. When someone
 
 <WidePicture picture={fiveParts} />
 
-Say you want a whiteboard where people draw and talk. You could open the boards with tRPC, send the pointers over Socket.IO, sync the shapes with Hocuspocus and run LiveKit for the voices. Your agent then connects the page four times, and checks in four places who may come in.
+A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and LiveKit. That's four connections for your agent to build, and four places that check who may come in.
 
-<Link href="/demos/whiteboard">Our whiteboard</Link> has one function, `onOpenBoard()`. It lets you in, and returns the board, the other people and where they point. Open it in two tabs and draw. We also tried voice in it, with five pages sending sound at once: two more lines on the server, and about 200 in the browser to record and play it.
+<Link href="/demos/whiteboard">Our whiteboard</Link> opens with one function, `onOpenBoard()`. Open it in two tabs and draw.
 
 ## Your server, your database
 
 <WithPicture picture={yourServer}>
 
-Your code writes to your Postgres or SQLite, through Prisma, Drizzle or Kysely. Every live list that shows the row changes with it, on every open page.
+Your code writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
 
-Telefunc is a library in the app you have. You don't create an account, and your rows aren't copied to a second database. It's MIT-licensed, and there's no paid version.
+Telefunc is a library in your app, MIT-licensed. There's no account and no second database.
 
 </WithPicture>
 
@@ -40,9 +40,9 @@ Telefunc is a library in the app you have. You don't create an account, and your
 
 <WithPicture picture={lessToWrite}>
 
-A button that saves a todo takes 14 lines with Telefunc, and 33 with a Next.js route and Zod. There's no request, no schema and no route to write.
+A button that saves a todo takes 14 lines with Telefunc, and 33 with a Next.js route and Zod.
 
-Then Ben opens the board on a train, and his phone loses the connection for twenty seconds. When it's back, he sees everything the others drew meanwhile. Your agent didn't write a line for that.
+When a phone loses its connection in a tunnel, it gets what it missed once it's back. Your agent doesn't write a line for that.
 
 </WithPicture>
 
@@ -52,7 +52,7 @@ Then Ben opens the board on a train, and his phone loses the connection for twen
 
 Anyone can open the browser's console and call your functions with whatever they like. An agent forgets that now and then, and so do people.
 
-So Telefunc checks for you. Where your code says `text: string`, a `42` is turned away before your function runs. And in a room or a document, no page can write until you allow it.
+Where your code says `text: string`, a `42` never reaches your function. In a room or a document, no page can write until you allow it.
 
 </WithPicture>
 
@@ -60,15 +60,15 @@ So Telefunc checks for you. Where your code says `text: string`, a `42` is turne
 
 <div className="named">
 
-**<Link href="/demos/kanban">A task board</Link>** Move a card, and it moves on every screen. In your database, it's one changed row.
+**<Link href="/demos/kanban">A task board</Link>** Move a card, and it moves on every screen.
 
-**<Link href="/demos/drawing-game">A drawing game</Link>** One of you draws a word, and the others see each line while it's drawn.
+**<Link href="/demos/drawing-game">A drawing game</Link>** One of you draws, and the others guess the word.
 
-**<Link href="/demos/pair-programming">Pair programming</Link>** Everyone types in the same code, and sees the same test run.
+**<Link href="/demos/pair-programming">Pair programming</Link>** Everyone types in the same code.
 
-**Team chat** The messages are rows in your database. You see who's online, and who's typing.
+**Team chat** Messages, who's online, and who's typing.
 
-**AI for a team** The answer appears word by word for everyone, and anyone can stop it.
+**AI for a team** One answer, word by word on every screen.
 
 </div>
 
@@ -76,19 +76,19 @@ So Telefunc checks for you. Where your code says `text: string`, a `42` is turne
 
 <div className="named">
 
-**tRPC** Typed calls and subscriptions. In a subscription, you decide which change concerns which page. Telefunc finds that out from your query. If your app only needs calls, tRPC is a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
+**tRPC** When your app only needs typed calls. See <Link href="/trpc">Coming from tRPC</Link>.
 
-**Server Actions** For saving something from a React page. Next.js sends them one after another, so they aren't for loading data. Telefunc's functions load data too, and they work in every framework.
+**Convex** When you'd rather start on a new backend. It brings its own database, and can host both for you.
 
-**Convex** A backend with a database of its own, which it can also host for you. Choose it to start without a server and a database. Choose Telefunc to keep the ones you have.
+**Ably** When you don't want to run the realtime part yourself. Your code sends each change to their service.
 
-**Ably** Realtime as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
+**Socket.IO** When you want to define each message yourself.
 
-**Socket.IO** Messages between your pages and your server. Choose it when you want to define each message yourself, and who may send it.
+**LiveKit** For video, or when many people talk. The board can still use Telefunc.
 
-**LiveKit** Voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
+**Server Actions** For forms in React. Next.js sends them one after another, so they aren't for loading data.
 
-**REST or GraphQL** For an API that <Link href="/schemaless">people you don't know</Link> build on. Telefunc is for your own pages.
+**REST or GraphQL** When <Link href="/schemaless">people you don't know</Link> build on your API.
 
 </div>
 
