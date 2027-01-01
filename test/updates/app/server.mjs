@@ -43,7 +43,7 @@ function run(_room, participant) {
 
 const telefunctions = {
   async onOpen() {
-    const room = await Room.getOrCreate('lobby', { meta: { title: version }, emptyTimeout: Infinity })
+    const room = await Room.getOrCreate('lobby', { meta: { title: version }, emptyTimeout: Infinity, tail: true })
     await Room.host(room, run)
     Room.allow(room, { join: true, publish: true, meta: true, send: true })
     const doc = await Doc.open({
