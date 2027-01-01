@@ -15,8 +15,11 @@ const LAST_CALL = new TextEncoder().encode('last-call')
 
 /** The cell of a lapsed lease as its last call: live again, until `lastCallMs()` from
  *  now or until its server writes it as `leaseMutation()` does. */
-function lastCallMutation(id: string): CellMutation {
-  return { key: leaseCellKey(id), bytes: LAST_CALL, lapsesInMs: lastCallMs() }
+function lastCallMutation(id: string, raw: Uint8Array): CellMutation {
+  const bytes = new Uint8Array(LAST_CALL.length + raw.length)
+  bytes.set(LAST_CALL)
+  bytes.set(raw, LAST_CALL.length)
+  return { key: leaseCellKey(id), bytes, lapsesInMs: lastCallMs() }
 }
 
 function isLastCall(raw: Uint8Array): boolean {

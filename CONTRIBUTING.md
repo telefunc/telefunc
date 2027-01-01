@@ -101,6 +101,7 @@ pnpm exec test-e2e ome-exampl # At the monorepo root
 Any two 0.5.x versions must work together, even after skipping releases or rolling back.
 Only add to what Telefunc stores or sends. Keep existing names, meanings and `WIRE_VERSION`.
 Make new fields optional. Ignore unknown fields and preserve them when rewriting Redis records.
+Keep counters and Redis room heads in their current format and store new data in a separate field or key.
 For Postgres and Durable Objects, append a numbered SQL migration in `packages/postgres/src/migrations/`
 or `packages/room/src/cloudflare/migrations/` and list it last in the corresponding `index.ts`.
 Never edit, remove or reorder a released migration. Add only tables, non-unique indexes or columns
