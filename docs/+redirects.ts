@@ -31,7 +31,7 @@ const redirects = {
   '/shield-config': '/config#shield',
   '/log': '/config#log',
   '/disableNamingConvention': '/config#disablenamingconvention',
-  '/root': '/best-practices#keep-it-next-to-its-component',
+  '/root': '/config#on-your-server',
   '/telefuncFiles': '/start/object',
   '/vite-plugin': '/start?frameworks=Vite',
   '/webpack-plugin': '/start',
