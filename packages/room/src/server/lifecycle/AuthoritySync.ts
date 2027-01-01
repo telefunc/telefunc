@@ -231,7 +231,7 @@ class AuthoritySync {
     })
   }
 
-  refreshMembers(store = getRoomPlane().direct): Promise<void> {
+  refreshMembers(store = getRoomPlane().call()): Promise<void> {
     return (this.pendingRefresh ??= this.refreshOnce(store))
   }
 

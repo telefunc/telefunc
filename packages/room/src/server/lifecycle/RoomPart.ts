@@ -256,7 +256,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
     } catch (error) {
       refused = String(error).slice(0, REFUSED_MAX_LENGTH)
     }
-    await answerPart(getRoomPlane().direct, this.replica.incarnation, { name: this.name, claim, refused })
+    await answerPart(getRoomPlane().call(), this.replica.incarnation, { name: this.name, claim, refused })
   }
 
   private hostChanged(): void {

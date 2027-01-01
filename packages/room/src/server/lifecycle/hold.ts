@@ -236,14 +236,14 @@ function cancelClose(id: string, inc: string): void {
 async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
   const { id, inc, hold } = room
   if (hold === null) return
-  const plane = getRoomPlane()
+  const store = getRoomPlane().call()
   for (;;) {
-    const read = await plane.direct.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+    const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
     if (read.kind === 'stale-incarnation') return
     const { closesIn } = storedHoldRecord(hold, read)
     if (closesIn === undefined) return
     if (closesIn > 0) return scheduleClose(room, closesIn)
     const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
-    if ((await closeIncarnation(plane.direct, id, { inc, cells })) !== null) return
+    if ((await closeIncarnation(store, id, { inc, cells })) !== null) return
   }
 }

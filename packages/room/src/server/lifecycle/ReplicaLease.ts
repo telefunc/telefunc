@@ -53,7 +53,7 @@ class ReplicaLease {
     this.views.delete(end)
     try {
       const key = await view
-      if (key) await removeView(getRoomPlane().direct, this.incarnation, key)
+      if (key) await removeView(getRoomPlane().call(), this.incarnation, key)
     } catch (error) {
       reportRoomError(error)
     }

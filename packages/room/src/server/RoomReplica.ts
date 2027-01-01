@@ -594,7 +594,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     // retained or live, never lost in the gap.
     await withinRoomHorizon(this.lanePlan.semanticReady)
     const { id, inc } = this.incarnation
-    const stored = await getRoomPlane().direct.reads.readRetained(id, inc, SEMANTIC_LANE)
+    const stored = await getRoomPlane().call().reads.readRetained(id, inc, SEMANTIC_LANE)
     if (stored === null) return
     const serialized = decodeRoomText(stored.payload)
     const event = decodeDataEnvelope(serialized)
@@ -633,7 +633,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
       if (member !== EVERY_MEMBER) of = { member }
       else if (track !== EVERY_TRACK) of = { track }
       const { id, inc } = this.incarnation
-      lanes = await getRoomPlane().direct.reads.listRetained(id, inc, of)
+      lanes = await getRoomPlane().call().reads.listRetained(id, inc, of)
     }
     // A frame is admitted by its member and track, so the reads may end in any order.
     await eachInFlight(lanes, (lane) => this.replayRetainedLane(lane, holder, hold))
@@ -642,7 +642,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private async replayRetainedLane(lane: LaneId, holder: LaneHolder, hold: ReplayHold): Promise<void> {
     if (lane.kind !== 'binary' || !holder.wantsBinary(lane.member, lane.track)) return
     const { id, inc } = this.incarnation
-    const stored = await getRoomPlane().direct.reads.readRetained(id, inc, lane)
+    const stored = await getRoomPlane().call().reads.readRetained(id, inc, lane)
     // An unsubscribe during the read leaves nothing to deliver to, and no receipt to keep.
     if (stored === null || !holder.wantsBinary(lane.member, lane.track)) return
     if (!this.model.hasMember(lane.member)) return
@@ -811,7 +811,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
 
   private async settleStoredReplies(member: string): Promise<void> {
     try {
-      const replies = takeDmReplies(getRoomPlane().direct, this.incarnation, member)
+      const replies = takeDmReplies(getRoomPlane().call(), this.incarnation, member)
       for await (const [ackId, reply] of replies) this.acks.settle(ackId, reply)
     } catch (error) {
       reportRoomError(error)
@@ -821,7 +821,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
   private dmAcked(envelope: RoomDmAckEnvelope): void {
     this.acks.settle(envelope.ackId, envelope)
     const key = { sender: envelope.to, ackId: envelope.ackId }
-    void dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
+    void dropDmReply(getRoomPlane().call(), this.incarnation, key).catch(reportRoomError)
   }
 
   /** The room has a host, a member as any other. */

@@ -23,7 +23,7 @@ const laneSources: SourceRules<RoomSubscriptionSource> = {
 
 class RoomPlane {
   readonly turns = new Map<string, Promise<void>>()
-  // Heartbeats and sweeps try each step once and come back on their own schedule.
+  // Only for work that comes back by itself: a heartbeat or a sweep tries each step once.
   readonly direct: RoomStore
   /** Who is there, where the backend has servers tell it. */
   readonly signs: ServerSigns | undefined

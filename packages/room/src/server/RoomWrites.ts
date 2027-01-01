@@ -8,6 +8,8 @@ import { getRoomPlane } from '../backend/plane.js'
 import type { RoomStore } from '../backend/RoomStore.js'
 import { encodeLaneKey } from '../backend/laneKey.js'
 import {
+  BackendError,
+  NotRunError,
   type ChannelPublishAck,
   type ServerBroadcastEnd,
   handleCallbackBug,
@@ -121,8 +123,7 @@ class RoomWrites {
   /** The connection of the page holding the member, which its holder here saw change. */
   async setMemberConnected(id: string, connected: boolean): Promise<void> {
     await this.inCallOrder({ key: `meta:${id}` }, async () => {
-      // Its holder saw the page's connection change: work that tells no answer.
-      const event = await setMemberConnection(getRoomPlane().direct, this.incarnation, id, connected)
+      const event = await setMemberConnection(getRoomPlane().call(), this.incarnation, id, connected)
       if (event !== null) this.replica.applyControl(event)
     })
   }
@@ -353,7 +354,7 @@ class RoomWrites {
     }
     this.acks.settle(key.ackId, stored ?? DM_FAILURE.timeout)
     if (stored !== null) {
-      await dropDmReply(getRoomPlane().direct, this.incarnation, key).catch(reportRoomError)
+      await dropDmReply(getRoomPlane().call(), this.incarnation, key).catch(reportRoomError)
     }
   }
 
@@ -424,7 +425,14 @@ class RoomWrites {
     const target = inboxOf(id, inc, to)
     const frame = dmAckFrame(store, target.lane, { __r: 'dm-ack', to, ackId, ...reply })
     const { claims } = this
-    const step = () => storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims })
+    const step = async () => {
+      try {
+        await storeDmReply(store, this.incarnation, { sender: to, ackId, reply: frame, claims })
+      } catch (error) {
+        // It may be stored without an answer that says so. The reply goes out all the same.
+        if (error instanceof NotRunError || !(error instanceof BackendError)) throw error
+      }
+    }
     const send = () => this.commit(store, target, frame, { required: hostedMembers([to], claims) })
     const acked = await store.send(id, { bytes: () => frame.byteLength, step, send })
     if (acked.kind === 'stale-incarnation') throw roomClosedError(id)
