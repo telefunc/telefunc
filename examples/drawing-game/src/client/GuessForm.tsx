@@ -14,8 +14,7 @@ import { hasSecret } from './wording'
 
 type Props = { client: GameClient; view: View; state: GameState }
 
-const NOTES: Partial<Record<Answers['guess'] | 'tooFast', string>> = {
-  tooFast: 'Not so fast!',
+const NOTES: Partial<Record<Answers['guess'], string>> = {
   close: 'So close! Only you can see this.',
   correct: 'You got it!',
 }
@@ -33,11 +32,18 @@ function GuessForm({ client, view, state }: Props) {
 
   async function guess(event: FormEvent) {
     event.preventDefault()
-    const text = input.current?.value.trim()
-    if (!text || !input.current) return
-    input.current.value = ''
-    const verdict = await client.ask({ type: 'guess', text })
-    setNote(NOTES[verdict ?? 'tooFast'] ?? '')
+    const field = input.current
+    const text = field?.value.trim()
+    if (!field || !text) return
+    field.value = ''
+    try {
+      const verdict = await client.ask({ type: 'guess', text })
+      if (verdict) return setNote(NOTES[verdict] ?? '')
+      setNote('Not so fast!')
+    } catch {
+      setNote('Couldn’t send your guess.')
+    }
+    if (!field.value) field.value = text
   }
 
   let placeholder = 'Type your guess'

@@ -58,7 +58,7 @@ function mayBecome(meta: Member, member: Member, others: readonly Member[]): boo
   return onlyNameChanges.safeParse(meta).success && isFree(meta.name, others)
 }
 
-/** Takes out of the code what isn't text, on which editors freeze, and what is too long to run, before anyone gets it. */
+/** Editors freeze on non-text content. Limit the length so the code can run. */
 function keepUsable(doc: Y.Doc): void {
   for (const { id } of PROBLEMS) {
     const code = codeOf(doc, id)

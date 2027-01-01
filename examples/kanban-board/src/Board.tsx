@@ -3,6 +3,7 @@ export { Board }
 import { DndContext, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/core'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
+  BOARD_FULL,
   STATUSES,
   STATUS_LABELS,
   LIMITS,
@@ -11,7 +12,6 @@ import {
   type Peer,
   type Status,
   type Task,
-  type TaskInput,
 } from './board'
 import { Connection, RoomBar } from './RoomBar'
 import { newBoard } from './utils/openBoard'
@@ -25,7 +25,7 @@ import { useFlipCards } from './utils/useFlipCards'
 import { useOthersDrags } from './utils/useOthersDrags'
 
 type Filter = 'board' | Status
-type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
+type Editing = { status: Status; task?: Task }
 type Notice = { message: string; undo?: () => void }
 
 const boardStyle: React.CSSProperties & { '--card-gap': string } = { '--card-gap': `${cardGap}px` }
@@ -76,17 +76,19 @@ function Board({ boardId }: { boardId: string }) {
     boardClass = 'board board--single'
   }
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
-  const editingTask = editing?.taskId
-    ? (board.tasks.find((t) => t.id === editing.taskId) ?? editing.fallbackTask)
-    : undefined
+  const original = editing?.task
+  const current = original && board.tasks.find((task) => task.id === original.id)
+  const editingTask = current ?? original
 
   const closeNotice = useCallback(() => setNotice(undefined), [])
 
-  async function runAction(action: () => Promise<void>) {
+  async function runAction(action: () => Promise<void>, undo?: () => void) {
     try {
       await action()
     } catch (err) {
-      setNotice({ message: errorMessage(err) })
+      const notice: Notice = { message: errorMessage(err) }
+      if (notice.message === BOARD_FULL) notice.undo = undo
+      setNotice(notice)
     }
   }
 
@@ -97,7 +99,10 @@ function Board({ boardId }: { boardId: string }) {
 
   async function deleteTask(task: Task) {
     await board.deleteTask(task)
-    const undo = () => void runAction(() => board.restoreTask(task))
+    function undo() {
+      closeNotice()
+      void runAction(() => board.restoreTask(task), undo)
+    }
     setNotice({ message: `${task.code} deleted`, undo })
   }
 
@@ -142,7 +147,7 @@ function Board({ boardId }: { boardId: string }) {
           type="button"
           aria-label="New task"
           className="button button--primary"
-          onClick={() => setEditing({ taskId: undefined, status: columns[0] })}
+          onClick={() => setEditing({ status: columns[0] })}
         >
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
             <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -190,8 +195,8 @@ function Board({ boardId }: { boardId: string }) {
                   tasks={dnd.displayedTasks.filter((task) => task.status === status)}
                   isLoaded={board.isLoaded}
                   isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
-                  onNewTask={() => setEditing({ taskId: undefined, status })}
-                  onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
+                  onNewTask={() => setEditing({ status })}
+                  onEdit={(task) => setEditing({ task, status: task.status })}
                   editingByTask={editingByTask}
                   othersDrags={othersDrags}
                 />
@@ -212,14 +217,20 @@ function Board({ boardId }: { boardId: string }) {
       {editing && (
         <TaskModal
           task={editingTask}
+          listedAt={current && board.tasksUpdatedAt}
           status={editing.status}
           joined={joined}
           editors={editingTask && editingByTask.get(editingTask.id)}
-          onSave={(input) => (editingTask ? board.editTask(editingTask, input) : board.createTask(input as TaskInput))}
-          onDelete={editingTask && (() => deleteTask(editingTask))}
+          onCreate={board.createTask}
+          onEdit={board.editTask}
+          onDelete={deleteTask}
           onDismissedError={(message) => setNotice({ message })}
           // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
-          onClose={() => setEditing((current) => (current === editing ? undefined : current))}
+          onClose={() =>
+            setEditing((open) => {
+              if (open !== editing) return open
+            })
+          }
         />
       )}
       {notice && <Toast notice={notice} onClose={closeNotice} />}
@@ -237,13 +248,7 @@ function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
     <div className="toast" role="status">
       {message}
       {undo && (
-        <button
-          type="button"
-          onClick={() => {
-            onClose()
-            undo()
-          }}
-        >
+        <button type="button" onClick={undo}>
           Undo
         </button>
       )}
@@ -271,12 +276,14 @@ function Column({
   othersDrags: ReadonlyMap<string, Drag>
 }) {
   const { setNodeRef } = useDroppable({ id: status })
+  let count = '\u00a0'
+  if (isLoaded) count = String(tasks.length)
   return (
     <section ref={setNodeRef} className="column" data-status={status} aria-label={STATUS_LABELS[status]}>
       <header className="column__header">
         <span className={`status-dot status-dot--${status}`} />
         {STATUS_LABELS[status]}
-        <span className="column__count">{isLoaded ? tasks.length : '\u00a0'}</span>
+        <span className="column__count">{count}</span>
         <button
           type="button"
           className="icon-button column__add"
@@ -289,23 +296,24 @@ function Column({
         </button>
       </header>
       <div className="column__cards">
-        {!isLoaded
-          ? Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="card card--skeleton" aria-hidden>
-                <div className="skeleton skeleton--code" />
-                <div className="skeleton skeleton--title" />
-                <div className="skeleton skeleton--desc" />
-              </div>
-            ))
-          : tasks.map((task) => (
-              <BoardCard
-                key={task.id}
-                task={task}
-                editors={editingByTask.get(task.id)}
-                isHeld={othersDrags.get(task.id)?.grab !== undefined}
-                onEdit={onEdit}
-              />
-            ))}
+        {!isLoaded &&
+          Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="card card--skeleton" aria-hidden>
+              <div className="skeleton skeleton--code" />
+              <div className="skeleton skeleton--title" />
+              <div className="skeleton skeleton--desc" />
+            </div>
+          ))}
+        {isLoaded &&
+          tasks.map((task) => (
+            <BoardCard
+              key={task.id}
+              task={task}
+              editors={editingByTask.get(task.id)}
+              isHeld={othersDrags.get(task.id)?.grab !== undefined}
+              onEdit={onEdit}
+            />
+          ))}
         {isEmptyBoard && <p className="empty">Add your first task with the + above.</p>}
       </div>
     </section>

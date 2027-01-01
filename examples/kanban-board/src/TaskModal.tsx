@@ -29,36 +29,42 @@ type EditedFields = { status?: Status; priority?: Priority; assignee?: string; u
 /** Dialog to create a task (`task` undefined) or edit one collaboratively via `@telefunc/yjs` + TipTap. */
 function TaskModal({
   task,
+  listedAt,
   status,
   joined,
   editors = [],
-  onSave,
+  onCreate,
+  onEdit,
   onDelete,
   onDismissedError,
   onClose,
 }: {
   task: Task | undefined
+  listedAt: number | undefined
   status: Status
   joined: Joined | undefined
   /** The others who have this task open. */
   editors: readonly Peer[] | undefined
-  onSave: (input: TaskEditInput | TaskInput) => Promise<void>
-  onDelete: (() => Promise<void>) | undefined
+  onCreate: (input: TaskInput) => Promise<void>
+  onEdit: (task: Task, input: TaskEditInput) => Promise<void>
+  onDelete: (task: Task) => Promise<void>
   onDismissedError: (message: string) => void
   onClose: () => void
 }) {
   const { dialog, dismiss } = useDialog(onClose)
   const formRef = useRef<HTMLFormElement>(null)
-  const taskId = task?.id
-  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined)
+  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(task?.id, joined, listedAt)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})
   const [error, setError] = useState<string>()
   const [isBusy, setIsBusy] = useState(false)
 
-  const isLoading = Boolean(taskId) && !doc
-  const isReadOnly = isBusy || isClosed
+  const editor = doc && awareness && { doc, awareness, disabled: isBusy || isClosed }
+  let heading = 'New task'
+  if (task) heading = `Edit ${task.code}`
+  let retryLabel = 'Retry'
+  if (doc) retryLabel = 'Reconnect'
   const displayStatus = edited.status ?? task?.status ?? status
   const displayPriority = edited.priority ?? task?.priority ?? 'medium'
   const displayAssignee = edited.assignee ?? task?.assignee ?? ''
@@ -72,6 +78,8 @@ function TaskModal({
         .filter(Boolean),
     ),
   ]
+  let hint = 'hint'
+  if (tags.length > MAX_TAGS) hint += ' hint--error'
   const assignee = displayAssignee.trim()
   let url = displayUrl.trim()
   if (url && !HTTP_URL.test(url)) url = `https://${url}`
@@ -110,7 +118,7 @@ function TaskModal({
     if (task) return leave()
     const text = { title: title.trim(), description: description.trim() }
     const input = { ...text, status: displayStatus, priority: displayPriority, assignee, tags, url }
-    void run(() => onSave(input))
+    void run(() => onCreate(input))
   }
 
   function leave() {
@@ -124,7 +132,7 @@ function TaskModal({
     const problem = findProblem()
     if (problem) return showError(problem)
     setEdited({})
-    const isSaved = await save({
+    const isSaved = await save(task, {
       ...(edited.assignee !== undefined && { assignee }),
       ...(edited.tagsText !== undefined && { tags }),
       ...(edited.url !== undefined && { url }),
@@ -133,14 +141,14 @@ function TaskModal({
   }
 
   function choose(choice: Pick<EditedFields, 'status' | 'priority'>) {
-    if (task) void save(choice)
+    if (task) void save(task, choice)
     else setEdited((prev) => ({ ...prev, ...choice }))
   }
 
-  async function save(input: TaskEditInput): Promise<boolean> {
+  async function save(task: Task, input: TaskEditInput): Promise<boolean> {
     setError(undefined)
     try {
-      await onSave(input)
+      await onEdit(task, input)
       return true
     } catch (err) {
       showError(errorMessage(err))
@@ -161,7 +169,7 @@ function TaskModal({
       <form ref={formRef} onSubmit={submit}>
         <header className="modal__header">
           <div className="modal__title-row">
-            <h2 id="modal-title">{task ? `Edit ${task.code}` : 'New task'}</h2>
+            <h2 id="modal-title">{heading}</h2>
             {task?.url && (
               <a className="modal__link" href={task.url} target="_blank" rel="noopener noreferrer">
                 {linkHost(task.url)}
@@ -200,29 +208,28 @@ function TaskModal({
             <span>{problem}</span>
             {retry && (
               <button type="button" className="button button--subtle" disabled={isOpening} onClick={retry}>
-                {doc ? 'Reconnect' : 'Retry'}
+                {retryLabel}
               </button>
             )}
           </div>
         )}
-        {taskId ? (
+        {task && (
           <>
             <div className="modal__field">
               <span className="modal__label">Title</span>
-              {doc && awareness ? (
+              {editor && (
                 <RichTextField
-                  doc={doc}
+                  {...editor}
                   field="title"
-                  awareness={awareness}
                   placeholder="Short summary of the task"
                   autoFocus
-                  disabled={isReadOnly}
                   ariaLabel="Title"
                   onSubmit={() => formRef.current?.requestSubmit()}
                 />
-              ) : (
+              )}
+              {!editor && (
                 <div className="editor editor--single editor--loading">
-                  {isLoading && problem === undefined && (
+                  {!problem && (
                     <p className="modal__status" role="status">
                       Opening task…
                     </p>
@@ -232,21 +239,19 @@ function TaskModal({
             </div>
             <div className="modal__field">
               <span className="modal__label">Description</span>
-              {doc && awareness ? (
+              {editor && (
                 <RichTextField
-                  doc={doc}
+                  {...editor}
                   field="description"
-                  awareness={awareness}
                   placeholder="Add notes, links, or a checklist…"
-                  disabled={isReadOnly}
                   ariaLabel="Description"
                 />
-              ) : (
-                <div className="editor editor--loading" aria-hidden />
               )}
+              {!editor && <div className="editor editor--loading" aria-hidden />}
             </div>
           </>
-        ) : (
+        )}
+        {!task && (
           <>
             <label>
               Title
@@ -282,7 +287,7 @@ function TaskModal({
               name="status"
               value={displayStatus}
               disabled={isBusy}
-              onChange={(event) => choose({ status: event.target.value as Status })}
+              onChange={(event) => choose({ status: STATUSES[event.target.selectedIndex] })}
             >
               {STATUSES.map((value) => (
                 <option key={value} value={value}>
@@ -297,7 +302,7 @@ function TaskModal({
               name="priority"
               value={displayPriority}
               disabled={isBusy}
-              onChange={(event) => choose({ priority: event.target.value as Priority })}
+              onChange={(event) => choose({ priority: PRIORITIES[event.target.selectedIndex] })}
             >
               {PRIORITIES.map((value) => (
                 <option key={value} value={value}>
@@ -342,7 +347,7 @@ function TaskModal({
             onBlur={saveEdited}
             placeholder="Design, Store"
           />
-          <span className={tags.length > MAX_TAGS ? 'hint hint--error' : 'hint'}>
+          <span className={hint}>
             Comma-separated, {tags.length}/{MAX_TAGS}
           </span>
         </label>
@@ -352,12 +357,12 @@ function TaskModal({
           </p>
         )}
         <footer className="modal__footer">
-          {onDelete && (
+          {task && (
             <button
               type="button"
               className="button button--ghost button--danger"
               disabled={isBusy}
-              onClick={() => run(onDelete)}
+              onClick={() => run(() => onDelete(task))}
             >
               Delete
             </button>

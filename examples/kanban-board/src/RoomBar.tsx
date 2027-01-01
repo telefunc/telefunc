@@ -1,4 +1,4 @@
-export { RoomBar, Unavailable, Connection, switchTheme }
+export { RoomBar, Unavailable, Connection }
 
 import { useRef, useState, type ReactNode } from 'react'
 
@@ -8,7 +8,6 @@ type Person = {
   color: string
   away?: boolean
   detail?: string
-  follow?: () => void
   /** Only on the visitor's own row. */
   rename?: (name: string) => Promise<void>
 }
@@ -118,14 +117,7 @@ function PersonRow({ person }: { person: Person }) {
     )
   }
   return (
-    <button
-      className="room-person"
-      disabled={person.follow === undefined}
-      onClick={(event) => {
-        event.currentTarget.parentElement?.hidePopover()
-        person.follow?.()
-      }}
-    >
+    <button className="room-person" disabled>
       <Face person={person} />
       <span>{name}</span>
       {detail}

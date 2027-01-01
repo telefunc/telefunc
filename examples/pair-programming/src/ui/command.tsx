@@ -25,7 +25,8 @@ function CommandDialog({ title, children, ...props }: CommandDialogProps) {
         />
         <Dialog.Popup
           className={cn(
-            'fixed sm:top-[12dvh] max-sm:bottom-2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-140 -translate-x-1/2 overflow-hidden',
+            'fixed sm:top-[12dvh] max-sm:bottom-2 left-1/2 z-50',
+            'w-[calc(100%-2rem)] max-w-140 -translate-x-1/2 overflow-hidden',
             'rounded-2xl border border-line bg-raised shadow-2xl outline-hidden',
             'transition-[opacity,scale] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0',
             'data-starting-style:scale-98 data-starting-style:opacity-0',

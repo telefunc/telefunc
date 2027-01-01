@@ -25,23 +25,27 @@ function readTaskText(doc: Y.Doc): { title: string; description: string } {
 function newTaskDoc(task: { id: string; title: string; description: string }): Uint8Array {
   const doc = new Y.Doc()
   doc.clientID = hash31(`${task.id}\0${task.title}\0${task.description}`)
-  appendParagraphs(doc.getXmlFragment('title'), task.title ? [task.title] : [])
-  appendParagraphs(doc.getXmlFragment('description'), task.description ? task.description.split('\n') : [])
+  if (task.title) appendParagraphs(doc.getXmlFragment('title'), [task.title])
+  if (task.description) appendParagraphs(doc.getXmlFragment('description'), task.description.split('\n'))
   return Y.encodeStateAsUpdate(doc)
 }
 
 function xmlText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook): string {
   if (node instanceof Y.XmlText) {
-    return (node.toDelta() as Array<{ insert?: unknown }>)
-      .map((op) => (typeof op.insert === 'string' ? op.insert : ''))
-      .join('')
+    let text = ''
+    for (const { insert } of node.toDelta()) {
+      if (typeof insert === 'string') text += insert
+    }
+    return text
   }
   if (!(node instanceof Y.XmlFragment)) return ''
   if (node instanceof Y.XmlElement && node.nodeName === 'hardBreak') return '\n'
   const children = node.toArray()
   const hasBlocks =
     !(node instanceof Y.XmlElement) || children.some((c) => c instanceof Y.XmlElement && BLOCK_NODES.has(c.nodeName))
-  return children.map(xmlText).join(hasBlocks ? '\n' : '')
+  const text = children.map(xmlText)
+  if (hasBlocks) return text.join('\n')
+  return text.join('')
 }
 
 function appendParagraphs(fragment: Y.XmlFragment, lines: string[]): void {

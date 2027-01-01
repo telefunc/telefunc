@@ -36,7 +36,8 @@ function newName(taken: string[]): string {
 function hide(word: string, shown: number): string {
   const places = [...word].map((_, i) => i).filter((i) => isLetter(word[i]))
   // Every third letter from the second on, the last ones first: a word's start says the most.
-  const given = places.filter((_, nth) => nth % 3 === 1).slice(-shown || places.length)
+  const candidates = places.filter((_, nth) => nth % 3 === 1)
+  const given = candidates.slice(Math.max(0, candidates.length - shown))
   return [...word].map((letter, i) => hiddenLetter(letter, given.includes(i))).join('')
 }
 

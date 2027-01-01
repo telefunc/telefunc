@@ -5,7 +5,7 @@ import type { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { eq, sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/d1'
 import * as Y from 'yjs'
-import { LIMITS, MAX_TASKS, type TaskInput } from '../board'
+import { BOARD_FULL, LIMITS, MAX_TASKS, type TaskInput } from '../board'
 import { tasks } from '../schema'
 import { isClean } from './guardrails'
 import { newTaskDoc, readTaskText } from './taskDoc'
@@ -16,21 +16,16 @@ type TaskDb = ReturnType<typeof liveDrizzle<ReturnType<typeof drizzle>>>
 async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskInput): Promise<void> {
   const now = Date.now()
   const inserted = await db.all<{ id: string }>(sql`
-    INSERT INTO tasks (id, board_id, code, title, description, status, priority, assignee, tags, url, yjs_state, position, created_at)
+    INSERT INTO tasks (id, board_id, code, title, description, status, priority, assignee,
+                       tags, url, yjs_state, position, created_at)
     SELECT
       ${id},
       ${boardId},
-      CASE WHEN MAX(code GLOB 'TF-[0-9]*') THEN 'TF-' ELSE 'SL-' END || (
-        COALESCE(
-          MAX(
-            CASE
-              WHEN code GLOB '[A-Z][A-Z]-[0-9]*' AND NOT SUBSTR(code, 4) GLOB '*[^0-9]*'
-              THEN CAST(SUBSTR(code, 4) AS INTEGER)
-            END
-          ),
-          100
-        ) + 1
-      ),
+      'SL-' || (COALESCE(MAX(
+        CASE WHEN code GLOB '[A-Z][A-Z]-[0-9]*' AND NOT SUBSTR(code, 4) GLOB '*[^0-9]*'
+          THEN CAST(SUBSTR(code, 4) AS INTEGER)
+        END
+      ), 100) + 1),
       ${input.title},
       ${input.description},
       ${input.status},
@@ -46,16 +41,15 @@ async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskIn
     HAVING COUNT(*) - COUNT(deleted_at) < ${MAX_TASKS}
     RETURNING id
   `)
-  if (inserted.length === 0) {
-    throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task first.`)
-  }
+  if (inserted.length === 0) throw Abort(BOARD_FULL)
 }
 
 /** The document of a task, or `null` if the task is gone. */
 async function loadTaskDoc(db: TaskDb, id: string): Promise<Uint8Array | null> {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, id))
   if (!task) return null
-  return task.yjsState ? Uint8Array.fromBase64(task.yjsState) : newTaskDoc(task)
+  if (task.yjsState) return Uint8Array.fromBase64(task.yjsState)
+  return newTaskDoc(task)
 }
 
 /** Stores the document of a task, and its text for the card. */

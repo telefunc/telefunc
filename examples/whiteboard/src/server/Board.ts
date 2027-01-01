@@ -23,7 +23,6 @@ class Board {
   /** The size of the document at most, as what was replaced counts too until it's measured again. */
   private bytes: number
   private isDrawing = false
-  private isFull = false
 
   static async open(room: BoardRoom): Promise<Board> {
     const storage = env.BoardStorage.getByName(room.id)
@@ -58,10 +57,8 @@ class Board {
   }
 
   private hasSpaceFor(bytes: number): boolean {
-    if (this.isFull) return false
     if (this.bytes + bytes > LIMITS.boardBytes) this.bytes = sizeOf(this.doc)
-    this.isFull = this.bytes + bytes > LIMITS.boardBytes
-    return !this.isFull
+    return this.bytes + bytes <= LIMITS.boardBytes
   }
 
   private write(elements: unknown[]): boolean {

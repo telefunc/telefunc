@@ -191,7 +191,8 @@ function isInUse({ id }: ExcalidrawElement, appState: AppState): boolean {
 }
 
 /** Shows where others point and what they selected, and tells them the same of you. */
-function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session, show: (peers: Peers) => void) {
+function sharePeople(editor: ExcalidrawImperativeAPI, session: Session, show: (peers: Peers) => void) {
+  const { room, me } = session
   let people: readonly ParticipantPresence<Person, never, Presence>[] = []
   const pointers = glidePointers(show)
 
@@ -201,7 +202,7 @@ function sharePeople(editor: ExcalidrawImperativeAPI, { room, me }: Session, sho
     for (const { participant, state } of people) {
       const { id, meta } = participant
       const person = { id, username: meta.name, isCurrentUser: id === me.id }
-      if (person.isCurrentUser || state === null) {
+      if (person.isCurrentUser) {
         collaborators.set(id as SocketId, person)
         continue
       }

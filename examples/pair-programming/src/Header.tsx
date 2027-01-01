@@ -33,7 +33,7 @@ function Header(props: Props) {
     try {
       await me.updateMeta({ name })
       rememberName(me.meta.name)
-      // y-codemirror.next draws a new name only on a new caret.
+      // y-codemirror.next reuses the old caret when only the name changes.
       doc.awareness(me).setLocalStateField('cursor', null)
     } catch {}
   }

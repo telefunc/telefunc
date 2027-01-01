@@ -1,6 +1,6 @@
 export { useTaskSession }
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Abort, NetworkError } from 'telefunc/client'
 import '@telefunc/yjs/client'
@@ -8,8 +8,9 @@ import type { Joined } from '../Presence'
 import { api } from '../useBoard'
 
 /** Opens a task's `@telefunc/yjs` document, shows this tab in it, and sets the board's editing badge. */
-function useTaskSession(taskId: string | undefined, joined: Joined | undefined) {
+function useTaskSession(taskId: string | undefined, joined: Joined | undefined, listedAt: number | undefined) {
   const me = joined?.me
+  const open = taskId && listedAt && (() => api.openTask(taskId))
   // `main.tsx` closes the document once the query cache drops it.
   const {
     data: doc,
@@ -18,7 +19,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
     refetch,
   } = useQuery({
     queryKey: ['task-doc', taskId],
-    queryFn: taskId ? () => api.openTask(taskId) : skipToken,
+    queryFn: open || skipToken,
     staleTime: 'static',
     gcTime: 0,
     retry: false,
@@ -29,8 +30,10 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
   const [closedWith, setClosedWith] = useState<Error | null>(null)
   useEffect(() => doc?.onClose(setClosedWith), [doc])
 
-  // The task opens before the board's room is joined, or without it.
-  const awareness = useMemo(() => doc?.awareness(me), [doc, me])
+  // Undo can put the task back in the list even while this tab is offline.
+  useEffect(() => {
+    if (listedAt && doc?.isClosed && !closedWith && !error) void refetch({ cancelRefetch: false })
+  }, [listedAt, doc, closedWith, error, refetch])
 
   useEffect(() => {
     if (!taskId || !me) return
@@ -38,15 +41,13 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
     return () => me.updatePresence({ editing: undefined })
   }, [taskId, me])
 
-  return {
-    doc,
-    awareness,
-    isClosed,
-    problem: error ? openErrorMessage(error) : isClosed ? closedMessage(closedWith) : undefined,
-    /** Opens it, or opens it again with what was written meanwhile. */
-    retry: isClosed && !(closedWith instanceof NetworkError) ? undefined : () => void refetch(),
-    isOpening: isFetching,
-  }
+  let problem
+  let retry
+  if (error) problem = openErrorMessage(error)
+  else if (isClosed) problem = closedMessage(closedWith)
+  if (open && (error || closedWith instanceof NetworkError)) retry = () => void refetch()
+  // slopzero-ignore render-phase-impurity-or-ref-access: The document reuses the same awareness for each participant.
+  return { doc, awareness: doc?.awareness(me), isClosed, problem, retry, isOpening: isFetching }
 }
 
 function openErrorMessage(err: Error): string {

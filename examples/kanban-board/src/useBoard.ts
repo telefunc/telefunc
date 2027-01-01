@@ -14,12 +14,6 @@ function newTaskId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function applyPending(base: Task[], ops: Array<(list: Task[]) => Task[]>): Task[] {
-  let next = base
-  for (const op of ops) next = op(next)
-  return next
-}
-
 function useBoard(boardId: string) {
   const queryKey = ['tasks', boardId]
   const queryClient = useQueryClient()
@@ -27,6 +21,7 @@ function useBoard(boardId: string) {
 
   const {
     data: confirmed,
+    dataUpdatedAt,
     isLoadingError,
     isRefetchError,
     refetch,
@@ -37,7 +32,10 @@ function useBoard(boardId: string) {
 
   const name = useQuery({ queryKey: ['name', boardId], queryFn: watch(api.getName, boardId) })
 
-  const tasks = useMemo(() => (confirmed ? applyPending(confirmed, pending) : []), [confirmed, pending])
+  const tasks = useMemo(() => {
+    if (!confirmed) return []
+    return pending.reduce((list, change) => change(list), confirmed)
+  }, [confirmed, pending])
 
   // One write at a time, in the order they were made
   const { mutateAsync } = useMutation({
@@ -61,6 +59,7 @@ function useBoard(boardId: string) {
   return {
     name: name.data?.[0]?.name ?? 'Board',
     rename: (name: string) => api.renameBoard({ id: boardId, name }),
+    tasksUpdatedAt: dataUpdatedAt,
     isLoaded: confirmed !== undefined,
     isLoadError: isLoadingError,
     isRefetchError,
@@ -69,19 +68,22 @@ function useBoard(boardId: string) {
     createTask(task: TaskInput) {
       const id = newTaskId()
       const now = Date.now()
-      let code = 'SL-…'
-      if (tasks.some((row) => row.code.startsWith('TF-'))) code = 'TF-…'
+      const card = { ...task, id, boardId, code: 'SL-…', position: now, createdAt: now }
       return optimistic(
-        (list) =>
-          list.some((row) => row.id === id)
-            ? list
-            : [...list, { ...task, id, boardId, code, position: now, createdAt: now }],
+        (list) => {
+          if (list.some((row) => row.id === id)) return list
+          return [...list, card]
+        },
         () => api.createTask({ boardId, id, task }),
       )
     },
     editTask: ({ id }: Task, task: TaskEditInput) =>
       optimistic(
-        (list) => list.map((t) => (t.id === id ? { ...t, ...task } : t)),
+        (list) =>
+          list.map((row) => {
+            if (row.id === id) return { ...row, ...task }
+            return row
+          }),
         () => api.editTask({ boardId, id, task }),
       ),
     moveTask: (place: Place) =>
@@ -94,15 +96,7 @@ function useBoard(boardId: string) {
         (list) => list.filter((t) => t.id !== id),
         () => api.deleteTask({ boardId, id }),
       ),
-    restoreTask: ({ id }: Task) =>
-      optimistic(
-        (list) => list,
-        () => api.restoreTask({ boardId, id }),
-      ),
-    resetBoard: () =>
-      optimistic(
-        (list) => list,
-        () => api.resetBoard(boardId),
-      ),
+    restoreTask: ({ id }: Task) => mutateAsync(() => api.restoreTask({ boardId, id })),
+    resetBoard: () => mutateAsync(() => api.resetBoard(boardId)),
   }
 }

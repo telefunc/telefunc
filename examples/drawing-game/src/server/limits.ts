@@ -30,10 +30,13 @@ function allowDrawing(): (mark: Mark) => boolean {
       fills = 0
     }
     if (!allowMark() || values > LIMITS.valuesPerDrawing) return false
+    if (mark.type === 'fill') {
+      if (fills >= LIMITS.fillsPerDrawing) return false
+      fills++
+    }
     values += 10
     if (mark.type === 'line') values += mark.points.length
-    if (mark.type === 'fill') fills++
-    return fills <= LIMITS.fillsPerDrawing
+    return true
   }
 }
 
