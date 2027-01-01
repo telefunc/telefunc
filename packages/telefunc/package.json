@@ -2,7 +2,7 @@
   "name": "telefunc",
   "version": "0.4.2",
   "scripts": {
-    "build": "rm -rf dist/ && tsc --build",
+    "build": "rm -rf dist/ && tsc",
     "dev": "tsc --watch",
     "========= Release": "",
     "release": "release-me patch",
@@ -12,12 +12,12 @@
   },
   "dependencies": {
     "@brillout/import": "^0.2.7",
-    "@brillout/json-serializer": "^0.5.27",
-    "@brillout/picocolors": "^1.0.28",
+    "@brillout/json-serializer": "^0.5.28",
+    "@brillout/picocolors": "^1.0.31",
     "@brillout/vite-plugin-server-entry": "^0.7.26",
     "crossws": "0.4.17",
-    "magic-string": "^0.30.17",
-    "oxc-parser": "^0.163.0",
+    "magic-string": "^1.5.4",
+    "oxc-parser": "^0.165.1",
     "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
@@ -25,9 +25,13 @@
   "// Explanation: https://gist.github.com/brillout/553253e27a43ccfc01ec6c38880d1360": "",
   "exports": {
     ".": {
+      "types": {
+        "worker": "./dist/node/server/index.d.ts",
+        "browser": "./dist/client/server.d.ts",
+        "default": "./dist/node/server/index.d.ts"
+      },
       "worker": "./dist/node/server/index.js",
       "browser": "./dist/client/server.js",
-      "types": "./dist/node/server/index.d.ts",
       "default": "./dist/node/server/index.js"
     },
     "./client": {
@@ -35,51 +39,36 @@
       "default": "./dist/client/index.js"
     },
     "./react": {
-      "browser": "./dist/client/react/index.js",
       "types": "./dist/client/react/index.d.ts",
+      "browser": "./dist/client/react/index.js",
       "default": "./dist/client/react/index.js"
     },
     "./react-streaming": {
+      "types": "./dist/node/react-streaming/index.d.ts",
       "worker": "./dist/node/react-streaming/index.js",
       "browser": "./dist/client/react-streaming/index.js",
-      "types": "./dist/node/react-streaming/index.d.ts",
       "default": "./dist/node/react-streaming/index.js"
     },
     "./react-streaming/server": {
+      "types": "./dist/node/react-streaming/server.d.ts",
       "worker": "./dist/node/react-streaming/server.js",
       "browser": "./dist/client/poisen-pills/react-streaming/server.js",
-      "types": "./dist/node/react-streaming/server.d.ts",
       "default": "./dist/node/react-streaming/server.js"
     },
     "./vite": {
-      "browser": "./dist/client/poisen-pills/vite.js",
       "types": "./dist/node/vite/index.d.ts",
+      "browser": "./dist/client/poisen-pills/vite.js",
       "default": "./dist/node/vite/index.js"
     },
-    "./webpack/loader": {
-      "browser": "./dist/client/poisen-pills/webpack/loader.js",
-      "types": "./dist/node/webpack/loader.d.ts",
-      "default": "./dist/node/webpack/loader.js"
-    },
     "./next": {
-      "browser": "./dist/client/poisen-pills/next.js",
       "types": "./dist/node/next/index.d.ts",
+      "browser": "./dist/client/poisen-pills/next.js",
       "default": "./dist/node/next/index.js"
     },
-    "./nuxt": {
-      "browser": "./dist/client/poisen-pills/nuxt.js",
-      "types": "./dist/node/nuxt/index.d.ts",
-      "default": "./dist/node/nuxt/index.js"
-    },
-    "./babel": {
-      "browser": "./dist/client/poisen-pills/babel.js",
-      "types": "./dist/node/babel/plugin.d.ts",
-      "default": "./dist/node/babel/plugin.js"
-    },
     "./__internal/loadBuildEntry": {
+      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
       "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
-      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
       "default": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js"
     },
     "./node": {
@@ -120,39 +109,23 @@
     "./dist/client/poisen-pills/**"
   ],
   "devDependencies": {
-    "@babel/core": "7.29.0",
-    "@babel/parser": "7.29.0",
-    "@babel/types": "7.29.0",
-    "@cloudflare/workers-types": "^4.20260305.1",
-    "@hono/node-server": "^1.19.19",
-    "@nuxt/types": "^2.18.1",
-    "@types/express": "^5.0.3",
-    "@types/node": "^24.0.4",
-    "@types/react": "^19.2.14",
-    "hono": "^4.10.4",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@hono/node-server": "^2.2.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "hono": "^5.0.7",
     "next": "^16.5.3",
-    "react": "^19.2.4",
-    "react-streaming": "^0.4.17",
-    "vite": "^8.0.16"
+    "react": "^19.3.1",
+    "react-streaming": "^0.4.29",
+    "vite": "^8.4.6"
   },
   "peerDependencies": {
-    "@babel/core": ">=7.0.0",
-    "@babel/parser": ">=7.0.0",
-    "@babel/types": ">=7.0.0",
-    "react": ">=18.0.0",
-    "react-streaming": ">=0.3.3",
-    "vite": ">=6.3.0"
+    "react": ">=19.0.0",
+    "react-streaming": ">=0.4.0",
+    "vite": ">=8.0.0"
   },
   "peerDependenciesMeta": {
-    "@babel/core": {
-      "optional": true
-    },
-    "@babel/parser": {
-      "optional": true
-    },
-    "@babel/types": {
-      "optional": true
-    },
     "vite": {
       "optional": true
     },
@@ -164,13 +137,10 @@
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "files": [
-    "dist/",
-    "*.d.ts",
-    "react-streaming/*.d.ts",
-    "*.js"
+    "dist/"
   ],
   "keywords": [
     "rpc",
@@ -183,7 +153,11 @@
     "typescript"
   ],
   "description": "Remote functions.",
-  "repository": "https://github.com/telefunc/telefunc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/telefunc/telefunc.git",
+    "directory": "packages/telefunc"
+  },
   "homepage": "https://telefunc.com",
   "license": "MIT"
 }

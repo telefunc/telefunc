@@ -1,16 +1,13 @@
 Example of using Telefunc with [React Native](https://reactnative.dev/) and [Expo](https://expo.dev/).
 
-To run it:
+Build Telefunc from the repository root with `pnpm install && pnpm run build`. Then start the server in this directory.
+
 ```bash
-git clone git@github.com:telefunc/telefunc
-cd telefunc/examples/react-native/
-npm install
-npm run start
+pnpm install --ignore-workspace
+pnpm run server
 ```
 
-To build and use Telefunc from source code:
-```bash
-npm run build:telefunc
-```
+In a second terminal, run `pnpm run web` to open the app in your browser.
 
-> :information_source: Symlinks do not work with Metro; that's why we cannot use `npm link` and we use `package.json#scripts.build:telefunc` instead.
+To try it on your phone, replace `localhost` in `App.jsx` with your computer's address on the same network.
+Run `pnpm start` and scan the QR code with Expo Go. You should see "Welcome Eva".

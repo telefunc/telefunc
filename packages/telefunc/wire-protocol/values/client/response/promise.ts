@@ -19,21 +19,22 @@ const promiseReviver: Omit<ReviverType<PromiseContract, ClientReviverContext>, '
   revive: (metadata, context) => {
     const source = context.receiveStream(metadata)
     const { readNextChunk, cancel, abort } = source
-    // Set by its owner, which forgets the call once the generator it resolves to ends
-    let onGeneratorEnd = () => {}
+    // A generator takes over the promise's lifetime until its last read.
+    let ended = () => {}
     const promise = readNextChunk().then((chunk) => {
       // The call resolved to an async generator, whose chunks follow
       if (metadata.call && chunk?.byteLength === 0) {
         const generator = readGenerator(source)
-        generator.onEnd(() => onGeneratorEnd())
+        generator.onEnd(ended)
         return generator.value
       }
       cancel()
+      ended()
       if (!chunk) throw new Error('Stream ended before promise resolved')
       return parse(textDecoder.decode(chunk))
     })
     // Suppress unhandled-rejection noise for multiplexed promises a caller never awaits.
-    promise.catch(() => {})
+    promise.catch(() => ended())
     const closeCall = metadata.call ? addAsyncGeneratorMethods(promise, { stop: cancel }) : undefined
     return {
       value: promise,
@@ -41,7 +42,7 @@ const promiseReviver: Omit<ReviverType<PromiseContract, ClientReviverContext>, '
       closeCall,
       abort,
       onEnd: (callback: () => void) => {
-        onGeneratorEnd = callback
+        ended = callback
       },
     }
   },

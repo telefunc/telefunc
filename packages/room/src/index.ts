@@ -9,7 +9,10 @@ export type { RoomErrorCode } from './shared/RoomError.js'
 export type {
   RoomInfo,
   RoomOptions,
+  GetOrCreateOptions,
+  OptionsArgument,
   RoomMeta,
+  MetaUpdate,
   RoomGetOptions,
   JoinOptions,
   UniqueJoinOptions,

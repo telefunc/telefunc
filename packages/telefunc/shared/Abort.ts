@@ -8,10 +8,6 @@ const DEFAULT_ABORT_MESSAGE = 'Aborted'
 
 class AbortError extends Error {
   readonly abortValue: unknown
-  /**
-   * @deprecated Use `instanceof Abort` instead.
-   */
-  readonly isAbort = true as const
 
   constructor(abortValue?: unknown, message?: string) {
     super(message ?? getAbortMessage(abortValue))

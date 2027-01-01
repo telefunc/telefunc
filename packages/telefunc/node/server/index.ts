@@ -1,16 +1,15 @@
-export { serve, telefunc } from './telefunc.js'
-import { config } from './serverConfig.js'
-export { config }
-export { config as telefuncConfig }
+export { serve } from './telefunc.js'
+export type { HttpResponse } from './runTelefunc.js'
+export { config } from './serverConfig.js'
 export { getContext, provideTelefuncContext } from './context/getContext.js'
 export { getRawContext } from './context/context.js'
 export { PROVIDED_CONTEXT } from './context/getContext.js'
 export { REQUEST_CONTEXT } from './context/requestContext.js'
 export type { Context } from './context/context.js'
-export { Abort } from './Abort.js'
+export { Abort, type AbortError } from './Abort.js'
 export { download } from '../../wire-protocol/values/download.js'
 export type { FileDownload, BlobDownload, DownloadProgress } from '../../wire-protocol/values/types.js'
-export { ShieldValidationError, isShieldValidationError } from '../../shared/ShieldValidationError.js'
+export { ShieldValidationError, isShieldValidationError, type ShieldIssue } from '../../shared/ShieldValidationError.js'
 export { shield } from './shield.js'
 export type { BuiltinShield } from './shield/builtin.js'
 export type { ValueShield } from './shield/ValueShield.js'
@@ -28,6 +27,8 @@ export { NetworkError } from '../../shared/NetworkError.js'
 export { BackendError } from '../../wire-protocol/backend/BackendError.js'
 export type { BackendErrorCode } from '../../wire-protocol/backend/BackendError.js'
 export type { ChannelBase, ClientChannel, Unsubscribe } from '../../wire-protocol/channel/channel.js'
+export type { ChannelPublishInfo } from '../../wire-protocol/channel/channel.js'
+export type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 export type { TelefuncServerExtension } from './extensions.js'
 export type {
   TypeContract,
@@ -37,9 +38,6 @@ export type {
   ServerReplacerContext,
   ServerReviverContext,
 } from '../../wire-protocol/values/types.js'
-
-// TO-DO/next-major-release: remove
-export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
 

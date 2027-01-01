@@ -58,7 +58,7 @@ installPostgres(sql)
 ```
 :::
 
-Telefunc creates its tables in the `telefunc` schema.
+Telefunc creates its tables in the `telefunc` schema. Leave that schema out of your app's migrations.
 
 - **In Postgres:** allow up to five more connections per server, in addition to your pool.
 - **In your load balancer:** enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.

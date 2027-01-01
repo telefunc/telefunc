@@ -1,8 +1,9 @@
-export { nodeAdapter, serve, serveDurableObject, serveNode, telefunc }
+export { nodeAdapter, serve, serveDurableObject, serveNode }
 export type { ServeContext }
 
 import { createHttpResponse, runTelefunc, type HttpResponse } from './runTelefunc.js'
-import { Telefunc, composeContext } from './context/getContext.js'
+import { composeContext } from './context/getContext.js'
+export type {} from './context/TelefuncNamespace.js'
 import { assertUsage, assertWarning } from '../../utils/assert.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -107,7 +108,7 @@ async function runRequest(
   try {
     const context = composeContext(await resolveContext(httpRequest.context, httpRequestResolved.request))
     const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
-    // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
+    // Let Node drain an upload on a version refusal so the client receives the 409 while still sending.
     const { readable } = httpRequestResolved
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
       httpResponse.headers.push(['Connection', 'close'])
@@ -164,21 +165,16 @@ async function serveNode(
   const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, context, telefunctions }
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
+  if (res.headersSent) {
+    httpResponse.getReadableNodeStream().destroy()
+    return true
+  }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)
   res.flushHeaders()
   await httpResponse.pipe(res)
   return true
-}
-
-/** @deprecated `telefunc()` is deprecated, use `new Telefunc()` instead, see https://telefunc.com/Telefunc */
-async function telefunc(httpRequest: HttpRequest): Promise<HttpResponse> {
-  // TO-DO/next-major-release: remove
-  assertWarning(false, '`telefunc()` is deprecated, use `new Telefunc()` instead, see https://telefunc.com/Telefunc', {
-    onlyOnce: true,
-  })
-  return serve(httpRequest)
 }
 
 function resolveHttpRequest(

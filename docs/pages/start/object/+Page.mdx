@@ -307,25 +307,48 @@ No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the b
 :::
 
 :::Choice{id="Analog"}
+Install Nitro 3:
+
+```shell
+npm install nitro
+```
+
+Replace the starter's `@analogjs/vite-plugin-nitro` import:
+
+```ts ts-only
+// vite.config.ts
+
+import { nitro } from 'nitro/vite' // [!code highlight]
+```
+
+Serve the functions in your middleware:
+
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineEventHandler } from 'h3'
+import { defineMiddleware } from 'nitro'
 import { Telefunc } from 'telefunc/node'
-import { api } from '../../app/api' // [!code highlight:2]
-import { telefunctions } from '../../app/telefunctions'
+import { telefunctions } from '../../app/telefunctions' // [!code highlight]
 
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
+const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
 
-export default defineEventHandler(async ({ node: { req, res } }) => {
-  const isHandled = await telefunc.serve({ req, res })
-  return isHandled || undefined
+export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
+```
+
+Load the list in the browser:
+
+```ts ts-only
+// src/app/pages/index.page.ts
+
+import { Component } from '@angular/core'
+import { TodoList } from '../TodoList'
+
+@Component({
+  imports: [TodoList],
+  template: '@defer { <todo-list /> }',
 })
+export default class HomePage {}
 ```
 :::
 

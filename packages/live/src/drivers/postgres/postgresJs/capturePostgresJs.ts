@@ -7,7 +7,7 @@ import { HIDDEN_PREFIX } from '../../../core/vocabulary.js'
 import type { LiveDatabase } from '../../../engine/liveDatabase.js'
 import { processWide } from '../../../util/processWide.js'
 import { Turns } from '../../turns.js'
-import { OURS, oursOn, takeOurRow } from './ours.js'
+import { OURS } from './ours.js'
 import { handlerOf, type PostgresJs, type Query, type Reserved, type Scope, type ScopeCallback } from './postgresJs.js'
 import { runQuery } from './runQuery.js'
 import { STEP } from './steps.js'
@@ -68,7 +68,7 @@ function endAfterRunning(sql: PostgresJs, { running }: Target): void {
     await raceTimeout(ran, timeout * 1000, () => [])
     return end({ timeout: Math.max(0, timeout - (Date.now() - started) / 1000) })
   }
-  // `await using sql`, on postgres.js 4.
+  // `await using sql` also calls end().
   if (Symbol.asyncDispose in sql) Object.assign(sql, { [Symbol.asyncDispose]: () => sql.end() })
 }
 
@@ -78,16 +78,10 @@ function captureTransactions(sql: PostgresJs, target: Target, targets: WeakMap<o
   sql.begin = (...args) => {
     const callback = args.pop() as ScopeCallback
     const connection = { savepoints: 0 }
-    const session = live.session(connection)
-    if (target.connection) session.sharesConnection(live.session(target.connection))
+    if (target.connection) live.session(connection).sharesConnection(live.session(target.connection))
     const transaction = { ...target, connection, shared: false }
-    const [modes = ''] = args
     return transactions.run(transaction, () =>
-      begin(...args, (scope: Scope) => {
-        // postgres.js 4 sent its `BEGIN` through `query.handle()`, 3 past it.
-        if (!session.isOpen()) live.statementFor(connection, `begin ${modes}`, []).succeeded([])
-        return runScope(scope, callback, transaction, targets)
-      }),
+      begin(...args, (scope: Scope) => runScope(scope, callback, transaction, targets)),
     )
   }
 }
@@ -121,10 +115,9 @@ function captureOn(sql: PostgresJs, target: Target, targets: WeakMap<object, Tar
 
 /** The client's `transform` is for the app's columns and rows: ours keep their names, and their values as Postgres sent
  *  them. */
-function exemptOurs({ transform: { column, value, row } }: PostgresJs['options']): void {
+function exemptOurs({ transform: { column, value } }: PostgresJs['options']): void {
   const { from: fromName } = column
   const { from: fromValue } = value
-  const { from: fromRow } = row
   if (fromName)
     column.from = (name) => {
       if (name.startsWith(HIDDEN_PREFIX)) return name
@@ -134,11 +127,6 @@ function exemptOurs({ transform: { column, value, row } }: PostgresJs['options']
     value.from = (v, of) => {
       if (of.name.startsWith(HIDDEN_PREFIX)) return v
       return fromValue(v, of)
-    }
-  if (fromRow)
-    row.from = (r) => {
-      if (takeOurRow()) return r
-      return fromRow(r)
     }
 }
 
@@ -153,8 +141,7 @@ async function runScope(
   const { live, connection } = transaction
   captureOn(scope, { ...transaction, sql: scope }, targets)
   for (const method of ['savepoint', 'begin'] as const) {
-    const nest = scope[method]?.bind(scope)
-    if (!nest) continue
+    const nest = scope[method].bind(scope)
     scope[method] = (...args) => {
       const inner = args.pop() as ScopeCallback
       // postgres.js names its savepoint and sends it before the callback: ours stands for it.
@@ -183,9 +170,6 @@ function captureQueries(query: Query): WeakMap<object, Target> {
   query.handle = function (this: Query) {
     const target = targets.get(this.handler) ?? transactionTarget(this)
     if (!target || this.executed || OURS in this) return handle.call(this)
-    // postgres.js 3 sends the `BEGIN` of `sql.begin()` through `sql`, before its transaction has a connection: the
-    // transaction records it, and its statements load no catalog.
-    if (this.options.onexecute) return tracked(target, beginOnceReady(this, target))
     this.executed = true
     const { connection } = target
     if (!connection || STEP in this) return tracked(target, runQuery(this, target))
@@ -193,14 +177,6 @@ function captureQueries(query: Query): WeakMap<object, Target> {
       target,
       turns.take(connection, (planned) => runQuery(this, target, planned)),
     )
-  }
-  async function beginOnceReady(begin: Query, { live, connection = {}, sql, pool, shared }: Target): Promise<void> {
-    try {
-      await live.ready(connection, oursOn(sql, pool), shared)
-    } catch (err) {
-      return begin.reject(err as Error)
-    }
-    return handle.call(begin)
   }
   Object.defineProperty(query, TARGETS, { value: targets })
   return targets

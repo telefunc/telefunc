@@ -235,13 +235,8 @@ class Lowering {
         return comparison('AEXPR_DISTINCT', '=', this.expression(value[0]), this.expression(value[1]))
       case 'IsNotDistinctFrom':
         return comparison('AEXPR_NOT_DISTINCT', '=', this.expression(value[0]), this.expression(value[1]))
-      case 'InList':
-        return this.inList(value)
-      case 'InSubquery': {
-        const any = this.sublink('ANY_SUBLINK', value.subquery, this.expression(value.expr))
-        if (value.negated) return not(any)
-        return any
-      }
+      case 'In':
+        return this.inExpression(value)
       case 'Between':
         return this.between(value)
       case 'Like':
@@ -268,8 +263,9 @@ class Lowering {
         return this.case(value)
       case 'Tuple':
         return { RowExpr: { args: (value as Ast[]).map((e) => this.expression(e)) } }
-      // `NOT GLOB`, as the parser reads it.
       case 'RLike':
+        if (value.regexp) return this.unknown('Regexp', [value.expr, value.pattern])
+        // `NOT GLOB`, as the parser reads it.
         return not(callOf('glob', [this.expression(value.expr), this.expression(value.pattern)]))
       case 'Trim':
         return callOf('trim', this.expressions([value.expr, ...(value.trim_characters ?? [])]))
@@ -297,11 +293,17 @@ class Lowering {
     return this.unknown(value.op, [value.expr])
   }
 
-  private inList(value: Ast): Node {
-    const operand = this.expression(value.expr)
+  private inExpression({ expr, target, negated }: Ast): Node {
+    const operand = this.expression(expr)
+    if (target.Subquery) {
+      const any = this.sublink('ANY_SUBLINK', target.Subquery, operand)
+      if (negated) return not(any)
+      return any
+    }
+    if (!target.List) throw new CannotLower('IN table')
     // SQLite compares each as `+item`: a column's value without its affinity or collation.
-    const items = (value.list as Ast[]).map((e) => withoutAffinity(this.expression(e)))
-    if (value.negated) return comparison('AEXPR_IN', '<>', operand, { List: { items } })
+    const items = (target.List as Ast[]).map((e) => withoutAffinity(this.expression(e)))
+    if (negated) return comparison('AEXPR_IN', '<>', operand, { List: { items } })
     return comparison('AEXPR_IN', '=', operand, { List: { items } })
   }
 
@@ -352,6 +354,8 @@ class Lowering {
   private binary({ left, op, right }: Ast): Node {
     if (op === 'And' || op === 'Or')
       return { BoolExpr: { boolop: `${op.toUpperCase()}_EXPR`, args: [this.expression(left), this.expression(right)] } }
+    if (op === 'Is') return comparison('AEXPR_NOT_DISTINCT', '=', this.expression(left), this.expression(right))
+    if (op === 'IsNot') return comparison('AEXPR_DISTINCT', '=', this.expression(left), this.expression(right))
     const operator = OPERATORS[op]
     if (operator) return comparison('AEXPR_OP', operator, this.expression(left), this.expression(right))
     if (op === 'Glob') return callOf('glob', [this.expression(left), this.expression(right)])

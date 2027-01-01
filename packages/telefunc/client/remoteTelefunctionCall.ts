@@ -9,7 +9,6 @@ import { getClientExtensionTypes } from './clientConfig.js'
 import type { ClientState } from './clientState.js'
 import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
-import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
 import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
 import { closeCall, setCloseHandlers } from './close.js'
@@ -36,9 +35,9 @@ function remoteTelefunctionCall(
   return callTelefunction({ telefunctionName, telefuncFilePath }, telefunctionArgs, null)
 }
 
-/** The bundler gives the stub to the browser and to React Native. */
+/** The bundler gives the stub to the browser. */
 function assertStubCallable(): void {
-  if (isBrowser() || isReactNative()) return
+  if (isBrowser()) return
   const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
   assertUsage(!(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope), WEB_WORKER_ERROR)
   assertUsage(
@@ -57,7 +56,13 @@ function callTelefunction(id: TelefuncId, args: unknown[] | string, client: Clie
     // Aborted before it's made, the call reads none of its arguments.
     result = abort.rejectCall()
   } else {
-    result = startCall({ id, args, abort, options }, client)
+    try {
+      result = startCall({ id, args, abort, options }, client)
+    } catch (err) {
+      abort.release()
+      throw err
+    }
+    if (options?.signal) result = result.finally(() => abort.release())
   }
   setAbortController(result, abort.controller)
   setCloseHandlers(result, [() => closeCall(result)])
@@ -85,7 +90,12 @@ function startCall(call: Call<unknown[] | string>, client: ClientState | null): 
   }
   const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
   const callAgain = callAgainOf(id, client, options, serializedCall)
-  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  const result = makeHttpRequest({ ...callContext, ...serialized, callAgain })
+  if (!serialized.usesChannels) return result
+  return result.catch((err) => {
+    abort.controller.abort()
+    throw err
+  })
 }
 
 /** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):

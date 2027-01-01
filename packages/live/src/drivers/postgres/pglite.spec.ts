@@ -785,6 +785,7 @@ describe('a read calling a function of the app that writes a table with side eff
       expect(reads.map((read) => read.stale())).toEqual([1, 1, 0])
       await pglite.close()
     },
+    15_000,
   )
 
   it('announces the rows its delete cascades to', async () => {

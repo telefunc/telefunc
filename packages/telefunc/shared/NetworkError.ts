@@ -9,11 +9,15 @@ class NetworkError extends Error {
   /** `true` if the failure happened on a channel connection, `false` for a regular telefunction call. */
   readonly isChannel: boolean
 
-  constructor(message: string, isChannel: boolean, options?: { cause?: unknown }) {
+  /** `true` if the server refused the page's version and the user needs to reload. */
+  readonly needsReload: boolean
+
+  constructor(message: string, isChannel: boolean, options?: { cause?: unknown; needsReload?: boolean }) {
     super(message, options)
     Object.setPrototypeOf(this, new.target.prototype)
     this.name = 'NetworkError'
     this.isChannel = isChannel
+    this.needsReload = options?.needsReload ?? false
     Error.captureStackTrace?.(this, new.target)
   }
 }

@@ -16,12 +16,11 @@ import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { boolean, integer, type PgDatabase, pgTable, serial, text } from 'drizzle-orm/pg-core'
-import { drizzle as drizzlePostgresJs, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import { drizzle as drizzlePostgresJs } from 'drizzle-orm/postgres-js'
 import * as sqliteCore from 'drizzle-orm/sqlite-core'
 import { Kysely, PostgresDialect, type QueryResult, sql, type Transaction } from 'kysely'
 import pg from 'pg'
 import postgresJs from 'postgres'
-import postgresJs3 from 'postgres3'
 import { derived, type Live } from '../src/index.js'
 import { liveDrizzle } from '../src/orm/drizzle/postgres.js'
 import * as drizzleOnSqlite from '../src/orm/drizzle/sqlite.js'
@@ -49,8 +48,6 @@ const users = pgTable('users', { id: serial('id').primaryKey(), name: text('name
 // ── Drizzle: `.live()` stays on every step, with Drizzle's own rows ──
 const db = liveDrizzle(drizzle({ client: pool }))
 liveDrizzle(drizzlePostgresJs({ client: postgresJs('postgres://localhost/app') }))
-declare const onPostgresJs3: PostgresJsDatabase & { $client: postgresJs3.Sql }
-liveDrizzle(onPostgresJs3)
 async function drizzleReads() {
   const all = await db.select().from(todos).live()
   same<typeof all, Live<Todo[]>>(true)
@@ -205,7 +202,6 @@ const unwrappedKdb = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) })
 const kdb = liveKysely(unwrappedKdb, pool)
 same<typeof kdb, Kysely<DB>>(true)
 liveKysely(unwrappedKdb, postgresJs('postgres://localhost/app'))
-liveKysely(unwrappedKdb, postgresJs3('postgres://localhost/app'))
 kyselyOnSqlite.liveKysely(unwrappedKdb, d1)
 async function kyselyReads() {
   const rows = await kdb

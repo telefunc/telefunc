@@ -15,8 +15,7 @@ export {
 }
 export type { Page, WatchFn }
 
-// What the package knows of TanStack Query, from 5.66 on: none of it gives a `queryFn` its `Query` or tells which fetch
-// an event is about.
+// TanStack Query gives a `queryFn` no reference to its `Query` and events no identifier for the fetch.
 
 import type {
   Query,
@@ -26,7 +25,6 @@ import type {
   QueryKey,
   QueryObserverOptions,
 } from '@tanstack/query-core'
-import { isObject } from 'telefunc/__internal'
 import { assertUsage } from '../../util/assert.js'
 import { keyOfValues } from '../../util/keyOfValues.js'
 
@@ -93,13 +91,8 @@ function addsPage(query: Query): boolean {
   return query.state.fetchMeta?.fetchMore !== undefined
 }
 
-/** A fetch's attempt failed, or the fetch did. Up to 5.85.1, a cancelled fetch also ends with an `error`, which
- *  reverts the query's state instead of setting its error. */
 function isRejected(event: QueryCacheNotifyEvent & { type: 'updated' }): boolean {
-  const { action } = event
-  if (action.type === 'failed') return true
-  if (action.type !== 'error') return false
-  return !(isObject(action.error) && action.error.revert === true && event.query.state.error !== action.error)
+  return event.action.type === 'failed' || event.action.type === 'error'
 }
 
 /** Marks a query fetched on the server stale once its value is in: the browser then fetches it again on mount, whatever
@@ -119,11 +112,11 @@ function refetchAfterHydration(client: QueryClient, query: Query): void {
 }
 
 /** Whether TanStack Query never refetches `query`: `staleTime: 'static'` on it (`fetchQuery()`, `prefetchQuery()`, the
- *  client's defaults) or on one of its observers. Before 5.79, TanStack Query has no `'static'`. */
+ *  client's defaults) or on one of its observers. */
 function isStatic(query: Query | undefined): boolean {
   if (!query) return false
   const { staleTime } = query.options as { staleTime?: unknown }
-  if (query.isStatic?.()) return true
+  if (query.isStatic()) return true
   if (typeof staleTime === 'function') return staleTime(query) === 'static'
   return staleTime === 'static'
 }

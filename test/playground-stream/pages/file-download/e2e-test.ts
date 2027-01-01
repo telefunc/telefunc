@@ -4,16 +4,12 @@ import { page, test, expect, autoRetry, getServerUrl } from '@brillout/test-e2e'
 import { navigate, getResult, goAwayForGood } from '../../e2e-utils'
 import { serverState, runServerAction } from '../../control'
 import { SHORT_RECONNECT } from '../channel/e2e-test'
-import type { LaneView } from '../../lane'
 
 const TEXT = 'Hello, file download!'
 const TEXT_BYTES = TEXT.length // ASCII — 1 byte per char
 const FIXED_LAST_MODIFIED = 1700000000000
 
-function testFileDownload(lane: LaneView) {
-  // Bun gives a File or Blob made with type 'text/plain' the type 'text/plain;charset=utf-8'.
-  const nativeType = lane.runtime === 'bun' ? 'text/plain;charset=utf-8' : 'text/plain'
-
+function testFileDownload() {
   test('file download: native File auto-materializes on client', async () => {
     await navigate(`${getServerUrl()}/file-download`)
 
@@ -24,7 +20,7 @@ function testFileDownload(lane: LaneView) {
         isFile: true,
         name: 'eager.txt',
         size: TEXT_BYTES,
-        type: nativeType,
+        type: 'text/plain',
         lastModified: FIXED_LAST_MODIFIED,
         content: TEXT,
       })
@@ -39,7 +35,7 @@ function testFileDownload(lane: LaneView) {
         isBlob: true,
         isFile: false,
         size: TEXT_BYTES,
-        type: nativeType,
+        type: 'text/plain',
         content: TEXT,
       })
     })
@@ -143,13 +139,13 @@ function testFileDownload(lane: LaneView) {
         isFile: true,
         name: 'wrapped.txt',
         size: TEXT_BYTES,
-        type: nativeType,
+        type: 'text/plain',
         lastModified: FIXED_LAST_MODIFIED,
         content: TEXT,
         // download(File) inherits all metadata from the wrapped native File — must match.
         dl: {
           name: 'wrapped.txt',
-          type: nativeType,
+          type: 'text/plain',
           size: TEXT_BYTES,
           lastModified: FIXED_LAST_MODIFIED,
         },
@@ -164,9 +160,9 @@ function testFileDownload(lane: LaneView) {
       expect(result).deep.equal({
         isBlob: true,
         size: TEXT_BYTES,
-        type: nativeType,
+        type: 'text/plain',
         content: TEXT,
-        dl: { type: nativeType, size: TEXT_BYTES },
+        dl: { type: 'text/plain', size: TEXT_BYTES },
       })
     })
   })

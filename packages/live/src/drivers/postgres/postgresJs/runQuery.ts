@@ -6,10 +6,10 @@ import type { AppStatement } from '../../../engine/statement.js'
 import { assert } from '../../../util/assert.js'
 import { hiddenNames, keepHiddenValues } from '../../hiddenColumns.js'
 import { sendWithBeforeCommit } from '../beforeCommit.js'
-import { closedConnection, failedOutdated, failureOf } from '../errors.js'
+import { failedOutdated, failureOf } from '../errors.js'
 import { answered, plannedToSend, sendUpToDate } from '../pgAsync.js'
 import { batchOf, type Batch } from './batch.js'
-import { asText, oursOn, withoutHoles } from './ours.js'
+import { asText, oursOn } from './ours.js'
 import { handlerOf, type Query, type Reserved, type Result } from './postgresJs.js'
 import { builtOf, copyEnd, copyResult, held, isCopyIn, takeHidden, textOf, type Known } from './query.js'
 import { runSteps } from './steps.js'
@@ -28,8 +28,7 @@ class RunningQuery {
   /** What the app awaits. */
   private readonly app: ReturnType<typeof held>
   /** The connection of the pool the statement runs on once it needs one: the one its role is asked on, or the one of
-   *  its transaction of ours. It goes back to the pool once our queries after the statement ended, unless it closed:
-   *  postgres.js 3 would take it for an open one. */
+   *  its transaction of ours. It goes back to the pool once our queries after the statement ended. */
   private reserved: Reserved | undefined
   /** The values of the rows of a write that returns none to the app, up to `PRECISION_BUDGET` rows. */
   private written: Rows | undefined
@@ -66,7 +65,7 @@ class RunningQuery {
       if (known) await this.sendKnown(known)
       else await this.sendTextLater()
     } catch (err) {
-      this.failed(err)
+      this.app.reject(err)
     } finally {
       this.reserved?.release()
     }
@@ -78,7 +77,7 @@ class RunningQuery {
 
   /** Sends queries of ours on the statement's connection, once it has one of its own. */
   private ours() {
-    return oursOn(this.reserved ?? this.target.sql, this.target.pool)
+    return oursOn(this.reserved ?? this.target.sql)
   }
 
   /** Asks on a connection answering for the statement's: one of a pool whose connections may have different settings
@@ -95,13 +94,8 @@ class RunningQuery {
     this.query.handler = handlerOf(this.reserved)
   }
 
-  private failed(err: unknown): void {
-    if (closedConnection(err)) this.reserved = undefined
-    this.app.reject(err)
-  }
-
   private async sendKnown(known: Known): Promise<void> {
-    // As the app made it: the plan before may have rewritten it, and postgres.js 4 have built its text.
+    // As the app made it: the plan before may have rewritten it, and postgres.js may have built its text.
     const { strings, args, tagged, built, forEachFn } = this.query
     const plan = () => {
       Object.assign(this.query, { strings, args, tagged, built, forEachFn })
@@ -143,7 +137,7 @@ class RunningQuery {
     try {
       if (statement?.beforeCommit?.ownTransaction && shared) await this.reserve()
       const send = () => {
-        const answer = this.app.send(withoutHoles)
+        const answer = this.app.send((result: Result) => result)
         // Queued on its connection: what the caller sends next may be queued after it.
         if (statement) this.planned(statement)
         return answer

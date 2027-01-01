@@ -8,11 +8,9 @@ import { SERIALIZER_PREFIX_BLOB, WIRE_VERSION } from '../wire-protocol/constants
 import { encodeRequestEnvelope } from '../wire-protocol/wire/envelope.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../wire-protocol/wire/requestKind.js'
 
-export { PART, TELEFUNC_FILE, WINDOW_MS, sendRest, startCall }
+export { PART, WINDOW_MS, sendRest, startCall }
 export type { Row }
 
-/** The rows' telefunctions (deno.upload.telefunc.js), as Telefunc loads them. */
-const TELEFUNC_FILE = '/deno.upload.telefunc.js'
 /** The channels' connect window (`config.channel.connectTtl`). */
 const WINDOW_MS = 1000
 /** The File's bytes go in parts of this size. */
@@ -20,7 +18,7 @@ const PART = 64 * 1024
 /** How long a part may wait for the socket to drain before the upload counts as stalled. */
 const STALL_MS = 5000
 
-/** One call: `telefunction` (an export of `TELEFUNC_FILE`) with a File of `parts` × 64 KiB, read `readAfterMs` after the
+/** One call: `telefunction` with a File of `parts` × 64 KiB, read `readAfterMs` after the
  *  call (never where it is null), and what its client does after the File's first part: it sends the other parts, one
  *  each `pacedMs` (0: at once), or it leaves `leaveAfterMs` after the answer begins. */
 type Row = {
@@ -39,7 +37,6 @@ async function startCall(port: number, row: Row): Promise<Socket> {
   const size = row.parts * PART
   const file = `${SERIALIZER_PREFIX_BLOB}${JSON.stringify({ index: 0, size, type: '' })}`
   const metadata = JSON.stringify({
-    file: TELEFUNC_FILE,
     name: row.telefunction,
     args: [file, row.row, row.readAfterMs],
   })

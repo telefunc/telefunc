@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../../constants.js'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { createClient } from '../../../../client/createClient.js'
@@ -13,7 +14,7 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProdu
 
 const sendRawRequest = (body: string, telefunctions: Telefunctions) =>
   serve({
-    url: '/_telefunc',
+    url: `/_telefunc?wire=${WIRE_VERSION}`,
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body,

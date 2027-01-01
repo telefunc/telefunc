@@ -1,4 +1,4 @@
-export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files }
+export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files, FileShape }
 
 import React from 'react'
 import { Arrows, Check, type SceneProps } from '../../../components/Picture/Parts'
@@ -225,12 +225,20 @@ function Channels({ move }: SceneProps) {
 function FileIcon() {
   return (
     <g id="feature-file">
+      <FileShape />
+    </g>
+  )
+}
+
+function FileShape() {
+  return (
+    <>
       <path d="M-22 -35H9L29 -15V28Q29 35 22 35H-22Q-29 35 -29 28V-28Q-29 -35 -22 -35" />
       <path d="M9 -35V-21Q9 -15 15 -15H29Z" fill="#a2a4ac" />
       <rect x="-20" y="-6" width="40" height="30" rx="4" fill="#91c6ff" />
       <circle cx="10" cy="2" r="3.5" />
       <path d="M-20 17 -8 3 5 17 11 11 20 20Q20 24 16 24H-16Q-20 24 -20 20Z" fill="#2f6fed" />
-    </g>
+    </>
   )
 }
 

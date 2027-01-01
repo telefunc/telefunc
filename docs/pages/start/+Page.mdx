@@ -92,6 +92,8 @@ cd my-app
 :::
 
 :::Choice{id="Analog"}
+Create an Analog app and install its dependencies:
+
 ```shell
 npm create analog@latest my-app -- --template latest --skipTailwind true
 cd my-app
@@ -409,16 +411,20 @@ No server yet? Run `ng add @angular/ssr` first. Render your pages in the browser
 :::
 
 :::Choice{id="Analog"}
+Install Telefunc and Nitro 3:
+
 ```shell
-npm install telefunc
+npm install telefunc nitro
 ```
+
+Add Telefunc and import `nitro` from `nitro/vite`:
 
 ```ts ts-only
 // vite.config.ts
 
 import analog from '@analogjs/platform'
 import angular from '@analogjs/vite-plugin-angular'
-import nitro from '@analogjs/vite-plugin-nitro'
+import { nitro } from 'nitro/vite' // [!code highlight]
 import { telefunc } from 'telefunc/vite' // [!code ++]
 import { defineConfig } from 'vite'
 
@@ -427,19 +433,18 @@ export default defineConfig({
 })
 ```
 
+Handle calls in a server middleware:
+
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineEventHandler } from 'h3'
+import { defineMiddleware } from 'nitro'
 import { Telefunc } from 'telefunc/node'
 
 const telefunc = new Telefunc()
 
-export default defineEventHandler(async ({ node: { req, res } }) => {
-  const isHandled = await telefunc.serve({ req, res })
-  return isHandled || undefined
-})
+export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
 ```
 :::
 
@@ -711,6 +716,8 @@ import { TodoList } from '../TodoList'
 })
 export default class HomePage {}
 ```
+
+Start the dev server:
 
 ```shell
 npm run dev

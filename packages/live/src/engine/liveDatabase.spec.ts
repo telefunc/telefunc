@@ -305,7 +305,7 @@ describe('a `.live()` query whose client leaves while the broker opens its liste
     const requests: WeakRef<Request>[] = []
     // In a function of its own: the test's frame doesn't hold the request.
     const call = (client: AbortController) => {
-      const request = new Request('http://localhost/_telefunc', {
+      const request = new Request('http://localhost/_telefunc?wire=9', {
         method: 'POST',
         headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
         body: JSON.stringify({ name: 'rows', args: [] }),
@@ -345,13 +345,16 @@ describe('a `.live()` query whose client leaves while the ORM still returns its 
     const db = open('left-while-returning', { transport })
     // Held, as an app's cache would hold it: only the call ending can let go of its tables.
     const kept: unknown[] = []
+    const read = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const ended = Promise.withResolvers<void>()
     const telefunctions = {
       rows: async () => {
         try {
           const rows = await readLive(async () => {
             const result = db.prepare('select * from t').all()
-            await new Promise((resolve) => setTimeout(resolve, 30))
+            read.resolve()
+            await resume.promise
             return result
           }, 'liveDatabaseOfFile()')
           kept.push(rows)
@@ -362,15 +365,16 @@ describe('a `.live()` query whose client leaves while the ORM still returns its 
       },
     }
     const client = new AbortController()
-    const request = new Request('http://localhost/_telefunc', {
+    const request = new Request('http://localhost/_telefunc?wire=9', {
       method: 'POST',
       headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
       body: JSON.stringify({ name: 'rows', args: [] }),
       signal: client.signal,
     })
     const answered = serve({ request, telefunctions })
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await read.promise
     client.abort()
+    resume.resolve()
     await answered
     await ended.promise
     expect([kept.length, unsubscribes]).toEqual([1, 1])

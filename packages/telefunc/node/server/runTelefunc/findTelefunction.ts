@@ -18,8 +18,6 @@ type FindContext = {
   appRootDir: null | string
   serverConfig: {
     disableNamingConvention: boolean
-    telefuncFiles: string[] | null
-    root: string | null
   }
 }
 
@@ -46,7 +44,7 @@ function findInTelefunctions(runContext: FindContext): null | Telefunction {
 async function findInFiles(runContext: FindContext, telefuncFilePath: string): Promise<null | Telefunction> {
   assert(isTelefuncFilePath(telefuncFilePath))
   const { telefunctionName } = runContext
-  const catalog = await getFileCatalog(runContext.serverConfig)
+  const catalog = await getFileCatalog()
   const fileExports = catalog && (await catalog.load(telefuncFilePath))
   // An app passing `telefunctions` may have no `.telefunc.js` file left: a call of one is a stale page's.
   if (!fileExports && !runContext.telefunctions) await assertFileCatalog(catalog)
@@ -74,20 +72,7 @@ async function findInFiles(runContext: FindContext, telefuncFilePath: string): P
       assert(runContext.telefunctions)
       errMsg += `your app doesn't have any ${pc.code('.telefunc.{js|ts|...}')} file.`
     } else if (!fileExports) {
-      let extraMsg: string | null = null
-      if (runContext.serverConfig.telefuncFiles) {
-        if (!runContext.telefunctions) assert(runContext.serverConfig.telefuncFiles.length > 0)
-        assert(runContext.serverConfig.root)
-        extraMsg = `Did you set ${pc.cyan('config.root')} to the *client-side* root (see https://telefunc.com/root)?`
-      }
-      errMsg += [
-        `the file ${telefuncFilePath} doesn't exist.`,
-        // Hint about config.root
-        extraMsg,
-        'Found `.telefunc.js` files:',
-      ]
-        .filter(Boolean)
-        .join(' ')
+      errMsg += `the file ${telefuncFilePath} doesn't exist. Found \`.telefunc.js\` files:`
       const fileKeys = catalog.keys()
       assert(!fileKeys.includes(telefuncFilePath))
       errMsg += [telefuncFilePath, ...fileKeys]

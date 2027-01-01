@@ -7,12 +7,12 @@ import { Abort, NetworkError, config } from 'telefunc/client'
 import type { ClientReviverContext, ReviverType, TypeContract } from 'telefunc/client'
 import { isObject, Listeners } from 'telefunc/__internal'
 import { assertUsage, usageError } from '../util/assert.js'
-import { firstAnswer } from '../live/firstAnswer.js'
+import { firstAnswer, isUnreachable } from '../live/firstAnswer.js'
 import { callEach, callOnce, Closing, runCallback, type Live, type LiveCloseCallback } from '../live/live.js'
 import { Refetcher, RETRY_MAX_MS } from '../live/refetcher.js'
-import { EXTENSION_NAME, LIVE_PREFIX } from './shared.js'
+import { EXTENSION_NAME, LIVE_PREFIX, type LiveMetadata } from './shared.js'
 
-type LiveContract = TypeContract<unknown, unknown, { data: unknown; channelId: string }>
+type LiveContract = TypeContract<unknown, unknown, LiveMetadata>
 type StaleChannel = ReturnType<ClientReviverContext['createChannel']>
 type CallAgain = ClientReviverContext['callAgain']
 
@@ -203,9 +203,9 @@ class ClientLive<T> implements Live<T> {
     callOnce(callbacks)
   }
 
-  /** Only a lost channel needs a refetch. A server close or abort ends the live query. */
+  /** Only a lost channel needs a refetch. A server close, abort or request to reload ends the query. */
   private onChannelClose(err: Error | null, opened: boolean, listening: AbortSignal): void {
-    if (err === null || err instanceof Abort) {
+    if (err === null || err instanceof Abort || (err instanceof NetworkError && err.needsReload)) {
       void this.end(err, (channel) => channel.close())
       return
     }
@@ -226,8 +226,7 @@ class ClientLive<T> implements Live<T> {
     } catch (err) {
       // Aborted by `close()`.
       if (this.isClosed) return
-      // Another copy of telefunc's error too.
-      if (err instanceof NetworkError) return this.refetcher.unreachable()
+      if (isUnreachable(err)) return this.refetcher.unreachable()
       void this.end(errorOf(err), (channel) => channel.close())
       return
     } finally {

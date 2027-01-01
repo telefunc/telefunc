@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../../wire-protocol/constants.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClient } from '../../../client/createClient.js'
@@ -21,7 +22,7 @@ afterEach(() => {
   expect(bugs).toEqual([])
 })
 
-const url = 'http://localhost/_telefunc'
+const url = `http://localhost/_telefunc?wire=${WIRE_VERSION}`
 const makeRequest = (kind: 'txt' | 'bin', body: BodyInit) =>
   new Request(url, { method: 'POST', headers: { 'content-type': 'text/plain', 'x-telefunc-request': kind }, body })
 

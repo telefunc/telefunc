@@ -253,8 +253,9 @@ function departureOf(bytes: Uint8Array): Departure {
 
 /** A member cell's record (`RoomMemberRecord`). */
 function memberRecordOf(bytes: Uint8Array): RoomMemberRecord {
-  const fields = fieldsOf(decodeRoomRecord(bytes), 'A member record')
+  const { unique, disconnected, ...fields } = fieldsOf(decodeRoomRecord(bytes), 'A member record')
   const record: RoomMemberRecord = {
+    ...fields,
     joinedAt: numberOf(fields.joinedAt, "A member's join time"),
     session: textOf(fields.session, "A member's lease"),
     metaSeq: numberOf(fields.metaSeq, "A member's meta seq"),
@@ -262,12 +263,12 @@ function memberRecordOf(bytes: Uint8Array): RoomMemberRecord {
   }
   const identity = optionalText(fields.identity, "A member's identity")
   if (identity !== undefined) record.identity = identity
-  if (fields.unique === true) record.unique = true
+  if (unique === true) record.unique = true
   if (fields.hidden !== undefined) {
     assert(typeof fields.hidden === 'boolean', "A member's hidden flag is not a boolean")
     record.hidden = fields.hidden
   }
-  if (fields.disconnected === true) record.disconnected = true
+  if (disconnected === true) record.disconnected = true
   return record
 }
 

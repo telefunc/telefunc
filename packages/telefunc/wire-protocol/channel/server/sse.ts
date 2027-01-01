@@ -4,8 +4,7 @@ import type { Readable } from 'node:stream'
 import { unrefTimer } from '../../../utils/unrefTimer.js'
 import { getMaxFrameBytes, getServerConfig } from '../../../node/server/serverConfig.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
-import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES, STATUS_CODE_WIRE_VERSION } from '../../constants.js'
-import { namesWireVersion } from '../../wire/requestKind.js'
+import { CHANNEL_TRANSPORT, SSE_METADATA_MAX_BYTES } from '../../constants.js'
 import { parseSseRequestMetadata, textDecoder, type SseRequestMetadata } from '../../wire/envelope.js'
 import { FrameReader, OversizeFrameError, StreamTruncatedError } from '../../wire/FrameReader.js'
 import { getChannelMux, hostLocal } from './ChannelMux.js'
@@ -15,7 +14,7 @@ import { channelOf, encode } from '../../wire/frame.js'
 import { HEADER } from '../../wire/header.js'
 import { createDeferred } from '../../../utils/createDeferred.js'
 import { ProtocolViolationError } from '../../wire/protocolViolation.js'
-import { WIRE_VERSION_REFUSAL, wireEnd, type Refusal } from '../../refusal.js'
+import { wireEnd, type Refusal } from '../../refusal.js'
 import { pingDeadline } from '../../wire/pingDeadline.js'
 import { okResponse, refuse, type ChannelHttpResponse } from './channelHttpResponse.js'
 
@@ -60,7 +59,6 @@ class SseServerTransport {
 
   async handleRequest(request: Request, readable: Readable | undefined): Promise<ChannelHttpResponse> {
     if (!getServerConfig().channel.transports.includes(CHANNEL_TRANSPORT.SSE)) return refuse(REFUSED.notServed)
-    if (!namesWireVersion(request)) return refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION)
     const source = readable ?? request.body
     // A Web `Request` sent without a body has `body === null`; a Node one, an empty stream (below).
     if (!source) return refuse(REFUSED.noBody)

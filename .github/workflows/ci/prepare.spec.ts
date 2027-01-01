@@ -72,6 +72,18 @@ describe('prepare()', () => {
         },
         {
           "groups": null,
+          "jobCmd": "pnpm run test:updates",
+          "jobName": "Updates",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": null,
+        },
+        {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Vite",
           "jobSetups": [
@@ -180,14 +192,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/standaloner_without-vike/test-preview-http.test.ts",
-            },
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "Vite",
-                },
-              },
-              "testFilePath": "test/standaloner_without-vike/test-preview-manual.test.ts",
             },
             {
               "localConfig": {
@@ -627,31 +631,6 @@ describe('prepare()', () => {
                 },
               },
               "testFilePath": "test/live-orm/.test-preview.ws.test.ts",
-            },
-          ],
-        },
-        {
-          "groups": null,
-          "jobCmd": "pnpm exec test-e2e",
-          "jobName": "React Native",
-          "jobSetups": [
-            {
-              "node_version": "26",
-              "os": "ubuntu-latest",
-            },
-            {
-              "node_version": "26",
-              "os": "windows-latest",
-            },
-          ],
-          "jobTests": [
-            {
-              "localConfig": {
-                "ci": {
-                  "job": "React Native",
-                },
-              },
-              "testFilePath": "examples/babel/.test.ts",
             },
           ],
         },

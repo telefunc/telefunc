@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../../wire-protocol/constants.js'
 import { expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import { Telefunc } from '../../../serve/node.js'
@@ -170,7 +171,7 @@ it('runs `signal` listeners without the context of the request that aborts them'
   }
   const telefunc = new Telefunc({ telefunctions })
   const request = (name: string, signal?: AbortSignal) =>
-    new Request('http://localhost/_telefunc', {
+    new Request(`http://localhost/_telefunc?wire=${WIRE_VERSION}`, {
       method: 'POST',
       headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
       body: JSON.stringify({ name, args: [] }),

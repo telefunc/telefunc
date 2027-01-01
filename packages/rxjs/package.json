@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/rxjs",
-  "version": "0.1.0",
+  "version": "0.4.2",
   "description": "RxJS Observable and Subject support for Telefunc — pass rxjs primitives transparently between client and server.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/rxjs#readme",
   "repository": {
@@ -42,12 +42,12 @@
     "dev": "tsc --watch"
   },
   "peerDependencies": {
-    "telefunc": ">=0.4.3",
-    "rxjs": ">=7.0.0"
+    "telefunc": "workspace:*",
+    "rxjs": ">=7.8.0"
   },
   "devDependencies": {
     "telefunc": "workspace:*",
-    "rxjs": "^7.8.0",
-    "typescript": "^7.0.2"
+    "rxjs": "^7.8.2",
+    "typescript": "^7.1.2"
   }
 }

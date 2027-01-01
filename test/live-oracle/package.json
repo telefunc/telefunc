@@ -6,7 +6,7 @@
     "oracle": "node --expose-gc oracle.ts"
   },
   "dependencies": {
-    "@electric-sql/pglite": "0.5.16",
+    "@electric-sql/pglite": "0.6.4",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",
@@ -15,17 +15,16 @@
     "@prisma/orm-target-sqlite": "8.0.1-ea.0",
     "@prisma/orm-toolchain": "8.0.1",
     "@telefunc/live": "workspace:*",
-    "better-sqlite3": "13.0.3",
+    "better-sqlite3": "13.2.0",
     "drizzle-orm": "0.45.4",
-    "kysely": "0.29.8",
+    "kysely": "0.29.10",
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
-    "postgres": "4.3.0",
-    "postgres3": "npm:postgres@3.4.9",
+    "postgres": "4.4.0",
     "telefunc": "workspace:*"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
-    "miniflare": "4.20260329.0"
+    "miniflare": "5.20261217.1"
   }
 }

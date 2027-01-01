@@ -14,6 +14,7 @@ function durableObjectState(name: string): DurableObjectState {
   return {
     id: { name, toString: () => name, equals: (other) => other.name === name },
     props: undefined,
+    exports: {},
     storage: {
       get: unreached('storage.get()'),
       list: unreached('storage.list()'),
@@ -48,6 +49,7 @@ function durableObjectState(name: string): DurableObjectState {
       get: unreached('facets.get()'),
       abort: unreached('facets.abort()'),
       delete: unreached('facets.delete()'),
+      clone: unreached('facets.clone()'),
     },
     waitUntil: unreached('waitUntil()'),
     blockConcurrencyWhile: unreached('blockConcurrencyWhile()'),
@@ -65,9 +67,11 @@ function durableObjectState(name: string): DurableObjectState {
 
 /** The runtime's cursor and statement classes, which a fake storage names and no test constructs. */
 abstract class SqlCursor<T extends Record<string, SqlStorageValue>> {
-  abstract next(): { done?: false; value: T } | { done: true; value?: never }
+  abstract next(): IteratorResult<T, undefined>
   abstract toArray(): T[]
   abstract one(): T
+  abstract close(): void
+  abstract [Symbol.dispose](): void
   abstract raw<U extends SqlStorageValue[]>(): IterableIterator<U>
   abstract columnNames: string[]
   abstract get rowsRead(): number
