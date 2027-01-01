@@ -1,0 +1,59 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To send your first file, follow <Link href="/file-download">the guide</Link>.
+
+## `download()`
+
+On your server, from `telefunc`:
+
+```ts ts-only
+// Environment: server
+
+return download(stream, { name: 'launch.mp4', type: 'video/mp4', size })
+```
+
+Pass a `ReadableStream`, a `File` or a `Blob`. The options are for a stream:
+
+| Option | What it is |
+|---|---|
+| `name` | The name of the file. Without it, the page gets a `Blob`. |
+| `type` | Its media type |
+| `size` | Its size in bytes, for the progress. `0` on the page if you leave it out. |
+| `lastModified` | When it was last changed |
+
+If you return the `File` or `Blob` itself, the page gets it once all of it has arrived.
+
+## Save it{#save}
+
+What the page can do with `const video = await onDownloadVideo()`, once per download:
+
+| Method | What you get |
+|---|---|
+| `saveToMemory()` | A `File` or `Blob` in memory |
+| `saveToDisk()` | A `File` and a browser download or save dialog |
+| `saveToOpfs(path?)` | A `File` in [your site's private storage](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) |
+| `stream()` | A `ReadableStream` you can read one chunk at a time |
+| `bytes()`, `arrayBuffer()`, `text()` | All the bytes in memory as a `Uint8Array`, an `ArrayBuffer` or a string |
+| `slice(start, end)` | A `Blob` for part of the download |
+
+To show the file, pass what you get from a `saveTo…()` method to `URL.createObjectURL()`.
+
+## `saveToDisk({ mode })`
+
+By default, the browser opens a save dialog if it supports one, and uses `'memory'` otherwise.
+
+| Mode | What happens |
+|---|---|
+| `'picker'` | The user picks a location. Requires [`showSaveFilePicker()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker). |
+| `'memory'` | Collects the file in memory, then starts a browser download. |
+| `'opfs'` | Streams the file to private storage first. Use it for large downloads. |
+
+## Progress
+
+| Method | What it does |
+|---|---|
+| `onProgress(cb)` | Calls `cb(loaded, total)` as the file arrives. `total` is `undefined` if you didn't pass a `size`. |
+| `loaded` | The bytes that arrived so far |
+| `cancel()` | Stops this download, and what reads it rejects. The others go on. |

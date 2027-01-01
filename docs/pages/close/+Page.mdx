@@ -13,7 +13,7 @@ import { onChat } from './Chat.telefunc'
 
 const chat = onChat()
 leaveButton.onclick = () => close(chat)
-const { channel } = await chat
+const channel = await chat
 channel.listen((message) => showMessage(message))
 ```
 

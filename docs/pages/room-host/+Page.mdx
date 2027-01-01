@@ -1,0 +1,69 @@
+import { Link } from '@gemstack/docpress'
+
+Run the rules of a game, or a bot, on your server. The players are in a <Link href="/room">room</Link>, and your server hosts it.
+
+## Host the room
+
+With `Room.host()`, exactly one of your servers runs the game:
+
+```ts ts-only
+// Game.telefunc.ts
+// Environment: server
+
+import { Room, type LocalParticipant } from '@telefunc/room'
+
+export async function onJoinGame(gameId: string) {
+  const room = await Room.getOrCreate(`game:${gameId}`)
+  const host = await Room.host(room, runGame)
+  Room.allow(room, { join: true, send: (_from, to) => to.id === host.id })
+  return { room, host }
+}
+```
+
+## Run the game
+
+The host gets the moves of the players and sends them the board. It isn't in the list of participants:
+
+```ts ts-only
+// Game.telefunc.ts
+// Environment: server
+
+function runGame(_room: Room, host: LocalParticipant) {
+  const game = createGame(host.meta)
+  host.listen((move, { from }) => {
+    if (from) game.move(from.id, move)
+  })
+  const timer = setInterval(() => {
+    host.publish(game.state(), { track: 'state', lossy: true })
+    host.setMeta(game.state())
+  }, 1000)
+  return () => clearInterval(timer)
+}
+```
+
+The function you return stops the game. `host.meta` keeps its state, so another server can go on with it.
+
+## Play it
+
+```ts
+// Game.ts
+// Environment: client
+
+const { room, host } = await onJoinGame(gameId)
+room.subscribe(drawGame, { track: 'state' })
+const me = await room.join()
+onKeyPress((key) => me.send(host.id, { key }))
+```
+
+## When a server stops
+
+Another server that called `Room.host()` takes over, with the same `host.id` and `host.meta`. To hand over before a deploy, call `host.leave()`.
+
+## Bots
+
+A bot needs no host: call `room.join({ hidden: true })` on your server. It gets every message, and isn't in the list either.
+
+## See also
+
+- <Link href="/demos/drawing-game" />
+- <Link href="/room-methods" />

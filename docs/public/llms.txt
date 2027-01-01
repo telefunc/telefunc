@@ -14,7 +14,8 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 ## Live data and collaboration
 
 - /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
-- /room — chat history, presence, online users, shared cursors, private messages, Room.host(), bots, audio and video
+- /room — chat history, presence, online users, shared cursors, private messages, moderation
+- /room-host — multiplayer game loop, bots, Room.host(), failover
 - /yjs — collaborative editing, TipTap, carets, doc.awareness(), Doc.open(), persistence, edit permissions
 - /channel — two-way messages between one page and the server, acknowledgements, bytes, connection status
 - /broadcast — pub/sub, public chat, notify a user in all tabs, publish from a background job
@@ -25,7 +26,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /stream — AI tokens, async generators, import progress callbacks, returned functions, promises, ReadableStream
 - /transport — proxy or CDN buffering an AI answer, sse-inline, SSE, WebSocket, allowedOrigins
 - /file-upload — File, Blob, large uploads, multiple files, progress bar
-- /file-download — save a streamed CSV export to disk, PDF, S3, download(), progress, cancel, saveToDisk(), OPFS
+- /file-download — save a streamed CSV export to disk, PDF, S3, progress, cancel, several files
 
 ## Setup
 
@@ -71,6 +72,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /yjs-methods — Doc.open(), Doc.allow(), Doc.close(), doc.leave(), doc.awareness()
 - /channel-methods — new Channel(), send(), listen(), messages(), close(), abort()
 - /broadcast-methods — Broadcast.publish(), Broadcast.subscribe(), new BroadcastChannel()
+- /download — download(), saveToDisk(), saveToOpfs(), saveToMemory(), onProgress(), cancel()
 - /onClose — server cleanup, context.signal, channel close events
 - /close — close streams on unmount, abort pending calls
 

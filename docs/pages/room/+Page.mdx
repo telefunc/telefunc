@@ -8,7 +8,7 @@ Show who's on a page and let people chat or share their cursors, as in the <Link
 npm install @telefunc/room
 ```
 
-> Telefunc's plugin finds `@telefunc/room` in your app's `package.json`. If you build without the plugin, import `'@telefunc/room/client'` in your client entry and `'@telefunc/room/server'` in your server entry.
+> Telefunc's plugin does the rest. Without the plugin, import `'@telefunc/room/client'` in your client entry and `'@telefunc/room/server'` in your server entry.
 
 ## 2. Open a room on your server{#create-and-join-a-room}
 
@@ -46,7 +46,9 @@ const me = await room.join({ meta: { name: 'Alice' } })
 await me.publish({ text: 'hello' }) // Everyone sees "Alice: hello", including Alice
 ```
 
-To watch, subscribe without joining. To skip your own messages, pass `selfDelivery: false` to `join()`.
+To only watch, subscribe without joining.
+
+Telefunc <Link href="/shield">checks</Link> what the page sends against these types. Here, nobody can join without a `name`.
 
 ## Show who's here
 
@@ -58,43 +60,18 @@ showPeople(room.snapshot().participants)
 room.onChange(({ participants }) => showPeople(participants))
 ```
 
-A snapshot shows each participant as they were when you read it. Compare participants by `id`. While someone reconnects, they stay in the list with `isConnected: false`. For individual events, use `room.onJoin()` and `room.onLeave()`.
-
-## Update your name or status
+Someone who reconnects stays in the list, with `isConnected: false`. To change your own name or status:
 
 ```ts
 // Lobby.ts
 // Environment: client
 
-await me.updateMeta({ status: 'away' }) // Keep the name
-await me.setMeta({ name: 'Ali' }) // Replace everything
-```
-
-## Send a message to everyone
-
-Use `room.subscribe()` as in the lobby, or subscribe to one participant's messages:
-
-```ts
-// Lobby.ts
-// Environment: client
-
-const member = room.getParticipant(id)
-member?.subscribe(({ text }) => showMessage(member.meta.name, text))
-```
-
-For updates with their own audience, publish on a named track. If only the latest position matters, set `lossy: true`:
-
-```ts
-// Match.ts
-// Environment: client
-
-room.subscribe((position, { from }) => moveShip(from.id, position), { track: 'ship' })
-onShipMove((position) => me.publish(position, { track: 'ship', lossy: true }))
+await me.updateMeta({ status: 'away' })
 ```
 
 ## Show everyone's cursor
 
-Use presence for cursors, selections and typing indicators. You can update it on every move:
+Use presence for what changes all the time, such as cursors, selections and who's typing:
 
 ```ts
 // Lobby.ts
@@ -108,17 +85,11 @@ room.onPresence((people) => {
 })
 ```
 
-You get the current `{ participant, state }` entries in participant order, including your own, then updates. Presence changes don't trigger `room.onChange()`. Use `participant.onPresence()` to follow one person.
-
-> The room sends the latest presence up to about 30 times a second. Each participant can share up to 4 KiB of serialized state.
-
-## Check the types
-
-Pass your types to `Room.getOrCreate()`, `Room.create()` or `Room.get()` as in <Link href="#create-and-join-a-room">the lobby</Link>. Telefunc <Link href="/shield">checks</Link> the messages, metadata and presence the page publishes. Here, you can't join without a `name`.
+You can call it on every move. The room sends the latest position about 30 times a second.
 
 ## Decide what people can do
 
-Use `Room.allow()` to let a page act. For example, `publish: true` lets everyone speak. With `publish: () => speakers.has(user.id)`, you can change who may speak while they're connected.
+A page can do only what `Room.allow()` says. Pass `true`, or a function that decides each time: `publish: () => speakers.has(user.id)`.
 
 ### Join as the signed-in user{#control-who-can-join-and-post}
 
@@ -178,7 +149,7 @@ export async function onAnnounceWinner(roomId: string, userId: string) {
 }
 ```
 
-Everyone gets the announcement through `room.subscribe()`. The winner gets the private message through `me.listen()` on each tab. Both have `from: null`.
+The pages get them in `room.subscribe()` and `me.listen()`, with `from: null`.
 
 ## Keep the chat history
 
@@ -246,101 +217,26 @@ me.onLeave((err) => {
 })
 ```
 
-## Leave a room
-
-Call `await me.leave()` to leave. You can still watch the room.
-
-## Close a room{#close-a-room}
-
-Call `await Room.close('lobby')` on the server to close it for everyone. Use `room.onClose()` to clean up. An unused room also <Link href="/room-methods#timeouts">closes by itself</Link>.
-
-## Run a game or a bot on the server
-
-With `Room.host()`, one server at a time runs the game:
-
-```ts ts-only
-// Game.telefunc.ts
-// Environment: server
-
-import { Room, type LocalParticipant } from '@telefunc/room'
-
-export async function onJoinGame(gameId: string) {
-  const room = await Room.getOrCreate(`game:${gameId}`)
-  const host = await Room.host(room, runGame)
-  Room.allow(room, { join: true, send: (_from, to) => to.id === host.id })
-  return { room, host }
-}
-```
-
-```ts ts-only
-// Game.telefunc.ts
-// Environment: server
-
-function runGame(_room: Room, host: LocalParticipant) {
-  const game = createGame(host.meta)
-  host.listen((move, { from }) => {
-    if (from) game.move(from.id, move)
-  })
-  const timer = setInterval(() => {
-    host.publish(game.state(), { track: 'state', lossy: true })
-    host.setMeta(game.state())
-  }, 1000)
-  return () => clearInterval(timer)
-}
-```
+## Leave and close{#close-a-room}
 
 ```ts
-// Game.ts
-// Environment: client
-
-const { room, host } = await onJoinGame(gameId)
-room.subscribe(drawGame, { track: 'state' })
-const me = await room.join()
-onKeyPress((key) => me.send(host.id, { key }))
+await me.leave() // In the browser: you can still watch
+await Room.close('lobby') // On your server: closes it for everyone
 ```
 
-The function you return stops the loop. The host stays out of the participant list. For a bot, you can also call `room.join({ hidden: true })` on the server.
+A room that nobody uses <Link href="/room-methods#timeouts">closes by itself</Link>.
 
-If the server stops, another server that called `Room.host()` takes over with the same `host.id` and the state saved in `host.meta`. To hand over before a deploy, call `host.leave()`.
+## Several servers{#run-on-multiple-servers}
 
-## Stream audio or video
+Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. <Link href="/stream/cloudflare">Cloudflare Workers</Link> need neither.
 
-> Voice and video calls are coming soon with `@telefunc/media`, over WebRTC and WebTransport.
+## Voice and video
 
-You can already send frames that you encode yourself, each camera or microphone on its own track:
-
-```ts
-// Video.ts
-// Environment: client
-
-encodeCamera((frame, isKeyframe) => {
-  me.publishBinary(frame, {
-    track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe,
-  })
-})
-
-room.subscribeBinary((frame, { from, meta }) => {
-  showVideo(from.id, frame, meta)
-}, { track: 'camera' })
-```
-
-Viewers who fall behind skip to the latest frame. If decoding needs earlier frames, include a frame number in `meta` and restart at the next keyframe after a gap.
-
-See <Link href="/room-methods#message-options">`me.demand`</Link> to encode only while someone is watching.
-
-## Give late joiners the current state
-
-With `retain: true`, a new viewer gets the last keyframe. You can also retain a message for the whole room, for example `await me.publish({ phase: 'voting' }, { retain: true })`.
-
-See <Link href="/room-methods#message-options">how long the room keeps each message</Link>.
-
-## Run on multiple servers
-
-Use <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link> with <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+Calls are coming soon with `@telefunc/media`, over WebRTC and WebTransport. You can already <Link href="/room-methods#frames">send frames</Link> that you encode yourself.
 
 ## See also
 
+- <Link href="/room-host" />
 - <Link href="/room-methods" />
-- <Link href="/delivery">Delivery guarantees</Link>
+- <Link href="/delivery" />
 - <RepoLink path="/examples/room" />
-- <Link href="/yjs" />

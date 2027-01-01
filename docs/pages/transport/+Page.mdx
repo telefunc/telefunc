@@ -18,44 +18,31 @@ Set this in <Link href="/config#in-the-browser">the code that runs on every page
 
 > A <Link href="/createClient">`createClient()`</Link> client doesn't read these. Set them <Link href="#for-one-call">for each call</Link>.
 
-## Stream transport
+## Streams{#stream-transport}
 
-Use `stream.transport` for <Link href="/stream#async-generator">async generators</Link>, <Link href="/stream#multiple-promise">promises</Link> and <Link href="/stream#readable-stream">`ReadableStream`</Link>.
+How <Link href="/stream#async-generator">async generators</Link>, <Link href="/stream#multiple-promise">promises</Link> and <Link href="/stream#readable-stream">`ReadableStream`</Link> reach the page:
 
-### Comparison{#stream-comparison}
-
-| `stream.transport` | HTTP response | Reconnects |
+| `config.stream.transport` | How it travels | Choose it |
 |---|---|---|
-| `'binary-inline'` | Binary chunks (`application/octet-stream`) | No |
-| `'sse-inline'` | Server-Sent Events (`text/event-stream`) | No |
-| `'channel'` | `text/plain`, then the stream travels over a channel | Yes |
+| `'binary-inline'` | In the HTTP response, as bytes | By default. It has the least overhead. |
+| `'sse-inline'` | In the HTTP response, as Server-Sent Events | If a proxy or CDN holds the bytes back. |
+| `'channel'` | Over a channel | To <Link href="/delivery#reconnection">go on after a dropped connection</Link>. |
 
-### When to use what{#stream-choice}
+## Channels{#channel-transport}
 
-- Start with `'binary-inline'` for the least overhead.
-- Use `'sse-inline'` if a proxy or CDN buffers binary responses but lets events through.
-- Use `'channel'` to <Link href="/delivery#reconnection">resume after a dropped connection</Link>.
+How <Link href="/channel">channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link>, <Link href="/yjs">documents</Link> and <Link href="/live">live queries</Link> travel. They share one connection:
 
-## Channel transport
+| `config.channel.transports` | How it travels | Choose it |
+|---|---|---|
+| `['sse', 'ws']` | Starts on Server-Sent Events, then switches to WebSocket | By default. |
+| `['sse']` | Server-Sent Events and HTTP requests | If your host has no WebSocket. |
+| `['ws']` | WebSocket from the start | If every user can open one. |
 
-<Link href="/channel">Channels</Link>, <Link href="/stream#callback">callbacks</Link>, <Link href="/room">rooms</Link> and <Link href="/live">live queries</Link> share a connection to the same server URL by default.
+> WebSocket needs <Link href="/Telefunc">`new Telefunc()`</Link> on your server. With `Bun.serve()`, add <Link href="/Telefunc#runtimes">`websocket: telefunc.websocket`</Link>.
 
-### Comparison{#channel-comparison}
+## WebSocket from another domain{#websocket}
 
-| Transport | How it travels | Reconnects | Server |
-|---|---|---|---|
-| `'sse'` | HTTP requests and Server-Sent Events | Yes | <Link href="/serve">`serve()`</Link> or <Link href="/Telefunc">`new Telefunc()`</Link> |
-| `'ws'` | WebSocket in both directions | Yes | `new Telefunc()` |
-
-### When to use what{#channel-choice}
-
-SSE works through most proxies. <Link href="/stream/scale#nginx">Turn off buffering</Link> so each message arrives right away. WebSocket is a good fit for frequent messages in both directions, such as a game.
-
-### WebSocket
-
-With `Bun.serve()`, add <Link href="/Telefunc#runtimes">`websocket: telefunc.websocket`</Link>.
-
-By default, the server accepts WebSocket connections from pages of the same origin. For another origin, allow it on your server in addition to setting up CORS:
+Your server accepts WebSocket connections from its own pages. Allow others with:
 
 ```ts
 // server.ts
@@ -69,17 +56,6 @@ config.channel.allowedOrigins = ['https://app.example.com']
 
 `'https://*.example.com'` allows every subdomain, one level deep.
 
-## Recommended setup
-
-| What you want | Client setting |
-|---|---|
-| Stream in the HTTP response (default) | `config.stream.transport = 'binary-inline'` |
-| Stream through a proxy that buffers binary data | `config.stream.transport = 'sse-inline'` |
-| Resume a stream after reconnecting | `config.stream.transport = 'channel'` |
-| Start on SSE and upgrade to WebSocket in the background (default) | `config.channel.transports = ['sse', 'ws']` |
-| SSE only | `config.channel.transports = ['sse']` |
-| WebSocket from the start | `config.channel.transports = ['ws']` |
-
 ## For one call
 
 Use <Link href="/withContext">`withContext()`</Link>:
@@ -88,8 +64,8 @@ Use <Link href="/withContext">`withContext()`</Link>:
 // AiChat.ts
 // Environment: client
 
-import { onAsk } from './AiChat.telefunc'
 import { withContext } from 'telefunc/client'
+import { onAsk } from './AiChat.telefunc'
 
 const ask = withContext(onAsk, {
   stream: { transport: 'channel' },

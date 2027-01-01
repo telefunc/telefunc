@@ -23,17 +23,9 @@ const invoice = await onCreateInvoice()
 showInvoice(invoice.name, await invoice.text()) // invoice.txt, Coffee, $5
 ```
 
-## Streaming strategies
-
-| What you return | What the browser gets |
-|---|---|
-| `file` or `blob` | The whole file in memory, ready for `URL.createObjectURL()` or `FormData` |
-| `download(file)` or `download(blob)` | A download you can track, cancel or save to disk |
-| `download(stream, options)` | The same, without your server holding the whole file in memory |
-
 ## Return a large file{#passthrough}
 
-To stream a video from storage such as S3, pass its `ReadableStream` to `download()`:
+Pass a stream to <Link href="/download">`download()`</Link>, for example a video from S3. Your server never holds the whole file:
 
 ```ts ts-only
 // Video.telefunc.ts
@@ -61,9 +53,7 @@ const video = await onDownloadVideo()
 await video.saveToDisk() // Save launch.mp4
 ```
 
-### `download()`
-
-Pass a `name` for a file, or leave it out for a blob. You can also pass `type`, `size` in bytes and, for a file, `lastModified`. The metadata is available as soon as the call returns. If the size is unknown, `size` is `0`.
+For large files, `video.saveToOpfs()` keeps the file in your site's own storage. See <Link href="/download#save">all ways to save it</Link>.
 
 ## Show the progress, and cancel
 
@@ -77,8 +67,6 @@ cancelButton.onclick = () => video.cancel()
 const file = await video.saveToMemory() // Rejects if cancelled
 playVideo(file)
 ```
-
-You get the number of bytes read so far (`video.loaded`) and the total size (`undefined` if unknown). You can register several callbacks. If you've already read some bytes, each new callback gets the current progress right away.
 
 ## Download several files
 
@@ -94,44 +82,7 @@ const tracks = await Promise.all(songs.map((song) => song.saveToOpfs()))
 playAlbum(tracks)
 ```
 
-## Choose where it goes{#reading-strategies}
-
-| Method | What you get |
-|---|---|
-| `saveToMemory()` | A `File` or `Blob` in memory |
-| `saveToDisk()` | A `File` and a browser download or save dialog |
-| `saveToOpfs(path?)` | A `File` in [your site's private storage](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) |
-| `stream()` | A `ReadableStream` you can read one chunk at a time |
-| `bytes()`, `arrayBuffer()`, `text()` | All the bytes in memory as a `Uint8Array`, an `ArrayBuffer` or a string |
-| `slice(start, end)` | A `Blob` for part of the download |
-
-> For `URL.createObjectURL()` or `FormData`, use the file or blob you get back from one of the three `saveTo…()` methods.
-
-### `saveToDisk({ mode })`
-
-By default, the browser opens a save dialog if it supports one, and uses `'memory'` otherwise.
-
-| Mode | What happens |
-|---|---|
-| `'picker'` | The user picks a location. Requires [`showSaveFilePicker()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker). |
-| `'memory'` | Collects the file in memory, then starts a browser download. |
-| `'opfs'` | Streams the file to private storage first. Use it for large downloads. |
-
-## Limitations
-
-### One-shot reads
-
-You can read or save each download only once. To read it again, keep the file from `saveToMemory()` or, for large files, `saveToOpfs()`.
-
-## Error handling
-
-If the stream fails, the pending read rejects. See <Link href="/stream#error-handling" />.
-
-### Cancelling
-
-Call `video.cancel()` to stop one download. Its pending read rejects. Other downloads in the same response can continue.
-
 ## See also
 
+- <Link href="/download" />
 - <Link href="/file-upload" />
-- <Link href="/stream" />

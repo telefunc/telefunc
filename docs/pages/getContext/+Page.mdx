@@ -76,10 +76,10 @@ const todos = await provideTelefuncContext({ user }, () => onLoad())
 
 | Property | What it is |
 |---|---|
-| `onClose(cb)` | Calls `cb` when the streams of this call have closed. See <Link href="#onclose" />. |
-| `signal` | An `AbortSignal` that aborts at the same moment. See <Link href="#signal" />. |
-| `close()` | Closes everything this call returned. See <Link href="#close" />. |
-| `abort(value?)` | Stops the call immediately and sends the reason to the page. See <Link href="#abort" />. |
+| <Link href="/onClose#context-onclose">`onClose(cb)`</Link> | Calls `cb` when the streams of this call have closed |
+| <Link href="/onClose#context-signal">`signal`</Link> | An `AbortSignal` that aborts at the same moment |
+| <Link href="#close">`close()`</Link> | Closes everything this call returned |
+| <Link href="#abort">`abort(value?)`</Link> | Stops the call immediately and sends the reason to the page |
 
 ## `close()`
 
@@ -123,14 +123,6 @@ onClose(onBan(user.id, () => abort('banned'))) // [!code highlight]
 ```
 
 On the page, `room.onClose(err)` gets an `Abort` with `'banned'` in `err.abortValue`.
-
-## `onClose()`
-
-Use <Link href="/onClose#context-onclose">`onClose()`</Link> to unsubscribe when the last stream of the call closes.
-
-## `signal`
-
-Pass <Link href="/onClose#context-signal">`signal`</Link> to `fetch()` to cancel it at the same time.
 
 ## See also
 

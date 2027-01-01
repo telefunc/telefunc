@@ -9,7 +9,7 @@ Return a [Yjs](https://yjs.dev) document from a telefunction and let people edit
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
-> Telefunc's plugin finds `@telefunc/yjs` in your app's `package.json`. If you build without the plugin, import `'@telefunc/yjs/server'` in your server entry and `'@telefunc/yjs/client'` in your client entry.
+> Telefunc's plugin does the rest. Without the plugin, import `'@telefunc/yjs/client'` in your client entry and `'@telefunc/yjs/server'` in your server entry.
 
 ## 2. Open a document on your server{#open-a-document-together}
 
@@ -90,25 +90,9 @@ The server calls `load` when it opens the document and before each save. Read th
 
 > The same `load` and `save` run for everyone. Use the `docId` from your telefunction. `getContext()` isn't available in either callback.
 
-## Choose your rooms and documents
+## Show who's writing{#show-whos-writing}
 
-Put people who should see each other in the same room. Give each item you save or protect separately its own document. Always open it in the same room.
-
-```text
-Room board:7         Ana, Ben, chat
-├─ Document card:41  open by Ana
-└─ Document card:42  open by both
-```
-
-| You build | Room | Documents in it |
-|---|---|---|
-| <Link href="#add-a-chat-and-mouse-pointers">A text editor with a chat</Link> | One per text: `doc:42` | One: `text` |
-| <Link href="#give-each-card-its-own-document">A board with a description on each card</Link> | One per board: `board:7` | One per card: `card:41`, `card:42`, … |
-| <Link href="#keep-several-files-in-one-document">A project that opens all its files together</Link> | One per project: `project:7` | One for all files: `files` |
-
-## Add a chat and mouse pointers
-
-At the end of `onOpenDoc()`, join the room and return it with the document:
+Join the room, and return your participant with the document:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -129,63 +113,13 @@ export async function onOpenDoc(docId: string) {
 // Editor.ts
 // Environment: client
 
-const { room, me, doc } = await onOpenDoc(docId)
-room.subscribe((message, { from }) => showMessage(from?.meta.name, message))
-onChatMessage((message) => me.publish(message))
-
-room.onPresence(drawPointers)
-onPointerMove((x, y) => me.updatePresence({ pointer: { x, y } }))
+const { doc, me } = await onOpenDoc(docId)
+const extensions = [yCollab(text, doc.awareness(me))] // [!code highlight]
 ```
+
+Everyone sees the others' carets, with the name and color from `me.meta`. With `room` and `me` you can also add a <Link href="/room">chat and mouse pointers</Link>.
 
 When the editor closes, call <Link href="/close">`close({ room, me, doc })`</Link>.
-
-## Give each card its own document
-
-Join the board's room once. When someone opens a card, check their access to its board and open the card in that same room:
-
-```ts ts-only
-// Board.telefunc.ts
-// Environment: server
-
-export async function onOpenCard(cardId: string) {
-  const { user } = getContext()
-  const { boardId } = await db.cards.get(cardId)
-  if (!user || !(await canOpen(user, boardId))) throw Abort()
-  const room = await Room.getOrCreate(`board:${boardId}`)
-  const doc = await Doc.open({ room, name: `card:${cardId}` })
-  Doc.allow(doc, { edit: await canEdit(user, boardId) })
-  return { doc }
-}
-```
-
-```ts
-// Board.ts
-// Environment: client
-
-const { doc } = await onOpenCard('42')
-showEditor(doc, me)
-onCloseCard(() => doc.leave()) // Stay on the board
-```
-
-Pass <Link href="#save-the-document">`load` and `save`</Link> for each card to keep its text.
-
-## Keep several files in one document
-
-Give each file its own text:
-
-```ts
-// Project.ts
-// Environment: client
-
-const main = doc.getText('main.ts')
-const styles = doc.getText('styles.css')
-```
-
-For a drawing, see the <Link href="/demos/whiteboard">whiteboard demo</Link>.
-
-## Show who's writing{#show-whos-writing}
-
-Pass `doc.awareness(me)` to your editor to show carets, for example `yCollab(text, doc.awareness(me))`. Only people with that document open see them. The name and color come from <Link href="#add-a-chat-and-mouse-pointers">`me.meta`</Link>.
 
 ## Use it with TipTap{#use-it-with-tiptap}
 
@@ -205,25 +139,6 @@ const extensions = [
   Collaboration.configure({ document: doc }),
   CollaborationCaret.configure({ provider: { awareness }, user: me.meta }),
 ]
-```
-
-## Reconnect
-
-Telefunc reconnects automatically. If the connection is lost for good, for example after <Link href="/channel-config">`reconnectTimeout`</Link> or a server restart, `doc.onClose()` gets a `NetworkError`. Open the document again on the same page to sync what you wrote offline:
-
-```ts
-// Editor.ts
-// Environment: client
-
-import { NetworkError } from 'telefunc/client'
-
-doc.onClose((err) => {
-  if (!(err instanceof NetworkError)) return
-  showReconnectButton(async () => {
-    const { doc } = await onOpenDoc(docId)
-    showEditor(doc)
-  })
-})
 ```
 
 ## Decide who may read and edit{#control-who-can-edit}
@@ -270,6 +185,44 @@ Doc.allow(doc, {
 
 Other people can keep editing while your check runs.
 
+## Several documents in one app{#choose-your-rooms-and-documents}
+
+Put people who should see each other in one room. Give each item that you save or protect separately its own document in that room:
+
+| You build | Room | Documents |
+|---|---|---|
+| A text editor | One per text: `doc:42` | `text` |
+| A board with a text on each card | One per board: `board:7` | One per card: `card:41`, `card:42` |
+| A code editor with several files | One per project: `project:7` | One for all files: `files` |
+
+For the board, open each card in the board's room:
+
+```ts ts-only
+// Board.telefunc.ts
+// Environment: server
+
+export async function onOpenCard(cardId: string) {
+  const { user } = getContext()
+  const { boardId } = await db.cards.get(cardId)
+  if (!user || !(await canOpen(user, boardId))) throw Abort()
+  const room = await Room.getOrCreate(`board:${boardId}`)
+  const doc = await Doc.open({ room, name: `card:${cardId}` })
+  Doc.allow(doc, { edit: await canEdit(user, boardId) })
+  return { doc }
+}
+```
+
+```ts
+// Board.ts
+// Environment: client
+
+const { doc } = await onOpenCard('42')
+showEditor(doc, me)
+onCloseCard(() => doc.leave()) // Stay on the board
+```
+
+For several files in one document, give each its own text: `doc.getText('main.ts')`.
+
 ## Close a document
 
 Close a card for everyone before you delete its row:
@@ -286,13 +239,32 @@ To close the board and all its documents, call `await Room.close(room)`. Both ca
 
 > To restore an older version, replace the contents of the open document. A page that was offline can bring back its edits when it opens the same name again.
 
-## Run on multiple servers
+## When the connection is lost{#reconnect}
 
-Use <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link> with <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
+The document reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> or a server restart, it closes with a `NetworkError`. Open it again on the same page, and what was written offline is sent:
+
+```ts
+// Editor.ts
+// Environment: client
+
+import { NetworkError } from 'telefunc/client'
+
+doc.onClose((err) => {
+  if (!(err instanceof NetworkError)) return
+  showReconnectButton(async () => {
+    const { doc } = await onOpenDoc(docId)
+    showEditor(doc)
+  })
+})
+```
+
+## Several servers{#run-on-multiple-servers}
+
+Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. <Link href="/stream/cloudflare">Cloudflare Workers</Link> need neither.
 
 ## See also
 
 - <Link href="/yjs-methods" />
 - <Link href="/room" />
-- <Link href="/delivery">Delivery guarantees</Link>
 - <Link href="/demos/kanban" />
+- <Link href="/demos/whiteboard" />

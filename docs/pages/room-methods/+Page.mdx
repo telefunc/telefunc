@@ -17,7 +17,7 @@ If your server loses its connection to the store, room calls wait up to <Link hr
 | `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. `tail` as for `Room.get()`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
 | `Room.join(room, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
-| `Room.host(room, run)` | Run `run(room, host)` on <Link href="/room#run-a-game-or-a-bot-on-the-server">one server at a time</Link>. Resolves to the remote participant. |
+| `Room.host(room, run)` | Run `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the remote participant. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replace / update the room's `meta`. |
 | `Room.getParticipants(room, { identity }?)` | List the participants, or one user's: each `{ id, identity, meta, joinedAt, isConnected }`, with no methods. |
@@ -70,7 +70,7 @@ The room stays current in the browser while connected. On the server, it stays c
 | `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
 | `listen(cb)` | Receive private messages with `cb(message, { from })`. Return a value to reply or `undefined` to listen without replying. |
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
-| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second. Use `setPresence(null)` to clear it. |
+| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second, 4 KiB at most. Use `setPresence(null)` to clear it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
 | `leave()` | Wait for messages already on their way, then leave. To check that your last message went through, await `publish()` first. |
 | `onLeave(cb)` | Call `cb(err)` when you leave. See <Link href="#room">the room callbacks</Link>. |
@@ -142,6 +142,27 @@ me.onChange(updateCamera)
 ```
 
 Each entry has the `track`, its `watchers`, and a `watcherCount` that includes people who watch without having joined. The array stays the same until its contents change.
+
+### Frames of a camera or microphone{#frames}
+
+Send each frame that you encode with `publishBinary()`, on one track per device:
+
+```ts
+// Video.ts
+// Environment: client
+
+encodeCamera((frame, isKeyframe) => {
+  me.publishBinary(frame, {
+    track: 'camera', meta: { isKeyframe }, lossy: true, retain: isKeyframe,
+  })
+})
+
+room.subscribeBinary((frame, { from, meta }) => {
+  showVideo(from.id, frame, meta)
+}, { track: 'camera' })
+```
+
+Viewers who fall behind skip to the latest frame, and new ones start with the last keyframe. If decoding needs every frame since the keyframe, number the frames in `meta` and wait for the next keyframe after a gap.
 
 ## Load messages without a gap{#tail}
 

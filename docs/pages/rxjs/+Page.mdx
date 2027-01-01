@@ -10,9 +10,7 @@ Pass [RxJS](https://rxjs.dev) Observables and Subjects between your server and t
 npm install @telefunc/rxjs rxjs
 ```
 
-Telefunc's bundler plugin registers `@telefunc/rxjs` for you.
-
-> Without the plugin on your server (for example with <Link href="/nestjs">NestJS</Link>), add `import '@telefunc/rxjs/server'` to your server entry. Without it on the client, add `import '@telefunc/rxjs/client'` to your client entry.
+> Telefunc's plugin does the rest. Without the plugin, import `'@telefunc/rxjs/client'` in your client entry and `'@telefunc/rxjs/server'` in your server entry.
 
 <OnlyIn framework="Angular">
 
@@ -20,9 +18,9 @@ Telefunc's bundler plugin registers `@telefunc/rxjs` for you.
 
 </OnlyIn>
 
-## Live stock ticker{#live-stock-ticker}
+## Server to browser{#live-stock-ticker}
 
-Return an `Observable` and subscribe to it in the browser:
+Return an `Observable`, such as a stock price:
 
 ```ts ts-only
 // StockPrice.telefunc.ts
@@ -48,9 +46,9 @@ price$.pipe(take(10)).subscribe(price => updateChart(price))
 
 After ten prices, `take(10)` unsubscribes and the timer stops on the server.
 
-## Collaborative editor{#collaborative-editor}
+## Both directions{#collaborative-editor}
 
-Return the same `Subject` to everyone working on a public draft:
+Return the same `Subject` to everyone:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -76,13 +74,11 @@ edits.subscribe(text => appendText(text))
 edits.next('Hello') // Appears here once, and on the other pages
 ```
 
-Your own subscribers get the text locally. The server sends it to the others without echoing it back to you.
+> A `Subject` lives on one server. For people across several servers, use a <Link href="/room">room</Link>, and for a text they edit together, a <Link href="/yjs">shared document</Link>.
 
-> A shared `Subject` lives on one server. For a document that merges concurrent edits and saves them, see <Link href="/yjs" />.
+## Browser to server{#click-heatmap}
 
-## Click heatmap{#click-heatmap}
-
-Pass an `Observable` to your server to collect clicks in batches:
+Pass an `Observable`, such as the clicks on a page:
 
 ```ts ts-only
 // Heatmap.telefunc.ts
@@ -115,42 +111,6 @@ stopButton.onclick = () => stop()
 
 With Telefunc's Vite or Next.js plugin, your server <Link href="/shield#typescript-automatic">checks each click against your TypeScript type</Link>.
 
-## Live cursors{#live-cursors}
-
-Give each page its own `Subject` to send positions. Your server adds the <Link href="/authentication">signed-in user's ID</Link> and everyone gets a read-only `Observable`:
-
-```ts ts-only
-// Whiteboard.telefunc.ts
-// Environment: server
-
-import { Subject } from 'rxjs'
-import { Abort, getContext } from 'telefunc'
-
-const cursors = new Subject<{ userId: string; x: number; y: number }>()
-
-export async function onCursors() {
-  const { user, onClose } = getContext()
-  if (!user) throw Abort()
-  const input = new Subject<{ x: number; y: number }>()
-  const sub = input.subscribe(pos => cursors.next({ ...pos, userId: user.id }))
-  onClose(() => sub.unsubscribe())
-  return { cursors: cursors.asObservable(), input }
-}
-```
-
-```ts
-// Whiteboard.ts
-// Environment: client
-
-import { onCursors } from './Whiteboard.telefunc'
-
-const { cursors, input } = await onCursors()
-cursors.subscribe(pos => drawCursor(pos.userId, pos.x, pos.y))
-document.onpointermove = e => input.next({ x: e.clientX, y: e.clientY })
-```
-
-For cursors across several servers, use a <Link href="/room">room</Link>.
-
 ## Angular{#angular}
 
 Use `{{ price$ | async }}` to show the price in your Angular template. The `async` pipe unsubscribes when the component goes away. For a signal, use `rxResource()` in your component:
@@ -169,8 +129,6 @@ price = rxResource({
 })
 ```
 
-## Lifecycle{#lifecycle}
+## When it stops{#lifecycle}
 
-Each subscription to a remote `Observable` starts its own subscription at the source. Unsubscribing stops that one.
-
-Telefunc closes the <Link href="/channel">channel</Link> when the browser garbage-collects `price$`. Call <Link href="/close">`close(price$)`</Link> to close it for all its subscribers right away.
+Each subscription on the page starts one on your server, and unsubscribing stops it. To stop all of them, call <Link href="/close">`close(price$)`</Link>.

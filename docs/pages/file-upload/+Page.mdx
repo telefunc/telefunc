@@ -28,6 +28,10 @@ export async function onUpload(file: File) {
 }
 ```
 
+With `file.stream()`, your server saves each part as it arrives. For a small file, use `await file.text()` or `await file.arrayBuffer()`.
+
+> You can read each file once. Read several files in the order you sent them, or all at once with `Promise.all()`.
+
 ## Show the progress
 
 Pass a <Link href="/stream#callback">callback</Link> to tell the page how many bytes you've saved:
@@ -74,46 +78,27 @@ export async function onUploadPhotos(photos: File[]) {
 await onUploadPhotos(Array.from(input.files ?? [])) // <input type="file" multiple>
 ```
 
-## Reading strategies
+## Stop an upload{#cancelling}
 
-| Method | When to use it |
-|---|---|
-| `file.stream()` | Write a large file to disk or S3 one chunk at a time |
-| `await file.text()` | Read the whole file as text |
-| `await file.arrayBuffer()` | Read all the bytes into memory |
+Pass the pending call to <Link href="/close#abort">`abort()`</Link>:
 
-## How it works
+```ts ts-only
+// Upload.ts
+// Environment: client
 
-Telefunc reads the file from the request as you ask for each chunk. With `file.stream()` your server can start writing before the whole file arrives.
+import { abort } from 'telefunc/client'
 
-## Limitations
+const uploading = onUpload(file, showProgress)
+cancelButton.onclick = () => abort(uploading)
+```
 
-### One-shot reads
+On your server, reading the file then throws. Remove what you've saved so far in <Link href="/onClose">`onClose()`</Link>.
 
-You can read an uploaded file only once. To use its contents twice, keep the result of `text()` or `arrayBuffer()`.
+## Live audio and other feeds{#streaming-strategies}
 
-### Read in order
-
-Read the files in the order you sent them. If you skip a file, Telefunc discards its bytes. You can also start the reads together with `Promise.all()`.
-
-## Streaming strategies
-
-| What you're sending | What to use |
-|---|---|
-| A photo, a video file or a CSV | `File` or `Blob` |
-| A continuous feed, such as live audio | A <Link href="/stream#readable-stream">`ReadableStream`</Link> argument |
-| Individual frames | <Link href="/channel#binary-data">`channel.sendBinary()`</Link>. Await each send for backpressure. |
-| The same frames to several people | <Link href="/broadcast-methods">`channel.publishBinary()`</Link> on a broadcast channel |
-
-## Error handling
-
-An upload can fail while you're reading it. See <Link href="/stream#error-handling" />.
-
-### Cancelling
-
-To stop an upload in progress, pass the pending call to <Link href="/close#abort">`abort()`</Link>. Use <Link href="/onClose">`onClose()`</Link> on your server to clean up temporary files.
+For bytes without an end, pass a <Link href="/stream#readable-stream">`ReadableStream`</Link>, or send each part on a <Link href="/channel#binary-data">channel</Link>.
 
 ## See also
 
 - <Link href="/file-download" />
-- <Link href="/stream" />
+- <Link href="/close" />

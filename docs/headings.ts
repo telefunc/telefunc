@@ -146,6 +146,11 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Games and bots',
+    url: '/room-host',
+  },
+  {
+    level: 2,
     title: 'Shared documents',
     url: '/yjs',
   },
@@ -345,6 +350,15 @@ const headings = [
     level: 2,
     title: '`close()`',
     url: '/close',
+  },
+  {
+    level: 4,
+    title: 'Files',
+  },
+  {
+    level: 2,
+    title: '`download()`',
+    url: '/download',
   },
   {
     level: 4,

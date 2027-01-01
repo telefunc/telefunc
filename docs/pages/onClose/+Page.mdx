@@ -25,7 +25,7 @@ export async function onWatchPrice(symbol: string) {
   const channel = new Channel<never, number>()
   const unsubscribe = priceFeed.subscribe(symbol, (price) => channel.send(price))
   onClose(unsubscribe) // Stop listening when the call ends
-  return { channel: channel.client }
+  return channel.client
 }
 ```
 
@@ -52,7 +52,7 @@ export async function onLoadReport() {
 // Ticker.ts
 // Environment: client
 
-const { channel } = await onWatchPrice('AAPL')
+const channel = await onWatchPrice('AAPL')
 channel.listen((price) => showPrice(price))
 channel.onClose((err) => {
   if (err) showError(err)
