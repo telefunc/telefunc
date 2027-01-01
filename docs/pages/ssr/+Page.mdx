@@ -3,7 +3,9 @@ import { OnlyIn } from '../../components/TodoFolder'
 import LiveQuery from './LiveQuery.mdx'
 import RegularQuery from './RegularQuery.mdx'
 
-Call your telefunction while your server renders the page, and the first HTML holds your data.
+Call your telefunction in your framework's data loader to include the first result in the HTML.
+
+> Your framework passes the result to the browser. The browser can then call the same function again, e.g. to load the next page.
 
 <Tabs choice={'frameworks'} hide={['Vite']} />
 
@@ -96,26 +98,11 @@ Let Analog render your pages on each visit:
 analog({ prerender: { routes: [] } }), // [!code ++]
 ```
 
-Render your list with the page:
-
-```ts ts-only
-// src/app/pages/index.page.ts
-
-import { Component } from '@angular/core'
-import { TodoList } from '../TodoList'
-
-@Component({
-  imports: [TodoList],
-  template: '<todo-list />', // [!code highlight]
-})
-export default class HomePage {}
-```
-
 </OnlyIn>
 
-## Render the list{#live-queries}
+## Load the initial data{#live-queries}
 
-If `onLoad()` ends in `.live()` as in <Link href="/realtime" />, choose **Live query** to keep the list up to date.
+Choose **Regular query** if `onLoad()` returns the rows, or **Live query** if it returns a <Link href="/live">query ending in `.live()`</Link>.
 
 <Tabs choice={'queries'} />
 
@@ -127,11 +114,9 @@ If `onLoad()` ends in `.live()` as in <Link href="/realtime" />, choose **Live q
 <RegularQuery />
 :::
 
-View the source of your page. Your to-dos are in the HTML.
-
 ## The signed-in user{#context}
 
-Your server makes this call, so your server tells it who's signed in. Wrap each request once, for example with Hono:
+If your function calls <Link href="/getContext">`getContext()`</Link>, wrap the server render in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. For example, with Hono you can wrap the whole request:
 
 ```ts
 // server/index.ts
@@ -146,7 +131,7 @@ app.use('*', async (c, next) => {
 })
 ```
 
-Your function gets the user from <Link href="/getContext">`getContext()`</Link>. See <Link href="/authentication" /> for your framework.
+See <Link href="/authentication" /> for your framework.
 
 ## Pre-rendered pages{#pre-rendering}
 

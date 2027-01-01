@@ -1,104 +1,56 @@
 import { Link } from '@gemstack/docpress'
-import { TodoFolder } from '../../components/TodoFolder'
 
-## Test a signed-out request
+Telefunctions are plain functions. You can import and call them in a test without starting a server:
 
-Use Vitest to check that <Link href="/authentication">`getSignedInUser()`</Link> stops a signed-out request.
+```ts
+// Welcome.telefunc.test.ts
+// Environment: server
 
-```shell
-npm install --save-dev vitest
+import { expect, test } from 'vitest'
+import { onHello } from './Welcome.telefunc'
+
+test('greets the visitor', async () => {
+  expect(await onHello('Eve')).toBe('Welcome, Eve')
+})
 ```
 
-Put the test next to `TodoList.telefunc.ts` in <TodoFolder />.
+## Provide context{#providing-context}
 
-```ts ts-only
+If your function calls <Link href="/getContext">`getContext()`</Link>, set the context with <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+
+For example, check that <Link href="/permissions#getcontext-wrapping">`onLoad()`</Link> refuses a signed-out request:
+
+```ts
 // TodoList.telefunc.test.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
 import { expect, test } from 'vitest'
-import { onNewTodo } from './TodoList.telefunc'
+import { onLoad } from './TodoList.telefunc'
 
 test('refuses someone who is signed out', async () => {
-  const call = provideTelefuncContext({ user: null }, () => onNewTodo('Buy milk'))
+  const call = provideTelefuncContext({ user: null }, () => onLoad())
   await expect(call).rejects.toMatchObject({ abortValue: 'signed-out' })
 })
 ```
 
-```shell
-npm exec -- vitest run TodoList.telefunc.test.ts
-```
-
-Vitest reports one passing test.
-
 ## Test a component{#component}
 
-Give the component your own functions in place of the telefunctions. In React:
+With Vitest you can give your component a fixed answer:
 
-```shell
-npm install --save-dev jsdom @testing-library/react
-```
+```ts
+// TodoList.test.ts
+// Environment: client
 
-```tsx ts-only
-// TodoList.test.tsx
-// @vitest-environment jsdom
-
-import { render, screen } from '@testing-library/react'
-import { expect, test, vi } from 'vitest'
-import TodoList from './TodoList'
+import { vi } from 'vitest'
 
 vi.mock('./TodoList.telefunc', () => ({
   onLoad: async () => [{ id: 1, text: 'Buy milk' }],
-  onNewTodo: async () => [],
 }))
-
-test('shows the to-dos', async () => {
-  render(<TodoList />)
-  expect(await screen.findByText('Buy milk')).toBeTruthy()
-})
 ```
 
-```shell
-npm exec -- vitest run TodoList.test.tsx
-```
+## Test a connection{#channels-and-the-wire-protocol}
 
-## Test what needs a connection
+You can test who may open a <Link href="/channel">channel</Link> by calling the telefunction directly.
 
-Run your app with the <Link href="/realtime#3-watch-it-in-the-browser">live form</Link> and at least one to-do.
-
-Install [Playwright](https://playwright.dev) in a second terminal:
-
-```shell
-npm install --save-dev @playwright/test
-npm exec -- playwright install chromium
-```
-
-```ts ts-only
-// reconnect.spec.ts
-
-import { expect, test } from '@playwright/test'
-
-test('catches up after going offline', async ({ browser, page }) => {
-  const other = await browser.newPage()
-  for (const tab of [page, other]) {
-    await tab.goto('http://localhost:3000') // Your app's URL
-    await expect(tab.getByRole('button', { name: 'Delete' }).first()).toBeVisible()
-  }
-
-  await page.context().setOffline(true)
-  const text = `Buy milk ${Date.now()}`
-  await other.getByPlaceholder('What needs doing?').fill(text)
-  await other.getByRole('button', { name: 'Add' }).click()
-  await expect(other.getByText(text)).toBeVisible()
-  await expect(page.getByText(text)).toBeHidden()
-  await page.context().setOffline(false)
-  await expect(page.getByText(text)).toBeVisible()
-  await other.close()
-})
-```
-
-```shell
-npm exec -- playwright test reconnect.spec.ts
-```
-
-The test passes when the first page shows the new to-do without a reload.
+For reconnection, broadcasts and transport upgrades, run an end-to-end test against your server. For example, with [Playwright](https://playwright.dev) and a <Link href="/live">live query</Link>, take one page offline, add a to-do on another and check that the first catches up when it reconnects.

@@ -1,81 +1,58 @@
 :::Choice{id="Vike"}
-```tsx ts-only
+```ts
 // TodoList.tsx
 // Environment: server & client
 
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { onLoad } from './TodoList.telefunc'
 
-export default function TodoList() {
-  const { data: todos } = useSuspenseQuery({
-    queryKey: ['todos'],
-    queryFn: () => onLoad(), // [!code highlight]
-  })
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
+const { data: todos } = useSuspenseQuery({
+  queryKey: ['todos'],
+  queryFn: () => onLoad(), // [!code highlight]
+})
 ```
 :::
 
 :::Choice{id="Nuxt"}
-```html
-<!-- app/TodoList.vue -->
-<!-- Environment: server & client -->
+```ts
+// app/TodoList.vue
+// Environment: server & client
 
-<script setup lang="ts">
 import { onLoad } from './TodoList.telefunc'
 
 const { data: todos } = await useAsyncData('todos', () => onLoad())
-</script>
-
-<template>
-  <ul>
-    <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
-  </ul>
-</template>
 ```
 :::
 
 :::Choice{id="Solid"}
-```tsx ts-only
+```ts
 // src/TodoList.tsx
 // Environment: server & client
 
-import { createMemo, For } from 'solid-js'
+import { createMemo } from 'solid-js'
 import { onLoad } from './TodoList.telefunc'
 
-export default function TodoList() {
-  const todos = createMemo(() => onLoad()) // [!code highlight]
-  return (
-    <ul>
-      <For each={todos()} keyed={(todo) => todo.id}>
-        {(todo) => <li>{todo().text}</li>}
-      </For>
-    </ul>
-  )
-}
+const todos = createMemo(() => onLoad())
 ```
 :::
 
 :::Choice{id="TanStack Start"}
-```tsx ts-only
+```ts
 // src/TodoList.tsx
 // Environment: server & client
 
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { onLoad } from './TodoList.telefunc'
 
-export default function TodoList() {
-  const { data: todos } = useSuspenseQuery({
-    queryKey: ['todos'],
-    queryFn: () => onLoad(), // [!code highlight]
-  })
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
+const { data: todos } = useSuspenseQuery({
+  queryKey: ['todos'],
+  queryFn: () => onLoad(), // [!code highlight]
+})
 ```
 :::
 
 :::Choice{id="SvelteKit"}
-```ts ts-only
+```ts
 // src/routes/+page.server.ts
 // Environment: server
 
@@ -84,56 +61,39 @@ import { onLoad } from '../TodoList.telefunc'
 export const load = async () => ({ todos: await onLoad() })
 ```
 
-```html
-<!-- src/routes/+page.svelte -->
-<!-- Environment: server & client -->
-
-<script lang="ts">
-let { data } = $props()
-</script>
-
-<ul>
-  {#each data.todos as todo (todo.id)}
-    <li>{todo.text}</li>
-  {/each}
-</ul>
-```
+In `+page.svelte`, read `data.todos` from `let { data } = $props()`.
 :::
 
 :::Choice{id="Astro"}
-```astro
----
+In the frontmatter of your page:
+
+```ts
 // src/pages/index.astro
 // Environment: server
 
 import { onLoad } from '../TodoList.telefunc'
 
 const todos = await onLoad()
----
-
-<ul>
-  {todos.map((todo) => <li>{todo.text}</li>)}
-</ul>
 ```
 :::
 
 :::Choice{id="React Router"}
-```tsx ts-only
+```ts
 // app/routes/home.tsx
+// Environment: server
 
-import type { Route } from './+types/home'
 import { onLoad } from '../TodoList.telefunc'
 
 export const loader = () => onLoad()
-
-export default function Home({ loaderData: todos }: Route.ComponentProps) {
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
 ```
+
+Your route component receives the rows in `loaderData`.
 :::
 
 :::Choice{id="Next.js"}
-```tsx ts-only
+In your async Server Component:
+
+```ts
 // app/page.tsx
 // Environment: server
 
@@ -142,60 +102,35 @@ import { provideTelefuncContext } from 'telefunc'
 import { getUser } from './auth'
 import { onLoad } from './TodoList.telefunc'
 
-export default async function Page() {
-  const user = await getUser(await headers())
-  const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
-  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
-}
+const user = await getUser(await headers())
+const todos = await provideTelefuncContext({ user }, () => onLoad())
 ```
 :::
 
 :::Choice{id="Angular"}
-```ts ts-only
+```ts
 // src/app/TodoList.ts
 // Environment: server & client
 
-import { Component, resource } from '@angular/core'
+import { resource } from '@angular/core'
 import { api } from './api'
 
-@Component({
-  selector: 'todo-list',
-  template: `
-    <ul>
-      @for (todo of todos.value(); track todo.id) {
-        <li>{{ todo.text }}</li>
-      }
-    </ul>
-  `,
-})
 export class TodoList {
-  todos = resource({ id: 'todos', loader: () => api.onLoad() }) // [!code highlight]
+  todos = resource({ id: 'todos', loader: () => api.onLoad() })
 }
 ```
 :::
 
 :::Choice{id="Analog"}
-Load the list with Angular's `resource()`:
-
-```ts ts-only
+```ts
 // src/app/TodoList.ts
 // Environment: server & client
 
-import { Component, resource } from '@angular/core'
+import { resource } from '@angular/core'
 import { onLoad } from './TodoList.telefunc'
 
-@Component({
-  selector: 'todo-list',
-  template: `
-    <ul>
-      @for (todo of todos.value(); track todo.id) {
-        <li>{{ todo.text }}</li>
-      }
-    </ul>
-  `,
-})
 export class TodoList {
-  todos = resource({ id: 'todos', loader: () => onLoad() }) // [!code highlight]
+  todos = resource({ id: 'todos', loader: () => onLoad() })
 }
 ```
 :::

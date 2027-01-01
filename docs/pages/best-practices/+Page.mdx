@@ -1,86 +1,70 @@
 import { Link } from '@gemstack/docpress'
 
-## Write one function for each event{#naming-convention}
+Write one telefunction for each event in your UI. For example, give your **Mark all as completed** button its own function:
 
-Name it after what happened, with `on` and a capital letter. Here's the **Delete** button's function from <Link href="/realtime" /> with Prisma:
-
-```ts ts-only
+```ts
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort } from 'telefunc'
 import { getSignedInUser } from './getSignedInUser'
-import { db } from './prisma/db'
-// Keep the other imports and functions
 
-export async function onDeleteTodo(id: number) {
+export async function onMarkAllAsCompleted() {
   const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ id, userId: user.id })
-  const deleted = await mine.deleteFirst()
-  if (!deleted) throw Abort()
+  await db.todos.updateMany({ userId: user.id }, { completed: true })
 }
 ```
 
-## Keep it next to its component
-
-```
-pages/index/
-├── TodoList.tsx
-├── TodoList.telefunc.ts
-├── Account.tsx
-├── Account.telefunc.ts
-└── getSignedInUser.ts
-```
-
-## Share code, not telefunctions{#share-code-between-functions-not-functions-between-screens}
-
-Give `Account` its own telefunction. Both files can use <Link href="/authentication">`getSignedInUser()`</Link>:
-
-```ts ts-only
-// Account.telefunc.ts
-// Environment: server
-
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onShowName() {
-  return getSignedInUser().name
-}
-```
-
-```tsx ts-only
-// Account.tsx
+```ts
+// TodoList.ts
 // Environment: client
 
-'use client' // Only in Next.js
+import { onMarkAllAsCompleted } from './TodoList.telefunc'
 
-import { onShowName } from './Account.telefunc'
+await onMarkAllAsCompleted() // One call, even for 100 to-dos
+```
 
-export default function Account() {
-  async function showName() {
-    const name = await onShowName()
-    alert(name)
-  }
+✅ The browser doesn't need to fetch the list first.<br />
+✅ Only the <Link href="/authentication">signed-in user</Link>'s to-dos change.<br />
+✅ The browser can't choose which fields to update.
 
-  return <button onClick={showName}>Who's signed in?</button>
+## Naming convention{#naming-convention}
+
+Start the name with `on` and a capital letter. Name the event, e.g. `onLoad()`, `onTodoTextUpdate()` or `onInfiniteScroll()`.
+
+### Keep the function next to its component{#convention}
+
+```
+components/
+├── TodoList.tsx
+├── TodoList.telefunc.ts
+├── TodoItem.tsx
+└── TodoItem.telefunc.ts
+```
+
+### Opt out
+
+To turn off the development warnings, set <Link href="/config#disablenamingconvention">`config.disableNamingConvention`</Link> to `true`.
+
+## Share code between functions{#share-code-between-functions-not-functions-between-screens}
+
+If two components edit the same to-do, put the shared update and <Link href="/permissions">permission check</Link> in a regular server function. You can call <Link href="/getContext">`getContext()`</Link> there too.
+
+```ts ts-only
+// TodoItem.telefunc.ts
+// Environment: server
+
+import { updateTodo } from './updateTodo'
+
+export async function onTodoTextUpdate(id: number, text: string) {
+  const todo = await updateTodo(id, { text })
+  return todo.modifiedAt // Show when the text was last edited
+}
+
+export async function onTodoCompleted(id: number) {
+  await updateTodo(id, { completed: true })
 }
 ```
 
-Show both components on your page:
+Each telefunction accepts only what the user can change and returns only what the screen needs.
 
-```tsx ts-only
-// pages/index/+Page.tsx
-
-import Account from './Account'
-import TodoList from './TodoList'
-
-export default function Page() {
-  return (
-    <>
-      <Account />
-      <TodoList />
-    </>
-  )
-}
-```
-
-Click **Who's signed in?** to see your name.
+> If both screens need exactly the same thing, you can share the component too.
