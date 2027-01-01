@@ -1,3 +1,9 @@
+// For 0.5.x, append numbered files here. Never edit, remove or reorder a released migration.
+// Add only tables, non-unique indexes and columns that allow NULL or have a default. Never move data.
+// Older versions can still write rows and reset new columns to their defaults.
+// Add only optional fields to stored JSON and calls. Keep each field's meaning.
+// Send a new kind of call only if the sender can handle a refusal.
+
 export { roomMigrations, directoryMigrations }
 
 import { roomSchema } from './001-room.js'
