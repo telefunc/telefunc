@@ -37,7 +37,7 @@ A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, fr
 | `liveKysely(db, pool)` | `@telefunc/live/kysely/postgres` |
 | `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
 
-Each returns the same client with `.live()` at the end of every query.
+Each returns the same client with `.live()` at the end of every query, also of raw SQL. Only raw SQL in Drizzle with `better-sqlite3`, `bun:sqlite` or `node:sqlite` doesn't have it.
 
 ## See also
 

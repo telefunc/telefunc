@@ -65,7 +65,7 @@ Allow up to five extra connections per server (one for notifications and four fo
 
 ## When Postgres is away{#errors}
 
-Room calls and broadcasts wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for Postgres to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves.
+Room calls and broadcasts wait up to <Link href="/broadcast-config">`config.broadcast.reconnectTimeout`</Link> for Postgres to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves, within <Link href="/broadcast-config">limits you can set</Link>.
 
 If Postgres crashes, they can't catch up, and you can lose the last 0.6 seconds of room changes ([with its default settings](https://www.postgresql.org/docs/current/wal-async-commit.html)). Your app's own data is safe.
 

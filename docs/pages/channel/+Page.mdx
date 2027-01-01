@@ -73,13 +73,13 @@ With `lossy: true`, a receiver that falls behind skips to the newest message:
 
 // While dragging
 await channel.send({ x, y }, { lossy: true })
-// The final position always arrives
+// The final position, never skipped
 await channel.send({ x, y })
 ```
 
 ## Send bytes{#binary-data}
 
-Await each `sendBinary()`, so you never send faster than the other side reads:
+Await each `sendBinary()`, so that a slow receiver sets the pace:
 
 ```ts
 // Camera.ts

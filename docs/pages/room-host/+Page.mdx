@@ -63,7 +63,7 @@ Another server that called `Room.host()` takes over, with the same `host.id` and
 
 ## Bots
 
-A bot needs no host: call `room.join({ hidden: true })` on your server. It gets every message, and isn't in the list either.
+A bot needs no host: call `room.join({ hidden: true })` on your server, and it isn't in the list either. It reads the chat with `room.subscribe()`.
 
 ## See also
 
