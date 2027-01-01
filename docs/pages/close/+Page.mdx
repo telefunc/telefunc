@@ -20,7 +20,7 @@ function Chat() {
     chat.then(({ channel }) => {
       channel.listen((message) => setMessages((all) => [...all, message]))
     })
-    return () => void chat.then(close)
+    return () => void close(chat)
   }, [])
 
   return <ul>{messages.map((message, i) => <li key={i}>{message}</li>)}</ul>
@@ -29,7 +29,7 @@ function Chat() {
 
 ## `close()`
 
-Pass a single resource, or pass what the telefunction returned to close all the resources in its plain objects and arrays. What's already on its way still arrives.
+Pass the call itself, as in `close(chat)` above. Telefunc waits for the response and closes the resources in it, including those in plain objects and arrays. You can also pass the result or a single resource. What's already on its way still arrives.
 
 ```ts
 // Environment: client

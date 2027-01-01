@@ -8,6 +8,8 @@ To open your first room, follow the <Link href="/room">Rooms guide</Link>.
 
 Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
 
+If your server loses its connection to the store, room calls wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for it to come back.
+
 | Method | Description |
 |---|---|
 | `Room.create(id, options?)` | Create a room. Throws if it exists. |
@@ -68,7 +70,7 @@ The room stays current in the browser while connected. On the server, it stays c
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
 | `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
-| `leave()` | Leave the room. |
+| `leave()` | Wait for messages already on their way, then leave. To check that your last message went through, await `publish()` first. |
 | `onLeave(cb)` | Call `cb(err)` when you leave. See <Link href="#room">the room callbacks</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
 
@@ -88,7 +90,7 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ## `Room.allow()` permissions
 
-Each permission is `true`, or the function below, which returns `true` to allow the call. If it returns `false`, that one call rejects with `RoomError` code `NOT_ALLOWED`. If it throws <Link href="/Abort#close-everything">`Abort(value)`</Link>, everything the telefunction returned to that page closes.
+Each permission is `true`, or the function below, which returns `true` to allow the call. If it returns `false`, that one call rejects with `RoomError` code `NOT_ALLOWED`. If it throws <Link href="/Abort#close-everything">`Abort(value)`</Link>, the call rejects with that `Abort` and everything the telefunction returned to that page closes.
 
 | Permission | Description |
 |---|---|
@@ -174,7 +176,7 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 | `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
 | `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
 | `DM_NO_LISTENER` | The recipient stopped listening. |
-| `DM_INBOX_OVERFLOW` | The recipient's pending messages exceeded the inbox limit. |
+| `DM_INBOX_OVERFLOW` | The recipient's inbox filled up before the first `listen()`. |
 | `DM_TIMEOUT` | The recipient didn't answer in time. |
 | `DM_TWO_REPLIES` | Two listeners returned a reply. |
 | `DM_HANDLER_THREW` | The recipient's listener threw. |

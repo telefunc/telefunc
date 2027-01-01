@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-When a server loses its connection to <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link>, it gets the messages it missed once it's back. Choose how long they are kept:
+Choose how long your server can stay disconnected from <Link href="/postgres">Postgres</Link>, <Link href="/redis">Redis</Link> or a <Link href="/stream/cloudflare">Durable Object</Link> and still catch up:
 
 ```ts
 // server.ts
@@ -15,15 +15,17 @@ config.broadcast.reconnectTimeout = 120_000
 
 | Setting | Default | What it limits |
 |---|---|---|
-| `reconnectTimeout` | `60_000` | How long to keep messages and wait to send (ms) |
+| `reconnectTimeout` | `60_000` | How long to keep messages and wait for room calls to resume (ms) |
 | `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
 | `maxKeyMemory` | `'4m'` | Memory per key, separately for text and binary messages |
 
-In a <Link href="/room">room</Link>, each participant has a `maxKeyMemory` of their own for private messages, and one for each track. One message can be up to 28 MiB with Postgres or Redis.
+When your server reconnects in time, it receives the messages it missed in order, within the memory limits. With Postgres or Redis, it also sends what it queued while disconnected. Messages sent with `lossy: true` can be skipped.
+
+In a <Link href="/room">room</Link>, `maxKeyMemory` applies separately to the room's messages, each participant's incoming private messages and each of their tracks. On Redis, a key can use up to twice `maxKeyMemory`. With Postgres or Redis, one message can be up to 28 MiB.
 
 ## Know when messages were missed
 
-When a server can't get them all, because a limit was passed or Postgres or the Durable Object crashed, the room or broadcast channel closes with a `NetworkError`. For `Broadcast.subscribe()` on your server, set this callback:
+If your server can't recover a missed message, for example after a Durable Object restarts, the affected room or broadcast channel on that server closes with a `NetworkError`. For `Broadcast.subscribe()`, Telefunc logs the loss by default. To refresh your data, set this callback:
 
 ```ts
 // server.ts

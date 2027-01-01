@@ -245,7 +245,7 @@ stockFeed.on('price', ({ symbol, price }) => {
 
 ### What arrives{#delivery}
 
-Messages arrive in order for each key. Read `seq` for the running count of text and binary messages:
+Messages arrive in order for each key. Each message adds one to `seq`, counting text and binary together. A gap can mean you <Link href="/broadcast-config">missed a message</Link>:
 
 ```ts
 // Environment: server
@@ -265,7 +265,7 @@ const orders = await loadOrders()
 
 ## When the connection drops{#reconnection}
 
-Telefunc reconnects by itself. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>, unless you send them with `lossy: true`. Past the limits, you get an error.
+When the browser loses its connection to your server, Telefunc reconnects by itself. No messages are lost or duplicated within the <Link href="/channel-config">time and memory limits</Link>, unless you send them with `lossy: true`. Past the limits, you get an error.
 
 Log the connection status after `channel.listen()` in the clock example:
 

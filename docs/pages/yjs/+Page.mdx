@@ -342,7 +342,9 @@ Doc.allow(doc, {
 })
 ```
 
-In `Editor`, tell the user when an edit is undone:
+Returning `false` from `read` closes the document on that page. Throwing <Link href="/Abort#close-everything">`Abort(reason)`</Link> in either rule closes everything the telefunction returned to that page.
+
+If `edit` returns `false`, the page undoes the change. In `Editor`, tell the user:
 
 ```ts
 // Environment: client
@@ -407,18 +409,20 @@ export async function onDeleteCard(cardId: string) {
 
 ## Methods
 
+Opening or closing a document can wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for the store to come back.
+
 | Method | What it does |
 |---|---|
 | `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
 | `Doc.allow(doc, { read?, edit? })` | Lets the page edit. It can read what you return. |
-| `Doc.close({ room, name })` | Saves the document, and closes it for everyone. Throws if it can't be saved. |
+| `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
 | `doc.leave()` | Sends the last edits, and closes the document on this page only. |
 | `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
 | `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
 | `doc.isConnected` | Whether your changes reach the server right now. |
 | `doc.isClosed` | `true` once the document closed. |
 | `doc.onError(cb)` | Called when an edit was undone. |
-| `doc.onClose(cb)` | Called when the document closed: with a `NetworkError` if the connection ended for good, an `Abort` if the user lost access, or `null`. |
+| `doc.onClose(cb)` | Receives `null` on a normal close, an `Abort` if the user lost access or the call was aborted, or a `NetworkError` if the connection ended for good. |
 
 ## See also
 

@@ -87,7 +87,7 @@ installRedis(redis, { prefix: 'tf:' })
 
 ## Errors
 
-If Redis stays unreachable past the <Link href="/broadcast-config">reconnect timeout</Link>, `publish()` throws a `BackendError`:
+While Redis is unreachable or loading its data, room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link>. If Redis stays unavailable, the call rejects with a `BackendError`:
 
 ```ts
 // Environment: server
@@ -108,6 +108,10 @@ try {
 | `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
+
+If `err.message` says a write may have gone through, check the current state before trying again. Retrying a publish or a private send can deliver the message twice.
+
+If Redis restarts without persistence, it loses its rooms and `room.onClose()` runs.
 
 ## Try it
 

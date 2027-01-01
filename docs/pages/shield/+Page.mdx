@@ -83,9 +83,12 @@ try {
   await onSignUp({ name: 'Alice', email: 'alice@example.com' })
 } catch (err) {
   if (!(err instanceof ShieldValidationError)) throw err
-  console.log(err.issues[0].message) // 'This name is taken.'
+  console.log(err.issues)
+  // [{ argument: 0, path: ['name'], message: 'This name is taken.' }]
 }
 ```
+
+Each issue tells you which argument (starting at zero) and which field the schema rejected. With automatic TypeScript checks, `err.issues` is empty.
 
 ## Other schema libraries
 
