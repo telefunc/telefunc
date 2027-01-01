@@ -1,4 +1,2 @@
-// Some tools don't support `package.json#exports`, such as:
-// - Nuxt v2
-// - Expo/Metro
+// Expo/Metro can resolve this file without `package.json#exports`.
 export * from './dist/client/index.js'

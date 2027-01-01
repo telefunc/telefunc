@@ -24,10 +24,8 @@ async function getFileCatalog(serverConfig: {
 }): Promise<Catalog | null> {
   // The user can manually provide the list of `.telefunc.js` files using `config.telefuncFiles`
   if (serverConfig.telefuncFiles) return loadTelefuncFilesFromConfig(serverConfig.telefuncFiles, serverConfig.root)
-  // The bundler, else the files that registered themselves:
-  // - Nuxt 2
-  // - Vite in production where @brillout/vite-plugin-server-entry doesn't find the build's entry (with Vike and a fully
-  //   custom server, or SvelteKit), see https://github.com/brillout/vite-plugin-server-entry#manual-import
+  // Files can register themselves when @brillout/vite-plugin-server-entry can't find the build's entry
+  // (Vike with a custom server, or SvelteKit). See https://github.com/brillout/vite-plugin-server-entry#manual-import
   return (await loadTelefuncFilesUsingBundler()) ?? loadTelefuncFilesUsingRegistration()
 }
 
