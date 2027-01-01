@@ -5,7 +5,7 @@ import type { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { eq, sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/d1'
 import * as Y from 'yjs'
-import { LIMITS, MAX_TASKS, type TaskInput } from '../board'
+import { BOARD_FULL, LIMITS, MAX_TASKS, type TaskInput } from '../board'
 import { tasks } from '../schema'
 import { isClean } from './guardrails'
 import { newTaskDoc, readTaskText } from './taskDoc'
@@ -46,9 +46,7 @@ async function insertTask(db: TaskDb, boardId: string, id: string, input: TaskIn
     HAVING COUNT(*) - COUNT(deleted_at) < ${MAX_TASKS}
     RETURNING id
   `)
-  if (inserted.length === 0) {
-    throw Abort(`This board is full (max ${MAX_TASKS} tasks). Delete a task first.`)
-  }
+  if (inserted.length === 0) throw Abort(BOARD_FULL)
 }
 
 /** The document of a task, or `null` if the task is gone. */

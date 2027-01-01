@@ -3,6 +3,7 @@ export { Board }
 import { DndContext, DragOverlay, useDraggable, useDroppable } from '@dnd-kit/core'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
+  BOARD_FULL,
   STATUSES,
   STATUS_LABELS,
   LIMITS,
@@ -82,11 +83,13 @@ function Board({ boardId }: { boardId: string }) {
 
   const closeNotice = useCallback(() => setNotice(undefined), [])
 
-  async function runAction(action: () => Promise<void>) {
+  async function runAction(action: () => Promise<void>, undo?: () => void) {
     try {
       await action()
     } catch (err) {
-      setNotice({ message: errorMessage(err) })
+      const notice: Notice = { message: errorMessage(err) }
+      if (notice.message === BOARD_FULL) notice.undo = undo
+      setNotice(notice)
     }
   }
 
@@ -97,7 +100,7 @@ function Board({ boardId }: { boardId: string }) {
 
   async function deleteTask(task: Task) {
     await board.deleteTask(task)
-    const undo = () => void runAction(() => board.restoreTask(task))
+    const undo = () => void runAction(() => board.restoreTask(task), undo)
     setNotice({ message: `${task.code} deleted`, undo })
   }
 

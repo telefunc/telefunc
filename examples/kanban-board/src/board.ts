@@ -5,6 +5,7 @@ export {
   PRIORITIES,
   PRIORITY_LABELS,
   MAX_TASKS,
+  BOARD_FULL,
   BOARD_KEPT_MS,
   MAX_TAGS,
   LIMITS,
@@ -22,6 +23,7 @@ import { guests, colors } from './guests'
 const STATUSES = ['backlog', 'in_progress', 'in_review', 'done'] as const
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 const MAX_TASKS = 40
+const BOARD_FULL = `This board is full (max ${MAX_TASKS} tasks). Delete a task first.`
 /** Counted from when someone last opened or changed the board */
 const BOARD_KEPT_MS = 24 * 60 * 60 * 1000
 const MAX_TAGS = 5

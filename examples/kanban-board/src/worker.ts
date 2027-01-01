@@ -8,14 +8,16 @@ import { liveDrizzle } from '@telefunc/live/drizzle/sqlite'
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
 import '@telefunc/yjs/server'
-import { and, eq, getTableColumns, isNull, lt, notInArray } from 'drizzle-orm'
+import { and, eq, getTableColumns, isNotNull, isNull, lt, notInArray, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { z } from 'zod'
 import {
+  BOARD_FULL,
   BOARD_KEPT_MS,
   HTTP_URL,
   LIMITS,
   MAX_TAGS,
+  MAX_TASKS,
   PRIORITIES,
   STATUSES,
   guestColors,
@@ -155,12 +157,15 @@ const telefunctions = {
 
   restoreTask: shield({ boardId, id: z.string().max(64) }, async ({ boardId, id }) => {
     await assertBoardWritable(boardId)
-    const restored = await db()
+    const database = db()
+    const active = database.$count(tasks, and(eq(tasks.boardId, boardId), isNull(tasks.deletedAt)))
+    const [task] = await database
       .update(tasks)
-      .set({ deletedAt: null })
-      .where(taskOf(boardId, id))
-      .returning({ id: tasks.id })
-    if (restored.length === 0) throw Abort('This task was deleted or reset.')
+      .set({ deletedAt: sql`CASE WHEN ${active} < ${MAX_TASKS} THEN NULL ELSE deleted_at END` })
+      .where(and(taskOf(boardId, id), isNotNull(tasks.deletedAt)))
+      .returning({ deletedAt: tasks.deletedAt })
+    if (!task) throw Abort('This task was deleted or reset.')
+    if (task.deletedAt !== null) throw Abort(BOARD_FULL)
   }),
 
   resetBoard: shield(boardId, async (boardId) => {
