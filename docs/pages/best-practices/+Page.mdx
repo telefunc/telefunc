@@ -1,57 +1,84 @@
-import { Link, Tabs } from '@gemstack/docpress'
+import { Link } from '@gemstack/docpress'
 
 ## Write one function for each event{#naming-convention}
 
-Name it after what happened: a click, a sent form, an opened page.
+Name it after what happened. Here's the **Delete** button's function from <Link href="/realtime" /> with Prisma:
 
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
+import { Abort } from 'telefunc'
 import { getSignedInUser } from './getSignedInUser'
 import { db } from './prisma/db'
+// Keep the other imports and functions
 
-export async function onCompleteAll() {
+export async function onDeleteTodo(id: number) {
   const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ userId: user.id })
-  await mine.updateAll({ isDone: true })
-  return await mine.all()
+  const mine = db.orm.public.Todo.where({ id, userId: user.id })
+  const deleted = await mine.deleteFirst()
+  if (!deleted) throw Abort()
 }
 ```
 
 ## Keep it next to its component
 
 ```
-src/
+pages/index/
 ├── TodoList.tsx
 ├── TodoList.telefunc.ts
-├── SignUp.tsx
-└── SignUp.telefunc.ts
+├── Account.tsx
+├── Account.telefunc.ts
+└── getSignedInUser.ts
 ```
 
 ## Share code, not telefunctions{#share-code-between-functions-not-functions-between-screens}
 
-Give each screen its own telefunction, and let both call the same function:
+Give `Account` its own telefunction. Both files can use <Link href="/authentication">`getSignedInUser()`</Link>:
 
 ```ts ts-only
-// SignUp.telefunc.ts
+// Account.telefunc.ts
 // Environment: server
 
-import { createUser } from './database'
+import { getSignedInUser } from './getSignedInUser'
 
-export async function onSignUp(name: string) {
-  await createUser({ name, isAdmin: false })
+export async function onShowName() {
+  return getSignedInUser().name
 }
 ```
 
-```ts ts-only
-// AdminPanel.telefunc.ts
-// Environment: server
+```tsx ts-only
+// Account.tsx
+// Environment: client
 
-import { createUser } from './database'
+import { onShowName } from './Account.telefunc'
 
-export async function onAddAdmin(name: string) {
-  getSignedInAdmin()
-  await createUser({ name, isAdmin: true })
+export default function Account() {
+  async function showName() {
+    const name = await onShowName()
+    alert(name)
+  }
+
+  return <button onClick={showName}>Who's signed in?</button>
 }
 ```
+
+Show both components on your page:
+
+```tsx ts-only
+// pages/index/+Page.tsx
+
+import Account from './Account'
+import TodoList from './TodoList'
+
+export default function Page() {
+  return (
+    <>
+      <Account />
+      <TodoList />
+    </>
+  )
+}
+```
+
+Click **Who's signed in?** to see your name.
