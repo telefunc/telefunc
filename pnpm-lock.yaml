@@ -1011,8 +1011,8 @@ importers:
   packages/room:
     dependencies:
       '@brillout/json-serializer':
-        specifier: ^0.5.27
-        version: 0.5.27
+        specifier: ^0.5.28
+        version: 0.5.28
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261229.1
@@ -1045,8 +1045,8 @@ importers:
         specifier: ^0.2.7
         version: 0.2.7
       '@brillout/json-serializer':
-        specifier: ^0.5.27
-        version: 0.5.27
+        specifier: ^0.5.28
+        version: 0.5.28
       '@brillout/picocolors':
         specifier: ^1.0.31
         version: 1.0.31
@@ -2378,8 +2378,8 @@ packages:
   '@brillout/import@0.2.7':
     resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
 
-  '@brillout/json-serializer@0.5.27':
-    resolution: {integrity: sha512-D+Pc40tS6mme3dtlQzOD+nqP+yAWHQ+KX7gcJJ3DRs02pbqBh/6FBk/OWkLuNyaI0rgedh4KYla/xCSg0jArEw==}
+  '@brillout/json-serializer@0.5.28':
+    resolution: {integrity: sha512-Px7Vub0f2ShXqCldo1AI25/P4S9YRrgidUnHLeZ2KaBRIjZGKrWwaNdKVt1ZB67CQOw3e0nwEjItuXFiU1bFCQ==}
 
   '@brillout/part-regex@0.1.4':
     resolution: {integrity: sha512-PQy5LfRmIueEfGwhvMedsnj6KulDfxlfvUaTsUchBqA7nTge4C7taG/V6np2uCHVxxE4+cSmwM4COn9aNcMn7g==}
@@ -10462,7 +10462,7 @@ snapshots:
 
   '@brillout/import@0.2.7': {}
 
-  '@brillout/json-serializer@0.5.27': {}
+  '@brillout/json-serializer@0.5.28': {}
 
   '@brillout/part-regex@0.1.4': {}
 
@@ -16965,7 +16965,7 @@ snapshots:
   react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@brillout/import': 0.2.7
-      '@brillout/json-serializer': 0.5.27
+      '@brillout/json-serializer': 0.5.28
       '@brillout/picocolors': 1.0.31
       isbot-fast: 1.2.0
       react: 19.3.1
@@ -18034,7 +18034,7 @@ snapshots:
 
   vike-react-query@0.1.15(@tanstack/react-query@5.109.0(@types/react@19.3.4)(react@19.3.1))(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vike-react@0.6.35(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vike@0.5.1(@cloudflare/workers-types@5.20261229.1)(@types/express@5.0.6)(hono@5.0.7)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(supports-color@10.2.0)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))))(vike@0.5.1(@cloudflare/workers-types@5.20261229.1)(@types/express@5.0.6)(hono@5.0.7)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(supports-color@10.2.0)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))):
     dependencies:
-      '@brillout/json-serializer': 0.5.27
+      '@brillout/json-serializer': 0.5.28
       '@tanstack/react-query': 5.109.0(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
       react-error-boundary: 4.1.2(react@19.3.1)
@@ -18061,7 +18061,7 @@ snapshots:
       '@babel/core': 7.29.0(supports-color@10.2.0)
       '@babel/types': 7.29.7
       '@brillout/import': 0.2.7
-      '@brillout/json-serializer': 0.5.27
+      '@brillout/json-serializer': 0.5.28
       '@brillout/picocolors': 1.0.31
       '@brillout/vite-plugin-server-entry': 0.7.26
       '@universal-deploy/store': 0.3.0
@@ -18100,7 +18100,7 @@ snapshots:
       '@babel/core': 7.29.0(supports-color@10.2.0)
       '@babel/types': 7.29.7
       '@brillout/import': 0.2.7
-      '@brillout/json-serializer': 0.5.27
+      '@brillout/json-serializer': 0.5.28
       '@brillout/picocolors': 1.0.31
       '@brillout/vite-plugin-server-entry': 0.7.26
       '@universal-deploy/store': 0.3.0
