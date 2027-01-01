@@ -39,13 +39,9 @@ function Tour() {
   }
   return (
     <div className="film how-film tour">
-      <div className="tour-names">
-        {examples.map((example, i) => (
-          <button key={example.name} type="button" aria-pressed={i === current} onClick={() => show(i)}>
-            {example.name}
-          </button>
-        ))}
-      </div>
+      <p className="tour-name" style={{ opacity: shown }}>
+        {name}
+      </p>
       <div ref={ref} className="film-picture">
         <div className="screens how">
           <Side name="In the browser" file="App.ts" shown={shown}>
@@ -58,7 +54,21 @@ function Tour() {
           </Side>
         </div>
       </div>
-      <PauseButton isPaused={isPaused} onClick={toggle} />
+      <div className="tour-player">
+        {examples.map((example, i) => (
+          <button
+            key={example.name}
+            type="button"
+            aria-label={example.name}
+            title={example.name}
+            aria-pressed={i === current}
+            onClick={() => show(i)}
+          >
+            <i>{i === current && <i style={{ transform: `scaleX(${local / DURATION})` }} />}</i>
+          </button>
+        ))}
+        <PauseButton isPaused={isPaused} onClick={toggle} />
+      </div>
     </div>
   )
 }

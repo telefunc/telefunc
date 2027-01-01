@@ -1,4 +1,4 @@
-export { examples, CALL, TRAVEL, tasks, members, messages, title, line, words, speech, upload }
+export { examples, TRAVEL, tasks, members, messages, title, line, question, words, speech, upload }
 export type { Example, Light }
 
 import type { Signal } from '../../index/arrows/picture'
@@ -34,10 +34,11 @@ const messages = [
 /** You write the title while Mia writes the line below it */
 const title = { text: 'Launch notes', from: 2.5, to: 2.9 }
 const line = { text: 'Search is now twice as fast.', from: 1.9, to: 4.6 }
+const question = 'What’s new?'
 const words = ['Search', 'is', 'now', 'twice', 'as', 'fast.'].map((text, i) => ({ text, at: 1.8 + i * 0.52 }))
 const speech = [
-  { who: 'You', text: 'Book a table for two', from: 1.5, to: 3.66 },
-  { who: 'AI', text: 'Done. Seven o’clock.', from: 3.86, to: 6 },
+  { person: 'You', text: 'Book a table for two', from: 1.5, to: 3.66 },
+  { person: 'AI', text: 'Done. Seven o’clock.', from: 3.86, to: 6 },
 ]
 const upload = { from: 1.3, to: 4, saved: 4.4 }
 
@@ -137,7 +138,7 @@ for await (const word of text)
 }`,
       lights: [starts, ...words.map(({ at }): Light => [2, at - 0.22, at])],
     },
-    signals: travel(words.map(({ at }) => fromServer(at, 1))),
+    signals: travel(words.map(({ at }) => fromServer(at, 0))),
   },
   {
     name: 'Channels',

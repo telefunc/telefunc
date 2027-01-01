@@ -1,34 +1,15 @@
-.tour-names {
+.landing .tour-name {
   position: relative;
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding-top: 16px;
-}
-.landing .tour-names button {
-  padding: 6px 14px;
-  border: 0;
-  border-radius: 99px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
-  color: #a4a6ab;
-  background: none;
-  cursor: pointer;
-  transition: color 240ms, background-color 240ms;
-}
-.landing .tour-names button[aria-pressed='true'] {
-  color: #f5f5f3;
-  background: rgb(255 255 255 / 11%);
-}
-@media (hover: hover) {
-  .landing .tour-names button:hover {
-    color: #f5f5f3;
-  }
+  padding-top: 22px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 28px;
+  text-align: center;
+  color: var(--heading);
 }
 .tour .film-picture {
-  padding-top: 16px;
+  padding-block: 18px 0;
 }
 .tour .screen-body {
   height: 340px;
@@ -37,36 +18,240 @@
 .landing .tour .code-line {
   font-size: min(15px, calc((100cqw - 32px) / 26.6));
 }
-.tour .how-result {
-  top: 188px;
+
+/* Which example it is, and how much of it is left */
+.tour-player {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 60px;
+}
+/* 24 pixels from one to the next, for a finger */
+.landing .tour-player button {
+  padding: 10px 8.5px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.tour-player button > i {
+  display: block;
+  overflow: hidden;
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 26%);
+  transition: width 320ms cubic-bezier(0.3, 0, 0.1, 1), background-color 160ms;
+}
+.tour-player button[aria-pressed='true'] > i {
+  width: 38px;
+}
+.tour-player button > i > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--heading);
+  transform-origin: 0 0;
+}
+@media (hover: hover) {
+  .tour-player button:hover > i {
+    background: rgb(255 255 255 / 50%);
+  }
+}
+.landing .tour-player .film-pause {
+  position: static;
+  width: 36px;
+  height: 36px;
+  margin-left: 4px;
+  padding: 0;
+  transform: none;
+  background: none;
+}
+.landing .tour-player .film-pause i {
+  overflow: visible;
+  width: 9px;
+  height: 11px;
+  border-radius: 0;
+  background: none;
+}
+.landing .tour-player .film-pause[data-paused='true'] i {
+  width: 0;
+  height: 0;
 }
 
-.tour .how-tasks em {
-  margin-left: auto;
-  font-style: normal;
+.tour-result {
+  position: absolute;
+  inset: 188px 16px 12px;
+  font-size: 15px;
+  color: var(--heading);
+}
+.tour-row {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 44px;
+  white-space: nowrap;
+  color: var(--text);
+  border-top: 1px solid var(--line);
+}
+[data-side='browser'] .tour-row {
+  overflow: hidden;
+  height: 40px;
+  margin: 2px 0 4px;
+  padding-inline: 10px 14px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--heading);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+/* The icons are one below the other */
+.tour-row > :is(svg, small, .tour-check) {
+  flex: none;
+  width: 18px;
+  margin-inline: 4px;
+}
+.tour-row small {
+  font: 14px var(--dp-font-mono);
+  text-align: center;
   color: var(--muted);
 }
-.tour .how-avatar[data-person='You'] {
-  background: #91c6ff;
+.tour-row svg {
+  color: var(--muted);
+}
+.tour-row > b {
+  min-width: 32px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.tour-row em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.tour-lit {
+  position: absolute;
+  inset: 0 -16px;
+  border-left: 3px solid var(--brand);
+  background: linear-gradient(
+    90deg,
+    rgb(247 224 24 / 13%),
+    rgb(247 224 24 / 4%)
+  );
+}
+.tour-check {
+  height: 18px;
+  border: 1.5px solid #83858a;
+  border-radius: 50%;
+}
+.tour-check[data-done='true'] {
+  border: 0;
+  background: #93dfac;
+}
+.tour-row .tour-check svg {
+  display: block;
+  color: var(--panel);
+}
+.tour-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--brand);
+  transform-origin: 0 0;
 }
 
-.landing .tour-note {
+.tour [data-person] {
+  --person: #cdaaff;
+}
+.tour [data-person='You'] {
+  --person: #91c6ff;
+}
+.tour [data-person='Leo'] {
+  --person: #91daae;
+}
+.tour [data-person='AI'] {
+  --person: var(--brand);
+}
+.tour-avatar {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 700;
+  color: #181823;
+  background: var(--person);
+}
+/* The louder someone is, the wider */
+.tour-avatar > i {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--person);
+  opacity: 0.3;
+}
+.tour-avatar svg {
+  color: inherit;
+}
+.tour-people,
+.tour-people > span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 44px;
+  color: var(--text);
+}
+.tour-people {
+  gap: 20px;
+  padding-left: 10px;
+}
+
+.tour-page {
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: 10px;
   color: var(--text);
   background: var(--card);
   box-shadow: var(--card-shadow);
 }
-.tour-note p {
-  height: 28px;
-  line-height: 28px;
+.tour-page p {
+  height: 32px;
+  line-height: 32px;
   white-space: pre;
 }
-.landing .tour-note-title {
-  font-size: 18px;
+.tour-page span {
+  display: inline-block;
+  white-space: pre;
+}
+.landing .tour-page-title {
+  height: calc(36px * var(--opened, 1));
+  opacity: var(--opened, 1);
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--heading);
+}
+[data-side='server'] .tour-page {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.landing [data-side='server'] .tour-page p {
+  height: calc(44px * var(--opened, 1));
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 44px;
+  color: var(--text);
+  border-top: 1px solid var(--line);
 }
 .tour-caret {
   position: relative;
@@ -75,10 +260,7 @@
   height: 1.15em;
   margin-left: 1px;
   vertical-align: -0.2em;
-  background: #cdaaff;
-}
-.tour-caret[data-person='You'] {
-  background: #91c6ff;
+  background: var(--person);
 }
 .tour-caret b {
   position: absolute;
@@ -95,62 +277,52 @@
   background: inherit;
 }
 
-.tour-voice {
-  width: 100%;
-  height: 100%;
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-.tour-talk p {
+.tour-words {
   display: flex;
-  gap: 12px;
-  align-items: center;
-  height: 44px;
-  border-top: 1px solid var(--line);
+  gap: 5px;
 }
-.tour-talk b {
-  width: 36px;
-  font-weight: 500;
-  color: var(--muted);
+.tour-words > span {
+  position: relative;
 }
-
-.tour-file p {
-  display: flex;
-  justify-content: space-between;
-  height: 44px;
-  line-height: 44px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-  border-top: 1px solid var(--line);
-}
-.landing .tour .tour-file code {
-  padding: 0;
-  font-family: var(--dp-font-mono);
-  font-size: 14px;
-  color: inherit;
-  background: none;
-}
-.tour-file > div {
-  height: 4px;
-  border-radius: 2px;
-  background: rgb(255 255 255 / 10%);
-}
-.tour-file i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
+/* The word that is being sent */
+.tour-words i {
+  position: absolute;
+  inset: -2px -4px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-style: normal;
+  color: #141414;
   background: var(--brand);
-  transform-origin: 0 0;
 }
 
-@media (max-width: 700px) {
-  .tour-names {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-    padding: 12px 8px 4px;
+.tour-wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  margin-inline: 2px 6px;
+}
+.tour-wave i {
+  width: 3px;
+  height: 100%;
+  border-radius: 1.5px;
+  background: rgb(255 255 255 / 24%);
+}
+.tour-wave i[data-heard='true'] {
+  background: var(--person);
+}
+
+@media (max-width: 1160px) {
+  .tour .film-picture {
+    padding-block: 14px 0;
   }
-  /* Between the screens */
-  .landing .tour .film-pause {
-    top: calc(50% + 48px);
+}
+@media (max-width: 700px) {
+  .landing .tour-name {
+    padding-top: 16px;
+  }
+  .tour .film-picture {
+    padding-block: 12px 0;
   }
 }
