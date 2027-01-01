@@ -1,8 +1,8 @@
 # `@telefunc/postgres`
 
-Use Postgres to share [broadcasts](https://telefunc.com/channel#broadcast) and [rooms](https://telefunc.com/room) across your Telefunc servers. This also works for [collaborative documents](https://telefunc.com/yjs) and [live queries](https://telefunc.com/live).
+Use Postgres to share [broadcasts](https://telefunc.com/broadcast) and [rooms](https://telefunc.com/room) across your Telefunc servers. This also works for [collaborative documents](https://telefunc.com/yjs) and [live queries](https://telefunc.com/live).
 
-For voice, video or a high volume of messages, use [Redis](https://telefunc.com/redis).
+For a high volume of messages, use [Redis](https://telefunc.com/redis).
 
 ## Install
 

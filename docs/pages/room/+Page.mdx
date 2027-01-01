@@ -160,7 +160,7 @@ if (other) {
 }
 ```
 
-Without `ack: true` you get a receipt. If nobody answers, `send()` throws: see <Link href="/room-methods#roomerror">`RoomError`</Link>.
+Without `ack: true` you get a receipt. If nobody answers, `send()` throws: see <Link href="/errors#roomerror">`RoomError`</Link>.
 
 ## Send from the server
 
@@ -305,7 +305,9 @@ If the server stops, another server that called `Room.host()` takes over with th
 
 ## Stream audio or video
 
-Publish `Uint8Array` frames on a track for each camera or microphone:
+> Voice and video calls are coming soon with `@telefunc/media`, over WebRTC and WebTransport.
+
+You can already send frames that you encode yourself, each camera or microphone on its own track:
 
 ```ts
 // Video.ts
@@ -339,6 +341,6 @@ Use <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link> w
 ## See also
 
 - <Link href="/room-methods" />
-- <Link href="/channel#delivery">Delivery guarantees</Link>
+- <Link href="/delivery">Delivery guarantees</Link>
 - <RepoLink path="/examples/room" />
 - <Link href="/yjs" />

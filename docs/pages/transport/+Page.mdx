@@ -34,7 +34,7 @@ Use `stream.transport` for <Link href="/stream#async-generator">async generators
 
 - Start with `'binary-inline'` for the least overhead.
 - Use `'sse-inline'` if a proxy or CDN buffers binary responses but lets events through.
-- Use `'channel'` to <Link href="/channel#reconnection">resume after a dropped connection</Link>.
+- Use `'channel'` to <Link href="/delivery#reconnection">resume after a dropped connection</Link>.
 
 ## Channel transport
 
@@ -49,7 +49,7 @@ Use `stream.transport` for <Link href="/stream#async-generator">async generators
 
 ### When to use what{#channel-choice}
 
-SSE works through most proxies. <Link href="/stream/scale#nginx">Turn off buffering</Link> so each message arrives right away. WebSocket is a good fit for frequent messages in both directions, such as a voice call.
+SSE works through most proxies. <Link href="/stream/scale#nginx">Turn off buffering</Link> so each message arrives right away. WebSocket is a good fit for frequent messages in both directions, such as a game.
 
 ### WebSocket
 

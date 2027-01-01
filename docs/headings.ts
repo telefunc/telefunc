@@ -153,7 +153,16 @@ const headings = [
     level: 2,
     title: 'Channels',
     url: '/channel',
-    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`', 'Delivery guarantees'],
+  },
+  {
+    level: 2,
+    title: 'Broadcasts',
+    url: '/broadcast',
+  },
+  {
+    level: 2,
+    title: 'Delivery guarantees',
+    url: '/delivery',
   },
   {
     level: 4,
@@ -279,6 +288,11 @@ const headings = [
     sectionTitles: ['Built-in types', 'All types'],
   },
   {
+    level: 2,
+    title: 'Errors',
+    url: '/errors',
+  },
+  {
     level: 4,
     title: 'Hooks',
   },
@@ -300,12 +314,32 @@ const headings = [
   },
   {
     level: 4,
-    title: 'Stream',
+    title: 'Realtime',
+  },
+  {
+    level: 2,
+    title: '`.live()`',
+    url: '/live-methods',
   },
   {
     level: 2,
     title: '`Room`',
     url: '/room-methods',
+  },
+  {
+    level: 2,
+    title: '`Doc`',
+    url: '/yjs-methods',
+  },
+  {
+    level: 2,
+    title: '`Channel`',
+    url: '/channel-methods',
+  },
+  {
+    level: 2,
+    title: '`Broadcast`',
+    url: '/broadcast-methods',
   },
   {
     level: 2,

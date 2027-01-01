@@ -1,0 +1,67 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To show an error to your users, follow <Link href="/error-handling">the guide</Link>.
+
+## Calls
+
+What `await onNewTodo()` throws in the browser. Import the classes from `telefunc/client`:
+
+| Error | When |
+|---|---|
+| <Link href="/Abort">`Abort`</Link> | Your server refused the call with `throw Abort(value)`. Your value is in `err.abortValue`. |
+| `ShieldValidationError` | An argument <Link href="/shield">doesn't fit</Link>. If a schema refused it, its messages are in `err.issues`. |
+| `NetworkError` | Your server can't be reached. With `err.needsReload`, the page is older than your server and must reload. |
+| `Error` | A bug on your server. The details are in its log and in <Link href="/onBug">`onBug()`</Link>. |
+
+## Channels, broadcasts and rooms{#channels}
+
+`send()` and `publish()` throw these, and `onClose(err)` gets the ones that close the channel. After a normal `close()`, `err` is `null`.
+
+| Error | When | What to do |
+|---|---|---|
+| `Abort` | Either side called `abort(value)`, or a callback threw `Abort` | Read `err.abortValue` |
+| `NetworkError` | The page was <Link href="/delivery#reconnection">away too long</Link>. `err.isChannel` is `true`. | Call the telefunction again |
+| `ChannelClosedError` | You sent on a closed channel | Call the telefunction again |
+| `ChannelOverflowError` from `send()` or `publish()` | You send faster than the other side reads. Only this message failed, and the channel stays open. | Await each `send()` |
+| `ChannelOverflowError` in `onClose()` | A page fell too far behind a broadcast | Subscribe again, or send with `lossy: true` |
+
+## `BackendError`{#backenderror}
+
+Postgres, Redis or the Durable Object couldn't run a <Link href="/room">room</Link> call or a `publish()` on your server. Import it from `telefunc`. The browser gets an `Error`.
+
+| `err.code` | When |
+|---|---|
+| `unreachable` | The connection failed, or the answer took too long |
+| `unavailable` | It can't do it right now, for example while it loads its data or is out of memory |
+| `denied` | Its credentials, permissions or settings don't allow it |
+| `failed` | Anything else. `err.message` says what to change |
+
+## `RoomError`{#roomerror}
+
+Import it from `@telefunc/room` on your server, or from `@telefunc/room/client` in the browser.
+
+| `err.code` | When |
+|---|---|
+| `ROOM_NOT_FOUND` / `ROOM_EXISTS` | The room is missing / already exists. |
+| `ROOM_CLOSING` / `ROOM_CLOSED` | The room is closing / closed. |
+| `NOT_ALLOWED` | The telefunction that returned the room doesn't <Link href="/room#control-who-can-join-and-post">allow the call</Link>. |
+| `NOT_A_PARTICIPANT` | The participant didn't join through this connection. |
+| `PARTICIPANT_NOT_FOUND` / `PARTICIPANT_LEFT` | The participant is missing / left. |
+| `LIMIT_REACHED` | The page joined too many participants or a participant published on too many tracks. |
+| `MESSAGE_LOST` | A private message couldn't reach its recipient. |
+| `PUBLISH_DROPPED` | Cloudflare dropped a lossy publish before commit. |
+| `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
+| `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
+| `DM_NO_LISTENER` | The recipient stopped listening. |
+| `DM_INBOX_OVERFLOW` | The recipient's pending messages exceeded the inbox limit. |
+| `DM_TIMEOUT` | The recipient didn't answer in time. |
+| `DM_TWO_REPLIES` | Two listeners returned a reply. |
+| `DM_HANDLER_THREW` | The recipient's listener threw. |
+| `DM_RECIPIENT_WENT_AWAY` | The recipient went away before replying. |
+
+## See also
+
+- <Link href="/onAbort" />
+- <Link href="/delivery" />

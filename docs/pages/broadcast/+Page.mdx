@@ -1,0 +1,86 @@
+import { Link } from '@gemstack/docpress'
+
+A broadcast sends a message to everyone who follows its key, such as a chat or a stock price.
+
+Here's a public chat:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+
+export async function onJoinChat() {
+  return new BroadcastChannel<string>({ key: 'chat:lobby' })
+}
+```
+
+```ts
+// Chat.ts
+// Environment: client
+
+import { onJoinChat } from './Chat.telefunc'
+
+const chat = await onJoinChat()
+chat.subscribe((text) => showMessage(text))
+sendButton.onclick = () => chat.publish(input.value)
+```
+
+To see who's in the chat, or to decide who may write, use a <Link href="/room">room</Link>.
+
+## Publish from your server{#broadcast}
+
+Publish from anywhere, such as a background job:
+
+```ts
+// Export.ts
+// Environment: server
+
+import { Broadcast } from 'telefunc'
+
+await Broadcast.publish(`notifications:${userId}`, 'Your export is ready.')
+```
+
+`Broadcast.subscribe()` listens on your server.
+
+## Notify one user{#notifications}
+
+A page that gets the channel can read and write on its key. So choose the key on your server, from the <Link href="/authentication">signed-in user</Link>:
+
+```ts ts-only
+// Notifications.telefunc.ts
+// Environment: server
+
+import { BroadcastChannel } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onListenNotifications() {
+  const user = getSignedInUser()
+  return new BroadcastChannel<string>({ key: `notifications:${user.id}` }) // [!code highlight]
+}
+```
+
+The message reaches all tabs and devices of this user.
+
+## Send only the newest{#lossy-broadcast}
+
+With `lossy: true`, whoever falls behind skips to the newest message. Give each stock a key of its own, so nobody misses the last price of one:
+
+```ts
+// Prices.ts
+// Environment: server
+
+stockFeed.on('price', ({ symbol, price }) => {
+  Broadcast.publish(`price:${symbol}`, price, { lossy: true })
+})
+```
+
+## Several servers
+
+To reach the pages on all your servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. <Link href="/stream/cloudflare#rooms-and-broadcasts">Cloudflare Workers</Link> need neither.
+
+## See also
+
+- <Link href="/broadcast-methods" />
+- <Link href="/delivery" />
+- <Link href="/broadcast-config" />

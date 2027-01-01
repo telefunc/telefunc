@@ -161,7 +161,7 @@ In a data loader, return the rows with `(await onLoad()).data` and pass them to 
 
 ## The signed-in user{#context}
 
-Your functions get the user from <Link href="/authentication#2-hand-it-to-your-functions" />. In a Next.js Server Component, pass the user yourself:
+Your functions get the user that you <Link href="/authentication#2-hand-it-to-your-functions">pass with each request</Link>. In a Next.js Server Component, pass the user with the call:
 
 ```ts ts-only
 // app/page.tsx

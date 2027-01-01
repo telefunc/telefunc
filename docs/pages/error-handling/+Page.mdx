@@ -45,17 +45,6 @@ export async function onSignUp(email: string) {
 }
 ```
 
-Use <Link href="/Abort">`throw Abort()`</Link> for what the user may not do.
-
-## Which error you get{#error-flows}
-
-| On your server | In the browser | Use it for |
-|---|---|---|
-| `return { error: 'This name is taken.' }` | The object you returned | What the user can fix |
-| <Link href="/Abort">`throw Abort(value)`</Link> | An `Abort`, with your value in `err.abortValue` | What the user may not do |
-| An argument <Link href="/shield">doesn't fit</Link> | A `ShieldValidationError` | Show the messages in `err.issues` if a schema rejected the argument |
-| Any other error | An `Error` without details. Your server logs it, and <Link href="/onBug">`onBug()`</Link> gets it | Bugs |
-| Your server can't be reached | A `NetworkError` | Offer a retry |
-| The page was opened before you updated Telefunc, and your server can't read its calls | A `NetworkError` with `err.needsReload` | Ask the user to reload the page |
+For what the user may not do, use <Link href="/Abort">`throw Abort()`</Link>. See <Link href="/errors">all errors</Link> that a call can throw.
 
 Next, <Link href="/live">keep the list in sync on every screen</Link>.

@@ -1,0 +1,45 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To return your first live query, follow <Link href="/live">the guide</Link>.
+
+## Live query
+
+What the page gets from `const todos = await onLoad()`:
+
+| Method | What it does |
+|---|---|
+| `todos.data` | The latest result |
+| `todos.onChange(cb)` | Calls you after each update, and when `isConnected` or `isClosed` changes |
+| `todos.onStale(cb)` | Calls you once when the result may be out of date, to refetch it yourself. Use it or `onChange()`, not both |
+| `todos.onClose(cb)` | Tells you why the query ended: `cb(err)`, with `null` after `close()` |
+| `todos.onDisconnect(cb)` / `todos.onReconnect(cb)` | The page lost its connection or got it back |
+| `todos.isConnected` | Whether updates arrive right now |
+| `todos.isClosed` | `true` once the query ended |
+| `todos.close()` | Stops listening |
+
+## `watch()`
+
+A query function for <Link href="/live#tanstack-query">TanStack Query</Link>, from `@telefunc/live/tanstack-query`: `watch(onLoad, ...args)`.
+
+## `derived()`
+
+<Link href="/live#derived-values">Combines live queries</Link>, from `@telefunc/live`: `derived(() => value)`.
+
+## Databases
+
+| Function | Import from |
+|---|---|
+| `livePrisma(client, pool)` | `@telefunc/live/prisma/postgres` |
+| `livePrisma(client, path)` | `@telefunc/live/prisma/sqlite` |
+| `liveDrizzle(db)` | `@telefunc/live/drizzle/postgres` or `@telefunc/live/drizzle/sqlite` |
+| `liveKysely(db, pool)` | `@telefunc/live/kysely/postgres` |
+| `liveKysely(db, database)` | `@telefunc/live/kysely/sqlite` |
+
+Each returns the same client with `.live()` at the end of every query.
+
+## See also
+
+- <Link href="/live" />
+- <Link href="/errors" />

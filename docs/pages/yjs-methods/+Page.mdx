@@ -1,0 +1,37 @@
+import { Link } from '@gemstack/docpress'
+
+**Environment**: server & client.
+
+To open your first document, follow <Link href="/yjs">the guide</Link>.
+
+## `Doc.*`{#doc-static}
+
+On your server, from `@telefunc/yjs`:
+
+| Method | What it does |
+|---|---|
+| `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
+| `Doc.allow(doc, { read?, edit? })` | Sets the rules for reading and editing. By default, the page can only read. |
+| `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
+
+Opening and closing wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for your store to come back.
+
+## `doc`{#doc}
+
+What `Doc.open()` returns, on your server and on the page:
+
+| Method | What it does |
+|---|---|
+| `doc.leave()` | Sends the last edits, and closes the document on this page only. On your server, it waits until `save` has stored your edits. |
+| `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
+| `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
+| `doc.onDisconnect(cb)` / `doc.onReconnect(cb)` | The page lost its connection or got it back. |
+| `doc.isConnected` | Whether your changes reach the server right now. |
+| `doc.isClosed` | `true` once the document closed. |
+| `doc.onError(cb)` | Called when an edit was undone. |
+| `doc.onClose(cb)` | Receives `null` on a normal close, an `Abort` if the user lost access or the call was aborted, or a `NetworkError` if the connection ended for good. |
+
+## See also
+
+- <Link href="/yjs" />
+- <Link href="/room-methods" />

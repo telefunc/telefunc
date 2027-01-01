@@ -78,7 +78,7 @@ export default defineConfig({
 })
 ```
 
-Load `main.ts` from `index.html` with `<script type="module" src="./main.ts"></script>`. For example, put the <Link href="/channel#new-channel">clock</Link> in `main.ts` and `Clock.telefunc.ts`. Run `npx vite dev` to develop.
+Load `main.ts` from `index.html` with `<script type="module" src="./main.ts"></script>`. For example, put the <Link href="/channel">clock</Link> in `main.ts` and `Clock.telefunc.ts`. Run `npx vite dev` to develop.
 
 Put it online, with your new functions for everyone at once:
 
@@ -164,7 +164,7 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 
 ## Rooms and broadcasts
 
-<Link href="/room#install">Rooms</Link> and <Link href="/channel#broadcast">broadcasts</Link> work across regions.
+<Link href="/room#install">Rooms</Link> and <Link href="/broadcast">broadcasts</Link> work across regions.
 
 - Call `Room.publish()` or `Broadcast.publish()` anywhere in your Worker, including a cron trigger or queue consumer.
 - Listen on the server in a telefunction or a channel handler. The subscription ends if Cloudflare evicts the Durable Object that holds it.
@@ -215,7 +215,7 @@ With `scale: { weur: 5, enam: 3 }`, Western Europe gets five and Eastern North A
 
 ## Delivery guarantees
 
-See <Link href="/channel#delivery">what arrives, and when</Link>, and <Link href="/broadcast-config">how long a Durable Object keeps messages</Link>.
+See <Link href="/delivery">what arrives, and when</Link>, and <Link href="/broadcast-config">how long a Durable Object keeps messages</Link>.
 
 ## Configuration
 

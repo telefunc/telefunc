@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-Use Redis to share <Link href="/room">rooms</Link>, <Link href="/channel#broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
+Use Redis to share <Link href="/room">rooms</Link>, <Link href="/broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
 
 ## Install
 
@@ -79,38 +79,11 @@ redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*'
 
 Connect with `redis://telefunc:your-password@localhost:6379` and pass the same prefix to `installRedis()`.
 
-## Errors
+## When Redis is away{#errors}
 
-While Redis is unreachable or loading its data, room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link>. If Redis stays unavailable, the call rejects with a `BackendError`:
+Room calls and broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Redis to come back, and then throw a <Link href="/errors#backenderror">`BackendError`</Link>. Messages sent with `lossy: true` don't wait. Your servers catch up by themselves.
 
-```ts
-// server.ts
-// Environment: server
-
-import { Broadcast, BackendError } from 'telefunc'
-
-try {
-  await Broadcast.publish('chat', { text: 'hello' })
-} catch (err) {
-  if (!(err instanceof BackendError)) throw err
-  console.error(err.code, err.message)
-}
-```
-
-| `code` | When |
-|---|---|
-| `unreachable` | Redis is disconnected or took too long to answer. |
-| `unavailable` | Redis can't serve the operation, for example while loading data or at its memory limit. |
-| `denied` | Credentials, permissions, or disabled commands prevent the operation. |
-| `failed` | Redis returned another error. |
-
-If Redis restarts without persistence, it loses its rooms and `room.onClose()` runs.
-
-## Subscriptions
-
-Wait for <Link href="/channel#delivery">`subscription.opened`</Link> before you rely on a broadcast subscription. If Redis is disconnected, the subscription can open when it reconnects. If Redis denies access, restore access and subscribe again.
-
-Telefunc catches up automatically within the <Link href="/broadcast-config">time and memory limits</Link>.
+If Redis restarts without persistence, it loses its rooms, and `room.onClose()` runs.
 
 ## Limitations
 
@@ -120,4 +93,4 @@ Telefunc catches up automatically within the <Link href="/broadcast-config">time
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/channel#delivery" />
+- <Link href="/delivery">Delivery guarantees</Link>

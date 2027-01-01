@@ -22,7 +22,7 @@ const redirects = {
   '/RPC': '/schemaless#rpc',
   '/RPC-vs-GraphQL-REST': '/schemaless',
   '/event-based': '/best-practices',
-  '/abort-vs-error': '/error-handling#error-flows',
+  '/abort-vs-error': '/error-handling#expected-errors',
   '/form-validation': '/validation',
   '/multiple-clients': '/createClient',
   '/tanstack-query': '/live#tanstack-query',

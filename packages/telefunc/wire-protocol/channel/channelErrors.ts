@@ -10,7 +10,7 @@ import { NetworkError } from '../../shared/NetworkError.js'
 import { markErrorClass } from '../../shared/markErrorClass.js'
 
 /** The channel closed or the server refused it. A send on a closed channel throws this error.
- * https://telefunc.com/channel#errors
+ * https://telefunc.com/errors#channels
  */
 class ChannelClosedError extends Error {
   constructor(message = 'Channel is closed', options?: { cause?: unknown }) {
@@ -20,7 +20,7 @@ class ChannelClosedError extends Error {
 }
 
 /** The channel exceeded a buffer limit. Telefunc either rejects the operation or closes the channel.
- * https://telefunc.com/channel#errors
+ * https://telefunc.com/errors#channels
  */
 class ChannelOverflowError extends Error {
   constructor(message = 'Channel send buffer overflow', options?: { cause?: unknown }) {
@@ -49,7 +49,7 @@ class ChannelCloseUnknownError extends NetworkError {
 }
 
 /** The server's channel ended because the client closed, reloaded, or left the page.
- * https://telefunc.com/channel#errors
+ * https://telefunc.com/errors#channels
  */
 class ChannelPageLeftError extends NetworkError {
   constructor() {

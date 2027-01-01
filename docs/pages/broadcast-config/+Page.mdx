@@ -42,7 +42,7 @@ config.broadcast.onDeliveryLost = ({ key }) => refresh(key)
 
 ## Custom transports{#custom-transports}
 
-To use your own broker for <Link href="/channel#broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare to work across servers.
+To use your own broker for <Link href="/broadcast">Broadcast</Link>, set `config.broadcast.transport` in your server entry. <Link href="/room">Rooms</Link> still need Postgres, Redis or Cloudflare to work across servers.
 
 ```ts ts-only
 type Receipt = { seq: number; timestamp: number }
@@ -64,4 +64,4 @@ type BroadcastUnsubscribe = (() => void) | { unsubscribe: () => void; opened: Pr
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/channel#delivery" />
+- <Link href="/delivery">Delivery guarantees</Link>

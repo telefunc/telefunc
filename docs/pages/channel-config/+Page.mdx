@@ -33,7 +33,7 @@ config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to rec
 | What you see | What to do |
 |---|---|
 | `NetworkError` with `isChannel: true` after a long disconnect | Raise `reconnectTimeout` |
-| `ChannelOverflowError` | <Link href="/channel#backpressure">Await each `send()`</Link>. If one message is too large, raise `maxChannelMemory` or `maxMemory` |
+| `ChannelOverflowError` | <Link href="/channel#binary-data">Await each `send()`</Link>. If one message is too large, raise `maxChannelMemory` or `maxMemory` |
 | Your server uses too much memory | Lower `maxMemory` |
 
 When the channel's buffer fills up, `send()` can wait for space. If you send again while it waits, the second send fails and the channel stays open.

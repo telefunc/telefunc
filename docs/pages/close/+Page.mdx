@@ -70,7 +70,7 @@ If you have an `AbortSignal`, use <Link href="/withContext">`withContext(fn, { s
 |---|---|
 | An `async function*` | `break` out of the `for await` loop, or call `gen.return(undefined)` |
 | A `ReadableStream` | `reader.cancel()` |
-| A <Link href="/channel#channel-methods">channel</Link> on either side | `channel.close()`, or `channel.abort(value?)` to stop at once |
+| A <Link href="/channel-methods">channel</Link> on either side | `channel.close()`, or `channel.abort(value?)` to stop at once |
 | Your participant in a <Link href="/room">room</Link> | `me.leave()` |
 | A <Link href="/file-download">download</Link> | `download.cancel()` |
 

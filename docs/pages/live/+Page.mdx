@@ -222,16 +222,8 @@ Writes from elsewhere, such as `psql` or another app, don't update the screen.
 
 On Node.js, add <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare Workers, you need <Link href="/stream/cloudflare#live-queries">neither</Link>.
 
-## Methods
-
-| Method | What it does |
-|---|---|
-| `todos.onChange(callback)` | Calls you after each update, and when `isConnected` or `isClosed` changes |
-| `todos.onStale(callback)` | Calls you once when the result may be out of date, to refetch it yourself |
-| `todos.onClose((err) => …)` | Tells you why the query ended. `err` is `null` after `todos.close()` |
-| `todos.close()` | Stops listening |
-
 ## See also
 
-- <Link href="/channel#delivery">Delivery guarantees</Link>
+- <Link href="/live-methods" />
+- <Link href="/delivery" />
 - <Link href="/permissions" />

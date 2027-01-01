@@ -365,7 +365,7 @@ type BroadcastChannel<T = unknown> = {
    *  says its subscription didn't take effect. A telefunction the page calls after
    *  `subscribe()` runs once the subscription is in effect, or once the broadcast ended.
    *
-   *  https://telefunc.com/channel#chat-example */
+   *  https://telefunc.com/broadcast */
   subscribe(callback: BroadcastListener<T>, options?: { signal?: AbortSignal }): Unsubscribe
   publishBinary(data: Uint8Array, options?: BroadcastPublishOptions): Promise<ChannelPublishAck>
   /** As `subscribe()`, for binary publishes. */

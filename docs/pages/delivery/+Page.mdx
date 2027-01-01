@@ -1,0 +1,67 @@
+import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
+
+What you can rely on when you send a message, on a <Link href="/channel">channel</Link>, a <Link href="/broadcast">broadcast</Link> or a <Link href="/room">room</Link>:
+
+<Checks>
+
+- **Nothing lost when a connection drops** — a page that comes back gets what it missed.
+- **Nothing twice** — it skips what it already had.
+- **In order** — everyone sees the messages of a key or a room in the same order.
+
+</Checks>
+
+<Link href="/yjs">Documents</Link> and <Link href="/live">live queries</Link> always catch up with the current state.
+
+## A page goes offline{#reconnection}
+
+It has <Link href="/channel-config">a minute</Link> to come back. After that, its channels close with a `NetworkError`. Call the telefunction again to open new ones.
+
+## Your server restarts
+
+Its channels, rooms and documents close on the page with a `NetworkError`. Call the telefunction again. With Postgres, Redis or Cloudflare, the room is still there.
+
+Live queries come back by themselves.
+
+## Your server loses Postgres or Redis
+
+It catches up when they're back, within <Link href="/broadcast-config">limits you can set</Link>.
+
+## Did it arrive?
+
+```ts
+// Environment: client
+
+// Telefunc has the message
+await chat.publish('Hello!')
+// The other side has it, and answered
+const answer = await channel.send(move, { ack: true })
+```
+
+If one of them throws, the message may have arrived anyway. So sending it again can deliver it twice.
+
+> Must a message never count twice, such as an order? Give it an ID and skip the ones you've seen. Postgres can repeat a message if it crashes before confirming it.
+
+## Someone joins later
+
+They get what you send from then on. A room can also <Link href="/room#give-late-joiners-the-current-state">keep the latest message</Link> for them.
+
+To load something and then follow it, subscribe first:
+
+```ts
+// Environment: server
+
+const unsubscribe = Broadcast.subscribe('orders', addOrder)
+await unsubscribe.opened // [!code highlight]
+const orders = await loadOrders()
+```
+
+## Lossy messages
+
+With `lossy: true`, whoever falls behind skips to the newest message. A dropped connection can skip that one too, so send the final value without it.
+
+## See also
+
+- <Link href="/errors" />
+- <Link href="/channel-config" />
+- <Link href="/broadcast-config" />
