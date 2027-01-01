@@ -244,6 +244,6 @@ async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
     if (closesIn === undefined) return
     if (closesIn > 0) return scheduleClose(room, closesIn)
     const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
-    if ((await plane.call((store) => closeIncarnation(store, id, { inc, cells }))) !== null) return
+    if ((await closeIncarnation(plane.direct, id, { inc, cells })) !== null) return
   }
 }

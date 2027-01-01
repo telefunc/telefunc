@@ -39,7 +39,6 @@ describe.runIf(runs)('a store that refuses the login', () => {
           published: {
             name: 'BackendError',
             code: 'denied',
-            outcome: 'not-run',
             message: expect.stringContaining("refused the login of Telefunc's Redis backend (WRONGPASS)"),
           },
           app: 'ready',

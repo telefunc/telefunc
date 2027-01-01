@@ -40,7 +40,8 @@ for (const [i, example] of examples.entries()) {
     ].join('\n'),
   )
 
-  it(name, async () => {
+  // The first example selected also starts the compiler and opens the project.
+  it(name, { timeout: 60_000 }, async () => {
     const { onCall, default: calls } = await load(file)
     expect((await diagnostics(file)).map(({ text }) => text)).toEqual([])
     const lists = await calls((...args: unknown[]) => args)

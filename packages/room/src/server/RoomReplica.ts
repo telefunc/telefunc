@@ -254,9 +254,7 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     })
   }
 
-  /** A new handle on a view other handles share, which catches up with the authority
-   *  first unless it is current: its reads and writes, and those of a refresh it waits
-   *  on, are steps of the call `store` is of. */
+  // Catch up before giving another caller a handle on the same view.
   async sharedHandle(store: RoomStore): Promise<ServerRoom> {
     await this.authority.catchUp(store)
     this.staleReads.caughtUp()
@@ -472,11 +470,8 @@ class RoomReplica implements ServerModelOwner, LanePlanOwner, AuthoritySyncOwner
     return this.lanePlan.semanticReady
   }
 
-  /** The member a handle admits gets its inbox, which delivers (within the
-   *  horizon) when this resolves. */
   async openInbox(member: string): Promise<void> {
-    const ready = this.lanePlan.memberOwned(member)
-    if (ready !== undefined) await withinRoomHorizon(ready)
+    await this.lanePlan.memberOwned(member)
   }
 
   /** The member's publish on `track` goes out after the planning pass that would carry it

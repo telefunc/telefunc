@@ -47,6 +47,23 @@ for (const { host, version } of stores) {
     await vi.waitFor(() => expect(actual.heard).toEqual(expected.heard), 5000)
   })
 
+  it(`Postgres ${version} sends waiting publishes with different deadlines in one statement`, async () => {
+    const server = backend(pool(host))
+    const driver = new PostgresRoomDriver(server, kit)
+    const roomId = crypto.randomUUID()
+    const inc = crypto.randomUUID()
+    const head = { rev: inc, currentInc: inc, state: 'open' as const, config: payload }
+    await driver.compareExchangeHead(roomId, { form: 'absent' }, { head })
+    const query = vi.spyOn(server.connection, 'query')
+    const until = performance.now() + 5000
+    const sends = Array.from({ length: 50 }, (_, i) =>
+      driver.commitLane({ roomId, inc, lane: binary }, payload, {}, until + i),
+    )
+    const answers = await Promise.all(sends)
+    expect(answers.every((answer) => answer.kind === 'accepted')).toBe(true)
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
   it(`Postgres ${version} applies only one conflicting write and hands a binary commit to each holder once`, async () => {
     const app = pool(host)
     const driver = new PostgresRoomDriver(backend(app), kit)
@@ -222,7 +239,7 @@ async function exercise(driver: RoomDriver, roomId: string, inc: string) {
       const control = await driver.readLaneOrder(roomId, inc, { kind: 'control' })
       answers.push(check.kept, check.head, check.cells, check.lapsed, check.controlSeq === (control?.seq ?? 0))
     } else if (choice === 4) {
-      await driver.dropIncarnation(roomId, inc)
+      await driver.dropIncarnation(roomId, inc, (step) => step())
       answers.push(await driver.readHead(roomId))
     } else {
       const required = choice === 5 && { keys: [key], beside }
@@ -253,7 +270,7 @@ async function exercise(driver: RoomDriver, roomId: string, inc: string) {
       { head: { ...head, state: 'closed', currentInc: null, rev: 'closed' } },
     ),
   )
-  await driver.dropIncarnation(roomId, inc)
+  await driver.dropIncarnation(roomId, inc, (step) => step())
   answers.push(await driver.readCells(roomId, inc, { keys: [key] }))
   await vi.waitFor(() => expect(attempts.every((a) => a.state() === 'closed')).toBe(true))
   return { answers, heard }

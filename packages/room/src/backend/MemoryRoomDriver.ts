@@ -22,6 +22,7 @@ import type {
   RoomSubscriptionSource,
   CellSelector,
   CellsBeside,
+  CellScan,
   CellsRead,
   CheckIn,
   CheckedIn,
@@ -443,7 +444,7 @@ class MemoryRoomDriver implements RoomDriver {
   }
 
   /** Skips a key it returned that was removed and added again (see `liveKeysWithPrefix`). */
-  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan): AsyncGenerator<CellsRead> {
     let keys: Generator<string> | null = null
     const seen = new Set<string>()
     let page: string[]

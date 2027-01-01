@@ -1,6 +1,7 @@
 export { RoomHost }
 
 import { handleCallbackBug } from 'telefunc/__internal'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { HostRecord } from '../../shared/protocol.js'
 import { assert } from '../../utils/assert.js'
@@ -33,8 +34,9 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     const isFirst = this.standingBy === null
     this.standFor({ handle, run })
     try {
-      if (this.taking !== null) await this.taking
-      else if (this.run === null && (isFirst || this.isVacant)) await this.take(null)
+      if (this.taking || (!this.run && (isFirst || this.isVacant))) {
+        await this.take(null, getRoomPlane().call())
+      }
     } catch (error) {
       if (this.isFor(handle)) this.withdraw()
       throw error
@@ -71,7 +73,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   async handOver(claim: string | null): Promise<void> {
     if (claim === null || this.run?.claim !== claim) return
     this.withdraw()
-    await this.letGo()
+    await this.letGo(getRoomPlane().call())
   }
 
   /** The room closed, or this server's view of it ended. */
@@ -89,23 +91,23 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     return new HostRun(this.replica, this.standingBy.run)
   }
 
-  protected async takeFor(run: HostRun, gone: string | null): Promise<HostRecord> {
+  protected async takeFor(store: RoomStore, run: HostRun, gone: string | null): Promise<HostRecord> {
     const { incarnation } = this.replica
     // Before it takes the host: a message to the host waits here until the app listens.
-    await this.replica.openInbox(incarnation.inc)
-    const { signs, direct } = getRoomPlane()
+    await store.ready(this.replica.openInbox(incarnation.inc))
+    const { signs } = getRoomPlane()
     const taker = { claim: run.claim, server: signs?.server ?? null, gone }
-    const record = await getRoomPlane().call((store) => takeHost(store, incarnation, this.lease, taker))
+    const record = await takeHost(store, incarnation, this.lease, taker)
     // Read once it holds the host, as the run before it can save nothing more.
     if (record.holder?.claim === run.claim && record.turn > 1) {
-      const [saved] = await readMembersById(direct, incarnation, [incarnation.inc])
+      const [saved] = await readMembersById(store, incarnation, [incarnation.inc])
       run.saved = saved
     }
     return record
   }
 
-  protected releaseClaim(claim: string): Promise<HostRecord | null> {
-    return getRoomPlane().call((store) => releaseHost(store, this.replica.incarnation, claim))
+  protected releaseClaim(store: RoomStore, claim: string): Promise<HostRecord | null> {
+    return releaseHost(store, this.replica.incarnation, claim)
   }
 
   protected heard({ joinedAt, holder }: HostRecord, before: HostRecord | null): void {

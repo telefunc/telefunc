@@ -33,7 +33,6 @@ import type { RosterStream } from './lifecycle/RosterStream.js'
 import type { PendingDmAcks } from './PendingDmAcks.js'
 import type { ReplicaLease } from './lifecycle/ReplicaLease.js'
 import { RoomWrites, type MemberActor } from './RoomWrites.js'
-import { withinRoomHorizon } from './lanes/lanes.js'
 import { closeAfterReconnectWindow } from './pageRequests.js'
 import { reportRoomError } from './common/reportRoomError.js'
 import { Admission, Admissions, type AdmissionsOwner } from './Admissions.js'
@@ -44,10 +43,6 @@ import type { LeaveCause } from '../shared/leaveCause.js'
 import type { JoinOptions, LocalParticipant, RoomPermissions, UniqueJoinOptions } from '../types.js'
 import { ServerLocalParticipant } from './ServerLocalParticipant.js'
 assertIsNotBrowser()
-
-/** A server participant admitted in a call, whose after-join hook is still
- *  to run (`RoomHandle.finishJoin()`). */
-type ServerJoin = { admission: Admission; participant: ServerLocalParticipant }
 
 type RoomHandleOptions = {
   replica: RoomReplica
@@ -149,18 +144,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async join(options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
     const normalized = normalizeJoinOptions(options)
-    const joining = await getRoomPlane().call((store) => this.admitParticipant(store, normalized))
-    if (joining === null) {
-      await this.replica.catchUpMembers()
-      return null
-    }
-    return await this.finishJoin(joining)
+    const store = getRoomPlane().call()
+    const participant = await this.admitParticipant(store, normalized)
+    if (participant === null) await store.run('write', () => this.replica.catchUpMembers())
+    return participant
   }
 
-  /** A server participant's join, as steps of the call `store` is of; `finishJoin()`
-   *  finishes it once that call answered. Null for one with `unique: 'reject'` whose
-   *  identity is taken. */
-  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<ServerJoin | null> {
+  /** Null for a join with `unique: 'reject'` whose identity is taken. */
+  async admitParticipant(store: RoomStore, options: NormalizedJoinOptions): Promise<LocalParticipant | null> {
     this.assertTakesJoins()
     const { meta, selfDelivery, identity, hidden, unique } = options
     const admission = new Admission({ actor: 'server', meta, identity, hidden, unique })
@@ -173,17 +164,10 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       this.localParticipants.set(admission.id, participant)
       this.replica.own(admission.id, this)
     })
-    if (joined) return { admission, participant }
+    if (joined) return participant
     if (unique === 'reject') return null
     // Another join took the identity at the same moment, and is replaced in turn.
     return await this.admitParticipant(store, options)
-  }
-
-  /** The participant `admitParticipant()` admitted, after its after-join hook: app
-   *  code after the join's call answered. */
-  async finishJoin({ admission, participant }: ServerJoin): Promise<LocalParticipant> {
-    await this.admissions.afterJoin(admission)
-    return participant
   }
 
   /** The room's host as its run holds it: its messages come here from now on. */
@@ -262,8 +246,11 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       await this.joinedLeft
       return
     }
+    const store = getRoomPlane().call()
+    await this.writes.waitForWrites(id)
+    if (this.model.closed) return
     const member = this.departing(id)
-    await getRoomPlane().call((store) => evictMember(store, this.replica.incarnation, member, cause))
+    await evictMember(store, this.replica.incarnation, member, cause)
     this.tellLeave(id, cause)
   }
 
@@ -368,10 +355,16 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   }
 
   /** Resolves once the tail receives, so it holds everything committed after it returns. */
-  async startTail(): Promise<void> {
+  async startTail(store: RoomStore): Promise<void> {
     this.tail = new TailHold({ owner: this })
     // Text ingestion comes up before any stub exists.
-    await withinRoomHorizon(this.replica.tailChanged(this))
+    try {
+      await store.ready(this.replica.tailChanged(this))
+      this.tail?.startLease()
+    } catch (error) {
+      this.tailExpired()
+      throw error
+    }
   }
 
   /** The tail's lease expired, or the room closed. */
@@ -455,17 +448,14 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
       hidden: false,
       unique: null,
     })
-    await getRoomPlane().call((store) =>
-      this.admissions.admit(store, admission, () => {
-        stub.addMember(req.reqId, admission.id, req.selfDelivery)
-        this.replica.pageEndChanged(stub, admission.id)
-        if (this.stubs.has(stub)) {
-          this.stubOf.set(admission.id, stub)
-          this.replica.own(admission.id, this)
-        }
-      }),
-    )
-    await this.admissions.afterJoin(admission)
+    await this.admissions.admit(getRoomPlane().call(), admission, () => {
+      stub.addMember(req.reqId, admission.id, req.selfDelivery)
+      this.replica.pageEndChanged(stub, admission.id)
+      if (this.stubs.has(stub)) {
+        this.stubOf.set(admission.id, stub)
+        this.replica.own(admission.id, this)
+      }
+    })
     return { id: admission.id, joinedAt: admission.joinedAt }
   }
 

@@ -1,6 +1,13 @@
 export { Connection, failure, transient }
 
-import { BackendError, createDeferred, raceTimeout, unrefTimer } from 'telefunc/__internal'
+import {
+  BackendError,
+  NotRunError,
+  unansweredWrite,
+  createDeferred,
+  raceTimeout,
+  unrefTimer,
+} from 'telefunc/__internal'
 import { usageError } from './assert.js'
 import type { Clients, Session } from './clients.js'
 import { schema } from './schema.js'
@@ -9,7 +16,7 @@ const DIRECT =
   'Postgres notifications did not arrive. Pass a direct database address to installPostgres(). ' +
   'Avoid transaction pooling, including Supabase port 6543 and Neon hosts with -pooler.'
 
-function failure(error: unknown, writing = false): BackendError {
+function failure(error: unknown, writing?: 'call' | 'message'): BackendError {
   if (error instanceof BackendError) return error
   let code = ''
   if (error instanceof Error && 'code' in error) code = String(error.code)
@@ -30,15 +37,17 @@ function failure(error: unknown, writing = false): BackendError {
   const group = code.slice(0, 2)
   // Transaction rollback, insufficient resources, lock unavailable, cancellation or read-only transaction.
   if (['40', '53', '55'].includes(group) || code === '57014' || code === '25006') {
-    return new BackendError({ code: 'unavailable', outcome: 'not-run', message: 'Postgres is busy or read-only.' })
+    return new NotRunError({ code: 'unavailable', message: 'Postgres is busy or read-only.' })
   }
   // Connection failures and server shutdown can leave a write's outcome unknown.
   if (code.length === 5 && group !== '08' && group !== '57' && code !== 'EPIPE') {
-    return new BackendError({ code: 'failed', outcome: 'not-run', message: `Postgres refused a statement (${code}).` })
+    return new NotRunError({ code: 'failed', message: `Postgres refused a statement (${code}).` })
   }
-  let outcome: BackendError['outcome'] = 'not-run'
-  if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') outcome = 'may-have-run'
-  return new BackendError({ code: 'unreachable', outcome, message: "Telefunc can't reach Postgres." })
+  const message = "Telefunc can't reach Postgres."
+  if (writing && code !== 'ECONNREFUSED' && code !== 'ENOTFOUND') {
+    return unansweredWrite(writing, 'unreachable', message)
+  }
+  return new NotRunError({ code: 'unreachable', message })
 }
 
 function transient(error: unknown): error is BackendError {
@@ -60,7 +69,7 @@ class Connection {
 
   constructor(private readonly clients: Clients) {}
 
-  async query<T>(statement: string, args: (string | null)[] = [], writing = false): Promise<T> {
+  async query<T>(statement: string, args: (string | null)[] = [], writing?: 'call' | 'message'): Promise<T> {
     if (!this.installed) await this.open()
     const pool = await this.commands()
     try {
@@ -76,7 +85,7 @@ class Connection {
     try {
       await pool.execute(statement, args)
     } catch (error) {
-      throw failure(error, true)
+      throw failure(error, 'call')
     }
   }
 

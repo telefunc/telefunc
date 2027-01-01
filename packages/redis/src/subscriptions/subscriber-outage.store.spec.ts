@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Broadcast, BroadcastChannel, config } from 'telefunc'
 import { Room, type LocalParticipant } from '@telefunc/room'
 import { standaloneRows, type StandaloneRow } from '../../test/endpoints.js'
@@ -828,6 +828,54 @@ console.log((await Room.join(id)).id)`,
   }
 })
 
+// Hold replies until the subscriber sees even the large frame. A short command timeout would retry it sooner.
+describe.runIf(runs)('a broadcast whose command connection drops', () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: a publish whose answer is lost after it ran reaches subscribers once`, async () => {
+      const { command, admin, host } = await rows.reached(store)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const key = `lost-answer-${i}`
+      const received: { message: unknown; seq: number }[] = []
+      const subscription = Broadcast.subscribe(key, (message, { seq }) => void received.push({ message, seq }))
+      onTestFinished(() => {
+        command.flow('toClient')
+        subscription()
+        logged.mockRestore()
+        admin.disconnect()
+      })
+      await subscription.opened
+      command.hold('toClient')
+      const publish = Broadcast.publish(key, 'lost')
+      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 })
+      command.to(host)
+      command.flow('toClient')
+      const lost = await publish
+      const after = await Broadcast.publish(key, 'after')
+      command.hold('toClient')
+      // One too large to be kept takes the kept ones with it.
+      const large = 'x'.repeat(5_000_000)
+      const unanswered = ['forgotten', large].map(async (message) => Broadcast.publish(key, message))
+      await vi.waitFor(() => expect(received).toHaveLength(4), { timeout: 10_000 })
+      command.to(host)
+      command.flow('toClient')
+      const outcomes = await Promise.all(unanswered)
+      const { seq } = await Broadcast.publish(key, 'last')
+      await vi.waitFor(() => expect(received.at(-1)).toEqual({ message: 'last', seq }), { timeout: 10_000 })
+
+      // Redis no longer keeps these two, so they went out again: the subscriber got each once.
+      const answered = { key, seq: expect.any(Number), timestamp: expect.any(Number) }
+      expect(outcomes).toEqual([answered, answered])
+      expect(received).toEqual([
+        { message: 'lost', seq: lost.seq },
+        { message: 'after', seq: after.seq },
+        { message: 'forgotten', seq: lost.seq + 2 },
+        { message: large, seq: lost.seq + 3 },
+        { message: 'last', seq },
+      ])
+    }, 60_000)
+  }
+})
+
 // A broadcast whose subscriber connection is down: what subscribes meanwhile waits until it is back, while what took
 // effect before stays so and gets what it missed.
 describe.runIf(runs)("a broadcast's subscriber connection that is down a moment", () => {
@@ -867,7 +915,8 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
           if (wait === undefined) settled.push(name)
           else void wait.then(() => settled.push(name))
         }
-        await Broadcast.publish(key, 'meanwhile')
+        const meanwhile = 'x'.repeat(3_000_000)
+        await Broadcast.publish(key, meanwhile)
         expect(settled.sort()).toEqual(['first', 'pageBinary'])
 
         at.subscriber.to(at.host)
@@ -875,7 +924,7 @@ describe.runIf(runs)("a broadcast's subscriber connection that is down a moment"
           timeout: 10_000,
         })
         await channel.publish('after')
-        await vi.waitFor(() => expect(received).toEqual(['meanwhile', 'after']), { timeout: 10_000 })
+        await vi.waitFor(() => expect(received).toEqual([meanwhile, 'after']), { timeout: 10_000 })
       } finally {
         for (const remove of removers) remove()
         page._onPageSubscription('text', false)

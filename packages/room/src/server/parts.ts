@@ -21,15 +21,15 @@ function openPart(room: unknown, name: string, owner: PartOwner): Promise<RoomPa
 /** Closes the part `name` of the room `id`, unless it can't be saved: it throws then. Without that room, nobody has it
  *  open. */
 async function closePart(id: string, name: string): Promise<void> {
-  const { direct } = getRoomPlane()
-  const config = openConfig(await direct.reads.readHead(id))
+  const call = getRoomPlane().call()
+  const config = openConfig(await call.reads.readHead(id))
   if (config === null) return
   try {
     await RoomReplica.of(config.inc)?.handInParts(name)
-    await store.savePart(direct, { id, inc: config.inc }, name)
-    await store.closePart(direct, { id, inc: config.inc }, name)
+    await store.savePart(call, { id, inc: config.inc }, name)
+    await store.closePart(call, { id, inc: config.inc }, name)
   } catch (error) {
-    // A room that closed took its parts with it
+    // A room that closed took its parts with it.
     if (!isRoomError(error)) throw error
   }
 }

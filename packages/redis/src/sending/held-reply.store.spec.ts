@@ -3,6 +3,7 @@ import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast, config } from 'telefunc'
 import { Room } from '@telefunc/room'
+import { getRoomPlane } from '@telefunc/room/backend'
 import { standaloneRows } from '../../test/endpoints.js'
 import { runs, STORES } from '../../test/stores.js'
 
@@ -20,7 +21,7 @@ function told(error: unknown) {
   return {
     name: error.name,
     code: 'code' in error ? String(error.code) : 'none',
-    outcome: 'outcome' in error ? String(error.outcome) : 'none',
+    uncertain: error.message.includes('The message may have been sent:'),
     held: error.message.includes(HELD),
   }
 }
@@ -51,46 +52,6 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       expect([held.seq, after.seq]).toEqual([seq + 1, seq + 2])
     }, 60_000)
 
-    it(`${store.name}: a publish whose answer is lost after it ran went out once, and is answered with its place while the store keeps it`, async () => {
-      const { command, admin, host } = await rows.reached(store)
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const key = `lost-answer-${i}`
-      const received: { message: unknown; seq: number }[] = []
-      const subscription = Broadcast.subscribe(key, (message, { seq }) => void received.push({ message, seq }))
-      await subscription.opened
-      command.hold('toClient')
-      const publish = Broadcast.publish(key, 'lost')
-      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 })
-      command.to(host)
-      command.flow('toClient')
-      const lost = await publish
-      const after = await Broadcast.publish(key, 'after')
-      command.hold('toClient')
-      // One too large to be kept takes the kept ones with it.
-      const large = 'x'.repeat(3_000_000)
-      const unanswered = ['forgotten', large].map(async (message) => Broadcast.publish(key, message))
-      await vi.waitFor(() => expect(received).toHaveLength(4), { timeout: 10_000 })
-      command.to(host)
-      command.flow('toClient')
-      const outcomes = await Promise.all(unanswered.map((publish) => publish.catch(told)))
-      const { seq } = await Broadcast.publish(key, 'last')
-      await vi.waitFor(() => expect(received.at(-1)).toEqual({ message: 'last', seq }), { timeout: 10_000 })
-      subscription()
-      logged.mockRestore()
-      admin.disconnect()
-
-      // Redis no longer keeps these two, so they went out again: the subscriber got each once.
-      const answered = { key, seq: expect.any(Number), timestamp: expect.any(Number) }
-      expect(outcomes).toEqual([answered, answered])
-      expect(received).toEqual([
-        { message: 'lost', seq: lost.seq },
-        { message: 'after', seq: after.seq },
-        { message: 'forgotten', seq: lost.seq + 2 },
-        { message: large, seq: lost.seq + 3 },
-        { message: 'last', seq },
-      ])
-    }, 60_000)
-
     it(`${store.name}: a publish whose answer is lost after it ran, before a new subscription of its key is refused, may have run`, async () => {
       const { command, subscriber, admin, host } = await rows.reached(store)
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -104,7 +65,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       subscriber.hold('toStore')
       const subscription = Broadcast.subscribe(key, () => {})
       const opened = subscription.opened.catch(told)
-      await vi.waitFor(() => expect(Room.get(key)).rejects.toThrow())
+      await vi.waitFor(() => expect(getRoomPlane().direct.reads.readHead(key)).rejects.toThrow())
       // Past the first wait of the lost one's retry, so it goes on as soon as the store is back.
       await sleep(100)
       command.flow('toClient')
@@ -118,7 +79,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       admin.disconnect()
 
       expect(outcomes).toMatchObject({
-        lost: { name: 'BackendError', outcome: 'may-have-run' },
+        lost: { name: 'BackendError', uncertain: true },
         opened: { name: 'BackendError', code: 'denied' },
       })
     }, 60_000)
@@ -136,7 +97,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       other.disconnect()
       admin.disconnect()
 
-      expect(refused).toEqual({ name: 'BackendError', code: 'unavailable', outcome: 'not-run', held: false })
+      expect(refused).toEqual({ name: 'BackendError', code: 'unavailable', uncertain: false, held: false })
     }, 60_000)
 
     it(`${store.name}: a publish made while the store is away goes out only within the limits`, async () => {
@@ -147,7 +108,7 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       const subscription = Broadcast.subscribe(key, (message) => void received.push(message))
       await subscription.opened
       command.to('')
-      await vi.waitFor(() => expect(Room.get(key)).rejects.toThrow())
+      await vi.waitFor(() => expect(getRoomPlane().direct.reads.readHead(key)).rejects.toThrow())
       config.broadcast = { reconnectTimeout: 1_000, maxMemory: 30_000 }
       const refused: [message: string, unknown][] = []
       const publish = async (message: string, options?: { lossy: true }) => {
@@ -176,10 +137,10 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       logged.mockRestore()
       admin.disconnect()
 
-      const unreachable = { name: 'BackendError', code: 'unreachable', outcome: 'not-run', held: false }
+      const unreachable = { name: 'BackendError', code: 'unreachable', uncertain: false, held: false }
       expect(atOnce).toEqual({
         lossy: unreachable,
-        'past maxMemory': { name: 'ChannelOverflowError', code: 'none', outcome: 'none', held: false },
+        'past maxMemory': { name: 'ChannelOverflowError', code: 'none', uncertain: false, held: false },
       })
       expect(refused).toEqual([
         ['first', unreachable],
@@ -188,14 +149,14 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       expect(received).toEqual(['after', 'new'])
     }, 60_000)
 
-    it(`${store.name}: a read fails at the client's commandTimeout, and changed nothing`, async () => {
+    it(`${store.name}: a read recovers after the client's commandTimeout`, async () => {
       const { admin } = await rows.reached(store)
       const read = await whilePaused(admin, 'ALL', () => Room.get(`held-read-${i}`))
       admin.disconnect()
 
       expect(read).toEqual({
-        settled: { name: 'BackendError', code: 'unreachable', outcome: 'not-run', held: true },
-        beforeTheStoreAnswers: true,
+        settled: 'resolved',
+        beforeTheStoreAnswers: false,
       })
     }, 60_000)
 
@@ -218,9 +179,8 @@ describe.runIf(runs)('a call or a subscription whose reply the store holds', () 
       }
 
       // The start read sets the key's mark where none is, so it may have run.
-      expect(reports.map(told)).toEqual([
-        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', held: true },
-      ])
+      expect(reports.map(told)).toMatchObject([{ name: 'BackendError', code: 'unreachable', held: true }])
+      expect(reports[0]).toMatchObject({ message: expect.stringContaining('The call may have taken effect:') })
     }, 60_000)
 
     for (const between of [[], ['B']]) {

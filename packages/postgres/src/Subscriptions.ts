@@ -2,7 +2,6 @@ export { Subscriptions, channel }
 export type { Kind }
 
 import { createHash } from 'node:crypto'
-import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createDeferred,
   getBroadcastConfig,
@@ -11,6 +10,7 @@ import {
   handleCallbackBug,
   markHandled,
   Outage,
+  RETRY_DELAY_MIN_MS,
   raceTimeout,
   type BackendReceiver,
   type Deferred,
@@ -64,7 +64,8 @@ class Attempt extends DriverAttempt {
   ) {
     super()
     // Connection setup or a read for another subscription may already be in progress.
-    const ms = getBroadcastConfig().reconnectTimeout
+    let ms = getBroadcastConfig().reconnectTimeout
+    if (source.kind === 'room' && ms) ms = Math.max(1000, ms)
     this.deadline = performance.now() + ms
     if (ms) void markHandled(raceTimeout(this.started.promise, ms, () => this.end(failure(null))))
     else void markHandled(this.started.promise)
@@ -102,7 +103,7 @@ class Attempt extends DriverAttempt {
   }
 
   private failDeliveries(): void {
-    for (const delivery of this.deliveries.values()) delivery.reject(failure(null, true))
+    for (const delivery of this.deliveries.values()) delivery.reject(failure(null, 'message'))
     this.deliveries.clear()
   }
 
@@ -134,6 +135,7 @@ class Subscriptions {
   private listening = new Set<string>()
   private dirty = new Map<string, Set<string>>()
   private syncing = false
+  private retry?: Deferred<void>
   private changed = false
   // A read started on a previous listening connection cannot advance a cursor.
   private generation = 0
@@ -166,9 +168,11 @@ class Subscriptions {
     const attempt = new Attempt(source, receiver, holder, () => {
       group.delete(attempt)
       if (!group.size) this.byChannel.delete(source.channel)
+      if (!this.byChannel.size) this.retry?.resolve()
       this.channelsChanged()
     })
     group.add(attempt)
+    if (source.kind === 'room') this.retry?.resolve()
     this.channelsChanged()
     return attempt
   }
@@ -208,12 +212,12 @@ class Subscriptions {
     }
   }
 
-  async beforeSend(channels: Iterable<string>): Promise<void> {
+  pendingStarts(channels: Iterable<string>): Promise<void>[] {
     const pending = []
     for (const attempt of this.on(channels)) {
       if (attempt.isStarting()) pending.push(attempt.started.promise)
     }
-    await Promise.all(pending)
+    return pending
   }
 
   // Multiple notifications for a lane during one read need only one further read.
@@ -258,7 +262,16 @@ class Subscriptions {
           if (attempt.isStarting() && performance.now() >= attempt.deadline) attempt.end(error)
         }
         this.changed = true
-        if (this.byChannel.size) await sleep(outage.nextDelay())
+        // Leave time for LISTEN and the start read before the first new subscription expires.
+        const left = this.startDeadline(this.on()) - performance.now()
+        const delay = Math.min(outage.nextDelay(), Math.max(RETRY_DELAY_MIN_MS, left / 2))
+        if (!this.byChannel.size) break
+        this.retry = createDeferred()
+        // A worker with only a subscription needs a live timer until LISTEN reconnects.
+        const timer = setTimeout(this.retry.resolve, delay)
+        await this.retry.promise
+        clearTimeout(timer)
+        this.retry = undefined
       }
     }
     this.syncing = false

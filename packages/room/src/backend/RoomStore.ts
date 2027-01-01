@@ -1,188 +1,205 @@
-export { RoomStore, roomReads }
-export type { RoomReads }
+export { RoomStore }
 
-import { assertDriverOrdering, type BackendCall } from 'telefunc/__internal'
+import {
+  BackendError,
+  ChannelOverflowError,
+  NotRunError,
+  WaitingBytes,
+  assertDriverOrdering,
+  RETRY_DELAY_MIN_MS,
+  RETRY_DELAY_MAX_MS,
+  raceTimeout,
+} from 'telefunc/__internal'
 import type {
   CellsExchange,
-  CellsExchangeResult,
-  CheckIn,
-  CheckedIn,
   CommitOptions,
-  CommitResult,
   CommitTarget,
-  HeadExchangeResult,
   HeadExpectation,
   HeadNext,
   CommitKept,
   LaneId,
-  SteppedMessage,
-  JoinOperationOptions,
+  CellsBeside,
+  CellSelector,
+  RetainedOf,
   OperationArgs,
   OperationName,
   OperationOf,
   OperationResult,
-  OperationValue,
   RoomDriver,
+  StoreStep,
 } from './contract.js'
+import type { RoomPlane } from './RoomPlane.js'
+import { ROOM_HORIZON_MS } from '../server/common/constants.js'
 import { assert } from '../utils/assert.js'
 
-/** The driver's reads, as they are, with the orderings it reports checked. A read counts
- *  for nothing in a call's account: its failure is told at the call's close. */
-type RoomReads = Pick<
-  RoomDriver,
-  | 'readHead'
-  | 'readCells'
-  | 'readExpiringCells'
-  | 'readCellPages'
-  | 'listRetained'
-  | 'directoryGet'
-  | 'directoryList'
-  | 'directoryDue'
-  | 'readLaneOrder'
-  | 'readRetained'
->
-
-/** A `SteppedMessage`, whose step goes through the store it is given. */
-type MessageAfterStep<Done, Sent> = Omit<SteppedMessage<Done, Sent>, 'step'> & {
-  step: (store: RoomStore) => Promise<Done>
-}
-
-function roomReads(driver: RoomDriver): RoomReads {
+function roomReads(driver: RoomDriver, read: StoreStep) {
   return {
-    readHead: (roomId) => driver.readHead(roomId),
-    readCells: (roomId, inc, sel) => driver.readCells(roomId, inc, sel),
-    readExpiringCells: (roomId, inc, keys) => driver.readExpiringCells(roomId, inc, keys),
-    readCellPages: (roomId, inc, prefix, beside) => driver.readCellPages(roomId, inc, prefix, beside),
-    listRetained: (roomId, inc, of) => driver.listRetained(roomId, inc, of),
-    directoryGet: (roomId) => driver.directoryGet(roomId),
-    directoryList: (prefix, cursor) => driver.directoryList(prefix, cursor),
+    readHead: (roomId: string) => read(() => driver.readHead(roomId)),
+    readCells: (roomId: string, inc: string, sel: CellSelector) => read(() => driver.readCells(roomId, inc, sel)),
+    readExpiringCells: (roomId: string, inc: string, keys: readonly string[]) =>
+      read(() => driver.readExpiringCells(roomId, inc, keys)),
+    readCellPages: (roomId: string, inc: string, prefix: string, beside?: CellsBeside) =>
+      driver.readCellPages({ roomId, inc, prefix, beside }, read),
+    listRetained: (roomId: string, inc: string, of?: RetainedOf) => read(() => driver.listRetained(roomId, inc, of)),
+    directoryGet: (roomId: string) => read(() => driver.directoryGet(roomId)),
+    directoryList: (prefix: string, cursor?: string) => read(() => driver.directoryList(prefix, cursor)),
     directoryDue: () => driver.directoryDue(),
-    readLaneOrder: async (roomId, inc, lane) => {
-      const order = await driver.readLaneOrder(roomId, inc, lane)
+    readLaneOrder: async (roomId: string, inc: string, lane: LaneId) => {
+      const order = await read(() => driver.readLaneOrder(roomId, inc, lane))
       if (order !== null)
         assert(Number.isSafeInteger(order.seq) && order.seq > 0, 'A backend driver returned an invalid ordering')
       return order
     },
-    readRetained: async (roomId, inc, lane) => {
-      const retained = await driver.readRetained(roomId, inc, lane)
+    readRetained: async (roomId: string, inc: string, lane: LaneId) => {
+      const retained = await read(() => driver.readRetained(roomId, inc, lane))
       if (retained !== null) assertDriverOrdering(retained)
       return retained
     },
   }
 }
 
-/** The store a Room server step reaches: the driver's writes, with the head writes and
- *  the orderings checked, and its reads. A public call's store (`RoomPlane.call`)
- *  counts each write in the call's account as it is handed over; the store of work that
- *  tells no answer (`RoomPlane.direct`) has no account. A helper takes the store it is
- *  given: it can't tell which it has. */
 class RoomStore {
-  readonly reads: RoomReads
-  private readonly driver: RoomDriver
-  private readonly account: BackendCall | null
+  readonly reads
+  private hold?: () => () => void
 
-  constructor(driver: RoomDriver, reads: RoomReads, account: BackendCall | null = null) {
-    this.driver = driver
-    this.reads = reads
-    this.account = account
+  constructor(
+    private readonly driver: RoomDriver,
+    private readonly plane: RoomPlane,
+    private readonly until?: number,
+  ) {
+    this.reads = roomReads(driver, (step) => this.run('read', step))
   }
 
-  compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
-    assertHeadNextWellFormed(next)
-    return this.write(() => this.driver.compareExchangeHead(roomId, expected, next))
-  }
-
-  compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
-    assertCellsExchangeWellFormed(exchange)
-    return this.write(() => this.driver.compareExchangeCells(roomId, inc, exchange))
-  }
-
-  checkIn(roomId: string, inc: string, request: CheckIn): Promise<CheckedIn> {
-    return this.write(() => this.driver.checkIn(roomId, inc, request))
-  }
-
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
-    return this.write(async () => {
-      const result = await this.driver.commitLane(target, payload, opts)
-      if (result.kind === 'accepted') assertDriverOrdering(result)
-      return result
-    })
-  }
-
-  /** `RoomDriver.sendAfterStep()`: what it writes counts by itself. */
-  async sendAfterStep<Done, Sent>(roomId: string, message: MessageAfterStep<Done, Sent>): Promise<Sent> {
-    const { bytes, step, send } = message
-    if (this.driver.sendAfterStep !== undefined) {
-      return await this.driver.sendAfterStep(roomId, { bytes, step: () => step(this), send })
+  // Give a subscription at least one second to start after the final lookup.
+  async ready(promise: Promise<void>): Promise<void> {
+    let ms = ROOM_HORIZON_MS
+    if (this.until !== undefined) ms = Math.max(1000, Math.ceil(this.until - performance.now()))
+    try {
+      await raceTimeout(promise, ms, () => {
+        throw new BackendError({ code: 'unreachable', message: "The room's subscription couldn't reach the store." })
+      })
+    } catch (error) {
+      if (error instanceof NotRunError) throw new BackendError(error)
+      throw error
     }
-    const { forSteps } = this.driver
-    if (forSteps === undefined) return await send(await step(this))
-    return await send(await step(new RoomStore(forSteps, roomReads(forSteps), this.account)))
   }
 
-  /** The commit's size rule, asked before the call writes anything else: it writes
-   *  nothing, so it counts for nothing. */
+  async run<T>(kind: 'read' | 'write' | 'once', step: () => Promise<T>): Promise<T> {
+    const { driver, until } = this
+    let delay = RETRY_DELAY_MIN_MS
+    for (;;) {
+      try {
+        return await step()
+      } catch (cause) {
+        if (kind === 'once') throw driver.failure?.(cause, 'write') ?? cause
+        const error = driver.failure?.(cause, kind) ?? cause
+        if (until === undefined || !(error instanceof NotRunError)) throw error
+        if (error.code === 'denied' || error.code === 'failed') throw error
+        const left = until - performance.now()
+        if (left <= 0) throw error
+        const release = this.hold?.()
+        const ms = Math.min(left, delay + Math.random() * delay)
+        await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
+        release?.()
+        delay = Math.min(delay * 2, RETRY_DELAY_MAX_MS / 2)
+      }
+    }
+  }
+
+  // Prepare together, then start sends in order. Only a step waiting for the store counts its bytes.
+  async send<Done, Sent>(
+    room: string,
+    message: { bytes: () => number; step: () => Promise<Done>; send: (done: Done) => Promise<Sent> },
+  ): Promise<Sent> {
+    const { waitingBytes } = this.driver
+    if (!waitingBytes) return message.send(await message.step())
+    const { turns } = this.plane
+    // A private message can wait on the lease scan and the member read at once.
+    let sleepers = 0
+    let bytes = 0
+    this.hold = () => {
+      bytes ||= message.bytes() + WaitingBytes.overhead
+      if (!sleepers && !waitingBytes.tryHold(bytes))
+        throw new ChannelOverflowError('Waiting messages exceed config.broadcast.maxMemory. Await earlier sends.')
+      sleepers++
+      return () => {
+        sleepers--
+        if (!sleepers) waitingBytes.release(bytes)
+      }
+    }
+    const step = message.step()
+    const turn: Promise<void> = Promise.allSettled([step, turns.get(room)]).then(() => {
+      if (turns.get(room) === turn) turns.delete(room)
+    })
+    turns.set(room, turn)
+    const done = await step
+    await turn
+    this.hold = undefined
+    return message.send(done)
+  }
+
+  compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext) {
+    assertHeadNextWellFormed(next)
+    const exchange = () => this.driver.compareExchangeHead(roomId, expected, next)
+    if (expected.form === 'finalize') return this.run('once', exchange)
+    return this.run('write', exchange)
+  }
+
+  compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange) {
+    assertCellsExchangeWellFormed(exchange)
+    return this.run('write', () => this.driver.compareExchangeCells(roomId, inc, exchange))
+  }
+
+  checkIn(...args: Parameters<RoomDriver['checkIn']>) {
+    return this.run('write', () => this.driver.checkIn(...args))
+  }
+
+  // The transport can repeat a message with the same id. A second commit here would give it a new one.
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions) {
+    const result = await this.run('once', () => this.driver.commitLane(target, payload, opts, this.until))
+    if (result.kind === 'accepted') assertDriverOrdering(result)
+    return result
+  }
+
   assertCommittable(lane: LaneId, payload: Uint8Array, kept: CommitKept): void {
     this.driver.assertCommittable(lane, payload, kept)
   }
 
-  runOperation<N extends OperationName>(
+  async runOperation<N extends OperationName>(
     roomId: string,
     inc: string,
     operation: OperationOf<N>,
     args: OperationArgs[N],
-  ): Promise<OperationResult<OperationValue[N]>> {
-    return this.write(async () => checkedOperation(await this.driver.runOperation(roomId, inc, operation, args)))
+  ) {
+    const result = await this.run('write', () => this.driver.runOperation(roomId, inc, operation, args))
+    return checkedOperation(result)
   }
 
-  runJoin(
-    roomId: string,
-    inc: string,
-    join: OperationOf<'join'>,
-    args: OperationArgs['join'],
-    options: JoinOperationOptions,
-  ): Promise<OperationResult<OperationValue['join']>> {
-    return this.write(async () => checkedOperation(await this.driver.runJoin(roomId, inc, join, args, options)))
+  async runJoin(...args: Parameters<RoomDriver['runJoin']>) {
+    const result = await this.run('write', () => this.driver.runJoin(...args))
+    return checkedOperation(result)
   }
 
   dropIncarnation(roomId: string, inc: string): Promise<void> {
-    return this.write(() => this.driver.dropIncarnation(roomId, inc))
+    return this.driver.dropIncarnation(roomId, inc, (step) => this.run('write', step))
   }
 
   directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {
-    return this.write(() => this.driver.directoryPut(roomId, incTag, checkAt, minDelayMs))
+    return this.run('write', () => this.driver.directoryPut(roomId, incTag, checkAt, minDelayMs))
   }
 
   directoryDelete(roomId: string, version: string): Promise<void> {
-    return this.write(() => this.driver.directoryDelete(roomId, version))
-  }
-
-  /** The value of `work`, which runs on the store `shared` and may be shared with other
-   *  calls, once it settled. Where both stores count for a call, a write of `shared`'s
-   *  call counts as this call's, and this call's close waits for `work`. */
-  join<T>(shared: RoomStore, work: Promise<T>): Promise<T> {
-    if (this.account === null || shared.account === null) return work
-    return this.account.join(shared.account, work)
-  }
-
-  /** `step`, counted in the call's account where the store has one. */
-  private write<T>(step: () => Promise<T>): Promise<T> {
-    if (this.account === null) return step()
-    return this.account.write(step)
+    return this.run('write', () => this.driver.directoryDelete(roomId, version))
   }
 }
 
-/** Every cells exchange is checked here: a counted cell is counted once and
- *  isn't also written, which a driver's check of each count before the
- *  exchange's first write rests on. */
+// A driver checks counts before writing, so each counted cell must have just one change.
 function assertCellsExchangeWellFormed({ mutations, counts = [] }: CellsExchange): void {
   for (const [i, { key }] of counts.entries()) {
-    if (counts.findIndex((other) => other.key === key) < i) {
-      assert(false, `cells exchange: ${key} is counted twice`)
-    }
-    if (mutations.some((mutation) => mutation.key === key)) {
-      assert(false, `cells exchange: ${key} is both counted and written`)
-    }
+    const first = counts.findIndex((other) => other.key === key)
+    assert(first === i, `cells exchange: ${key} is counted twice`)
+    const written = mutations.some((mutation) => mutation.key === key)
+    assert(!written, `cells exchange: ${key} is both counted and written`)
   }
 }
 

@@ -7,6 +7,7 @@ export type {
   CellsExchange,
   CellsExchangeResult,
   CellSelector,
+  CellScan,
   CellSelection,
   CellsBeside,
   CellsRead,
@@ -46,7 +47,7 @@ export type {
   PresenceLane,
   RoomDriver,
   ServerSigns,
-  SteppedMessage,
+  StoreStep,
   RoomOperation,
   RoomHead,
   RoomPlaneKey,
@@ -54,11 +55,10 @@ export type {
   RoomSubscriptionSource,
 }
 
-import type { OrderedSends } from './OrderedSends.js'
 import type { PlannedOperations } from './PlannedOperations.js'
 import type { SignRounds } from './SignRounds.js'
 import type { reportLaneLost } from '../server/common/config.js'
-import type { OrderingInfo, PlaneKey, SubscriptionDriver } from 'telefunc/__internal'
+import type { OrderingInfo, PlaneKey, SubscriptionDriver, WaitingBytes } from 'telefunc/__internal'
 import type { OperationArgs, OperationName, OperationOf, OperationValue } from '../server/store/roomOperations.js'
 import type { isMessageLane, publishedBytes } from '../server/lanes/lanes.js'
 import { hasKey } from '../shared/hasKey.js'
@@ -85,7 +85,6 @@ type RoomPlaneKit = {
   DIRECTORY_PAGE_SIZE: number
   cellSelection: typeof cellSelection
   retainedSelection: typeof retainedSelection
-  OrderedSends: typeof OrderedSends
   PlannedOperations: typeof PlannedOperations
   SignRounds: typeof SignRounds
   OPERATION_COMMIT_LANE: LaneId
@@ -185,6 +184,7 @@ type CellMutation = { key: string; bytes: Uint8Array | null; lapsesInMs?: number
  *  turn: a reference the driver follows without decoding a cell. */
 type CellsBeside = { of: string; reference: string; target: string }
 
+type CellScan = { roomId: string; inc: string; prefix: string; beside?: CellsBeside }
 type CellSelector = ({ keys: string[] } | { prefix: string }) & { beside?: CellsBeside }
 type CellSelection = ({ kind: 'keys'; keys: string[] } | { kind: 'prefix'; prefix: string }) & {
   beside: CellsBeside | undefined
@@ -363,7 +363,7 @@ type JoinOperationOptions = OperationOptions & {
   /** The member's inbox, which delivers before the join applies: a member's join is
    *  visible only once its private messages reach it. Cloudflare registers the
    *  inbox in the join's own transaction. */
-  inbox: { member: string; ready: Promise<void> }
+  inbox: { member: string; ready: () => Promise<void> }
 }
 
 /** An operation that ran: its plan's value, each counted counter as it left it, and its commit. */
@@ -397,12 +397,7 @@ type ServerSigns = {
   watch(server: string, gone: () => void): () => void
 }
 
-/** `bytes`: what it counts as while it waits. `step` can run more than once, `send` runs once. */
-type SteppedMessage<Done, Sent> = {
-  bytes: () => number
-  step: () => Promise<Done>
-  send: (done: Done) => Promise<Sent>
-}
+type StoreStep = <T>(step: () => Promise<T>) => Promise<T>
 
 /** What a backend implements for Room: durable heads, cells, lanes and retained frames,
  *  and lane subscriptions. `ARCHITECTURE.md`, "Implementing a backend", says which of its
@@ -415,6 +410,10 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** How often a server with a room open checks in, which renews its lease and repairs what
    *  it missed: 30 s where the backend doesn't say. */
   readonly checkInMs?: number
+  // Only the in-memory store has no connection to wait for.
+  readonly waitingBytes?: WaitingBytes
+  /** A failure the store reports outside its usual replies. */
+  failure?(error: unknown, kind: 'read' | 'write'): unknown
   /** This server's name, which its leases and its demand carry, undefined where it can't
    *  host. It holds no `:`, which separates the parts of a cell's key. */
   serverName?(): string | undefined
@@ -439,7 +438,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
    *    every key returned before the write. Any other key written or removed
    *    during the read may or may not come.
    *  - A `stale-incarnation` page is the last. */
-  readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncIterable<CellsRead>
+  readCellPages(scan: CellScan, read: StoreStep): AsyncIterable<CellsRead>
   compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult>
   /** Runs `operation`'s plan while `inc` is open, and applies the writes
    *  of the run it validates:
@@ -470,14 +469,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
     options: JoinOperationOptions,
   ): Promise<OperationResult<OperationValue['join']>>
   /** Keeps `payload` past the call only as a copy: the caller reuses its bytes. */
-  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult>
-  /** A message whose call has a step in the room before its commit: the commits start in the order
-   *  of the calls. Where the store can be away for a moment, a step that didn't run for it runs
-   *  again once it is back, as the commit then does. */
-  sendAfterStep?<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent>
-  /** For a backend without `sendAfterStep()` whose calls keep their order: itself as a message's
-   *  step calls it, where each call that finds the store away waits for it and goes again. */
-  readonly forSteps?: RoomDriver
+  commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number): Promise<CommitResult>
   /** Hands `payload` to the subscribers of `inc`'s presence lane while `inc` is
    *  open. Presence changes no Room state and creates no retained frame or replay
    *  history. The transport may temporarily store a copy for live delivery.
@@ -499,7 +491,7 @@ type RoomDriver = SubscriptionDriver<RoomSubscriptionSource> & {
   /** Drops what incarnation `inc` left, which its caller read as one no
    *  head names, and nothing while the live head names it: the caller's
    *  read may come before a turn that named it. */
-  dropIncarnation(roomId: string, inc: string): Promise<void>
+  dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void>
   /** Lists `roomId` under `incTag` at a new version, due at `checkAt` (authority ms)
    *  and no sooner than `minDelayMs` from the authority's now; an entry due at Infinity
    *  is never due. Where the heads are the listing (memory), it only schedules the

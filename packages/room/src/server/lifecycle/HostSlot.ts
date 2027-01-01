@@ -1,6 +1,7 @@
 export { HostSlot }
 export type { HostSlotOptions }
 
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { HostTurn } from '../../shared/protocol.js'
 import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
@@ -47,8 +48,8 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
   protected abstract newRun(): Run
   /** The record once the store was asked to give `run` the slot, also where another server
    *  hosts: one whose claim is `gone` doesn't count. */
-  protected abstract takeFor(run: Run, gone: string | null): Promise<Turn>
-  protected abstract releaseClaim(claim: string): Promise<Turn | null>
+  protected abstract takeFor(store: RoomStore, run: Run, gone: string | null): Promise<Turn>
+  protected abstract releaseClaim(store: RoomStore, claim: string): Promise<Turn | null>
   /** `record` is newer than `before`, which this server knew. */
   protected abstract heard(record: Turn, before: Turn | null): void
   /** `run` holds the slot. */
@@ -119,16 +120,20 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     this.watched = { server, stop }
   }
 
-  protected take(gone: string | null): Promise<void> {
-    this.taking ??= this.takeOnce(gone)
-    return this.taking
+  protected take(gone: string | null, store = getRoomPlane().direct): Promise<void> {
+    return store.run('write', async () => {
+      if (this.taking) return this.taking
+      if (this.run || !this.standsBy || this.replica.model.closed) return
+      this.taking = this.takeOnce(store, gone)
+      return this.taking
+    })
   }
 
-  private async takeOnce(gone: string | null): Promise<void> {
+  private async takeOnce(store: RoomStore, gone: string | null): Promise<void> {
     const run = this.newRun()
     this.claim = run.claim
     try {
-      this.hear(await this.takeFor(run, gone))
+      this.hear(await this.takeFor(store, run, gone))
       if (!this.replica.model.closed && this.record?.holder?.claim === run.claim) {
         this.run = run
         this.hideSign = getRoomPlane().signs?.show()
@@ -146,11 +151,11 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
 
   /** Releases the slot where the store still names a run of this one, which runs nothing.
    *  Another slot of this server may hold it by now, under the same lease. */
-  async letGo(): Promise<void> {
+  async letGo(store = getRoomPlane().direct): Promise<void> {
     const claim = this.record?.holder?.claim
     if (claim === undefined || claim !== this.claim) return
     try {
-      this.told(await this.releaseClaim(claim))
+      this.told(await this.releaseClaim(store, claim))
     } catch (error) {
       this.onFailed()
       throw error

@@ -4,6 +4,8 @@ export {
   isOverloaded,
   isAnswer,
   isAway,
+  contextEnded,
+  notConnected,
   carriedError,
   restoredError,
   CallNotSent,
@@ -15,11 +17,9 @@ import { hasProp } from '../../../utils/hasProp.js'
 
 /** As Cloudflare's error-handling page shows: 3 attempts, the waits between
  *  them drawn as `100 ms × random × 2^n`. */
-const TRANSIENT_ATTEMPTS = 3
-const TRANSIENT_BACKOFF_BASE_MS = 100
-/** Cloudflare's runtime starts none of a call's own retries more than 10 s after the
- *  call. A retry of ours starts none later either, from the first attempt; an overload
- *  pause lasts as long. */
+const LONGEST_PAUSE_MS = 200
+const TRANSIENT_BACKOFF_MS = [100, LONGEST_PAUSE_MS]
+// An RPC retry window and an overload pause both last ten seconds.
 const CLOUDFLARE_RETRY_WINDOW_MS = 10_000
 
 /** The properties Workers RPC marks an error it threw across with, which a copy of the
@@ -36,9 +36,9 @@ type ErrorMarks = {
 type CarriedError = { error: unknown; marks: ErrorMarks }
 
 /** A call that was never sent: its caller had stopped wanting it, its deadline had
- *  passed, or its target was paused for the overload that is its `cause`. */
+ *  passed, its target was paused for overload, or the connection never opened. */
 class CallNotSent extends Error {
-  readonly reason: 'unwanted' | 'past its deadline' | 'paused'
+  readonly reason: 'unwanted' | 'past its deadline' | 'paused' | 'not connected'
   constructor(target: string, reason: CallNotSent['reason'], cause?: unknown) {
     const message = `A call to the Durable Object '${target}' was not sent: ${reason}`
     if (cause === undefined) super(message, {})
@@ -62,10 +62,11 @@ class TransientRetry {
   private lastError: unknown = undefined
   private expired = false
 
-  /** Makes an attempt's call, where it is made: one that would start past the window
-   *  isn't, and rejects with the last failure. */
+  constructor(private readonly stillStarting?: () => boolean) {}
+
+  // A room waiting for a new subscription has its own deadline.
   attempt<T>(call: () => Promise<T>): Promise<T> {
-    if (this.failures === 0 || Date.now() < this.deadline) {
+    if (this.failures === 0 || Date.now() < this.deadline || this.stillStarting?.()) {
       return call()
     }
     this.expired = true
@@ -80,14 +81,17 @@ class TransientRetry {
     return error.cause ?? this.lastError ?? error
   }
 
-  /** How long to wait before the next attempt after an attempt failed with `error`;
-   *  `null` where none is made: a failure Cloudflare marks `.overloaded`, or doesn't mark
-   *  `.retryable`, the last attempt, or past the window. */
+  // A waiting room can also retry a socket whose object restarted. Overload always pauses it.
   delayAfter(error: unknown): number | null {
     this.failures++
     this.lastError = error
-    if (this.expired || !isRetryable(error) || this.failures >= TRANSIENT_ATTEMPTS) return null
-    return TRANSIENT_BACKOFF_BASE_MS * Math.random() * 2 ** (this.failures - 1)
+    if (this.expired || isOverloaded(error)) return null
+    const waiting = this.stillStarting?.()
+    if (!isRetryable(error) && !(waiting && isAway(error))) return null
+    const pause = TRANSIENT_BACKOFF_MS[this.failures - 1]
+    if (pause !== undefined) return pause * Math.random()
+    if (waiting) return LONGEST_PAUSE_MS
+    return null
   }
 }
 
@@ -102,9 +106,20 @@ function isOverloaded(error: unknown): boolean {
   return hasProp(error, 'overloaded', 'boolean') && error.overloaded
 }
 
+// workerd refuses a callback before entering its object when that object's context is gone.
+function contextEnded(error: unknown): boolean {
+  const message = 'The execution context which hosts this callback is no longer running.'
+  return error instanceof Error && error.message === message && !('remote' in error && error.remote)
+}
+
+function notConnected(target: string, error: unknown): unknown {
+  if (isAway(error)) return new CallNotSent(target, 'not connected', error)
+  return error
+}
+
 /** Whether a call failed as its object was away: it started again, can't be reached or doesn't answer. */
 function isAway(error: unknown): boolean {
-  if (isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
+  if (contextEnded(error) || isRetryable(error) || isOverloaded(error) || error instanceof CallTimedOut) return true
   return hasProp(error, 'durableObjectReset', 'boolean') && error.durableObjectReset
 }
 

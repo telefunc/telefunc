@@ -24,4 +24,6 @@ Call `installRedis()` in your server entry before using Broadcast or Room. Pass 
 
 > Use `maxmemory-policy noeviction` for Room state and [sticky sessions](https://telefunc.com/stream/scale) for browser connections.
 
+Room calls wait up to [`reconnectTimeout`](https://telefunc.com/broadcast-config) for Redis to come back.
+
 For [Redis Cluster](https://telefunc.com/redis#redis-cluster) and [Sentinel](https://telefunc.com/redis#redis-sentinel), see [telefunc.com/redis](https://telefunc.com/redis).

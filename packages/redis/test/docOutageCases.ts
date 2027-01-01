@@ -56,7 +56,8 @@ async function openAtPage(admin: App, id: string, name: string) {
 
 /** Does `work` while this server can't reach the store, once the other server has the doc open. */
 async function whileCutOff(at: Row, id: string, work: (reports: string[]) => Promise<void>): Promise<void> {
-  await vi.waitFor(async () => expect(await at.admin.exists(`opened:${id}`)).toBe(1), 10_000)
+  // The other Node process starts cold. Its unused-doc clock begins only after it opens the document.
+  await vi.waitFor(async () => expect(await at.admin.exists(`opened:${id}`)).toBe(1), 30_000)
   const reports: string[] = []
   vi.spyOn(console, 'error').mockImplementation((error) => void reports.push(String(error)))
   at.to('')

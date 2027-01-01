@@ -4,13 +4,14 @@ import type {
   CellCounter,
   CellsExchange,
   CellsExchangeResult,
+  CellScan,
   CellsBeside,
   CellsRead,
+  StoreStep,
   CheckIn,
   CheckedIn,
   CommitAccepted,
   CommitOptions,
-  CommitResult,
   CommitTarget,
   DirectoryEntry,
   DirectoryPage,
@@ -34,7 +35,6 @@ import type {
   RoomPlaneKit,
   RoomSubscriptionSource,
   StaleIncarnation,
-  SteppedMessage,
 } from '@telefunc/room/backend'
 import type { BackendReceiver, DriverAttempt } from 'telefunc/__internal'
 import type { PostgresBackend } from './PostgresBackend.js'
@@ -75,16 +75,16 @@ class PostgresRoomDriver implements RoomDriver {
   readonly checkInMs = 10_000
   readonly maxMessageBytes = MAX_BYTES
   readonly signs: NonNullable<RoomDriver['signs']>
+  readonly waitingBytes
   private readonly operations
   private readonly connection
-  private readonly stepped
 
   constructor(
     private readonly backend: PostgresBackend,
     private readonly kit: RoomPlaneKit,
   ) {
+    this.waitingBytes = backend.sends.waitingBytes
     this.connection = backend.connection
-    this.stepped = new kit.OrderedSends()
     this.operations = new kit.PlannedOperations(this, this.apply.bind(this))
     this.signs = new kit.SignRounds(({ own, signMs, servers }) => this.signRound(own, signMs, servers))
   }
@@ -134,7 +134,7 @@ class PostgresRoomDriver implements RoomDriver {
     >(
       'select telefunc.exchange_head($1, $2::text::jsonb, $3::text::jsonb, $4) as value',
       [room, JSON.stringify(expected), JSON.stringify({ ...next, head }), route],
-      true,
+      'call',
     )
     if (result.kind === 'conflict') return { kind: 'conflict', current: result.current && headOf(result.current) }
     if (next.ttlMs !== undefined) this.connection.collectLater(next.ttlMs)
@@ -146,7 +146,7 @@ class PostgresRoomDriver implements RoomDriver {
     const result = await this.connection.query<(Checked & { kind: 'checked-in' }) | StaleIncarnation>(
       'select telefunc.check_in($1, $2, $3::text::jsonb) as value',
       [encodeURIComponent(roomId), inc, JSON.stringify({ ...request, keep })],
-      true,
+      'call',
     )
     if (result.kind === 'stale-incarnation') return result
     const cells = new Map(result.cells.map(([key, bytes]) => [key, decode(bytes)]))
@@ -192,11 +192,11 @@ class PostgresRoomDriver implements RoomDriver {
     return read
   }
 
-  async *readCellPages(roomId: string, inc: string, prefix: string, beside?: CellsBeside): AsyncGenerator<CellsRead> {
+  async *readCellPages({ roomId, inc, prefix, beside }: CellScan, read: StoreStep): AsyncGenerator<CellsRead> {
     const limit = this.kit.CELL_PAGE_SIZE
     let after: string | undefined
     do {
-      const page = await this.readCells(roomId, inc, { prefix, beside, after, limit })
+      const page = await read(() => this.readCells(roomId, inc, { prefix, beside, after, limit }))
       yield page
       if (page.kind !== 'read' || page.cells.size < limit) return
       after = [...page.cells.keys()].at(-1)
@@ -246,7 +246,7 @@ class PostgresRoomDriver implements RoomDriver {
     return this.backend.subscriptions.handoff(
       route.name,
       async (token) => {
-        await this.backend.subscriptions.beforeSend(route.channels)
+        await Promise.all(this.backend.subscriptions.pendingStarts(route.channels))
         return this.change(roomId, inc, { ...plan, commit: { ...frame, token } })
       },
       (result) => {
@@ -260,22 +260,22 @@ class PostgresRoomDriver implements RoomDriver {
     const result = await this.connection.query<Result>(
       'select telefunc.apply($1, $2, $3::text::jsonb) as value',
       [encodeURIComponent(roomId), inc, JSON.stringify({ ...plan, mutations })],
-      true,
+      'call',
     )
     if (result.kind !== 'done') return result
     this.connection.collectLater()
     return { ...result, counters: new Map(Object.entries(result.counters)) }
   }
 
-  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> {
+  async commitLane(target: CommitTarget, payload: Uint8Array, opts?: CommitOptions, until?: number) {
     const route = this.route(target, opts)
     const reliable = this.kit.isMessageLane(target.lane) && !opts?.lossy
     if (target.lane.kind !== 'inbox' && target.lane.kind !== 'control') {
-      return this.backend.sends.send(route, payload, reliable)
+      return this.backend.sends.send(route, payload, reliable, until)
     }
     return this.backend.subscriptions.handoff(
       route.name,
-      (token) => this.backend.sends.send({ ...route, token }, payload, reliable),
+      (token) => this.backend.sends.send({ ...route, token }, payload, reliable, until),
       (result) => {
         if (result.kind === 'accepted') return result
       },
@@ -289,10 +289,6 @@ class PostgresRoomDriver implements RoomDriver {
   async relay(roomId: string, inc: string, payload: Uint8Array): Promise<void> {
     const route = this.route({ roomId, inc, lane: { kind: 'presence' } }, { lossy: true })
     await this.backend.sends.send(route, payload, false)
-  }
-
-  sendAfterStep<Done, Sent>(roomId: string, message: SteppedMessage<Done, Sent>): Promise<Sent> {
-    return this.stepped.send(roomId, this.backend.sends.step(message), message)
   }
 
   subscribe(source: RoomSubscriptionSource, receiver: BackendReceiver, holder: string): DriverAttempt {
@@ -353,9 +349,10 @@ class PostgresRoomDriver implements RoomDriver {
     return keys.map(this.kit.decodeLaneKey)
   }
 
-  async dropIncarnation(roomId: string, inc: string): Promise<void> {
+  async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
     const room = encodeURIComponent(roomId)
-    await this.connection.execute('select telefunc.drop_incarnation($1, $2, $3)', [room, inc, endChannel(room, inc)])
+    const args = [room, inc, endChannel(room, inc)]
+    await step(() => this.connection.execute('select telefunc.drop_incarnation($1, $2, $3)', args))
   }
 
   async directoryPut(roomId: string, incTag: string, checkAt: number, minDelayMs: number): Promise<void> {

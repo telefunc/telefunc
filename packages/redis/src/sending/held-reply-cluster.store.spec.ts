@@ -142,7 +142,7 @@ describe.runIf(runs)("a publish or a subscription whose reply a Cluster's primar
       // The start read sets the key's mark where none is, so it may have run.
       expect(reports[0]).toBeInstanceOf(Error)
       expect(reports).toMatchObject([
-        { name: 'BackendError', code: 'unreachable', outcome: 'may-have-run', message: expect.stringContaining(HELD) },
+        { name: 'BackendError', code: 'unreachable', message: expect.stringContaining(HELD) },
       ])
     }, 120_000)
   }

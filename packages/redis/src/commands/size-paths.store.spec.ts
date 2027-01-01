@@ -5,15 +5,12 @@ import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { BackendError } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import {
   cellSelection,
   getRoomPlane,
-  type CommitOptions,
   type CommitResult,
-  type CommitTarget,
   type OperationResult,
   type OperationArgs,
   type OperationName,
@@ -36,7 +33,7 @@ const LARGE = 'x'.repeat(29 * 1024 * 1024)
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  return { name: error.name, outcome: error instanceof BackendError ? error.outcome : 'none' }
+  return { name: error.name }
 }
 
 async function valuesKey(admin: Redis, id: string): Promise<string> {
@@ -76,54 +73,47 @@ async function acknowledged(
   const bob = await room.join({ meta: { name: 'bob' } })
   alice.listen(reply)
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const { direct } = getRoomPlane()
-  const commit = direct.commitLane.bind(direct)
+  const { commitLane } = RedisRoomDriver.prototype
   const frameHeld = Promise.withResolvers<void>()
   const carried = Promise.withResolvers<{ bytes: string; settled: unknown }>()
   let sender: unknown = 'pending'
   const settledSender = () => until(async () => sender !== 'pending', 30_000)
-  vi.spyOn(direct, 'commitLane').mockImplementation(
-    async (target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> => {
-      if (target.lane.kind !== 'inbox' || target.lane.member !== bob.id) return commit(target, payload, opts)
-      const bytes = Buffer.from(payload).toString()
-      if (frame === 'lost') {
-        carried.resolve({ bytes, settled: 'lost' })
-        return { kind: 'stale-cell', key: 'the row lost the frame' }
-      }
-      await frameHeld.promise
-      return commit(target, payload, opts).then(
-        (result) => {
-          carried.resolve({ bytes, settled: result.kind === 'accepted' ? 'committed' : result.kind })
-          return result
-        },
-        (error: unknown) => {
-          carried.resolve({ bytes, settled: told(error) })
-          throw error
-        },
-      )
-    },
-  )
-  if (sendFails) {
-    // The DM's own commit goes through the call's store, which reaches the driver.
-    const driverCommit = RedisRoomDriver.prototype.commitLane
-    vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
-      this: RedisRoomDriver,
-      target: CommitTarget,
-      payload: Uint8Array,
-      opts?: CommitOptions,
-    ): Promise<CommitResult> {
-      const committed = await driverCommit.call(this, target, payload, opts)
-      if (target.lane.kind !== 'inbox' || target.lane.member !== alice.id || committed.kind !== 'accepted')
-        return committed
-      // Fails once the reply's frame was committed.
+  vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
+    this: RedisRoomDriver,
+    ...args: Parameters<RedisRoomDriver['commitLane']>
+  ): Promise<CommitResult> {
+    const [target, payload] = args
+    if (target.lane.kind !== 'inbox' || target.lane.member !== bob.id) {
+      const committed = await commitLane.call(this, ...args)
+      if (!sendFails || target.lane.kind !== 'inbox' || target.lane.member !== alice.id) return committed
+      if (committed.kind !== 'accepted') return committed
       await carried.promise
       await sleep(200)
       throw new Error('Test: the send fails after its reply')
-    })
-  }
-  const run = direct.runOperation.bind(direct)
+    }
+    const bytes = Buffer.from(payload).toString()
+    if (frame === 'lost') {
+      carried.resolve({ bytes, settled: 'lost' })
+      return { kind: 'stale-cell', key: 'the row lost the frame' }
+    }
+    await frameHeld.promise
+    return commitLane.call(this, ...args).then(
+      (result) => {
+        let settled = 'committed'
+        if (result.kind !== 'accepted') settled = result.kind
+        carried.resolve({ bytes, settled })
+        return result
+      },
+      (error: unknown) => {
+        carried.resolve({ bytes, settled: told(error) })
+        throw error
+      },
+    )
+  })
+  const run = RedisRoomDriver.prototype.runOperation
   const storeHeld = Promise.withResolvers<void>()
-  vi.spyOn(direct, 'runOperation').mockImplementation(async function <N extends OperationName>(
+  vi.spyOn(RedisRoomDriver.prototype, 'runOperation').mockImplementation(async function <N extends OperationName>(
+    this: RedisRoomDriver,
     roomId: string,
     inc: string,
     operation: OperationOf<N>,
@@ -133,12 +123,12 @@ async function acknowledged(
       await beforeStore?.({ id, sender: bob.id })
       if (store !== 'at once') await storeHeld.promise
     }
-    return run(roomId, inc, operation, args)
+    return run.bind(this)(roomId, inc, operation, args)
   })
-  const { reads } = direct
-  const read = reads.readCells.bind(reads)
-  vi.spyOn(reads, 'readCells').mockImplementation(async (roomId, inc, sel) => {
-    const cells = await read(roomId, inc, sel)
+  const { readCells } = RedisRoomDriver.prototype
+  vi.spyOn(RedisRoomDriver.prototype, 'readCells').mockImplementation(async function (this: RedisRoomDriver, ...args) {
+    const cells = await readCells.apply(this, args)
+    const [, , sel] = args
     const selection = cellSelection(sel)
     const isTimeoutRead = selection.kind === 'keys' && selection.keys.some((key) => key.startsWith(`ack:${bob.id}:`))
     if (isTimeoutRead && store === 'during the timeout read') {
@@ -193,18 +183,20 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
   vi.spyOn(console, 'error').mockImplementation(() => {})
   // A first DM, so bob's inbox has a seq of its own to skip past.
   await alice.send(bob.id, 'before')
-  const { direct } = getRoomPlane()
-  const commit = direct.commitLane.bind(direct)
-  vi.spyOn(direct, 'commitLane').mockImplementation(
-    async (target: CommitTarget, payload: Uint8Array, opts?: CommitOptions): Promise<CommitResult> => {
-      const isReply =
-        target.lane.kind === 'inbox' &&
-        target.lane.member === bob.id &&
-        Buffer.from(payload.subarray(0, 16)).toString() === '{"__r":"dm-ack",'
-      return isReply ? { kind: 'stale-cell', key: 'the row lost the frame' } : commit(target, payload, opts)
-    },
-  )
-  const { reads } = direct
+  const { commitLane } = RedisRoomDriver.prototype
+  vi.spyOn(RedisRoomDriver.prototype, 'commitLane').mockImplementation(async function (
+    this: RedisRoomDriver,
+    ...args: Parameters<RedisRoomDriver['commitLane']>
+  ): Promise<CommitResult> {
+    const [target, payload] = args
+    const isReply =
+      target.lane.kind === 'inbox' &&
+      target.lane.member === bob.id &&
+      Buffer.from(payload.subarray(0, 16)).toString() === '{"__r":"dm-ack",'
+    if (isReply) return { kind: 'stale-cell', key: 'the row lost the frame' }
+    return commitLane.call(this, ...args)
+  })
+  const { reads } = getRoomPlane().direct
   const pages = reads.readCellPages.bind(reads)
   let repliesRead = false
   vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix, beside) => {
@@ -269,7 +261,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
         storedBelowCeiling: true,
         frame: 'committed',
         beforeTimeout: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -283,7 +275,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
       expect({ storedIsFrame: stored === frame.bytes, timedOut: waited >= 60_000, sender }).toEqual({
         storedIsFrame: true,
         timedOut: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -297,7 +289,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
 
       expect({ timedOut: waited >= 60_000, sender }).toEqual({
         timedOut: true,
-        sender: { name: 'RoomError', outcome: 'none', message: expect.stringContaining('Timed out') },
+        sender: { name: 'RoomError', message: expect.stringContaining('Timed out') },
       })
     }, 180_000)
 
@@ -312,7 +304,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
       expect({ frame: frame.settled, timedOut: waited >= 60_000, sender }).toEqual({
         frame: 'committed',
         timedOut: true,
-        sender: { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) },
+        sender: { name: 'ChannelOverflowError', message: expect.any(String) },
       })
     }, 180_000)
 
@@ -334,7 +326,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
         })
         admin.disconnect()
 
-        expect({ sender, left }).toEqual({ sender: { name: 'RoomError', outcome: 'none', message }, left: false })
+        expect({ sender, left }).toEqual({ sender: { name: 'RoomError', message }, left: false })
       }, 180_000)
     }
 
@@ -348,7 +340,7 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
 
       expect({ frame: frame.settled, sender, left }).toEqual({
         frame: 'committed',
-        sender: { name: 'Error', outcome: 'none', message: 'Test: the send fails after its reply' },
+        sender: { name: 'Error', message: 'Test: the send fails after its reply' },
         left: false,
       })
     }, 180_000)
@@ -361,9 +353,9 @@ describe.runIf(runs)("a DM's acknowledged reply from a server recipient, over th
           () => {
             throw new Error('Test: the listener refuses')
           },
-          { name: 'RoomError', outcome: 'none', message: expect.not.stringContaining('Timed out') },
+          { name: 'RoomError', message: expect.not.stringContaining('Timed out') },
         ],
-        ['an overflow', () => LARGE, { name: 'ChannelOverflowError', outcome: 'none', message: expect.any(String) }],
+        ['an overflow', () => LARGE, { name: 'ChannelOverflowError', message: expect.any(String) }],
       ] as const
     ).entries()) {
       it(`${store.name}: ${arm}, its frame lost: a later frame in the sender's inbox settles it from the store`, async () => {
@@ -397,13 +389,16 @@ async function removedMeanwhile(
   const hidden = await Room.join(id, { identity: 'u1', hidden: true })
   const reason = 'r'.repeat(CEILING - leaveRecordBytes(visible.id, '', false))
   const values = await valuesKey(admin, id)
-  const { reads } = getRoomPlane().direct
-  const pages = reads.readCellPages.bind(reads)
+  const { readCellPages } = RedisRoomDriver.prototype
   // The lookup's last reads are each tab's meta pages: once both ended, `meanwhile` runs, then the lookup returns.
   const metaRead = new Set<string>()
   let ran = false
-  vi.spyOn(reads, 'readCellPages').mockImplementation(async function* (roomId, inc, prefix) {
-    yield* pages(roomId, inc, prefix)
+  vi.spyOn(RedisRoomDriver.prototype, 'readCellPages').mockImplementation(async function* (
+    this: RedisRoomDriver,
+    ...args
+  ) {
+    yield* readCellPages.apply(this, args)
+    const { prefix } = args[0]
     const tab = [visible.id, hidden.id].find((tabId) => prefix.endsWith(`${tabId}:`))
     if (tab === undefined) return
     metaRead.add(tab)
@@ -454,7 +449,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect({ sizes, refused, kept, changed }).toEqual({
         sizes: { visible: 0, hidden: 14 },
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
         kept: { visible: true, hidden: true },
         changed: [],
       })
@@ -469,7 +464,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect(result).toEqual({
         ran: true,
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
         kept: { visible: true, hidden: false },
       })
     }, 180_000)
@@ -481,7 +476,7 @@ describe.runIf(runs)('a removal by identity of a visible and a hidden tab', () =
 
       expect({ ran: result.ran, refused: result.refused }).toEqual({
         ran: true,
-        refused: { name: 'ChannelOverflowError', outcome: 'none' },
+        refused: { name: 'ChannelOverflowError' },
       })
     }, 180_000)
   }

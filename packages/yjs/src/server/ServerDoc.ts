@@ -72,7 +72,13 @@ class ServerDoc {
 
   /** Before the doc closes: throws where it can't be saved. */
   private async save(): Promise<void> {
-    await this.opening
+    try {
+      await this.opening
+    } catch (error) {
+      // A load that failed before anyone edited the doc leaves nothing to save.
+      if (this.edits.length || this.keptEdit || this.storage?.isBusy) throw error
+      return
+    }
     await this.keptEdit
     this.flush()
     await this.storage?.trySave()
