@@ -14,9 +14,9 @@ If your server loses its connection to the store, room calls wait up to <Link hr
 |---|---|
 | `Room.create(id, options?)` | Create a room. Throws if it exists. |
 | `Room.get(id, { tail? }?)` | Get a room by ID, or `null` if it doesn't exist. |
-| `Room.getOrCreate(id, { ...options, tail? }?)` | Get a room, or create it. |
+| `Room.getOrCreate(id, options?)` | Get a room, or create it. Also takes `tail`. |
 | `Room.allow(room, permissions)` | Set <Link href="#room-allow-permissions">what the page may do</Link> and `onAfter*()` hooks, once per returned room handle. |
-| `Room.join(room, { meta?, selfDelivery?, identity?, hidden?, unique? }?)` | Join a room from the server, without getting the room first. A page you return the participant to can listen, reply and leave. |
+| `Room.join(room, options?)` | Join without getting the room first, with the options of <Link href="#room">`room.join()`</Link>. A page you return the participant to can listen, reply and leave. |
 | `Room.host(room, run)` | Run `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the remote participant. |
 | `Room.list({ prefix? }?)` | List open rooms as `{ id, meta, count, isEmpty }`. |
 | `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replace / update the room's `meta`. |
@@ -35,7 +35,7 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | Method | Description |
 |---|---|
 | `join({ meta?, selfDelivery? }?)` | Returns your participant. Set `selfDelivery: false` to skip your own publishes. |
-| `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user ID, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
+| `join({ identity?, hidden?, unique? })` | Server-side: join with a user ID, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
 | `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`. The callback gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |
@@ -65,8 +65,8 @@ The room stays current in the browser while connected. On the server, it stays c
 
 | Method | Description |
 |---|---|
-| `publish(message, { track?, lossy?, retain? }?)` | Send to everyone. With `lossy: true`, name a track. |
-| `publishBinary(data, { track?, meta?, retain?, lossy? }?)` | Send binary to everyone. Without `track`, on the track `'main'`. |
+| `publish(message, options?)` | Send to everyone, with these <Link href="#message-options">options</Link>. |
+| `publishBinary(data, options?)` | Send binary to everyone. Also takes `meta` for the frame. Without `track`, on the track `'main'`. |
 | `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
 | `listen(cb)` | Receive private messages with `cb(message, { from })`. Return a value to reply or `undefined` to listen without replying. |
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
@@ -117,8 +117,8 @@ The hooks run for your server's participants too:
 | Hook | Description |
 |---|---|
 | `onAfterJoin(member, { joinedAt })` | After a join. |
-| `onAfterPublish(from, message, { seq, timestamp, track })` | After a message or a binary frame to everyone. |
-| `onAfterSend(from, to, message, { seq, timestamp })` | After a private message. |
+| `onAfterPublish(from, message, info)` | After a message or a binary frame to everyone. `info` is `{ seq, timestamp, track }`. |
+| `onAfterSend(from, to, message, info)` | After a private message. `info` is `{ seq, timestamp }`. |
 
 ## Message options
 

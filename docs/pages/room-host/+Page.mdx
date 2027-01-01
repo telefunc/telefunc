@@ -57,7 +57,7 @@ onKeyPress((key) => me.send(host.id, { key }))
 
 ## When a server stops
 
-Another server that called `Room.host()` takes over, with the same `host.id` and `host.meta`. To hand over before a deploy, call `host.leave()`.
+Another server that called `Room.host()` takes over, with the same `host.id` and `host.meta`. To hand over before a deploy, call `host.leave()` in `runGame()`.
 
 ## Bots
 

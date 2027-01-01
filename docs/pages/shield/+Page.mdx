@@ -167,6 +167,8 @@ type Todo = shield.infer<typeof Todo> // { text: string; image: File }
 
 A plain schema such as `{ field: T }` leaves out undeclared fields. With `t.or()`, you get the fields of every matching alternative. A schema library applies its own rules for extra fields.
 
+To type a callback, use Zod: `z.custom<(text: string) => void>((value) => typeof value === 'function')`.
+
 ## See also
 
 - <Link href="/validation" />

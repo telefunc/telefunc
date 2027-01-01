@@ -91,11 +91,15 @@ render(todos) // Buy milk, Buy bread
 
 ## Follow the other guides{#guides}
 
+<div className="renamed">
+
 | In a guide | In your app |
 |---|---|
 | Export `onLoad` from `TodoList.telefunc.ts` | Add `onLoad` to `telefunctions` |
 | `onNewTodo(text: string)` | `onNewTodo: shield(z.string(), async (text) => { /* ... */ })` |
 | `await onNewTodo(text)` | `await api.onNewTodo(text)` |
+
+</div>
 
 ## Add-on packages
 

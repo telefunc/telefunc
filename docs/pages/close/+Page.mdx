@@ -27,7 +27,7 @@ Use `close()` to let pending messages arrive, or `abort()` to stop immediately.
 
 ### `close()`
 
-Pass the call, its result, or only one thing from it. Telefunc waits for the response and closes what's in it:
+Pass the call, its result, or one thing from it. If you pass a pending call, it closes once the answer arrives:
 
 ```ts ts-only
 // Board.ts

@@ -95,7 +95,7 @@ Pass the pending call to <Link href="/close#abort">`abort()`</Link>:
 
 import { abort } from 'telefunc/client'
 
-const uploading = onUpload(file, showProgress)
+const uploading = onUpload(file)
 cancelButton.onclick = () => abort(uploading)
 ```
 

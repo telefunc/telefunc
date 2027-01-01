@@ -11,7 +11,7 @@ On your server, without a page:
 | Method | What it does |
 |---|---|
 | `Broadcast.publish(key, data, { lossy? }?)` | Publish to everyone who follows `key`. Returns a receipt: `{ key, seq, timestamp }`. |
-| `Broadcast.subscribe(key, cb, { onOpen?, signal? }?)` | Receive `(data, info)`. `onOpen` runs each time the subscription takes effect, also after your server reconnects. |
+| `Broadcast.subscribe(key, cb, options?)` | Receive `(data, info)`. Pass `{ signal }` to stop, or `{ onOpen }`, which runs each time the subscription takes effect, also after your server reconnects. |
 | `Broadcast.publishBinary()` / `Broadcast.subscribeBinary()` | The same for bytes. |
 
 ## `new BroadcastChannel()`

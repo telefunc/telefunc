@@ -180,10 +180,17 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   box-shadow: inset 0 0 0 1.5px var(--brand);
 }
 
-/* A long name fits into a phone's title */
+/* A long name fits into a phone's title, and "Copy page" is on the line above */
 @media (max-width: 480px) {
   .doc-page .page-header h1 > code {
-    font-size: min(0.92em, 7vw);
+    font-size: min(0.92em, 6.1vw);
+    letter-spacing: -0.04em;
+  }
+  .doc-page .page-header .copy-page-button {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    margin: 0;
   }
 }
 
@@ -191,7 +198,7 @@ body #menu-modal-wrapper .nav-item-level-1 img {
 .doc-page .page-content :is(p, li) {
   text-wrap: pretty;
 }
-.doc-page .page-content :is(p, li) code {
+html:root .doc-page .page-content :is(p, li) code {
   -webkit-box-decoration-break: slice;
   box-decoration-break: slice;
 }
@@ -200,6 +207,17 @@ body #menu-modal-wrapper .nav-item-level-1 img {
 .doc-page td code {
   word-break: normal;
   overflow-wrap: break-word;
+}
+@media (min-width: 641px) {
+  .doc-page td:first-child code {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 900px) {
+  .doc-page .page-content table {
+    display: table;
+    width: 100%;
+  }
 }
 @media (max-width: 640px) {
   .doc-page .page-content table {
@@ -229,6 +247,8 @@ body #menu-modal-wrapper .nav-item-level-1 img {
     :is(.settings table, .page-content table:not(:has(th:nth-child(3))))
     thead {
     position: absolute;
+    width: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
   .doc-page
@@ -259,6 +279,9 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   }
   .doc-page .page-content td:first-child {
     font-weight: 600;
+  }
+  .doc-page .renamed td:last-child::before {
+    content: '→ ' / '';
   }
 }
 

@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Call your telefunction in the data loader to include the first result in the HTML.
+Call your telefunction in the data loader to include the first result in the HTML. For live queries, see <Link href="#live-queries">below</Link>.
 
 <Tabs choice={'frameworks'} hide={['Vite']} />
 
@@ -176,7 +176,7 @@ Or load the rows in your data loader, with `(await onLoad()).data`, and start fr
 // Environment: client
 
 const { data: todos } = useQuery({
-  queryKey: ['todos'],
+  queryKey: ['todos', userId],
   queryFn: watch(onLoad),
   initialData: rows,
   refetchOnMount: 'always', // Starts listening

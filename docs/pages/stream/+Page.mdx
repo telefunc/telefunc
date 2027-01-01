@@ -118,8 +118,8 @@ import { onLoadDashboard } from './Dashboard.telefunc'
 
 const { name, summary, report } = await onLoadDashboard()
 showTitle(name)
-showSummary(await summary)
-showReport(await report)
+summary.then(showSummary)
+report.then(showReport)
 ```
 
 ## `ReadableStream`{#readable-stream}

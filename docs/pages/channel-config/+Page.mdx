@@ -18,7 +18,6 @@ config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to rec
 | Setting | Default | What it does |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
-| `idleTimeout` | `60_000` or `reconnectTimeout`, whichever is shorter | How long to keep a connection open after its last channel closes (ms) |
 | `idleTimeout` | `60_000` or `reconnectTimeout` if shorter | How long to keep the connection open after the last channel closes (ms) |
 | `connectTtl` | `15_000` | How long a new channel waits for the browser to connect (ms) |
 | `pingInterval` | `5_000` | How long the browser waits with no traffic before sending a ping (ms) |

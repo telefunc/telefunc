@@ -114,7 +114,7 @@ export async function onOpenDoc(docId: string) {
 // Editor.ts
 // Environment: client
 
-const { doc, me } = await onOpenDoc(docId)
+const { room, me, doc } = await onOpenDoc(docId)
 const extensions = [yCollab(text, doc.awareness(me))] // [!code highlight]
 ```
 

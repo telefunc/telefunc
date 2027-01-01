@@ -72,9 +72,9 @@ backend telefunc
 # Caddyfile
 
 example.com {
-	reverse_proxy app1:3000 app2:3000 {
-		lb_policy cookie
-	}
+  reverse_proxy app1:3000 app2:3000 {
+    lb_policy cookie
+  }
 }
 ```
 
