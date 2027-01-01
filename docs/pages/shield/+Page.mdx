@@ -21,53 +21,7 @@ export const onRename = shield(z.int(), Text, async (id, text) => {
 
 Pass one schema per argument. TypeScript infers the types, and your function gets the parsed values. For example, `onRename(1, ' Buy milk ')` saves `'Buy milk'`.
 
-## A form with several fields{#one-message-for-each-field}
-
-Put the fields in one object:
-
-```ts ts-only
-// User.ts
-// Environment: server & client
-
-import { z } from 'zod'
-
-export const User = z.object({
-  name: z.string().trim().min(1, 'Enter your name.'),
-  email: z.email('Enter a valid email address.'),
-})
-```
-
-In the browser, get the messages of each field:
-
-```ts ts-only
-// SignUp.ts
-// Environment: client
-
-const result = User.safeParse({ name: 'Alice', email: 'alice' })
-if (!result.success) {
-  showErrors(z.flattenError(result.error).fieldErrors) // { email: ['Enter a valid email address.'] }
-}
-```
-
-## A check that needs your database{#a-check-that-only-your-server-can-do}
-
-Add it to the schema on your server:
-
-```ts ts-only
-// SignUp.telefunc.ts
-// Environment: server
-
-import { shield } from 'telefunc'
-import { User } from './User'
-
-const NewUser = User.extend({
-  name: User.shape.name.refine(isNameFree, 'This name is taken.'), // [!code highlight]
-})
-
-export const onSignUp = shield(NewUser, async (user) => {
-  await db.users.insert(user)
-})
-```
+To check what people type in a form, follow <Link href="/validation">the guide</Link>.
 
 ## Validation errors
 

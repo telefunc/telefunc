@@ -157,7 +157,19 @@ const { data: todos } = useSuspenseQuery({
 })
 ```
 
-In a data loader, return the rows with `(await onLoad()).data` and pass them to your query as `initialData`.
+Or load the rows in your data loader, with `(await onLoad()).data`, and start from them:
+
+```ts
+// TodoList.tsx
+// Environment: client
+
+const { data: todos } = useQuery({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad),
+  initialData: rows,
+  refetchOnMount: 'always', // Starts listening
+})
+```
 
 ## The signed-in user{#context}
 
