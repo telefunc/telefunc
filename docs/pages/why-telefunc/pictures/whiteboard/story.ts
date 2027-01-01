@@ -1,5 +1,5 @@
 export { LOAD, POINT, SHARE, TALK, MERGE, MERGED, DRAW, CONNECT, duration, lit, travel, talking, running }
-export type { System, Stop }
+export type { Part, Stop }
 
 import { pulse, translate } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
@@ -12,9 +12,9 @@ const POINT = 2.1
 const SHARE = 3.4
 /** Mia talks */
 const TALK = 4.8
-/** The five systems go to one place */
+/** The five parts go to one place */
 const MERGE = 6.2
-/** They have met, and are one function */
+/** They have arrived, and are one function */
 const MERGED = MERGE + 1
 /** Mia moves the note away, and Ben draws a lake there */
 const DRAW = 8.5
@@ -25,25 +25,22 @@ const CONNECT = 11.2
 const WAVE = 1.4
 const duration = 10 * WAVE
 
-type System = 'API' | 'Pointers' | 'Sync' | 'Voice' | 'Redis'
-type Step = { start: number; end: number; systems: System[] }
+type Part = 'API' | 'Pointers' | 'Sync' | 'Voice' | 'Access'
+type Step = { start: number; end: number; parts: Part[] }
 
-/** Which systems do what happens on the page */
+/** Which parts do what happens on the page. Each of them asks who you are. */
 const steps: Step[] = [
-  { start: LOAD - 0.35, end: LOAD + 0.5, systems: ['API'] },
-  { start: LOAD - 0.1, end: LOAD + 0.5, systems: ['Redis'] },
-  { start: POINT - 0.1, end: POINT + 0.9, systems: ['Pointers'] },
-  { start: POINT + 0.25, end: POINT + 0.9, systems: ['Redis'] },
-  { start: SHARE - 0.1, end: SHARE + 1, systems: ['Sync'] },
-  { start: SHARE + 0.25, end: SHARE + 1, systems: ['Redis'] },
-  { start: TALK - 0.15, end: MERGE - 0.5, systems: ['Voice'] },
-  { start: MERGE - 0.2, end: MERGE + 0.75, systems: ['API', 'Pointers', 'Sync', 'Voice', 'Redis'] },
+  { start: LOAD - 0.35, end: LOAD + 0.5, parts: ['API', 'Access'] },
+  { start: POINT - 0.1, end: POINT + 0.9, parts: ['Pointers', 'Access'] },
+  { start: SHARE - 0.1, end: SHARE + 1, parts: ['Sync', 'Access'] },
+  { start: TALK - 0.15, end: MERGE - 0.5, parts: ['Voice', 'Access'] },
+  { start: MERGE - 0.2, end: MERGE + 0.6, parts: ['API', 'Pointers', 'Sync', 'Voice', 'Access'] },
 ]
 
-function lit(system: System, time: number) {
+function lit(part: Part, time: number) {
   let light = 0
-  for (const { start, end, systems } of steps) {
-    if (systems.includes(system)) light += pulse(time, start, end)
+  for (const { start, end, parts } of steps) {
+    if (parts.includes(part)) light += pulse(time, start, end)
   }
   return light
 }

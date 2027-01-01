@@ -3,22 +3,22 @@ import { CallSteps } from '../../components/CallSteps/CallSteps'
 import { CopyPrompt, PROMPT } from '../../components/CopyPrompt/CopyPrompt'
 import { WidePicture, WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
-import { fiveSystems } from './pictures/fiveSystems'
+import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
 import { yourServer } from './pictures/yourServer'
 
-Ask your agent for a <Link href="/demos/whiteboard">whiteboard</Link> where people draw together and talk. It can connect five systems, or write one function.
+Ask your agent for a <Link href="/demos/whiteboard">whiteboard</Link> where people draw together and talk. It needs an API, live pointers, shapes that stay in sync, voice, and a check of who may come in. That's five parts to connect, or one function.
 
 <div className="prompt">
   <p>{PROMPT}</p>
   <CopyPrompt />
 </div>
 
-## One function instead of five systems
+## One function instead of five parts
 
-<WidePicture picture={fiveSystems} />
+<WidePicture picture={fiveParts} />
 
-Without Telefunc, an API loads and saves the boards. Pointers need a WebSocket server. Shapes that two people move at once need a sync server. Voice needs a service such as LiveKit, and an endpoint that hands out its tokens. And once you run two servers, Redis has to connect them.
+Without Telefunc, an API opens and saves the boards. Pointers go over a library such as Socket.IO. Shapes that two people move at once need one such as Hocuspocus. Voice needs a service such as LiveKit. And each of them has to know who you are, and which board you may open.
 
 With Telefunc, the page calls one function. It checks who you are and returns the board: the shapes, the people, their pointers and their voices.
 
@@ -26,12 +26,12 @@ With Telefunc, the page calls one function. It checks who you are and returns th
 
 | | Without Telefunc | With Telefunc |
 |---|---|---|
-| You run | An API, a WebSocket server, a sync server and a voice service | Your app |
-| Who may open a board | Checked in each of them | Checked once, in your function |
-| TypeScript checks | The API | Everything between the page and your server |
-| When the network drops | Each part reconnects in its own way | One connection comes back, with what was missed |
-| You deploy | Each part, in versions that fit together | One app |
-| It belongs to | You and the services you pay for | You |
+| Your agent connects | An API, pointers, sync and voice | One function |
+| Who may open a board | Checked in four places | Checked in one |
+| TypeScript checks | The API. You share the other types by hand | What the page sends, and what it gets |
+| After a short network drop | Each part reconnects by itself | One connection comes back, with what was missed |
+| You deploy | Your app, and you set up a voice service | Your app |
+| You own | The boards. A service runs the voice | All of it |
 
 </div>
 
@@ -39,7 +39,7 @@ With Telefunc, the page calls one function. It checks who you are and returns th
 
 <WithPicture picture={lessToWrite}>
 
-An agent has the first version running in ten minutes. Then a phone on a slow network shows pointers from a minute ago, a short drop loses what someone drew, and a renamed message breaks a page without an error.
+An agent connects these parts quickly. The hard part shows later: a phone on a slow network falls behind, a short drop loses messages, and a renamed field breaks a page without an error.
 
 With Telefunc, that part is already written and tested. What your agent doesn't write, it can't get wrong. Even a single button gets smaller: one function in place of a request, a schema, a route and a check.
 

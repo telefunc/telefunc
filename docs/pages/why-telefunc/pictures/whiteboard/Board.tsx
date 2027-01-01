@@ -10,22 +10,26 @@ import { CONNECT, DRAW, LOAD, POINT, SHARE, type Stop, TALK, talking, travel } f
 const mia = { name: 'Mia', color: '#7a4ff0', face: '#cdaaff' }
 const ben = { name: 'Ben', color: '#2f6fed', face: '#91c6ff' }
 
+// Their names never cross a word on the board
 const miaPoints: Stop[] = [
-  { at: 0, x: 236, y: 70 },
-  { at: POINT + 0.1, x: 228, y: 184 },
-  { at: SHARE, x: 228, y: 104 },
-  { at: DRAW, x: 228, y: 216 },
-  { at: DRAW + 1.6, x: 78, y: 176 },
+  { at: 0, x: 240, y: 70 },
+  { at: POINT + 0.1, x: 232, y: 184 },
+  { at: SHARE, x: 232, y: 104 },
+  { at: DRAW, x: 232, y: 216 },
+  { at: DRAW + 1.5, x: 110, y: 222 },
+  { at: DRAW + 2.3, x: 78, y: 176 },
   { at: CONNECT + 0.6, x: 110, y: 138 },
 ]
 const benPoints: Stop[] = [
-  { at: 0, x: 156, y: 214 },
+  { at: 0, x: 148, y: 214 },
   { at: POINT, x: 88, y: 158 },
   { at: SHARE, x: 88, y: 98 },
-  { at: DRAW - 1, x: 248, y: 66 },
+  { at: DRAW - 1.4, x: 130, y: 44 },
+  { at: DRAW - 0.9, x: 246, y: 44 },
+  { at: DRAW - 0.4, x: 246, y: 66 },
   { at: DRAW + 0.25, x: 168, y: 116 },
   { at: CONNECT - 1, x: 209, y: 121 },
-  { at: CONNECT, x: 209, y: 156 },
+  { at: CONNECT, x: 209, y: 153 },
   { at: CONNECT + 1.1, x: 244, y: 126 },
 ]
 const notePlaces: Stop[] = [
@@ -122,8 +126,8 @@ function Pointer({ move, person, points, at }: PersonProps & { points: Stop[] })
   return (
     <g fill={person.color} {...move((time) => ({ opacity: returns(time, at), transform: travel(time, points) }))}>
       <path d="M0 0 17 9.5 9.1 11.5 5.5 19.2Z" stroke="white" strokeWidth="1.3" />
-      <rect x="13" y="19" width="38" height="21" rx="6" />
-      <text x="32" y="33.8" fontSize="12.5" fontWeight="600" textAnchor="middle" fill="white">
+      <rect x="14" y="13" width="38" height="21" rx="6" />
+      <text x="33" y="27.8" fontSize="12.5" fontWeight="600" textAnchor="middle" fill="white">
         {person.name}
       </text>
     </g>
@@ -166,12 +170,12 @@ function Held({ move, moves, color, width, height }: HeldProps) {
 /** Ben draws it from its first corner to the one across */
 function Lake({ move }: SceneProps) {
   return (
-    <g transform="translate(248 66)">
+    <g transform="translate(246 66)">
       <g {...move((time) => drawn(time, DRAW + 0.25))}>
         <ellipse
-          cx="-40"
+          cx="-39"
           cy="25"
-          rx="40"
+          rx="39"
           ry="25"
           fill="#91c6ff2e"
           stroke="#91c6ff"
@@ -180,7 +184,7 @@ function Lake({ move }: SceneProps) {
         />
       </g>
       <text
-        x="-40"
+        x="-39"
         y="29.6"
         fontSize="13.5"
         textAnchor="middle"
@@ -196,7 +200,7 @@ function WayToLunch({ move }: SceneProps) {
   return (
     <g transform="translate(208 122)" fill="none" stroke="#f5f5f3" strokeWidth="1.8">
       <path
-        d="M0 0V42M-6.5 34 0 42 6.5 34"
+        d="M0 0V41M-6.5 33 0 41 6.5 33"
         vectorEffect="non-scaling-stroke"
         {...move((time) => drawn(time, CONNECT))}
       />

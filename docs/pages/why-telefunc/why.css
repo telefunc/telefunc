@@ -26,6 +26,10 @@
   max-height: 560px;
 }
 
+.wide-picture .function .pane {
+  stroke: var(--brand);
+}
+
 .prompt {
   display: flex;
   justify-content: space-between;
