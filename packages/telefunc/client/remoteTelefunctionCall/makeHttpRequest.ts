@@ -11,7 +11,7 @@ import { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM } from '../../wir
 import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
-import { formatTelefuncId } from '../../shared/TelefuncId.js'
+import { formatTelefuncId, type TelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
@@ -89,40 +89,7 @@ async function makeHttpRequest(callContext: {
   }
 
   const status = response.status
-  const mime = mimeTypeOf(response)
-  const type = mime?.essence
-  const knownStatus = status === STATUS_CODE_SUCCESS || ERROR_STATUSES.has(status)
-  const inline = type === 'application/octet-stream' || type === 'text/event-stream'
-  const validType = type === 'text/plain' || (status === STATUS_CODE_SUCCESS && inline && response.body)
-  const used = response.bodyUsed || response.body?.locked
-  if (!knownStatus || !validType || used) {
-    response.body?.cancel().catch(() => {})
-    if (STATUS_CODES_SERVER_AWAY.has(status)) throw new NetworkError('No Server Connection', false)
-    const call = formatTelefuncId(callContext)
-    if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
-    assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
-    if (status === STATUS_CODE_WIRE_VERSION && mime?.essence === REFUSAL_MEDIA_TYPE) {
-      if (parseRefusal(mime.value).kind === 'reload') {
-        throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false, { needsReload: true })
-      }
-    }
-    if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
-      assertUsage(
-        false,
-        `The ${REQUEST_KIND_HEADER} header of ${call} is missing, invalid or conflicts with ${REQUEST_KIND_PARAM}. ` +
-          'Forward the request headers and URL unchanged, see https://telefunc.com/serve',
-      )
-    }
-    const answer = `The answer to ${call} was ${describeAnswer(response)}`
-    assertUsage(
-      knownStatus,
-      `${answer}. Telefunc doesn't seem to be installed at ${callContext.telefuncUrl}, see https://telefunc.com/install`,
-    )
-    assertUsage(
-      false,
-      `${answer}. Pass on the status, headers and body of telefunc.serve() unchanged, see https://telefunc.com/serve`,
-    )
-  }
+  const type = checkAnswer(response, callContext)
 
   // The server named its session's home: the session's next requests name it.
   const home = response.headers.get(SESSION_HOME_HEADER)
@@ -158,6 +125,44 @@ async function makeHttpRequest(callContext: {
     false,
     `The answer to ${call} has an unexpected body for status ${status}. ` +
       'Pass on the response of telefunc.serve() unchanged, see https://telefunc.com/serve',
+  )
+}
+
+function checkAnswer(response: Response, callContext: TelefuncId & { telefuncUrl: string }): string {
+  const { status } = response
+  const mime = mimeTypeOf(response)
+  const type = mime?.essence
+  const knownStatus = status === STATUS_CODE_SUCCESS || ERROR_STATUSES.has(status)
+  const inline = type === 'application/octet-stream' || type === 'text/event-stream'
+  const validType = type === 'text/plain' || (status === STATUS_CODE_SUCCESS && inline && response.body)
+  const used = response.bodyUsed || response.body?.locked
+  if (knownStatus && validType && !used) return type
+
+  response.body?.cancel().catch(() => {})
+  if (STATUS_CODES_SERVER_AWAY.has(status)) throw new NetworkError('No Server Connection', false)
+  const call = formatTelefuncId(callContext)
+  if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
+  assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
+  if (status === STATUS_CODE_WIRE_VERSION && mime?.essence === REFUSAL_MEDIA_TYPE) {
+    if (parseRefusal(mime.value).kind === 'reload') {
+      throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false, { needsReload: true })
+    }
+  }
+  if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
+    assertUsage(
+      false,
+      `The ${REQUEST_KIND_HEADER} header of ${call} is missing, invalid or conflicts with ${REQUEST_KIND_PARAM}. ` +
+        'Forward the request headers and URL unchanged, see https://telefunc.com/serve',
+    )
+  }
+  const answer = `The answer to ${call} was ${describeAnswer(response)}`
+  assertUsage(
+    knownStatus,
+    `${answer}. Telefunc doesn't seem to be installed at ${callContext.telefuncUrl}, see https://telefunc.com/install`,
+  )
+  assertUsage(
+    false,
+    `${answer}. Pass on the status, headers and body of telefunc.serve() unchanged, see https://telefunc.com/serve`,
   )
 }
 
