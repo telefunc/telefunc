@@ -1,0 +1,33 @@
+import { Tabs } from '@gemstack/docpress'
+
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
+Run the example in the browser by adding this line inside `TodoList()`.
+
+<pre><code>{`useEffect(() => { import('./${props.file}') }, [])`}</code></pre>
+:::
+
+:::Choice{#Vue}
+Add this line to `<script setup>` in `TodoList.vue`.
+
+<pre><code>{`onMounted(() => import('./${props.file}'))`}</code></pre>
+:::
+
+:::Choice{#Solid}
+Add this line inside `TodoList()`.
+
+<pre><code>{`onSettled(() => { import('./${props.file}') })`}</code></pre>
+:::
+
+:::Choice{#Svelte}
+Add this line to `<script>` in `TodoList.svelte`.
+
+<pre><code>{`onMount(() => { import('./${props.file}') })`}</code></pre>
+:::
+
+:::Choice{#Angular}
+Import `afterNextRender` from `@angular/core` and add this constructor to `TodoList`.
+
+<pre><code>{`constructor() { afterNextRender(() => import('./${props.file}')) }`}</code></pre>
+:::
