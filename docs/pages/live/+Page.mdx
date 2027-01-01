@@ -87,6 +87,8 @@ render(todos.data) // The first result
 todos.onChange(() => render(todos.data)) // And each update
 ```
 
+When the component goes away, call `todos.close()`.
+
 That's it! When you call `onNewTodo('Buy milk')`:
 
 <Checks>
@@ -217,7 +219,7 @@ export async function onLoadSidebar() {
 
 ## Which writes update the screen{#limitations}
 
-With `onChange()` or `watch()`, a write through your wrapped database can trigger another call to `onLoad()` if the result may have changed. Keep `onLoad()` read-only.
+Telefunc runs `onLoad()` again after a write that may change its result. So only read in it.
 
 Writes from elsewhere, such as `psql` or another app, don't update the screen.
 

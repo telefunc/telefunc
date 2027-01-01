@@ -20,7 +20,7 @@ export async function getUser(headers: Headers) {
 
 ## 2. Pass it to your functions{#2-hand-it-to-your-functions}
 
-Wrap <Link href="/start#set-it-up">your request handler</Link> in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+Wrap <Link href="/start#set-it-up">your request handler</Link> in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. On Deno, <Link href="/provideTelefuncContext#on-cloudflare-and-deno">pass the user to each call</Link>.
 
 <Tabs choice={'frameworks'} />
 
@@ -239,7 +239,19 @@ export function getSignedInUser() {
 }
 ```
 
-Use this helper to <Link href="/Abort">refuse signed-out calls</Link> in <Link href="/permissions#getcontext-wrapping">your telefunctions</Link>.
+Call it first in each telefunction:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await db.todos.list({ userId: user.id })
+}
+```
 
 ## 4. Send signed-out users to the login page{#sign-people-in}
 

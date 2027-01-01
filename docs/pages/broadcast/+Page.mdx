@@ -62,6 +62,8 @@ export async function onListenNotifications() {
 
 The message reaches every tab that listens, on all devices of this user.
 
+On a key that anyone can follow, send only that something changed, and let each page load what its user may see.
+
 ## Send only the newest{#lossy-broadcast}
 
 With `lossy: true`, whoever falls behind skips to the newest message. Give each stock a key of its own, so that one price never replaces another stock's:

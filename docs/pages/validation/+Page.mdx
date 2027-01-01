@@ -1,6 +1,6 @@
 import { Link } from '@gemstack/docpress'
 
-With <Link href="/shield#typescript-automatic">Telefunc's Vite or Next.js plugin</Link>, `onNewTodo(text: string)` rejects a number. For a rule such as "not empty", add a [Zod](https://zod.dev) schema:
+Write your rules once with [Zod](https://zod.dev), and check them on your server and in your form. Here, a to-do can't be empty:
 
 ```ts ts-only
 // Text.ts
@@ -24,8 +24,6 @@ export const onNewTodo = shield(Text, async (text) => {
   await db.todos.insert({ text })
 })
 ```
-
-Telefunc's <Link href="/shield#typescript-automatic">automatic checks</Link> catch a number where you expect a string. The schema also rejects empty text before your function runs.
 
 ## Show the message in your form{#show-the-message-in-your-form}
 

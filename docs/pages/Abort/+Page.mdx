@@ -2,46 +2,54 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-When someone lacks permission, use `throw Abort()` to refuse the call:
+Refuse a call when someone may not do what they ask for:
 
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
 export async function onDeleteTodo(id: number) {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  await db.todos.delete({ id, userId: user.id })
+  const user = getSignedInUser()
+  const todo = await db.todos.get(id)
+  if (todo?.userId !== user.id) throw Abort()
+  await db.todos.delete(id)
 }
 ```
 
 The response has the status code `403`. Refusing a call isn't a bug, so Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>.
 
-To tell the user something they can fix, such as "This name is taken", return it instead. See <Link href="/error-handling" />.
+For something the user can fix, such as "This name is taken", <Link href="/error-handling#expected-errors">return it</Link>.
 
-## Read the value in the browser
-
-If you pass a value to `Abort()`, you can read it from the error:
+## Pass a value
 
 ```ts ts-only
-// TodoList.ts
-// Environment: client
+// getSignedInUser.ts
+// Environment: server
 
-import { Abort } from 'telefunc/client'
-import { onDeleteTodo } from './TodoList.telefunc'
+import { Abort, getContext } from 'telefunc'
 
-try {
-  await onDeleteTodo(id)
-  await refreshTodos()
-} catch (err) {
-  if (!(err instanceof Abort)) throw err
-  if (err.abortValue === 'signed-out') showLogin()
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
 }
 ```
 
-To handle every refused call in one place, use <Link href="/onAbort">`onAbort()`</Link>.
+In the browser, it's `err.abortValue`, in <Link href="/onAbort">`onAbort()`</Link> for all calls, or where you catch the error of one call:
+
+```ts
+// main.ts
+// Environment: client
+
+import { onAbort } from 'telefunc/client'
+
+onAbort((err) => {
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
+})
+```
 
 ## Close what a page has open{#close-everything}
 

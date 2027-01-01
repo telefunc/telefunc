@@ -1,48 +1,152 @@
 import { Link } from '@gemstack/docpress'
 
-A browser can send any ID, so check in your function who's calling and what they ask for:
+Anyone can call your telefunctions, with any ID. Check who's calling and what they ask for:
 
 ```ts ts-only
-// TodoList.telefunc.ts
+// TodoItem.telefunc.ts
 // Environment: server
 
 import { Abort } from 'telefunc'
 import { getSignedInUser } from './getSignedInUser'
 
-export async function onDeleteTodo(id: number) {
+export async function onTextChange(id: number, text: string) {
   const user = getSignedInUser()
   const todo = await db.todos.get(id)
-  if (todo?.userId !== user.id) throw Abort() // [!code highlight]
-  await db.todos.delete(id)
+  if (!todo) throw Abort()
+  // Only the author and admins can change a to-do
+  if (todo.userId !== user.id && !user.isAdmin) throw Abort()
+  await db.todos.update(id, { text })
 }
 ```
 
-<Link href="/Abort">`throw Abort()`</Link> stops the call, and the browser gets an error without details.
+<Link href="/Abort">`throw Abort()`</Link> is the "403 Forbidden" of a REST API. The call fails in the browser, which learns no details.
 
-## Share a permission check across functions{#getcontext-wrapping}
+## Share a check across functions{#getcontext-wrapping}
 
-<Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link> refuses everyone who isn't signed in. Call it first in each function:
+Write a check that many functions need once, in a helper:
+
+```ts ts-only
+// getSignedInUser.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
+}
+
+export function getAdmin() {
+  const user = getSignedInUser()
+  if (!user.isAdmin) throw Abort()
+  return user
+}
+```
+
+`user` comes from <Link href="/authentication">your app's session</Link>. Call the helper first in each telefunction:
+
+```ts ts-only
+// Comments.telefunc.ts
+// Environment: server
+
+import { getAdmin } from './getSignedInUser'
+
+export async function onDeleteComment(id: number) {
+  getAdmin()
+  await db.comments.delete(id)
+}
+```
+
+On the page, <Link href="/onAbort">`onAbort()`</Link> gets the value from `Abort('signed-out')`, whichever function was called:
 
 ```ts
+// main.ts
+// Environment: client
+
+import { onAbort } from 'telefunc/client'
+
+onAbort((err) => {
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
+})
+```
+
+## Tell the user why{#tell-the-page-why}
+
+If the user can do something about it, return the reason. TypeScript then knows its type:
+
+```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getSignedInUser } from './getSignedInUser'
-
-export async function onLoad() {
+export async function onNewTodo(text: string) {
   const user = getSignedInUser()
-  return await db.todos.list({ userId: user.id })
+  const count = await db.todos.count({ userId: user.id })
+  if (count >= 100 && !user.isPro) {
+    return { error: 'Upgrade to add more than 100 to-dos.' }
+  }
+  await db.todos.insert({ text, userId: user.id })
 }
 ```
 
-## Tell the page why{#tell-the-page-why}
+```ts ts-only
+// TodoList.ts
+// Environment: client
 
-Pass a value, such as `throw Abort('signed-out')`. It reaches the browser, where you can <Link href="/onAbort">handle it once for all your calls</Link>.
+const res = await onNewTodo(text)
+if (res?.error) showError(res.error)
+```
 
-## Streams, rooms and documents{#streams-rooms-and-documents}
+## Rooms, documents and streams{#streams-rooms-and-documents}
 
-Check before you return a stream, a channel or a live query. For a room or a document, also say what each person can do in it, with <Link href="/room#decide-what-people-can-do">`Room.allow()`</Link> and <Link href="/yjs#control-who-can-edit">`Doc.allow()`</Link>.
+Check before you return one. For a room, also say what the page can do in it:
 
-To close what someone has open when you take their access away, use <Link href="/getContext#abort">`getContext().abort()`</Link>.
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+import { Abort } from 'telefunc'
+import { Room } from '@telefunc/room'
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onJoinChat(roomId: string) {
+  const user = getSignedInUser()
+  if (!(await canRead(user, roomId))) throw Abort()
+  const room = await Room.getOrCreate(roomId)
+  Room.allow(room, { publish: await canWrite(user, roomId) })
+  const me = await room.join({ identity: user.id })
+  return { room, me }
+}
+```
+
+See <Link href="/room#decide-what-people-can-do">all you can allow in a room</Link>, and <Link href="/yjs#control-who-can-edit">who can edit a document</Link>.
+
+## Take access away{#take-access-away}
+
+Close what someone has open when you change what they may do. Listen for it in the telefunction that opened it:
+
+```ts ts-only
+// Chat.telefunc.ts
+// Environment: server
+
+import { Broadcast, getContext } from 'telefunc'
+
+// Inside onJoinChat()
+const { abort, onClose } = getContext()
+onClose(Broadcast.subscribe(`access:${user.id}`, () => abort('no-access')))
+```
+
+Publish where you change it:
+
+```ts ts-only
+// Members.telefunc.ts
+// Environment: server
+
+export async function onRemoveMember(userId: string) {
+  getAdmin()
+  await db.members.delete(userId)
+  await Broadcast.publish(`access:${userId}`, null)
+}
+```
 
 Next, <Link href="/validation">check what people type</Link>.

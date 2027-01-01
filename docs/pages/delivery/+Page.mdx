@@ -25,7 +25,7 @@ Live queries come back by themselves.
 
 ## Your server loses Postgres or Redis
 
-It catches up when they're back, within <Link href="/broadcast-config">limits you can set</Link>.
+It catches up when they're back, within <Link href="/broadcast-config">limits you can set</Link>. If it can't, its rooms and broadcasts close on the page with a `NetworkError`: call the telefunction again. For `Broadcast.subscribe()` on your server, use <Link href="/broadcast-config#know-when-messages-were-missed">`onDeliveryLost`</Link>.
 
 ## Did it arrive?
 
@@ -58,6 +58,8 @@ const unsubscribe = Broadcast.subscribe('orders', addOrder)
 await unsubscribe.opened // [!code highlight]
 const orders = await loadOrders()
 ```
+
+On a page, subscribe and then call your telefunction. It runs once the subscription is in effect.
 
 ## Lossy messages
 

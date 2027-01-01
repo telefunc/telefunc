@@ -93,7 +93,7 @@ Everyone who opens a card shares its document in the board's room:
 
 openTask: shield(z.string(), async (id) => {
   const [row] = await db().select().from(tasks).where(eq(tasks.id, id))
-  if (!row) throw Abort('This task was deleted or reset.')
+  if (!row) throw Abort()
   const room = await Room.getOrCreate(`kanban:${row.boardId}`)
   const doc = await Doc.open({
     room,

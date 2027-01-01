@@ -8,7 +8,7 @@ Show who's on a page and let people chat or share their cursors, as in the <Link
 npm install @telefunc/room
 ```
 
-> Telefunc's plugin does the rest. Without the plugin, import `'@telefunc/room/client'` in your client entry and `'@telefunc/room/server'` in your server entry.
+> Telefunc's plugin does the rest if the package is in your app's `package.json`. Otherwise, import `'@telefunc/room/client'` in your client entry and `'@telefunc/room/server'` in your server entry.
 
 ## 2. Open a room on your server{#create-and-join-a-room}
 
@@ -90,7 +90,7 @@ room.onPresence((people) => {
 })
 ```
 
-You can call it on every move. The room sends the latest position about 30 times a second. A presence can be up to 4 KiB.
+You can call it on every move. The room sends the latest position about 30 times a second.
 
 To render only the cursor that moved, give each person a component with `participant.onPresence()`.
 
@@ -180,7 +180,7 @@ Room.allow(room, {
 })
 ```
 
-`onAfterJoin` and `onAfterSend` work the same way. They also run for what your server's participants do.
+`onAfterJoin` and `onAfterSend` work the same way.
 
 ## Send a private message
 
@@ -330,6 +330,8 @@ me.onLeave((err) => {
 })
 ```
 
+The room closes on their page too, and `canRead()` keeps them out.
+
 ## When the connection is lost{#reconnect}
 
 The room reconnects by itself. After <Link href="/delivery#reconnection">a minute</Link> or a server restart, it closes with a `NetworkError`. Call your telefunction again:
@@ -353,7 +355,7 @@ await me.leave() // In the browser: you can still watch
 await Room.close('lobby') // On your server: closes it for everyone
 ```
 
-A room closes by itself 20 seconds after the last person is gone, and after 5 minutes if nobody joined. To keep it until you close it:
+A room closes by itself once no page has it open: after 20 seconds, or after 5 minutes if nobody had joined. To keep it until you close it:
 
 ```ts ts-only
 // Lobby.telefunc.ts
@@ -368,8 +370,6 @@ const room = await Room.getOrCreate('lobby', {
 ## Several servers{#run-on-multiple-servers}
 
 Add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. <Link href="/stream/cloudflare">Cloudflare Workers</Link> need neither.
-
-If Postgres or Redis is away, room calls wait up to <Link href="/broadcast-config">a minute</Link> for it.
 
 ## Voice and video{#frames}
 

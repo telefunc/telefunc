@@ -173,7 +173,7 @@ Telefunc automatically routes each browser's channels back to the same Durable O
 
 <Link href="/live">Live queries</Link> reach every Worker without Redis or sticky sessions.
 
-For D1, select **Cloudflare D1** at the <Link href="/live">top of the guide</Link>, and add your database to the Worker:
+Add your database to the Worker:
 
 ```ts
 // cloudflare.config.ts
@@ -183,10 +183,16 @@ import { bindings, defineConfig, exports } from 'cf/config' // [!code highlight]
 export default defineConfig({
   worker: {
     /* ... */
-    env: { DB: bindings.d1({ name: 'todos' }) }, // [!code highlight]
+    env: {
+      DB: bindings.d1({ name: 'todos' }), // [!code highlight]
+      // Or Postgres
+      HYPERDRIVE: bindings.hyperdrive({ id: '<hyperdrive-id>' }), // [!code highlight]
+    },
   },
 })
 ```
+
+For D1, select **Cloudflare D1** at the <Link href="/live">top of the guide</Link>.
 
 For Postgres, [connect through Hyperdrive](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/) and turn off its [cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), which would return old rows:
 

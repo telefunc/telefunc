@@ -90,7 +90,7 @@ Await each `sendBinary()`, so that a slow receiver sets the pace:
 for (const frame of frames) await channel.sendBinary(frame)
 ```
 
-On the other side, use `channel.listenBinary((bytes) => …)`. Await `send()` in the same way when you send a lot.
+On the other side, use `channel.listenBinary((bytes) => …)`. Await `send()` in the same way when you send a lot, or it throws a `ChannelOverflowError`.
 
 ## Show the connection{#reconnection}
 

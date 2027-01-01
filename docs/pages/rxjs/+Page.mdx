@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 import { OnlyIn } from '../../components/TodoFolder'
 import AngularNote from '../start/object/AngularNote.mdx'
 
-Pass [RxJS](https://rxjs.dev) Observables and Subjects between your server and the browser in either direction. Use your usual RxJS operators on both sides.
+Pass [RxJS](https://rxjs.dev) Observables and Subjects between your server and the browser in either direction.
 
 ## Install
 
@@ -10,7 +10,7 @@ Pass [RxJS](https://rxjs.dev) Observables and Subjects between your server and t
 npm install @telefunc/rxjs rxjs
 ```
 
-> Telefunc's plugin does the rest. Without the plugin, import `'@telefunc/rxjs/client'` in your client entry and `'@telefunc/rxjs/server'` in your server entry.
+> Telefunc's plugin does the rest if the package is in your app's `package.json`. Otherwise, import `'@telefunc/rxjs/client'` in your client entry and `'@telefunc/rxjs/server'` in your server entry.
 
 <OnlyIn framework="Angular">
 
@@ -73,6 +73,8 @@ const edits = await onJoinEditor()
 edits.subscribe((text) => appendText(text))
 edits.next('Hello') // Appears here once, and on the other pages
 ```
+
+Every page that gets the `Subject` can send on it. For a page that only listens, return `edits.asObservable()`.
 
 > A `Subject` lives on one server. For people across several servers, use a <Link href="/room">room</Link>, and for a text they edit together, a <Link href="/yjs">shared document</Link>.
 

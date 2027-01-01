@@ -14,7 +14,7 @@ On your server, from `@telefunc/room`. As `room`, pass a room or its ID. `Room.a
 | `Room.get(id, { tail? }?)` | The open room, or `null`. |
 | `Room.getOrCreate(id, options?)` | The open room, or a new one. |
 | `Room.allow(room, permissions)` | Sets <Link href="#room-allow-permissions">what the page may do</Link>. Call it once, before you return the room. |
-| `Room.join(room, options?)` | <Link href="#join-options">`room.join()`</Link> without getting the room first. |
+| `Room.join(room, options?)` | <Link href="#join-options">`room.join()`</Link> without getting the room first. A page that you return only the participant to can listen, reply and leave. |
 | `Room.host(room, run)` | Runs `run(room, host)` on <Link href="/room-host">one server at a time</Link>. Resolves to the host. |
 | `Room.list({ prefix? }?)` | The open rooms: `{ id, meta, count, isEmpty }` each. |
 | `Room.setMeta(room, meta)` / `Room.updateMeta(room, meta)` | Replaces / merges the room's `meta`. |
@@ -44,7 +44,7 @@ To change a timeout for all rooms, set `roomConfig.departureTimeout` or `roomCon
 | `join(options?)` | Resolves to your participant, <Link href="#me">`me`</Link>. |
 | `snapshot()` | `{ id, meta, count, isClosed, isConnected, participants }` |
 | `onChange(cb)` | `cb(snapshot)` when something in the snapshot changed. |
-| `onPresence(cb)` | `cb(people)` with the list of `{ participant, state }`, now and on each change. |
+| `onPresence(cb)` | `cb(people)` with the list of `{ participant, state }`, now and on each change. Presence doesn't trigger `onChange()`. |
 | `getParticipants()` / `getParticipant(id)` | All participants / one, or `null`. |
 | `getParticipants({ hidden: true })` | The hidden participants. Only on your server. |
 | `onJoin(cb)` / `onLeave(cb)` | `cb(participant)` / `cb(participant, err)` |
@@ -105,7 +105,7 @@ On your server, a room stays current while you listen to it or have joined it.
 | `setMeta(meta)` / `updateMeta(meta)` | Replaces / merges your `meta`. `undefined` removes a field. |
 | `setPresence(state)` / `updatePresence(state)` | Replaces / merges your presence, up to 4 KiB. `setPresence(null)` removes it. |
 | `onChange(cb)` | `cb()` when your `meta`, `isConnected` or `demand` changed. |
-| `leave()` | Leaves once the messages on their way are sent. |
+| `leave()` | Leaves once the messages on their way are sent. To be sure that the last one arrived, await its `publish()` first. |
 | `onLeave(cb)` | `cb(err)` when you left or were removed. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection dropped / is back. |
 
@@ -145,7 +145,7 @@ Each is `true`, or a function that returns `true` to allow the call. What you le
 | `publish(from, message, { track })` | `me.publish()`, `me.publishBinary()`. `track` is `null` without one. |
 | `send(from, to, message)` | `me.send()` |
 | `meta(from, meta)` | `me.setMeta()`, `me.updateMeta()` and `join({ meta })`. `meta` is the whole new value, `from.meta` the old one, `null` on join. |
-| `presence(from, presence)` | `me.setPresence()`, `me.updatePresence()`. Can't be async. A refused one doesn't throw. |
+| `presence(from, presence)` | `me.setPresence()`, `me.updatePresence()`. Can't be async. A refused one doesn't throw: everyone keeps seeing the last one. |
 
 A refused call throws a <Link href="/errors#roomerror">`RoomError`</Link> with the code `NOT_ALLOWED`. Leaving, listening, replying and removing your presence are always allowed.
 

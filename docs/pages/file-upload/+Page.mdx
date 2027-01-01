@@ -101,7 +101,7 @@ const uploading = onUpload(file)
 cancelButton.onclick = () => abort(uploading)
 ```
 
-On your server, reading the file then throws, so you can delete what you've saved so far.
+`await uploading` then throws an <Link href="/Abort">`Abort`</Link>. On your server, reading the file throws too, so you can delete what you've saved so far.
 
 ## Live audio and other feeds{#streaming-strategies}
 

@@ -92,13 +92,13 @@ Close everything the telefunction returned to this page, at any time:
 // Auction.telefunc.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { getContext } from 'telefunc'
 import { Room } from '@telefunc/room'
 
 export async function onOpenAuction(auctionId: string) {
   const { close, onClose } = getContext()
   const room = await Room.get(auctionId)
-  if (!room) throw Abort('auction-ended')
+  if (!room) return null // The auction ended
   const stopWatching = onAuctionEnd(auctionId, () => close()) // [!code highlight]
   onClose(stopWatching)
   return { room }

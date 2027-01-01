@@ -174,7 +174,7 @@ Telefunc Stream is in beta, so an update can change its API.
 
 ## Stop and clean up{#cleanup}
 
-When the page stops, as with `answer.return(undefined)` above, or the visitor leaves, `signal` aborts and <Link href="/onClose">`onClose()`</Link> runs on your server. To stop from either side, see <Link href="/close" />.
+Stop it when your component goes away, as with `answer.return(undefined)` above. Then, or when the visitor leaves, `signal` aborts and <Link href="/onClose">`onClose()`</Link> runs on your server. To stop from either side, see <Link href="/close" />.
 
 ## Errors{#error-handling}
 

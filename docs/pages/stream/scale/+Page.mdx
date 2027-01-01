@@ -2,7 +2,7 @@ import { Link } from '@gemstack/docpress'
 
 **Environment**: server.
 
-You can run the same telefunctions on several servers.
+You can run the same telefunctions on several servers. Channels, rooms, documents and live queries need servers that keep connections open, such as Node.js or <Link href="/stream/cloudflare">Cloudflare Workers</Link>.
 
 - Enable <Link href="#sticky-sessions">sticky sessions</Link> for anything that uses a channel, including callbacks, broadcasts, rooms, documents and live queries.
 - To share rooms, documents, broadcasts and live queries across servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>. If you already use Postgres, start there. For a high volume of messages, use Redis.
