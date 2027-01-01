@@ -14,6 +14,7 @@ import { setAbortController } from './abort.js'
 import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
 import { closeCall, setCloseHandlers } from './close.js'
 import { addAsyncGeneratorMethods } from '../utils/addAsyncGeneratorMethods.js'
+import { WEB_WORKER_ERROR } from '../shared/constants.js'
 import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
 import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
@@ -39,10 +40,7 @@ function remoteTelefunctionCall(
 function assertStubCallable(): void {
   if (isBrowser() || isReactNative()) return
   const { WorkerGlobalScope } = globalThis as typeof globalThis & { WorkerGlobalScope?: typeof Object }
-  assertUsage(
-    !(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope),
-    'A .telefunc file cannot be called inside a Web Worker: call your telefunctions with createClient() instead, see https://telefunc.com/createClient',
-  )
+  assertUsage(!(typeof WorkerGlobalScope === 'function' && globalThis instanceof WorkerGlobalScope), WEB_WORKER_ERROR)
   assertUsage(
     false,
     "A .telefunc file transformed for the browser was called on the server: make sure your bundler doesn't transform .telefunc files for the server, see https://telefunc.com/transformer",

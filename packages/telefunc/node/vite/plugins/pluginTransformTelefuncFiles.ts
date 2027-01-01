@@ -1,6 +1,7 @@
 export { pluginTransformTelefuncFiles }
 
 import type { Plugin } from 'vite'
+import { WEB_WORKER_ERROR } from '../../../shared/constants.js'
 import { TELEFUNC_SCRIPT_RE } from '../../shared/fileSelectors.js'
 import { transformTelefuncFileClientSide } from '../../shared/transformer/transformTelefuncFileClientSide.js'
 import { closeCompiler } from '../../shared/transformer/shields/compiler/compilers.js'
@@ -29,6 +30,9 @@ function pluginTransformTelefuncFiles(): Plugin[] {
     {
       name: 'telefunc:pluginTransformTelefuncFiles',
       enforce: 'post',
+      config() {
+        return { worker: { plugins: () => [pluginWorker()] } }
+      },
       configResolved: {
         order: 'pre',
         handler(config) {
@@ -64,4 +68,17 @@ function pluginTransformTelefuncFiles(): Plugin[] {
       },
     },
   ]
+}
+
+// Vite builds each Web Worker with its own plugins.
+function pluginWorker(): Plugin {
+  return {
+    name: 'telefunc:worker',
+    load: {
+      filter: { id: TELEFUNC_SCRIPT_RE },
+      handler() {
+        this.error(WEB_WORKER_ERROR)
+      },
+    },
+  }
 }
