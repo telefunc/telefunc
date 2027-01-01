@@ -65,19 +65,13 @@ function parseWith(parser: Parser, text: string): Ast[] | null {
 
 // ── SQL of SQLite's that sqlparser-rs doesn't read ──
 
-/** Words (`*`: any token), how the parser reads what they mean to the matcher, and the words after them that make them
- *  mean something else. A window's frame and an index hint change nothing the matcher tells. SQLite has no `RLIKE`. */
-const SPELLINGS: { words: string[]; as: string; unlessNext?: string[] }[] = [
-  { words: ['is', 'not'], as: 'IS DISTINCT FROM', unlessNext: ['null', 'true', 'false', 'distinct'] },
-  { words: ['is'], as: 'IS NOT DISTINCT FROM', unlessNext: ['null', 'true', 'false', 'distinct', 'not'] },
+/** Words and how the parser reads what they mean to the matcher. SQLite has no `RLIKE`. */
+const SPELLINGS: { words: string[]; as: string }[] = [
   { words: ['isnull'], as: 'IS NULL' },
   { words: ['not', 'glob'], as: 'NOT RLIKE' },
-  { words: ['not', 'regexp'], as: 'REGEXP' },
   { words: ['not', 'match'], as: 'MATCH' },
   { words: ['as', 'materialized'], as: 'AS' },
   { words: ['as', 'not', 'materialized'], as: 'AS' },
-  { words: ['not', 'indexed'], as: ' ' },
-  { words: ['indexed', 'by', '*'], as: ' ' },
   { words: ['exclude', 'no', 'others'], as: ' ' },
   { words: ['exclude', 'current', 'row'], as: ' ' },
   { words: ['exclude', 'group'], as: ' ' },
@@ -106,12 +100,7 @@ function editsOf(text: string): Edit[] {
     if (token.text === '(' && previous?.word === 'conflict' && tokens[i - 2]?.word === 'on') depth = 1
     // Part of the edit before.
     if (token.start < (edits.at(-1)?.end ?? 0)) continue
-    const wordAt = (at: number) => tokens[at]?.word ?? ''
-    const spelling = SPELLINGS.find(
-      ({ words, unlessNext }) =>
-        words.every((word, w) => word === '*' || word === wordAt(i + w)) &&
-        !unlessNext?.includes(wordAt(i + words.length)),
-    )
+    const spelling = SPELLINGS.find(({ words }) => words.every((word, w) => word === tokens[i + w]?.word))
     const last = spelling && tokens[i + spelling.words.length - 1]
     if (last) edits.push({ start: token.start, end: last.end, text: spelling.as })
   }

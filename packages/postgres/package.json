@@ -48,11 +48,11 @@
     "@telefunc/room": "workspace:*",
     "@telefunc/yjs": "workspace:*",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "yjs": "^13.6.33",
-    "@types/pg": "8.20.4",
+    "@types/pg": "8.23.1",
     "pg": "^8.23.1",
-    "postgres": "4.3.0",
-    "postgres3": "npm:postgres@3.4.9"
+    "postgres": "4.4.0",
+    "postgres3": "npm:postgres@3.4.12"
   }
 }

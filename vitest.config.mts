@@ -7,6 +7,6 @@ export default defineConfig({
     // Store specs run against databases in Docker.
     exclude: [...configDefaults.exclude, 'packages/*/src/**/*.store.spec.ts'],
     // GcRegistry.spec.ts uses real garbage collection.
-    poolOptions: { forks: { execArgv: ['--expose-gc'] } },
+    execArgv: ['--expose-gc'],
   },
 })

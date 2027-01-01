@@ -13,9 +13,9 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: "pnpm"
@@ -27,10 +27,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: oven-sh/setup-bun@v2
       with:
-        bun-version: 1.4.3
+        bun-version: 1.5.0
     - id: getMatrix
       run: |
         matrix=`bun ./.github/workflows/ci/prepare.ts --ci`
@@ -50,20 +50,20 @@ jobs:
     name: '${{ matrix.jobName }}'
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - name: Set node version to ${{ matrix.node_version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node_version }}
           cache: "pnpm"
       # The playground's Bun and Deno lanes serve it on Bun and Deno.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.3
+          bun-version: 1.5.0
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.9.8
+          deno-version: v2.9.10
 
       - run: pnpm install
       - run: pnpm exec playwright install chromium

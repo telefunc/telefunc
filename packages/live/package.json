@@ -120,10 +120,10 @@
     "telefunc": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260730.1",
-    "@electric-sql/pglite": "0.5.16",
-    "@electric-sql/pglite-socket": "0.2.19",
-    "@guanmingchiu/sqlparser-ts": "0.63.0",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-socket": "0.3.5",
+    "@guanmingchiu/sqlparser-ts": "0.64.0",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",
@@ -131,19 +131,19 @@
     "@prisma/orm-target-postgres": "8.0.1",
     "@prisma/orm-target-sqlite": "8.0.1-ea.0",
     "@prisma/orm-toolchain": "8.0.1",
-    "@tanstack/query-core": "^5.66.0",
-    "@types/node": "^24.0.4",
-    "@types/pg": "8.20.4",
+    "@tanstack/query-core": "^5.109.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "8.23.1",
     "@types/pg-cursor": "2.7.2",
     "drizzle-orm": "0.45.4",
-    "kysely": "0.29.8",
-    "libpg-query": "18.2.4",
+    "kysely": "0.29.10",
+    "libpg-query": "18.3.0",
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
-    "postgres": "4.3.0",
-    "postgres3": "npm:postgres@3.4.9",
+    "postgres": "4.4.0",
+    "postgres3": "npm:postgres@3.4.12",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "peerDependenciesMeta": {
     "@prisma/orm-postgres": {
