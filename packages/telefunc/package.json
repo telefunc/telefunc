@@ -71,11 +71,6 @@
       "types": "./dist/node/nuxt/index.d.ts",
       "default": "./dist/node/nuxt/index.js"
     },
-    "./babel": {
-      "browser": "./dist/client/poisen-pills/babel.js",
-      "types": "./dist/node/babel/plugin.d.ts",
-      "default": "./dist/node/babel/plugin.js"
-    },
     "./__internal/loadBuildEntry": {
       "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
@@ -120,9 +115,6 @@
     "./dist/client/poisen-pills/**"
   ],
   "devDependencies": {
-    "@babel/core": "7.29.0",
-    "@babel/parser": "7.29.0",
-    "@babel/types": "7.29.0",
     "@cloudflare/workers-types": "^4.20260305.1",
     "@hono/node-server": "^1.19.19",
     "@nuxt/types": "^2.18.1",
@@ -136,23 +128,11 @@
     "vite": "^8.0.16"
   },
   "peerDependencies": {
-    "@babel/core": ">=7.0.0",
-    "@babel/parser": ">=7.0.0",
-    "@babel/types": ">=7.0.0",
     "react": ">=18.0.0",
     "react-streaming": ">=0.3.3",
     "vite": ">=6.3.0"
   },
   "peerDependenciesMeta": {
-    "@babel/core": {
-      "optional": true
-    },
-    "@babel/parser": {
-      "optional": true
-    },
-    "@babel/types": {
-      "optional": true
-    },
     "vite": {
       "optional": true
     },

@@ -1,5 +1,4 @@
 import { createServer } from 'node:http'
-import { resolve } from 'node:path'
 import { pipeline, Readable } from 'node:stream'
 import { config } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
@@ -7,10 +6,6 @@ import { Telefunc } from 'telefunc/node'
 config.disableNamingConvention = true
 config.log = { shieldErrors: false }
 config.channel = { transports: ['sse'] }
-if (process.env.TELEFUNC_MANUAL_FILES === '1') {
-  config.root = resolve('../..', 'manual')
-  config.telefuncFiles = [resolve(config.root, 'hello.telefunc.ts')]
-}
 
 const telefunc = new Telefunc({ telefunctions: { ping: async () => 'pong' } })
 

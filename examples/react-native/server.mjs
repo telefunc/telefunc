@@ -1,44 +1,21 @@
 import express from 'express'
 import cors from 'cors'
-import { serve, config } from 'telefunc'
-import { createRequire } from 'node:module'
+import { shield } from 'telefunc'
+import { Telefunc } from 'telefunc/node'
 
-startServer()
-
-config.disableNamingConvention = true
-{
-  const require = createRequire(import.meta.url)
-  config.telefuncFiles = [require.resolve('./hello.telefunc.mjs')]
+const telefunctions = {
+  hello: shield({ name: shield.type.string }, async ({ name }) => {
+    return { message: `Welcome ${name}` }
+  }),
 }
 
-async function startServer() {
-  const app = express()
-  enableCors(app)
-  installTelefunc(app)
-  start(app)
-}
+const app = express()
+const telefunc = new Telefunc({ telefunctions })
 
-function start(app) {
-  const port = process.env.PORT || 3000
-  app.listen(port)
-  console.log(`Server running at http://localhost:${port}`)
-}
+app.use(cors())
+app.all('/_telefunc', async (req, res, next) => {
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
+})
 
-function installTelefunc(app) {
-  app.all('/_telefunc', async (req, res) => {
-    const httpResponse = await serve({
-      url: req.originalUrl,
-      method: req.method,
-      readable: req,
-      headers: req.headers,
-    })
-    for (const [key, value] of httpResponse.headers) {
-      res.setHeader(key, value)
-    }
-    res.status(httpResponse.statusCode).send(httpResponse.body)
-  })
-}
-
-function enableCors(app) {
-  app.use(cors()) // Enable cross-origin requests
-}
+app.listen(3000, () => console.log('Server running at http://localhost:3000'))

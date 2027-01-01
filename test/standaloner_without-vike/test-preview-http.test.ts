@@ -1,7 +1,7 @@
 import { expect, fetch, getServerUrl, test } from '@brillout/test-e2e'
 import { runPreview } from './previewTest'
 
-runPreview('pnpm run preview')
+runPreview()
 
 test("the server's first request, a telefunction call, runs a telefunction of the build", async () => {
   const response = await fetch(getServerUrl() + '/api/_telefunc', {

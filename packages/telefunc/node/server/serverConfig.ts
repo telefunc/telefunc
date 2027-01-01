@@ -11,7 +11,7 @@ export { getAllowedOrigins }
 export { reconnectWindow }
 export type { ConfigResolved }
 
-import { assert, assertUsage, assertWarning } from '../../utils/assert.js'
+import { assert, assertUsage } from '../../utils/assert.js'
 import { assertDuration } from '../../utils/assertDuration.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -19,7 +19,6 @@ import { isObject } from '../../utils/isObject.js'
 import { isProduction } from '../../utils/isProduction.js'
 import type { TelefuncServerExtension } from './extensions.js'
 import { addPackageType } from './shield/builtin.js'
-import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath, pathIsAbsolute, assertPosixPath } from '../../utils/path.js'
 import type { BroadcastTransport } from '../../wire-protocol/backend/TransportBroadcastDriver.js'
 import {
@@ -191,8 +190,6 @@ type ChannelConfigResolved = {
 type ConfigUser = {
   /** See https://telefunc.com/best-practices#naming-convention */
   disableNamingConvention?: boolean
-  /** @deprecated `config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
-  telefuncFiles?: string[]
   /** Your project root directory, e.g. `/home/alice/code/my-app/` */
   root?: string
   /**
@@ -235,7 +232,6 @@ type ConfigUser = {
 
 type ConfigResolved = {
   root: string | null
-  telefuncFiles: string[] | null
   disableNamingConvention: boolean
   log: {
     shieldErrors: { dev: boolean; prod: boolean }
@@ -364,12 +360,6 @@ function getServerConfig(): ConfigResolved {
         }
       })(),
     },
-    telefuncFiles: (() => {
-      if (configState.telefuncFiles) {
-        return configState.telefuncFiles.map(toPosixPath)
-      }
-      return null
-    })(),
     root: (() => {
       if (configState.root) {
         return toPosixPath(configState.root)
@@ -531,24 +521,6 @@ function applyUserConfig(prop: string | symbol, val: unknown) {
       false,
       "config.telefuncUrl is a client setting: set it on the client only (`import { config } from 'telefunc/client'`), as the server answers Telefunc's requests at any URL, see https://telefunc.com/telefuncUrl",
     )
-  } else if (prop === 'telefuncFiles') {
-    // TO-DO/next-major-release: remove
-    assertWarning(
-      false,
-      '`config.telefuncFiles` is deprecated, use `new Telefunc({ telefunctions })` or `serve({ telefunctions })` instead, see https://telefunc.com/install#without-transformer',
-      { onlyOnce: true },
-    )
-    const wrongType = 'config.telefuncFiles should be a list of paths'
-    assertUsage(Array.isArray(val), wrongType)
-    for (const item of val) {
-      assertUsage(typeof item === 'string', wrongType)
-      assertUsage(pathIsAbsolute(item), `[config.telefuncFiles] ${item} should be an absolute path`)
-      assertUsage(
-        isTelefuncFilePath(toPosixPath(item)),
-        `[config.telefuncFiles] ${item} doesn't contain \`.telefunc.\``,
-      )
-    }
-    configState.telefuncFiles = val
   } else if (prop === 'disableNamingConvention') {
     assertUsage(typeof val === 'boolean', 'config.disableNamingConvention should be a boolean')
     configState.disableNamingConvention = val
