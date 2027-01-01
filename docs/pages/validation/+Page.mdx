@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 The browser can send anything. Telefunc checks it against your TypeScript types, so you don't write any checks for them:
 
@@ -21,9 +22,17 @@ import { onNewTodo } from './TodoList.telefunc'
 await onNewTodo(42)
 ```
 
-This works for all your types, such as `{ title: string; tags?: string[] }`. See <Link href="/shield#typescript-automatic">what is checked</Link>.
+<Checks>
 
-## Your own rules{#add-rules-with-a-schema}
+- It works for all your types, such as `{ title: string; tags?: string[] }`, and leaves out what they don't declare.
+- It also checks what the page sends to <Link href="/stream#callback">callbacks</Link>, <Link href="/channel">channels</Link> and <Link href="/room">rooms</Link>.
+- It also checks the calls that your server makes itself.
+
+</Checks>
+
+Only a value of type `any` goes unchecked.
+
+## Your own rules
 
 An empty text is still a `string`. Check it in your function, and return what the user should do:
 
@@ -47,7 +56,7 @@ const res = await onNewTodo(input.value)
 if (res?.error) showError(res.error)
 ```
 
-## A form with several fields{#one-message-for-each-field}
+## A form with several fields
 
 With many rules, a [Zod](https://zod.dev) schema is shorter than many `if`s. It gives you one message for each field:
 
@@ -82,7 +91,7 @@ if (res?.errors) showErrors(res.errors)
 
 What only your database knows, such as a name that's already taken, goes back <Link href="/error-handling#expected-errors">the same way</Link>.
 
-## Show it while they type{#show-the-message-in-your-form}
+## Show it while they type
 
 Move the schema to a file of its own, and use it on the page too:
 
@@ -101,5 +110,21 @@ form.oninput = () => {
 ```
 
 Keep the check in your telefunction, because anyone can call it without your form.
+
+## In JavaScript, or without the plugin{#shield}
+
+Your types can't be read there, so say what each argument is with <Link href="/shield">`shield()`</Link>:
+
+```js
+// TodoList.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+
+export const onRename = shield(z.int(), z.string(), async (id, text) => {
+  await db.todos.update(id, { text })
+})
+```
 
 Next, <Link href="/error-handling">handle a call that fails</Link>.

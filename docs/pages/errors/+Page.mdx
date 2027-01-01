@@ -11,7 +11,7 @@ What `await onNewTodo()` throws in the browser. Import the classes from `telefun
 | Error | When |
 |---|---|
 | <Link href="/Abort">`Abort`</Link> | Your server refused the call with `throw Abort(value)`, and `err.abortValue` is the value. Or you <Link href="/close#abort">cancelled</Link> it. |
-| `ShieldValidationError` | An argument <Link href="/shield">doesn't fit</Link>. If a schema refused it, its messages are in `err.issues`. |
+| `ShieldValidationError` | An argument <Link href="/validation">doesn't fit</Link>. If a schema refused it, its messages are in `err.issues`. |
 | `NetworkError` | Your server can't be reached. With `err.needsReload`, the page is older than your server and must reload. |
 | `Error` | A bug on your server, with the details in its log and in <Link href="/onBug">`onBug()`</Link>. Or the arguments are larger than <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>. |
 
@@ -26,7 +26,7 @@ What `await onNewTodo()` throws in the browser. Import the classes from `telefun
 | `ChannelClosedError` | You sent on a closed channel. Call the telefunction again. |
 | `ChannelOverflowError` | You send faster than the other side reads. Await each `send()`. Only this message failed, and the channel stays open. |
 | `ChannelOverflowError` in `onClose()` | The page fell too far behind. Call the telefunction again, or send with `lossy: true`. |
-| `ShieldValidationError` | What you sent <Link href="/shield">doesn't fit</Link> the type. |
+| `ShieldValidationError` | What you sent <Link href="/validation">doesn't fit</Link> the type. |
 
 ## `BackendError`{#backenderror}
 

@@ -1,38 +1,8 @@
 import { Link } from '@gemstack/docpress'
-import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server.
 
-Telefunc checks every argument that the browser sends.
-
-## TypeScript: automatic{#typescript-automatic}
-
-With Telefunc's Vite or Next.js plugin, you don't need `shield()`. Your TypeScript types are the checks, in development and production:
-
-```ts ts-only
-// Greeting.telefunc.ts
-// Environment: server
-
-export async function onGreet({ name }: { name: string }) {
-  return `Welcome to Telefunc, ${name}.`
-}
-```
-
-`onGreet({ name: 42 })` fails with a `ShieldValidationError`, and your <Link href="/config#log">server log</Link> says which argument is wrong.
-
-<Checks>
-
-- What a page sends through callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams, channels and rooms is checked too.
-- The checks also run when you call the function directly on your server.
-- Telefunc leaves out undeclared fields and refuses `NaN`, infinite numbers and invalid dates.
-
-</Checks>
-
-Values typed as `any` go unchecked. In `onSet<K extends keyof User>(key: K, value: User[K])`, the type of any field passes as `value`.
-
-## With a schema
-
-<Link href="/start/object">Without a plugin</Link>, in JavaScript, or for rules that a type can't express, pass one schema for each argument. Use [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library, or Telefunc's <Link href="#built-in-types">built-in types</Link>:
+Say which arguments a telefunction takes. With TypeScript and Telefunc's Vite or Next.js plugin you don't need it, because <Link href="/validation">your types are checked automatically</Link>.
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -48,11 +18,11 @@ export const onRename = shield(z.int(), Text, async (id, text) => {
 })
 ```
 
-TypeScript infers the types, and your function gets the parsed values. For example, `onRename(1, ' Buy milk ')` saves `'Buy milk'`. An argument without a schema or a TypeScript type is refused.
+Pass one schema for each argument, from [Zod](https://zod.dev), another [Standard Schema](https://standardschema.dev) library or Telefunc's <Link href="#built-in-types">built-in types</Link>. Your function gets the parsed values: `onRename(1, ' Buy milk ')` saves `'Buy milk'`.
 
-To check what people type in a form, follow <Link href="/validation">the guide</Link>.
+The browser can only send arguments that have a schema or a TypeScript type. The same goes for <Link href="/stream#returned-functions">functions you return</Link>.
 
-### Validation errors
+## Validation errors
 
 If the schema rejects an argument, the page gets a `ShieldValidationError`:
 
@@ -74,7 +44,7 @@ try {
 
 Each issue tells you which argument (starting at zero) and which field the schema rejected. With automatic TypeScript checks, `err.issues` is empty.
 
-### Other schema libraries
+## Other schema libraries
 
 You can pass [Valibot](https://valibot.dev) or [ArkType](https://arktype.io) schemas to `shield()` too:
 
