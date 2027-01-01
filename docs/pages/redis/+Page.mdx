@@ -109,7 +109,7 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-If `err.message` says a write may have gone through, check the current state before trying again. Retrying a publish or a private send can deliver the message twice.
+A message can arrive although its `publish()` threw. See <Link href="/channel#delivery" />.
 
 If Redis restarts without persistence, it loses its rooms and `room.onClose()` runs.
 

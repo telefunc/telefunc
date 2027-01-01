@@ -243,7 +243,7 @@ stockFeed.on('price', ({ symbol, price }) => {
 })
 ```
 
-### What arrives{#delivery}
+## Delivery guarantees{#delivery}
 
 Messages arrive in order for each key. Each message adds one to `seq`, counting text and binary together. A gap can mean you <Link href="/broadcast-config">missed a message</Link>:
 

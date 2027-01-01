@@ -1,398 +1,67 @@
-import { Link, Tabs } from '@gemstack/docpress'
-import AngularNote from '../start/object/AngularNote.mdx'
+import { Link } from '@gemstack/docpress'
 
-Your TypeScript types already protect your functions: `onNewTodo(text: string)` refuses a number. For a rule such as "not empty", add a schema.
-
-## 1. Write a schema{#add-rules-with-a-schema}
-
-```shell
-npm install zod
-```
+Your TypeScript types already protect your functions: `onNewTodo(text: string)` refuses a number. For a rule such as "not empty", add a schema, for example with [Zod](https://zod.dev):
 
 ```ts ts-only
-// Todo.ts
+// Text.ts
 // Environment: server & client
 
 import { z } from 'zod'
 
-export const Text = z.string()
-  .trim()
-  .min(1, 'Write something first.')
-  .max(200, 'Use at most 200 characters.')
+export const Text = z.string().trim().min(1, 'Write something first.')
 ```
 
-## 2. Check it on your server
+## Check it on your server{#add-rules-with-a-schema}
 
-<Tabs choice={'orms'} />
-
-:::Choice{#Prisma}
 ```ts ts-only
 // TodoList.telefunc.ts
 // Environment: server
 
-import { Abort, shield } from 'telefunc' // [!code ++]
-import { getSignedInUser } from './getSignedInUser'
-import { db } from './prisma/db'
-import { Text } from './Todo' // [!code ++]
+import { shield } from 'telefunc'
+import { Text } from './Text'
 
-export async function onLoad() {
-  const user = getSignedInUser()
-  return await db.orm.public.Todo.where({ userId: user.id }).all()
-}
-
-export const onNewTodo = shield(Text, async (text) => { // [!code ++]
-  const user = getSignedInUser()
-  await db.orm.public.Todo.create({ userId: user.id, text })
-  return onLoad()
-}) // [!code ++]
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = db.orm.public.Todo.where({ id, userId: user.id })
-  const deleted = await mine.deleteFirst()
-  if (!deleted) throw Abort()
-  return onLoad()
-}
+export const onNewTodo = shield(Text, async (text) => {
+  await db.todos.insert({ text })
+})
 ```
-:::
 
-:::Choice{#Drizzle}
+An empty text is refused before your function runs.
+
+## Show the message in your form{#show-the-message-in-your-form}
+
+Use the same schema on the page:
+
 ```ts ts-only
-// TodoList.telefunc.ts
+// TodoList.ts
+// Environment: client
+
+const result = Text.safeParse(input.value)
+if (result.success) await onNewTodo(result.data)
+else showError(result.error.issues[0].message) // "Write something first."
+```
+
+## Return what only your server knows{#return-an-error}
+
+```ts ts-only
+// SignUp.telefunc.ts
 // Environment: server
 
-import { and, eq } from 'drizzle-orm'
-import { Abort, shield } from 'telefunc' // [!code ++]
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-import { todos } from './schema'
-import { Text } from './Todo' // [!code ++]
+export async function onSignUp(email: string) {
+  const taken = await db.users.has(email)
+  if (taken) return { error: 'This email is already taken.' }
 
-export async function onLoad() {
-  const user = getSignedInUser()
-  return await db.select().from(todos).where(eq(todos.userId, user.id))
-}
-
-export const onNewTodo = shield(Text, async (text) => { // [!code ++]
-  const user = getSignedInUser()
-  await db.insert(todos).values({ userId: user.id, text })
-  return onLoad()
-}) // [!code ++]
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = and(eq(todos.id, id), eq(todos.userId, user.id))
-  const deleted = await db.delete(todos).where(mine).returning()
-  if (deleted.length === 0) throw Abort()
-  return onLoad()
+  await db.users.insert({ email })
+  return { error: null }
 }
 ```
-:::
-
-:::Choice{#Kysely}
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-import { Abort, shield } from 'telefunc' // [!code ++]
-import { db } from './db'
-import { getSignedInUser } from './getSignedInUser'
-import { Text } from './Todo' // [!code ++]
-
-export async function onLoad() {
-  const user = getSignedInUser()
-  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
-}
-
-export const onNewTodo = shield(Text, async (text) => { // [!code ++]
-  const user = getSignedInUser()
-  await db.insertInto('todos').values({ userId: user.id, text }).execute()
-  return onLoad()
-}) // [!code ++]
-
-export async function onDeleteTodo(id: number) {
-  const user = getSignedInUser()
-  const mine = db.deleteFrom('todos').where('id', '=', id).where('userId', '=', user.id)
-  const { numDeletedRows } = await mine.executeTakeFirst()
-  if (numDeletedRows === 0n) throw Abort()
-  return onLoad()
-}
-```
-:::
-
-## 3. Show what's wrong in your form{#show-the-message-in-your-form}
-
-<Tabs choice={'uiFrameworks'} />
-
-:::Choice{#React}
-```tsx ts-only
-// TodoList.tsx
-// Environment: client
-
-'use client' // Only in Next.js
-
-import { useEffect, useState } from 'react'
-import { Text } from './Todo' // [!code ++]
-import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
-
-export default function TodoList() {
-  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
-  const [message, setMessage] = useState('') // [!code ++]
-  useEffect(() => {
-    onLoad().then(setTodos)
-  }, [])
-
-  async function add(event: React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const text = Text.safeParse(new FormData(form).get('text')) // [!code ++:8]
-    if (!text.success) {
-      setMessage(text.error.issues[0].message)
-      return
-    }
-    setTodos(await onNewTodo(text.data))
-    form.reset()
-    setMessage('')
-  }
-
-  async function remove(id: number) {
-    setTodos(await onDeleteTodo(id))
-  }
-
-  return (
-    <form onSubmit={add}>
-      <input name="text" placeholder="What needs doing?" />
-      <button>Add</button>
-      <p role="status">{message}</p> {/* [!code ++] */}
-      <ul>
-        {todos.map((todo) => (
-          <li key={todo.id}>
-            {todo.text}{' '}
-            <button type="button" onClick={() => remove(todo.id)}>Delete</button>
-          </li>
-        ))}
-      </ul>
-    </form>
-  )
-}
-```
-:::
-
-:::Choice{#Vue}
-```html
-<!-- TodoList.vue -->
-<!-- Environment: client -->
-
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Text } from './Todo' // [!code ++]
-import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
-
-const text = ref('')
-const message = ref('') // [!code ++]
-const todos = ref<{ id: number; text: string }[]>([])
-
-onMounted(async () => {
-  todos.value = await onLoad()
-})
-
-async function add() {
-  const result = Text.safeParse(text.value) // [!code ++:6]
-  if (!result.success) {
-    message.value = result.error.issues[0]?.message ?? ''
-    return
-  }
-  todos.value = await onNewTodo(result.data)
-  text.value = ''
-  message.value = '' // [!code ++]
-}
-
-async function remove(id: number) {
-  todos.value = await onDeleteTodo(id)
-}
-</script>
-
-<template>
-  <form @submit.prevent="add">
-    <input v-model="text" placeholder="What needs doing?" />
-    <button>Add</button>
-    <p role="status">{{ message }}</p> <!-- [!code ++] -->
-    <ul>
-      <li v-for="todo in todos" :key="todo.id">
-        {{ todo.text }}
-        <button type="button" @click="remove(todo.id)">Delete</button>
-      </li>
-    </ul>
-  </form>
-</template>
-```
-:::
-
-:::Choice{#Solid}
-```tsx ts-only
-// TodoList.tsx
-// Environment: client
-
-import { createSignal, For, onSettled } from 'solid-js'
-import { Text } from './Todo' // [!code ++]
-import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
-
-export default function TodoList() {
-  const [text, setText] = createSignal('')
-  const [message, setMessage] = createSignal('') // [!code ++]
-  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
-
-  onSettled(() => {
-    onLoad().then((loaded) => setTodos(loaded))
-  })
-
-  async function add(event: SubmitEvent) {
-    event.preventDefault()
-    const result = Text.safeParse(text()) // [!code ++:6]
-    if (!result.success) {
-      setMessage(result.error.issues[0].message)
-      return
-    }
-    setTodos(await onNewTodo(result.data))
-    setText('')
-    setMessage('') // [!code ++]
-  }
-
-  async function remove(id: number) {
-    setTodos(await onDeleteTodo(id))
-  }
-
-  return (
-    <form onSubmit={add}>
-      <input
-        value={text()}
-        onInput={(e) => setText(e.target.value)}
-        placeholder="What needs doing?"
-      />
-      <button>Add</button>
-      <p role="status">{message()}</p> {/* [!code ++] */}
-      <ul>
-        <For each={todos()} keyed={(todo) => todo.id}>
-          {(todo) => (
-            <li>
-              {todo().text}{' '}
-              <button type="button" onClick={() => remove(todo().id)}>Delete</button>
-            </li>
-          )}
-        </For>
-      </ul>
-    </form>
-  )
-}
-```
-:::
-
-:::Choice{#Svelte}
-```html
-<!-- TodoList.svelte -->
-<!-- Environment: client -->
-
-<script lang="ts">
-import { onMount } from 'svelte'
-import { Text } from './Todo' // [!code ++]
-import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
-
-let text = $state('')
-let message = $state('') // [!code ++]
-let todos = $state<{ id: number; text: string }[]>([])
-
-onMount(async () => {
-  todos = await onLoad()
-})
-
-async function add(event: SubmitEvent) {
-  event.preventDefault()
-  const result = Text.safeParse(text) // [!code ++:6]
-  if (!result.success) {
-    message = result.error.issues[0].message
-    return
-  }
-  todos = await onNewTodo(result.data)
-  text = ''
-  message = '' // [!code ++]
-}
-
-async function remove(id: number) {
-  todos = await onDeleteTodo(id)
-}
-</script>
-
-<form onsubmit={add}>
-  <input bind:value={text} placeholder="What needs doing?" />
-  <button>Add</button>
-  <p role="status">{message}</p> <!-- [!code ++] -->
-  <ul>
-    {#each todos as todo (todo.id)}
-      <li>
-        {todo.text}
-        <button type="button" onclick={() => remove(todo.id)}>Delete</button>
-      </li>
-    {/each}
-  </ul>
-</form>
-```
-:::
-
-:::Choice{#Angular}
-<AngularNote />
 
 ```ts ts-only
-// src/app/TodoList.ts
+// SignUp.ts
 // Environment: client
 
-import { Component, resource, signal } from '@angular/core' // [!code ++:2]
-import { Text } from './Todo'
-import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
-
-@Component({
-  selector: 'todo-list',
-  template: `
-    <form (submit)="add($event, text)">
-      <input #text placeholder="What needs doing?" />
-      <button>Add</button>
-      <p role="status">{{ message() }}</p>
-      <ul>
-        @for (todo of todos.value(); track todo.id) {
-          <li>
-            {{ todo.text }}
-            <button type="button" (click)="remove(todo.id)">Delete</button>
-          </li>
-        }
-      </ul>
-    </form>
-  `,
-})
-export class TodoList {
-  todos = resource({ loader: () => onLoad() })
-  message = signal('') // [!code ++]
-
-  async add(event: SubmitEvent, text: HTMLInputElement) {
-    event.preventDefault()
-    const result = Text.safeParse(text.value) // [!code ++:6]
-    if (!result.success) {
-      this.message.set(result.error.issues[0].message)
-      return
-    }
-    this.todos.set(await onNewTodo(result.data))
-    text.value = ''
-    this.message.set('') // [!code ++]
-  }
-
-  async remove(id: number) {
-    this.todos.set(await onDeleteTodo(id))
-  }
-}
+const { error } = await onSignUp(input.value)
+if (error) showError(error)
 ```
-:::
-
-## 4. Try it
-
-Add a to-do with nothing but spaces. You see "Write something first."
 
 For several arguments, a form with several fields and other schema libraries, see <Link href="/shield" />.
 

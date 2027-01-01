@@ -11,8 +11,7 @@ import type {
 import iconApi from './icons/nav/api.svg'
 import iconDemos from './icons/nav/demos.svg'
 import iconGuides from './icons/nav/guides.svg'
-import iconIntegrations from './icons/nav/integrations.svg'
-import iconLearn from './icons/nav/learn.svg'
+import iconStart from './icons/nav/start.svg'
 
 type HeadingDetachedDefinition = Omit<HeadingDetachedDefinition_, 'category'> & {
   category: CategoryNames | 'Miscellaneous'
@@ -24,22 +23,21 @@ type ExtractCategoryName<C> = C extends { name: infer N extends string } ? N : C
 type CategoryNames = ExtractCategoryName<(typeof categories)[number]>
 
 const categories = [
-  'Learn',
+  'Get started',
   'Guides',
-  'Demos',
-  'Integrations',
   'API',
+  'Demos',
   'Miscellaneous',
 ] as const satisfies Config['categories']
 
 const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
-  // #region Learn
+  // #region Get started
   {
     level: 1,
-    title: 'Learn',
-    titleIcon: iconLearn,
+    title: 'Get started',
+    titleIcon: iconStart,
     color: '#74d717',
   },
   {
@@ -55,17 +53,42 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Installation',
+    url: '/start',
+  },
+  {
+    level: 2,
+    title: 'Functions in one object',
+    url: '/start/object',
+    sectionTitles: ['On a server of your own', 'Add-on packages'],
+  },
+  {
+    level: 2,
+    title: 'Coming from tRPC',
+    url: '/trpc',
+  },
+  {
+    level: 2,
     title: 'Migrate from 0.4',
     url: '/migration',
   },
   {
-    level: 4,
-    title: 'Build an app',
+    level: 2,
+    title: 'RPC, REST or GraphQL?',
+    url: '/schemaless',
+  },
+  // #endregion
+
+  // #region Guides
+  {
+    level: 1,
+    title: 'Guides',
+    titleIcon: iconGuides,
+    color: '#ffd511',
   },
   {
-    level: 2,
-    title: 'Get started',
-    url: '/start',
+    level: 4,
+    title: 'Basics',
   },
   {
     level: 2,
@@ -94,20 +117,6 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Make it live',
-    url: '/realtime',
-  },
-  {
-    level: 4,
-    title: 'Everyday work',
-  },
-  {
-    level: 2,
-    title: 'Best practices',
-    url: '/best-practices',
-  },
-  {
-    level: 2,
     title: 'Server rendering',
     url: '/ssr',
   },
@@ -118,36 +127,17 @@ const headings = [
   },
   {
     level: 2,
-    title: 'RPC, REST or GraphQL?',
-    url: '/schemaless',
+    title: 'Best practices',
+    url: '/best-practices',
   },
   {
     level: 4,
-    title: 'Without a plugin',
+    title: 'Realtime',
   },
   {
     level: 2,
-    title: 'Functions in one object',
-    url: '/start/object',
-    sectionTitles: ['On a server of your own', 'Add-on packages'],
-  },
-  {
-    level: 2,
-    title: 'Coming from tRPC',
-    url: '/trpc',
-  },
-  // #endregion
-
-  // #region Guides
-  {
-    level: 1,
-    title: 'Guides',
-    titleIcon: iconGuides,
-    color: '#ffd511',
-  },
-  {
-    level: 4,
-    title: 'Keep it in sync',
+    title: 'What you can return',
+    url: '/realtime',
   },
   {
     level: 2,
@@ -166,10 +156,6 @@ const headings = [
     url: '/yjs',
   },
   {
-    level: 4,
-    title: 'Stream it',
-  },
-  {
     level: 2,
     title: 'Stream',
     url: '/stream',
@@ -178,7 +164,11 @@ const headings = [
     level: 2,
     title: 'Channels',
     url: '/channel',
-    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`'],
+    sectionTitles: ['`new Channel()`', '`Broadcast`', '`new BroadcastChannel()`', 'Delivery guarantees'],
+  },
+  {
+    level: 4,
+    title: 'Files',
   },
   {
     level: 2,
@@ -214,51 +204,9 @@ const headings = [
     title: 'Cloudflare Workers',
     url: '/stream/cloudflare',
   },
-  // #endregion
-
-  // #region Demos
-  {
-    level: 1,
-    title: 'Demos',
-    titleIcon: iconDemos,
-    color: '#bd55dd',
-  },
-  {
-    level: 2,
-    title: 'Whiteboard',
-    url: '/demos/whiteboard',
-    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
-  },
-  {
-    level: 2,
-    title: 'Kanban board',
-    url: '/demos/kanban',
-    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
-  },
-  {
-    level: 2,
-    title: 'Drawing game',
-    url: '/demos/drawing-game',
-    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
-  },
-  {
-    level: 2,
-    title: 'Pair programming',
-    url: '/demos/pair-programming',
-    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
-  },
-  // #endregion
-
-  // #region Integrations
-  {
-    level: 1,
-    title: 'Integrations',
-    titleIcon: iconIntegrations,
-    color: '#ff9d2e',
-  },
   {
     level: 4,
-    title: 'Setup guides',
+    title: 'Works with',
   },
   {
     level: 2,
@@ -269,10 +217,6 @@ const headings = [
     level: 2,
     title: 'React Native',
     url: '/react-native',
-  },
-  {
-    level: 4,
-    title: 'Libraries',
   },
   {
     level: 2,
@@ -404,6 +348,39 @@ const headings = [
     titleInNav: '`broadcast`',
     title: '`broadcast` (config)',
     url: '/broadcast-config',
+  },
+  // #endregion
+
+  // #region Demos
+  {
+    level: 1,
+    title: 'Demos',
+    titleIcon: iconDemos,
+    color: '#bd55dd',
+  },
+  {
+    level: 2,
+    title: 'Whiteboard',
+    url: '/demos/whiteboard',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
+    title: 'Kanban board',
+    url: '/demos/kanban',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
+    title: 'Drawing game',
+    url: '/demos/drawing-game',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
+  },
+  {
+    level: 2,
+    title: 'Pair programming',
+    url: '/demos/pair-programming',
+    pageDesign: { hideMenuLeft: true, contentMaxWidth: 800 },
   },
   // #endregion
 ] as const satisfies HeadingDefinition[]

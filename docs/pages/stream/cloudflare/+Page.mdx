@@ -183,20 +183,22 @@ They work across regions, with nothing else to set up. Publish from anywhere in 
 
 ## Scaling
 
-By default, one Durable Object for each region holds the connections. If one gets too busy, use more:
+Each room has its own Durable Object, which also holds the room's documents, and so has each broadcast key. It's close to where the room or the key was first used, and you can have as many as you like.
+
+People's connections go through other Durable Objects, one for each region. If they get too busy, use more:
 
 ```ts
 const telefunc = new Telefunc({ scale: 4 })
 ```
 
-You can also choose the number for each region, with `scale: { weur: 5, enam: 3 }`.
+Each region then has 4, and Telefunc spreads the people over them. You can also choose the number for each region, with `scale: { weur: 5, enam: 3 }`. Cloudflare [bills](https://developers.cloudflare.com/durable-objects/platform/pricing/) them for the time people are connected.
 
 ## Configuration
 
 | Option | Default | What it's for |
 |---|---|---|
 | `context` | | What <Link href="/getContext">`getContext()`</Link> returns |
-| `scale` | `1` | The number of Durable Objects for each region |
+| `scale` | `1` | The number of Durable Objects for each region that hold people's connections |
 | `locationFallback` | `'weur'` | The [region](https://developers.cloudflare.com/durable-objects/reference/data-location/) for people from a region you left out |
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
 | `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
