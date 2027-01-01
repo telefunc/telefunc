@@ -5,7 +5,7 @@ import { WidePicture, WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
 import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
-import { yourDatabase } from './pictures/yourDatabase'
+import { yourServer } from './pictures/yourServer'
 
 Convex and Firestore ask you to keep your live data in their database. Telefunc works with the one you have.
 
@@ -24,21 +24,15 @@ Take a whiteboard where people draw together and talk. Here's one way to build i
 
 With Telefunc, the page calls one function. It checks who you are, and returns <Link href="/demos/whiteboard">the board</Link>: the shapes, the people and their pointers. In a small group, voice goes the same way: your page records it, and the other pages play it. That's one function, one check, and the app you deploy anyway.
 
-## Your database stays yours
+## Your server, your database
 
-<WidePicture picture={yourDatabase} />
+<WithPicture picture={yourServer}>
 
-<div className="contrast">
+Telefunc is a library in your app, not a service. Your data stays in your Postgres or SQLite, and your pages follow what your app writes to it, through Prisma, Drizzle or Kysely. Nothing is copied to a second database.
 
-| Convex or Firestore | Telefunc |
-|---|---|
-| Your functions run in their backend, or talk to it. | Your functions run in the app you have. |
-| You write the rules again, in their backend. | Your own checks decide who sees what. |
-| To leave, you move your data and replace every query. | If you leave, your data is where it was. |
+It's MIT-licensed, there's no paid version, and it sends no usage data.
 
-</div>
-
-Your pages follow what your app writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Nothing is copied to a second database. Telefunc is MIT-licensed, there's no paid version, and it sends no usage data.
+</WithPicture>
 
 ## Less for your agent to get wrong
 
@@ -50,11 +44,11 @@ In Telefunc, that part is written and tested. Your agent writes the function, an
 
 </WithPicture>
 
-## Safe by default
+## Safe before anyone thinks of it
 
 <WithPicture picture={checked}>
 
-What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
+An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
 
 </WithPicture>
 

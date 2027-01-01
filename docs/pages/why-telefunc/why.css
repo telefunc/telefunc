@@ -52,44 +52,6 @@
   display: none;
 }
 
-/* Two columns of large sentences. What Telefunc does is the one to read. */
-.contrast {
-  margin-block: 36px 16px;
-}
-.doc-page .contrast table {
-  display: table;
-  width: 100%;
-  margin: 0;
-  table-layout: fixed;
-  border-collapse: collapse;
-}
-.doc-page .contrast :is(th, td) {
-  padding: 22px 28px 22px 0;
-  border: 0;
-  text-align: left;
-  vertical-align: top;
-  text-wrap: balance;
-  color: var(--dp-color-muted);
-  background: none;
-}
-.doc-page .contrast th {
-  padding-block: 0 16px;
-  font-size: 15px;
-  font-weight: 500;
-}
-.doc-page .contrast td {
-  border-top: 1px solid var(--line-strong);
-  font-size: 21px;
-  line-height: 1.32;
-  letter-spacing: -0.02em;
-}
-.doc-page .contrast :is(th, td):last-child {
-  color: var(--dp-color-heading);
-}
-.doc-page .contrast td:last-child {
-  font-weight: 600;
-}
-
 /* Each name stands in a column of its own */
 .doc-page .named p {
   position: relative;
@@ -122,13 +84,6 @@
   }
   .with-picture .picture {
     margin-top: 0;
-  }
-  .doc-page .contrast :is(th, td) {
-    padding-right: 14px;
-  }
-  .doc-page .contrast td {
-    padding-block: 18px;
-    font-size: 17px;
   }
   .prompt {
     flex-direction: column;
