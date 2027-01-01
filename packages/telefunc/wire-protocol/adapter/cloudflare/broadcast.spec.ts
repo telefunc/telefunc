@@ -182,15 +182,13 @@ function createBroadcast(namespace = createBasicNamespace(), scale = 2): Cloudfl
   })
 }
 
-it('distinguishes a link that never opened from a write that lost its answer', async () => {
+it('sends a write only over an open link', async () => {
   const peer = createBasicNamespace().get('chat')
   const lost = Object.assign(new Error('Network connection lost.'), { retryable: true })
-  const end = {
-    take: async () => {
-      throw lost
-    },
-    [Symbol.dispose]() {},
-  }
+  const take = vi.fn(async () => {
+    throw lost
+  })
+  const end = { take, [Symbol.dispose]() {} }
   const opening = Promise.reject(lost)
   void opening.catch(() => {})
   vi.spyOn(peer, 'telefuncLink').mockReturnValueOnce(Object.assign(opening, end)).mockReturnValue(end)
@@ -198,8 +196,10 @@ it('distinguishes a link that never opened from a write that lost its answer', a
   const write = () =>
     links.call({ name: 'chat' }, (stub) => stub.telefuncDurableObjectCall('room', 'leave', []), {
       opensLink: true,
+      writes: true,
     })
   await expect(write()).rejects.toMatchObject({ reason: 'not connected' })
+  expect(take).not.toHaveBeenCalled()
   await expect(write()).rejects.toBe(lost)
   links.close()
 })

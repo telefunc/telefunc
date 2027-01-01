@@ -51,6 +51,9 @@ type CallOptions = {
   paused?: boolean
   bytes?: number
   opensLink?: boolean
+  /** It changes something, so it goes once the link is open. If one that went with the opening failed,
+   *  nothing could tell whether it ran. */
+  writes?: true
   /** Wait until fewer than this many calls to the target are still awaiting an answer. */
   maxInFlight?: number
 }
@@ -95,6 +98,8 @@ type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boole
 type OpenCarrier = {
   kind: 'open'
   end: LinkStub
+  /** Whether the peer has answered on it. */
+  answered: boolean
   /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
   pending: PendingTake | null
   /** The takes the peer hasn't answered. */
@@ -530,7 +535,14 @@ class Links {
         const peer = this.peer(line.target)
         if (entry.opens) {
           const end = peer.telefuncLink()
-          line.carrier = { kind: 'open', end, pending: null, unanswered: new Set(), pace: new TakePace() }
+          line.carrier = {
+            kind: 'open',
+            end,
+            answered: false,
+            pending: null,
+            unanswered: new Set(),
+            pace: new TakePace(),
+          }
         } else {
           line.carrier = { kind: 'unary', peer }
         }
@@ -603,7 +615,10 @@ class Links {
     send: (carrier: ActiveCarrier) => Promise<unknown>,
     carrier: ActiveCarrier,
   ): Promise<void> {
+    let sent = false
     try {
+      if (entry.options?.writes && carrier.kind === 'open' && !carrier.answered) await opened(line.target, carrier)
+      sent = true
       const answer = await send(carrier)
       line.outage = null
       this.answerEntry(entry, answer)
@@ -611,8 +626,7 @@ class Links {
       this.pauseIfOverloaded(line.target.name, error)
       if (!isAway(error)) line.outage = null
       if (entry.lasting !== undefined && goesAgain(entry.lasting, error)) this.goAgain(line, entry, entry.lasting)
-      else if (carrier.kind === 'open' && entry.options?.opensLink)
-        this.rejectEntry(entry, await linkFailure(line.target.name, carrier.end, error))
+      else if (!sent || contextEnded(error)) this.rejectEntry(entry, notConnected(line.target.name, error))
       else this.rejectEntry(entry, error)
       if (line.carrier === carrier) {
         // Waiting calls keep their order after a failed carrier drains.
@@ -954,24 +968,21 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
   return 'windowBytes'
 }
 
-// Workers RPC pipelines takes. A failed opening, or a refusal here before the call, proves the write never ran.
-async function linkFailure(target: string, end: LinkStub, error: unknown): Promise<unknown> {
-  if (error instanceof CallTimedOut || !isAway(error)) return error
-  if (contextEnded(error)) return notConnected(target, error)
-  try {
-    await end
-    return error
-  } catch (opening) {
-    return notConnected(target, opening)
-  }
+async function opened({ name, answersWithin = CLOUDFLARE_RETRY_WINDOW_MS }: LinkTarget, carrier: OpenCarrier) {
+  await raceTimeout(Promise.resolve(carrier.end), answersWithin, () => {
+    throw new CallTimedOut(name)
+  })
+  carrier.answered = true
 }
 
 /** Sends `take` through `carrier`, and settles each of its calls as the peer answered its
  *  frame, or all where the take itself failed. */
-async function sendTake({ end, pace, unanswered }: OpenCarrier, take: PendingTake): Promise<void> {
+async function sendTake(carrier: OpenCarrier, take: PendingTake): Promise<void> {
+  const { end, pace, unanswered } = carrier
   unanswered.add(take)
   try {
     const results = await end.take(take.frames)
+    carrier.answered = true
     assert(results.length === take.answers.length)
     if (take.paced) pace.answered(take, Date.now())
     for (const [i, result] of results.entries()) {
