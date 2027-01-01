@@ -605,12 +605,12 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
         this.handleTransportLoss(null)
         return
       case 'open-refused':
-        this.handleTransportLoss(new NetworkError(end.reason, true), true, end.retryAfterMs)
+        this.handleTransportLoss(new NetworkError(end.reason, true), end.kind, end.retryAfterMs)
         return
       case 'payload-refused':
         this.handleTransportLoss(
           new NetworkError(`The server refused what the page sent with ${end.answer}`, true),
-          false,
+          end.kind,
           end.retryAfterMs,
         )
         return
@@ -647,7 +647,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     }
     this.transport.dispose()
     this.transport = TRANSPORT_REGISTRY[CHANNEL_TRANSPORT.WS](this.connectionOptions, this)
-    this.handleTransportLoss(err, false)
+    this.handleTransportLoss(err, 'sse-routed-away')
   }
 
   /** Where the page's transports list SSE, the next attempt goes over it, and upgrades once a WebSocket opens. */
@@ -810,7 +810,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
   }
 
   /** Recover from transport loss or a failed connection attempt, honoring the server's retry delay. */
-  private handleTransportLoss(lost: Error | null, rejected = false, retryAfterMs = 0): void {
+  private handleTransportLoss(lost: Error | null, kind: TransportEnd['kind'] = 'lost', retryAfterMs = 0): void {
     if (this.closed) return
     if (this.upgrade.switching) return this.lost()
     this.wire++
@@ -827,9 +827,8 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     const stalled = this.anyStalled()
     if (this.recovery === null && !stalled) this.attempt = 0
     const recovery = this.recoveryFrom()
-    const tries = recovery.tries
     if (lost !== null) recovery.lost = lost
-    if (rejected && tries === 0) return this.giveUp()
+    if (kind === 'open-refused' && recovery.tries === 0) return this.giveUp()
     this.releaseConfirmed(now)
     this.endStalled(now, lost ?? new NetworkError('Connection dropped', true))
     if (this.channels.size === 0) {
@@ -837,17 +836,18 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
       this.leave()
       return
     }
-    recovery.tries = tries + 1
+    recovery.tries++
     const attempt = this.attempt++
     // An attempt that couldn't reconcile before the deadline doesn't start, and the deadline ends the channels. A loss
     // counts no later than its cut was due, which a late timer passed.
     const ended = this.endAttempt()
     const delay = Math.max(ended?.nextDelay ?? reconnectDelay(attempt, stalled), retryAfterMs)
     const at = Math.min(now, ended?.cutAt ?? Infinity)
+    const wasConnected = this.connected
     this.enterReconnecting(at <= this.latestEnd(delay, recovery.deadline, this.handshakeMs ?? 0) ? delay : null)
     // Told once the wire is reconnecting, so what an `onDisconnect` callback sends
     // (a `close()`) waits for the next wire.
-    if (tries === 0) this.tellDisconnected()
+    if (wasConnected || kind !== 'sse-routed-away') this.tellDisconnected()
   }
 
   /** Releases the closed channels whose frames the server confirmed; the
@@ -861,7 +861,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
 
   private tellDisconnected(): void {
     for (const { channel, state } of this.channels.values()) {
-      if (state.tag === 'open') channel._onTransportDisconnect()
+      if (state.tag !== 'closed') channel._onTransportDisconnect()
     }
   }
 
