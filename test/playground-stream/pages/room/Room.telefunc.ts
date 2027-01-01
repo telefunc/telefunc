@@ -1276,7 +1276,7 @@ async function onOpenSlowGuardRoom(roomId: string) {
 /** 200 concurrent Room.updateMeta() calls, then 20 concurrent Room.setMeta() calls, and a member's 100 concurrent
  *  updateMeta() and setMeta() calls; returns the room meta and the member's meta as a fresh view reads them. */
 async function onConcurrentMetaWrites(roomId: string) {
-  const me = await Room.join<Record<string, unknown>>(roomId, { meta: { name: 'Writer', round: -1 } })
+  const me = await Room.join(roomId, { meta: { name: 'Writer', round: -1 } })
   const keys = Array.from({ length: 200 }, (_, i) => i)
   await Promise.all(keys.map((i) => Room.updateMeta(roomId, { [`k${i}`]: i })))
   const afterAttributes = Object.keys(present(await Room.get(roomId), 'the room').meta)
