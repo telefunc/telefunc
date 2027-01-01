@@ -32,7 +32,7 @@ interface PartOwner {
   onParticipantLeft(id: string): void
   /** A call on this server closes the part: resolves once its host has what was made here. */
   handIn(): Promise<void>
-  /** This server hosts the part, which is to close: resolves once it is saved, and throws where it can't be. */
+  /** Saves the part on its host. Throws if it cannot be saved. */
   save(): Promise<void>
   onEnd(cause: PartEnd): void
 }
@@ -72,8 +72,13 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   }
 
   async requestSave(): Promise<void> {
-    const saved = await savePart(getRoomPlane().call(), this.replica.incarnation, this.name)
-    if (saved === false) throw new Error(`The host didn't confirm that it saved "${this.name}"`)
+    try {
+      const saved = await savePart(getRoomPlane().call(), this.replica.incarnation, this.name, this.closes)
+      if (saved === false) throw new Error(`The host didn't confirm that it saved "${this.name}"`)
+    } catch (error) {
+      // Room.close() waits for the parts before it closes the room.
+      if (!isRoomError(error) || error.code !== 'ROOM_CLOSED') throw error
+    }
   }
 
   async handIn(): Promise<void> {

@@ -22,7 +22,7 @@ type Owner = {
   onCarets: () => void
   /** Resolves once the host has the edits made here. */
   handIn: () => Promise<void>
-  /** This server saves the doc, which is to close: throws where it can't. */
+  /** Saves the doc on its host. Throws if it cannot be saved. */
   save: () => Promise<void>
   onEnd: (cause: PartEnd) => void
 }
@@ -45,7 +45,6 @@ class Servers implements PartOwner {
   /** How many edits were made here, and how many of them the host has for sure. */
   private made = 0
   private confirmed = 0
-  private saved = 0
   /** The edits made here that wait to go out. */
   private readonly sending = new Set<Promise<void>>()
   /** Resolves with the host's answer. */
@@ -173,12 +172,8 @@ class Servers implements PartOwner {
     }
   }
 
-  async requestSave(): Promise<void> {
-    if (this.made === this.saved) return
-    // A later edit may reach the host while it saves.
-    const { confirmed } = this
-    await this.opened.requestSave()
-    this.saved = Math.max(this.saved, confirmed)
+  requestSave(): Promise<void> {
+    return this.opened.requestSave()
   }
 
   /** Closes the doc on every server. */

@@ -228,8 +228,13 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 
 const ASK_AGAIN_MS = 100
 
-/** False if the host is gone. A close can proceed then, but a server leaving needs a confirmed save. */
-async function savePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<boolean> {
+/** A server leaving needs a confirmed save or a completed close of the part it opened. */
+async function savePart(
+  store: RoomStore,
+  room: RoomIncarnationId,
+  name: string,
+  closes: number | null = null,
+): Promise<boolean> {
   const { value, commit } = await runOperation(store, room, ASK_PART, { name })
   const until = Date.now() + PART_ANSWER_MS
   let record = value
@@ -238,20 +243,28 @@ async function savePart(store: RoomStore, room: RoomIncarnationId, name: string)
     const read = await readPart(store, room, name)
     record = read.record
   }
-  if (record?.refused !== undefined) throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+  if (record && closes !== null && record.closes > closes) return await waitForClose(store, room, name, record)
+  if (record?.refused !== undefined) {
+    throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+  }
   if (record?.holder == null || record.asked || record.closing !== undefined) return false
   // A save already requested by another server may predate our edits.
-  if (value?.asked && commit === undefined) return await savePart(store, room, name)
+  if (value?.asked && commit === undefined) return await savePart(store, room, name, closes)
   return true
 }
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
   const { value } = await runOperation(store, room, CLOSE_PART, { name })
-  let isClosing = value?.closing !== undefined
-  while (isClosing) {
+  await waitForClose(store, room, name, value)
+}
+
+async function waitForClose(store: RoomStore, room: RoomIncarnationId, name: string, part: PartRecord | null) {
+  while (part?.closing !== undefined) {
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
     const { record, now } = await readPart(store, room, name)
-    isClosing = record?.closing !== undefined && record.closing > now
+    if (record?.closing !== undefined && record.closing <= now) return false
+    part = record
   }
+  return true
 }

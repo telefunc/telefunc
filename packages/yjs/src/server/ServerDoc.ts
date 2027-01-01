@@ -58,9 +58,11 @@ class ServerDoc {
     return getOrCreate(copies, keyOf(home), () => new ServerDoc(home, copies))
   }
 
-  static async saveBeforeLeave(doc: { inc: string; name: string }): Promise<void> {
-    const copy = copiesHere().get(keyOf(doc))
-    if (copy === undefined) return
+  static async saveBeforeLeave(held: Doc): Promise<void> {
+    // The app may still hold the edited doc after this server let go of its copy.
+    const copy = ServerDoc.getOrCreate(held[HOME])
+    await copy.opening
+    if (!copy.include(held)) return
     if (copy.servers.isHost) return await copy.save()
     await copy.handIn()
     if (copy.storage) await copy.servers.requestSave()
@@ -74,7 +76,7 @@ class ServerDoc {
     await servers.agree()
   }
 
-  /** Before the doc closes: throws where it can't be saved. */
+  /** Flushes pending edits and waits for storage. */
   private async save(): Promise<void> {
     try {
       await this.opening

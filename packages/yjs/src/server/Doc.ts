@@ -30,6 +30,7 @@ const PERMISSIONS: unique symbol = Symbol.for('telefunc.yjs.permissions')
 /** A Yjs doc that a telefunction can return: every page and server that opens the same `name` in the same room shares
  *  it. */
 class Doc extends PageDoc {
+  private edited = false
   /** @internal */
   readonly [HOME]: DocHome;
   /** @internal `null` until `Doc.allow()` is called. */
@@ -40,12 +41,14 @@ class Doc extends PageDoc {
     super(roomId, JSON.stringify([roomId, home.name]))
     this[HOME] = home
     this.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== HeldDocs) ServerDoc.getOrCreate(home).edit(this, update)
+      if (origin === HeldDocs.origin) return
+      this.edited = true
+      ServerDoc.getOrCreate(home).edit(this, update)
     })
   }
 
   protected override async disconnect(): Promise<void> {
-    await ServerDoc.saveBeforeLeave(this[HOME])
+    if (this.edited) await ServerDoc.saveBeforeLeave(this)
     if (!this.isClosed) this._close(null)
   }
 
