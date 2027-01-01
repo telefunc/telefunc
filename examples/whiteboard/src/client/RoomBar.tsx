@@ -1,4 +1,4 @@
-export { RoomBar, Unavailable, Connection, switchTheme }
+export { RoomBar, Unavailable, Connection }
 
 import { useRef, useState, type ReactNode } from 'react'
 import { startNewBoard } from './useSession'

@@ -32,12 +32,6 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
   })
 
   const me = await joinAsGuest(room, input.name)
-  // People who come at the same moment all pass the check above
-  const position = room.getParticipants().findIndex((person) => person.id === me.id)
-  if (position >= LIMITS.people) {
-    await me.leave()
-    throw Abort(TOO_MANY_PEOPLE)
-  }
 
   // The page can only read `doc`. It draws with `draw()`, which checks what it's sent.
   return { boardId, room, me, doc: board.doc, draw: (elements: unknown[]) => board.draw(elements) }
@@ -47,7 +41,7 @@ const onOpenBoard = shield({ boardId: z.uuid().optional(), name: Name.optional()
 async function joinAsGuest(room: BoardRoom, preferred?: string) {
   const people = room.getParticipants()
   const names = new Set(people.map((person) => person.meta.name))
-  for (const [i, guest] of guests.entries()) {
+  for (const [i, guest] of guests.slice(0, LIMITS.people).entries()) {
     if (names.has(guest) || people.some((person) => person.identity === guest)) continue
     let name = guest
     if (preferred && !names.has(preferred)) name = preferred
