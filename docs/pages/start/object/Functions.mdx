@@ -5,18 +5,14 @@
 import { shield } from 'telefunc'
 import { z } from 'zod'
 
-// Your database, later
 const todos = [{ id: 1, text: 'Buy milk' }]
 
-async function onLoad() {
-  return todos
+export const telefunctions = {
+  onLoad: async () => todos,
+  onNewTodo: shield(z.string(), async (text) => {
+    todos.push({ id: todos.length + 1, text })
+    return todos
+  }),
 }
-
-const onNewTodo = shield(z.string(), async (text) => { // [!code highlight]
-  todos.push({ id: todos.length + 1, text })
-  return todos
-})
-
-export const telefunctions = { onLoad, onNewTodo }
 export type Telefunctions = typeof telefunctions
 ```

@@ -1,8 +1,7 @@
-import { Link, Tabs } from '@gemstack/docpress'
+import { Link, RepoLink, Tabs } from '@gemstack/docpress'
 import { NotIn, TodoFolder } from '../../components/TodoFolder'
 import AngularComponent from './component/Angular.mdx'
-import ReactComponent from './component/React.mdx'
-import SolidComponent from './component/Solid.mdx'
+import JsxComponent from './component/JSX.mdx'
 import SvelteComponent from './component/Svelte.mdx'
 import VueComponent from './component/Vue.mdx'
 import AstroComponent from './AstroComponent.mdx'
@@ -22,9 +21,9 @@ import ViteConfig from './ViteConfig.mdx'
 import ViteCreate from './ViteCreate.mdx'
 import VitePage from './VitePage.mdx'
 
-Write a function for your server, and call it from your component.
+Call a server function (a *telefunction*) from a button in your app.
 
-Using a separate backend or working without a plugin? See <Link href="/start/object" />. On Telefunc 0.4? See <Link href="/migration" />.
+> Using a separate backend or working without a plugin? See <Link href="/start/object" />. Upgrading from 0.4? See <Link href="/migration" />.
 
 <Tabs choice={'frameworks'} />
 
@@ -92,8 +91,6 @@ cd my-app
 :::
 
 :::Choice{id="Analog"}
-Create an Analog app and install its dependencies:
-
 ```shell
 npm create analog@latest my-app -- --template latest --skipTailwind true
 cd my-app
@@ -140,6 +137,8 @@ async function handler(request: Request) {
 
 export { handler as GET, handler as POST }
 ```
+
+> The Next.js plugin forwards calls from `/_telefunc` to `/api/telefunc`. You don't need to configure the client.
 :::
 
 :::Choice{id="TanStack Start"}
@@ -199,7 +198,7 @@ export default defineConfig({
 })
 ```
 
-```ts
+```ts ts-only
 // app/routes/_telefunc.ts
 // Environment: server
 
@@ -216,7 +215,7 @@ async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
 export { handler as loader, handler as action }
 ```
 
-```ts
+```ts ts-only
 // app/routes.ts
 
 import { type RouteConfig, index, route } from '@react-router/dev/routes' // [!code ++]
@@ -246,7 +245,7 @@ export default defineConfig({
 })
 ```
 
-```ts
+```ts ts-only
 // src/hooks.server.ts
 // Environment: server
 
@@ -319,7 +318,7 @@ export default defineConfig({
 })
 ```
 
-```ts
+```ts ts-only
 // src/middleware.ts
 // Environment: server
 
@@ -449,7 +448,7 @@ export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
 :::
 
 :::Choice{id="Vite"}
-Add Telefunc, and [Nitro](https://nitro.build) to run your server:
+Install Telefunc and [Nitro](https://nitro.build).
 
 ```shell
 npm install telefunc nitro
@@ -457,7 +456,9 @@ npm install telefunc nitro
 
 <ViteConfig />
 
-```ts
+> The plugin handles calls in Vite's dev and preview servers and loads each `.telefunc.ts` file on demand. Use Nitro for production.
+
+```ts ts-only
 // server.ts
 // Environment: server
 
@@ -473,7 +474,7 @@ export default {
 
 ## 3. Write a function for your server{#your-first-function}
 
-Create it in <TodoFolder />.
+Put your function in <TodoFolder />.
 
 <NotIn framework="Angular">
 
@@ -482,10 +483,6 @@ Create it in <TodoFolder />.
 // Environment: server
 
 const todos = [{ id: 1, text: 'Buy milk' }]
-
-export async function onLoad() {
-  return todos
-}
 
 export async function onNewTodo(text: string) {
   todos.push({ id: todos.length + 1, text })
@@ -501,6 +498,10 @@ export async function onNewTodo(text: string) {
 <AngularServer />
 :::
 
+:::Choice{id="SvelteKit"}
+> Your `.telefunc.ts` file stays on the server even outside `$lib/server`. You can keep it next to your component.
+:::
+
 ## 4. Call it from your component{#3-call-it-from-your-component}
 
 :::Choice{id="Angular"}
@@ -509,7 +510,7 @@ Create a client next to your functions:
 <ObjectClient />
 :::
 
-Create the component next to it:
+Save this component in <TodoFolder />.
 
 :::Choice{id="Vike"}
 <VikeComponent />
@@ -520,11 +521,11 @@ Create the component next to it:
 :::
 
 :::Choice{id="Solid"}
-<SolidComponent />
+<JsxComponent />
 :::
 
 :::Choice{id="TanStack Start"}
-<ReactComponent />
+<JsxComponent />
 :::
 
 :::Choice{id="SvelteKit"}
@@ -536,11 +537,11 @@ Create the component next to it:
 :::
 
 :::Choice{id="React Router"}
-<ReactComponent />
+<JsxComponent />
 :::
 
 :::Choice{id="Next.js"}
-<ReactComponent />
+<JsxComponent />
 :::
 
 :::Choice{id="Vite"}
@@ -555,18 +556,12 @@ Create the component next to it:
 <AngularComponent />
 :::
 
-Both functions run on your server. They're called *telefunctions*.
+## 5. Show the button{#4-try-it}
 
-## 5. Try it{#4-try-it}
-
-Replace the starter page with your list:
+Replace the starter page with your component.
 
 :::Choice{id="Vike"}
 <VikePage />
-
-```shell
-npm run dev
-```
 :::
 
 :::Choice{id="Nuxt"}
@@ -581,25 +576,13 @@ import TodoList from './TodoList.vue'
   <TodoList />
 </template>
 ```
-
-```shell
-npm run dev
-```
 :::
 
 :::Choice{id="Solid"}
 ```tsx
 // src/routes/index.tsx
 
-import TodoList from '../TodoList'
-
-export default function Home() {
-  return <TodoList />
-}
-```
-
-```shell
-npm run dev
+export { default } from '../TodoList'
 ```
 :::
 
@@ -611,10 +594,6 @@ import { createFileRoute } from '@tanstack/react-router'
 import TodoList from '../TodoList'
 
 export const Route = createFileRoute('/')({ component: TodoList })
-```
-
-```shell
-npm run dev
 ```
 :::
 
@@ -628,33 +607,17 @@ import TodoList from '../TodoList.svelte'
 
 <TodoList />
 ```
-
-```shell
-npm run dev
-```
 :::
 
 :::Choice{id="Astro"}
 <AstroPage />
-
-```shell
-npm run dev
-```
 :::
 
 :::Choice{id="React Router"}
 ```tsx
 // app/routes/home.tsx
 
-import TodoList from '../TodoList'
-
-export default function Home() {
-  return <TodoList />
-}
-```
-
-```shell
-npm run dev
+export { default } from '../TodoList'
 ```
 :::
 
@@ -662,24 +625,14 @@ npm run dev
 ```tsx
 // app/page.tsx
 
-import TodoList from './TodoList'
+'use client'
 
-export default function Page() {
-  return <TodoList />
-}
-```
-
-```shell
-npm run dev
+export { default } from './TodoList'
 ```
 :::
 
 :::Choice{id="Vite"}
 <VitePage />
-
-```shell
-npm run dev
-```
 :::
 
 :::Choice{id="Angular"}
@@ -711,23 +664,54 @@ import { TodoList } from '../TodoList'
 
 @Component({
   imports: [TodoList],
-  // Loads the list in the browser
-  template: '@defer { <todo-list /> }',
+  template: '<todo-list />',
 })
 export default class HomePage {}
 ```
+:::
 
-Start the dev server:
+<NotIn framework="Angular">
 
 ```shell
 npm run dev
 ```
-:::
 
-Open your app, add a to-do and reload the page. It's still there.
+</NotIn>
+
+Click **Add bread**. You get “Buy milk, Buy bread”. The server keeps the list in memory.
 
 :::Choice{id="Angular"}
-The next guides write functions in `.telefunc.ts` files. Yours go into `telefunctions`, and you <Link href="/start/object#guides">call them with `api`</Link>.
+> With Angular CLI you pass your functions to Telefunc in <Link href="/start/object#guides">one object</Link>.
 :::
+
+<NotIn framework="Angular">
+
+✅ Your function runs on the server. Only a <Link href="/why-telefunc#how-it-works">small HTTP client</Link> goes to the browser.<br />
+✅ Your editor knows the arguments and the return type.<br />
+✅ Telefunc <Link href="/shield#typescript-automatic">checks the arguments</Link> against your TypeScript types on the server.
+
+</NotIn>
+
+## Initial data{#initial-data}
+
+You can fetch data as your server renders the page and use telefunctions for clicks and other events.
+
+:::Choice{id="Next.js"}
+For example, query your database in a Server Component and put the button in a Client Component.
+:::
+
+:::Choice{id="Vike"}
+For example, query your database in [`+data()`](https://vike.dev/data-fetching).
+:::
+
+:::Choice{id="SvelteKit"}
+For example, query your database in `load()` in `+page.server.ts`.
+:::
+
+You can also <Link href="/ssr">call a telefunction while rendering the page</Link>. To pass the signed-in user, see <Link href="/getContext" />.
+
+## Examples{#examples}
+
+<RepoLink path="/examples/vike" />, <RepoLink path="/examples/react-streaming" />, <RepoLink path="/examples/next" /> and <RepoLink path="/examples/svelte-kit" />.
 
 Next, <Link href="/database">keep the to-dos in a database</Link>.

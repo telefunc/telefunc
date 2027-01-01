@@ -1,24 +1,71 @@
 import { Link } from '@gemstack/docpress'
 
-Which kind of API you need depends on who uses it:
+If you write both the frontend and the server, you can use a function as your API.
 
-| Who uses it | What helps them | Use |
-|---|---|---|
-| Your own frontend | Changing both sides together, quickly | Telefunc |
-| People you don't know | A contract that stays the same for years | REST or GraphQL |
+## What's RPC?{#rpc}
 
-## Your own frontend
+Calling a function on another computer is a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call) (RPC). For example, one click can mark all your to-dos as complete.
 
-When you write every caller, you can change a function along with its component. The function's types are the contract, and your editor checks both sides.
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
 
-## Other people's apps
+import { getSignedInUser } from './getSignedInUser'
 
-Someone else's app can't change on the day you do. It needs an API that's general, documented and stable, and that's what REST and GraphQL are for.
+export async function onCompleteAll() {
+  const user = getSignedInUser()
+  return await db.todos.completeAll({ userId: user.id })
+}
+```
 
-## Both
+```ts ts-only
+// TodoList.ts
+// Environment: client
 
-Many apps start with their own frontend, and open an API later. A telefunction and a REST route can call the same code, so you can add the route on the day someone asks for it.
+import { onCompleteAll } from './TodoList.telefunc'
 
-## The name for this{#rpc}
+const count = await onCompleteAll() // One call, even for 100 to-dos
+showMessage(`Completed ${count} to-dos`)
+```
 
-Calling a function that runs on another computer is called a [remote procedure call](https://en.wikipedia.org/wiki/Remote_procedure_call), or RPC. "Remote functions" and "server functions" mean the same. Telefunc is an RPC library.
+✅ Your SQL or ORM code <Link href="/why-telefunc#how-it-works">stays on the server</Link>.<br />
+✅ Your function can <Link href="/database">read and write data</Link> in the same call.<br />
+✅ You can change the function and the button together. TypeScript checks both sides.
+
+### Security{#security}
+
+Telefunctions are public. Even someone who can't see the button can call `onCompleteAll()`. That's why the function gets the user ID from <Link href="/authentication">`getSignedInUser()`</Link> on the server.
+
+Use <Link href="/permissions">`throw Abort()`</Link> to refuse a call and <Link href="/shield">`shield()`</Link> to check arguments.
+
+### Performance{#performance}
+
+The button sends no IDs and gets back only a count. If it doesn't show the count, your function can return nothing.
+
+## Which one to choose?{#which-one-to-choose}
+
+| Who uses your API? | A good fit |
+|---|---|
+| Your own frontend | RPC with <Link href="/best-practices">one function per event</Link> |
+| Third-party developers | REST or GraphQL |
+| Several teams querying many databases | GraphQL |
+
+## Other people's apps{#third-parties}
+
+You don't know which fields another app will need or when it can update. Give it a stable, documented API. Your REST route and your telefunction can call the same code.
+
+## Independent frontend and backend teams{#decoupled-frontend-backend}
+
+You can use RPC even when your backend team deploys independently or writes in another language.
+
+### A separate Telefunc server{#telefunc-server}
+
+Deploy a <Link href="/start/object#own-server">Telefunc server</Link> with your frontend. Its functions call the backend team's API. If the button needs one more field from that API, you can change the function and the button in the same release.
+
+## Multiple frontends{#multiple-frontends}
+
+Your website and mobile app can <Link href="/createClient">call the same functions</Link>. If the screens need different data, you can give each app its own Telefunc server.
+
+## Complex databases{#complex-databases}
+
+GraphQL can give several teams one way to query data across databases. For example, a page can ask for a product and its reviews without knowing where either is stored.

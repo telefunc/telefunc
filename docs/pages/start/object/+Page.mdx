@@ -1,14 +1,10 @@
-import { Link, Tabs } from '@gemstack/docpress'
-import { NotIn, OnlyIn } from '../../../components/TodoFolder'
-import AngularComponent from './AngularComponent.mdx'
-import AngularRoutes from './AngularRoutes.mdx'
-import AngularServer from './AngularServer.mdx'
-import Client from './Client.mdx'
+import { Link } from '@gemstack/docpress'
 import Functions from './Functions.mdx'
+import NodeServer from './NodeServer.mdx'
 
-Write your functions in one object, and give its type to your browser. It needs no plugin.
+You can use Telefunc without a plugin. Put your functions in one object and give the client its type.
 
-Coming from tRPC? See <Link href="/trpc" />.
+> Coming from tRPC? See <Link href="/trpc" />.
 
 ## 1. Write your functions{#functions}
 
@@ -16,728 +12,105 @@ Coming from tRPC? See <Link href="/trpc" />.
 npm install telefunc zod
 ```
 
+Put this file in `server/`.
+
 <Functions />
 
-<Link href="/shield">`shield()`</Link> checks what the browser sends.
+<Link href="/shield">`shield()`</Link> checks the arguments on the server. A function without arguments like `onLoad()` needs no schema.
 
 ## 2. Create the client{#client}
 
-Put it next to `telefunctions.ts`, in the folder with your app's code:
-
-<Client />
-
-## 3. Serve them{#serve}
-
-<Tabs choice={'frameworks'} hide={['Vite']} />
-
-:::Choice{id="Vike"}
-```shell
-npm install hono @vikejs/hono
-```
-
-```ts
-// +server.ts
-// Environment: server
-
-import vike from '@vikejs/hono'
-import { Hono } from 'hono'
-import { Telefunc } from 'telefunc/node'
-import { api } from './api' // [!code highlight:2]
-import { telefunctions } from './telefunctions'
-
-const app = new Hono()
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-vike(app)
-
-export default { fetch: app.fetch }
-```
-:::
-
-:::Choice{id="Nuxt"}
-```ts
-// server/routes/_telefunc.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from '../../app/telefunctions' // [!code highlight]
-
-const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
-
-export default defineEventHandler((event) => {
-  return telefunc.serve({ request: toWebRequest(event) })
-})
-```
-
-Let your pages call them while the server renders:
-
-```ts
-// app/plugins/telefunc.server.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import { api } from '../api'
-import { telefunctions } from '../telefunctions'
-
-new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-export default defineNuxtPlugin(() => {})
-```
-:::
-
-:::Choice{id="Solid"}
-```ts
-// src/middleware.ts
-// Environment: server
-
-import type { StartMiddleware } from '@solidjs/vite-plugin'
-import { Telefunc } from 'telefunc/node'
-import { api } from './api' // [!code highlight:2]
-import { telefunctions } from './telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
-  const response = await telefunc.serve({ request })
-  return response ?? next()
-}
-
-export default [telefuncMiddleware]
-```
-
-```ts
-// vite.config.ts
-
-import solid from '@solidjs/vite-plugin'
-import { fileRoutes } from 'filesystem-routing/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    solid({
-      ssr: true,
-      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code ++]
-      extensions: ['.jsx', '.tsx'],
-    }),
-    fileRoutes({ types: true }),
-  ],
-})
-```
-:::
-
-:::Choice{id="TanStack Start"}
-```ts
-// src/start.ts
-// Environment: server
-
-import { createMiddleware, createStart } from '@tanstack/react-start'
-import { Telefunc } from 'telefunc/node'
-import { api } from './api' // [!code highlight:2]
-import { telefunctions } from './telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
-  const response = await telefunc.serve({ request })
-  return response ?? next()
-})
-
-export const startInstance = createStart(() => ({
-  requestMiddleware: [telefuncMiddleware],
-}))
-```
-:::
-
-:::Choice{id="SvelteKit"}
-```ts
-// src/hooks.server.ts
-// Environment: server
-
-import type { Handle } from '@sveltejs/kit/hooks'
-import { Telefunc } from 'telefunc/node'
-import { api } from './api' // [!code highlight:2]
-import { telefunctions } from './telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-export const handle: Handle = async ({ event, resolve }) => {
-  const response = await telefunc.serve({ request: event.request })
-  return response ?? resolve(event)
-}
-```
-:::
-
-:::Choice{id="Astro"}
-```shell
-npx astro add node
-```
-
-```ts
-// src/middleware.ts
-// Environment: server
-
-import { defineMiddleware } from 'astro:middleware'
-import { Telefunc } from 'telefunc/node'
-import { api } from './api' // [!code highlight:2]
-import { telefunctions } from './telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-export const onRequest = defineMiddleware(async ({ request }, next) => {
-  const response = await telefunc.serve({ request })
-  return response ?? next()
-})
-```
-:::
-
-:::Choice{id="React Router"}
-```ts
-// app/routes/_telefunc.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import type { Route } from './+types/_telefunc'
-import { api } from '../api' // [!code highlight:2]
-import { telefunctions } from '../telefunctions'
-
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
-
-async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
-  const response = await telefunc.serve({ request })
-  return response ?? new Response('Not found', { status: 404 })
-}
-
-export { handler as loader, handler as action }
-```
-
-```ts
-// app/routes.ts
-
-import { type RouteConfig, index, route } from '@react-router/dev/routes' // [!code ++]
-
-export default [
-  index('routes/home.tsx'),
-  route('_telefunc', 'routes/_telefunc.ts'), // [!code ++]
-] satisfies RouteConfig
-```
-:::
-
-:::Choice{id="Next.js"}
-```ts ts-only
-// app/api/telefunc/route.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from '@/telefunctions' // [!code highlight]
-
-const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
-
-async function handler(request: Request) {
-  const response = await telefunc.serve({ request })
-  return response ?? new Response('Not found', { status: 404 })
-}
-
-export { handler as GET, handler as POST }
-```
-
-Give the client the address of this route:
-
-```ts ts-only
-// api.ts
-// Environment: server & client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from './telefunctions'
-
-export const api = createClient<Telefunctions>({ url: '/api/telefunc' }) // [!code highlight]
-```
-
-In a Server Component, call the function itself:
-
-```tsx ts-only
-// app/page.tsx
-// Environment: server
-
-import { telefunctions } from '@/telefunctions'
-
-export default async function Page() {
-  const todos = await telefunctions.onLoad() // [!code highlight]
-  return <p>{todos.length} to-dos</p>
-}
-```
-:::
-:::Choice{id="Angular"}
-No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the browser:
-
-<AngularRoutes />
-
-<AngularServer />
-:::
-
-:::Choice{id="Analog"}
-Install Nitro 3:
-
-```shell
-npm install nitro
-```
-
-Replace the starter's `@analogjs/vite-plugin-nitro` import:
-
-```ts ts-only
-// vite.config.ts
-
-import { nitro } from 'nitro/vite' // [!code highlight]
-```
-
-Serve the functions in your middleware:
-
-```ts ts-only
-// src/server/middleware/telefunc.ts
-// Environment: server
-
-import { defineMiddleware } from 'nitro'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from '../../app/telefunctions' // [!code highlight]
-
-const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
-
-export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
-```
-
-Load the list in the browser:
-
-```ts ts-only
-// src/app/pages/index.page.ts
-
-import { Component } from '@angular/core'
-import { TodoList } from '../TodoList'
-
-@Component({
-  imports: [TodoList],
-  template: '@defer { <todo-list /> }',
-})
-export default class HomePage {}
-```
-:::
-
-### On a server of your own{#own-server}
-
-Is your backend an app of its own? Put `telefunctions.ts` there, and serve it there:
-
-<Tabs choice={'runtime'} />
-
-:::Choice{#Node}
-```bash
-npm install hono @hono/node-server
-```
-
-```ts ts-only
-// server/index.ts
-// Environment: server
-
-import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions.ts'
-
-const app = new Hono()
-const telefunc = new Telefunc({ telefunctions })
-
-app.all('/_telefunc', async (c) => {
-  const response = await telefunc.serve({ request: c.req.raw })
-  return response ?? c.notFound()
-})
-
-serve({ fetch: app.fetch, port: 3000 })
-```
-
-Start it with `node server/index.ts`.
-:::
-
-:::Choice{#Express}
-```bash
-npm install express
-```
-
-```ts ts-only
-// server/index.ts
-// Environment: server
-
-import express from 'express'
-import { Telefunc } from 'telefunc/node'
-import { telefunctions } from './telefunctions.ts'
-
-const app = express()
-const telefunc = new Telefunc({ telefunctions })
-
-app.all('/_telefunc', async (req, res, next) => {
-  const isHandled = await telefunc.serve({ req, res })
-  if (!isHandled) next()
-})
-
-app.listen(3000)
-```
-
-Start it with `node server/index.ts`.
-:::
-
-:::Choice{#Bun}
-```ts ts-only
-// server/index.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/bun'
-import { telefunctions } from './telefunctions.ts'
-
-const telefunc = new Telefunc({ telefunctions })
-
-Bun.serve({
-  port: 3000,
-  websocket: telefunc.websocket,
-  async fetch(request, server) {
-    const response = await telefunc.serve({ request, server })
-    return response ?? new Response('Not found', { status: 404 })
-  },
-})
-```
-
-Start it with `bun server/index.ts`.
-:::
-
-:::Choice{#Deno}
-```ts ts-only
-// server/index.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/deno'
-import { telefunctions } from './telefunctions.ts'
-
-const telefunc = new Telefunc({ telefunctions })
-
-Deno.serve({ port: 3000 }, async (request, info) => {
-  const response = await telefunc.serve({ request, info })
-  return response ?? new Response('Not found', { status: 404 })
-})
-```
-
-Start it with `deno run --allow-net --allow-env server/index.ts`.
-:::
-
-:::Choice{#Cloudflare}
-```ts ts-only
-// server/index.ts
-// Environment: server
-
-import { Telefunc } from 'telefunc/cloudflare'
-import { telefunctions } from './telefunctions.ts'
-
-const telefunc = new Telefunc({ telefunctions })
-
-export const TelefuncDurableObject = telefunc.TelefuncDurableObject
-
-export default {
-  async fetch(request: Request) {
-    const response = await telefunc.serve({ request })
-    return response ?? new Response('Not found', { status: 404 })
-  },
-}
-```
-
-Add the <Link href="/stream/cloudflare#setup">configuration files for Cloudflare</Link>, with `./server/index.ts` as your Worker.
-:::
-
-In your frontend, import only the type, and let its dev server pass the calls on:
-
-<NotIn framework="Angular">
+Give <Link href="/createClient">`createClient()`</Link> the type of your functions. With `import type`, your server code stays on the server.
 
 ```ts ts-only
 // src/api.ts
-// Environment: client
+// Environment: server & client
 
 import { createClient } from 'telefunc/client'
-import type { Telefunctions } from '../server/telefunctions' // [!code highlight]
+import type { Telefunctions } from '../server/telefunctions'
 
 export const api = createClient<Telefunctions>()
 ```
 
+## 3. Serve them{#serve}
+
+Already have a server? Use the handler for <Link href="/start#set-it-up">your framework</Link>. Skip the Telefunc plugin, import `telefunctions` from `server/telefunctions.ts` and pass it to `new Telefunc({ telefunctions })`.
+
+> In Next.js, pass `{ url: '/api/telefunc' }` to `createClient()` to match your route. In a Server Component, call `telefunctions.onLoad()` directly.
+
+### On a server of your own{#own-server}
+
+Here's a complete Node.js server with Hono.
+
+<NodeServer />
+
+For Express, Bun, Deno and Cloudflare, see <Link href="/Telefunc#runtimes" />. For NestJS, see <Link href="/nestjs" />.
+
+### Connect your dev server{#proxy}
+
+If your frontend runs on a different port, forward `/_telefunc` to port 3000. With Vite, add a proxy to your config.
+
 ```ts
 // vite.config.ts
 
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  // Your other settings
-  server: { // [!code ++:3]
+  // Keep your plugins
+  server: {
     proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
   },
 })
 ```
 
-</NotIn>
-
-<OnlyIn framework="Angular">
-
-```ts ts-only
-// src/app/api.ts
-// Environment: client
-
-import { createClient } from 'telefunc/client'
-import type { Telefunctions } from '../../server/telefunctions' // [!code highlight]
-
-export const api = createClient<Telefunctions>()
-```
+With Angular CLI, put the same proxy in `proxy.conf.json` and start your app with `ng serve --proxy-config proxy.conf.json`.
 
 ```json
-// proxy.conf.json
-
 {
   "/_telefunc": { "target": "http://localhost:3000", "ws": true }
 }
 ```
 
-```json
-// angular.json
-
-"serve": {
-  "options": { "proxyConfig": "proxy.conf.json" }, // [!code ++]
-}
-```
-
-</OnlyIn>
-
 ## 4. Call them from your component{#call}
 
-<Tabs choice={'uiFrameworks'} />
-
-:::Choice{#React}
-```tsx ts-only
-// TodoList.tsx
+```ts ts-only
+// src/TodoList.ts
 // Environment: client
 
-'use client' // Only in Next.js
+import { api } from './api'
 
-import { useEffect, useState } from 'react'
-import { api } from './api' // [!code highlight]
-
-export default function TodoList() {
-  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
-  useEffect(() => {
-    api.onLoad().then(setTodos)
-  }, [])
-
-  async function add(form: FormData) {
-    const text = String(form.get('text'))
-    setTodos(await api.onNewTodo(text)) // [!code highlight]
-  }
-
-  return (
-    <form action={add}>
-      <input name="text" placeholder="What needs doing?" />
-      <button>Add</button>
-      <ul>
-        {todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}
-      </ul>
-    </form>
-  )
-}
+const todos = await api.onNewTodo('Buy bread')
+render(todos) // Buy milk, Buy bread
 ```
-:::
 
-:::Choice{#Vue}
-```html
-<!-- TodoList.vue -->
-<!-- Environment: client -->
-
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { api } from './api' // [!code highlight]
-
-const text = ref('')
-const todos = ref<{ id: number; text: string }[]>([])
-
-onMounted(async () => {
-  todos.value = await api.onLoad()
-})
-
-async function add() {
-  todos.value = await api.onNewTodo(text.value)
-  text.value = ''
-}
-</script>
-
-<template>
-  <form @submit.prevent="add">
-    <input v-model="text" placeholder="What needs doing?" />
-    <button>Add</button>
-    <ul>
-      <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
-    </ul>
-  </form>
-</template>
-```
-:::
-
-:::Choice{#Solid}
-```tsx ts-only
-// TodoList.tsx
-// Environment: client
-
-import { createSignal, For, onSettled } from 'solid-js'
-import { api } from './api' // [!code highlight]
-
-export default function TodoList() {
-  const [text, setText] = createSignal('')
-  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
-
-  onSettled(() => {
-    api.onLoad().then((loaded) => setTodos(loaded))
-  })
-
-  async function add(event: SubmitEvent) {
-    event.preventDefault()
-    setTodos(await api.onNewTodo(text())) // [!code highlight]
-    setText('')
-  }
-
-  return (
-    <form onSubmit={add}>
-      <input
-        value={text()}
-        onInput={(e) => setText(e.target.value)}
-        placeholder="What needs doing?"
-      />
-      <button>Add</button>
-      <ul>
-        <For each={todos()} keyed={(todo) => todo.id}>
-          {(todo) => <li>{todo().text}</li>}
-        </For>
-      </ul>
-    </form>
-  )
-}
-```
-:::
-
-:::Choice{#Svelte}
-```html
-<!-- TodoList.svelte -->
-<!-- Environment: client -->
-
-<script lang="ts">
-import { onMount } from 'svelte'
-import { api } from './api' // [!code highlight]
-
-let text = $state('')
-let todos = $state<{ id: number; text: string }[]>([])
-
-onMount(async () => {
-  todos = await api.onLoad()
-})
-
-async function add(event: SubmitEvent) {
-  event.preventDefault()
-  todos = await api.onNewTodo(text)
-  text = ''
-}
-</script>
-
-<form onsubmit={add}>
-  <input bind:value={text} placeholder="What needs doing?" />
-  <button>Add</button>
-  <ul>
-    {#each todos as todo (todo.id)}
-      <li>{todo.text}</li>
-    {/each}
-  </ul>
-</form>
-```
-:::
-
-:::Choice{#Angular}
-<AngularComponent />
-:::
-
-Show the component on a page, start your app and add a to-do. Reload the page: it's still there.
+> Rendering on the server? Pass `{ telefunctions, client: api }` to <Link href="/createClient#server-side-rendering">`new Telefunc()`</Link> to call your functions directly, without HTTP.
 
 ## Follow the other guides{#guides}
 
-They write functions in `.telefunc.ts` files. Yours go into the object, and you call them with `api`:
-
-```ts ts-only
-// In a guide
-
-// TodoList.telefunc.ts
-export async function onNewTodo(text: string) {
-  await db.todos.insert({ text })
-}
-
-// In your component
-import { onNewTodo } from './TodoList.telefunc'
-await onNewTodo('Buy milk')
-```
-
-```ts ts-only
-// In your app
-
-// telefunctions.ts
-const onNewTodo = shield(z.string(), async (text) => {
-  await db.todos.insert({ text })
-})
-export const telefunctions = { onNewTodo }
-
-// In your component
-import { api } from './api'
-await api.onNewTodo('Buy milk')
-```
+| In a guide | In your app |
+|---|---|
+| Export `onLoad` from `TodoList.telefunc.ts` | Add `onLoad` to `telefunctions` |
+| `onNewTodo(text: string)` | `onNewTodo: shield(z.string(), async (text) => { /* ... */ })` |
+| `await onNewTodo(text)` | `await api.onNewTodo(text)` |
 
 Next, <Link href="/authentication">tell your functions who's signed in</Link>.
 
 ## Add-on packages
 
-Import `@telefunc/room` and the other add-ons once on each side:
+Without a plugin, import each add-on once on each side. For example, for <Link href="/room">rooms</Link>:
 
-```ts ts-only
-// telefunctions.ts
+```ts
+// server/telefunctions.ts
+// Environment: server
 
 import '@telefunc/room/server'
 ```
 
-```ts ts-only
-// api.ts
+```ts
+// src/api.ts
+// Environment: server & client
 
 import '@telefunc/room/client'
 ```
 
-`@telefunc/live` needs only the second one: `import '@telefunc/live/client'`.
+For <Link href="/live">live queries</Link>, you only need `import '@telefunc/live/client'` in `api.ts`.

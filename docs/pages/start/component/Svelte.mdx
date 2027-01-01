@@ -3,30 +3,13 @@
 <!-- Environment: client -->
 
 <script lang="ts">
-import { onMount } from 'svelte'
-import { onLoad, onNewTodo } from './TodoList.telefunc'
+import { onNewTodo } from './TodoList.telefunc'
 
-let text = $state('')
-let todos = $state<{ id: number; text: string }[]>([])
-
-onMount(async () => {
-  todos = await onLoad()
-})
-
-async function add(event: SubmitEvent) {
-  event.preventDefault()
-  todos = await onNewTodo(text)
-  text = ''
+async function add() {
+  const todos = await onNewTodo('Buy bread') // [!code highlight]
+  alert(todos.map((todo) => todo.text).join(', '))
 }
 </script>
 
-<form onsubmit={add}>
-  <input bind:value={text} placeholder="What needs doing?" />
-  <button>Add</button>
-  <ul>
-    {#each todos as todo (todo.id)}
-      <li>{todo.text}</li>
-    {/each}
-  </ul>
-</form>
+<button onclick={add}>Add bread</button>
 ```

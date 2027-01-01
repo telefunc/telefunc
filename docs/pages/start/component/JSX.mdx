@@ -1,0 +1,15 @@
+```tsx
+// TodoList.tsx
+// Environment: client
+
+import { onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  async function add() {
+    const todos = await onNewTodo('Buy bread') // [!code highlight]
+    alert(todos.map((todo) => todo.text).join(', '))
+  }
+
+  return <button onClick={add}>Add bread</button>
+}
+```
