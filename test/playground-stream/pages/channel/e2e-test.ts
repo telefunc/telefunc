@@ -16,7 +16,6 @@ import { restartProxy, stopProxy, startProxy, networkSettled } from '../../docke
 import { newCDPSession, sendRefusedWarning, withNetworkConditions } from '../../../utils'
 import type { LaneView } from '../../lane'
 import type { ChannelState } from './Channel'
-import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { decode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
 
@@ -1568,7 +1567,7 @@ function testChannel(lane: LaneView) {
         headers: { 'x-telefunc-request': 'sse' },
       })
       return { status: resp.status, text: await resp.text() }
-    }, `/_telefunc?_telefunc=sse&wire=${WIRE_VERSION}`)
+    }, '/_telefunc?_telefunc=sse&wire=9')
     expect(answer).deep.equal({
       status: 400,
       text: 'The request has no body: an SSE channel request starts with its metadata.',

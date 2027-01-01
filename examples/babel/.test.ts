@@ -1,4 +1,3 @@
-import { WIRE_VERSION } from '../../packages/telefunc/wire-protocol/constants'
 import { page, test, expect, run, getServerUrl, autoRetry, fetchHtml, fetch } from '@brillout/test-e2e'
 
 testRun('pnpm run start', {
@@ -54,7 +53,7 @@ function testRun(
 }
 
 async function makeTelefuncHttpRequest(name: string | number) {
-  const resp = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
+  const resp = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({

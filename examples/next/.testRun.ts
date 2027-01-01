@@ -1,4 +1,3 @@
-import { WIRE_VERSION } from '../../packages/telefunc/wire-protocol/constants'
 import { page, test, expect, run, getServerUrl, autoRetry, fetch, fetchHtml } from '@brillout/test-e2e'
 
 export { testRun }
@@ -17,7 +16,7 @@ function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
 
   // The first request: no page has loaded the telefunction's file yet
   test('Telefunction call before any page', async () => {
-    const response = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
+    const response = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
       method: 'POST',
       headers: { 'x-telefunc-request': 'txt' },
       body: JSON.stringify({

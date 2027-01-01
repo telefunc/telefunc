@@ -1,4 +1,3 @@
-import { WIRE_VERSION } from '../../packages/telefunc/wire-protocol/constants'
 import { expect, fetch, getServerUrl, run, test } from '@brillout/test-e2e'
 
 run('pnpm run dev', { serverIsReadyMessage: (log) => log.includes('Local:') && log.includes('http://localhost:3000') })
@@ -6,7 +5,7 @@ run('pnpm run dev', { serverIsReadyMessage: (log) => log.includes('Local:') && l
 const call = { file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }
 
 test('`vite dev` serves telefunction calls at a URL of the app', async () => {
-  for (const path of [`/api/_telefunc?wire=${WIRE_VERSION}`, `/api/_telefunc?client=1&wire=${WIRE_VERSION}`]) {
+  for (const path of ['/api/_telefunc?wire=9', '/api/_telefunc?client=1&wire=9']) {
     const response = await fetch(getServerUrl() + path, {
       method: 'POST',
       headers: { 'x-telefunc-request': 'txt' },

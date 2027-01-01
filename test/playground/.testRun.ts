@@ -1,6 +1,5 @@
 export { testRun }
 
-import { WIRE_VERSION } from '../../packages/telefunc/wire-protocol/constants'
 import {
   page,
   test,
@@ -48,7 +47,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 
   test("error responses don't accumulate Content-Type headers", async () => {
     for (let i = 0; i < 3; i++) {
-      const resp = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
+      const resp = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
         method: 'POST',
         headers: { 'x-telefunc-request': 'txt' },
         body: 'not-json',
@@ -143,7 +142,7 @@ function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
 const REFUSED = { status: 422, message: 'Shield Validation Error' }
 
 async function callOnLoad(args: unknown[]) {
-  const response = await fetch(`${getServerUrl()}/_telefunc?wire=${WIRE_VERSION}`, {
+  const response = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({

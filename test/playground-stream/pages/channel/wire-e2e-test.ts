@@ -10,7 +10,6 @@ export {
 import { page, test, expect, expectLog, autoRetry, getServerUrl, sleep } from '@brillout/test-e2e'
 import { startFaultyLink } from '../../faulty-link'
 import type { Request, Response, WebSocket } from 'playwright-chromium'
-import { WIRE_VERSION } from '../../../../packages/telefunc/wire-protocol/constants'
 import { encode, messageFrames } from '../../../../packages/telefunc/wire-protocol/wire/frame'
 import { sseEvent } from '../../../../packages/telefunc/wire-protocol/wire/SseEvents'
 import { TAG } from '../../../../packages/telefunc/wire-protocol/wire/tags'
@@ -375,7 +374,7 @@ function testWire(lane: LaneView) {
     const maxChannels = 4_096
     const connect = async () => {
       // The wire's version and kind, as the page's `WsTransport` names them.
-      const url = new URL(`/_telefunc?_telefunc=ws&wire=${WIRE_VERSION}`, getServerUrl())
+      const url = new URL('/_telefunc?_telefunc=ws&wire=9', getServerUrl())
       url.protocol = 'ws:'
       const ws = new globalThis.WebSocket(url)
       ws.binaryType = 'arraybuffer'
