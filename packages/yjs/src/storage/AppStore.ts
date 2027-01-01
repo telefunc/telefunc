@@ -4,8 +4,8 @@ export type { DocStore }
 import { withoutContext } from 'telefunc/__internal'
 import { assertUsage } from '../shared/assertUsage.js'
 
-/** Where your app stores a doc. The `load` and `save` of one user run for everyone who has the doc open, so
- *  `getContext()` isn't available in them. */
+/** Where your app stores a doc. `load` and `save` belong to the doc, not to whoever opened it, so `getContext()` isn't
+ *  available in them. */
 type DocStore = {
   /** Returns what `save` stored last, or `null` if there is nothing. It also runs before each `save`, so read it from
    *  your primary database. */

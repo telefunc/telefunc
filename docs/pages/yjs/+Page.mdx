@@ -89,7 +89,7 @@ Your server saves the whole document about two seconds after an edit and when th
 
 The server calls `load` when it opens the document and before each save. Read the latest bytes from your primary database.
 
-> One person's `load` and `save` run for everyone who has the document open, so use the `docId` in them, never the `user`.
+> `load` and `save` belong to the document, not to whoever opened it. Use the `docId` in them, never the `user`.
 
 ## Show who's writing{#show-whos-writing}
 
