@@ -7,20 +7,25 @@ import { isPromise } from '../../../../utils/isPromise.js'
 import { isAsyncGenerator, isPendingCall } from '../../../../utils/isAsyncGenerator.js'
 import { textEncoder } from '../../../wire/envelope.js'
 import { SERIALIZER_PREFIX_PROMISE } from '../../../constants.js'
-import { asyncGeneratorReplacer } from './asyncGenerator.js'
+import { createAsyncGeneratorProducer } from './asyncGenerator.js'
 
 const promiseReplacer: ReplacerType<PromiseContract, ServerReplacerContext> = {
   prefix: SERIALIZER_PREFIX_PROMISE,
   detect: (value): value is Promise<unknown> => isPromise(value),
   replace: (value, context) => {
-    const { metadata, close, abort } = context.sendStream(() => createPromiseProducer(value, context.shield.telefuncId))
+    const { metadata, close, abort } = context.sendStream(() =>
+      createPromiseProducer({ value, telefuncId: context.shield.telefuncId }),
+    )
     // It ends by itself
     if (!isPendingCall(value)) return { metadata, close() {}, abort }
     return { metadata: { ...metadata, call: true }, close, abort }
   },
 }
 
-function createPromiseProducer(value: Promise<unknown>, id: TelefuncId): StreamingProducer {
+function createPromiseProducer({
+  value,
+  telefuncId,
+}: { value: Promise<unknown>; telefuncId: TelefuncId }): StreamingProducer {
   // Its rejection is the first pull's to throw, which can come after a channel attaches: never an unhandled one.
   const promise = Promise.resolve(value)
   promise.catch(() => {})
@@ -36,7 +41,7 @@ function createPromiseProducer(value: Promise<unknown>, id: TelefuncId): Streami
       if (!isPendingCall(value) || !isAsyncGenerator(result)) {
         return { done: false, value: textEncoder.encode(stringify(result)) }
       }
-      if (!isCancelled) generator = asyncGeneratorReplacer.createProducer(result, id)
+      if (!isCancelled) generator = createAsyncGeneratorProducer({ value: result, telefuncId })
       // An empty chunk, which no value serializes to, tells the page that the generator's chunks follow
       return { done: false, value: new Uint8Array(0) }
     },
