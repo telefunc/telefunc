@@ -1,8 +1,9 @@
-export { examples, TRAVEL, orders, members, messages, day, time, question, words, speech, upload }
+export { examples, records, TRAVEL, orders, members, messages, day, time, question, words, speech, upload }
 export type { Example, Light }
 
 import type { Signal } from '../../index/arrows/picture'
 import { burst, space, spark } from '../../index/film/trail'
+import type { Line } from './Lines'
 
 /** When the browser calls the function, in seconds */
 const CALL = 0.8
@@ -37,17 +38,51 @@ const day = { text: 'Friday', from: 2.2, to: 4.4 }
 const time = { text: 'noon', from: 2.8, to: 4 }
 const question = 'What’s new?'
 const words = ['Search', 'is', 'now', 'twice', 'as', 'fast.'].map((text, i) => ({ text, at: 1.8 + i * 0.52 }))
-/** A live call: both can talk at the same time. What someone said is shown `until` then. */
+/** A live call: both can talk at the same time. */
 const speech = [
-  { person: 'Ben', text: 'Book a table for two', from: 1.5, to: 3, until: 3.4 },
-  { person: 'AI', text: 'Mhm.', from: 2.2, to: 2.55, until: 2.8 },
-  { person: 'AI', text: 'Sure, at seven o’…', from: 3.2, to: 4.5, until: 4.7 },
-  { person: 'Ben', text: 'Make it eight', from: 3.9, to: 4.9, until: 9 },
-  { person: 'AI', text: 'Eight it is.', from: 5.1, to: 6, until: 9 },
+  { person: 'Ben', text: 'Book a table for two', from: 1.5, to: 3 },
+  { person: 'AI', text: 'Mhm.', from: 2.2, to: 2.55 },
+  { person: 'AI', text: 'Sure, at seven o’…', from: 3.2, to: 4.5 },
+  { person: 'Ben', text: 'Make it eight', from: 3.9, to: 4.9 },
+  { person: 'AI', text: 'Eight it is.', from: 5.1, to: 6 },
 ]
 const yours = speech.filter(({ person }) => person === 'Ben')
 const answers = speech.filter(({ person }) => person === 'AI')
 const upload = { from: 1.3, to: 4, saved: 4.4 }
+
+/** What your server has of each example */
+const records: Record<string, Line[]> = {
+  'Live queries': [
+    { name: '126', text: 'Coffee beans', note: '€14', at: -2 },
+    { name: '127', text: 'Desk lamp', note: '€42', at: -2 },
+    { name: '128', text: 'Running shoes', note: '€89', at: -2 },
+    { name: '129', text: 'Rain jacket', note: '€120', at: orders[1].at - 0.3 },
+    { name: '130', text: 'Teapot', note: '€28', at: orders[2].at - 0.3 },
+  ],
+  Rooms: [
+    { name: 'Leo', text: 'is here', at: -2 },
+    { name: 'Mia', text: 'is here', at: -2 },
+    { name: 'Ben', text: 'is here', at: 1.4 },
+    { name: 'Mia', text: messages[0].text, at: messages[0].at },
+    { name: 'Ben', text: messages[1].text, at: messages[1].at + TRAVEL },
+  ],
+  Documents: [
+    { name: 'Text', text: 'Meet … at …', at: 1.2 },
+    { name: 'Mia', text: day.text, at: day.from, to: day.to },
+    { name: 'Ben', text: time.text, at: time.from + TRAVEL, to: time.to + TRAVEL },
+  ],
+  Streams: words.map(({ text, at }, i) => ({ name: `${i + 1}`, text, at: at - 0.2 })),
+  Channels: speech.map(({ person, text, from, to }) => {
+    const late = TRAVEL * Number(person === 'Ben')
+    return { name: person, text, at: from + late, to: to + late }
+  }),
+  Files: [
+    { name: 'Part 1', text: '4 MB', note: '33%', at: 2.2 },
+    { name: 'Part 2', text: '8 MB', note: '67%', at: 3.1 },
+    { name: 'Part 3', text: '12 MB', note: '100%', at: 4 },
+    { name: 'Saved', text: 'uploads/7f3a91c2', at: upload.saved - 0.1 },
+  ],
+}
 
 /** `height` is where on the picture it starts: 0 is its top, and 1 its bottom */
 const fromBrowser = (at: number, height = 0.5) => spark(at, 0, { w: 0.5, x: 0, y: TOP + HEIGHT * height }, 1)
@@ -185,7 +220,7 @@ channel.listenBinary(play)`,
       code: `import { onUpload } from './App.telefunc'
 
 const file = await pickFile()
-const name = await onUpload(file)
+const name = await onUpload(file, showSent)
 show(\`Saved \${name}\`)`,
       lights: [
         [3, CALL - 0.3, upload.to],
@@ -193,13 +228,18 @@ show(\`Saved \${name}\`)`,
       ],
     },
     server: {
-      code: `export async function onUpload(file: File) {
-  const path = \`uploads/\${randomUUID()}\`
-  await writeFile(path, file.stream())
+      code: `export async function onUpload(
+  file: File, onSent: (bytes: number) => void
+) {
+  await save(file, onSent)
   return file.name
 }`,
-      lights: [starts, [2, upload.from, upload.to], [3, upload.saved - 0.2, upload.saved]],
+      lights: [starts, [3, upload.from, upload.to], [4, upload.saved - 0.2, upload.saved]],
     },
-    signals: travel([...every(0.3, upload.from, upload.to).map((at) => fromBrowser(at)), fromServer(upload.saved)]),
+    signals: travel([
+      ...every(0.3, upload.from, upload.to).map((at) => fromBrowser(at, 0.35)),
+      ...[2.2, 3.1, 4].map((at) => fromServer(at, 0.75)),
+      fromServer(upload.saved),
+    ]),
   },
 ]
