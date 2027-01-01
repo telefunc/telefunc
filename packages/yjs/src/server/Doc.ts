@@ -26,7 +26,7 @@ type DocHome = DocName & {
   inc: string
   store: AppStore | null
   closes: number | null
-  edits?: 'pending' | 'included'
+  edits?: 'pending' | 'included' | Error
 }
 
 // On the doc itself, as an app and a library of its may each load a copy of this package
@@ -49,6 +49,13 @@ class Doc extends PageDoc {
       home.edits = 'pending'
       ServerDoc.getOrCreate(home).edit(this, update)
     })
+  }
+
+  /** Rejects on every call if the doc closed before it could take this handle's edit. */
+  override async leave(): Promise<void> {
+    await super.leave()
+    const { edits } = this[HOME]
+    if (edits instanceof Error) throw edits
   }
 
   protected override async disconnect(): Promise<void> {

@@ -165,7 +165,12 @@ class ServerDoc {
     const closes = this.servers.closes
     home.closes ??= closes
     if (this.hasEnded || closes === null || home.closes !== closes) {
-      held._close(null)
+      if (home.edits === 'pending') {
+        home.edits = new Error(`The document "${home.name}" closed before this edit could be saved.`)
+        held._close(home.edits)
+      } else {
+        held._close(null)
+      }
       return false
     }
     assertUsage(
