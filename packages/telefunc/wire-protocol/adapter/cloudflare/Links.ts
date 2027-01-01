@@ -99,8 +99,8 @@ type PendingTake = { frames: Frame[]; answers: Deferred<unknown>[]; paced: boole
 type OpenCarrier = {
   kind: 'open'
   end: LinkStub
-  /** Whether the peer has answered on it. */
-  answered: boolean
+  /** Whether the peer has answered on it. Later calls stay behind a write that waits for that. */
+  opening: 'sent' | 'awaited' | 'done'
   /** The frames of this turn that their receiver answers at intake, which go as the turn ends. */
   pending: PendingTake | null
   /** The takes the peer hasn't answered. */
@@ -539,7 +539,7 @@ class Links {
           line.carrier = {
             kind: 'open',
             end,
-            answered: false,
+            opening: 'sent',
             pending: null,
             unanswered: new Set(),
             pace: new TakePace(),
@@ -618,9 +618,12 @@ class Links {
   ): Promise<void> {
     let sent = false
     try {
-      if (entry.options?.writes && carrier.kind === 'open' && !carrier.answered) await opened(line.target, carrier)
+      const waited = entry.options?.writes && carrier.kind === 'open' && carrier.opening !== 'done'
+      if (waited) await this.opened(line, carrier)
       sent = true
-      const answer = await send(carrier)
+      const answering = send(carrier)
+      if (waited) this.pump(line)
+      const answer = await answering
       line.outage = null
       this.answerEntry(entry, answer)
     } catch (error) {
@@ -645,6 +648,18 @@ class Links {
       if (line.inFlight === 0 && line.carrier.kind === 'draining') line.carrier = { kind: 'closed' }
       this.pump(line)
     }
+  }
+
+  /** Waits until the peer has answered on `carrier`. Calls made meanwhile stay behind. */
+  private async opened(line: Line, carrier: OpenCarrier): Promise<void> {
+    const { name, answersWithin = CLOUDFLARE_RETRY_WINDOW_MS } = line.target
+    carrier.opening = 'awaited'
+    await raceTimeout(Promise.resolve(carrier.end), answersWithin, () => {
+      throw new CallTimedOut(name)
+    })
+    if (line.carrier !== carrier) throw new CallNotSent(name, 'not connected')
+    carrier.opening = 'done'
+    line.answeredAt = Date.now()
   }
 
   /** `entry` found its target away: it goes before those that went after it. */
@@ -919,9 +934,10 @@ function waits(line: Line, entry: Entry): boolean {
   return blockedBy(line, entry) !== undefined
 }
 
-/** What keeps `entry` waiting on `line`: too many calls in flight, its full window, or the
- *  unary calls in flight before it opens a link. */
-function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'unary' | 'calls' | undefined {
+/** What keeps `entry` waiting on `line`: a write that waits for the link to open, too many calls in
+ *  flight, its full window, or the unary calls in flight before it opens a link. */
+function blockedBy(line: Line, entry: Entry): ReturnType<typeof windowOf> | 'opening' | 'unary' | 'calls' | undefined {
+  if (line.carrier.kind === 'open' && line.carrier.opening === 'awaited') return 'opening'
   const max = entry.options?.maxInFlight
   if (max !== undefined && line.inFlight >= max) return 'calls'
   const window = windowOf(entry)
@@ -969,13 +985,6 @@ function windowOf(entry: Entry): 'settledBytes' | 'largeBytes' | 'windowBytes' {
   return 'windowBytes'
 }
 
-async function opened({ name, answersWithin = CLOUDFLARE_RETRY_WINDOW_MS }: LinkTarget, carrier: OpenCarrier) {
-  await raceTimeout(Promise.resolve(carrier.end), answersWithin, () => {
-    throw new CallTimedOut(name)
-  })
-  carrier.answered = true
-}
-
 /** Sends `take` through `carrier`, and settles each of its calls as the peer answered its
  *  frame, or all where the take itself failed. */
 async function sendTake(carrier: OpenCarrier, take: PendingTake): Promise<void> {
@@ -983,7 +992,7 @@ async function sendTake(carrier: OpenCarrier, take: PendingTake): Promise<void> 
   unanswered.add(take)
   try {
     const results = await end.take(take.frames)
-    carrier.answered = true
+    if (carrier.opening === 'sent') carrier.opening = 'done'
     assert(results.length === take.answers.length)
     if (take.paced) pace.answered(take, Date.now())
     for (const [i, result] of results.entries()) {
