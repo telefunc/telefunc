@@ -146,7 +146,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     const normalized = normalizeJoinOptions(options)
     const store = getRoomPlane().call()
     const participant = await this.admitParticipant(store, normalized)
-    if (participant === null) await store.run('write', () => this.replica.catchUpMembers())
+    if (participant === null) await store.run('write', () => this.replica.catchUpMembers(store))
     return participant
   }
 

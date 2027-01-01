@@ -344,7 +344,7 @@ class RoomWrites {
     return settled.value
   }
 
-  // The recipient stores its reply before sending it, so a lost frame can still be read.
+  // Where the recipient's reply was stored, a lost frame can still be read.
   private async settleTimedOut(store: RoomStore, key: DmReplyKey): Promise<void> {
     let stored: RoomResult | null
     try {
