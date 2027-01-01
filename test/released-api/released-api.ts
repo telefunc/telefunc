@@ -6,7 +6,6 @@ import * as reactStreaming from 'telefunc/react-streaming'
 import * as reactStreamingServer from 'telefunc/react-streaming/server'
 import * as vite from 'telefunc/vite'
 import * as next from 'telefunc/next'
-import * as nuxt from 'telefunc/nuxt'
 import * as node from 'telefunc/node'
 import * as internal from 'telefunc/__internal'
 import * as redis from '@telefunc/redis'
@@ -17,4 +16,4 @@ import * as yjsServer from '@telefunc/yjs/server'
 import * as yjsClient from '@telefunc/yjs/client'
 
 void [telefunc, client, react, reactStreaming, reactStreamingServer, vite]
-void [next, nuxt, node, internal, redis, room, roomClient, yjs, yjsServer, yjsClient]
+void [next, node, internal, redis, room, roomClient, yjs, yjsServer, yjsClient]

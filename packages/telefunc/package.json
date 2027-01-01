@@ -61,11 +61,6 @@
       "types": "./dist/node/next/index.d.ts",
       "default": "./dist/node/next/index.js"
     },
-    "./nuxt": {
-      "browser": "./dist/client/poisen-pills/nuxt.js",
-      "types": "./dist/node/nuxt/index.d.ts",
-      "default": "./dist/node/nuxt/index.js"
-    },
     "./__internal/loadBuildEntry": {
       "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
@@ -112,7 +107,6 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260305.1",
     "@hono/node-server": "^1.19.19",
-    "@nuxt/types": "^2.18.1",
     "@types/express": "^5.0.3",
     "@types/node": "^24.0.4",
     "@types/react": "^19.2.14",

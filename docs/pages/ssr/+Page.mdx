@@ -103,6 +103,8 @@ export default defineConfig({
 })
 ```
 
+Render your list with the page:
+
 ```ts ts-only
 // src/app/pages/index.page.ts
 
@@ -114,29 +116,6 @@ import { TodoList } from '../TodoList'
   template: '<todo-list />', // [!code highlight]
 })
 export default class HomePage {}
-```
-
-Pass the user to your telefunctions while a page renders:
-
-```ts ts-only
-// src/main.server.ts
-// Environment: server
-
-import '@angular/platform-server/init'
-import { render } from '@analogjs/router/server'
-import type { ServerContext } from '@analogjs/router/tokens'
-import { provideTelefuncContext } from 'telefunc'
-import { App } from './app/app'
-import { config } from './app/app.config.server'
-import { getUser } from './app/auth'
-
-const renderPage = render(App, config)
-
-export default async function renderWithUser(url: string, html: string, context: ServerContext) {
-  const headers = new Headers({ cookie: context.req.headers.cookie ?? '' })
-  const user = await getUser(headers)
-  return provideTelefuncContext({ user }, () => renderPage(url, html, context)) // [!code highlight]
-}
 ```
 
 </OnlyIn>

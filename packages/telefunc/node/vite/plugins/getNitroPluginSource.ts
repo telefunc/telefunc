@@ -7,7 +7,7 @@ import { assert } from '../../../utils/assert.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { getExtensions } from '../../shared/extensionImports.js'
 
-// Nuxt and Analog run the server with Nitro, apart from Vite: a Nitro plugin loads the telefunctions as it starts.
+// Nuxt runs the server with Nitro, apart from Vite: a Nitro plugin loads the telefunctions as it starts.
 function getNitroPluginSource(dir: string | undefined, bundle: Rolldown.OutputBundle, root: string) {
   const chunk = Object.values(bundle).find(
     (chunk) => chunk.type === 'chunk' && chunk.facadeModuleId === '\0' + serverEntryVirtualId,

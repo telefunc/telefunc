@@ -2,6 +2,7 @@ export { pluginDev }
 
 import path from 'node:path'
 import type { Plugin } from 'vite'
+import { assertUsage } from '../../../utils/assert.js'
 import { applyDev } from '../../../utils/isDev.js'
 import { toPosixPath } from '../../../utils/path.js'
 import { addTelefuncMiddleware } from '../shared/addTelefuncMiddleware.js'
@@ -35,6 +36,10 @@ function pluginDev(): Plugin[] {
       },
       configResolved: {
         handler(config) {
+          assertUsage(
+            !config.plugins.some((plugin) => plugin.name === '@analogjs/vite-plugin-nitro'),
+            "Install `nitro` (Nitro 3) and use `import { nitro } from 'nitro/vite'` in vite.config.ts.",
+          )
           isCloudflarePlugin = config.plugins.some((p) => p.name === 'vite-plugin-cloudflare')
           Object.values(config.environments).forEach((env) => fixOptimizeDeps(env.optimizeDeps))
           // Allow Vite to serve Telefunc when it's installed outside the app's root.
