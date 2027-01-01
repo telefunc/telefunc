@@ -1,8 +1,9 @@
 export { pluginDev }
 
-import type { Plugin, ResolvedConfig } from 'vite'
+import path from 'node:path'
+import type { Plugin } from 'vite'
 import { applyDev } from '../../../utils/isDev.js'
-import { getPackageNodeModulesDirectory } from '../../../utils/requireResolve.js'
+import { toPosixPath } from '../../../utils/path.js'
 import { addTelefuncMiddleware } from '../shared/addTelefuncMiddleware.js'
 
 function pluginDev(): Plugin[] {
@@ -33,10 +34,12 @@ function pluginDev(): Plugin[] {
         },
       },
       configResolved: {
-        async handler(config) {
+        handler(config) {
           isCloudflarePlugin = config.plugins.some((p) => p.name === 'vite-plugin-cloudflare')
           Object.values(config.environments).forEach((env) => fixOptimizeDeps(env.optimizeDeps))
-          await determineFsAllowList(config)
+          // Allow Vite to serve Telefunc when it's installed outside the app's root.
+          const packageDir = path.resolve(import.meta.dirname, '../../../..')
+          config.server.fs.allow.push(toPosixPath(packageDir))
         },
       },
     },
@@ -84,12 +87,4 @@ function fixOptimizeDeps(optimizeDeps: { exclude?: string[] }) {
   optimizeDeps.exclude = optimizeDeps.exclude?.filter(
     (entry) => !deps.some((dep) => entry === dep || entry.startsWith(dep + '/')),
   )
-}
-
-async function determineFsAllowList(config: ResolvedConfig) {
-  const fsAllow = config.server.fs.allow
-
-  // Add node_modules/telefunc/
-  const packageNodeModulesDirectory = getPackageNodeModulesDirectory()
-  fsAllow.push(packageNodeModulesDirectory)
 }
