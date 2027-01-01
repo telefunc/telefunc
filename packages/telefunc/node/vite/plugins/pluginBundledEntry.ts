@@ -51,7 +51,13 @@ function pluginBundledEntry(): Plugin[] {
         order: 'post',
         handler(name, config) {
           if (name === 'client' || config.consumer === 'client') return
-          if (config.resolve?.noExternal !== true) return
+          if (config.resolve?.noExternal !== true) {
+            // Nitro routes and SSR middleware both need Vite's runner to load telefunctions before the first render.
+            if (isDev && (name === 'nitro' || (hasNitroSsr && name === 'ssr'))) {
+              return { resolve: { noExternal: ['telefunc', /^@telefunc\//] } }
+            }
+            return
+          }
           // In the Worker's first optimizer run: a dependency found later reloads the
           // Worker, which runs the entries again. A linked package isn't pre-bundled, as
           // Vite does for those it finds, else it'd load twice.

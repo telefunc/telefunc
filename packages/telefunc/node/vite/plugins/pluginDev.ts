@@ -27,13 +27,6 @@ function pluginDev(): Plugin[] {
           }
         },
       },
-      configEnvironment: {
-        handler(name) {
-          // Nitro runs the server in a worker, which finds the telefunctions only if Vite transforms Telefunc
-          if (name !== 'nitro') return
-          return { resolve: { noExternal: ['telefunc', /^@telefunc\//] } }
-        },
-      },
       configResolved: {
         handler(config) {
           assertUsage(
