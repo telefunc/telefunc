@@ -198,14 +198,27 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       (this.storedExtension ??= this.ctx.storage.kv.get<StoredExtension>(EXTENSION_STORAGE_KEY))
 
     /** The `durableObject` of the extension `name`, built synchronously, so that concurrent first calls share it. */
-    private getExtensionDurableObject = (name: string): CloudflareExtensionDurableObject => {
+    private claimedBy = (name: string): CloudflareExtensionDurableObject => {
       if (this.extension?.name === name) return this.extension.durableObject
+      const stored = this.getStoredExtension()
+      assertUsage(stored === undefined || stored.name === name, `This Durable Object belongs to ${stored?.name}`)
       const extension = getCloudflareExtension(name)
       assertUsage(
         extension?.durableObject,
         `The Cloudflare extension ${name} isn't registered: is it installed, and does your worker's build use ` +
           `Telefunc's Vite plugin?`,
       )
+      const { migrations } = extension
+      const from = stored?.schema ?? 0
+      if (from < migrations.length) {
+        const { storage } = this.ctx
+        const next = { name, schema: migrations.length }
+        storage.transactionSync(() => {
+          for (const migration of migrations.slice(from)) storage.sql.exec(migration)
+          storage.kv.put(EXTENSION_STORAGE_KEY, next)
+        })
+        this.storedExtension = next
+      }
       const { links } = this
       const durableObject = extension.durableObject(this.ctx, {
         servers: this.servers(),
@@ -222,20 +235,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
     private ownExtension = (): CloudflareExtensionDurableObject | undefined => {
       const name = this.getStoredExtension()?.name
       if (name === undefined) return undefined
-      return this.getExtensionDurableObject(name)
-    }
-
-    /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
-    private claimedBy = (name: string): CloudflareExtensionDurableObject => {
-      const storedName = this.getStoredExtension()?.name
-      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
-      const durableObject = this.getExtensionDurableObject(name)
-      if (storedName === undefined) {
-        const stored = { name, schema: 1 }
-        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, stored)
-        this.storedExtension = stored
-      }
-      return durableObject
+      return this.claimedBy(name)
     }
 
     /** A server opens its connection. */
