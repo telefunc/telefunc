@@ -2,7 +2,7 @@
   "name": "telefunc",
   "version": "0.4.2",
   "scripts": {
-    "build": "rm -rf dist/ && tsc --build",
+    "build": "rm -rf dist/ && tsc",
     "dev": "tsc --watch",
     "========= Release": "",
     "release": "release-me patch",
@@ -25,9 +25,9 @@
   "// Explanation: https://gist.github.com/brillout/553253e27a43ccfc01ec6c38880d1360": "",
   "exports": {
     ".": {
+      "types": "./dist/node/server/index.d.ts",
       "worker": "./dist/node/server/index.js",
       "browser": "./dist/client/server.js",
-      "types": "./dist/node/server/index.d.ts",
       "default": "./dist/node/server/index.js"
     },
     "./client": {
@@ -35,51 +35,51 @@
       "default": "./dist/client/index.js"
     },
     "./react": {
-      "browser": "./dist/client/react/index.js",
       "types": "./dist/client/react/index.d.ts",
+      "browser": "./dist/client/react/index.js",
       "default": "./dist/client/react/index.js"
     },
     "./react-streaming": {
+      "types": "./dist/node/react-streaming/index.d.ts",
       "worker": "./dist/node/react-streaming/index.js",
       "browser": "./dist/client/react-streaming/index.js",
-      "types": "./dist/node/react-streaming/index.d.ts",
       "default": "./dist/node/react-streaming/index.js"
     },
     "./react-streaming/server": {
+      "types": "./dist/node/react-streaming/server.d.ts",
       "worker": "./dist/node/react-streaming/server.js",
       "browser": "./dist/client/poisen-pills/react-streaming/server.js",
-      "types": "./dist/node/react-streaming/server.d.ts",
       "default": "./dist/node/react-streaming/server.js"
     },
     "./vite": {
-      "browser": "./dist/client/poisen-pills/vite.js",
       "types": "./dist/node/vite/index.d.ts",
+      "browser": "./dist/client/poisen-pills/vite.js",
       "default": "./dist/node/vite/index.js"
     },
     "./webpack/loader": {
-      "browser": "./dist/client/poisen-pills/webpack/loader.js",
       "types": "./dist/node/webpack/loader.d.ts",
+      "browser": "./dist/client/poisen-pills/webpack/loader.js",
       "default": "./dist/node/webpack/loader.js"
     },
     "./next": {
-      "browser": "./dist/client/poisen-pills/next.js",
       "types": "./dist/node/next/index.d.ts",
+      "browser": "./dist/client/poisen-pills/next.js",
       "default": "./dist/node/next/index.js"
     },
     "./nuxt": {
-      "browser": "./dist/client/poisen-pills/nuxt.js",
       "types": "./dist/node/nuxt/index.d.ts",
+      "browser": "./dist/client/poisen-pills/nuxt.js",
       "default": "./dist/node/nuxt/index.js"
     },
     "./babel": {
-      "browser": "./dist/client/poisen-pills/babel.js",
       "types": "./dist/node/babel/plugin.d.ts",
+      "browser": "./dist/client/poisen-pills/babel.js",
       "default": "./dist/node/babel/plugin.js"
     },
     "./__internal/loadBuildEntry": {
+      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
       "worker": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js",
       "browser": "./dist/client/poisen-pills/__internal/loadBuildEntry.js",
-      "types": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.d.ts",
       "default": "./dist/node/server/runTelefunc/loadTelefuncFilesUsingVite/loadBuildEntry.js"
     },
     "./node": {
