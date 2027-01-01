@@ -1,10 +1,11 @@
-export { LENGTH, STILL, CALL, TRAVEL, tasks, words, members, messages, joined, getScene, glow, enter }
+export { DURATION, EXAMPLES, STILL, CALL, TRAVEL, tasks, words, members, messages, joined, getScene, glow, enter }
 export type { Scene }
 
 import type { Signal } from '../arrows/picture'
 import { glide, spring } from '../film/time'
 import { burst, space, spark } from '../film/trail'
 
+/** How long an example is there, in seconds */
 const DURATION = 6.6
 const CHANGE = 0.3
 const CALL = 0.8
@@ -38,23 +39,24 @@ const examples = [
     signals: [call, answer(joined, 154), ...messages.map(({ at }, i) => answer(at, 198 + i * 44))].map(space()),
   },
 ]
-const LENGTH = DURATION * examples.length
+const EXAMPLES = examples.length
 
 type Scene = ReturnType<typeof getScene>
 
 /** Change the snippet halfway through the fade, keeping the shared code in place. */
-function getScene(time: number) {
-  const index = Math.floor((time + CHANGE) / DURATION)
+function getScene(time: number, duration: number) {
+  const index = Math.floor((time + CHANGE) / duration)
   const { name, signals } = examples[index % examples.length]
-  const local = time - index * DURATION
-  const title = transition(local, 0.16)
-  const change = transition(local, CHANGE)
+  const local = time - index * duration
+  const title = transition(local - duration, local, 0.16)
+  const change = transition(local - duration, local, CHANGE)
   return { name, time: local, signals, change, title }
 }
 
-function transition(time: number, duration: number) {
+/** @param left Below 0 until the example is over */
+function transition(left: number, time: number, duration: number) {
   const incoming = glide((time + CHANGE) / duration)
-  const outgoing = glide((time - DURATION + CHANGE + duration) / duration)
+  const outgoing = glide((left + CHANGE + duration) / duration)
   const opacity = incoming - outgoing
   const transform = `translateY(${6 * (1 - incoming - outgoing)}px)`
   return { opacity, transform }

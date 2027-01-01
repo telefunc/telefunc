@@ -1,69 +1,54 @@
 export { UseCases }
 
 import React, { useEffect, useRef } from 'react'
-import { useReducedMotion } from '../../components/Picture/play'
-import { clips } from './clips'
-import { playMostVisible } from './playMostVisible'
+import { demos } from '../../components/LiveDemo/demos'
+import { playCalmly } from './playCalmly'
 
 const themes: ('light' | 'dark')[] = ['light', 'dark']
+/** `restAt`: when its video shows what the two people have done, in seconds */
 const useCases = [
-  {
-    name: 'Live data',
-    text: 'A row changes in the database, and every screen shows it.',
-    packageName: '@telefunc/live',
-    href: '/live',
-    picture: 'board' as const,
-    alt: 'A kanban board',
-  },
-  {
-    name: 'Multiplayer',
-    text: 'Everyone in the room sees a line while it’s drawn.',
-    packageName: '@telefunc/room',
-    href: '/room',
-    picture: 'drawing' as const,
-    alt: 'A drawing game',
-  },
-  {
-    name: 'Shared editing',
-    text: 'Words appear on every screen as they’re typed.',
-    packageName: '@telefunc/yjs',
-    href: '/yjs',
-    picture: 'editor' as const,
-    alt: 'A text editor',
-  },
+  { app: demos.whiteboard, poweredBy: '@telefunc/room', restAt: 6.5 },
+  { app: demos.kanban, poweredBy: '@telefunc/live', restAt: 9.85 },
+  { app: demos.drawingGame, poweredBy: '@telefunc/room', restAt: 8.3 },
+  { app: demos.pairProgramming, poweredBy: '@telefunc/yjs', restAt: 7.1 },
 ]
 
 function UseCases() {
-  const ref = useRef<HTMLDivElement>(null)
-  const reducedMotion = useReducedMotion()
+  const ref = useRef<HTMLUListElement>(null)
   useEffect(() => {
-    if (ref.current && reducedMotion === false) return playMostVisible(ref.current)
-  }, [reducedMotion])
+    if (ref.current) return playCalmly(ref.current)
+  }, [])
 
   return (
-    <div ref={ref} className="v2-cases">
-      {useCases.map(({ name, text, packageName, href, picture, alt }) => (
-        <article key={name}>
-          <header className="v2-caption">
-            <h3>{name}</h3>
-            <p>{text}</p>
+    <ul ref={ref} className="screencasts use-cases">
+      {useCases.map(({ app, poweredBy, restAt }) => (
+        <li key={app.name}>
+          <a href={app.url} target="_blank" rel="noopener">
+            <div className="screencast">
+              {themes.map((theme) => (
+                <div className={`${theme}-only`} key={theme}>
+                  <img
+                    src={app.poster[theme]}
+                    alt={`Two people use the ${app.name.toLowerCase()} at the same time`}
+                    loading="lazy"
+                  />
+                  <video src={app.video[theme]} data-rest-at={restAt} preload="none" muted playsInline loop />
+                </div>
+              ))}
+            </div>
+            <strong>{app.name}</strong>
+            <span>
+              Play live demo
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 13 13 3M4 3h9v9" />
+              </svg>
+            </span>
             <small>
-              Powered by{' '}
-              <a href={href}>
-                <code>{packageName}</code>
-              </a>
+              Powered by <code>{poweredBy}</code>
             </small>
-          </header>
-          <div className={`v2-clip v2-${picture}`}>
-            {themes.map((theme) => (
-              <div key={theme} className={`${theme}-only`}>
-                <img src={clips[picture][theme].image} alt={alt} loading="lazy" />
-                <video src={clips[picture][theme].video} preload="none" muted playsInline loop />
-              </div>
-            ))}
-          </div>
-        </article>
+          </a>
+        </li>
       ))}
-    </div>
+    </ul>
   )
 }
