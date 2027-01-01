@@ -1,7 +1,7 @@
 export { UseCases }
 
 import React, { useEffect, useRef } from 'react'
-import { demos } from '../../components/LiveDemo/demos'
+import { demos } from '../../../components/LiveDemo/demos'
 import { playCalmly } from './playCalmly'
 
 const themes: ('light' | 'dark')[] = ['light', 'dark']
@@ -20,7 +20,7 @@ function UseCases() {
   }, [])
 
   return (
-    <ul ref={ref} className="screencasts use-cases">
+    <ul ref={ref} className="use-cases">
       {useCases.map(({ app, poweredBy, restAt }) => (
         <li key={app.name}>
           <a href={app.url} target="_blank" rel="noopener">
@@ -44,7 +44,7 @@ function UseCases() {
               </svg>
             </span>
             <small>
-              Powered by <code>{poweredBy}</code>
+              Powered by <code className="package">{poweredBy}</code>
             </small>
           </a>
         </li>

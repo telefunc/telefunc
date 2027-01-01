@@ -1,6 +1,6 @@
 export { glow, brighten, enter }
 
-import { glide, spring } from '../../index/film/time'
+import { glide, spring } from '../time'
 
 /** Light from `start` to `end`, with a soft beginning and end */
 function glow(time: number, start: number, end: number) {

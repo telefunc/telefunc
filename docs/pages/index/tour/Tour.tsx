@@ -1,17 +1,14 @@
 export { Tour }
 
 import React, { type ReactNode, useRef } from 'react'
-import { useReducedMotion } from '../../../components/Picture/play'
-import { useArrows } from '../../index/arrows/useArrows'
-import { PauseButton } from '../../index/film/PauseButton'
-import { glide } from '../../index/film/time'
-import { useTime } from '../../index/film/useTime'
+import { useArrows } from '../arrows/useArrows'
+import { glide } from '../time'
 import { Code } from './Code'
+import { PauseButton } from './PauseButton'
 import { Results } from './Results'
 import { Switch } from './Switch'
 import { examples } from './examples'
-import '../../index/film/film.css'
-import '../../index/how/how.css'
+import { useTime } from './useTime'
 import './tour.css'
 
 /** How long each example is there, in seconds */
@@ -26,9 +23,8 @@ const names = examples.map(({ name }) => name)
 /** One example after the other: the code on both sides, and what comes out of it */
 function Tour() {
   const ref = useRef<HTMLDivElement>(null)
-  const reducedMotion = useReducedMotion()
   const length = DURATION * examples.length
-  const { time, setTime, isPaused, toggle } = useTime(ref, { reducedMotion, start: CHANGE, still: STILL, length })
+  const { time, setTime, isPaused, toggle } = useTime(ref, { start: CHANGE, still: STILL, length })
   const current = Math.floor(time / DURATION)
   const local = time - current * DURATION
   const { name, browser, server, signals } = examples[current]
@@ -41,13 +37,13 @@ function Tour() {
     setTime(index * DURATION + moment)
   }
   return (
-    <div className="film how-film tour">
+    <div className="tour">
       <div className="tour-top">
         <Switch names={names} current={current} progress={local / DURATION} onSelect={show} />
         <PauseButton isPaused={isPaused} onClick={toggle} />
       </div>
-      <div ref={ref} className="film-picture">
-        <div className="screens how">
+      <div ref={ref} className="tour-picture">
+        <div className="screens">
           <Side name="In the browser" file="App.ts" shown={shown}>
             <Code {...browser} time={local} />
             <Results name={name} side="browser" time={local} />

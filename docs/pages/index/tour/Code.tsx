@@ -1,7 +1,7 @@
 export { Code }
 
 import React from 'react'
-import { glide } from '../../index/film/time'
+import { glide } from '../time'
 import type { Light } from './examples'
 
 const KEYWORDS = 'import|from|export|async|function\\*?|const|return|await|yield\\*?|for|of|new'

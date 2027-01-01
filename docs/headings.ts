@@ -32,7 +32,7 @@ const categories = [
   'Miscellaneous',
 ] as const satisfies Config['categories']
 
-const headingsDetached = [...migrations(), ...misc(), landingPage()] satisfies HeadingDetachedDefinition[]
+const headingsDetached = [...migrations(), ...misc()] satisfies HeadingDetachedDefinition[]
 
 const headings = [
   // #region Learn
@@ -427,13 +427,4 @@ function misc() {
       },
     ] as const
   ).map((h) => ({ ...h, category: 'Miscellaneous' as const })) satisfies HeadingDetachedDefinition[]
-}
-
-/** The second version of the landing page, beside `/` */
-function landingPage() {
-  return {
-    title: 'Realtime Functions',
-    url: '/v2',
-    category: 'Miscellaneous',
-  } as const satisfies HeadingDetachedDefinition
 }

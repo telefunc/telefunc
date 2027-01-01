@@ -2,7 +2,7 @@ export { Lines }
 export type { Line }
 
 import React from 'react'
-import { clamp, spring } from '../../index/film/time'
+import { clamp, spring } from '../time'
 import { glow } from './motion'
 
 /** What your server has from `at` on, in seconds. A text that someone writes or says is complete at `to`. */
@@ -16,7 +16,7 @@ const HEIGHT = 50
 function Lines({ lines, time }: { lines: Line[]; time: number }) {
   const above = lines.slice(SHOWN).reduce((sum, { at }) => sum + spring(time - at, 14), 0)
   return (
-    <div className="tour-result tour-lines" aria-hidden="true">
+    <div className="tour-lines" aria-hidden="true">
       <div style={{ transform: `translateY(${-HEIGHT * above}px)` }}>
         {lines.map(({ name, text, note, at, to = at }, i) => (
           <p key={i} style={{ opacity: spring(time - at, 15) }}>

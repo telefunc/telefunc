@@ -1,16 +1,16 @@
 export { examples, records, TRAVEL, orders, members, messages, day, time, question, words, speech, upload }
 export type { Example, Light }
 
-import type { Signal } from '../../index/arrows/picture'
-import { burst, space, spark } from '../../index/film/trail'
+import type { Signal } from '../arrows/picture'
+import { burst, space, spark } from './signals'
 import type { Line } from './Lines'
 
 /** When the browser calls the function, in seconds */
 const CALL = 0.8
 /** The front of the wave reaches the other side before its trail fades. */
 const TRAVEL = 0.2
-/** Where the pictures start, and how high they are. The arrows count from 40 pixels below the top of a screen. */
-const TOP = 200 - 40
+/** From the lower edge of a screen up to where the results start, and how high they are, in pixels */
+const TOP = 168
 const HEIGHT = 152
 
 /** A line of code is lit while it runs */
@@ -85,12 +85,12 @@ const records: Record<string, Line[]> = {
 }
 
 /** `height` is where on the picture it starts: 0 is its top, and 1 its bottom */
-const fromBrowser = (at: number, height = 0.5) => spark(at, 0, { w: 0.5, x: 0, y: TOP + HEIGHT * height }, 1)
-const fromServer = (at: number, height = 0.5) => spark(at, 1, { w: 0.5, x: 0, y: TOP + HEIGHT * height }, 1)
+const fromBrowser = (at: number, height = 0.5) => spark(at, 0, TOP - HEIGHT * height)
+const fromServer = (at: number, height = 0.5) => spark(at, 1, TOP - HEIGHT * height)
 const every = (seconds: number, from: number, to: number) =>
   Array.from({ length: Math.round((to - from) / seconds) }, (_, i) => from + i * seconds)
 
-const call = burst(CALL, 0, { w: 0.5, x: 0, y: 86 - 40 })
+const call = burst(CALL, 0, 282)
 /** What travels between the two sides, starting with the call */
 const travel = (signals: Signal[]) => [call, ...signals].map(space())
 const calls: Light = [2, CALL - 0.3, CALL]

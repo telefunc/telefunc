@@ -1,4 +1,4 @@
-export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files, Bag, FileShape }
+export { LiveQueries, Rooms, SharedDocuments, Streams, Channels, Files, FileShape }
 
 import React from 'react'
 import { Arrows, Check, type SceneProps } from '../../../components/Picture/Parts'
@@ -12,23 +12,15 @@ function Pane({ x = 22, width = 108, height = 108 }: { x?: number; width?: numbe
   return <rect className="pane" x={x} y="22" width={width} height={height} rx="14" />
 }
 
-function Bag() {
-  return (
-    <>
-      <path d="M-21 -15H21L25 22.5Q25 29 18 29H-18Q-25 29 -25 22.5Z" />
-      <path d="M-10 -8V-17a10 10 0 0 1 20 0v9" fill="none" stroke="#f5f5f3" strokeWidth="4" />
-      <path d="M-10 -6a10 10 0 0 0 20 0" fill="none" stroke="#26282c" strokeWidth="3" />
-    </>
-  )
-}
-
 function LiveQueries({ move }: SceneProps) {
   return (
     <>
       <Pane />
       <g transform="translate(76 76) scale(1.17)">
         <g {...move(orders.bag)}>
-          <Bag />
+          <path d="M-21 -15H21L25 22.5Q25 29 18 29H-18Q-25 29 -25 22.5Z" />
+          <path d="M-10 -8V-17a10 10 0 0 1 20 0v9" fill="none" stroke="#f5f5f3" strokeWidth="4" />
+          <path d="M-10 -6a10 10 0 0 0 20 0" fill="none" stroke="#26282c" strokeWidth="3" />
         </g>
       </g>
       <g transform="translate(94 98)">

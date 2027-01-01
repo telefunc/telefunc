@@ -1,7 +1,7 @@
 export { Call }
 
 import React from 'react'
-import { glide, lerp } from '../../index/film/time'
+import { glide, lerp } from '../time'
 import { speech, TRAVEL } from './examples'
 
 /** How long a syllable is, in seconds */

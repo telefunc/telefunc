@@ -1,23 +1,21 @@
 export { useTime }
 
 import { type RefObject, useEffect, useState } from 'react'
-import type { MotionPreference } from '../../../components/Picture/play'
-import { useActive } from '../useActive'
+import { useReducedMotion } from '../../../components/Picture/play'
 
-type Film = MotionPreference & {
+type Film = {
   start: number
   /** The moment for those who don't want things to move */
   still: number
   length: number
-  /** While a visitor uses it */
-  isHeld?: boolean
 }
 
 /** A film's time in seconds, which only passes while someone sees it. */
-function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, reducedMotion, isHeld = false }: Film) {
+function useTime(ref: RefObject<HTMLElement | null>, { start, still, length }: Film) {
   const [time, setTime] = useState(start)
   const [isPaused, setIsPaused] = useState(false)
-  const isInView = useActive(ref)
+  const reducedMotion = useReducedMotion()
+  const isInView = useInView(ref)
 
   useEffect(() => {
     if (reducedMotion === undefined) return
@@ -26,7 +24,7 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, red
   }, [still, reducedMotion])
 
   useEffect(() => {
-    if (!isInView || isPaused || isHeld) return
+    if (!isInView || isPaused) return
     let last = performance.now()
     let frame = requestAnimationFrame(function play(now) {
       // After a pause of the browser, the film goes on where it was. The first frame may have begun before `last`.
@@ -36,7 +34,18 @@ function useTime(ref: RefObject<HTMLElement | null>, { start, still, length, red
       frame = requestAnimationFrame(play)
     })
     return () => cancelAnimationFrame(frame)
-  }, [length, isInView, isPaused, isHeld])
+  }, [length, isInView, isPaused])
 
-  return { time, setTime, isPaused, setIsPaused, isInView, toggle: () => setIsPaused(!isPaused) }
+  return { time, setTime, isPaused, toggle: () => setIsPaused(!isPaused) }
+}
+
+function useInView(ref: RefObject<Element | null>) {
+  const [isInView, setIsInView] = useState(false)
+  useEffect(() => {
+    if (!ref.current) return
+    const observer = new IntersectionObserver(([entry]) => setIsInView(entry.isIntersecting))
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [ref])
+  return isInView
 }

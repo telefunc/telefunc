@@ -2,8 +2,8 @@ export { Results }
 
 import React, { type ReactNode } from 'react'
 import { Check } from '../../../components/Picture/Parts'
-import { FileShape } from '../../index/features/Pictures'
-import { clamp, glide, spring } from '../../index/film/time'
+import { FileShape } from '../features/Pictures'
+import { clamp, glide, spring } from '../time'
 import { Call } from './Call'
 import { day, members, messages, orders, question, records, time as hour, TRAVEL, upload, words } from './examples'
 import { Lines } from './Lines'

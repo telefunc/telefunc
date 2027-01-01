@@ -19,6 +19,12 @@
 .features [data-person='Leo'] {
   --person: #228557;
 }
+.features [data-person='Ben'] {
+  --person: #2f6fed;
+}
+.features [data-person='Mia'] {
+  --person: #7a4ff0;
+}
 .features [data-person] {
   fill: var(--person);
 }

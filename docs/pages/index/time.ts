@@ -1,4 +1,4 @@
-export { clamp, lerp, smooth, glide, spring, typed }
+export { clamp, lerp, smooth, glide, spring }
 
 function clamp(value: number) {
   return Math.min(1, Math.max(0, value))
@@ -27,13 +27,4 @@ function spring(seconds: number, stiffness: number) {
   // Nobody sees the rest of its way, and what doesn't move isn't drawn again.
   if (x > 14) return 1
   return 1 - (1 + x) * Math.exp(-x)
-}
-
-/** The part of `text` that is there at `time`. Some letters come faster than others, as from a hand. */
-function typed(text: string, from: number, to: number, time: number) {
-  if (time >= to) return text
-  const position = clamp((time - from) / (to - from)) * text.length
-  const written = Math.floor(position)
-  const pause = Math.abs(Math.sin(written * 12.9898) * Math.sin(written * 4.1))
-  return text.slice(0, written + Number(position - written > pause))
 }

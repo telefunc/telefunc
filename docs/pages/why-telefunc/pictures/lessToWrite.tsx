@@ -3,7 +3,7 @@ export { lessToWrite }
 import React from 'react'
 import { Check, type SceneProps } from '../../../components/Picture/Parts'
 import { appear, returns } from '../../../components/Picture/motion'
-import { glide } from '../../index/film/time'
+import { glide } from '../../index/time'
 
 /** When the first line is written, and the time from one line to the next */
 const START = 0.7

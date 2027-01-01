@@ -1,6 +1,6 @@
 export { getMark }
 
-import { smooth } from '../film/time'
+import { smooth } from '../time'
 import { SLOPE } from './light'
 
 /** How strong an arrow is in the logo's mark, three arrowheads that get stronger, repeated from left to right */

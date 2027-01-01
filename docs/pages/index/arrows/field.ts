@@ -4,7 +4,7 @@ export type { Field, FieldWindow }
 import { type Box, getBoxes, getLines, getNear, getRoom, getRow } from './boxes'
 import { type Beam, getBeam, getLook } from './light'
 import { getMark } from './mark'
-import { type Moment, type Screen, getGap, getScreens, getWaves } from './picture'
+import { type Moment, getGap, getScreens, getWaves } from './picture'
 import { type Ink, createInk } from './stamps'
 import { type Swell, createSwell } from './swell'
 
@@ -16,7 +16,7 @@ const REACH = 110
 const DRIFT = 0.35
 const RIPPLE_SECONDS = 0.8
 /** The content of the sections. The arrows are in the empty places between them. */
-const BLOCKS = '.film, .screencasts, .comparison, .features, .stack, .closing'
+const BLOCKS = '.tour, .use-cases, .comparison, .features, .stack, .closing'
 /** What is written in these places */
 const TEXTS = 'h2, .llms-txt, footer, .next > *'
 /** It moves as the page opens. */
@@ -30,14 +30,13 @@ type Field = {
   open(picture: Element, getMoment: () => Moment): FieldWindow
 }
 type FieldWindow = { draw(): void; close(): void }
-type Picture = { element: Element; getMoment: () => Moment; screens: Screen[]; isResting: boolean }
+type Picture = { element: Element; getMoment: () => Moment; screens: Box[]; isResting: boolean }
 /** How much room an arrow has, how visible it is at rest, and the light that passes */
 type Place = { room: number; rest: number; mark: number; beam: Beam }
 /** Where arrows are, row by row */
 type Area = { box: Box; ink: Ink; getPlaces(y: number): (x: number) => Place }
 
-/** @param opensWithSweep Whether the light also sweeps behind the headline as the page opens */
-function createField(opensWithSweep: boolean): Field {
+function createField(): Field {
   const pictures = new Set<Picture>()
   let drawPicture = (_picture: Picture) => {}
 
@@ -194,8 +193,6 @@ function createField(opensWithSweep: boolean): Field {
     }
     const sweep = () => {
       if (isStill.matches || swell || !hero) return
-      // The page also opens where someone was before a reload.
-      if (hero.getBoundingClientRect().bottom <= 0) return
       swell = createSwell(hero)
       wake()
     }
@@ -220,7 +217,6 @@ function createField(opensWithSweep: boolean): Field {
     const size = new ResizeObserver(resize)
     size.observe(canvas)
     size.observe(page)
-    if (opensWithSweep) sweep()
     return () => {
       cancelAnimationFrame(frame)
       events.abort()
