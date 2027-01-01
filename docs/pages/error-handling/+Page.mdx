@@ -142,11 +142,10 @@ If the user's browser can't connect to your server:
       try {
         await hello('Eva')
       } catch(err) {
-        if (err instanceof NetworkError) {
-          // There is a network problem:
-          //  - the user isn't connected to the internet, or
-          //  - your server is down.
-          console.log(err.message) // Prints 'No Server Connection'
+        if (err instanceof NetworkError && !err.isChannel) {
+          console.log(err.message)
+        } else {
+          throw err
         }
       }
     </script>

@@ -15,7 +15,6 @@ export { ShieldValidationError, isShieldValidationError, type ShieldIssue } from
 export { withContext } from './withContext.js'
 export { createClient } from './createClient.js'
 export type { Client, ClientOptions } from './createClient.js'
-export { ConnectionError } from './ConnectionError.js'
 export { NetworkError } from '../shared/NetworkError.js'
 export {
   ChannelClosedError,

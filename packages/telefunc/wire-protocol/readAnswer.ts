@@ -1,8 +1,8 @@
-export { readAnswer, asksLater, endOfWire, telefuncEndOf }
+export { mimeTypeOf, describeAnswer, readAnswer, refusedAnswer, asksLater, endOfWire, telefuncEndOf }
 export type { HttpAnswer }
 
-import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from '../../refusal.js'
-import type { TransportEnd } from './WireLifecycle.js'
+import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from './refusal.js'
+import type { TransportEnd } from './channel/client/WireLifecycle.js'
 
 /** A MIME type's `type/subtype`, each an HTTP token, with the whitespace around it, up to its parameters. */
 const MIME_ESSENCE = /^[\t\n\r ]*([-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?:;|$)/
@@ -29,19 +29,20 @@ type HttpAnswer =
   /** Anything else: `answer` names its status and type, `retryAfterMs` is the wait its `Retry-After` asks for. */
   | { tag: 'refused'; status: number; answer: string; retryAfterMs: number }
 
-/** Every request of the SSE transport reads its answer here, so that a status means one thing wherever it comes: its
- *  open expects a 200 event stream, as a browser's EventSource does (HTML, "the EventSource interface"), and a POST an
- *  answer that is ok. */
-function readAnswer(response: Response, expects: 'event-stream' | 'ok'): HttpAnswer {
+/** The open returns an event stream. A POST returns an empty text response. */
+function readAnswer(response: Response, expects: 'text/event-stream' | 'text/plain'): HttpAnswer {
   const type = mimeTypeOf(response)
-  const expected =
-    expects === 'ok'
-      ? response.ok
-      : response.status === 200 && type?.essence === 'text/event-stream' && response.body !== null
-  if (expected) return { tag: 'expected' }
+  if (response.status === 200 && type?.essence === expects && (expects === 'text/plain' || response.body)) {
+    return { tag: 'expected' }
+  }
+  response.body?.cancel().catch(() => {})
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
+  return refusedAnswer(response)
+}
+
+function refusedAnswer(response: Response): HttpAnswer {
   const { status } = response
-  const answer = describeAnswer(response, status)
+  const answer = describeAnswer(response)
   const retryAfterMs = retryAfterMsOf(response)
   if (status === 413) return { tag: 'tooLarge', answer, retryAfterMs }
   return { tag: 'refused', status, answer, retryAfterMs }
@@ -119,10 +120,13 @@ function splitHeaderValue(value: string): string[] {
 }
 
 /** A response's status and `Content-Type`, as an error message names them. */
-function describeAnswer(response: Response, status: number): string {
+function describeAnswer(response: Response): string {
   const contentType = response.headers.get('content-type')
-  const type = contentType === null ? ' and no Content-Type' : ` ${contentType}`
-  return `${status}${type}${response.body ? '' : ' and no body'}`
+  let answer = String(response.status)
+  if (contentType === null) answer += ' and no Content-Type'
+  else answer += ` ${contentType}`
+  if (!response.body) answer += ' and no body'
+  return answer
 }
 
 /** The wait a `Retry-After` asks for, in seconds or as a date (RFC 9110, section 10.2.3); 0 without one, or where a

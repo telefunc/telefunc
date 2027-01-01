@@ -44,13 +44,8 @@ import {
   type ServerEnd,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
-import {
-  REQUEST_KIND,
-  getRequestKind,
-  isChannelRequestKind,
-  namesWireVersion,
-} from '../wire-protocol/wire/requestKind.js'
-import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
+import { REQUEST_KIND, getRequestKind } from '../wire-protocol/wire/requestKind.js'
+import { STATUS_BODY_MALFORMED_REQUEST, STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
@@ -371,6 +366,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest) {
         if (!acceptsWebSocket()) return new Response(null, { status: 400 })
+      } else if (request.method !== 'POST') {
+        return new Response(STATUS_BODY_MALFORMED_REQUEST, { status: STATUS_CODE_MALFORMED_REQUEST })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
       const requestKind = isWebSocketRequest ? null : getRequestKind(request)
@@ -380,7 +377,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           headers: { 'Content-Type': refusalContentType(REQUEST_KIND_REFUSAL) },
         })
       }
-      if (requestKind !== null && isChannelRequestKind(requestKind) && !namesWireVersion(request)) {
+      if (requestKind === REQUEST_KIND.WRONG_VERSION) {
         return new Response(WIRE_VERSION_REFUSAL.reason, {
           status: STATUS_CODE_WIRE_VERSION,
           headers: { 'Content-Type': refusalContentType(WIRE_VERSION_REFUSAL) },

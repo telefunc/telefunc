@@ -12,10 +12,11 @@ import { wrapProxy } from '../../utils/wrapProxy.js'
 import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
 import { RequestContext } from '../../node/server/context/requestContext.js'
+import { mimeTypeOf } from '../readAnswer.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
 import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
-import { STREAM_TRANSPORT } from '../constants.js'
+import { STREAM_TRANSPORT, WIRE_VERSION } from '../constants.js'
 import { config, getServerConfig } from '../../node/server/serverConfig.js'
 import type { AbortError } from '../../shared/Abort.js'
 import type {
@@ -463,7 +464,9 @@ async function roundTrip(
           })
     const id = { telefunctionName: 'testFn', telefuncFilePath: '/pages/spec/ref-identity.telefunc.ts' }
     const abort = new CallAbort(id, undefined)
-    const parsed = (await parseResponse(
+    const type = mimeTypeOf(response)
+    if (!type) throw new Error('Missing content type')
+    const parsed = await parseResponse(
       response,
       {
         ...id,
@@ -479,7 +482,8 @@ async function roundTrip(
         fetchImpl: globalThis.fetch,
         session: new Session({ url: 'http://localhost/_telefunc', perCall: false }),
       },
-    )) as { ret: unknown }
+      type.essence,
+    )
     return { ret: parsed.ret, abortController: abort.controller }
   } finally {
     const index = config.extensions.findIndex((extension) => extension.name === extensionName)
@@ -657,7 +661,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
         },
       },
     )
-    const request = new Request('http://localhost/_telefunc', {
+    const request = new Request(`http://localhost/_telefunc?wire=${WIRE_VERSION}`, {
       method: 'POST',
       body,
       headers: { 'x-telefunc-request': 'txt' },
@@ -672,7 +676,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       serverConfig: getServerConfig(),
     })
     expect(parsed.isMalformedRequest).toBe(false)
-    if (parsed.isMalformedRequest || parsed.isChannelRequest) throw new Error('expected a telefunction request')
+    if (parsed.isMalformedRequest || parsed.response) throw new Error('expected a telefunction request')
 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()

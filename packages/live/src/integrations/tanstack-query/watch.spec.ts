@@ -13,7 +13,7 @@ import {
   QueryObserver,
   skipToken,
 } from '@tanstack/query-core'
-import { Abort, ConnectionError } from 'telefunc/client'
+import { Abort, NetworkError } from 'telefunc/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Live, LiveCloseCallback } from '../../live/live.js'
 import { REFETCH_WINDOW } from '../../live/refetcher.js'
@@ -265,6 +265,22 @@ describe('watch()', () => {
     expect(at(values, 0).isClosed).toBe(true)
     await afterRefetchWindow()
     expect(calls).toBe(2)
+    stop()
+  })
+
+  it('stops listening to the old value when a manual refetch asks the page to reload', async () => {
+    client = new QueryClient()
+    const live = new StandInLive(1)
+    const error = new NetworkError('Reload the page.', false, { needsReload: true })
+    const call = vi.fn<() => Promise<Live<number>>>().mockResolvedValueOnce(live).mockRejectedValue(error)
+    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), retry: false })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    expect((await observer.refetch()).error).toBe(error)
+    expect(live.isClosed).toBe(true)
+    live.goStale()
+    await afterRefetchWindow()
+    expect(call).toHaveBeenCalledTimes(2)
     stop()
   })
 
@@ -884,7 +900,7 @@ describe('watch()', () => {
       queryFn: watch(async () => {
         if (away > 0) {
           away--
-          throw new ConnectionError()
+          throw new NetworkError('No Server Connection', false)
         }
         return call()
       }),

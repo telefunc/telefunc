@@ -6,24 +6,30 @@ import type { StreamReadOptions } from './types.js'
 // `isCancelled()` distinguishes consumer-cancel from natural EOF — both surface as `null`
 // from `readNextChunk()` per WHATWG Streams. Without this, a cancelled stream silently
 // produces a partial buffer.
-async function readChunksToBytes(
-  readNextChunk: () => Promise<Uint8Array<ArrayBuffer> | null>,
-  isCancelled: () => boolean,
-  readOptions?: StreamReadOptions,
-): Promise<Uint8Array<ArrayBuffer>> {
+async function readChunksToBytes(opts: {
+  readNextChunk: () => Promise<Uint8Array<ArrayBuffer> | null>
+  cancel: () => void
+  isCancelled: () => boolean
+  readOptions?: StreamReadOptions
+}): Promise<Uint8Array<ArrayBuffer>> {
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let total = 0
-  while (true) {
-    const chunk = await readNextChunk()
-    if (chunk === null) break
-    chunks.push(chunk)
-    total += chunk.byteLength
-    readOptions?.onChunk?.(chunk.byteLength)
+  try {
+    while (true) {
+      const chunk = await opts.readNextChunk()
+      if (chunk === null) break
+      chunks.push(chunk)
+      total += chunk.byteLength
+      opts.readOptions?.onChunk?.(chunk.byteLength)
+    }
+  } catch (err) {
+    opts.cancel()
+    throw err
   }
   const completionError = getStreamCompletionError({
-    wasCancelled: isCancelled(),
+    wasCancelled: opts.isCancelled(),
     received: total,
-    readOptions,
+    readOptions: opts.readOptions,
   })
   if (completionError) {
     throw completionError

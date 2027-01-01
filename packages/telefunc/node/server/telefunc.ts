@@ -107,7 +107,7 @@ async function runRequest(
   try {
     const context = composeContext(await resolveContext(httpRequest.context, httpRequestResolved.request))
     const httpResponse = await holdUploadResponse({ ...httpRequestResolved, context }, runTelefunc, createHttpResponse)
-    // An HTTP/1.1 400 response that refused an unread body cannot reuse the keep-alive socket (RFC 9112 §9.6).
+    // Let Node drain an upload on a version refusal so the client receives the 409 while still sending.
     const { readable } = httpRequestResolved
     if (httpResponse.statusCode === 400 && readable && isHttp1Request(readable) && !readable.readableEnded) {
       httpResponse.headers.push(['Connection', 'close'])
@@ -164,6 +164,10 @@ async function serveNode(
   const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, context, telefunctions }
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
+  if (res.headersSent) {
+    httpResponse.getReadableNodeStream().destroy()
+    return true
+  }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)

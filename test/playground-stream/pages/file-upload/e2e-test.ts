@@ -35,7 +35,7 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
       bodies.map(
         ({ kind, body }) =>
           new Promise<{ status: number; text: string; socket: unknown }>((resolve, reject) => {
-            const req = request(`${getServerUrl()}/_telefunc`, {
+            const req = request(`${getServerUrl()}/_telefunc?wire=9`, {
               method: 'POST',
               agent,
               headers: { 'x-telefunc-request': kind, 'content-length': body.byteLength },
@@ -60,7 +60,7 @@ async function postOnOneConnection(bodies: { kind: 'bin' | 'txt'; body: Uint8Arr
 async function post(kind: 'bin' | 'txt', body: BodyInit, cookie?: string) {
   const headers: Record<string, string> = { 'x-telefunc-request': kind }
   if (cookie !== undefined) headers.cookie = cookie
-  const response = await fetch(`${getServerUrl()}/_telefunc`, { method: 'POST', headers, body })
+  const response = await fetch(`${getServerUrl()}/_telefunc?wire=9`, { method: 'POST', headers, body })
   return {
     status: response.status,
     text: await response.text(),
@@ -400,7 +400,7 @@ function testFileUpload(lane: LaneView) {
     test('file upload: 413 on a 2 GiB metadata length before the body arrives', async () => {
       const started = Date.now()
       const status = await new Promise<number>((resolve, reject) => {
-        const url = `${getServerUrl()}/_telefunc`
+        const url = `${getServerUrl()}/_telefunc?wire=9`
         const options = { method: 'POST', headers: { 'x-telefunc-request': 'bin' } }
         const req = url.startsWith('https:')
           ? requestOverTls(url, { ...options, rejectUnauthorized: false })

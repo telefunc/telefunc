@@ -5,7 +5,7 @@ runPreview('pnpm run preview:manual')
 
 test('explicit telefuncFiles win over the existing Vite entry', async () => {
   expectLog('`config.telefuncFiles` is deprecated', { filter: (log) => log.logSource === 'stderr', allLogs: true })
-  const response = await fetch(getServerUrl() + '/api/_telefunc', {
+  const response = await fetch(`${getServerUrl()}/api/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: [] }),

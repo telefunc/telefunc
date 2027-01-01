@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../wire-protocol/constants.js'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
@@ -9,9 +10,10 @@ import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
-import { ConnectionError } from '../../client/ConnectionError.js'
+import { NetworkError } from '../../shared/NetworkError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
+import { Abort } from './Abort.js'
 import { abort } from '../../client/abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
@@ -24,7 +26,7 @@ vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProdu
 
 const call = (body: unknown, telefunctions?: Telefunctions) =>
   serve({
-    url: '/_telefunc',
+    url: `/_telefunc?wire=${WIRE_VERSION}`,
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body: stringify(body),
@@ -105,12 +107,45 @@ describe('createClient()', () => {
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
   })
 
+  it('rejects an abort whose HTTP status was lost', async () => {
+    const save = async () => {
+      throw Abort('denied')
+    }
+    const response = await call({ name: 'save', args: [] }, { save })
+    expect(response.statusCode).toBe(403)
+    const fetch = async () => new Response(response.getReadableWebStream(), { headers: response.headers })
+    const client = createClient<{ save: typeof save }>({ fetch })
+    await expect(client.save()).rejects.toThrow()
+  })
+
+  it('cancels a stream that lost its Content-Type without reading it', async () => {
+    const cancel = vi.fn()
+    const pull = vi.fn((controller: ReadableStreamDefaultController) => controller.close())
+    const body = new ReadableStream({ pull, cancel }, { highWaterMark: 0 })
+    const client = createClient<typeof telefunctions>({ fetch: async () => new Response(body) })
+    await expect(client.greet('Bob')).rejects.toThrow()
+    expect(pull).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
     for (const status of [502, 503, 504]) {
       const fetch = async () => new Response('Bad Gateway', { status })
       const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
-      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+      await expect(client.load()).rejects.toSatisfy((err) => err instanceof NetworkError && !err.isChannel)
     }
+  })
+
+  it('keeps the cause when fetch throws', async () => {
+    const cause = new TypeError('Failed to fetch')
+    const client = createClient<typeof telefunctions>({
+      fetch() {
+        throw cause
+      },
+    })
+    await expect(client.greet('Bob')).rejects.toSatisfy(
+      (err) => err instanceof NetworkError && !err.isChannel && err.cause === cause,
+    )
   })
 
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
@@ -194,7 +229,9 @@ describe('createClient()', () => {
 
   it("sets its request's parameters in the URL's query, and keeps the rest of the URL", () => {
     const session = new Session({ url: '/_telefunc?_telefunc=txt&token=a=b&foo=1#top', perCall: true })
-    expect(session.requestUrl('bin')).toBe(`/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}#top`)
+    expect(session.requestUrl('bin')).toBe(
+      `/_telefunc?token=a=b&foo=1&_telefunc=bin&session=${session.token}&wire=${WIRE_VERSION}#top`,
+    )
   })
 })
 

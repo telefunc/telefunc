@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../../wire-protocol/constants.js'
 import { afterEach, beforeEach, onTestFinished, expect, it, vi } from 'vitest'
 import { hasProp } from '../../../utils/hasProp.js'
 import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -61,7 +62,7 @@ afterEach(() => {
 /** What the server answers a page that sends `args`, as JSON */
 async function call(telefunction: (...args: any[]) => Promise<unknown>, args: string) {
   const { statusCode, body } = await serve({
-    url: '/_telefunc',
+    url: `/_telefunc?wire=${WIRE_VERSION}`,
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body: `{"name":"onCall","args":${args}}`,

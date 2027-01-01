@@ -145,7 +145,9 @@ class WatchedQuery {
     const ended = action.type === 'error'
     // A retry goes on after the pages it got.
     if (ended || this.candidate?.lives.has(ONLY_PAGE)) this.releaseCandidate()
-    if (ended && action.error instanceof NetworkError) this.unreachable()
+    if (!ended || !(action.error instanceof NetworkError)) return
+    if (action.error.needsReload) this.releaseOwner()
+    else this.unreachable()
   }
 
   private unreachable(): void {
