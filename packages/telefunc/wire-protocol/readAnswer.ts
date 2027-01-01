@@ -1,4 +1,4 @@
-export { mimeTypeOf, describeAnswer, readAnswer, asksLater, endOfWire, telefuncEndOf }
+export { mimeTypeOf, describeAnswer, readAnswer, refusedAnswer, asksLater, endOfWire, telefuncEndOf }
 export type { HttpAnswer }
 
 import { REFUSAL_MEDIA_TYPE, parseRefusal, parseWireEnd } from './refusal.js'
@@ -37,6 +37,10 @@ function readAnswer(response: Response, expects: 'text/event-stream' | 'text/pla
   }
   response.body?.cancel().catch(() => {})
   if (type?.essence === REFUSAL_MEDIA_TYPE) return readRefusal(response.status, type.value)
+  return refusedAnswer(response)
+}
+
+function refusedAnswer(response: Response): HttpAnswer {
   const { status } = response
   const answer = describeAnswer(response)
   const retryAfterMs = retryAfterMsOf(response)

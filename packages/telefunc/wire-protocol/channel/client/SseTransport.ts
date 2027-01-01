@@ -48,7 +48,7 @@ import type { OutboundFrame, OutboundFrameKind } from './ClientConnection.js'
 import type { SseTransportOwner, TransportEnd } from './WireLifecycle.js'
 import type { UpgradeSource } from './Upgrade.js'
 import type { Heartbeat } from './Heartbeat.js'
-import { asksLater, endOfWire, readAnswer, telefuncEndOf, type HttpAnswer } from '../../readAnswer.js'
+import { asksLater, endOfWire, readAnswer, refusedAnswer, telefuncEndOf, type HttpAnswer } from '../../readAnswer.js'
 
 type OutboxEntry = { frame: Uint8Array<ArrayBuffer>; deadline: number }
 
@@ -1166,9 +1166,13 @@ class SseTransport implements UpgradeSource {
       if (answer.tag !== 'expected' || !response.body) return answer
       // Chrome reports a POST whose response is left unread as canceled.
       reader = response.body.getReader()
-      const { done } = await reader.read()
-      if (!done) reader.cancel().catch(() => {})
-      return answer
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) return answer
+        if (value.byteLength === 0) continue
+        reader.cancel().catch(() => {})
+        return refusedAnswer(response)
+      }
     } catch {
       return null
     } finally {

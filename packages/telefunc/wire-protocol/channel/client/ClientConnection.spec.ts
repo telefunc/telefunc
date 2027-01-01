@@ -61,7 +61,7 @@ function cappedTransport(
 ) {
   const posts: { bytes: number; status: number; frames: Uint8Array[]; tags: number[] }[] = []
   const opened = Promise.withResolvers<void>()
-  let refusal: ResponseInit | null = null
+  let refusal: Response | null = null
   const fetchImpl: typeof fetch = async (_input, init) => {
     if (new Headers(init?.headers).get('Accept') === 'text/event-stream')
       return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
@@ -78,11 +78,11 @@ function cappedTransport(
       frames.push(frame)
       tags.push(tag)
     }
-    const answerInit = refusal ?? { status: body.length <= limit ? 200 : 413 }
+    const answer = refusal ?? new Response('', { status: body.length <= limit ? 200 : 413 })
     refusal = null
-    const status = answerInit.status ?? 200
+    const { status } = answer
     if (!init.keepalive) posts.push({ bytes: body.length, status, frames, tags })
-    return new Response('ok', answerInit)
+    return answer
   }
   const connId = crypto.randomUUID()
   const owner: SseTransportOwner = {
@@ -118,7 +118,7 @@ function cappedTransport(
   /** The size of a POST that carries `frames` alone. */
   const postBytes = (frames: Uint8Array<ArrayBuffer>[]) => encodeSseRequest({ connId }, frames).size
   const refuseNext = (answerInit: ResponseInit) => {
-    refusal = answerInit
+    refusal = new Response('offline', answerInit)
   }
   return { transport, opened: opened.promise, posts, postBytes, refuseNext }
 }
@@ -148,13 +148,13 @@ describe('SSE batch POSTs behind a size cap', () => {
   const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
     encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
 
-  test('a page in reply to a POST counts as a refusal', async () => {
+  test.each(['text/html', 'text/plain'])('a nonempty %s reply to a POST counts as a refusal', async (type) => {
     const onTransportRefused = vi.fn(() => true)
     const { transport, opened, refuseNext } = cappedTransport(limit, { onTransportRefused })
     try {
       transport.start()
       await opened
-      refuseNext({ status: 200, headers: { 'Content-Type': 'text/html' } })
+      refuseNext({ status: 200, headers: { 'Content-Type': type } })
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
       await vi.waitFor(() => expect(onTransportRefused).toHaveBeenCalledOnce())
     } finally {
