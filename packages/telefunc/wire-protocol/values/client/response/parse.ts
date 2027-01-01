@@ -3,7 +3,7 @@ export { parseResponse, parseResult, readText }
 import { parse, type Reviver } from '@brillout/json-serializer/parse'
 import { assert, assertUsage, assertWarning } from '../../../../utils/assert.js'
 import { formatTelefuncId, type TelefuncId } from '../../../../shared/TelefuncId.js'
-import { STATUS_CODE_SUCCESS, STATUS_CODE_THROW_ABORT, STATUS_CODE_TOO_LARGE } from '../../../../shared/constants.js'
+import { STATUS_CODE_SUCCESS, STATUS_CODE_THROW_ABORT } from '../../../../shared/constants.js'
 import { isObject } from '../../../../utils/isObject.js'
 import { hasProp } from '../../../../utils/hasProp.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
@@ -81,7 +81,6 @@ async function readText(response: Response, abort: CallAbort): Promise<string> {
     return await abort.race(response.text())
   } catch (cause) {
     if (abort.signal.aborted) throw cause
-    if (response.status === STATUS_CODE_TOO_LARGE) return ''
     // The connection was lost during the download.
     throw new NetworkError('No Server Connection', false, { cause })
   }

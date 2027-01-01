@@ -100,8 +100,14 @@ async function makeHttpRequest(callContext: {
   }
 
   const call = formatTelefuncId(callContext)
-  const body = await readText(response, callContext.abort)
   if (status === STATUS_CODE_TOO_LARGE) {
+    let body: string
+    try {
+      body = await callContext.abort.race(response.text())
+    } catch (cause) {
+      if (callContext.abort.signal.aborted) throw cause
+      proxyLimit(call)
+    }
     if (!body.startsWith(STATUS_BODY_TOO_LARGE)) proxyLimit(call)
     assertUsage(
       false,
@@ -109,6 +115,7 @@ async function makeHttpRequest(callContext: {
     )
   }
 
+  const body = await readText(response, callContext.abort)
   if (status === STATUS_CODE_THROW_ABORT) {
     const parsed = parseResult(body, callContext, status)
     throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, parsed.ret)

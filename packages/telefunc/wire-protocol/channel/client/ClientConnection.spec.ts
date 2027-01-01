@@ -78,10 +78,11 @@ function cappedTransport(
       frames.push(frame)
       tags.push(tag)
     }
-    const answer = refusal ?? new Response('', { status: body.length <= limit ? 200 : 413 })
+    let status = 200
+    if (body.length > limit) status = 413
+    const answer = refusal ?? new Response('', { status })
     refusal = null
-    const { status } = answer
-    if (!init.keepalive) posts.push({ bytes: body.length, status, frames, tags })
+    if (!init.keepalive) posts.push({ bytes: body.length, status: answer.status, frames, tags })
     return answer
   }
   const connId = crypto.randomUUID()

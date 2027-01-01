@@ -40,7 +40,7 @@ type Refusal = { kind: RefusalKind; channel?: number; cause?: number; reason: st
 
 type RefusalContentType = `${typeof REFUSAL_MEDIA_TYPE}; kind=${RefusalKind}${string}`
 
-/** Every adapter sends the same refusal before reading a request on another version. */
+/** Every adapter rejects a version mismatch before parsing the arguments. */
 const WIRE_VERSION_REFUSAL = {
   kind: 'reload',
   reason: 'This page and the server are running different versions. Reload the page.',
