@@ -9,6 +9,8 @@ import type { Telefunction } from '../types.js'
 import type * as fsType from 'node:fs'
 import type * as pathType from 'node:path'
 
+const ON_PREFIX_RE = /^on[A-Z]/
+
 async function assertNamingConvention(
   telefunction: Telefunction,
   exportName: string,
@@ -21,7 +23,7 @@ async function assertNamingConvention(
 }
 
 function assertStartsWithOn(exportName: string, telefuncFilePath: string) {
-  if (/^on[A-Z]/.test(exportName)) return
+  if (ON_PREFIX_RE.test(exportName)) return
   if (!exportName.startsWith('on')) {
     assertWarning(
       false,
