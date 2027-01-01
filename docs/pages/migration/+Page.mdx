@@ -1,0 +1,267 @@
+import { Link } from '@gemstack/docpress'
+import { Prompt } from '../../components/CopyPrompt/CopyPrompt'
+
+Let your coding agent do it, or follow the steps yourself. Skip what your app doesn't use.
+
+<Prompt>{`Migrate this app from Telefunc 0.4 to 0.5.
+Follow https://telefunc.com/migration`}</Prompt>
+
+## 1. Update your packages{#packages}
+
+```shell
+npm install telefunc@0.5
+```
+
+If you use one of these, update it too:
+
+| Package | Version |
+|---|---|
+| Node.js | 22.12 |
+| Vite | 8 |
+| Next.js | 16.5 |
+| React | 19 |
+| `react-streaming` | 0.4 |
+| `@telefunc/rxjs` | 0.5, with `rxjs` 7.8 |
+
+## 2. Replace the old names{#names}
+
+| 0.4 | 0.5 |
+|---|---|
+| `telefunc({ request })` on your server | `serve({ request })` |
+| `telefuncConfig` | `config` |
+| `config.httpHeaders` | `config.headers` |
+| `onTelefunctionRemoteCallError()` | `onAbort()` |
+| `err.isAbort` | `err instanceof Abort` |
+| `err instanceof ConnectionError`, `err.isConnectionError` | `err instanceof NetworkError && !err.isChannel` |
+
+## 3. Remove the old settings{#settings}
+
+```ts ts-only
+// Environment: server
+
+import 'telefunc/async_hooks' // [!code --]
+import { config } from 'telefunc'
+
+config.disableEtag = true // [!code --]
+config.telefuncFiles = [file] // [!code --]
+config.telefuncUrl = '/api/telefunc' // [!code --]
+```
+
+If you changed the URL, set it only where you import `config` from `telefunc/client`.
+
+```ts ts-only
+// vite.config.ts
+
+plugins: [telefunc({ disableEtag: true })] // [!code --]
+plugins: [telefunc()] // [!code ++]
+```
+
+In `vite.config.ts`, `config.shield` and `config.disableNamingConvention` can stay. Move the other settings to a file of your server.
+
+In `next.config.ts`, remove `telefunc` from `serverExternalPackages`.
+
+## 4. Update `shield()`{#shield}
+
+Pass one type per argument, then your function:
+
+```js
+// todos.telefunc.js
+// Environment: server
+
+import { shield } from 'telefunc'
+const t = shield.type
+
+shield(onRename, [t.number, t.string]) // [!code --]
+export async function onRename(id, text) { // [!code --]
+export const onRename = shield(t.number, t.string, async (id, text) => { // [!code ++]
+  await renameTodo(id, text)
+} // [!code --]
+}) // [!code ++]
+```
+
+`shield([t.number, t.string], onRename)` becomes `shield(t.number, t.string, onRename)`.
+
+In `.telefunc.js` files, every function with arguments needs `shield()`. In `.telefunc.ts` files, Telefunc makes <Link href="/shield">the checks from your types</Link>.
+
+Get a type from a shield with `shield.infer`:
+
+```ts ts-only
+const Todo = { id: t.number, text: t.string }
+type Todo = typeof Todo // [!code --]
+type Todo = shield.infer<typeof Todo> // [!code ++]
+```
+
+Arguments are checked in development too, and when your server calls a telefunction itself. Fix the calls that fail.
+
+A page can send 1 MB with a call, and files and streams don't count. For more, set `config.maxPayloadSize = '4m'` on your server.
+
+## 5. Update your context{#context}
+
+Declare its type globally:
+
+```ts ts-only
+// telefunc.d.ts
+
+import type { Telefunc } from 'telefunc' // [!code --]
+import type {} from 'telefunc' // [!code ++]
+
+declare module 'telefunc' { // [!code --]
+declare global { // [!code ++]
+  namespace Telefunc {
+    interface Context {
+      user: User
+    }
+  }
+}
+```
+
+In `tsconfig.json`, set `"module": "preserve"` and `"moduleResolution": "bundler"`.
+
+If your server calls telefunctions itself, call them inside `provideTelefuncContext()`:
+
+```ts ts-only
+// Environment: server
+
+provideTelefuncContext({ user }) // [!code --]
+const todos = await onLoadTodos() // [!code --]
+const todos = await provideTelefuncContext({ user }, () => onLoadTodos()) // [!code ++]
+```
+
+## 6. Update your response{#response}
+
+If your server reads `contentType`, take it from the headers. Remove `etag`.
+
+```ts ts-only
+// Environment: server
+
+const response = await serve({ request })
+const type = response.contentType // [!code --]
+const type = new Headers(response.headers).get('Content-Type') // [!code ++]
+```
+
+## 7. Channels{#channels}
+
+`maxChannelMemory` and `maxMemory` replace `maxPendingBytes`, `maxPendingAcks`, `bufferLimit`, `bufferLimitBinary` and the four replay buffers:
+
+```ts ts-only
+// Environment: server
+
+config.channel = {
+  maxPendingBytes: 33_554_432, // [!code --]
+  maxChannelMemory: '32m', // [!code ++]
+}
+```
+
+After a normal close, you get `null`:
+
+```ts ts-only
+if ((await channel.close()) === 0) done() // [!code --]
+if ((await channel.close()) === null) done() // [!code ++]
+
+channel.onClose((err) => {
+  if (err === undefined) done() // [!code --]
+  if (err === null) done() // [!code ++]
+})
+
+channel.closed.catch(report) // [!code --]
+channel.closed.then((err) => { // [!code ++]
+  if (err) report(err) // [!code ++]
+}) // [!code ++]
+```
+
+- Set `config.channel` before your server creates its first channel.
+- Set `pingInterval` and `reconnectTimeout` to `1000` or more.
+- If your page and your server are on different domains, set <Link href="/transport#websocket">`allowedOrigins`</Link>.
+- In a broadcast transport of your own, number the messages of each key from 1.
+
+## 8. Cloudflare Workers{#cloudflare}
+
+```ts ts-only
+// worker.ts
+
+const telefunc = new Telefunc({ bindingName: 'TF', kvBindingName: 'KV' }) // [!code --]
+const telefunc = new Telefunc() // [!code ++]
+
+await telefunc.serve({ request, env }) // [!code --]
+await telefunc.serve({ request }) // [!code ++]
+```
+
+In `wrangler.jsonc`, remove Telefunc's KV namespace. If `TelefuncDurableObject` is in `new_classes`, replace it with a class that uses SQLite. Telefunc kept only the numbers of your broadcasts in it.
+
+```jsonc
+// wrangler.jsonc
+
+{
+  "durable_objects": {
+    "bindings": [
+      { "name": "TelefuncDurableObject", "class_name": "TelefuncDurableObject" } // [!code --]
+      { "name": "TelefuncV2", "class_name": "TelefuncV2" } // [!code ++]
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_classes": ["TelefuncDurableObject"] },
+    { // [!code ++]
+      "tag": "v2", // [!code ++]
+      "deleted_classes": ["TelefuncDurableObject"], // [!code ++]
+      "new_sqlite_classes": ["TelefuncV2"] // [!code ++]
+    } // [!code ++]
+  ]
+}
+```
+
+```ts ts-only
+// worker.ts
+
+const telefunc = new Telefunc() // [!code --]
+const telefunc = new Telefunc({ className: 'TelefuncV2' }) // [!code ++]
+
+export const TelefuncDurableObject = telefunc.TelefuncDurableObject // [!code --]
+export const TelefuncV2 = telefunc.TelefuncDurableObject // [!code ++]
+```
+
+## 9. Without the Vite or Next.js plugin{#without-plugin}
+
+For Expo, Babel, and webpack without Next.js, remove `telefunc/babel` or `telefunc/webpack/loader`. Put your <Link href="/start/object">functions in one object</Link>:
+
+```ts ts-only
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+config.telefuncFiles = [require.resolve('./hello.telefunc.mjs')] // [!code --]
+const telefunc = new Telefunc({ telefunctions: { hello } }) // [!code ++]
+
+await telefunc({ url, method, readable, headers }) // [!code --]
+await telefunc.serve({ req, res }) // [!code ++]
+```
+
+```ts ts-only
+// Environment: client
+
+import { createClient } from 'telefunc/client'
+import { hello } from './hello.telefunc.mjs' // [!code --]
+
+config.telefuncUrl = 'https://example.com/_telefunc' // [!code --]
+const api = createClient({ url: 'https://example.com/_telefunc' }) // [!code ++]
+
+await hello({ name }) // [!code --]
+await api.hello({ name }) // [!code ++]
+```
+
+Each function with arguments needs <Link href="#shield">`shield()`</Link>.
+
+On Nuxt 2, update to Nuxt 4, and replace `telefunc/nuxt` with <Link href="/start">the Vite plugin</Link>.
+
+## 10. If something still fails{#errors}
+
+| You see | Do this |
+|---|---|
+| The build stops at an argument whose type depends on a type parameter | Give the argument a concrete type, such as `Partial<User>` |
+| `NaN` or `Infinity` is refused | Send `null`, and type the argument `number \| null` |
+| A function that you return refuses its arguments | Type it, such as `(id: string) => Promise<string>` |
+| In Next.js, `/_telefunc` answers 404 | Move your handler to `app/api/telefunc/route.ts`, and remove your own rewrite |
+| A nested `provideTelefuncContext()` sees the outer user | Overwrite it, such as with `{ user: null }` |
+
+## 11. Deploy{#deploy}
+
+Deploy your page and your server together. Pages that were open before have to be reloaded.

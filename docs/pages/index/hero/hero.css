@@ -3,8 +3,46 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(56px, 10vh, 128px) 0 clamp(56px, 9vh, 104px);
+  padding: clamp(40px, 6vh, 88px) 0 clamp(56px, 9vh, 104px);
   text-align: center;
+}
+.landing .news {
+  position: relative;
+  margin-bottom: clamp(20px, 3.2vh, 32px);
+  padding: 0 16px;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 34px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge);
+  transition: transform var(--motion, 180ms) var(--dp-ease-out);
+}
+.news span {
+  margin-left: 8px;
+  color: var(--dp-color-heading);
+}
+.news span::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 1px 1.5px 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+@media (hover: hover) {
+  .landing .news:hover {
+    color: var(--ink);
+    background: var(--brand);
+  }
+  .news:hover span {
+    color: inherit;
+  }
+}
+.landing .news:active {
+  transform: translateY(2px);
 }
 .hero h1 {
   font-size: clamp(34px, min(10.4vw, 11vh), 104px);
@@ -166,7 +204,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hero :is(h1, p, .action) {
+  .hero :is(.news, h1, p, .action) {
     animation: arrive 900ms var(--delay, 0ms) var(--dp-ease-out) backwards;
   }
   .hero p {

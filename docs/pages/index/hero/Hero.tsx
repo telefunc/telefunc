@@ -7,6 +7,9 @@ function Hero() {
   return (
     <header className="hero">
       <div className="light" aria-hidden="true" />
+      <a className="news" href="/migration">
+        Telefunc 0.5 <span>Migrate from 0.4</span>
+      </a>
       <h1>Realtime Functions.</h1>
       <p>Defined on the server, live on every screen.</p>
       <a className="action" href="/start">

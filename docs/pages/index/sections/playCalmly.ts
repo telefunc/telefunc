@@ -4,6 +4,8 @@ export { playCalmly }
 const REST = 0.5
 /** How much later the video beside it starts, in ms */
 const STAGGER = 1200
+/** How exactly a video stops where it should, in seconds */
+const MARGIN = 0.1
 
 /** Each video plays while it's in view, and rests once in every round. */
 function playCalmly(list: HTMLElement) {
@@ -27,10 +29,10 @@ function playCalmly(list: HTMLElement) {
     const restAt = Number(video.dataset.restAt)
     // After its rest, it first goes back to its beginning.
     let left = restAt - video.currentTime
-    if (left <= 0) left += video.duration
+    if (left < MARGIN) left += video.duration
     wait(video, 1000 * left, () => {
       // It waited for data
-      if (video.currentTime < restAt - 0.05) return playUntilRest(video)
+      if (video.currentTime < restAt - MARGIN) return playUntilRest(video)
       video.pause()
       wait(video, 1000 * REST * video.duration, () => void play(video))
     })

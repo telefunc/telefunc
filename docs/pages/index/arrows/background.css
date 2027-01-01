@@ -4,7 +4,6 @@
   /* On yellow light, only black can be seen */
   --arrow-light: #17170f;
   --arrow-light-alpha: 0.7;
-  --arrow-glow: rgb(255 208 0 / 65%);
 }
 :root.dark .landing-page,
 .tour {
@@ -12,7 +11,6 @@
   --arrow-alpha: 0.15;
   --arrow-light: #fae01a;
   --arrow-light-alpha: 0.45;
-  --arrow-glow: rgb(255 190 20 / 24%);
 }
 .background {
   position: fixed;

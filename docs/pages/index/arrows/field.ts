@@ -20,7 +20,7 @@ const BLOCKS = '.tour, .use-cases, .comparison, .features, .stack, .closing'
 /** What is written in these places */
 const TEXTS = 'h2, .llms-txt, footer, .next > *'
 /** It moves as the page opens. */
-const HEADLINE = '.hero :is(h1, p)'
+const HEADLINE = '.hero :is(.news, h1, p)'
 const STILL: Beam = { strength: 0, dx: 1, dy: 0 }
 
 type Field = {
@@ -155,7 +155,6 @@ function createField(): Field {
       }
       context.setTransform(scale, 0, 0, scale, 0, 0)
       context.clearRect(0, 0, clientWidth, clientHeight)
-      swell?.drawGlow(context, ink.glow, now)
       drawArrows({ box, ink, getPlaces }, now)
       for (const picture of pictures) {
         picture.screens = getScreens(picture.element)

@@ -1,6 +1,6 @@
 import { Link } from '@gemstack/docpress'
 import { CallSteps } from '../../components/CallSteps/CallSteps'
-import { CopyPrompt, PROMPT } from '../../components/CopyPrompt/CopyPrompt'
+import { Prompt } from '../../components/CopyPrompt/CopyPrompt'
 import { WidePicture, WithPicture } from './WithPicture'
 import { checked } from './pictures/checked'
 import { fiveParts } from './pictures/fiveParts'
@@ -13,10 +13,7 @@ Realtime usually means a new backend, with its own database and its own rules. W
 
 </div>
 
-<div className="prompt">
-  <p>{PROMPT}</p>
-  <CopyPrompt />
-</div>
+<Prompt />
 
 ## One function instead of five parts
 

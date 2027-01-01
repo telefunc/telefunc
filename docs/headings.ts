@@ -54,6 +54,11 @@ const headings = [
     url: '/why-telefunc',
   },
   {
+    level: 2,
+    title: 'Migrate from 0.4',
+    url: '/migration',
+  },
+  {
     level: 4,
     title: 'Build an app',
   },

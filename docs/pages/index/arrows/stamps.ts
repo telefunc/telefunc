@@ -10,8 +10,6 @@ const SIZE = 18
 type Ink = {
   alpha: number
   lightAlpha: number
-  /** The light that a wave of arrows travels in */
-  glow: string
   /** Draws an arrow around the origin. `color` is from 0, the ink, to 1, the light. */
   stamp(pen: CanvasRenderingContext2D, color: number): void
 }
@@ -28,7 +26,6 @@ function createInk(element: Element, scale: number): Ink {
   return {
     alpha: Number(css.getPropertyValue('--arrow-alpha')),
     lightAlpha: Number(css.getPropertyValue('--arrow-light-alpha')),
-    glow: css.getPropertyValue('--arrow-glow'),
     stamp,
   }
 }

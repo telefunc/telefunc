@@ -1,3 +1,25 @@
+.prompt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-top: 28px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.doc-page .prompt p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--dp-color-heading);
+}
+
+/* The text is there already */
+.prompt noscript {
+  display: none;
+}
+
 .copy-prompt {
   display: flex;
   justify-content: center;
@@ -46,6 +68,15 @@ button.copy-prompt:focus-visible {
   color: inherit;
   background: var(--surface, var(--card));
   font: inherit;
+}
+@media (max-width: 640px) {
+  .prompt {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .prompt .copy-prompt {
+    width: 100%;
+  }
 }
 @media (scripting: none) {
   .copy-prompt {

@@ -32,6 +32,7 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /start/object — no plugin, separate backend, functions in one object, Node.js, Express, Bun, Deno, Cloudflare
 - /nestjs — NestJS services, providers, Vite proxy, CORS
 - /react-native — Expo, mobile client, Hono server
+- /migration — migrate from Telefunc 0.4 to 0.5, renamed and removed APIs
 - /trpc — migrate tRPC routers, protected procedures, subscriptions
 - /rxjs — Observable, Subject, Angular signals
 - /ssr — server-side rendering, initial data, live queries, prerendering

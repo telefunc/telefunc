@@ -16,7 +16,8 @@ function Switch({ names, current, progress, onSelect }: Props) {
     const follow = () => {
       const { offsetLeft, offsetWidth } = button
       setLight({ width: offsetWidth, transform: `translateX(${offsetLeft}px)` })
-      // On a phone, not all names fit
+      // On a phone, not all names fit. A name that someone reached with the keyboard stays in view.
+      if (row.querySelector(':focus-visible')) return
       row.scrollTo({ left: offsetLeft + (offsetWidth - row.clientWidth) / 2 })
     }
     const observer = new ResizeObserver(follow)
