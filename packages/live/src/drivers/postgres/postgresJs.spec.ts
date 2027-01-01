@@ -36,7 +36,7 @@ it('gives identical live reads of two postgres.js clients each its own rows, and
   expect(await rowsOf([plain, camel])).toEqual(expected)
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(2)
   // Until the first read learned what its value means, identical reads come one after the other.
-  await settled()
+  await camel`select 1`
   expect(await rowsOf([camel, camel])).toEqual([expected[1], expected[1]])
   expect(sent.filter((text) => text.includes('from t'))).toHaveLength(1)
   await Promise.all([plain.end(), camel.end()])
@@ -109,7 +109,7 @@ it('gives identical live reads of one postgres.js client by bytes each its own b
   const watched = (id: Uint8Array) => liveRead(() => sql<{ bytes: Buffer }[]>`select bytes from t where id = ${id}`)
   // A read asking what its value means holds the connection until answered: identical reads then come after it.
   await watched(Buffer.from([1]))
-  await settled()
+  await sql`select 1`
   sent.length = 0
   const buffers = (await Promise.all([watched(Buffer.from([1])), watched(new Uint8Array([1]))])).flatMap(({ sent }) =>
     sent.map((row) => row.bytes),
@@ -132,12 +132,13 @@ it.each([
   const { url, stop } = await servedPGlite(`create table audit (what text);
     create function audit() returns void language plpgsql as $$
       begin execute 'insert into audit values (''signup'')'; end $$;`)
-  const sql = postgres(url, { max: 1, onnotice: () => {} })
+  const closed = Promise.withResolvers<void>()
+  const sql = postgres(url, { max: 1, onnotice: () => {}, onclose: () => closed.resolve() })
   livePostgresOf(sql, {})
   await sql`select 1`
   await stop()
   // The pool sees its connection close: a reserve then connects anew, and fails.
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await closed.promise
   let timer: ReturnType<typeof setTimeout> | undefined
   const settled = await Promise.race([
     write(sql).then(

@@ -186,24 +186,28 @@ describe('SSE batch POSTs behind a size cap', () => {
   })
 
   test('a grant that rode a POST of stalled data refused for later rides its retry, and causes none', async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
     const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { isStalled: (ix) => ix === 2 })
     try {
       transport.start()
+      await vi.advanceTimersByTimeAsync(100)
       await opened
       refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
       grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
-      await vi.waitFor(() => expect(posts).toHaveLength(1))
-      // Past the throttle and the idle delay, within the second the answer asked to wait.
-      await new Promise((resolve) => setTimeout(resolve, 450))
+      await vi.advanceTimersByTimeAsync(100)
       expect(posts).toHaveLength(1)
-      await vi.waitFor(() => expect(posts).toHaveLength(2), { timeout: 2000 })
+      // Past the throttle and the idle delay, within the second the answer asked to wait.
+      await vi.advanceTimersByTimeAsync(450)
+      expect(posts).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(550)
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
         [503, ['binary 2', 'grant']],
         [200, ['binary 2', 'grant']],
       ])
     } finally {
       transport.dispose()
+      vi.useRealTimers()
     }
   })
 
