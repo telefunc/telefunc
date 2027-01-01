@@ -176,7 +176,7 @@ class Servers implements PartOwner {
 
   async requestSave(): Promise<void> {
     try {
-      if (this.hasEnded && this.isAhead) throw new Error('[@telefunc/yjs] The doc closed before all edits reached it')
+      if (this.hasEnded && this.isAhead) throw new Error('[@telefunc/yjs] The doc closed with edits unconfirmed')
       await this.opened.requestSave()
     } catch (error) {
       // The host that received our edits may have left. Check again on retry.

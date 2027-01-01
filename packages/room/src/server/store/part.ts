@@ -102,7 +102,7 @@ const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | n
     if (isGone && closing !== undefined) released.closing = closing
     if (isSaved) {
       released.turn++
-      released.saved = released.turn
+      released.saved = { turn: released.turn, claim }
     }
     return partChanged(tx, name, released)
   },
@@ -135,7 +135,7 @@ const ANSWER_PART: RoomOperation<'answerPart', AnswerPartArgs, PartRecord | null
     const { asked, ...rest } = record
     const answered: PartRecord = { ...rest, turn: record.turn + 1 }
     if (refused !== null) answered.refused = refused
-    else answered.saved = record.turn
+    else answered.saved = { turn: record.turn, claim }
     return partChanged(tx, name, answered)
   },
 }
@@ -252,8 +252,8 @@ async function savePart(store: RoomStore, room: RoomIncarnationId, name: string)
   if (record?.refused !== undefined) throw refusedError(name, record.refused)
 }
 
-/** Whether the part's host saved what this server handed in, which opened the part after `closes` closes.
- *  Throws where it can't. */
+/** Whether the part's host saved what this server handed in, which opened the part after `closes` closes. False where
+ *  nobody says so: another server took over, the part closed, or no answer came. Throws where the host can't save. */
 async function confirmSave(
   store: RoomStore,
   room: RoomIncarnationId,
@@ -263,22 +263,24 @@ async function confirmSave(
   const until = Date.now() + PART_ANSWER_MS
   const here = getRoomPlane().signs?.server
   const { value, commit } = await runOperation(store, room, ASK_PART, { name })
-  let asked = value?.holder?.claim
+  let askedClaim = value?.holder?.claim
   // A request already in progress may predate what was handed in. Any later one covers it.
   let needed = value?.turn ?? 0
   if (commit === undefined) needed++
   let record = value
   while (record && Date.now() < until) {
-    const { holder, closing, refused, saved = 0 } = record
-    const hasMoved = holder !== null && asked !== undefined && holder.claim !== asked
-    // Another server took over, and may lack what was handed in
-    if (hasMoved && (here === undefined || holder.server !== here)) return false
+    const { holder, closing, refused, saved } = record
+    if (saved && saved.claim === askedClaim && saved.turn >= needed) return true
+    askedClaim ??= holder?.claim
+    if (holder && holder.claim !== askedClaim) {
+      // Another server took over, and may lack what was handed in
+      if (here === undefined || holder.server !== here) return false
+      askedClaim = holder.claim
+    }
     if (refused !== undefined) throw refusedError(name, refused)
-    if (saved >= needed) return true
     if (closing === undefined && closes !== null && record.closes > closes) return false
-    if (holder !== null && closing === undefined && !record.asked) {
+    if (holder && closing === undefined && !record.asked) {
       record = (await runOperation(store, room, ASK_PART, { name })).value
-      asked = record?.holder?.claim
       continue
     }
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))

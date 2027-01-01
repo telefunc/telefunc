@@ -18,6 +18,7 @@ export type {
   HostRecord,
   HostTurn,
   PartRecord,
+  PartSave,
   RoomMetaEntry,
   RoomMetaUpdate,
   RoomDataEvent,
@@ -144,9 +145,11 @@ type HostTurn = { turn: number; holder: HostHolder | null }
 type HostRecord = HostTurn & { joinedAt: number }
 /** A part of the room (`RoomPart`). `closes` counts how often it was closed, which counts
  *  as a turn too; until `closing`, by the authority's clock, its last host may still be
- *  saving, and nobody opens it. While `asked`, the host owes an answer. `saved` is the turn of
- *  the last request it confirmed. `refused` says why it couldn't save. */
-type PartRecord = HostTurn & { closes: number; closing?: number; asked?: true; saved?: number; refused?: string }
+ *  saving, and nobody opens it. While `asked`, the host owes an answer. `refused` says why it
+ *  couldn't save. */
+type PartRecord = HostTurn & { closes: number; closing?: number; asked?: true; saved?: PartSave; refused?: string }
+/** The last save that a part's host told of: its claim, and the turn up to which it saved what it had. */
+type PartSave = { turn: number; claim: string }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */
