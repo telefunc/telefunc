@@ -13,7 +13,7 @@ import { unrefTimer } from '../../../../utils/unrefTimer.js'
 import { createStreamingReviver } from './registry.js'
 import type { StreamSource, ClientReviverContext, ReviverType, TypeContract } from '../../types.js'
 import { setAbortController } from '../../../../client/abort.js'
-import { ConnectionError } from '../../../../client/ConnectionError.js'
+import { NetworkError } from '../../../../shared/NetworkError.js'
 import type { LazyResponseTypes } from '../../../../client/extensions.js'
 import { setCloseHandlers, addCloseHandlers, shareCloseHandlers, type CloseHandler } from '../../../../client/close.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
@@ -79,11 +79,11 @@ async function parseResponse(
 async function readText(response: Response, abort: CallAbort): Promise<string> {
   try {
     return await abort.race(response.text())
-  } catch (err) {
-    if (abort.signal.aborted) throw err
+  } catch (cause) {
+    if (abort.signal.aborted) throw cause
     if (response.status === STATUS_CODE_TOO_LARGE) return ''
     // The connection was lost during the download.
-    throw new ConnectionError()
+    throw new NetworkError('No Server Connection', false, { cause })
   }
 }
 

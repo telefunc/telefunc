@@ -14,7 +14,6 @@ import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
 import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
-import { ConnectionError } from '../ConnectionError.js'
 import { ClientConnection } from '../../wire-protocol/channel/client/ClientConnection.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION, type ChannelTransports } from '../../wire-protocol/constants.js'
@@ -84,9 +83,9 @@ async function makeHttpRequest(callContext: {
       signal: callContext.abort.signal,
     })
     response = await callContext.abort.race(request)
-  } catch (err) {
-    if (callContext.abort.signal.aborted) throw err
-    throw new ConnectionError(undefined, { cause: err })
+  } catch (cause) {
+    if (callContext.abort.signal.aborted) throw cause
+    throw new NetworkError('No Server Connection', false, { cause })
   }
 
   const status = response.status
@@ -98,7 +97,7 @@ async function makeHttpRequest(callContext: {
   const used = response.bodyUsed || response.body?.locked
   if (!knownStatus || !validType || used) {
     response.body?.cancel().catch(() => {})
-    if (STATUS_CODES_SERVER_AWAY.has(status)) throw new ConnectionError()
+    if (STATUS_CODES_SERVER_AWAY.has(status)) throw new NetworkError('No Server Connection', false)
     const call = formatTelefuncId(callContext)
     if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
     assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)

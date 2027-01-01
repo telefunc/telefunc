@@ -10,7 +10,7 @@ import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
 import { config as clientConfig } from '../../client/clientConfig.js'
-import { ConnectionError } from '../../client/ConnectionError.js'
+import { NetworkError } from '../../shared/NetworkError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { Abort } from './Abort.js'
@@ -132,8 +132,20 @@ describe('createClient()', () => {
     for (const status of [502, 503, 504]) {
       const fetch = async () => new Response('Bad Gateway', { status })
       const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
-      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+      await expect(client.load()).rejects.toSatisfy((err) => err instanceof NetworkError && !err.isChannel)
     }
+  })
+
+  it('keeps the cause when fetch throws', async () => {
+    const cause = new TypeError('Failed to fetch')
+    const client = createClient<typeof telefunctions>({
+      fetch() {
+        throw cause
+      },
+    })
+    await expect(client.greet('Bob')).rejects.toSatisfy(
+      (err) => err instanceof NetworkError && !err.isChannel && err.cause === cause,
+    )
   })
 
   it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {

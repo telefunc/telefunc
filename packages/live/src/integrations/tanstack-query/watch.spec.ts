@@ -13,7 +13,7 @@ import {
   QueryObserver,
   skipToken,
 } from '@tanstack/query-core'
-import { Abort, ConnectionError } from 'telefunc/client'
+import { Abort, NetworkError } from 'telefunc/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Live, LiveCloseCallback } from '../../live/live.js'
 import { REFETCH_WINDOW } from '../../live/refetcher.js'
@@ -884,7 +884,7 @@ describe('watch()', () => {
       queryFn: watch(async () => {
         if (away > 0) {
           away--
-          throw new ConnectionError()
+          throw new NetworkError('No Server Connection', false)
         }
         return call()
       }),

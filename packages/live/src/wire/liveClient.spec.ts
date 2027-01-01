@@ -13,7 +13,7 @@ import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { config as serverConfig } from 'telefunc'
 import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
-import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
+import { Abort, NetworkError, config as clientConfig } from 'telefunc/client'
 import type { ClientReviverContext } from 'telefunc/client'
 import { derived, type Live, LiveCell, type LiveSource } from '../live/live.js'
 import { REFETCH_WINDOW } from '../live/refetcher.js'
@@ -327,7 +327,7 @@ describe('a Live in the browser', () => {
     const calledAt: number[] = []
     const failing = async () => {
       calledAt.push(performance.now())
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.callAgain = failing
     state.write()
@@ -377,7 +377,7 @@ describe('a Live in the browser', () => {
     const calledAt: number[] = []
     const failing = async () => {
       calledAt.push(performance.now())
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.callAgain = failing
     state.write()
@@ -407,7 +407,7 @@ describe('a Live in the browser', () => {
       calledAt.push(performance.now())
       if (calledAt.length > 1) return call()
       await failing.promise
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.write()
     await vi.waitFor(() => expect(calledAt).toHaveLength(1))
@@ -444,7 +444,7 @@ describe('a Live in the browser', () => {
     const live = call()
     live.onChange(() => {})
     state.callAgain = async () => {
-      throw new ConnectionError()
+      throw new NetworkError('No Server Connection', false)
     }
     state.write()
     await vi.waitFor(() => expect(state.signals).toHaveLength(1))
