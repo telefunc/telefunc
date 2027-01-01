@@ -42,7 +42,7 @@ export default {
     ],
   ],
   build: {
-    outDir: `${__dirname}/../../test/playground-stream/dist/nested`,
+    outDir: `${import.meta.dirname}/dist/nested`,
     minify: false,
   },
 } satisfies UserConfig

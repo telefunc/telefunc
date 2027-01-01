@@ -222,7 +222,16 @@ async function connect(): Promise<{
   if (DB === 'd1') {
     const { Miniflare } = await import('miniflare')
     const { drizzle } = await import('drizzle-orm/d1')
-    const mf = new Miniflare({ modules: true, script: 'export default {}', d1Databases: ['DB'] })
+    const config = {
+      name: 'oracle',
+      compatibilityDate: '2026-12-17',
+      manifest: {
+        mainModule: 'worker.js',
+        modules: { 'worker.js': { type: 'esm' as const, contents: 'export default {}' } },
+      },
+      env: { DB: { type: 'd1' as const, id: 'oracle' } },
+    }
+    const mf = new Miniflare({ workers: [{ config }] })
     const binding = await mf.getD1Database('DB')
     // In Node the binding is a stub that can't take properties: a plain object stands for the Worker's `env.DB`.
     const d1 = {
