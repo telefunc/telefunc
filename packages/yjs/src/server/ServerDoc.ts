@@ -50,6 +50,7 @@ class ServerDoc {
   /** Whether it saves the doc itself, whoever hosts it. */
   private isAlone = false
   private hasEnded = false
+  private unusedTimer: ReturnType<typeof setTimeout> | undefined
 
   /** This server's copy, shared by every call of `Doc.open()`. */
   static getOrCreate(home: DocHome): ServerDoc {
@@ -135,7 +136,7 @@ class ServerDoc {
     this.isOpening = false
     this.flush()
     storage?.saveSoon()
-    unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
+    this.unusedTimer = unrefTimer(setTimeout(() => void this.endIfUnused(), UNUSED_MS))
   }
 
   edit(held: Doc, update: Uint8Array): void {
@@ -327,6 +328,7 @@ class ServerDoc {
 
   private end(): void {
     this.hasEnded = true
+    clearTimeout(this.unusedTimer)
     this.copies.delete(keyOf(this.home))
     this.stopFollowing()
     this.tick.stop()

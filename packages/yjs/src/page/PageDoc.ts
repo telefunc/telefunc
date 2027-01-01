@@ -30,6 +30,13 @@ class PageDoc extends Y.Doc {
     super({ guid })
     this._carets = new PageCarets(roomId)
     this.on('update', () => this.tell(this.changeListeners))
+    this.on('destroy', () => {
+      this.changeListeners.clear()
+      this.closeListeners.clear()
+      this.disconnectListeners.clear()
+      this.reconnectListeners.clear()
+      this.errorListeners.clear()
+    })
   }
 
   /** The Yjs awareness of the doc, for your editor: the carets of everyone in the room who has the doc open, and yours
