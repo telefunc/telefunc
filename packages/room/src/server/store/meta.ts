@@ -107,7 +107,7 @@ function metaChanges(tx: OperationTx, attrs: RoomMeta, prefix: string, seq: numb
 function metaKeyCellOf(bytes: Uint8Array): MetaKeyCell {
   const cell = fieldsOf(decodeRoomRecord(bytes), 'A meta key cell')
   const { place } = cell
-  assert(Array.isArray(place) && place.length === 2, "A meta key cell's place is not two numbers")
+  assert(Array.isArray(place) && place.length >= 2, "A meta key cell's place needs two numbers")
   return {
     value: cell.value,
     place: [numberOf(place[0], 'A meta place'), numberOf(place[1], 'A meta place')],

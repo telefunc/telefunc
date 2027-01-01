@@ -60,7 +60,7 @@ function laneWhere(roomId: string, laneKey: string): string {
 
 /** A Room lane's record. */
 function decodeLaneOrder(record: Buffer, where: string): LaneRecord {
-  if (record.byteLength === LANE.bytes) {
+  if (record.byteLength >= LANE.bytes) {
     const lane = {
       place: record.readDoubleLE(0),
       id: decodeMessageId(record, WORD),
@@ -74,7 +74,7 @@ function decodeLaneOrder(record: Buffer, where: string): LaneRecord {
 /** Where a Broadcast key's `kind` stands, from its record: the kinds share
  *  the seq, and each counts its own places. */
 function decodeBroadcastOrder(record: Buffer, kind: BroadcastKind, where: string): LaneRecord {
-  if (record.byteLength === BROADCAST.bytes) {
+  if (record.byteLength >= BROADCAST.bytes) {
     const seq = record.readDoubleLE(0)
     const text = {
       place: record.readDoubleLE(WORD),

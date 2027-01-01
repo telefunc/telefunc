@@ -20,7 +20,7 @@ function lastCallMutation(id: string): CellMutation {
 }
 
 function isLastCall(raw: Uint8Array): boolean {
-  return raw.byteLength > 0
+  return LAST_CALL.every((byte, i) => raw[i] === byte)
 }
 
 /** A new lease's id, `<its server's name>.<a random id>`. */

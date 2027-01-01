@@ -6,7 +6,7 @@ import { REDIS_DELIVERY_FENCE_BYTE, REDIS_DELIVERY_FENCE_TOKEN_LENGTH } from '..
 import { assert } from '../assert.js'
 import type { LaneFrame, LaneRoute } from './LaneHistory.js'
 import { decodeMessageId, type MessageId } from './messageId.js'
-import { WORD, ID_AT, PREV_AT, HEADER_BYTES } from './orderLayout.js'
+import { WORD, ID_AT, PREV_AT, SIZE_AT, HEADER_BYTES } from './orderLayout.js'
 
 const WORD_RANGE = 0x1_0000_0000
 
@@ -42,8 +42,9 @@ function decodeLaneFrame(
     place = Number(message.readBigUInt64BE(at))
     at += WORD
   }
-  const info = orderingAt(message, at)
-  if (info === null) return null
+  const header = headerAt(message, at)
+  if (header === null) return null
+  const { info, end } = header
   const id = decodeMessageId(message, at + ID_AT)
   if (!placed) place = info.seq
   if (id.count === 0 || !Number.isSafeInteger(place) || place < 1) return null
@@ -52,7 +53,7 @@ function decodeLaneFrame(
     place,
     id,
     prev: decodeMessageId(message, at + PREV_AT),
-    payload: message.subarray(at + HEADER_BYTES),
+    payload: message.subarray(end),
     info,
     token,
     via,
@@ -63,26 +64,27 @@ function decodeLaneFrame(
 /** A retained frame, the ordering frame a lane's last retained commit
  *  wrote, or null where it isn't one. */
 function decodeRetainedFrame(frame: Buffer): { payload: Uint8Array; info: OrderingInfo } | null {
-  const info = orderingAt(frame, 0)
-  if (info === null || decodeMessageId(frame, ID_AT).count === 0) return null
-  return { payload: frame.subarray(HEADER_BYTES), info }
+  const header = headerAt(frame, 0)
+  if (header === null || decodeMessageId(frame, ID_AT).count === 0) return null
+  return { payload: frame.subarray(header.end), info: header.info }
 }
 
 /** A kept message's id and ordering, from its ordering frame without the payload. */
 function decodeKeptOrdering(header: Buffer): { id: MessageId; info: OrderingInfo } {
-  const info = orderingAt(header, 0)
-  assert(info !== null, 'A message Redis keeps is not in the form Telefunc publishes')
-  return { id: decodeMessageId(header, ID_AT), info }
+  const ordering = headerAt(header, 0)
+  assert(ordering !== null, 'A message Redis keeps is not in the form Telefunc publishes')
+  return { id: decodeMessageId(header, ID_AT), info: ordering.info }
 }
 
-/** The ordering of the ordering frame at `at`, or null where the frame is too short for
+/** The header of the ordering frame at `at`, or null where the frame is too short for
  *  one, or its ordering isn't one Telefunc's scripts write. */
-function orderingAt(message: Buffer, at: number): OrderingInfo | null {
-  if (message.byteLength < at + HEADER_BYTES) return null
+function headerAt(message: Buffer, at: number): { info: OrderingInfo; end: number } | null {
+  const size = message[at + SIZE_AT]
+  if (size === undefined || size < HEADER_BYTES || at + size > message.byteLength) return null
   const info = {
     seq: message.readUInt32BE(at) * WORD_RANGE + message.readUInt32BE(at + 4),
     timestamp: message.readUInt32BE(at + WORD) * WORD_RANGE + message.readUInt32BE(at + WORD + 4),
   }
   if (!isOrdering(info)) return null
-  return info
+  return { info, end: at + size }
 }

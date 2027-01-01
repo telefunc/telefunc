@@ -46,6 +46,8 @@ function decodeServerMessage(message: Uint8Array): ServerMessage {
   const update = decoding.readVarUint8Array(decoder)
   const decoded: ServerMessage = { kind, from, to, carets: caretsOf(decoding.readVarString(decoder)) }
   if (update.byteLength > 0) decoded.update = update
-  if (decoding.hasContent(decoder)) decoded.snapshot = Y.decodeSnapshot(decoding.readVarUint8Array(decoder))
+  if (kind === 'askHost' || kind === 'askAll' || kind === 'answer') {
+    decoded.snapshot = Y.decodeSnapshot(decoding.readVarUint8Array(decoder))
+  }
   return decoded
 }
