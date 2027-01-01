@@ -225,10 +225,11 @@ function Board({ boardId }: { boardId: string }) {
           onEdit={board.editTask}
           onDelete={deleteTask}
           onDismissedError={(message) => setNotice({ message })}
-          // A write that ends after its dialog was dismissed leaves the dialog opened since alone.
+          // A save can finish after the user opens another task.
           onClose={() =>
             setEditing((open) => {
-              if (open !== editing) return open
+              if (open === editing) return undefined
+              return open
             })
           }
         />

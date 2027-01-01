@@ -10,7 +10,8 @@ import { api } from '../useBoard'
 /** Opens a task's `@telefunc/yjs` document, shows this tab in it, and sets the board's editing badge. */
 function useTaskSession(taskId: string | undefined, joined: Joined | undefined, listedAt: number | undefined) {
   const me = joined?.me
-  const open = taskId && listedAt && (() => api.openTask(taskId))
+  let open
+  if (taskId && listedAt) open = () => api.openTask(taskId)
   // `main.tsx` closes the document once the query cache drops it.
   const {
     data: doc,
@@ -19,7 +20,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined, 
     refetch,
   } = useQuery({
     queryKey: ['task-doc', taskId],
-    queryFn: open || skipToken,
+    queryFn: open ?? skipToken,
     staleTime: 'static',
     gcTime: 0,
     retry: false,
