@@ -124,19 +124,33 @@ export default [telefuncMiddleware]
 ```ts
 // vite.config.ts
 
-import solid from '@solidjs/vite-plugin'
 import { fileRoutes } from 'filesystem-routing/vite'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
+import solid from '@solidjs/vite-plugin'
 
 export default defineConfig({
   plugins: [
     solid({
+      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code ++]
       ssr: true,
-      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code highlight]
       extensions: ['.jsx', '.tsx'],
+      diagnostics: true,
     }),
     fileRoutes({ types: true }),
   ],
+  server: {
+    port: 3000,
+  },
+  test: {
+    environment: 'jsdom',
+    globals: false,
+    setupFiles: ['./vitest-setup.ts'],
+    isolate: false,
+  },
+  build: {
+    target: 'esnext',
+    assetsInlineLimit: 0,
+  },
 })
 ```
 :::
@@ -245,7 +259,7 @@ export { handler as loader, handler as action }
 ```ts
 // app/routes.ts
 
-import { type RouteConfig, index, route } from '@react-router/dev/routes'
+import { type RouteConfig, index, route } from '@react-router/dev/routes' // [!code ++]
 
 export default [
   index('routes/home.tsx'),
@@ -472,13 +486,9 @@ export const api = createClient<Telefunctions>()
 ```ts
 // vite.config.ts
 
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  server: {
-    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
-  },
-})
+server: { // [!code ++:3]
+  proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+},
 ```
 
 </NotIn>
