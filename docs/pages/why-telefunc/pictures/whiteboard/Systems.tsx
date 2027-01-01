@@ -6,7 +6,7 @@ import type { SceneProps } from '../../../../components/Picture/Parts'
 import { appear, pulse, returns, translate } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
 import { FunctionSign } from '../Parts'
-import { lit, MERGE, type System } from './story'
+import { lit, MERGE, MERGED, type System } from './story'
 
 type Point = { x: number; y: number }
 type Wire = { d: string; system: System }
@@ -56,7 +56,7 @@ function Systems({ move, layout }: SceneProps & { layout: Layout }) {
         </OldSystem>
       ))}
       <g transform={`translate(${middle.x} ${middle.y})`}>
-        <g {...move((time) => appear(returns(time, MERGE + 0.45)))}>
+        <g {...move((time) => appear(returns(time, MERGED - 0.1)))}>
           <rect className="pane" x="-80" y="-58" width="160" height="116" rx="20" style={{ stroke: 'var(--brand)' }} />
           <g fill="var(--brand)">
             <FunctionSign size={50} />
@@ -68,7 +68,7 @@ function Systems({ move, layout }: SceneProps & { layout: Layout }) {
 }
 
 function connected(time: number) {
-  return glide((time - 0.25) / 0.5) - glide((time - MERGE + 0.2) / 0.4)
+  return glide((time - 0.25) / 0.5) - glide((time - MERGE + 0.1) / 0.45)
 }
 
 type OldSystemProps = SceneProps & { name: System; place: Point; middle: Point; children: ReactNode }
@@ -80,9 +80,9 @@ function OldSystem({ move, name, place, middle, children }: OldSystemProps) {
     <g transform={`translate(${place.x} ${place.y})`}>
       <g
         {...move((time) => {
-          const merged = glide((time - MERGE) / 0.85)
+          const merged = glide((time - MERGE) / (MERGED - MERGE + 0.2))
           return {
-            opacity: glide((time - 0.25) / 0.5) - glide((time - MERGE - 0.5) / 0.35),
+            opacity: glide((time - 0.25) / 0.5) - glide((time - MERGED + 0.1) / 0.3),
             transform: translate((middle.x - place.x) * merged, (middle.y - place.y) * merged),
           }
         })}
@@ -95,12 +95,14 @@ function OldSystem({ move, name, place, middle, children }: OldSystemProps) {
           strokeWidth="1.5"
           {...move((time) => ({ opacity: lit(name, time) }))}
         />
-        <g transform="translate(-34 0)" fill="none" stroke="#c9cacd" strokeWidth="1.7">
-          {children}
+        <g {...move((time) => ({ opacity: 1 - glide((time - MERGED + 0.4) / 0.3) }))}>
+          <g transform="translate(-34 0)" fill="none" stroke="#c9cacd" strokeWidth="1.7">
+            {children}
+          </g>
+          <text x="-16" y="5" fontSize="14.5">
+            {name}
+          </text>
         </g>
-        <text x="-16" y="5" fontSize="14.5" {...move((time) => ({ opacity: 1 - glide((time - MERGE) / 0.35) }))}>
-          {name}
-        </text>
       </g>
     </g>
   )

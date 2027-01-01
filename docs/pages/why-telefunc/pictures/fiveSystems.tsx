@@ -5,7 +5,7 @@ import { Chevrons, type SceneProps } from '../../../components/Picture/Parts'
 import { returns } from '../../../components/Picture/motion'
 import { Board } from './whiteboard/Board'
 import { type Layout, Systems } from './whiteboard/Systems'
-import { duration, MERGE, running } from './whiteboard/story'
+import { duration, MERGED, running } from './whiteboard/story'
 
 const label =
   'A whiteboard where Mia and Ben draw and talk. Five systems run it: an API, a server for the pointers, one for the shapes, one for voice, and Redis between them. Then one function takes the place of all five, and everything on the board goes on.'
@@ -89,7 +89,7 @@ function Below({ move }: SceneProps) {
 }
 
 function working(time: number) {
-  return { opacity: returns(time, MERGE + 0.7) }
+  return { opacity: returns(time, MERGED + 0.25) }
 }
 
 const fiveSystems = {

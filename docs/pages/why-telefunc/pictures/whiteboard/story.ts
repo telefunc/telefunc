@@ -1,4 +1,4 @@
-export { LOAD, POINT, SHARE, TALK, MERGE, DRAW, duration, steps, lit, travel, talking, running }
+export { LOAD, POINT, SHARE, TALK, MERGE, MERGED, DRAW, CONNECT, duration, lit, travel, talking, running }
 export type { System, Stop }
 
 import { pulse, translate } from '../../../../components/Picture/motion'
@@ -12,14 +12,18 @@ const POINT = 2.1
 const SHARE = 3.4
 /** Mia talks */
 const TALK = 4.8
-/** The five systems become one function */
+/** The five systems go to one place */
 const MERGE = 6.2
-/** Ben draws a lake */
-const DRAW = 8.4
+/** They have met, and are one function */
+const MERGED = MERGE + 1
+/** Mia moves the note away, and Ben draws a lake there */
+const DRAW = 8.5
+/** Ben draws the way from the lake to lunch */
+const CONNECT = 11.2
 
-/** How long a wave takes to run through the arrows. The picture lasts nine of them, so its end meets its start. */
+/** How long a wave takes to run through the arrows. The picture lasts ten of them, so its end meets its start. */
 const WAVE = 1.4
-const duration = 9 * WAVE
+const duration = 10 * WAVE
 
 type System = 'API' | 'Pointers' | 'Sync' | 'Voice' | 'Redis'
 type Step = { start: number; end: number; systems: System[] }
@@ -33,6 +37,7 @@ const steps: Step[] = [
   { start: SHARE - 0.1, end: SHARE + 1, systems: ['Sync'] },
   { start: SHARE + 0.25, end: SHARE + 1, systems: ['Redis'] },
   { start: TALK - 0.15, end: MERGE - 0.5, systems: ['Voice'] },
+  { start: MERGE - 0.2, end: MERGE + 0.75, systems: ['API', 'Pointers', 'Sync', 'Voice', 'Redis'] },
 ]
 
 function lit(system: System, time: number) {

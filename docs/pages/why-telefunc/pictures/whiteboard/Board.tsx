@@ -1,34 +1,37 @@
-export { Board, boardSize }
+export { Board }
 
 import React, { type ReactNode } from 'react'
 import type { SceneProps } from '../../../../components/Picture/Parts'
 import { appear, type Motion, pulse, returns } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
 import { Page } from '../Parts'
-import { DRAW, LOAD, POINT, SHARE, type Stop, TALK, talking, travel } from './story'
-
-const boardSize = { width: 300, height: 260 }
+import { CONNECT, DRAW, LOAD, POINT, SHARE, type Stop, TALK, talking, travel } from './story'
 
 const mia = { name: 'Mia', color: '#7a4ff0', face: '#cdaaff' }
 const ben = { name: 'Ben', color: '#2f6fed', face: '#91c6ff' }
 
 const miaPoints: Stop[] = [
   { at: 0, x: 236, y: 70 },
-  { at: POINT + 0.1, x: 234, y: 186 },
-  { at: SHARE, x: 234, y: 106 },
-  { at: DRAW + 1.5, x: 196, y: 150 },
+  { at: POINT + 0.1, x: 228, y: 184 },
+  { at: SHARE, x: 228, y: 104 },
+  { at: DRAW, x: 228, y: 216 },
+  { at: DRAW + 1.6, x: 78, y: 176 },
+  { at: CONNECT + 0.6, x: 110, y: 138 },
 ]
 const benPoints: Stop[] = [
-  { at: 0, x: 168, y: 214 },
+  { at: 0, x: 156, y: 214 },
   { at: POINT, x: 88, y: 158 },
   { at: SHARE, x: 88, y: 98 },
-  { at: DRAW - 1, x: 38, y: 158 },
-  { at: DRAW, x: 150, y: 208 },
-  { at: DRAW + 2.5, x: 226, y: 200 },
+  { at: DRAW - 1, x: 248, y: 66 },
+  { at: DRAW + 0.25, x: 168, y: 116 },
+  { at: CONNECT - 1, x: 209, y: 121 },
+  { at: CONNECT, x: 209, y: 156 },
+  { at: CONNECT + 1.1, x: 244, y: 126 },
 ]
 const notePlaces: Stop[] = [
-  { at: 0, x: 214, y: 172 },
-  { at: SHARE, x: 214, y: 92 },
+  { at: 0, x: 208, y: 172 },
+  { at: SHARE, x: 208, y: 92 },
+  { at: DRAW, x: 208, y: 204 },
 ]
 const startPlaces: Stop[] = [
   { at: 0, x: 66, y: 152 },
@@ -39,7 +42,7 @@ const startPlaces: Stop[] = [
 function Board({ move }: SceneProps) {
   return (
     <>
-      <Page x={0} y={0} {...boardSize} />
+      <Page x={0} y={0} width={300} height={260} bar={38} />
       <path d="M0.5 38H299.5" stroke="#ffffff1a" />
       <text x="48" y="23.4" fontSize="13" letterSpacing="0">
         Hike plan
@@ -52,16 +55,17 @@ function Board({ move }: SceneProps) {
           Start
         </text>
         <path d="M49 0H98M90 -6.5 98 0 90 6.5" fill="none" stroke="#f5f5f3" strokeWidth="1.8" />
-        <Held move={move} color={ben.face} width={86} height={52} />
+        <Held move={move} moves={[SHARE]} color={ben.face} width={86} height={52} />
       </Shape>
       <Shape move={move} places={notePlaces} at={LOAD + 0.15}>
         <rect x="-35" y="-32" width="70" height="64" rx="4" fill="#93dfac" />
         <text y="4.6" fontSize="13.5" textAnchor="middle" fill="#17181b">
           Lunch?
         </text>
-        <Held move={move} color={mia.face} width={80} height={74} />
+        <Held move={move} moves={[SHARE, DRAW]} color={mia.face} width={80} height={74} />
       </Shape>
       <Lake move={move} />
+      <WayToLunch move={move} />
 
       <Pointer move={move} person={ben} points={benPoints} at={POINT} />
       <Pointer move={move} person={mia} points={miaPoints} at={POINT + 0.1} />
@@ -136,8 +140,10 @@ function Shape({ move, places, at, children }: ShapeProps) {
   )
 }
 
-/** The frame around a shape that someone moves, in their color */
-function Held({ move, color, width, height }: SceneProps & { color: string; width: number; height: number }) {
+type HeldProps = SceneProps & { moves: number[]; color: string; width: number; height: number }
+
+/** The frame around a shape while someone moves it, in their color */
+function Held({ move, moves, color, width, height }: HeldProps) {
   return (
     <rect
       x={-width / 2}
@@ -148,7 +154,11 @@ function Held({ move, color, width, height }: SceneProps & { color: string; widt
       fill="none"
       stroke={color}
       strokeWidth="1.4"
-      {...move((time) => ({ opacity: pulse(time, SHARE - 0.25, SHARE + 1) }))}
+      {...move((time) => {
+        let opacity = 0
+        for (const at of moves) opacity += pulse(time, at - 0.25, at + 1)
+        return { opacity }
+      })}
     />
   )
 }
@@ -156,12 +166,12 @@ function Held({ move, color, width, height }: SceneProps & { color: string; widt
 /** Ben draws it from its first corner to the one across */
 function Lake({ move }: SceneProps) {
   return (
-    <g transform="translate(38 158)">
-      <g {...move(drawn)}>
+    <g transform="translate(248 66)">
+      <g {...move((time) => drawn(time, DRAW + 0.25))}>
         <ellipse
-          cx="56"
+          cx="-40"
           cy="25"
-          rx="56"
+          rx="40"
           ry="25"
           fill="#91c6ff2e"
           stroke="#91c6ff"
@@ -170,11 +180,11 @@ function Lake({ move }: SceneProps) {
         />
       </g>
       <text
-        x="56"
+        x="-40"
         y="29.6"
         fontSize="13.5"
         textAnchor="middle"
-        {...move((time) => ({ opacity: returns(time, DRAW + 1) }))}
+        {...move((time) => ({ opacity: returns(time, DRAW + 1.3) }))}
       >
         Lake
       </text>
@@ -182,7 +192,19 @@ function Lake({ move }: SceneProps) {
   )
 }
 
-function drawn(time: number) {
-  const size = 1 - glide((time - 0.5) / 0.05) + glide((time - DRAW) / 0.95)
-  return { opacity: returns(time, DRAW), transform: `scale(${size})` }
+function WayToLunch({ move }: SceneProps) {
+  return (
+    <g transform="translate(208 122)" fill="none" stroke="#f5f5f3" strokeWidth="1.8">
+      <path
+        d="M0 0V42M-6.5 34 0 42 6.5 34"
+        vectorEffect="non-scaling-stroke"
+        {...move((time) => drawn(time, CONNECT))}
+      />
+    </g>
+  )
+}
+
+function drawn(time: number, at: number) {
+  const size = 1 - glide((time - 0.5) / 0.05) + glide((time - at) / 0.95)
+  return { opacity: 1 - glide(time / 0.5) + glide((time - at) / 0.3), transform: `scale(${size})` }
 }

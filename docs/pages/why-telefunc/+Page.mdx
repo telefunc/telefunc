@@ -18,7 +18,7 @@ Ask your agent for a <Link href="/demos/whiteboard">whiteboard</Link> where peop
 
 <WidePicture picture={fiveSystems} />
 
-Without Telefunc, an API loads and saves the boards. Pointers need a WebSocket server. Shapes that two people move at once need a sync server. Voice needs a service, and an endpoint that hands out its tokens. And once you run two servers, Redis has to connect them.
+Without Telefunc, an API loads and saves the boards. Pointers need a WebSocket server. Shapes that two people move at once need a sync server. Voice needs a service such as LiveKit, and an endpoint that hands out its tokens. And once you run two servers, Redis has to connect them.
 
 With Telefunc, the page calls one function. It checks who you are and returns the board: the shapes, the people, their pointers and their voices.
 
@@ -26,7 +26,7 @@ With Telefunc, the page calls one function. It checks who you are and returns th
 
 | | Without Telefunc | With Telefunc |
 |---|---|---|
-| You run | An API, a WebSocket server, a sync server and a voice server | Your app |
+| You run | An API, a WebSocket server, a sync server and a voice service | Your app |
 | Who may open a board | Checked in each of them | Checked once, in your function |
 | TypeScript checks | The API | Everything between the page and your server |
 | When the network drops | Each part reconnects in its own way | One connection comes back, with what was missed |
@@ -88,6 +88,10 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 **Convex?** Its live queries read from its own database, which it can also host for you. Choose it when you want to start without a server and a database of your own. Choose Telefunc when you want to keep yours.
 
 **Ably?** It runs the realtime part as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
+
+**Socket.IO?** It carries messages between your pages and your server. What each message means, who may send it, and how a page catches up after a drop is your code. Choose it when you want to write that part yourself.
+
+**LiveKit?** It runs voice and video calls on a media server, which you host or rent. Choose it for video calls with many people.
 
 **REST or GraphQL?** Choose one of them when <Link href="/schemaless">people you don't know</Link> build on your API. Telefunc is for your own pages.
 
