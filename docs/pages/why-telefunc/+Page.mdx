@@ -30,7 +30,7 @@ A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and
 
 <WithPicture picture={yourServer}>
 
-Your code writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
+Your code writes to Postgres, SQLite or Cloudflare D1, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
 
 There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where it is.
 
@@ -78,7 +78,7 @@ Where your code says `text: string`, a `42` never reaches your function. In a ro
 
 **tRPC** Typed calls, as with Telefunc. With Telefunc, the answer can also stay up to date, and you get rooms and shared documents. See <Link href="/trpc">Coming from tRPC</Link>.
 
-**Convex** Live queries on its own database. Telefunc brings them to your Postgres or SQLite.
+**Convex** Live queries on its own database. Telefunc brings them to your Postgres, SQLite or D1.
 
 **Ably** A service that your code sends each change to. Telefunc runs in your app, and a live query finds the changes itself.
 
