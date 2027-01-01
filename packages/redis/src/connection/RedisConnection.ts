@@ -125,9 +125,13 @@ class RedisConnection {
    *  socket that lost a script (SCRIPT FLUSH) answers NOSCRIPT before running
    *  it, and the request goes once more. */
   private async dispatch(writes: RedisWrite, request: () => StoreRequest): Promise<unknown> {
-    // A failure here says it wrote nothing: it was never handed over.
-    if (!this.isReady) await this.nextReady()
     const client = this.commands
+    if (!this.isReady) {
+      // Redis can take minutes to load its data. The caller decides how long it waits.
+      if (this.wasReady && client.status !== 'end') throw this.unreachable()
+      // A failure here says it wrote nothing: it was never handed over.
+      await this.nextReady()
+    }
     let sent = request()
     try {
       return await sendRequest(client, sent).catch((error: unknown) => {
