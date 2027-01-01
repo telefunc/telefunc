@@ -36,7 +36,8 @@ type Place = { room: number; rest: number; mark: number; beam: Beam }
 /** Where arrows are, row by row */
 type Area = { box: Box; ink: Ink; getPlaces(y: number): (x: number) => Place }
 
-function createField(): Field {
+/** @param opensWithSweep Whether the light also sweeps behind the headline as the page opens */
+function createField(opensWithSweep: boolean): Field {
   const pictures = new Set<Picture>()
   let drawPicture = (_picture: Picture) => {}
 
@@ -219,7 +220,7 @@ function createField(): Field {
     const size = new ResizeObserver(resize)
     size.observe(canvas)
     size.observe(page)
-    sweep()
+    if (opensWithSweep) sweep()
     return () => {
       cancelAnimationFrame(frame)
       events.abort()

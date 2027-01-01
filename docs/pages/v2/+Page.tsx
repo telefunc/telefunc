@@ -17,7 +17,7 @@ import './v2.css'
 function Page() {
   return (
     <div className="landing v2">
-      <Background>
+      <Background opensWithSweep={false}>
         <Hero />
         <Tour />
         <section>
