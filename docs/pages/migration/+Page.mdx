@@ -183,7 +183,7 @@ await telefunc.serve({ request, env }) // [!code --]
 await telefunc.serve({ request }) // [!code ++]
 ```
 
-In `wrangler.jsonc`, remove Telefunc's KV namespace. If `TelefuncDurableObject` is in `new_classes`, replace it with a class that uses SQLite. The old class holds only the counters of your broadcasts.
+In `wrangler.jsonc`, remove Telefunc's KV namespace. If `TelefuncDurableObject` is in `new_classes`, replace it with a class that uses SQLite.
 
 ```jsonc
 // wrangler.jsonc
@@ -246,6 +246,8 @@ await hello({ name }) // [!code --]
 await api.hello({ name }) // [!code ++]
 ```
 
+If you set `config.headers` or `config.fetch`, pass them to <Link href="/createClient#options">`createClient()`</Link> as `headers` and `fetch`.
+
 Each function with arguments needs <Link href="#shield">`shield()`</Link>.
 
 On Nuxt 2, update to Nuxt 4, and replace `telefunc/nuxt` with <Link href="/start">the Vite plugin</Link>.
@@ -257,7 +259,7 @@ On Nuxt 2, update to Nuxt 4, and replace `telefunc/nuxt` with <Link href="/start
 | TypeScript doesn't find `telefunc/client` | Set `"moduleResolution": "bundler"` in `tsconfig.json` |
 | The build stops at an argument whose type depends on a type parameter | Give the argument a concrete type, such as `Partial<User>` |
 | `NaN` or `Infinity` is refused | Send `null`, and type the argument `number \| null` |
-| A function that you return refuses its arguments | Type it, such as `(id: string) => Promise<string>` |
+| A function that you return refuses its arguments | With the plugin, type it in your `.telefunc.ts` file, such as `(id: string) => Promise<string>`. Otherwise, wrap it in <Link href="#shield">`shield()`</Link> |
 | In Next.js, `/_telefunc` answers 404 | Move your handler to `app/api/telefunc/route.ts`, and remove your own rewrite |
 | A nested `provideTelefuncContext()` sees the outer user | Overwrite it, such as with `{ user: null }` |
 
