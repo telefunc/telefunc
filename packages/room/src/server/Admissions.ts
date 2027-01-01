@@ -2,7 +2,6 @@ export { Admission, Admissions }
 export type { AdmissionsOwner }
 
 import { markHandled } from 'telefunc/__internal'
-import { getRoomPlane } from '../backend/plane.js'
 import { assert } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import type { NormalizedJoinOptions } from '../shared/arguments.js'
@@ -201,7 +200,7 @@ class Admissions {
       let cause: LeaveCause
       if (lost) cause = { type: 'disconnected' }
       else cause = { type: 'left' }
-      await this.evictOrLater({ id, meta: this.model.metaOf(id) }, cause)
+      await this.evictOrLater(store, { id, meta: this.model.metaOf(id) }, cause)
       this.underWay.delete(id)
       this.model.applyLeave(id, cause)
       throw error
@@ -210,9 +209,9 @@ class Admissions {
 
   /** Evicts `member`; where that fails, the failure is reported and the
    *  heartbeat evicts it again. */
-  async evictOrLater(member: Removed, cause: LeaveCause): Promise<void> {
+  async evictOrLater(store: RoomStore, member: Removed, cause: LeaveCause): Promise<void> {
     try {
-      await evictMember(getRoomPlane().direct, this.replica.incarnation, member, cause)
+      await evictMember(store, this.replica.incarnation, member, cause)
     } catch (error) {
       reportRoomError(error)
       this.replicaLease.evictLater(member.id)

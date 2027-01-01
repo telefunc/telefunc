@@ -93,8 +93,9 @@ class AuthoritySync {
   }
 
   async reconcileAuthority(): Promise<void> {
-    if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    await this.refreshMembers()
+    const store = getRoomPlane().call()
+    if (this.model.closed || !(await this.reconcileMeta(store))) return
+    await this.refreshMembers(store)
   }
 
   /** The control seq this view covers, which a check takes before it reads the authority's. */
@@ -217,7 +218,7 @@ class AuthoritySync {
     this.repairSoon('meta', () => {
       const model = this.model
       if (model.metaWaiting && !model.closed) {
-        void this.reconcileMeta(getRoomPlane().direct).catch(reportRoomError)
+        void this.reconcileMeta(getRoomPlane().call()).catch(reportRoomError)
       }
     })
   }

@@ -119,7 +119,7 @@ class ReplicaLease {
   private async writeViews(ends: View[]): Promise<string[]> {
     try {
       return await holdViews(
-        getRoomPlane().direct,
+        getRoomPlane().call(),
         this.incarnation,
         this.lease,
         ends.map((end) => end.id),

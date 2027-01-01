@@ -1,10 +1,12 @@
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
+import { close } from 'telefunc/client'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
+import { atPage } from '../../test/page.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../../test/stores.js'
-import type { RedisCommand } from '../commands/commands.js'
+import { REDIS_COMMANDS, type RedisCommand } from '../commands/commands.js'
 import { RedisConnection } from '../connection/RedisConnection.js'
 import { RedisRoomDriver } from '../RedisRoomDriver.js'
 
@@ -207,6 +209,21 @@ describe.runIf(runs)("work that nobody waits for, when the server's connection t
       })
       room.subscribe((text) => received.push(text))
       await vi.waitFor(() => expect(received).toEqual(['kept']), { timeout: 10_000 })
+      await Room.close(id)
+      admin.disconnect()
+    }, 20_000)
+
+    it(`${store.name}: someone who closes the page leaves the room at once`, async () => {
+      const admin = await reached(store)
+      const id = `dropped-page-${i}`
+      const room = await Room.create(id)
+      const me = await atPage(await room.join())
+      droppingAt(
+        (command) => Object.is(command, REDIS_COMMANDS.operation),
+        async (connection) => connection.client.disconnect(true),
+      )
+      await close(me)
+      await vi.waitFor(async () => expect(await Room.getParticipants(id)).toEqual([]), { timeout: 10_000 })
       await Room.close(id)
       admin.disconnect()
     }, 20_000)

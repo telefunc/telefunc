@@ -259,7 +259,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   async removeDepartedMember(id: string): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
-    await this.admissions.evictOrLater(this.departing(id), cause)
+    await this.admissions.evictOrLater(getRoomPlane().call(), this.departing(id), cause)
     this.tellLeave(id, cause)
   }
 

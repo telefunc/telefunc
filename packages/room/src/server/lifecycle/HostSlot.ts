@@ -120,7 +120,7 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
     this.watched = { server, stop }
   }
 
-  protected take(gone: string | null, store = getRoomPlane().direct): Promise<void> {
+  protected take(gone: string | null, store = getRoomPlane().call()): Promise<void> {
     return store.run('write', async () => {
       if (this.taking) return this.taking
       if (this.run || !this.standsBy || this.replica.model.closed) return
@@ -151,11 +151,11 @@ abstract class HostSlot<Turn extends HostTurn, Run extends { readonly claim: str
 
   /** Releases the slot where the store still names a run of this one, which runs nothing.
    *  Another slot of this server may hold it by now, under the same lease. */
-  async letGo(store = getRoomPlane().direct): Promise<void> {
+  async letGo(): Promise<void> {
     const claim = this.record?.holder?.claim
     if (claim === undefined || claim !== this.claim) return
     try {
-      this.told(await this.releaseClaim(store, claim))
+      this.told(await this.releaseClaim(getRoomPlane().call(), claim))
     } catch (error) {
       this.onFailed()
       throw error

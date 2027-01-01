@@ -35,7 +35,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
     this.standFor({ handle, run })
     try {
       if (this.taking || (!this.run && (isFirst || this.isVacant))) {
-        await this.take(null, getRoomPlane().call())
+        await this.take(null)
       }
     } catch (error) {
       if (this.isFor(handle)) this.withdraw()
@@ -73,7 +73,7 @@ class RoomHost extends HostSlot<HostRecord, HostRun> {
   async handOver(claim: string | null): Promise<void> {
     if (claim === null || this.run?.claim !== claim) return
     this.withdraw()
-    await this.letGo(getRoomPlane().call())
+    await this.letGo()
   }
 
   /** The room closed, or this server's view of it ended. */
