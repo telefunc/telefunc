@@ -51,7 +51,8 @@ class Doc extends PageDoc {
     })
   }
 
-  /** Rejects on every call if the doc closed before it could take this handle's edit. */
+  /** Closes this copy. On a server, waits for your edits to be saved if you passed `save`. If it throws, you can retry
+   *  while the doc is open. If it closed and your edits may be lost, every call throws the error passed to `onClose`. */
   override async leave(): Promise<void> {
     await super.leave()
     const { edits } = this[HOME]

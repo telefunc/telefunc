@@ -283,7 +283,7 @@ class ServerDoc {
     while (this.pages.size === 0 && !this.hasEnded) {
       this.flush()
       if (this.isInGoodHands) {
-        if (this.storage && this.isSaver) this.markSaved()
+        if (this.storage && this.isSaver) this.settleEdits()
         this.end()
         await this.leave()
       } else {
@@ -293,10 +293,10 @@ class ServerDoc {
     this.isLeaving = false
   }
 
-  private markSaved(): void {
+  private settleEdits(error?: Error): void {
     for (const held of this.heldDocs.held()) {
       const home = held[HOME]
-      if (home.edits === 'included') home.edits = undefined
+      if (home.edits === 'included') home.edits = error
     }
   }
 
@@ -365,8 +365,10 @@ class ServerDoc {
   /** The docs of the app's code close too: an edit made in one later would open the doc again. */
   private closePages(cause: PartEnd): void {
     if (cause === 'failed') {
+      const error = messagesLostError()
+      if (!this.isInGoodHands || (this.storage && !this.isSaver)) this.settleEdits(error)
       this.abortPages()
-      this.heldDocs.close(messagesLostError())
+      this.heldDocs.close(error)
       return
     }
     for (const page of this.pages) void page.channel.close()
@@ -380,7 +382,7 @@ class ServerDoc {
 
 function messagesLostError(): NetworkError {
   return new NetworkError(
-    'Doc closed: this server was disconnected from its broadcast backend, and edits made meanwhile are gone. Open the doc again.',
+    'This server lost its connection to the broadcast backend. Recent edits may be lost. Open the doc again.',
     true,
   )
 }
