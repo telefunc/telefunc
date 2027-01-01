@@ -436,8 +436,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
 
 type SubscribeOptions = {
   signal?: AbortSignal
-  /** Called when the subscription takes effect, and again each time messages it missed are gone: load what they changed
-   *  again. */
+  /** Called each time the subscription takes effect, including after the server reconnects. */
   onOpen?: () => void
 }
 

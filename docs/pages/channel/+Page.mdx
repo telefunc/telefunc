@@ -296,7 +296,7 @@ const stop = channel.onChange(showStatus)
 | `ChannelClosedError` | `send()` on a closed channel | Closed | Recreate the channel |
 | `ChannelOverflowError` | A `send()` or `publish()` exceeded the memory budget, or wasn't awaited while another waited for room | **Open** | Only that one failed; `await` each for backpressure |
 | `ChannelOverflowError` | A broadcast subscriber fell behind | Closed | Rejoin, read faster, or use `lossy: true` |
-| `BackendError` on your server, `Error` in the browser (`publish()`) | Postgres or Redis couldn't run the publish, or couldn't confirm it | Open | On your server, see <Link href="/redis#errors">its codes</Link> |
+| `BackendError` on your server, `Error` in the browser (`publish()`) | Postgres, Redis or the Durable Object couldn't run the publish, or couldn't confirm it | Open | On your server, see <Link href="/redis#errors">its codes</Link> |
 
 After a normal `close()`, `onClose()` gets `null`.
 
@@ -340,7 +340,7 @@ A broadcast channel has the same <Link href="#channel-methods">connection events
 
 Subscriptions and event handlers return a function to stop listening. You can also pass `{ signal }` after the callback to stop on abort.
 
-On the server, `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` also take `onOpen`. It runs each time the subscription takes effect, including after your server reconnects to Postgres or Redis.
+On the server, `Broadcast.subscribe()` and `Broadcast.subscribeBinary()` also take `onOpen`. It runs each time the subscription takes effect, including after your server reconnects.
 
 ## See also
 
