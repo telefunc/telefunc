@@ -1,5 +1,4 @@
 import { Link } from '@gemstack/docpress'
-import { ConfigWhereClient } from '../../components'
 
 **Environment**: client.
 
@@ -14,7 +13,7 @@ config.stream.transport = 'binary-inline'
 config.channel.transports = ['sse', 'ws']
 ```
 
-<ConfigWhereClient />
+Set this in <Link href="/config#in-the-browser">the code that runs on every page</Link>.
 
 A <Link href="/createClient">`createClient()`</Link> client doesn't read these. Set them <Link href="#for-one-call">for each call</Link>.
 
