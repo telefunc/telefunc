@@ -72,9 +72,9 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
 
-/** A metadata or presence update can omit unchanged keys and delete optional ones with `undefined`. */
+/** An optional key also takes `undefined` to delete it, even with exact optional properties. */
 type StateUpdate<T> = {
-  readonly [K in keyof T]?: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
+  readonly [K in keyof T]: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
 }
 
 /** A verified sender: a plain `{ id, meta, identity }`, or a live
@@ -459,7 +459,7 @@ interface LocalParticipant<
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta(meta: StateUpdate<P>): Promise<void>
+  updateMeta(meta: Partial<StateUpdate<P>>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null

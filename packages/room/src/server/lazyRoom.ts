@@ -57,7 +57,10 @@ type RoomStatic = {
   join: typeof join
   list: typeof list
   setMeta<M extends RoomMeta>(room: Room<M, any, any, any> | string, meta: NoInfer<M | ReadonlyMeta<M>>): Promise<void>
-  updateMeta<M extends RoomMeta>(room: Room<M, any, any, any> | string, meta: NoInfer<StateUpdate<M>>): Promise<void>
+  updateMeta<M extends RoomMeta>(
+    room: Room<M, any, any, any> | string,
+    meta: NoInfer<Partial<StateUpdate<M>>>,
+  ): Promise<void>
   close(room: RoomOrId): Promise<void>
   removeParticipant: typeof removeParticipant
   publish: typeof publish
