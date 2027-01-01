@@ -283,6 +283,7 @@ class ServerDoc {
     while (this.pages.size === 0 && !this.hasEnded) {
       this.flush()
       if (this.isInGoodHands) {
+        if (this.storage && this.isSaver) this.markSaved()
         this.end()
         await this.leave()
       } else {
@@ -290,6 +291,13 @@ class ServerDoc {
       }
     }
     this.isLeaving = false
+  }
+
+  private markSaved(): void {
+    for (const held of this.heldDocs.held()) {
+      const home = held[HOME]
+      if (home.edits === 'included') home.edits = undefined
+    }
   }
 
   /** Saved where this server saves, and with the other servers. */
