@@ -14,7 +14,6 @@ const rows = [
   { name: 'Input checks from your types', answers: [YES, NO, NO, NO] },
   { name: 'Presence, rooms and cursors', answers: [YES, NO, YES, YES] },
   { name: 'Text editing together', answers: [YES, NO, YES, NO] },
-  { name: 'Hosted for you', answers: [NO, NO, YES, YES] },
 ]
 
 function Comparison() {
