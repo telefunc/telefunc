@@ -115,7 +115,7 @@ class CloudflareRoomDriver implements RoomDriver {
 
   async compareExchangeHead(roomId: string, expected: HeadExpectation, next: HeadNext): Promise<HeadExchangeResult> {
     const place = { roomId, bucket: this.bucketHere() }
-    return this.call(roomId, (authority) => authority.compareExchangeHead(expected, next, place), {
+    return this.write(roomId, (authority) => authority.compareExchangeHead(expected, next, place), {
       bytes: next.head.config.byteLength,
     })
   }
@@ -148,7 +148,7 @@ class CloudflareRoomDriver implements RoomDriver {
   async compareExchangeCells(roomId: string, inc: string, exchange: CellsExchange): Promise<CellsExchangeResult> {
     let bytes = 0
     for (const mutation of exchange.mutations) bytes += mutation.bytes?.byteLength ?? 0
-    return this.call(roomId, (authority) => authority.compareExchangeCells(inc, exchange), { bytes })
+    return this.write(roomId, (authority) => authority.compareExchangeCells(inc, exchange), { bytes })
   }
 
   async commitLane(
@@ -192,7 +192,7 @@ class CloudflareRoomDriver implements RoomDriver {
   ): Promise<OperationResult<OperationValue[N]>> {
     await beforeOperation(options)
     const { call, bytes } = encodeOperationCall(operationRequest(operation, args))
-    const answer = await this.call(roomId, (authority) => authority.runOperation(inc, call), { bytes })
+    const answer = await this.write(roomId, (authority) => authority.runOperation(inc, call), { bytes })
     return operationResult(answer)
   }
 
@@ -228,7 +228,7 @@ class CloudflareRoomDriver implements RoomDriver {
   }
 
   async dropIncarnation(roomId: string, inc: string, step: StoreStep): Promise<void> {
-    return step(() => this.call(roomId, (authority) => authority.dropIncarnation(inc)))
+    return step(() => this.write(roomId, (authority) => authority.dropIncarnation(inc)))
   }
 
   // A room's listing is kept by its own authority, which lists what its head lists, with
@@ -236,11 +236,11 @@ class CloudflareRoomDriver implements RoomDriver {
   // or a delete sends it and waits for the directory.
 
   async directoryPut(roomId: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.directoryShow())
+    return this.write(roomId, (authority) => authority.directoryShow())
   }
 
   async directoryDelete(roomId: string, version: string): Promise<void> {
-    return this.call(roomId, (authority) => authority.directoryShow(version))
+    return this.write(roomId, (authority) => authority.directoryShow(version))
   }
 
   async directoryGet(roomId: string): Promise<Omit<DirectoryEntry, 'roomId'> | undefined> {
@@ -265,6 +265,10 @@ class CloudflareRoomDriver implements RoomDriver {
     const session = currentRoomSession()
     if (session === null) return rowLimited(invoke(this.stub(roomId)))
     return rowLimited(session.callAuthority(roomId, invoke, options))
+  }
+
+  private write<T>(roomId: string, invoke: Invoke<CloudflareRoomAuthorityStub, T>, options?: CallOptions): Promise<T> {
+    return this.call(roomId, invoke, { ...options, writes: true })
   }
 
   // A commit keeps its message id on the session's links, or on its own outside a session.

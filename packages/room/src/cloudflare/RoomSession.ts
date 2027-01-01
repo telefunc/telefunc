@@ -131,6 +131,7 @@ class RoomSession extends RoomCalls {
       deadline: Date.now() + ROOM_JOIN_DEADLINE_MS,
       paused: true,
       opensLink: true,
+      writes: true,
       bytes,
     })
   }

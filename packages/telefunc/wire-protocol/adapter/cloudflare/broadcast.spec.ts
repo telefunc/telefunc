@@ -20,6 +20,7 @@ import { KeptMessages, type Place } from './KeptMessages.js'
 import { SERVERS_EXTENSION, type ServerMethods } from './ServerConnection.js'
 import { SequenceBlocks } from './SequenceBlocks.js'
 import type {
+  Frame,
   BroadcastDelivery,
   BroadcastForwardRequest,
   BroadcastPublishRequest,
@@ -34,7 +35,9 @@ import { Broadcast, ServerBroadcast } from '../../channel/server/ServerBroadcast
 import type { ChannelMux } from '../../channel/server/ChannelMux.js'
 import { config } from '../../../node/server/serverConfig.js'
 import { onBug } from '../../../node/server/runTelefunc/onBug.js'
+import { createDeferred } from '../../../utils/createDeferred.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
+import { markHandled } from '../../../utils/markHandled.js'
 import { Links } from './Links.js'
 
 vi.mock('cloudflare:workers', () => ({ RpcTarget: class {} }))
@@ -182,25 +185,31 @@ function createBroadcast(namespace = createBasicNamespace(), scale = 2): Cloudfl
   })
 }
 
-it('distinguishes a link that never opened from a write that lost its answer', async () => {
+it('sends a write only over an open link, and what follows it after it', async () => {
   const peer = createBasicNamespace().get('chat')
   const lost = Object.assign(new Error('Network connection lost.'), { retryable: true })
-  const end = {
-    take: async () => {
-      throw lost
-    },
-    [Symbol.dispose]() {},
-  }
-  const opening = Promise.reject(lost)
-  void opening.catch(() => {})
-  vi.spyOn(peer, 'telefuncLink').mockReturnValueOnce(Object.assign(opening, end)).mockReturnValue(end)
+  const take = vi.fn(async (frames: Frame[]) => frames.map(() => ({ ok: true as const, value: null })))
+  const end = { take, [Symbol.dispose]() {} }
+  const opening = createDeferred<void>()
+  vi.spyOn(peer, 'telefuncLink')
+    .mockReturnValueOnce(Object.assign(markHandled(Promise.reject(lost)), end))
+    .mockReturnValue(Object.assign(opening.promise, end))
   const links = new Links({ peer: () => peer })
-  const write = () =>
-    links.call({ name: 'chat' }, (stub) => stub.telefuncDurableObjectCall('room', 'leave', []), {
+  const call = (method: string, options?: { writes: true }) =>
+    links.call({ name: 'chat' }, (stub) => stub.telefuncDurableObjectCall('room', method, []), {
       opensLink: true,
+      ...options,
     })
-  await expect(write()).rejects.toMatchObject({ reason: 'not connected' })
-  await expect(write()).rejects.toBe(lost)
+  await expect(call('leave', { writes: true })).rejects.toMatchObject({ reason: 'not connected' })
+  expect(take).not.toHaveBeenCalled()
+
+  const calls = [call('updateMeta', { writes: true }), call('publish')]
+  opening.resolve()
+  await Promise.all(calls)
+  expect(take.mock.calls.flatMap(([frames]) => frames)).toMatchObject([{ method: 'updateMeta' }, { method: 'publish' }])
+
+  take.mockRejectedValueOnce(lost)
+  await expect(call('leave', { writes: true })).rejects.toBe(lost)
   links.close()
 })
 
