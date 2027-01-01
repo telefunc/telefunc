@@ -5,13 +5,13 @@ Your `.telefunc.ts` files should only export functions:
 ```ts ts-only
 // components/NewsletterForm.telefunc.ts
 
-// ✅ Exporting a function
+// A function: right
 export async function onNewSubscription(email: string) {
   if (!isValidEmail.test(email)) return { invalidEmail: true }
   /* ... */
 }
 
-// ❌ Non-function export
+// Anything else: wrong here
 export const isValidEmail = /^\S+@\S+\.\S+$/
 ```
 
@@ -44,4 +44,4 @@ export const isValidEmail = /^\S+@\S+\.\S+$/
 
 ## See also
 
-<Link href="/best-practices" />
+- <Link href="/best-practices" />

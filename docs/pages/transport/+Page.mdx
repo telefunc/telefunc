@@ -28,7 +28,7 @@ Use `stream.transport` for <Link href="/stream#async-generator">async generators
 |---|---|---|
 | `'binary-inline'` | Binary chunks (`application/octet-stream`) | No |
 | `'sse-inline'` | Server-Sent Events (`text/event-stream`) | No |
-| `'channel'` | `text/plain`, then the stream travels over a channel | ✅ |
+| `'channel'` | `text/plain`, then the stream travels over a channel | Yes |
 
 ### When to use what{#stream-choice}
 
@@ -44,8 +44,8 @@ Use `stream.transport` for <Link href="/stream#async-generator">async generators
 
 | Transport | How it travels | Reconnects | Server |
 |---|---|---|---|
-| `'sse'` | HTTP requests and Server-Sent Events | ✅ | <Link href="/serve">`serve()`</Link> or <Link href="/Telefunc">`new Telefunc()`</Link> |
-| `'ws'` | WebSocket in both directions | ✅ | `new Telefunc()` |
+| `'sse'` | HTTP requests and Server-Sent Events | Yes | <Link href="/serve">`serve()`</Link> or <Link href="/Telefunc">`new Telefunc()`</Link> |
+| `'ws'` | WebSocket in both directions | Yes | `new Telefunc()` |
 
 ### When to use what{#channel-choice}
 

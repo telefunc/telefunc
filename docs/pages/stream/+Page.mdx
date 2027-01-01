@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 *Telefunc Stream* lets you stream an answer as it's written, or keep a page up to date for as long as it's open.
 
@@ -107,10 +108,14 @@ These integrations handle more for you. For example, add `.live()` to a query an
 
 ## Seamless DX
 
-✅ **Runtime type validation** — Telefunc's Vite and Next.js plugins <Link href="/shield#typescript-automatic">check what the browser sends against your TypeScript types</Link>.<br />
-✅ **Transport** — Telefunc streams over HTTP and <Link href="/transport">switches from SSE to WebSocket</Link> for channels when available.<br />
-✅ **Backpressure** — <Link href="/channel#backpressure">await each send</Link> and a slow receiver sets the pace.<br />
-✅ **Reconnection** — channels and callbacks <Link href="/channel#reconnection">reconnect automatically</Link>. For a generator, choose the <Link href="/transport#stream-transport">channel transport</Link> to reconnect.
+<Checks>
+
+- **Runtime type validation** — Telefunc's Vite and Next.js plugins <Link href="/shield#typescript-automatic">check what the browser sends against your TypeScript types</Link>.
+- **Transport** — Telefunc streams over HTTP and <Link href="/transport">switches from SSE to WebSocket</Link> for channels when available.
+- **Backpressure** — <Link href="/channel#backpressure">await each send</Link> and a slow receiver sets the pace.
+- **Reconnection** — channels and callbacks <Link href="/channel#reconnection">reconnect automatically</Link>. For a generator, choose the <Link href="/transport#stream-transport">channel transport</Link> to reconnect.
+
+</Checks>
 
 Telefunc Stream is in beta, so an update can change its API.
 

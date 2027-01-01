@@ -1,138 +1,197 @@
 import { Link, Tabs } from '@gemstack/docpress'
-import { OnlyIn } from '../../components/TodoFolder'
-import LiveQuery from './LiveQuery.mdx'
-import RegularQuery from './RegularQuery.mdx'
 
-Call your telefunction in your framework's data loader to include the first result in the HTML.
-
-> Your framework passes the result to the browser. The browser can then call the same function again, e.g. to load the next page.
+Call your telefunction in your framework's data loader. The HTML then contains the first result.
 
 <Tabs choice={'frameworks'} hide={['Vite']} />
 
-<OnlyIn framework="Vike" fallbackFor="Vite">
+:::Choice{id="Vike"}
+```ts
+// pages/index/+data.ts
+// Environment: server
 
-Add [`vike-react-query`](https://github.com/vikejs/vike-react/tree/main/packages/vike-react-query) once:
+import { onLoad } from './TodoList.telefunc'
 
-```shell
-npm install vike-react-query @tanstack/react-query
+export const data = () => onLoad()
 ```
+:::
 
-```ts ts-only
-// pages/+config.ts
+:::Choice{id="Nuxt"}
+```ts
+// app/TodoList.vue
+// Environment: server & client
 
-import vikeReact from 'vike-react/config'
-import vikeReactQuery from 'vike-react-query/config' // [!code ++]
-import type { Config } from 'vike/types'
+import { onLoad } from './TodoList.telefunc'
 
-export default {
-  extends: [vikeReact, vikeReactQuery], // [!code ++]
-} satisfies Config
+const { data: todos } = await useAsyncData('todos', () => onLoad())
 ```
+:::
 
-</OnlyIn>
+:::Choice{id="Solid"}
+```ts
+// src/TodoList.tsx
+// Environment: server & client
 
-<OnlyIn framework="TanStack Start">
+import { createMemo } from 'solid-js'
+import { onLoad } from './TodoList.telefunc'
 
-Connect [TanStack Query](https://tanstack.com/query) to your router once:
-
-```shell
-npm install @tanstack/react-query @tanstack/react-router-ssr-query
+const todos = createMemo(() => onLoad())
 ```
+:::
 
-```tsx ts-only
-// src/router.tsx
+:::Choice{id="TanStack Start"}
+```ts
+// src/routes/index.tsx
+// Environment: server & client
 
-import { QueryClient } from '@tanstack/react-query' // [!code ++]
-import { createRouter } from '@tanstack/react-router'
-import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query' // [!code ++]
-import { routeTree } from './routeTree.gen'
+import { createFileRoute } from '@tanstack/react-router'
+import { onLoad } from '../TodoList.telefunc'
 
-export function getRouter() {
-  const router = createRouter({ routeTree })
-  setupRouterSsrQueryIntegration({ router, queryClient: new QueryClient() }) // [!code ++]
-  return router
+export const Route = createFileRoute('/')({
+  loader: () => onLoad(),
+  component: Home,
+})
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```ts
+// src/routes/+page.server.ts
+// Environment: server
+
+import { onLoad } from '../TodoList.telefunc'
+
+export const load = async () => ({ todos: await onLoad() })
+```
+:::
+
+:::Choice{id="Astro"}
+```ts
+// src/pages/index.astro
+// Environment: server
+
+import { onLoad } from '../TodoList.telefunc'
+
+const todos = await onLoad()
+```
+:::
+
+:::Choice{id="React Router"}
+```ts
+// app/routes/home.tsx
+// Environment: server
+
+import { onLoad } from '../TodoList.telefunc'
+
+export const loader = () => onLoad()
+```
+:::
+
+:::Choice{id="Next.js"}
+```ts
+// app/page.tsx
+// Environment: server
+
+import { onLoad } from './TodoList.telefunc'
+
+// In your Server Component
+const todos = await onLoad()
+```
+:::
+
+:::Choice{id="Angular"}
+```ts
+// src/app/TodoList.ts
+// Environment: server & client
+
+import { resource } from '@angular/core'
+import { api } from './api'
+
+export class TodoList {
+  todos = resource({ id: 'todos', loader: () => api.onLoad() })
 }
 ```
 
-</OnlyIn>
-
-<OnlyIn framework="Angular">
-
-Let Angular render your pages on each visit:
-
-```ts ts-only
-// src/app/app.routes.server.ts
-
-import { RenderMode, type ServerRoute } from '@angular/ssr'
-
-export const serverRoutes: ServerRoute[] = [
-  { path: '**', renderMode: RenderMode.Server }, // [!code ++]
-]
-```
-
-Let your pages call your functions while the server renders:
+Let `api` call your functions directly while the server renders:
 
 ```ts ts-only
 // src/main.server.ts
 // Environment: server
 
-import { Telefunc } from 'telefunc/node' // [!code ++:3]
+import { Telefunc } from 'telefunc/node'
 import { api } from './app/api'
 import { telefunctions } from './app/telefunctions'
-// Keep the other imports
 
-new Telefunc({ telefunctions, client: api }) // [!code ++]
-
-// Keep the rest of the file
+new Telefunc({ telefunctions, client: api }) // [!code highlight]
 ```
-
-</OnlyIn>
-
-<OnlyIn framework="Analog">
-
-Let Analog render your pages on each visit:
-
-```ts ts-only
-// vite.config.ts
-
-analog({ prerender: { routes: [] } }), // [!code ++]
-```
-
-</OnlyIn>
-
-## Load the initial data{#live-queries}
-
-Choose **Regular query** if `onLoad()` returns the rows, or **Live query** if it returns a <Link href="/live">query ending in `.live()`</Link>.
-
-<Tabs choice={'queries'} />
-
-:::Choice{id="Live query"}
-<LiveQuery />
 :::
 
-:::Choice{id="Regular query"}
-<RegularQuery />
+:::Choice{id="Analog"}
+```ts
+// src/app/TodoList.ts
+// Environment: server & client
+
+import { resource } from '@angular/core'
+import { onLoad } from './TodoList.telefunc'
+
+export class TodoList {
+  todos = resource({ id: 'todos', loader: () => onLoad() })
+}
+```
 :::
 
-## The signed-in user{#context}
+## Live queries
 
-If your function calls <Link href="/getContext">`getContext()`</Link>, wrap the server render in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. For example, with Hono you can wrap the whole request:
+With [TanStack Query's server rendering](https://tanstack.com/query/latest/docs/framework/react/guides/ssr), use <Link href="/live#tanstack-query">`watch()`</Link>. The server renders the rows, and the browser keeps them up to date:
 
 ```ts
-// server/index.ts
-// Environment: server
+// TodoList.tsx
+// Environment: server & client
 
-import { provideTelefuncContext } from 'telefunc'
-import { getUser } from './auth'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
 
-app.use('*', async (c, next) => {
-  const user = await getUser(c.req.raw.headers)
-  return provideTelefuncContext({ user }, next) // [!code highlight]
+const { data: todos } = useSuspenseQuery({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
 })
 ```
 
-See <Link href="/authentication" /> for your framework.
+In a data loader, the rows are in `live.data`. Pass them to your query as `initialData`:
+
+```ts
+// loader.ts
+// Environment: server
+
+const live = await onLoad()
+return live.data
+```
+
+## The signed-in user{#context}
+
+Your functions get the user from <Link href="/authentication#2-hand-it-to-your-functions" />. In a Next.js Server Component, pass the user yourself:
+
+```ts ts-only
+// app/page.tsx
+// Environment: server
+
+import { headers } from 'next/headers'
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './auth'
+import { onLoad } from './TodoList.telefunc'
+
+const user = await getUser(await headers())
+const todos = await provideTelefuncContext({ user }, () => onLoad()) // [!code highlight]
+```
 
 ## Pre-rendered pages{#pre-rendering}
 
-Pre-render only content that's the same for everyone.
+Pre-render only content that's the same for everyone. Angular and Analog pre-render by default:
+
+```ts ts-only
+// Angular: src/app/app.routes.server.ts
+export const serverRoutes: ServerRoute[] = [{ path: '**', renderMode: RenderMode.Server }]
+
+// Analog: vite.config.ts
+analog({ prerender: { routes: [] } })
+```

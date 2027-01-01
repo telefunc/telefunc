@@ -117,10 +117,6 @@ const config: Config = {
       choices: ['React', 'Vue', 'Solid', 'Svelte', 'Angular'],
       default: 'React',
     },
-    queries: {
-      choices: ['Live query', 'Regular query'],
-      default: 'Live query',
-    },
     postgresDrivers: {
       choices: ['pg', 'Postgres.js'],
       default: 'pg',

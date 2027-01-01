@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 If you write both the frontend and the server, you can use a function as your API.
 
@@ -28,9 +29,13 @@ const count = await onCompleteAll() // One call, even for 100 to-dos
 showMessage(`Completed ${count} to-dos`)
 ```
 
-✅ Your SQL or ORM code <Link href="/why-telefunc#how-it-works">stays on the server</Link>.<br />
-✅ Your function can <Link href="/database">read and write data</Link> in the same call.<br />
-✅ You can change the function and the button together. TypeScript checks both sides.
+<Checks>
+
+- Your SQL or ORM code <Link href="/why-telefunc#how-it-works">stays on the server</Link>.
+- Your function can <Link href="/database">read and write data</Link> in the same call.
+- You can change the function and the button together. TypeScript checks both sides.
+
+</Checks>
 
 ### Security{#security}
 

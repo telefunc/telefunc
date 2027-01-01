@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 Return a [Yjs](https://yjs.dev) document from a telefunction and let people edit it together.
 
@@ -57,9 +58,13 @@ const editor = new EditorView({
 })
 ```
 
-✅ People see each other's edits as they type.<br />
-✅ They can keep writing while Telefunc reconnects.<br />
-✅ You don't need a separate WebSocket server or a custom Yjs provider.
+<Checks>
+
+- People see each other's edits as they type.
+- They can keep writing while Telefunc reconnects.
+- You don't need a separate WebSocket server or a custom Yjs provider.
+
+</Checks>
 
 When you close the editor, call `editor.destroy()` and `await doc.leave()` to send your last edits.
 

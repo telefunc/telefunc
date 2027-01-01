@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 End a database query with `.live()` to keep it up to date across all your tabs and devices.
 
@@ -37,9 +38,13 @@ todos.onChange(() => render(todos.data)) // And each update
 
 That's it! When you call `onNewTodo('Buy milk')`:
 
-✅ The new to-do appears in all your tabs.<br />
-✅ Other users' lists stay as they are.<br />
-✅ Each refetch runs your <Link href="/permissions#getcontext-wrapping">permission check</Link> again.
+<Checks>
+
+- The new to-do appears in all your tabs.
+- Other users' lists stay as they are.
+- Each refetch runs your <Link href="/permissions#getcontext-wrapping">permission check</Link> again.
+
+</Checks>
 
 > Keep `onLoad()` read-only. Telefunc calls it again whenever a write might affect the result.
 

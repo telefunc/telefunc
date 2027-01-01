@@ -20,9 +20,7 @@ export async function getUser(headers: Headers) {
 
 ## 2. Pass it to your functions{#2-hand-it-to-your-functions}
 
-Add the user to the handler from <Link href="/start" />. Keep the rest of the file.
-
-> Pass `context` to `serve()` for telefunction calls. To include calls made while <Link href="/ssr#context">rendering the page</Link>, wrap the whole request in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>.
+Wrap your requests in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>. Start from the handler in <Link href="/start" />:
 
 <Tabs choice={'frameworks'} />
 
@@ -31,11 +29,16 @@ Add the user to the handler from <Link href="/start" />. Keep the rest of the fi
 // app/api/telefunc/route.ts
 // Environment: server
 
+import { provideTelefuncContext } from 'telefunc'
 import { getUser } from '../../auth'
 
-// In handler()
-const context = { user: await getUser(request.headers) }
-const response = await telefunc.serve({ request, context }) // [!code highlight]
+async function handler(request: Request) {
+  const user = await getUser(request.headers)
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
+    const response = await telefunc.serve({ request })
+    return response ?? new Response('Not found', { status: 404 })
+  })
+}
 ```
 :::
 
@@ -49,7 +52,7 @@ import { getUser } from './auth'
 
 const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
   const user = await getUser(request.headers)
-  return provideTelefuncContext({ user }, async () => {
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
     const response = await telefunc.serve({ request })
     return response ?? next()
   })
@@ -68,7 +71,7 @@ import { getUser } from './auth'
 export const middleware: Route.MiddlewareFunction[] = [
   async ({ request }, next) => {
     const user = await getUser(request.headers)
-    return provideTelefuncContext({ user }, next)
+    return provideTelefuncContext({ user }, next) // [!code highlight]
   },
 ]
 ```
@@ -84,7 +87,7 @@ import { getUser } from './auth'
 
 export const handle: Handle = async ({ event, resolve }) => {
   const user = await getUser(event.request.headers)
-  return provideTelefuncContext({ user }, async () => {
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
     const response = await telefunc.serve({ request: event.request })
     return response ?? resolve(event)
   })
@@ -120,7 +123,7 @@ import { getUser } from './auth'
 
 const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
   const user = await getUser(request.headers)
-  return provideTelefuncContext({ user }, async () => {
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
     const response = await telefunc.serve({ request })
     return response ?? next()
   })
@@ -138,7 +141,7 @@ import { getUser } from './auth'
 
 export const onRequest = defineMiddleware(async ({ request }, next) => {
   const user = await getUser(request.headers)
-  return provideTelefuncContext({ user }, async () => {
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
     const response = await telefunc.serve({ request })
     return response ?? next()
   })
@@ -176,7 +179,7 @@ import { getUser } from './app/auth'
 app.use(async (req, res, next) => {
   const headers = new Headers({ cookie: req.headers.cookie ?? '' })
   const user = await getUser(headers)
-  await provideTelefuncContext({ user }, async () => {
+  await provideTelefuncContext({ user }, async () => { // [!code highlight]
     const isHandled = await telefunc.serve({ req, res })
     if (!isHandled) next()
   })
@@ -207,12 +210,13 @@ export default defineMiddleware(async ({ req }, next) => {
 // server.ts
 // Environment: server
 
+import { provideTelefuncContext } from 'telefunc'
 import { getUser } from './src/auth'
 
 export default {
   async fetch(request: Request) {
-    const context = { user: await getUser(request.headers) }
-    return telefunc.serve({ request, context }) // [!code highlight]
+    const user = await getUser(request.headers)
+    return provideTelefuncContext({ user }, () => telefunc.serve({ request })) // [!code highlight]
   },
 }
 ```

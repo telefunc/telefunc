@@ -58,6 +58,7 @@ With NestJS's default Express adapter, add this after `NestFactory.create()` and
 // Environment: server
 
 import type { NextFunction, Request, Response } from 'express'
+import { provideTelefuncContext } from 'telefunc'
 import { Telefunc } from 'telefunc/node'
 import { getUser } from './auth.js'
 import { OrdersService } from './orders.service.js'
@@ -69,9 +70,11 @@ const telefunc = new Telefunc({ telefunctions })
 
 app.use(async (req: Request, res: Response, next: NextFunction) => {
   const headers = new Headers({ cookie: req.headers.cookie ?? '' })
-  const context = { user: await getUser(headers) }
-  const handled = await telefunc.serve({ req, res, context })
-  if (!handled) next()
+  const user = await getUser(headers)
+  await provideTelefuncContext({ user }, async () => {
+    const isHandled = await telefunc.serve({ req, res })
+    if (!isHandled) next()
+  })
 })
 ```
 

@@ -68,6 +68,8 @@ const httpResponse = await serve({ request, context })
 
 `httpResponse` contains everything needed to send the response:
 
+<div className="settings">
+
 | Property | Type | Description |
 |---|---|---|
 | `statusCode` | `200 \| 400 \| 403 \| 409 \| 413 \| 422 \| 500` | HTTP status code |
@@ -76,6 +78,8 @@ const httpResponse = await serve({ request, context })
 | `pipe(writable)` | `Promise<void>` | Pipe to Node.js writable (Express, Fastify) |
 | `getBody()` | `Promise<string>` | Full body as string (awaits streaming if needed) |
 | `err` | `unknown` | The error behind a `500`, otherwise `undefined`. See <Link href="/error-handling" />. |
+
+</div>
 
 If an argument list exceeds <Link href="/config#maxpayloadsize">`config.maxPayloadSize`</Link>, the server responds with `413`.
 

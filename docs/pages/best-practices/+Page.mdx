@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 Write one telefunction for each event in your UI. For example, give your **Mark all as completed** button its own function:
 
@@ -23,9 +24,13 @@ import { onMarkAllAsCompleted } from './TodoList.telefunc'
 await onMarkAllAsCompleted() // One call, even for 100 to-dos
 ```
 
-✅ The browser doesn't need to fetch the list first.<br />
-✅ Only the <Link href="/authentication">signed-in user</Link>'s to-dos change.<br />
-✅ The browser can't choose which fields to update.
+<Checks>
+
+- The browser doesn't need to fetch the list first.
+- Only the <Link href="/authentication">signed-in user</Link>'s to-dos change.
+- The browser can't choose which fields to update.
+
+</Checks>
 
 ## Naming convention{#naming-convention}
 

@@ -1,12 +1,17 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../../components/Checks/Checks'
 import { WidePicture } from '../../why-telefunc/WithPicture'
 import { topology } from './topology'
 
 Add Telefunc's [Durable Object](https://developers.cloudflare.com/durable-objects/) to your Worker for live connections.
 
-✅ Browsers reconnect to the same Durable Object.<br />
-✅ Rooms and broadcasts work across regions.<br />
-✅ You can scale each region separately.
+<Checks>
+
+- Browsers reconnect to the same Durable Object.
+- Rooms and broadcasts work across regions.
+- You can scale each region separately.
+
+</Checks>
 
 > For plain calls and async generators alone, <Link href="/serve">`serve()`</Link> is enough.
 
@@ -190,6 +195,8 @@ See <Link href="/channel#delivery">what arrives, and when</Link>, and <Link href
 
 ## Configuration
 
+<div className="settings">
+
 | Option | Default | What it's for |
 |---|---|---|
 | `context` | | What <Link href="/getContext">`getContext()`</Link> returns |
@@ -198,6 +205,8 @@ See <Link href="/channel#delivery">what arrives, and when</Link>, and <Link href
 | `jurisdiction` | | Keeps the Durable Objects in a jurisdiction, such as `'eu'` |
 | `className` | `'TelefuncDurableObject'` | The name under which your Worker exports the Durable Object |
 | `instanceName` | `'telefunc'` | The start of the Durable Objects' names |
+
+</div>
 
 ## Workers Free
 

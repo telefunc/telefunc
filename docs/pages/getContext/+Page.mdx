@@ -19,16 +19,16 @@ export async function onLoad() {
 
 ## Provide
 
-Pass the context with each request:
+Wrap each request in <Link href="/provideTelefuncContext">`provideTelefuncContext()`</Link>:
 
 ```ts ts-only
 // server/index.ts
 // Environment: server
 
-const response = await telefunc.serve({ request, context: { user } })
+const response = await provideTelefuncContext({ user }, () => telefunc.serve({ request }))
 ```
 
-To get the current user, see <Link href="/authentication" />.
+To get the current user in your framework, see <Link href="/authentication" />.
 
 ## Types{#typescript}
 

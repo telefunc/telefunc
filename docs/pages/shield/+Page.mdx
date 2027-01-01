@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server.
 
@@ -121,8 +122,12 @@ export async function onGreet({ name }: { name: string }) {
 
 `onGreet({ name: 42 })` fails with a `ShieldValidationError`, and your <Link href="/config#log">server log</Link> says which argument is wrong. What a page sends through callbacks, <Link href="/stream#returned-functions">returned functions</Link>, streams and channels is checked too.
 
-✅ The checks also run when you call the function directly on your server.<br />
-✅ Telefunc leaves out undeclared fields and refuses `NaN`, infinite numbers and invalid dates.
+<Checks>
+
+- The checks also run when you call the function directly on your server.
+- Telefunc leaves out undeclared fields and refuses `NaN`, infinite numbers and invalid dates.
+
+</Checks>
 
 Values typed as `any` go unchecked.
 

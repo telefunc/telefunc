@@ -1,5 +1,5 @@
 import { Link } from '@gemstack/docpress'
-import './options.css'
+import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server & client.
 
@@ -27,9 +27,13 @@ const todos = await api.onNewTodo('Buy milk')
 render(todos)
 ```
 
-✅ Your editor knows the names, arguments and results of your telefunctions.<br />
-✅ Your website and mobile app can use the same client.<br />
-✅ You can also call your functions <Link href="#server-side-rendering">while rendering a page</Link> or <Link href="#call-another-server">from another server</Link>.
+<Checks>
+
+- Your editor knows the names, arguments and results of your telefunctions.
+- Your website and mobile app can use the same client.
+- You can also call your functions <Link href="#server-side-rendering">while rendering a page</Link> or <Link href="#call-another-server">from another server</Link>.
+
+</Checks>
 
 For the server setup, see <Link href="/start/object" />. If your apps need different data, give each its own telefunctions and <Link href="/best-practices#share-code-between-functions-not-functions-between-screens">share the code they call</Link>.
 
@@ -46,7 +50,7 @@ export const api = createClient<Telefunctions>({
 })
 ```
 
-<div className="client-options">
+<div className="settings">
 
 | Option | Type | Description |
 |---|---|---|

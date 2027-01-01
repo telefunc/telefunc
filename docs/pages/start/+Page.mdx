@@ -1,4 +1,5 @@
 import { Link, RepoLink, Tabs } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 import { NotIn, TodoFolder } from '../../components/TodoFolder'
 import AngularComponent from './component/Angular.mdx'
 import JsxComponent from './component/JSX.mdx'
@@ -686,9 +687,13 @@ Click **Add bread**. You get “Buy milk, Buy bread”. The server keeps the lis
 
 <NotIn framework="Angular">
 
-✅ Your function runs on the server. Only a <Link href="/why-telefunc#how-it-works">small HTTP client</Link> goes to the browser.<br />
-✅ Your editor knows the arguments and the return type.<br />
-✅ Telefunc <Link href="/shield#typescript-automatic">checks the arguments</Link> against your TypeScript types on the server.
+<Checks>
+
+- Your function runs on the server. Only a <Link href="/why-telefunc#how-it-works">small HTTP client</Link> goes to the browser.
+- Your editor knows the arguments and the return type.
+- Telefunc <Link href="/shield#typescript-automatic">checks the arguments</Link> against your TypeScript types on the server.
+
+</Checks>
 
 </NotIn>
 

@@ -1,4 +1,5 @@
 import { Link } from '@gemstack/docpress'
+import { Checks } from '../../components/Checks/Checks'
 
 **Environment**: server & client.
 
@@ -238,9 +239,13 @@ Both `Broadcast` and `BroadcastChannel` accept `lossy: true` on `publish()` and 
 
 ## Delivery guarantees{#delivery}
 
-✅ **Nothing lost when a connection drops** — a page that comes back gets what it missed.<br />
-✅ **Nothing twice** — it skips what it already had.<br />
-✅ **In order** — everyone sees the messages of a key or a room in the same order.
+<Checks>
+
+- **Nothing lost when a connection drops** — a page that comes back gets what it missed.
+- **Nothing twice** — it skips what it already had.
+- **In order** — everyone sees the messages of a key or a room in the same order.
+
+</Checks>
 
 | You ask | The answer |
 |---|---|

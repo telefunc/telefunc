@@ -13,6 +13,8 @@ import { config } from 'telefunc'
 config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to reconnect
 ```
 
+<div className="settings">
+
 | Setting | Default | What it does |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long a channel waits for a browser that lost its connection (ms) |
@@ -21,6 +23,8 @@ config.channel.reconnectTimeout = 120_000 // Give the browser two minutes to rec
 | `maxMemory` | 25% of the process memory, or 64 MiB on Cloudflare | Memory shared by all channels for pending messages |
 | `maxChannelMemory` | `'320m'` | Memory for one channel within that limit |
 | `allowedOrigins` | `[]` | Other origins that may open a <Link href="/transport#websocket">WebSocket</Link> |
+
+</div>
 
 > Specify memory in bytes or use a string such as `'64m'` or `'1g'`. Choose the <Link href="/transport#channel-transport">transport</Link> in the browser.
 

@@ -180,9 +180,68 @@ body #menu-modal-wrapper .nav-item-level-1 img {
   box-shadow: inset 0 0 0 1.5px var(--brand);
 }
 
-/* A linked name, such as a package's, stays whole on a phone */
-.doc-page td a code {
+/* A long name fits into a phone's title */
+@media (max-width: 480px) {
+  .doc-page .page-header h1 > code {
+    font-size: min(0.92em, 7vw);
+  }
+}
+
+/* No word stands alone in the last line */
+.doc-page .page-content :is(p, li) {
+  text-wrap: pretty;
+}
+
+/* A name in a table stays whole. A table that needs more room than a phone has scrolls by itself. */
+.doc-page td code {
   word-break: normal;
+  overflow-wrap: break-word;
+}
+@media (max-width: 640px) {
+  .doc-page .page-content table {
+    display: block;
+    overflow-x: auto;
+    background: linear-gradient(to left, var(--dp-color-bg) 40%, transparent)
+      right / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--line-strong), transparent) right / 12px
+      100% no-repeat scroll;
+  }
+  .doc-page table:has(th:nth-child(3)) :is(th, td) {
+    min-width: 128px;
+  }
+  .doc-page table:has(th:nth-child(3)) :is(th, td):last-child {
+    min-width: 190px;
+  }
+}
+
+/* Settings: on a phone, each has its name and default in one line, and what it does below */
+@media (max-width: 640px) {
+  .doc-page .settings table {
+    overflow: visible;
+    background: none;
+  }
+  .doc-page .settings thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .doc-page .settings tbody {
+    display: block;
+  }
+  .doc-page .settings tr {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .doc-page .settings :is(td, td:last-child) {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .doc-page .settings td:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 /* The Docs menu: yellow only for the current page */

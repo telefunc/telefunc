@@ -13,11 +13,15 @@ import { config } from 'telefunc'
 config.broadcast.reconnectTimeout = 120_000 // Keep up to two minutes of messages
 ```
 
+<div className="settings">
+
 | Setting | Default | What it limits |
 |---|---|---|
 | `reconnectTimeout` | `60_000` | How long to keep messages and let room calls wait (ms) |
 | `maxMemory` | `'64m'` | Memory per server with Postgres or Redis, or per key on Cloudflare (capped at `'32m'` there) |
 | `maxKeyMemory` | `'4m'` | Memory per key |
+
+</div>
 
 When your server reconnects in time, it receives the messages still available within these limits, in order. Telefunc also sends the messages your server published while disconnected. Messages sent with `lossy: true` can be skipped.
 

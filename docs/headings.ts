@@ -389,11 +389,11 @@ function misc() {
   return (
     [
       {
-        title: '❌ Non-function exports',
+        title: 'Non-function exports',
         url: '/warning/non-function-export',
       },
       {
-        title: '❌ Multiple versions',
+        title: 'Multiple versions',
         url: '/warning/version-mismatch',
       },
     ] as const

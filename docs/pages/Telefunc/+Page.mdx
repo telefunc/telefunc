@@ -28,8 +28,8 @@ With Express, pass the Node.js objects directly to avoid converting the streams:
 // Environment: server
 
 app.use(async (req, res, next) => {
-  const handled = await telefunc.serve({ req, res })
-  if (!handled) next()
+  const isHandled = await telefunc.serve({ req, res })
+  if (!isHandled) next()
 })
 ```
 
