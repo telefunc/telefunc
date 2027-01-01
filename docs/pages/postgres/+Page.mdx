@@ -47,7 +47,7 @@ Point every server at the same Postgres database (14 or later). Use a direct add
 
 Allow up to five extra connections per server (one for notifications and up to four for queries). Telefunc uses your client's connection settings and leaves your pool available to your app.
 
-On first use, Telefunc creates a schema called `telefunc`. If your database role can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
+On first use, Telefunc creates a schema called `telefunc`. Leave this schema out of your app's migrations. If your database role can't create schemas, ask the database owner to run `CREATE SCHEMA telefunc AUTHORIZATION your_role` with your role's name.
 
 For browser connections, configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
