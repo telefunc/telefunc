@@ -128,6 +128,12 @@ body #menu-modal-wrapper .nav-item-level-1 img {
 .doc-page h3 {
   letter-spacing: -0.02em;
 }
+/* The link icon fits between the sidebar and the heading */
+.doc-page :is(h2, h3)[id]:is(:hover, .heading-link-copied)::before {
+  left: 9px;
+  width: 14px;
+  height: 14px;
+}
 
 /* Links in ink, underlined in the brand's color */
 .doc-page
