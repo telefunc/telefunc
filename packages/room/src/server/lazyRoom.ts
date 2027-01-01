@@ -2,6 +2,7 @@ export { Room }
 export type { NormalizedRoomOptions }
 
 import type {
+  GetOrCreateOptions,
   OptionsArgument,
   JoinOptions,
   UniqueJoinOptions,
@@ -108,8 +109,8 @@ function getOrCreate<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, ...args: OptionsArgument<RoomOptions<M> & RoomGetOptions>): Promise<Room<M, P, Pub, Pres>>
-async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): Promise<Room> {
+>(id: string, ...args: OptionsArgument<GetOrCreateOptions<M>>): Promise<Room<M, P, Pub, Pres>>
+async function getOrCreate(id: string, options?: GetOrCreateOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
   const normalized = normalizeRoomOptions(roomOptions)
   return await withStatics((statics) => statics.getOrCreate(id, normalized, tail === true))

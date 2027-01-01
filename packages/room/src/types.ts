@@ -4,6 +4,7 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
+  GetOrCreateOptions,
   OptionsArgument,
   StateUpdate,
   JoinOptions,
@@ -171,7 +172,9 @@ type InitialMeta<M> = {
 type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
 type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
 
-type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & {
+type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & Omit<RoomSetup, keyof RoomGetOptions>
+type GetOrCreateOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & RoomSetup
+interface RoomSetup extends RoomGetOptions {
   /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
    *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
