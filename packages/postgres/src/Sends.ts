@@ -134,10 +134,7 @@ class Sends {
         this.outage ??= new Outage()
         const outage = this.outage
         if (!unanswered && error instanceof NotRunError) {
-          for (const item of batch) item.firstError ??= error
-          this.waiting.unshift(...batch)
-          const left = this.expire(outage, error)
-          if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
+          await this.requeue(batch, outage, error)
           return 'requeued'
         }
         this.expire(outage, error)
@@ -149,6 +146,14 @@ class Sends {
         await sleep(Math.min(outage.nextDelay(), left))
       }
     }
+  }
+
+  /** Postgres ran none of these: they go first at the next try, each until its time is up. */
+  private async requeue(batch: Waiting[], outage: Outage, error: NotRunError): Promise<void> {
+    for (const item of batch) item.firstError ??= error
+    this.waiting.unshift(...batch)
+    const left = this.expire(outage, error)
+    if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
   }
 
   private expire(outage: Outage, error: BackendError): number {
