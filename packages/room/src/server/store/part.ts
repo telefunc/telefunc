@@ -23,6 +23,7 @@ export {
 
 import type { CellExpectation, OperationTx, RoomOperation } from '../../backend/contract.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
+import { getRoomPlane } from '../../backend/plane.js'
 import type { HostHolder, PartRecord } from '../../shared/protocol.js'
 import { fieldsOf, partRecordOf } from '../../shared/readers.js'
 import { PART_ANSWER_MS, PART_CLOSING_MS } from '../common/constants.js'
@@ -74,7 +75,8 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     const closed = Math.max(record.closes, closes ?? 0)
     const turn = Math.max(record.turn, closed) + 1
     const taken: PartRecord = { turn, closes: closed, holder: taker }
-    if (asked) taken.asked = asked
+    // The new host may still be waiting for the edits the old one was asked to save.
+    if (asked) taken.refused = 'The previous host did not confirm the save'
     return partChanged(tx, name, taken)
   },
 }
@@ -94,6 +96,7 @@ const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | n
     if (record?.holder?.claim !== claim) return record
     const { turn, closes, closing } = record
     const released: PartRecord = { turn, closes, holder: null }
+    if (isGone && record.asked) released.asked = true
     if (isGone && closing !== undefined) released.closing = closing
     return partChanged(tx, name, released)
   },
@@ -238,18 +241,24 @@ async function savePart(
   const { value, commit } = await runOperation(store, room, ASK_PART, { name })
   const until = Date.now() + PART_ANSWER_MS
   let record = value
-  while (record?.asked && Date.now() < until) {
+  // A server leaving can reach the store between two hosts.
+  while (record && (record.asked || (!record.holder && record.closes === closes)) && Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
     const read = await readPart(store, room, name)
     record = read.record
   }
   if (record && closes !== null && record.closes > closes) return await waitForClose(store, room, name, record)
   if (record?.refused !== undefined) {
+    // If the caller took over, it already has its own edits.
+    const { holder } = record
+    if (holder?.server && holder.claim !== value?.holder?.claim && holder.server === getRoomPlane().signs?.server) {
+      return await savePart(store, room, name, closes)
+    }
     throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
   }
   if (record?.holder == null || record.asked || record.closing !== undefined) return false
-  // A save already requested by another server may predate our edits.
-  if (value?.asked && commit === undefined) return await savePart(store, room, name, closes)
+  // Our request found no host or joined a save that may predate our edits.
+  if (commit === undefined) return await savePart(store, room, name, closes)
   return true
 }
 
