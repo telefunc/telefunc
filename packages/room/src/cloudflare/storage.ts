@@ -128,7 +128,8 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
   // A room never listed has nothing to unlist; one listed has its place.
   if (at === undefined) return
   sql.exec(
-    'INSERT OR REPLACE INTO listing (id, room_id, inc_tag, bucket, version, due_at) VALUES (1, ?, ?, ?, ?, ?)',
+    'INSERT INTO listing (id, room_id, inc_tag, bucket, version, due_at) VALUES (1, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (id) DO UPDATE SET inc_tag = excluded.inc_tag, version = excluded.version, due_at = excluded.due_at',
     at.roomId,
     incTag,
     at.bucket,
@@ -297,8 +298,10 @@ function storeHead(tx: Transaction, { next, now }: { next: HeadNext; now: number
   const { sql } = tx
   const head = materializeHead(next, now)
   sql.exec(
-    'INSERT OR REPLACE INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) ' +
-      'VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, inc = excluded.inc, state = excluded.state, ' +
+      'config = excluded.config, lease_id = excluded.lease_id, lease_until = excluded.lease_until, ' +
+      'expires_at = excluded.expires_at',
     head.rev,
     head.currentInc,
     head.state,
@@ -456,7 +459,8 @@ function writeExpiringCell(
 ): void {
   const { key, bytes, ttlMs } = cell
   sql.exec(
-    'INSERT OR REPLACE INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?)',
+    'INSERT INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT (inc, key) DO UPDATE SET bytes = excluded.bytes, expires_at = excluded.expires_at',
     inc,
     key,
     bytes,

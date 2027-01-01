@@ -212,7 +212,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const from = stored?.schema ?? 0
       if (from < migrations.length) {
         const { storage } = this.ctx
-        const next = { name, schema: migrations.length }
+        const next = { ...stored, name, schema: migrations.length }
         storage.transactionSync(() => {
           for (const migration of migrations.slice(from)) storage.sql.exec(migration)
           storage.kv.put(EXTENSION_STORAGE_KEY, next)
