@@ -84,15 +84,9 @@ export async function onGreet({ name }: { name: string }) {
 
 </Checks>
 
-Values typed as `any` go unchecked.
+Values typed as `any` go unchecked. In `onSet<K extends keyof User>(key: K, value: User[K])`, the type of any field passes as `value`.
 
 <Link href="/start/object">Without a plugin</Link>, or in JavaScript, use `shield()`: the browser can only send arguments you check. This also applies to <Link href="/stream#returned-functions">functions you return</Link>.
-
-### Limitations
-
-Telefunc checks each argument separately, using the constraint of each type parameter. If `value` must match `key`, pass both in one object with a schema.
-
-If Telefunc can't resolve an argument type such as `Pick<User, K>` with a key that varies by call, the build fails. For a fixed key, use `Pick<User, 'id'>`.
 
 ## Built-in types
 
