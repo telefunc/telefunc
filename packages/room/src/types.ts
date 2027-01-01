@@ -5,6 +5,7 @@ export type {
   RoomMeta,
   RoomGetOptions,
   OptionsArgument,
+  MetaUpdate,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -68,6 +69,11 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
       : T extends object
         ? { readonly [K in keyof T]: ReadonlyMeta<T[K]> }
         : T
+
+/** Infer the keys being changed. Making every key optional would allow deleting required ones. */
+type MetaUpdate<M, K extends keyof M> = {
+  [I in K]: M extends Record<I, unknown> ? M[I] & ({} | null) : M[I] | undefined
+} & (string extends keyof M ? RoomMeta : object)
 
 /** A presence update: the presence's keys, where an optional one also takes `undefined`,
  *  which deletes it. */
@@ -455,7 +461,7 @@ interface LocalParticipant<
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta(meta: Partial<ReadonlyMeta<P>>): Promise<void>
+  updateMeta<K extends keyof ReadonlyMeta<P>>(meta: MetaUpdate<ReadonlyMeta<P>, K>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
