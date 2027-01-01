@@ -4,11 +4,12 @@ import type { Plugin } from 'vite'
 import { realpathSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
+import { assert } from '../../../utils/assert.js'
 import { escapeRegex } from '../../../utils/escapeRegex.js'
 import { isDevCheck } from '../../../utils/isDev.js'
 import { getMagicString } from '../../shared/getMagicString.js'
 import { getExtensions } from '../../shared/extensionImports.js'
-import { DYNAMIC_IMPORT } from './non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
+import { DYNAMIC_IMPORT, IS_NON_RUNNABLE_DEV } from './non-runnable-dev/pluginReplaceConstantsNonRunnableDev.js'
 import { getServerProductionEntryCode } from './pluginBuildEntry.js'
 
 // Imported by importBundledEntry() where Vite bundles Telefunc (loadTelefuncFilesUsingVite.ts)
@@ -24,14 +25,24 @@ function pluginBundledEntry(): Plugin[] {
   let root: string
   let isDev: boolean
   let specifiers: string[] = []
+  let hasNitroSsr = false
+  let ssrEntry: string | undefined
+  let ssrBundle: string | undefined
   return [
     {
       name: 'telefunc:pluginBundledEntry',
       config: {
+        order: 'post',
         handler(config, configEnv) {
           root = resolve(config.root ?? process.cwd())
           isDev = isDevCheck(configEnv)
           specifiers = getExtensions(root).server
+          hasNitroSsr = Boolean(config.environments?.nitro && config.environments.ssr)
+          // Nitro expects a single entry for each service.
+          if (hasNitroSsr && !isDev) {
+            const vitePluginServerEntry = { disableAutoImport: true, disableServerEntryEmit: true }
+            Object.assign(config, { vitePluginServerEntry })
+          }
         },
       },
       configEnvironment: {
@@ -55,13 +66,25 @@ function pluginBundledEntry(): Plugin[] {
         handler(code, id) {
           const { magicString, getMagicStringResult } = getMagicString(code, id)
           magicString.replaceAll(IS_BUNDLED, JSON.stringify(true))
-          magicString.replaceAll(DYNAMIC_IMPORT, 'import')
+          let dynamicImport = 'import'
+          if (hasNitroSsr && this.environment.name === 'nitro') {
+            if (isDev) {
+              // Use the page's runner even when an RPC arrives before the first render.
+              // https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc#global-api
+              dynamicImport = "globalThis.__VITE_ENVIRONMENT_RUNNER_IMPORT__.bind(null, 'ssr')"
+            } else {
+              // Skip the dev-only import so Nitro doesn't bundle the app twice.
+              magicString.replaceAll(IS_NON_RUNNABLE_DEV, 'false')
+            }
+          }
+          magicString.replaceAll(DYNAMIC_IMPORT, dynamicImport)
           return getMagicStringResult()
         },
       },
       resolveId: {
         filter: { id: new RegExp(`^${escapeRegex(VIRTUAL_FILE_BUNDLED_ENTRY_ID)}$`) },
         handler() {
+          if (this.environment.name === 'nitro' && ssrBundle) return ssrBundle
           return resolvedId
         },
       },
@@ -76,6 +99,34 @@ function pluginBundledEntry(): Plugin[] {
           if (isDev) return imports
           return imports + getServerProductionEntryCode()
         },
+      },
+    },
+    {
+      name: 'telefunc:pluginBundledEntry:ssr',
+      applyToEnvironment: (env) => hasNitroSsr && env.name === 'ssr',
+      apply: 'build',
+      // A framework can emit additional entries, including CSS. Only change the service entry.
+      async buildStart() {
+        const { input } = this.environment.config.build.rolldownOptions
+        let entry: string | undefined
+        if (typeof input === 'string') entry = input
+        else if (Array.isArray(input)) entry = input[0]
+        else entry = input?.index
+        if (entry) ssrEntry = (await this.resolve(entry))?.id
+      },
+      // Both the page and its telefunctions must see the same modules.
+      transform(code, id) {
+        if (id !== ssrEntry) return
+        const { magicString, getMagicStringResult } = getMagicString(code, id)
+        magicString.append(`\nimport '${VIRTUAL_FILE_BUNDLED_ENTRY_ID}';`)
+        return getMagicStringResult()
+      },
+      writeBundle({ dir }, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== 'chunk' || !Object.hasOwn(chunk.modules, resolvedId)) continue
+          assert(dir)
+          ssrBundle = resolve(dir, chunk.fileName)
+        }
       },
     },
   ]
