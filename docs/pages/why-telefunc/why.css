@@ -1,3 +1,12 @@
+.doc-page .lead p {
+  margin-top: 20px;
+  font-size: 21px;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+  color: var(--dp-color-heading);
+}
+
 .with-picture {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
@@ -77,6 +86,9 @@
   }
   .wide-picture .picture:last-child {
     display: block;
+  }
+  .doc-page .lead p {
+    font-size: 19px;
   }
   .with-picture {
     grid-template-columns: minmax(0, 1fr);

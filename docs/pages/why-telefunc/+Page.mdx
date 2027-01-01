@@ -7,9 +7,11 @@ import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
 import { yourServer } from './pictures/yourServer'
 
-Convex and Firestore ask you to keep your live data in their database. Telefunc works with the one you have.
+<div className="lead">
 
-It's a library in your app. Your page calls a function on your server, and what the function returns can stay up to date: a list from your Postgres, who's online, or a text that people edit together.
+Your page calls a function on your server and gets a list. When the data changes, the list does too. Convex and Firestore do that with data in their database. Telefunc does it with yours.
+
+</div>
 
 <div className="prompt">
   <p>{PROMPT}</p>
@@ -20,17 +22,17 @@ It's a library in your app. Your page calls a function on your server, and what 
 
 <WidePicture picture={fiveParts} />
 
-Take a whiteboard where people draw together and talk. Here's one way to build it: tRPC opens the boards, Socket.IO carries the pointers, Hocuspocus keeps the shapes in sync, and LiveKit carries the voices. That's four APIs for your agent to connect, four places that check who may come in, and a media server beside your app.
+Say you want a whiteboard where people draw and talk. You could open the boards with tRPC, send the pointers over Socket.IO, sync the shapes with Hocuspocus and run LiveKit for the voices. Your agent then connects the page four times, and checks in four places who may come in.
 
-With Telefunc, the page calls one function. It checks who you are, and returns <Link href="/demos/whiteboard">the board</Link>: the shapes, the people and their pointers. In a small group, voice goes the same way: your page records it, and the other pages play it. That's one function, one check, and the app you deploy anyway.
+<Link href="/demos/whiteboard">Our whiteboard</Link> has one function, `onOpenBoard()`. It lets you in, and returns the board, the other people and where they point. Open it in two tabs and draw. We also tried voice in it, with five people talking: two more lines on the server, and about 200 in the browser to record and play it.
 
 ## Your server, your database
 
 <WithPicture picture={yourServer}>
 
-Telefunc is a library in your app, not a service. Your data stays in your Postgres or SQLite, and your pages follow what your app writes to it, through Prisma, Drizzle or Kysely. Nothing is copied to a second database.
+Your code writes to your Postgres or SQLite, through Prisma, Drizzle or Kysely. Every open page that shows the row changes with it.
 
-It's MIT-licensed, there's no paid version, and it sends no usage data.
+Telefunc is a library in the app you have. You don't create an account, and your rows aren't copied to a second database. It's MIT-licensed, and there's no paid version.
 
 </WithPicture>
 
@@ -38,9 +40,9 @@ It's MIT-licensed, there's no paid version, and it sends no usage data.
 
 <WithPicture picture={lessToWrite}>
 
-The first version works on your laptop. The hard part shows later: a phone on a slow network falls behind, a short drop loses messages, and a renamed field breaks a page without an error.
+A button that saves a todo takes 14 lines instead of 33, because there's no request, no schema and no route to write.
 
-In Telefunc, that part is written and tested. Your agent writes the function, and the page that calls it. Even a single button gets smaller: one function in place of a request, a schema, a route and a check.
+And nobody has to think of the tunnel. Ben opens the board on a train, his phone loses the connection for twenty seconds, and when it's back, he sees everything the others drew meanwhile.
 
 </WithPicture>
 
@@ -48,7 +50,9 @@ In Telefunc, that part is written and tested. Your agent writes the function, an
 
 <WithPicture picture={checked}>
 
-An agent forgets a check now and then, and so do people. What a page sends is checked against your TypeScript types before your function runs. In a room or a document, no page can write until you allow it.
+Anyone can open the browser's console and call your functions with whatever they like. An agent forgets that now and then, and so do people.
+
+So Telefunc checks for you. Where your code says `text: string`, a `42` is turned away before your function runs. And in a room or a document, no page can write until you allow it.
 
 </WithPicture>
 
@@ -56,13 +60,15 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 <div className="named">
 
-**Team chat** Messages from your database, who's online, and who's typing.
+**<Link href="/demos/kanban">A task board</Link>** Move a card, and it moves on every screen. In your database, it's one changed row.
 
-**<Link href="/demos/drawing-game">A game</Link>** A player on a slow connection skips old positions, and still sees the game as it is.
+**<Link href="/demos/drawing-game">A drawing game</Link>** One of you draws a word, and the others see each line while it's drawn.
 
-**AI for a team** An answer appears word by word for everyone, and anyone can stop it.
+**<Link href="/demos/pair-programming">Pair programming</Link>** Everyone types in the same code, and sees the same test run.
 
-**Tutoring** A <Link href="/demos/pair-programming">shared text</Link>, two pointers and voice, in one room.
+**Team chat** The messages are rows in your database. You see who's online, and who's typing.
+
+**AI for a team** The answer appears word by word for everyone, and anyone can stop it.
 
 </div>
 
@@ -70,19 +76,19 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 <div className="named">
 
-**tRPC?** It has typed calls and subscriptions too. It leaves the rest to you: which change concerns which page, who's in a room, and texts that people edit together. If your app only needs calls, it's a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
+**tRPC** Typed calls and subscriptions. In a subscription, you decide which change concerns which page. Telefunc finds that out from your query. If your app only needs calls, tRPC is a good choice. See <Link href="/trpc">Coming from tRPC</Link>.
 
-**Server Actions?** They're made for saving something, in React. In Next.js, a page sends them one after another, so they aren't for loading data. Telefunc's functions also load data and keep it up to date, and they work the same way in every framework.
+**Server Actions** For saving something from a React page. Next.js sends them one after another, so they aren't for loading data. Telefunc's functions load data too, and they work in every framework.
 
-**Convex?** A backend with a database of its own, which it can also host for you. Choose it to start without a server and a database. Choose Telefunc to keep the ones you have.
+**Convex** A backend with a database of its own, which it can also host for you. Choose it to start without a server and a database. Choose Telefunc to keep the ones you have.
 
-**Ably?** It runs the realtime part as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
+**Ably** Realtime as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
 
-**Socket.IO?** It carries messages between your pages and your server. What each message means and who may send it is your code. Choose it when you want to write that part yourself.
+**Socket.IO** Messages between your pages and your server. What a message means, and who may send it, is your code. Choose it when you want to write that part yourself.
 
-**LiveKit?** It runs voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
+**LiveKit** Voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
 
-**REST or GraphQL?** Choose one of them when <Link href="/schemaless">people you don't know</Link> build on your API. Telefunc is for your own pages.
+**REST or GraphQL** For an API that <Link href="/schemaless">people you don't know</Link> build on. Telefunc is for your own pages.
 
 </div>
 
