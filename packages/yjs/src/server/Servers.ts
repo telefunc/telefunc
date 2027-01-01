@@ -24,6 +24,8 @@ type Owner = {
   handIn: () => Promise<void>
   /** Saves the doc on its host. Throws if it cannot be saved. */
   save: () => Promise<void>
+  /** Whether all that this server got as the host is saved. */
+  isSaved: () => boolean
   onEnd: (cause: PartEnd) => void
 }
 
@@ -174,6 +176,7 @@ class Servers implements PartOwner {
 
   async requestSave(): Promise<void> {
     try {
+      if (this.hasEnded && this.isAhead) throw new Error('[@telefunc/yjs] The doc closed before all edits reached it')
       await this.opened.requestSave()
     } catch (error) {
       // The host that received our edits may have left. Check again on retry.
@@ -259,6 +262,10 @@ class Servers implements PartOwner {
 
   save(): Promise<void> {
     return this.owner.save()
+  }
+
+  isSaved(): boolean {
+    return this.owner.isSaved()
   }
 
   onEnd(cause: PartEnd): void {

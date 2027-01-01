@@ -11,6 +11,7 @@ export {
   readPart,
   readOpenParts,
   savePart,
+  confirmSave,
   answerPart,
   closePart,
   partRecordIn,
@@ -65,7 +66,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     const leaseWrites = leaseHosting(lease, tx)
     if (leaseWrites === null) return 'lease-lost'
     const record = partRecordIn(tx.cell(partCellKey(name))) ?? NEVER_HOSTED
-    const { holder, closing, asked, refused, ...rest } = record
+    const { holder, closing, refused, ...rest } = record
     if (closes !== null && closes < record.closes) return record
     if (closing !== undefined && closing > tx.now) return record
     const isHosted = holder !== null && closing === undefined
@@ -86,17 +87,23 @@ type ReleasePartArgs = {
   claim: string
   /** Its server is gone, and what it was saving may still arrive. */
   isGone: boolean
+  /** Its server saved all that it got as the host. */
+  isSaved: boolean
 }
 
 /** The part's record once `claim` hosts it no longer. */
 const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | null> = {
   name: 'releasePart',
-  plan(tx, { name, claim, isGone }) {
+  plan(tx, { name, claim, isGone, isSaved }) {
     const record = partRecordIn(tx.cell(partCellKey(name)))
     if (record?.holder?.claim !== claim) return record
     const { closing, asked, refused, ...rest } = record
     const released: PartRecord = { ...rest, holder: null }
     if (isGone && closing !== undefined) released.closing = closing
+    if (isSaved) {
+      released.turn++
+      released.saved = released.turn
+    }
     return partChanged(tx, name, released)
   },
 }
@@ -192,7 +199,7 @@ function releasesOf(cells: ReadonlyMap<string, Uint8Array>, leases: readonly str
   for (const [key, raw] of cells) {
     const holder = partRecordIn(raw)?.holder
     if (!holder || !leases.includes(holder.lease)) continue
-    releases.push({ name: partNameOf(key), claim: holder.claim, isGone: true })
+    releases.push({ name: partNameOf(key), claim: holder.claim, isGone: true, isSaved: false })
   }
   return releases
 }
@@ -231,50 +238,66 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 
 const ASK_AGAIN_MS = 100
 
-/** A server leaving needs a confirmed save of the part it opened. */
-async function savePart(
+/** Resolves once the part's host has saved what the servers share, and throws where it can't.
+ *  A host that doesn't answer is gone. */
+async function savePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
+  const { value } = await runOperation(store, room, ASK_PART, { name })
+  const until = Date.now() + PART_ANSWER_MS
+  let record = value
+  while (record?.asked && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+    const read = await readPart(store, room, name)
+    record = read.record
+  }
+  if (record?.refused !== undefined) throw refusedError(name, record.refused)
+}
+
+/** Whether the part's host saved what this server handed in, which opened the part after `closes` closes.
+ *  Throws where it can't. */
+async function confirmSave(
   store: RoomStore,
   room: RoomIncarnationId,
   name: string,
-  closes: number | null = null,
+  closes: number | null,
 ): Promise<boolean> {
   const until = Date.now() + PART_ANSWER_MS
+  const here = getRoomPlane().signs?.server
   const { value, commit } = await runOperation(store, room, ASK_PART, { name })
-  if (value === null) return false
-  // A request already in progress may predate our edits. Any later one covers them.
-  let needed = value.turn
+  let asked = value?.holder?.claim
+  // A request already in progress may predate what was handed in. Any later one covers it.
+  let needed = value?.turn ?? 0
   if (commit === undefined) needed++
-  let request = value
-  let record: PartRecord | null = value
+  let record = value
   while (record && Date.now() < until) {
-    if ((record.saved ?? 0) >= needed) return true
-    const { holder, refused } = record
-    if (refused !== undefined) throw new Error(`"${name}" can't be saved, so it stays open: ${refused}`)
-    if (record.closing !== undefined || (closes !== null && record.closes > closes)) return false
-    if (holder === null && closes === null) return false
-    if (holder === null || record.asked) {
-      await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
-      record = (await readPart(store, room, name)).record
+    const { holder, closing, refused, saved = 0 } = record
+    const hasMoved = holder !== null && asked !== undefined && holder.claim !== asked
+    // Another server took over, and may lack what was handed in
+    if (hasMoved && (here === undefined || holder.server !== here)) return false
+    if (refused !== undefined) throw refusedError(name, refused)
+    if (saved >= needed) return true
+    if (closing === undefined && closes !== null && record.closes > closes) return false
+    if (holder !== null && closing === undefined && !record.asked) {
+      record = (await runOperation(store, room, ASK_PART, { name })).value
+      asked = record?.holder?.claim
       continue
     }
-    if (request.holder?.claim === holder.claim) {
-      if (request.turn >= needed) break
-    } else if (request.holder && (holder.server === undefined || holder.server !== getRoomPlane().signs?.server)) {
-      break
-    }
-    record = (await runOperation(store, room, ASK_PART, { name })).value
-    if (record) request = record
+    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+    record = (await readPart(store, room, name)).record
   }
-  throw new Error(`The host didn't confirm that it saved "${name}"`)
+  return false
+}
+
+function refusedError(name: string, refused: string): Error {
+  return new Error(`"${name}" can't be saved, so it stays open: ${refused}`)
 }
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
-  let { value } = await runOperation(store, room, CLOSE_PART, { name })
-  while (value?.closing !== undefined) {
+  const { value } = await runOperation(store, room, CLOSE_PART, { name })
+  let isClosing = value?.closing !== undefined
+  while (isClosing) {
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
     const { record, now } = await readPart(store, room, name)
-    if (record?.closing !== undefined && record.closing <= now) return
-    value = record
+    isClosing = record?.closing !== undefined && record.closing > now
   }
 }

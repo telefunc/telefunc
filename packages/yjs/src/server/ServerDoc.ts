@@ -73,7 +73,14 @@ class ServerDoc {
     if (!copy.include(held)) return
     if (copy.servers.isHost) return await copy.save()
     await copy.handIn()
-    if (copy.storage) await copy.servers.requestSave()
+    if (!copy.storage) return
+    try {
+      await copy.servers.requestSave()
+    } catch (error) {
+      // No later call can save the edits of a doc that closed.
+      if (held.isClosed && home.edits === 'included' && error instanceof Error) home.edits = error
+      throw error
+    }
   }
 
   private async handIn(): Promise<void> {
@@ -108,6 +115,7 @@ class ServerDoc {
       onCarets: () => this.tick.due(),
       handIn: () => this.handIn(),
       save: () => this.save(),
+      isSaved: () => !this.isOpening && this.storage?.isBusy === false,
       onEnd: (cause) => void this.endAs(cause),
     })
     if (home.store) {
