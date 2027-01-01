@@ -16,6 +16,10 @@ function pluginExtensions(): Plugin[] {
       config(config) {
         extensions = getExtensions(toPosixPath(path.resolve(config.root ?? '')))
         return {
+          resolve: {
+            // A file of another workspace package gets the app's extensions, which its own package may not have
+            dedupe: extensions.names,
+          },
           optimizeDeps: {
             // Vite's scanner doesn't see the imports this plugin adds: without this, it re-runs its optimizer when it meets them
             include: extensions.client,

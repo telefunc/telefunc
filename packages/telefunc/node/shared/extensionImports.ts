@@ -16,6 +16,8 @@ type PackageJson = {
 }
 
 type Extensions = {
+  /** The extensions' package names, e.g. `"@telefunc/rxjs"`. */
+  names: string[]
   /** The import specifiers of the extensions' client and server sides, e.g. `"@telefunc/rxjs/client"`. */
   client: string[]
   server: string[]
@@ -30,7 +32,7 @@ type Extensions = {
  * rather than scanning node_modules directories.
  */
 function getExtensions(root: string): Extensions {
-  const extensions: Extensions = { client: [], server: [], packageDirs: [] }
+  const extensions: Extensions = { names: [], client: [], server: [], packageDirs: [] }
   const pkgJsonPath = findNearestFile(root, 'package.json')
   if (pkgJsonPath === undefined) return extensions
   const pkgJson = readJson<PackageJson>(pkgJsonPath)
@@ -47,6 +49,7 @@ function getExtensions(root: string): Extensions {
     const telefunc = readJson<PackageJson>(extPkgJsonPath)?.telefunc
     if (!telefunc) continue
 
+    extensions.names.push(name)
     if (telefunc.client !== undefined) extensions.client.push(telefunc.client)
     if (telefunc.server !== undefined) extensions.server.push(telefunc.server)
     extensions.packageDirs.push(toPosixPath(dirname(extPkgJsonPath)))

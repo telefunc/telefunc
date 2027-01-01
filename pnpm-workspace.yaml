@@ -16,7 +16,6 @@ allowBuilds:
   workerd: true
 minimumReleaseAge: 0
 linkWorkspacePackages: deep
-shamefullyHoist: true
 overrides:
   telefunc: link:./packages/telefunc/
 # We don't control the dependencies of `examples/`. We can't fix the root causes of the warnings.
