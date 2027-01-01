@@ -1,4 +1,4 @@
-export { examples, TRAVEL, tasks, members, messages, title, line, question, words, speech, upload }
+export { examples, TRAVEL, orders, members, messages, day, time, question, words, speech, upload }
 export type { Example, Light }
 
 import type { Signal } from '../../index/arrows/picture'
@@ -8,9 +8,9 @@ import { burst, space, spark } from '../../index/film/trail'
 const CALL = 0.8
 /** The front of the wave reaches the other side before its trail fades. */
 const TRAVEL = 0.2
-/** Where the results start, and how high a row of them is. The arrows count from 40 pixels below the top of a screen. */
-const TOP = 204 - 40
-const ROW = 48
+/** Where the pictures start, and how high they are. The arrows count from 40 pixels below the top of a screen. */
+const TOP = 200 - 40
+const HEIGHT = 152
 
 /** A line of code is lit while it runs */
 type Light = [line: number, from: number, to: number]
@@ -21,29 +21,37 @@ type Example = {
   signals: Signal[]
 }
 
-const tasks = [
-  { title: 'Faster search', added: -1, done: true, at: 1.8 },
-  { title: 'Team invites', added: -1, done: true, at: 2.24 },
-  { title: 'Release notes', added: 3.7, done: false, at: 4.35 },
+/** How many there are, and since when your server knows */
+const orders = [
+  { count: 128, at: 1.6 },
+  { count: 129, at: 3.1 },
+  { count: 130, at: 4.6 },
 ]
-const members = { at: 1.65, names: ['Leo', 'Mia', 'You'] }
+const members = { at: 1.65, names: ['Leo', 'Ben', 'Mia'] }
 const messages = [
   { from: 'Mia', text: 'Ready to ship?', at: 2.95 },
-  { from: 'You', text: 'Ship it!', at: 4.5 },
+  { from: 'Ben', text: 'Ship it!', at: 4.5 },
 ]
-/** You write the title while Mia writes the line below it */
-const title = { text: 'Launch notes', from: 2.5, to: 2.9 }
-const line = { text: 'Search is now twice as fast.', from: 1.9, to: 4.6 }
+/** Mia writes the day while you write the time */
+const day = { text: 'Friday', from: 2.2, to: 4.4 }
+const time = { text: 'noon', from: 2.8, to: 4 }
 const question = 'What’s new?'
 const words = ['Search', 'is', 'now', 'twice', 'as', 'fast.'].map((text, i) => ({ text, at: 1.8 + i * 0.52 }))
+/** A live call: both can talk at the same time. What someone said is shown `until` then. */
 const speech = [
-  { person: 'You', text: 'Book a table for two', from: 1.5, to: 3.66 },
-  { person: 'AI', text: 'Done. Seven o’clock.', from: 3.86, to: 6 },
+  { person: 'Ben', text: 'Book a table for two', from: 1.5, to: 3, until: 3.4 },
+  { person: 'AI', text: 'Mhm.', from: 2.2, to: 2.55, until: 2.8 },
+  { person: 'AI', text: 'Sure, at seven o’…', from: 3.2, to: 4.5, until: 4.7 },
+  { person: 'Ben', text: 'Make it eight', from: 3.9, to: 4.9, until: 9 },
+  { person: 'AI', text: 'Eight it is.', from: 5.1, to: 6, until: 9 },
 ]
+const yours = speech.filter(({ person }) => person === 'Ben')
+const answers = speech.filter(({ person }) => person === 'AI')
 const upload = { from: 1.3, to: 4, saved: 4.4 }
 
-const fromBrowser = (at: number, row: number) => spark(at, 0, { w: 0.5, x: 0, y: TOP + ROW * (row + 0.5) }, 1)
-const fromServer = (at: number, row: number) => spark(at, 1, { w: 0.5, x: 0, y: TOP + ROW * (row + 0.5) }, 1)
+/** `height` is where on the picture it starts: 0 is its top, and 1 its bottom */
+const fromBrowser = (at: number, height = 0.5) => spark(at, 0, { w: 0.5, x: 0, y: TOP + HEIGHT * height }, 1)
+const fromServer = (at: number, height = 0.5) => spark(at, 1, { w: 0.5, x: 0, y: TOP + HEIGHT * height }, 1)
 const every = (seconds: number, from: number, to: number) =>
   Array.from({ length: Math.round((to - from) / seconds) }, (_, i) => from + i * seconds)
 
@@ -62,16 +70,16 @@ const examples: Example[] = [
 const live = await onLoad()
 show(live.data)
 live.onChange(() => show(live.data))`,
-      lights: [calls, [3, 2, 2.44], [4, 4.55, 4.8]],
+      lights: [calls, [3, 1.8, 2.1], [4, 3.3, 3.6], [4, 4.8, 5.1]],
     },
     server: {
       code: `export async function onLoad() {
-  const rows = db.select().from(todos)
+  const rows = db.select().from(orders)
   return await rows.live()
 }`,
-      lights: [starts, [2, 1.55, 2.24], [2, 4.1, 4.35]],
+      lights: [starts, [2, 1.35, 1.6], [2, 2.85, 3.1], [2, 4.35, 4.6]],
     },
-    signals: travel(tasks.map(({ at }, i) => fromServer(at, i))),
+    signals: travel(orders.map(({ at }) => fromServer(at))),
   },
   {
     name: 'Rooms',
@@ -93,7 +101,7 @@ await me.publish({ text: 'Ship it!' })`,
 }`,
       lights: [starts, [3, 1.3, 1.5], [4, 1.5, 1.7]],
     },
-    signals: travel([fromServer(members.at, 0), fromServer(messages[0].at, 1), fromBrowser(messages[1].at, 2)]),
+    signals: travel([fromServer(members.at), fromServer(messages[0].at, 0.3), fromBrowser(messages[1].at, 0.7)]),
   },
   {
     name: 'Documents',
@@ -103,8 +111,8 @@ await me.publish({ text: 'Ship it!' })`,
 const { doc } = await onEdit()
 const text = doc.getText('notes')
 text.observe(() => show(text.toString()))
-text.insert(0, 'Launch notes\\n')`,
-      lights: [calls, [4, 2.1, 2.4], [5, 2.5, 2.9], [4, 3.1, 4.6]],
+text.insert(text.length, 'noon')`,
+      lights: [calls, [5, time.from, time.to], [4, day.from + TRAVEL, day.to + TRAVEL]],
     },
     server: {
       code: `export async function onEdit() {
@@ -116,9 +124,8 @@ text.insert(0, 'Launch notes\\n')`,
       lights: [starts, [2, 1.3, 1.5], [4, 1.5, 1.7]],
     },
     signals: travel([
-      fromBrowser(title.from, 0),
-      fromBrowser(title.to, 0),
-      ...every(0.3, line.from, line.to).map((at) => fromServer(at, 1)),
+      ...every(0.3, time.from, time.to).map((at) => fromBrowser(at, 0.75)),
+      ...every(0.3, day.from, day.to).map((at) => fromServer(at, 0.25)),
     ]),
   },
   {
@@ -138,7 +145,7 @@ for await (const word of text)
 }`,
       lights: [starts, ...words.map(({ at }): Light => [2, at - 0.22, at])],
     },
-    signals: travel(words.map(({ at }) => fromServer(at, 0))),
+    signals: travel(words.map(({ at }) => fromServer(at))),
   },
   {
     name: 'Channels',
@@ -148,7 +155,11 @@ for await (const word of text)
 const channel = await onTalk()
 record((data) => channel.sendBinary(data))
 channel.listenBinary(play)`,
-      lights: [calls, [3, speech[0].from, speech[0].to], [4, speech[1].from + TRAVEL, speech[1].to + TRAVEL]],
+      lights: [
+        calls,
+        ...yours.map(({ from, to }): Light => [3, from, to]),
+        ...answers.map(({ from, to }): Light => [4, from + TRAVEL, to + TRAVEL]),
+      ],
     },
     server: {
       code: `export async function onTalk() {
@@ -157,11 +168,15 @@ channel.listenBinary(play)`,
   speak((data) => channel.sendBinary(data))
   return channel.client
 }`,
-      lights: [starts, [2, speech[0].from + TRAVEL, speech[0].to + TRAVEL], [3, speech[1].from, speech[1].to]],
+      lights: [
+        starts,
+        ...yours.map(({ from, to }): Light => [2, from + TRAVEL, to + TRAVEL]),
+        ...answers.map(({ from, to }): Light => [3, from, to]),
+      ],
     },
     signals: travel([
-      ...every(0.25, speech[0].from, speech[0].to).map((at) => fromBrowser(at, 0)),
-      ...every(0.25, speech[1].from, speech[1].to).map((at) => fromServer(at, 1)),
+      ...yours.flatMap(({ from, to }) => every(0.25, from, to)).map((at) => fromBrowser(at, 0.25)),
+      ...answers.flatMap(({ from, to }) => every(0.25, from, to)).map((at) => fromServer(at, 0.75)),
     ]),
   },
   {
@@ -185,9 +200,6 @@ show(\`Saved \${name}\`)`,
 }`,
       lights: [starts, [2, upload.from, upload.to], [3, upload.saved - 0.2, upload.saved]],
     },
-    signals: travel([
-      ...every(0.3, upload.from, upload.to).map((at) => fromBrowser(at, 0)),
-      fromServer(upload.saved, 1),
-    ]),
+    signals: travel([...every(0.3, upload.from, upload.to).map((at) => fromBrowser(at)), fromServer(upload.saved)]),
   },
 ]
