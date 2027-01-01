@@ -9,6 +9,7 @@ import { Film } from './film/Film'
 import { Hero } from './hero/Hero'
 import { HowItWorks } from './how/HowItWorks'
 import { Comparison } from './sections/Comparison'
+import { Footer } from './sections/Footer'
 import { Screencasts } from './sections/Screencasts'
 import { Stack } from './sections/Stack'
 import './landing.css'
@@ -49,18 +50,7 @@ function Page() {
           <HowItWorks />
         </section>
         <Closing />
-        <p className="llms-txt">
-          For AI agents: <a href="/llms.txt">llms.txt</a> lists all pages of these docs.
-        </p>
-        <footer>
-          <span>Open source, MIT license</span>
-          <nav aria-label="Project">
-            <a href="/start">Docs</a>
-            <a href="https://github.com/telefunc/telefunc">GitHub</a>
-            <a href="https://discord.gg/VJKjMNMguV">Discord</a>
-            <a href="https://github.com/telefunc/telefunc/blob/main/CHANGELOG.md">Changelog</a>
-          </nav>
-        </footer>
+        <Footer />
       </Background>
     </div>
   )

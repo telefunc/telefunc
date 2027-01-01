@@ -1,0 +1,190 @@
+/* A still page: one size for every sentence, one weight for every name, one gap between same things */
+.v2 {
+  --section-gap: clamp(112px, 14vw, 200px);
+  --case-gap: clamp(72px, 9.5vw, 136px);
+  --sentence: clamp(17px, 1.4vw, 20px);
+  --below-heading: 32px;
+  --accent: #a67a00;
+}
+:root.dark .v2 {
+  --accent: var(--brand);
+}
+.landing.v2 section > h2 {
+  margin-bottom: var(--below-heading);
+}
+.landing.v2 section > h2:has(+ .v2-lead) {
+  margin-bottom: 12px;
+}
+.landing .v2-lead {
+  margin-bottom: var(--below-heading);
+}
+.v2 :is(.v2-lead, .v2-caption, .v2-more) {
+  font-size: var(--sentence);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.v2-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: clamp(56px, 6.4vh, 104px);
+  text-align: center;
+}
+.v2-title h1 {
+  font-size: clamp(36px, 6vw, 88px);
+  line-height: 1.04;
+  letter-spacing: -0.05em;
+}
+.landing .v2-title p {
+  margin-top: clamp(16px, 2vh, 24px);
+  font-size: clamp(17px, 1.7vw, 24px);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.landing .v2-start {
+  margin-top: clamp(24px, 3.4vh, 40px);
+  padding-inline: 28px;
+  border-radius: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 52px;
+  letter-spacing: -0.01em;
+  color: #fff;
+  background: var(--ink);
+}
+:root.dark .landing .v2-start {
+  color: var(--ink);
+  background: var(--brand);
+}
+.landing.v2 > .v2-title + section {
+  margin-top: clamp(64px, 7.5vh, 112px);
+}
+
+.v2-cases {
+  display: grid;
+  gap: var(--case-gap);
+}
+.v2-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 16px;
+}
+.v2-caption h3 {
+  font-size: inherit;
+}
+.v2-caption small {
+  margin-left: auto;
+  font-size: inherit;
+  color: var(--dp-color-muted);
+}
+.landing.v2 .v2-caption code {
+  padding: 0;
+  font-family: var(--dp-font-mono);
+  font-size: 0.85em;
+  letter-spacing: -0.02em;
+  background: none;
+}
+.landing .v2-more {
+  margin-top: 24px;
+}
+.v2-clip {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+}
+/* Above the picture, whose edges would cover it */
+.v2-clip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.v2-clip :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.v2-clip video {
+  opacity: 0;
+  transition: opacity 600ms ease-in-out;
+}
+
+.v2-code {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.v2-code pre {
+  container-type: inline-size;
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge);
+}
+/* The longest line has 45 characters, and always fits */
+.landing .v2-code pre > code {
+  padding-block: 24px;
+  font-family: var(--dp-font-mono);
+  font-size: min(16px, calc((100cqw - 40px) / 27.2));
+  line-height: 1.75;
+}
+.v2-code pre [data-line] {
+  padding-inline: min(28px, 5cqw);
+}
+
+/* Telefunc's column: its name in full strength, and its marks in the accent color */
+.landing.v2 .comparison tr > :nth-child(2) {
+  border-color: var(--edge);
+  color: var(--accent);
+  background: none;
+}
+.landing.v2 .comparison thead th:nth-child(2) {
+  color: var(--dp-color-heading);
+}
+.landing.v2 .comparison :is(thead th, td):not(:nth-child(2)) {
+  color: var(--dp-color-muted);
+}
+
+.v2-end {
+  text-align: center;
+}
+.landing .v2-end .next {
+  justify-content: center;
+  margin-top: 0;
+}
+.landing.v2 .llms-txt {
+  margin-top: var(--section-gap);
+}
+
+@media (max-width: 1000px) {
+  .v2-caption p {
+    order: 1;
+    width: 100%;
+  }
+}
+@media (max-width: 700px) {
+  .v2-code {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+  }
+  .v2-cases .v2-caption {
+    flex-direction: column;
+  }
+  .v2-cases .v2-caption :is(p, small) {
+    order: 0;
+    margin-left: 0;
+  }
+  .v2 :is(.v2-clip, .v2-code pre) {
+    border-radius: 12px;
+  }
+}

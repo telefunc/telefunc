@@ -1,0 +1,8 @@
+```ts ts-only hide-menu
+import { db } from './db'
+import { cards } from './schema'
+
+export async function onLoad() {
+  return await db.select().from(cards).live()
+}
+```
