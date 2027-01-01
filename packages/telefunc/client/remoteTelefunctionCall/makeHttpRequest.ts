@@ -5,7 +5,8 @@ import { describeAnswer, mimeTypeOf } from '../../wire-protocol/readAnswer.js'
 import { parseResponse, parseResult, readText } from '../../wire-protocol/values/client/response/parse.js'
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import type { LazyResponseTypes } from '../extensions.js'
-import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
+import { REFUSAL_MEDIA_TYPE } from '../../wire-protocol/refusal.js'
+import { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM } from '../../wire-protocol/wire/requestKind.js'
 import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
 import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
@@ -84,7 +85,7 @@ async function makeHttpRequest(callContext: {
     response = await callContext.abort.race(request)
   } catch (err) {
     if (callContext.abort.signal.aborted) throw err
-    throw new ConnectionError()
+    throw new ConnectionError(undefined, { cause: err })
   }
 
   const status = response.status
@@ -99,6 +100,13 @@ async function makeHttpRequest(callContext: {
     const call = formatTelefuncId(callContext)
     if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
     assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
+    if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
+      assertUsage(
+        false,
+        `The ${REQUEST_KIND_HEADER} header of ${call} is missing, invalid or conflicts with ${REQUEST_KIND_PARAM}. ` +
+          'Forward the request headers and URL unchanged, see https://telefunc.com/serve',
+      )
+    }
     const answer = `The answer to ${call} was ${describeAnswer(response)}`
     assertUsage(
       knownStatus,

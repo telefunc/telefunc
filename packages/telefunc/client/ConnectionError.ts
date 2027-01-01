@@ -13,8 +13,8 @@ class ConnectionError extends NetworkError {
    */
   readonly isConnectionError = true as const
 
-  constructor(message = 'No Server Connection') {
-    super(message, false)
+  constructor(message = 'No Server Connection', options?: { cause?: unknown }) {
+    super(message, false, options)
     this.name = 'ConnectionError'
   }
 }
