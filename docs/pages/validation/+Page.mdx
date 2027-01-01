@@ -1,6 +1,31 @@
 import { Link } from '@gemstack/docpress'
 
-When someone leaves a field empty or mistypes an email address, tell them what to fix. Check it in your telefunction and return the message:
+The browser can send anything. Telefunc checks it against your TypeScript types, so you don't write any checks for them:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+export async function onNewTodo(text: string) {
+  await db.todos.insert({ text }) // `text` is always a string
+}
+```
+
+```ts ts-only
+// TodoList.ts
+// Environment: client
+
+import { onNewTodo } from './TodoList.telefunc'
+
+// Your editor complains. Sent anyway, it throws and onNewTodo() never runs:
+await onNewTodo(42)
+```
+
+This works for all your types, such as `{ title: string; tags?: string[] }`. See <Link href="/shield#typescript-automatic">what is checked</Link>.
+
+## Your own rules{#add-rules-with-a-schema}
+
+An empty text is still a `string`. Check it in your function, and return what the user should do:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -22,11 +47,9 @@ const res = await onNewTodo(input.value)
 if (res?.error) showError(res.error)
 ```
 
-`text` is always a string, because Telefunc <Link href="/shield#typescript-automatic">checks your TypeScript types</Link> before it runs your function.
-
 ## A form with several fields{#one-message-for-each-field}
 
-Describe the fields with a [Zod](https://zod.dev) schema, and return one message for each:
+With many rules, a [Zod](https://zod.dev) schema is shorter than many `if`s. It gives you one message for each field:
 
 ```ts ts-only
 // SignUp.telefunc.ts
