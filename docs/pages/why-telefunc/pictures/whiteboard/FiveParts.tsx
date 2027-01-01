@@ -3,7 +3,7 @@ export type { Layout }
 
 import React, { type ReactNode } from 'react'
 import type { SceneProps } from '../../../../components/Picture/Parts'
-import { appear, pulse, returns, translate } from '../../../../components/Picture/motion'
+import { appear, returns, translate } from '../../../../components/Picture/motion'
 import { glide } from '../../../index/film/time'
 import { FunctionSign } from '../Parts'
 import { lit, MERGE, MERGED, type Part } from './story'
