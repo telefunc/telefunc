@@ -22,8 +22,7 @@ function failedOutdated(err: unknown, { text, adds }: AppStatement): boolean {
   return unknownName()
 }
 
-/** Whether a statement failed as its connection closed, which ended the transaction: postgres.js 3 crashes on one sent
- *  after. */
+/** Whether a statement failed as its connection closed, ending the transaction. */
 function closedConnection(err: unknown): boolean {
   const { severity, code, syscall } = fieldsOf(err)
   return severity === 'FATAL' || syscall !== undefined || code.startsWith('CONNECTION_')

@@ -7,7 +7,6 @@ import { assertUsage } from './assert.js'
 import type pg from 'pg'
 import type postgres from 'postgres'
 
-// The public type also accepts a postgres.js 3 client when built with 4's types.
 type Sql = { unsafe: (...args: never[]) => unknown; options: object }
 type Pool = { totalCount: number; connect: (...args: never[]) => unknown; options: object }
 type AppClient = Pool | Sql
@@ -137,7 +136,6 @@ function postgresJs(options: object): Clients {
       const { default: postgres } = await import('postgres')
       let max = POOL_SIZE
       let idle = 10
-      if (!('unref_sockets' in options)) idle = 0.01
       if (hooks) {
         max = 1
         idle = 0

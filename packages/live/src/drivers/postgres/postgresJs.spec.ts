@@ -332,37 +332,33 @@ it.each(['a reserved connection', 'a one-connection pool'])(
   },
 )
 
-// `sql.batch()` is postgres.js 4's own.
-it.runIf('batch' in postgres())(
-  'tells the rows a batch writes, gives its results, and undoes it whole when a query fails',
-  async () => {
-    const { url, stop } = await servedPGlite(
-      "create table t (id int primary key, x text); insert into t values (1, 'a'), (2, 'a')",
-    )
-    const sql = postgres(url, { max: 1, onnotice: () => {} })
-    livePostgresOf(sql, {})
-    const [written, other] = [
-      await liveRead(() => sql`select x from t where id = 1`),
-      await liveRead(() => sql`select x from t where id = 2`),
-    ]
-    const update = sql`update t set x = 'b' where id = ${1}`
-    const results = await sql.batch([update, sql`select x from t order by id`])
-    await settled()
-    expect([written.stale(), other.stale()]).toEqual([1, 0])
-    expect(results.map((rows) => [...rows])).toEqual([[], [{ x: 'b' }, { x: 'a' }]])
-    expect((await update).count).toBe(1)
+it('tells the rows a batch writes, gives its results, and undoes it whole when a query fails', async () => {
+  const { url, stop } = await servedPGlite(
+    "create table t (id int primary key, x text); insert into t values (1, 'a'), (2, 'a')",
+  )
+  const sql = postgres(url, { max: 1, onnotice: () => {} })
+  livePostgresOf(sql, {})
+  const [written, other] = [
+    await liveRead(() => sql`select x from t where id = 1`),
+    await liveRead(() => sql`select x from t where id = 2`),
+  ]
+  const update = sql`update t set x = 'b' where id = ${1}`
+  const results = await sql.batch([update, sql`select x from t order by id`])
+  await settled()
+  expect([written.stale(), other.stale()]).toEqual([1, 0])
+  expect(results.map((rows) => [...rows])).toEqual([[], [{ x: 'b' }, { x: 'a' }]])
+  expect((await update).count).toBe(1)
 
-    const undone = sql`update t set x = 'c' where id = 2`
-    const failing = sql.batch([undone, sql`insert into t values (1, 'dup')`])
-    await expect(failing).rejects.toMatchObject({ code: '23505', index: 1 })
-    await expect(undone).rejects.toMatchObject({ code: '23505', index: 1, skipped: true })
-    await settled()
-    expect(other.stale()).toBe(0)
-    expect([...(await sql`select x from t where id = 2`)]).toEqual([{ x: 'a' }])
-    await sql.end()
-    await stop()
-  },
-)
+  const undone = sql`update t set x = 'c' where id = 2`
+  const failing = sql.batch([undone, sql`insert into t values (1, 'dup')`])
+  await expect(failing).rejects.toMatchObject({ code: '23505', index: 1 })
+  await expect(undone).rejects.toMatchObject({ code: '23505', index: 1, skipped: true })
+  await settled()
+  expect(other.stale()).toBe(0)
+  expect([...(await sql`select x from t where id = 2`)]).toEqual([{ x: 'a' }])
+  await sql.end()
+  await stop()
+})
 
 it("tells what a transaction keeps after a value that can't be sent, which postgres.js 4 aborts it for", async () => {
   const { url, stop } = await servedPGlite(

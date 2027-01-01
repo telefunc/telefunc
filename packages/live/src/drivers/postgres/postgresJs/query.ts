@@ -10,27 +10,25 @@ import type { AppStatement, Failure } from '../../../engine/statement.js'
 import { takeHiddenFields, takeHiddenValues } from '../../hiddenColumns.js'
 import { closedConnection } from '../errors.js'
 import { asText, oursOn } from './ours.js'
-import type { Built, PostgresJs, Query, Result } from './postgresJs.js'
+import type { PostgresJs, Query, Result } from './postgresJs.js'
 
 /** The app's `query`, from when it ran until it is given to postgres.js by `send()`: the answer comes to us, as `taken`
  *  makes it, and `resolve()` and `reject()` give the app its own. */
 function held(query: Query) {
-  let [resolve, reject] = [query.resolve.bind(query), query.reject.bind(query)]
+  const resolve = query.resolve.bind(query)
+  const reject = query.reject.bind(query)
   return {
-    resolve: (result: Result | Result[]) => resolve(result),
+    resolve,
     reject: (err: unknown) => reject(err as Error),
     send<A extends Result | Result[], T>(taken: (answer: A) => T): Promise<T> {
       throwIfCancelled(query)
       const answer = new Promise<T>((resolveTaken, rejectTaken) => {
-        const take = (result: A) => resolveTaken(taken(result))
-        // On postgres.js 3 and 4.0, a cursor's iterator sets its own for each batch: the last ones get the answer.
-        Object.defineProperties(query, {
-          resolve: { configurable: true, get: () => take, set: (next: typeof resolve) => (resolve = next) },
-          reject: { configurable: true, get: () => rejectTaken, set: (next: typeof reject) => (reject = next) },
+        Object.assign(query, {
+          resolve: (result: A) => resolveTaken(taken(result)),
+          reject: rejectTaken,
         })
       })
-      if (query.run) query.run()
-      else query.handler(query)
+      query.run()
       return answer
     },
   }
@@ -83,9 +81,7 @@ function textOf(query: Query, sql: PostgresJs): Known | undefined {
 /** The text postgres.js builds of a template with helpers. */
 function textWithHelpers(query: Query, sql: PostgresJs): Known | undefined {
   try {
-    const built = builtBy(query, sql)
-    if (!built) return undefined
-    const { text, values, oids } = built
+    const { text, values, oids } = query.build()
     return { text, values, args: values.map((value, i) => sql.typed(value, oids[i])) }
   } catch {
     // It fails the same way once sent, which rejects the query.
@@ -93,26 +89,10 @@ function textWithHelpers(query: Query, sql: PostgresJs): Known | undefined {
   }
 }
 
-function builtBy(query: Query, sql: PostgresJs): Built | undefined {
-  // postgres.js 4.
-  if (query.build) return query.build()
-  // 3 builds a query on the connection it's sent on, and one nested in the `values` of another with it.
-  const { fetch_types: fetchesTypes, shared } = sql.options
-  // `sql.array()` needs the types the client's first connection fetches.
-  if (fetchesTypes && Object.keys(shared?.typeArrayMap ?? {}).length === 0) return undefined
-  const values: unknown[] = []
-  const oids: number[] = []
-  const inParentheses = sql([query]).build(' values ', values, oids, sql.options)
-  return { text: inParentheses.slice(1, -1), values, oids }
-}
-
 /** The text sent and its parameters; none when it couldn't be built. A batch's is that of its queries. */
 function builtOf(query: Query): { text: string; values: unknown[] } {
   if (query.parts) return { text: query.parts.map((part) => builtOf(part).text).join(';\n'), values: [] }
-  if (query.built) return query.built
-  // On postgres.js 4, reading `parameters` builds it.
-  if (query.string === undefined) return { text: '', values: [] }
-  return { text: query.string, values: query.parameters ?? [] }
+  return query.built ?? { text: '', values: [] }
 }
 
 /** `sql(identifier)`, `sql(rows)`, a nested `sql`…``: part of the text rather than a value. */

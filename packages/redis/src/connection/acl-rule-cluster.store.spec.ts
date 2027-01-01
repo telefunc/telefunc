@@ -46,12 +46,7 @@ async function asUserOf(store: Store, rule: string[]): Promise<{ nodes: Nodes; r
   return { nodes, rules }
 }
 
-/** What the nodes refused the user from the first connection on. The rule leaves out `+readonly`. Telefunc reads from
- *  primaries only (`scaleReads: 'master'`), and ioredis 5.10.1 and 6.0.0 hand a write to a replica's connection while
- *  they hold none to the slot's primary: in READONLY mode, the replica runs the write's script and refuses it, until
- *  ioredis reads the slots again (redis/ioredis#2274). Without the grant, the connection stays read-write and the
- *  replica answers MOVED, which ioredis follows to the primary. ioredis drops the refusal, which the replica's ACL log
- *  records once per connection, as it does READWRITE's after a failover. */
+/* Telefunc reads from primaries only. ioredis ignores refusals of READONLY and READWRITE. */
 async function refusedBesidesModes(nodes: Nodes): Promise<string[]> {
   const modes = new Set(['command readonly', 'command readwrite'])
   return (await refused(listed(nodes).map(({ admin }) => admin))).filter((entry) => !modes.has(entry))

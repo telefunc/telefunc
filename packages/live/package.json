@@ -117,6 +117,7 @@
     "@tanstack/query-core": ">=5.66.0",
     "drizzle-orm": ">=0.45.0",
     "kysely": ">=0.28.0",
+    "postgres": "^4.3.0",
     "telefunc": ">=0.4.3"
   },
   "devDependencies": {
@@ -140,8 +141,7 @@
     "libpg-query": "18.2.4",
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
-    "postgres": "4.3.0",
-    "postgres3": "npm:postgres@3.4.9",
+    "postgres": "4.4.0",
     "telefunc": "workspace:*",
     "typescript": "^7.0.2"
   },
@@ -159,6 +159,9 @@
       "optional": true
     },
     "kysely": {
+      "optional": true
+    },
+    "postgres": {
       "optional": true
     }
   }

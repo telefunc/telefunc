@@ -2,7 +2,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import pg from 'pg'
 import postgres from 'postgres'
-import postgres3 from 'postgres3'
 import { config } from 'telefunc'
 import { channel } from './Subscriptions.js'
 import { backend, pool, ready, stores } from '../test/stores.js'
@@ -75,24 +74,19 @@ for (const { host, version } of stores) {
       })
     })
 
-    const options = { host, username: 'postgres', password: 'test' }
-    for (const [name, count, client] of [
-      ['postgres.js 3', 1, () => postgres3({ ...options, transform: postgres3.camel })],
-      ['postgres.js 4', 600, () => postgres({ ...options, transform: postgres.camel })],
-    ] as const) {
-      it(`uses ${name} settings to deliver ${count} messages in order`, async () => {
-        const app = client()
-        const server = backend(app)
-        await app.end()
-        const route = { key: crypto.randomUUID(), kind: 'text' } as const
-        const seen: number[] = []
-        const sub = server.subscribe(route, { deliver: (_, info) => seen.push(info.seq) }, 'here')
-        const sent = await Promise.all(Array.from({ length: count }, (_, i) => server.publish(route, String(i))))
-        await vi.waitFor(() => expect(seen).toEqual(sent.map((result) => result.seq)), 5000)
-        expect(new Set(seen).size).toBe(count)
-        await sub.unsubscribe()
-      })
-    }
+    it('uses postgres.js settings to deliver 600 messages in order', async () => {
+      const count = 600
+      const app = postgres({ host, username: 'postgres', password: 'test', transform: postgres.camel })
+      const server = backend(app)
+      await app.end()
+      const route = { key: crypto.randomUUID(), kind: 'text' } as const
+      const seen: number[] = []
+      const sub = server.subscribe(route, { deliver: (_, info) => seen.push(info.seq) }, 'here')
+      const sent = await Promise.all(Array.from({ length: count }, (_, i) => server.publish(route, String(i))))
+      await vi.waitFor(() => expect(seen).toEqual(sent.map((result) => result.seq)), 5000)
+      expect(new Set(seen).size).toBe(count)
+      await sub.unsubscribe()
+    })
 
     it('delivers past the replay budget to a connected subscriber and bounds waiting sends', async () => {
       const app = pool(host)

@@ -29,7 +29,7 @@
   },
   "peerDependencies": {
     "@telefunc/room": "0.1.0",
-    "ioredis": "^5.10.1 || ^6",
+    "ioredis": "^6.2.0",
     "telefunc": ">=0.4.3"
   },
   "peerDependenciesMeta": {
@@ -40,7 +40,7 @@
   "devDependencies": {
     "@telefunc/room": "workspace:*",
     "@telefunc/yjs": "workspace:*",
-    "ioredis": "5.10.1",
+    "ioredis": "6.2.0",
     "telefunc": "workspace:*",
     "typescript": "^7.0.2",
     "yjs": "^13.6.33"
