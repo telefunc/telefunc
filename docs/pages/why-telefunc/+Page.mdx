@@ -9,7 +9,7 @@ import { yourServer } from './pictures/yourServer'
 
 <div className="lead">
 
-Your page calls a function on your server and gets a list. When the data changes, the list does too. Convex and Firestore do that with data in their database. Telefunc does it with yours.
+Your page calls a function on your server and gets a list of tasks. When someone adds one, everyone sees it. Convex and Firestore do that with data in their database. Telefunc does it with yours.
 
 </div>
 
@@ -24,13 +24,13 @@ Your page calls a function on your server and gets a list. When the data changes
 
 Say you want a whiteboard where people draw and talk. You could open the boards with tRPC, send the pointers over Socket.IO, sync the shapes with Hocuspocus and run LiveKit for the voices. Your agent then connects the page four times, and checks in four places who may come in.
 
-<Link href="/demos/whiteboard">Our whiteboard</Link> has one function, `onOpenBoard()`. It lets you in, and returns the board, the other people and where they point. Open it in two tabs and draw. We also tried voice in it, with five people talking: two more lines on the server, and about 200 in the browser to record and play it.
+<Link href="/demos/whiteboard">Our whiteboard</Link> has one function, `onOpenBoard()`. It lets you in, and returns the board, the other people and where they point. Open it in two tabs and draw. We also tried voice in it, with five pages sending sound at once: two more lines on the server, and about 200 in the browser to record and play it.
 
 ## Your server, your database
 
 <WithPicture picture={yourServer}>
 
-Your code writes to your Postgres or SQLite, through Prisma, Drizzle or Kysely. Every open page that shows the row changes with it.
+Your code writes to your Postgres or SQLite, through Prisma, Drizzle or Kysely. Every live list that shows the row changes with it, on every open page.
 
 Telefunc is a library in the app you have. You don't create an account, and your rows aren't copied to a second database. It's MIT-licensed, and there's no paid version.
 
@@ -40,9 +40,9 @@ Telefunc is a library in the app you have. You don't create an account, and your
 
 <WithPicture picture={lessToWrite}>
 
-A button that saves a todo takes 14 lines instead of 33, because there's no request, no schema and no route to write.
+A button that saves a todo takes 14 lines with Telefunc, and 33 with a Next.js route and Zod. There's no request, no schema and no route to write.
 
-And nobody has to think of the tunnel. Ben opens the board on a train, his phone loses the connection for twenty seconds, and when it's back, he sees everything the others drew meanwhile.
+Then Ben opens the board on a train, and his phone loses the connection for twenty seconds. When it's back, he sees everything the others drew meanwhile. Your agent didn't write a line for that.
 
 </WithPicture>
 
@@ -84,7 +84,7 @@ So Telefunc checks for you. Where your code says `text: string`, a `42` is turne
 
 **Ably** Realtime as a service. Your code sends each change to it, and your pages listen there. Choose it when you don't want to run that part yourself.
 
-**Socket.IO** Messages between your pages and your server. What a message means, and who may send it, is your code. Choose it when you want to write that part yourself.
+**Socket.IO** Messages between your pages and your server. Choose it when you want to define each message yourself, and who may send it.
 
 **LiveKit** Voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
 
