@@ -625,7 +625,10 @@ class Links {
       }
       sent = true
       const answering = send(carrier)
-      if (waited) this.pump(line)
+      if (waited) {
+        carrier.opening = 'done'
+        this.pump(line)
+      }
       const answer = await answering
       line.outage = null
       this.answerEntry(entry, answer)
@@ -661,7 +664,6 @@ class Links {
       throw new CallTimedOut(name)
     })
     if (line.carrier !== carrier) throw new CallNotSent(name, 'not connected')
-    carrier.opening = 'done'
     line.answeredAt = Date.now()
   }
 
