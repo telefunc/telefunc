@@ -18,8 +18,7 @@ type Catalog = {
 
 /** The app's `.telefunc.js` files, or `null` where no method finds them. */
 async function getFileCatalog(): Promise<Catalog | null> {
-  // Files can register themselves when @brillout/vite-plugin-server-entry can't find the build's entry
-  // (Vike with a custom server, or SvelteKit). See https://github.com/brillout/vite-plugin-server-entry#manual-import
+  // Files can register themselves when the bundler cannot find the server entry.
   return (await loadTelefuncFilesUsingBundler()) ?? loadTelefuncFilesUsingRegistration()
 }
 

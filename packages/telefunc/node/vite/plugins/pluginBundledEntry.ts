@@ -76,7 +76,6 @@ function pluginBundledEntry(): Plugin[] {
           if (hasNitroSsr && this.environment.name === 'nitro') {
             if (isDev) {
               // Use the page's runner even when an RPC arrives before the first render.
-              // https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-rsc#global-api
               dynamicImport = "globalThis.__VITE_ENVIRONMENT_RUNNER_IMPORT__.bind(null, 'ssr')"
             } else {
               // Skip the dev-only import so Nitro doesn't bundle the app twice.
