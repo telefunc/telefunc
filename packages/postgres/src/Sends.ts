@@ -97,7 +97,7 @@ class Sends {
       try {
         if (pending.length) await Promise.all(pending)
         const results = await this.publish(batch, first.reliable)
-        if (!results) continue
+        if (results === 'requeued') continue
         for (const [i, result] of results.entries()) batch[i]?.answer.resolve(result)
       } catch (error) {
         for (const item of batch) item.answer.reject(error)
@@ -107,7 +107,7 @@ class Sends {
     this.busy = false
   }
 
-  private async publish(batch: Waiting[], reliable: boolean): Promise<CommitResult[] | void> {
+  private async publish(batch: Waiting[], reliable: boolean): Promise<CommitResult[] | 'requeued'> {
     const { reconnectTimeout } = getBroadcastConfig()
     const number = String(++this.number)
     let unanswered: BackendError | undefined
@@ -138,7 +138,7 @@ class Sends {
           this.waiting.unshift(...batch)
           const left = this.expire(outage, error)
           if (left < Infinity) await sleep(Math.min(outage.nextDelay(), left))
-          return
+          return 'requeued'
         }
         this.expire(outage, error)
         // Postgres may have committed the statement. Only the same batch number can recover its answers.
