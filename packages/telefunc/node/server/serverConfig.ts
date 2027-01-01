@@ -92,7 +92,8 @@ type BroadcastConfigUser = {
    * Durable Object on Cloudflare, can be away and still receive every message it missed, as
    * far as `maxMemory` and `maxKeyMemory` allow. On Cloudflare, the Durable Object keeps
    * messages in memory, so a restart can close a room or channel that missed messages.
-   * Messages the server published meanwhile are sent then, too.
+   * Messages the server published meanwhile are sent then, too. Messages sent with
+   * `lossy: true` can be skipped.
    * Room calls wait up to `reconnectTimeout` for the store to come back.
    *
    * https://telefunc.com/broadcast-config
