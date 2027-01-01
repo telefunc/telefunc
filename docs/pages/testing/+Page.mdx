@@ -1,15 +1,18 @@
 import { Link } from '@gemstack/docpress'
-
-Call your telefunction in a test, as the user you choose.
+import { TodoFolder } from '../../components/TodoFolder'
 
 ## Test a signed-out request
+
+Use Vitest to check that <Link href="/authentication">`getSignedInUser()`</Link> stops a signed-out request.
 
 ```shell
 npm install --save-dev vitest
 ```
 
+Put the test next to `TodoList.telefunc.ts` in <TodoFolder />.
+
 ```ts ts-only
-// src/TodoList.telefunc.test.ts
+// TodoList.telefunc.test.ts
 // Environment: server
 
 import { provideTelefuncContext } from 'telefunc'
@@ -23,9 +26,48 @@ test('refuses someone who is signed out', async () => {
 ```
 
 ```shell
-npx vitest run src/TodoList.telefunc.test.ts
+npm exec -- vitest run TodoList.telefunc.test.ts
 ```
+
+Vitest reports one passing test.
 
 ## Test what needs a connection
 
-With [Playwright](https://playwright.dev), open the list in two tabs. Take one offline, add a to-do in the other, and check that it appears once the first tab is back online.
+Run your app with the <Link href="/realtime#3-watch-it-in-the-browser">live form</Link> and at least one to-do.
+
+Install [Playwright](https://playwright.dev) in a second terminal:
+
+```shell
+npm install --save-dev @playwright/test
+npm exec -- playwright install chromium
+```
+
+```ts ts-only
+// reconnect.spec.ts
+
+import { expect, test } from '@playwright/test'
+
+test('catches up after going offline', async ({ browser, page }) => {
+  const other = await browser.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('http://localhost:3000') // Your app's URL
+    await expect(tab.getByRole('button', { name: 'Delete' }).first()).toBeVisible()
+  }
+
+  await page.context().setOffline(true)
+  const text = `Buy milk ${Date.now()}`
+  await other.getByPlaceholder('What needs doing?').fill(text)
+  await other.getByRole('button', { name: 'Add' }).click()
+  await expect(other.getByText(text)).toBeVisible()
+  await expect(page.getByText(text)).toBeHidden()
+  await page.context().setOffline(false)
+  await expect(page.getByText(text)).toBeVisible()
+  await other.close()
+})
+```
+
+```shell
+npm exec -- playwright test reconnect.spec.ts
+```
+
+The test passes when the first page shows the new to-do without a reload.
