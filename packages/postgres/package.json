@@ -30,7 +30,7 @@
   "peerDependencies": {
     "@telefunc/room": "0.1.0",
     "telefunc": ">=0.4.3",
-    "pg": "^8",
+    "pg": "^8.23.1",
     "postgres": "^4.3.0"
   },
   "peerDependenciesMeta": {

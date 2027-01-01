@@ -114,9 +114,9 @@
   "peerDependencies": {
     "@prisma/orm-postgres": "^8.0.1",
     "@prisma/orm-sqlite": "~8.0.1-ea.0",
-    "@tanstack/query-core": ">=5.66.0",
-    "drizzle-orm": ">=0.45.0",
-    "kysely": ">=0.28.0",
+    "@tanstack/query-core": ">=5.101.0",
+    "drizzle-orm": ">=0.45.4",
+    "kysely": ">=0.29.8",
     "postgres": "^4.3.0",
     "telefunc": ">=0.4.3"
   },
@@ -132,7 +132,7 @@
     "@prisma/orm-target-postgres": "8.0.1",
     "@prisma/orm-target-sqlite": "8.0.1-ea.0",
     "@prisma/orm-toolchain": "8.0.1",
-    "@tanstack/query-core": "^5.66.0",
+    "@tanstack/query-core": "^5.101.0",
     "@types/node": "^24.0.4",
     "@types/pg": "8.20.4",
     "@types/pg-cursor": "2.7.2",

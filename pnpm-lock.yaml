@@ -43,7 +43,7 @@ importers:
     dependencies:
       '@gemstack/docpress':
         specifier: 0.17.9-commit-644d24e
-        version: 0.17.9-commit-644d24e(@algolia/client-search@5.31.0)(@types/react@19.2.14)(@vitejs/plugin-react@5.2.0(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rollup@4.44.0)(search-insights@2.17.3)(typescript@7.0.2)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.17.9-commit-644d24e(@algolia/client-search@5.31.0)(@types/react@19.2.14)(@vitejs/plugin-react@5.2.0(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rollup@4.44.0)(search-insights@2.17.3)(typescript@7.0.2)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       '@types/react':
         specifier: ^19.2.14
         version: 19.2.14
@@ -70,7 +70,7 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -94,7 +94,7 @@ importers:
         version: 19.2.3(@types/react@19.2.14)
       '@vikejs/express':
         specifier: ^0.4.1
-        version: 0.4.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(express@5.1.0)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(express@5.1.0)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
@@ -108,14 +108,14 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0
       react:
-        specifier: ^19.2.4
-        version: 19.2.4
+        specifier: ^19.3.1
+        version: 19.3.1
       react-dom:
-        specifier: ^19.2.4
-        version: 19.2.4(react@19.2.4)
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       react-streaming:
-        specifier: ^0.4.17
-        version: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        specifier: ^0.4.29
+        version: 0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       telefunc:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
@@ -127,7 +127,7 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -518,14 +518,14 @@ importers:
         specifier: ^4.17.2
         version: 4.17.2
       react:
-        specifier: ^19.2.4
-        version: 19.2.4
+        specifier: ^19.3.1
+        version: 19.3.1
       react-dom:
-        specifier: ^19.2.4
-        version: 19.2.4(react@19.2.4)
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       react-streaming:
-        specifier: ^0.4.17
-        version: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+        specifier: ^0.4.29
+        version: 0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       telefunc:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
@@ -534,7 +534,7 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -594,7 +594,7 @@ importers:
         version: 0.7.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       '@vikejs/hono':
         specifier: ^0.4.1
-        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
@@ -615,10 +615,10 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vike-react:
         specifier: ^0.6.21
-        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -717,7 +717,7 @@ importers:
         specifier: 8.0.1
         version: 8.0.1(@prisma/cli-engine@0.12.5(@prisma/management-api-sdk@1.128.0))(@prisma/orm-framework@8.0.1(typescript@7.1.2))(typescript@7.1.2)
       '@tanstack/query-core':
-        specifier: ^5.66.0
+        specifier: ^5.101.0
         version: 5.101.0
       '@types/node':
         specifier: ^24.0.4
@@ -882,16 +882,16 @@ importers:
         version: 4.10.4
       next:
         specifier: ^16.5.3
-        version: 16.5.3(@types/node@24.0.10)(react-dom@19.3.1(react@19.2.4))(react@19.2.4)(sass@1.51.0)
+        version: 16.5.3(@types/node@24.0.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.51.0)
       react:
-        specifier: ^19.2.4
-        version: 19.2.4
+        specifier: ^19.3.1
+        version: 19.3.1
       react-streaming:
-        specifier: ^0.4.17
-        version: 0.4.17(react-dom@19.3.1(react@19.2.4))(react@19.2.4)
+        specifier: ^0.4.29
+        version: 0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
-        specifier: ^8.0.16
-        version: 8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
+        specifier: ^8.4.6
+        version: 8.4.6(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
 
   packages/yjs:
     dependencies:
@@ -922,7 +922,7 @@ importers:
         version: link:../../packages/room
       '@vikejs/hono':
         specifier: ^0.4.1
-        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       hono:
         specifier: ^4.13.13
         version: 4.13.27
@@ -937,10 +937,10 @@ importers:
         version: link:../../packages/telefunc
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vike-react:
         specifier: ^0.6.21
-        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: ^1.72.4
@@ -1138,7 +1138,7 @@ importers:
         version: 19.2.3(@types/react@19.2.14)
       '@vikejs/hono':
         specifier: ^0.4.1
-        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
@@ -1174,13 +1174,13 @@ importers:
         version: 7.1.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vike-react:
         specifier: ^0.6.21
-        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       vike-react-query:
         specifier: 0.1.14
-        version: 0.1.14(@tanstack/react-query@5.101.0(react@19.2.4))(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react@19.2.4)(vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))))(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.1.14(@tanstack/react-query@5.101.0(react@19.2.4))(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react@19.2.4)(vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))))(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       vite:
         specifier: ^8.0.16
         version: 8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -1195,7 +1195,7 @@ importers:
         version: 19.2.3(@types/react@19.2.14)
       '@vikejs/hono':
         specifier: ^0.4.1
-        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
@@ -1216,10 +1216,10 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vike-react:
         specifier: ^0.6.21
-        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -1270,7 +1270,7 @@ importers:
         version: 0.7.3(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       '@vikejs/hono':
         specifier: ^0.4.1
-        version: 0.4.4(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.4.4(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
@@ -1300,10 +1300,10 @@ importers:
         version: 7.0.2
       vike:
         specifier: ^0.4.268
-        version: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+        version: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vike-react:
         specifier: ^0.6.21
-        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+        version: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
       vite:
         specifier: ^8.0.16
         version: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
@@ -1732,9 +1732,6 @@ packages:
 
   '@brillout/import@0.2.7':
     resolution: {integrity: sha512-+7vSZCAKO1GJXPjK0P+QKICCF05Qgyu0fiHUGH1oL6pop8KexYw3EtAyJJojifpXIpNcOuxBcoYJwzPc5vOCwQ==}
-
-  '@brillout/json-serializer@0.5.22':
-    resolution: {integrity: sha512-jzcOqcbysKICCeZNlwa755tffF+HfMj8G+ZSuvHe06aCpp4xQiU2D91RHFUeJpF0/RNyfa5uWZ0pRuvFoeoqow==}
 
   '@brillout/json-serializer@0.5.27':
     resolution: {integrity: sha512-D+Pc40tS6mme3dtlQzOD+nqP+yAWHQ+KX7gcJJ3DRs02pbqBh/6FBk/OWkLuNyaI0rgedh4KYla/xCSg0jArEw==}
@@ -8664,8 +8661,8 @@ packages:
       '@types/react':
         optional: true
 
-  react-streaming@0.4.17:
-    resolution: {integrity: sha512-FgY2BSqqgpLv0Gw5wrX3kPZttBW50vSHFZCirFbgz8AT6lZHFjhOqlhP+x7zdzAv57aD9gclAYCnTafobOJEJw==}
+  react-streaming@0.4.29:
+    resolution: {integrity: sha512-ZuN2go+1z6NCrA116O7j9gU4hCi2eBX2VgB3MtENQb5c8RrURgZbKwHm447GIvRz8z+/u1Y3TZkJeRrLq27dSw==}
     peerDependencies:
       react: '>=19'
       react-dom: '>=19'
@@ -10346,8 +10343,6 @@ snapshots:
 
   '@brillout/import@0.2.7': {}
 
-  '@brillout/json-serializer@0.5.22': {}
-
   '@brillout/json-serializer@0.5.27': {}
 
   '@brillout/part-regex@0.1.4': {}
@@ -11113,7 +11108,7 @@ snapshots:
 
   '@fontsource-variable/jetbrains-mono@6.0.2': {}
 
-  '@gemstack/docpress@0.17.9-commit-644d24e(@algolia/client-search@5.31.0)(@types/react@19.2.14)(@vitejs/plugin-react@5.2.0(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rollup@4.44.0)(search-insights@2.17.3)(typescript@7.0.2)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))':
+  '@gemstack/docpress@0.17.9-commit-644d24e(@algolia/client-search@5.31.0)(@types/react@19.2.14)(@vitejs/plugin-react@5.2.0(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rollup@4.44.0)(search-insights@2.17.3)(typescript@7.0.2)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))':
     dependencies:
       '@brillout/picocolors': 1.0.31
       '@brillout/shiki-transformers': 4.0.2
@@ -11135,7 +11130,7 @@ snapshots:
       shiki: 1.2.0
       typescript: 7.0.2
       unist-util-visit: 5.0.0
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
       vite: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@algolia/client-search'
@@ -13921,11 +13916,11 @@ snapshots:
       - rollup
       - supports-color
 
-  '@vikejs/express@0.4.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(express@5.1.0)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
+  '@vikejs/express@0.4.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(express@5.1.0)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
     dependencies:
       '@universal-middleware/express': 0.6.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       express: 5.1.0
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
       - '@hattip/core'
@@ -13937,11 +13932,11 @@ snapshots:
       - hono
       - srvx
 
-  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
+  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
     dependencies:
       '@universal-middleware/hono': 0.6.3(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       hono: 4.13.27
-      vike: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
       - '@hattip/core'
@@ -13952,11 +13947,11 @@ snapshots:
       - h3
       - srvx
 
-  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
+  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
     dependencies:
       '@universal-middleware/hono': 0.6.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       hono: 4.13.27
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
       - '@hattip/core'
@@ -13967,11 +13962,11 @@ snapshots:
       - h3
       - srvx
 
-  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
+  '@vikejs/hono@0.4.4(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))':
     dependencies:
       '@universal-middleware/hono': 0.6.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
       hono: 4.13.27
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
       - '@hattip/core'
@@ -15220,8 +15215,8 @@ snapshots:
       '@typescript-eslint/parser': 8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3)
       eslint: 9.28.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-import-resolver-typescript: 3.8.7(eslint-plugin-import@2.31.0)(eslint@9.28.0(jiti@2.7.0))
-      eslint-plugin-import: 2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0))
+      eslint-plugin-import: 2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.28.0(jiti@2.7.0))
       eslint-plugin-react: 7.37.4(eslint@9.28.0(jiti@2.7.0))
       eslint-plugin-react-hooks: 5.2.0(eslint@9.28.0(jiti@2.7.0))
@@ -15240,7 +15235,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0)(eslint@9.28.0(jiti@2.7.0)):
+  eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)):
     dependencies:
       '@nolyfill/is-core-module': 1.0.39
       debug: 4.4.3
@@ -15251,22 +15246,22 @@ snapshots:
       stable-hash: 0.0.4
       tinyglobby: 0.2.17
     optionalDependencies:
-      eslint-plugin-import: 2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0))
+      eslint-plugin-import: 2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.12.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0)):
+  eslint-module-utils@2.12.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
       '@typescript-eslint/parser': 8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3)
       eslint: 9.28.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-import-resolver-typescript: 3.8.7(eslint-plugin-import@2.31.0)(eslint@9.28.0(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
-  eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0)):
+  eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)):
     dependencies:
       '@rtsao/scc': 1.1.0
       array-includes: 3.1.8
@@ -15277,7 +15272,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 9.28.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.9
-      eslint-module-utils: 2.12.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.8.7)(eslint@9.28.0(jiti@2.7.0))
+      eslint-module-utils: 2.12.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.9)(eslint-import-resolver-typescript@3.8.7(eslint-plugin-import@2.31.0(@typescript-eslint/parser@8.26.1(eslint@9.28.0(jiti@2.7.0))(typescript@6.0.3))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0)))(eslint@9.28.0(jiti@2.7.0))
       hasown: 2.0.2
       is-core-module: 2.16.1
       is-glob: 4.0.3
@@ -17058,7 +17053,7 @@ snapshots:
       - '@types/node'
       - babel-plugin-macros
 
-  next@16.5.3(@types/node@24.0.10)(react-dom@19.3.1(react@19.2.4))(react@19.2.4)(sass@1.51.0):
+  next@16.5.3(@types/node@24.0.10)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.51.0):
     dependencies:
       '@next/env': 16.5.3
       '@next/safe-image-optimization': 0.0.5
@@ -17066,9 +17061,9 @@ snapshots:
       baseline-browser-mapping: 2.10.37
       caniuse-lite: 1.0.30001799
       postcss: 8.5.23
-      react: 19.2.4
-      react-dom: 19.3.1(react@19.2.4)
-      styled-jsx: 5.1.6(react@19.2.4)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      styled-jsx: 5.1.6(react@19.3.1)
     optionalDependencies:
       '@next/swc-darwin-arm64': 16.5.3
       '@next/swc-darwin-x64': 16.5.3
@@ -17571,11 +17566,6 @@ snapshots:
       react: 19.2.4
       scheduler: 0.27.0
 
-  react-dom@19.3.1(react@19.2.4):
-    dependencies:
-      react: 19.2.4
-      scheduler: 0.28.0
-
   react-dom@19.3.1(react@19.3.1):
     dependencies:
       react: 19.3.1
@@ -17616,23 +17606,23 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
-  react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
+  react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
     dependencies:
-      '@brillout/import': 0.2.6
-      '@brillout/json-serializer': 0.5.22
-      '@brillout/picocolors': 1.0.30
+      '@brillout/import': 0.2.7
+      '@brillout/json-serializer': 0.5.27
+      '@brillout/picocolors': 1.0.31
       isbot-fast: 1.2.0
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
 
-  react-streaming@0.4.17(react-dom@19.3.1(react@19.2.4))(react@19.2.4):
+  react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      '@brillout/import': 0.2.6
-      '@brillout/json-serializer': 0.5.22
-      '@brillout/picocolors': 1.0.30
+      '@brillout/import': 0.2.7
+      '@brillout/json-serializer': 0.5.27
+      '@brillout/picocolors': 1.0.31
       isbot-fast: 1.2.0
-      react: 19.2.4
-      react-dom: 19.3.1(react@19.2.4)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   react-style-singleton@2.2.3(@types/react@19.3.4)(react@19.3.1):
     dependencies:
@@ -18312,6 +18302,11 @@ snapshots:
       client-only: 0.0.1
       react: 19.2.4
 
+  styled-jsx@5.1.6(react@19.3.1):
+    dependencies:
+      client-only: 0.0.1
+      react: 19.3.1
+
   stylis@4.4.0: {}
 
   sucrase@3.35.1:
@@ -18730,38 +18725,38 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.2
 
-  vike-react-query@0.1.14(@tanstack/react-query@5.101.0(react@19.2.4))(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react@19.2.4)(vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))))(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
+  vike-react-query@0.1.14(@tanstack/react-query@5.101.0(react@19.2.4))(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react@19.2.4)(vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))))(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
     dependencies:
       '@brillout/json-serializer': 0.5.27
       '@tanstack/react-query': 5.101.0(react@19.2.4)
       react: 19.2.4
       react-error-boundary: 4.1.2(react@19.2.4)
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
-      vike-react: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      vike-react: 0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)))
 
-  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
+  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
     dependencies:
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      vike: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      vike: 0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
 
-  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
+  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
     dependencies:
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
 
-  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
+  vike-react@0.6.21(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))):
     dependencies:
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      vike: 0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
 
-  vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
+  vike@0.4.271(@cloudflare/workers-types@5.20261203.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
     dependencies:
       '@babel/core': 7.29.0
       '@babel/types': 7.29.0
@@ -18786,7 +18781,7 @@ snapshots:
       tinyglobby: 0.2.17
       vite-plugin-wrapper: 0.1.1(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     optionalDependencies:
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       vite: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
@@ -18800,46 +18795,7 @@ snapshots:
       - srvx
       - supports-color
 
-  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
-    dependencies:
-      '@babel/core': 7.29.0
-      '@babel/types': 7.29.0
-      '@brillout/import': 0.2.6
-      '@brillout/json-serializer': 0.5.27
-      '@brillout/picocolors': 1.0.31
-      '@brillout/vite-plugin-server-entry': 0.7.24
-      '@universal-deploy/store': 0.3.0(srvx@1.0.10)
-      '@universal-deploy/vite': 0.2.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
-      '@universal-middleware/core': 0.7.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
-      '@universal-middleware/node': 0.2.9(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
-      cac: 6.7.14
-      convert-route: 2.0.0
-      es-module-lexer: 1.7.0
-      json5: 2.2.3
-      magic-string: 1.5.1
-      picomatch: 4.0.7
-      rolldown: 1.0.3
-      semver: 7.8.6
-      sirv: 3.0.2
-      source-map-support: 0.5.21
-      tinyglobby: 0.2.17
-      vite-plugin-wrapper: 0.1.1(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
-    optionalDependencies:
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
-      vite: 8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
-    transitivePeerDependencies:
-      - '@cloudflare/workers-types'
-      - '@hattip/core'
-      - '@types/express'
-      - '@webroute/route'
-      - elysia
-      - fastify
-      - h3
-      - hono
-      - srvx
-      - supports-color
-
-  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
+  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
     dependencies:
       '@babel/core': 7.29.0
       '@babel/types': 7.29.0
@@ -18864,7 +18820,7 @@ snapshots:
       tinyglobby: 0.2.17
       vite-plugin-wrapper: 0.1.1(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     optionalDependencies:
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       vite: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
@@ -18878,7 +18834,7 @@ snapshots:
       - srvx
       - supports-color
 
-  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
+  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(srvx@1.0.10)(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
     dependencies:
       '@babel/core': 7.29.0
       '@babel/types': 7.29.0
@@ -18903,8 +18859,86 @@ snapshots:
       tinyglobby: 0.2.17
       vite-plugin-wrapper: 0.1.1(vite@8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
     optionalDependencies:
-      react-streaming: 0.4.17(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      react-streaming: 0.4.29(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       vite: 8.4.6(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
+    transitivePeerDependencies:
+      - '@cloudflare/workers-types'
+      - '@hattip/core'
+      - '@types/express'
+      - '@webroute/route'
+      - elysia
+      - fastify
+      - h3
+      - hono
+      - srvx
+      - supports-color
+
+  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
+    dependencies:
+      '@babel/core': 7.29.0
+      '@babel/types': 7.29.0
+      '@brillout/import': 0.2.6
+      '@brillout/json-serializer': 0.5.27
+      '@brillout/picocolors': 1.0.31
+      '@brillout/vite-plugin-server-entry': 0.7.24
+      '@universal-deploy/store': 0.3.0(srvx@1.0.10)
+      '@universal-deploy/vite': 0.2.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      '@universal-middleware/core': 0.7.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
+      '@universal-middleware/node': 0.2.9(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
+      cac: 6.7.14
+      convert-route: 2.0.0
+      es-module-lexer: 1.7.0
+      json5: 2.2.3
+      magic-string: 1.5.1
+      picomatch: 4.0.7
+      rolldown: 1.0.3
+      semver: 7.8.6
+      sirv: 3.0.2
+      source-map-support: 0.5.21
+      tinyglobby: 0.2.17
+      vite-plugin-wrapper: 0.1.1(vite@8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+    optionalDependencies:
+      react-streaming: 0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      vite: 8.0.16(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
+    transitivePeerDependencies:
+      - '@cloudflare/workers-types'
+      - '@hattip/core'
+      - '@types/express'
+      - '@webroute/route'
+      - elysia
+      - fastify
+      - h3
+      - hono
+      - srvx
+      - supports-color
+
+  vike@0.4.271(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(react-streaming@0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)):
+    dependencies:
+      '@babel/core': 7.29.0
+      '@babel/types': 7.29.0
+      '@brillout/import': 0.2.6
+      '@brillout/json-serializer': 0.5.27
+      '@brillout/picocolors': 1.0.31
+      '@brillout/vite-plugin-server-entry': 0.7.24
+      '@universal-deploy/store': 0.3.0(srvx@1.0.10)
+      '@universal-deploy/vite': 0.2.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+      '@universal-middleware/core': 0.7.3(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
+      '@universal-middleware/node': 0.2.9(@cloudflare/workers-types@5.20261223.1)(@types/express@5.0.3)(hono@4.13.27)(srvx@1.0.10)
+      cac: 6.7.14
+      convert-route: 2.0.0
+      es-module-lexer: 1.7.0
+      json5: 2.2.3
+      magic-string: 1.5.1
+      picomatch: 4.0.7
+      rolldown: 1.0.3
+      semver: 7.8.6
+      sirv: 3.0.2
+      source-map-support: 0.5.21
+      tinyglobby: 0.2.17
+      vite-plugin-wrapper: 0.1.1(vite@8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1))
+    optionalDependencies:
+      react-streaming: 0.4.29(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      vite: 8.0.16(@types/node@26.1.2)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1)
     transitivePeerDependencies:
       - '@cloudflare/workers-types'
       - '@hattip/core'
@@ -19001,6 +19035,22 @@ snapshots:
       esbuild: 0.28.2
       fsevents: 2.3.3
       jiti: 2.7.0
+      sass: 1.51.0
+      yaml: 2.9.1
+
+  vite@8.4.6(@types/node@24.0.10)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.51.0)(yaml@2.9.1):
+    dependencies:
+      lightningcss: 1.33.0
+      picomatch: 4.0.7
+      postcss: 8.5.35
+      rolldown: 1.6.0
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 24.0.10
+      esbuild: 0.28.2
+      fsevents: 2.3.3
+      jiti: 2.7.0
+      napi-windows-process-start-time: 0.1.0
       sass: 1.51.0
       yaml: 2.9.1
 
