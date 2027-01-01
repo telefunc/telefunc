@@ -322,7 +322,8 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     telefuncLink(): LinkEnd {
       return new LinkEnd((frame) => {
-        switch (frame.kind) {
+        const { kind } = frame
+        switch (kind) {
           case 'publish':
             return broadcast.publishToSubscribers(
               {
@@ -341,6 +342,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           case 'call':
             return this.telefuncDurableObjectCall(frame.extension, frame.method, frame.args)
         }
+        throw new Error(`Unknown frame "${kind}". Use the same Telefunc version on all Durable Objects.`)
       })
     }
 
