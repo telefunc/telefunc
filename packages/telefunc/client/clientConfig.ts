@@ -120,6 +120,7 @@ function getClientExtensionTypes() {
   }
 }
 
+// slopzero-ignore deleted-invariant: it checked `config.httpHeaders`, which is gone
 function applyUserConfig(prop: string | symbol, val: unknown) {
   if (typeof prop !== 'string') return
 
