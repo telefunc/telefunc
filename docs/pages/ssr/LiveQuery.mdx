@@ -32,8 +32,6 @@ npm install @tanstack/vue-query @peterbud/nuxt-query
 import { telefunc } from 'telefunc/vite'
 
 export default defineNuxtConfig({
-  compatibilityDate: '2025-07-15',
-  devtools: { enabled: true },
   modules: ['@peterbud/nuxt-query'], // [!code ++]
   vite: { plugins: [telefunc()] },
 })
@@ -390,16 +388,12 @@ npm install @tanstack/angular-query
 ```ts ts-only
 // src/app/app.config.ts
 
-import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core'
-import { provideRouter } from '@angular/router'
-import { routes } from './app.routes'
+import type { ApplicationConfig } from '@angular/core'
 import { provideClientHydration } from '@angular/platform-browser'
 import { provideTanStackQuery, QueryClient } from '@tanstack/angular-query' // [!code ++]
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    provideBrowserGlobalErrorListeners(),
-    provideRouter(routes),
     provideClientHydration(),
     provideTanStackQuery(() => new QueryClient()), // [!code ++]
   ],
@@ -446,21 +440,13 @@ npm install @tanstack/angular-query
 ```ts ts-only
 // src/app/app.config.ts
 
-import { provideHttpClient } from '@angular/common/http'
-import {
-  ApplicationConfig,
-  provideBrowserGlobalErrorListeners,
-} from '@angular/core'
-import { provideClientHydration, withEventReplay } from '@angular/platform-browser'
-import { provideFileRouter } from '@analogjs/router'
+import type { ApplicationConfig } from '@angular/core'
+import { provideClientHydration } from '@angular/platform-browser'
 import { provideTanStackQuery, QueryClient } from '@tanstack/angular-query' // [!code ++]
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    provideBrowserGlobalErrorListeners(),
-    provideFileRouter(),
-    provideHttpClient(),
-    provideClientHydration(withEventReplay()),
+    provideClientHydration(),
     provideTanStackQuery(() => new QueryClient()), // [!code ++]
   ],
 }

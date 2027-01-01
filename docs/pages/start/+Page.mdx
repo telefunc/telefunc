@@ -117,16 +117,7 @@ import type { NextConfig } from 'next'
 import withTelefunc from 'telefunc/next' // [!code ++]
 
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    rules: {
-      '*.css': {
-        loaders: ['@tailwindcss/turbopack'],
-        as: '*.css',
-      },
-    },
-  },
+  // Your settings stay here
 }
 
 export default withTelefunc(nextConfig) // [!code ++]
@@ -157,17 +148,14 @@ npm install telefunc
 ```ts
 // vite.config.ts
 
-import { defineConfig } from 'vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
-import viteReact from '@vitejs/plugin-react'
+import react from '@vitejs/plugin-react'
 import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
 
-const config = defineConfig({
-  resolve: { tsconfigPaths: true },
-  plugins: [tanstackStart(), viteReact(), telefunc()], // [!code ++]
+export default defineConfig({
+  plugins: [tanstackStart(), react(), telefunc()], // [!code ++]
 })
-
-export default config
 ```
 
 ```ts
@@ -200,14 +188,12 @@ npm install telefunc
 
 import { reactRouter } from '@react-router/dev/vite'
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig } from 'vite'
 import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [tailwindcss(), reactRouter(), telefunc()], // [!code ++]
-  resolve: {
-    tsconfigPaths: true,
-  },
+  resolve: { tsconfigPaths: true },
 })
 ```
 
@@ -250,22 +236,11 @@ npm install telefunc
 
 import adapter from '@sveltejs/adapter-auto'
 import { sveltekit } from '@sveltejs/kit/vite'
-import { defineConfig } from 'vite'
 import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [
-    sveltekit({
-      compilerOptions: {
-        runes: ({ filename }) => {
-          if (filename.split(/[/\\]/).includes('node_modules')) return undefined
-          return true
-        },
-      },
-      adapter: adapter(),
-    }),
-    telefunc(), // [!code ++]
-  ],
+  plugins: [sveltekit({ adapter: adapter() }), telefunc()], // [!code ++]
 })
 ```
 
@@ -296,9 +271,9 @@ npm install telefunc
 import { telefunc } from 'telefunc/vite' // [!code ++]
 
 export default defineNuxtConfig({
-  compatibilityDate: '2025-07-15',
-  devtools: { enabled: true },
-  vite: { plugins: [telefunc()] }, // [!code ++]
+  vite: {
+    plugins: [telefunc()], // [!code ++]
+  },
 })
 ```
 
@@ -324,35 +299,21 @@ npm install telefunc
 ```ts
 // vite.config.ts
 
-import { fileRoutes } from 'filesystem-routing/vite'
-import { defineConfig } from 'vitest/config'
 import solid from '@solidjs/vite-plugin'
+import { fileRoutes } from 'filesystem-routing/vite'
 import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [
     solid({
-      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code ++]
       ssr: true,
+      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code ++]
       extensions: ['.jsx', '.tsx'],
-      diagnostics: true,
     }),
     fileRoutes({ types: true }),
     telefunc(), // [!code ++]
   ],
-  server: {
-    port: 3000,
-  },
-  test: {
-    environment: 'jsdom',
-    globals: false,
-    setupFiles: ['./vitest-setup.ts'],
-    isolate: false,
-  },
-  build: {
-    target: 'esnext',
-    assetsInlineLimit: 0,
-  },
 })
 ```
 
@@ -455,35 +416,15 @@ npm install telefunc
 ```ts ts-only
 // vite.config.ts
 
-/// <reference types="vitest" />
-
-import { defineConfig } from 'vite'
 import analog from '@analogjs/platform'
 import angular from '@analogjs/vite-plugin-angular'
 import nitro from '@analogjs/vite-plugin-nitro'
 import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
 
-export default defineConfig(({ mode }) => ({
-  build: {
-    target: ['es2020'],
-  },
-  resolve: {
-    mainFields: ['module'],
-  },
-  plugins: [
-    telefunc(), // [!code ++]
-    analog(),
-    angular(),
-    nitro(),
-  ],
-  test: {
-    globals: true,
-    environment: 'jsdom',
-    setupFiles: ['src/test-setup.ts'],
-    include: ['**/*.spec.ts'],
-    reporters: ['default'],
-  },
-}))
+export default defineConfig({
+  plugins: [telefunc(), analog(), angular(), nitro()], // [!code ++]
+})
 ```
 
 ```ts ts-only

@@ -18,18 +18,13 @@ npm install vike-react-query @tanstack/react-query
 ```ts ts-only
 // pages/+config.ts
 
-import type { Config } from 'vike/types'
 import vikeReact from 'vike-react/config'
 import vikeReactQuery from 'vike-react-query/config' // [!code ++]
+import type { Config } from 'vike/types'
 
-const config: Config = {
-  title: 'My Vike App',
-  description: 'Demo showcasing Vike',
-
+export default {
   extends: [vikeReact, vikeReactQuery], // [!code ++]
-}
-
-export default config
+} satisfies Config
 ```
 
 </OnlyIn>
@@ -45,27 +40,15 @@ npm install @tanstack/react-query @tanstack/react-router-ssr-query
 ```tsx ts-only
 // src/router.tsx
 
-import { createRouter as createTanStackRouter } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query' // [!code ++]
+import { createRouter } from '@tanstack/react-router'
 import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query' // [!code ++]
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
-  const router = createTanStackRouter({
-    routeTree,
-    scrollRestoration: true,
-    defaultPreload: 'intent',
-    defaultPreloadStaleTime: 0,
-  })
-
+  const router = createRouter({ routeTree })
   setupRouterSsrQueryIntegration({ router, queryClient: new QueryClient() }) // [!code ++]
   return router
-}
-
-declare module '@tanstack/react-router' {
-  interface Register {
-    router: ReturnType<typeof getRouter>
-  }
 }
 ```
 
@@ -81,7 +64,7 @@ Let Angular render your pages on each visit:
 import { RenderMode, type ServerRoute } from '@angular/ssr'
 
 export const serverRoutes: ServerRoute[] = [
-  { path: '**', renderMode: RenderMode.Server }, // [!code highlight]
+  { path: '**', renderMode: RenderMode.Server }, // [!code ++]
 ]
 ```
 
