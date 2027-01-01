@@ -39,7 +39,7 @@ function writtenRows(statement: Ast, text: string, table: Table, catalog: Catalo
   return `${named} ${text.slice(first.start, last.end)}`
 }
 
-/** The columns of an upsert's conflict target, `undefined` when it names none. */
+/** The columns of an upsert's conflict target, `undefined` when it names none or has a `WHERE` of its own. */
 function conflictTargetOf(write: Ast): string[] | undefined {
   const target = write.on.OnConflict.conflict_target?.Columns
   if (!target || target.predicate) return undefined
