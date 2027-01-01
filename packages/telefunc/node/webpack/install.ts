@@ -36,7 +36,7 @@ function install<T extends any[]>(webpackConfig: { context?: string; module?: { 
   webpackConfig.plugins.push({ apply: closeWithWebpack })
 }
 
-/** TypeScript would keep the build from ending. Nuxt 2, which uses webpack 4, ends it by force. */
+/** TypeScript would keep the build from ending. */
 function closeWithWebpack(compiler: Compiler) {
-  compiler.hooks.shutdown?.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
+  compiler.hooks.shutdown.tapPromise('telefunc', () => closeCompiler(toPosixPath(compiler.context)))
 }

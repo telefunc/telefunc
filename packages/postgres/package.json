@@ -30,8 +30,8 @@
   "peerDependencies": {
     "@telefunc/room": "workspace:*",
     "telefunc": "workspace:*",
-    "pg": "^8",
-    "postgres": "^3 || ^4"
+    "pg": "^8.23.1",
+    "postgres": "^4.3.0"
   },
   "peerDependenciesMeta": {
     "@telefunc/room": {
@@ -52,7 +52,6 @@
     "yjs": "^13.6.33",
     "@types/pg": "8.23.1",
     "pg": "^8.23.1",
-    "postgres": "4.4.0",
-    "postgres3": "npm:postgres@3.4.12"
+    "postgres": "4.4.0"
   }
 }

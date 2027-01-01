@@ -4,7 +4,6 @@ export type { Catalog }
 import { assertUsage } from '../../../utils/assert.js'
 import { assertBuild, loadTelefuncFilesUsingBundler } from './loadTelefuncFilesUsingBundler.js'
 import { loadTelefuncFilesUsingRegistration } from './loadTelefuncFilesUsingRegistration.js'
-import { loadTelefuncFilesFromConfig } from './loadTelefuncFilesFromConfig.js'
 import pc from '@brillout/picocolors'
 
 /** Where `serve()` finds the telefunctions of a `.telefunc.js` file. */
@@ -18,16 +17,8 @@ type Catalog = {
 }
 
 /** The app's `.telefunc.js` files, or `null` where no method finds them. */
-async function getFileCatalog(serverConfig: {
-  telefuncFiles: string[] | null
-  root: string | null
-}): Promise<Catalog | null> {
-  // The user can manually provide the list of `.telefunc.js` files using `config.telefuncFiles`
-  if (serverConfig.telefuncFiles) return loadTelefuncFilesFromConfig(serverConfig.telefuncFiles, serverConfig.root)
-  // The bundler, else the files that registered themselves:
-  // - Nuxt 2
-  // - Vite in production where @brillout/vite-plugin-server-entry doesn't find the build's entry (with Vike and a fully
-  //   custom server, or SvelteKit), see https://github.com/brillout/vite-plugin-server-entry#manual-import
+async function getFileCatalog(): Promise<Catalog | null> {
+  // Files can register themselves when the bundler cannot find the server entry.
   return (await loadTelefuncFilesUsingBundler()) ?? loadTelefuncFilesUsingRegistration()
 }
 

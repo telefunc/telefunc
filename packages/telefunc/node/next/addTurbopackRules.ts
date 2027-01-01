@@ -58,9 +58,9 @@ function assertNextVersion(): void {
   // From the running script: `next dev <directory>` can run another Next.js than the current directory's
   const { version } = createRequire(script)('next/package.json')
   assertUsage(
-    isVersionMatch(version, ['16.4.0']),
+    isVersionMatch(version, '16.5.0'),
     [
-      `Telefunc needs Next.js 16.4 or above to work with Turbopack, but you're using Next.js ${version}.`,
+      `Telefunc needs Next.js 16.5 or above to work with Turbopack, but you're using Next.js ${version}.`,
       'Update Next.js or use webpack instead, see https://telefunc.com/next',
     ].join(' '),
   )

@@ -11,10 +11,10 @@ type FilesLoader = {
 type Loader = (Webpack | Turbopack) & {
   resource: string
   mode: 'production' | 'development'
-  // Webpack 4 (Nuxt 2) has no getOptions().
-  getOptions?: () => { isServerSide?: boolean; shield?: typeof config.shield }
+  getOptions: () => { isServerSide?: boolean; shield?: typeof config.shield }
   async: () => (err: Error | null, content?: string, sourceMap?: SourceMap) => void
   addDependency: (file: string) => void
+  getResolve: (options: { dependencyType: 'esm' }) => (directory: string, request: string) => Promise<string>
 }
 
 type SourceMap = { mappings: string }
@@ -29,6 +29,5 @@ type Turbopack = {
 
 type Compiler = {
   context: string
-  // Since webpack 5: https://webpack.js.org/api/compiler-hooks/#shutdown
-  hooks: { shutdown?: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
+  hooks: { shutdown: { tapPromise: (name: string, callback: () => Promise<void>) => void } }
 }

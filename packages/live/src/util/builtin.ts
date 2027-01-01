@@ -9,7 +9,7 @@ function builtin(name: string): any {
     ?.getBuiltinModule
   assertUsage(
     getBuiltinModule,
-    `SQLite support needs Node.js 22.3+ or Bun: it loads ${name} through process.getBuiltinModule().`,
+    `SQLite support needs Node.js 22.12+ or Bun: it loads ${name} through process.getBuiltinModule().`,
   )
   return getBuiltinModule(name)
 }

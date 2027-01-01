@@ -1,10 +1,8 @@
 export { isPostgresJs, handlerOf }
-export type { Built, PostgresJs, PostgresJsClient, Reserved, Scope, ScopeCallback, Result, Query }
+export type { PostgresJs, PostgresJsClient, Reserved, Scope, ScopeCallback, Result, Query }
 
 // The parts of postgres.js used here, so that `postgres` stays the app's dependency.
 type PostgresJs = {
-  /** A helper: on postgres.js 3, it builds its part of a text, which comes after `before`. */
-  (rows: unknown[]): { build(before: string, values: unknown[], oids: number[], options: object): string }
   /** A value sent as one of type `oid`. */
   typed(value: unknown, oid: number | undefined): unknown
   unsafe(text: string, args?: unknown[]): Query
@@ -26,9 +24,6 @@ type PostgresJs = {
       value: { from?: FromValue }
       row: { from?: (row: unknown) => unknown }
     }
-    /** postgres.js 3: whether its first connection fetches the types of arrays, into `typeArrayMap`. */
-    fetch_types?: boolean
-    shared?: { typeArrayMap: object }
     /** Called when one of its connections closed, before another one opens in its place. */
     onclose?: (connection: number, error: Error) => void
   }
@@ -62,12 +57,8 @@ type Query = Promise<Result> & {
   strings: readonly string[]
   args: unknown[]
   tagged: boolean
-  /** The text sent and its parameters, once built: on postgres.js 3, then on 4 (`null` before). */
-  string?: string
-  parameters?: unknown[]
-  built?: Built | null
-  /** postgres.js 4: `built`, which it sets first. */
-  build?(): Built
+  built: Built | null
+  build(): Built
   executed: boolean
   cancelled?: unknown
   isRaw?: boolean | 'values'
@@ -75,21 +66,20 @@ type Query = Promise<Result> & {
   forEachFn?: unknown
   onlyDescribe?: boolean
   streaming?: boolean
-  /** postgres.js 4: the queries of a `sql.batch()`, `.transform(false)`, and `.parsers()`. */
+  /** The queries of a `sql.batch()`, `.transform(false)`, and `.parsers()`. */
   parts?: Query[]
-  untransformed?: boolean
+  untransformed: boolean
   ownParsers?: unknown
-  /** `onexecute`: set on the `BEGIN` of `sql.begin()`, which gives its transaction the connection it runs on.
-   *  `simple`: sent by the simple protocol, which takes several statements. */
-  options: { onexecute?: unknown; simple?: boolean }
+  /** The simple protocol takes several statements. */
+  options: { simple?: boolean }
   /** Replaced by the capture while the statement runs. */
   resolve(result: Result | Result[]): void
   reject(err: Error): void
   handle(): Promise<void>
-  /** postgres.js 4: calls `handler`, traced. */
-  run?(): void
+  run(): void
   cancel(): unknown
   raw(): Query
+  transform(enabled: boolean): Query
 }
 
 function isPostgresJs(database: object): database is PostgresJs {

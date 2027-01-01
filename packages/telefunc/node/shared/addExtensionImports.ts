@@ -1,4 +1,4 @@
-export { addExtensionImports }
+export { addExtensionImports, findExtensionImports }
 
 import { getExtensionImports, type Extensions } from './extensionImports.js'
 import { getMagicString } from './getMagicString.js'
@@ -9,15 +9,17 @@ import { parseModule } from './parseModule.js'
  * At the end, neither the module's lines move nor what it imports loads in another order.
  */
 function addExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean) {
-  if ((extensions.client.length === 0 && extensions.server.length === 0) || !code.includes('telefunc')) {
-    return undefined
-  }
-  const imports = getImports(code, id)
-  const extensionImports = getExtensionImports(id, imports, extensions, isServerCompile)
+  const extensionImports = findExtensionImports(code, id, extensions, isServerCompile)
   if (extensionImports.length === 0) return undefined
   const { magicString, getMagicStringResult } = getMagicString(code, id)
   for (const specifier of extensionImports) magicString.append(`\nimport '${specifier}';`)
   return getMagicStringResult()
+}
+
+function findExtensionImports(code: string, id: string, extensions: Extensions, isServerCompile: boolean): string[] {
+  if (extensions.client.length === 0 && extensions.server.length === 0) return []
+  if (!code.includes('telefunc')) return []
+  return getExtensionImports(id, getImports(code, id), extensions, isServerCompile)
 }
 
 /** What the module imports, also with `export … from` and `import()`, without the imports of types. */

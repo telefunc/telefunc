@@ -35,7 +35,11 @@ describe('getExportList()', () => {
   })
 
   it("type-only re-exports are fine — they're erased at compile time", () => {
-    const src = ["export type { SomeType } from './x.js'", 'export function onFoo() {}'].join('\n')
+    const src = [
+      "export type { SomeType } from './x.js'",
+      "export { type Todo } from './x.js'",
+      'export function onFoo() {}',
+    ].join('\n')
     expect(getExportList(src, filePath)).toEqual([{ exportName: 'onFoo', localName: 'onFoo' }])
   })
 

@@ -2,13 +2,13 @@
   "scripts": {
     "dev": "vite --port 3000 --strictPort",
     "build": "vite build",
-    "preview": "pnpm run build && cd dist/server && cross-env NODE_ENV=production node index.js",
-    "preview:manual": "pnpm run build && cd dist/server && cross-env NODE_ENV=production TELEFUNC_MANUAL_FILES=1 node index.js"
+    "preview": "pnpm run build && cd dist/server && cross-env NODE_ENV=production node index.js"
   },
   "dependencies": {
     "telefunc": "0.4.2"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "cross-env": "^10.1.0",
     "standaloner": "^0.3.3",
     "typescript": "^7.1.2",

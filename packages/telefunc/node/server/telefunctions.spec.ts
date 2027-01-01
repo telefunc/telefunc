@@ -467,7 +467,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const controller = new AbortController()
     const slow = withContext(client.slow, { signal: controller.signal })()
     controller.abort()
-    await expect(slow).rejects.toMatchObject({ isAbort: true })
+    await expect(slow).rejects.toBeInstanceOf(Abort)
   })
 
   it("ends a returned stream, a nested one too, on close(), abort() and the call's signal", async () => {

@@ -21,7 +21,6 @@
     "pg": "^8.23.1",
     "pg-cursor": "2.22.1",
     "postgres": "4.4.0",
-    "postgres3": "npm:postgres@3.4.12",
     "telefunc": "workspace:*"
   },
   "devDependencies": {

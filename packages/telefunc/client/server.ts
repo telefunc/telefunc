@@ -1,6 +1,6 @@
 // A page can name server types without loading the Node HTTP and stream declarations.
 export type { Context } from '../node/server/context/context.js'
-export type { Telefunc } from '../node/server/context/TelefuncNamespace.js'
+export type {} from '../node/server/context/TelefuncNamespace.js'
 export type { TelefuncServerExtension } from '../node/server/extensions.js'
 export type { shield } from '../node/server/shield.js'
 export type { BuiltinShield } from '../node/server/shield/builtin.js'

@@ -2,7 +2,8 @@ import path from 'node:path'
 import { assert } from '../../utils/assert.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath } from '../../utils/path.js'
-import { addExtensionImports } from '../shared/addExtensionImports.js'
+import { findExtensionImports } from '../shared/addExtensionImports.js'
+import { findNearestFile } from '../shared/findNearestFile.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
 import { transformTelefuncFileServerSide } from '../shared/transformer/transformTelefuncFileServerSide.js'
 import { getInfo } from './getInfo.js'
@@ -36,6 +37,18 @@ async function transform(loader: Loader, code: string, map?: SourceMap) {
     map = undefined
   }
   // The extension imports go after the code, so the source map stays valid
-  const withExtensions = addExtensionImports(code, id, extensions, isServerSide)
-  return { code: withExtensions?.code ?? code, map }
+  for (const specifier of findExtensionImports(code, id, extensions, isServerSide)) {
+    code += `\nimport '${await getImportPath(specifier, root, loader)}';`
+  }
+  return { code, map }
+}
+
+/** A file of another workspace package gets the app's extension by path: its own package may not have it, or have another
+ *  version. */
+async function getImportPath(specifier: string, root: string, loader: Loader): Promise<string> {
+  const directory = path.dirname(loader.resource)
+  const packageJson = findNearestFile(toPosixPath(directory), 'package.json')
+  if (packageJson === findNearestFile(root, 'package.json')) return specifier
+  const file = await loader.getResolve({ dependencyType: 'esm' })(root, specifier)
+  return `./${toPosixPath(path.relative(directory, file))}`
 }
