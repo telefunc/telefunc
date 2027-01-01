@@ -2,7 +2,7 @@ export { Room }
 export type { NormalizedRoomOptions }
 
 import type {
-  JoinArguments,
+  OptionsArgument,
   JoinOptions,
   UniqueJoinOptions,
   LocalParticipant,
@@ -45,6 +45,8 @@ type Room<
   Pres extends PresenceState = PresenceState,
 > = RoomInstance<M, P, Pub, Pres>
 
+type MetaOf<R> = R extends { meta: infer M } ? M & object : RoomMeta
+
 type RoomStatic = {
   create: typeof create
   get: typeof get
@@ -53,8 +55,8 @@ type RoomStatic = {
   host: typeof host
   join: typeof join
   list: typeof list
-  setMeta(room: RoomOrId, meta: RoomMeta): Promise<void>
-  updateMeta(room: RoomOrId, meta: RoomMeta): Promise<void>
+  setMeta<R extends RoomOrId>(room: R, meta: MetaOf<R>): Promise<void>
+  updateMeta<R extends RoomOrId>(room: R, meta: Partial<MetaOf<R>>): Promise<void>
   close(room: RoomOrId): Promise<void>
   removeParticipant: typeof removeParticipant
   publish: typeof publish
@@ -83,7 +85,7 @@ function create<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomOptions<M>): Promise<Room<M, P, Pub, Pres>>
+>(id: string, ...args: OptionsArgument<RoomOptions<M>>): Promise<Room<M, P, Pub, Pres>>
 async function create(id: string, options?: RoomOptions): Promise<Room> {
   const normalized = normalizeRoomOptions(options)
   return await withStatics((statics) => statics.create(id, normalized))
@@ -106,7 +108,7 @@ function getOrCreate<
   P extends ParticipantMeta = ParticipantMeta,
   Pub = unknown,
   Pres extends PresenceState = PresenceState,
->(id: string, options?: RoomOptions<M> & RoomGetOptions): Promise<Room<M, P, Pub, Pres>>
+>(id: string, ...args: OptionsArgument<RoomOptions<M> & RoomGetOptions>): Promise<Room<M, P, Pub, Pres>>
 async function getOrCreate(id: string, options?: RoomOptions & RoomGetOptions): Promise<Room> {
   const { tail, ...roomOptions } = options ?? {}
   const normalized = normalizeRoomOptions(roomOptions)
@@ -123,7 +125,7 @@ function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres e
 ): Promise<LocalParticipant<P, Pub, Pres> | null>
 function join<P extends ParticipantMeta = ParticipantMeta, Pub = unknown, Pres extends PresenceState = PresenceState>(
   room: Room<any, P, Pub, Pres> | string,
-  ...args: JoinArguments<P>
+  ...args: OptionsArgument<JoinOptions<P>>
 ): Promise<LocalParticipant<P, Pub, Pres>>
 async function join(room: RoomOrId, options?: JoinOptions | UniqueJoinOptions): Promise<LocalParticipant | null> {
   const normalized = normalizeJoinOptions(options)
@@ -153,7 +155,7 @@ async function removeParticipant(room: RoomOrId, target: ParticipantRef & { reas
 
 /** Not awaited, its failure leaves no unhandled rejection, as `Broadcast.publish()`'s: Redis can
  *  be away. So does `send()`'s. */
-function publish(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {
+function publish<Pub>(room: Room<any, any, Pub, any> | string, data: NoInfer<Pub>): Promise<RoomSendReceipt> {
   return markHandled(publishOwned(room, data))
 }
 async function publishOwned(room: RoomOrId, data: unknown): Promise<RoomSendReceipt> {

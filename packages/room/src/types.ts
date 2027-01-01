@@ -4,7 +4,7 @@ export type {
   RoomOptions,
   RoomMeta,
   RoomGetOptions,
-  JoinArguments,
+  OptionsArgument,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -163,9 +163,14 @@ type RoomPermissions<P extends ParticipantMeta = ParticipantMeta, Pres extends P
 /** One membership by id, or all memberships of an app identity. */
 type ParticipantRef = { id: string } | { identity: string }
 
-type RoomOptions<M extends RoomMeta = RoomMeta> = {
-  /** Room metadata, visible to all observers. Default: `{}`. */
-  meta?: M
+type InitialMeta<M> = {
+  /** Metadata visible to all observers. Defaults to `{}` where no key is required. */
+  meta: M
+}
+type MetaOption<M> = {} extends M ? Partial<InitialMeta<M>> : InitialMeta<M>
+type OptionsArgument<O> = {} extends O ? [options?: O] : [options: O]
+
+type RoomOptions<M extends RoomMeta = RoomMeta> = MetaOption<M> & {
   /** Milliseconds an unheld room nobody joined stays before it closes; `Infinity` never. Default:
    *  `roomConfig.emptyTimeout` from `@telefunc/room`. */
   emptyTimeout?: number
@@ -179,12 +184,8 @@ type RoomGetOptions = {
   tail?: boolean
 }
 
-type JoinMeta<P extends ParticipantMeta> = {
-  /** Your participant metadata (e.g. name, score), visible to all observers. Default: `{}`, where no key is required. */
-  meta: P
-}
 /** What every `join()` takes, `meta` being optional unless `P` has a required key; `identity` and `hidden` are server-only. */
-type CommonJoinOptions<P extends ParticipantMeta> = ({} extends P ? Partial<JoinMeta<P>> : JoinMeta<P>) & {
+type CommonJoinOptions<P extends ParticipantMeta> = MetaOption<P> & {
   /** Whether the messages you publish are delivered back to the room
    *  object on your side (default: `true`). Turn off e.g. for video, where
    *  you don't want your own frames back. */
@@ -217,8 +218,6 @@ type UniqueJoinOptions<
    *  removes them, with the reason `'replaced'`. */
   unique: U
 }
-
-type JoinArguments<P extends ParticipantMeta> = {} extends P ? [options?: JoinOptions<P>] : [options: JoinOptions<P>]
 
 /** Immutable and reference-stable until the room changes. */
 type RoomSnapshotView<
@@ -340,7 +339,7 @@ type Room<
    *  keys is required. Returns your own participant handle. */
   join(options: UniqueJoinOptions<P, 'replace'>): Promise<LocalParticipant<P, Pub, Pres>>
   join(options: UniqueJoinOptions<P>): Promise<LocalParticipant<P, Pub, Pres> | null>
-  join(...args: JoinArguments<P>): Promise<LocalParticipant<P, Pub, Pres>>
+  join(...args: OptionsArgument<JoinOptions<P>>): Promise<LocalParticipant<P, Pub, Pres>>
 
   /** Visible participants, or hidden participants when requested server-side. */
   getParticipants(options?: { hidden?: boolean }): RemoteParticipant<P, Pub, Pres>[]
