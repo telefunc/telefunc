@@ -169,16 +169,22 @@ async function extendLapse(
 ): Promise<void> {
   const firstHold = opts.firstHold === true
   let known = opts.head
-  const timeout = unheldTimeout(record)
-  const ttlMs = heldHeadTtl(timeout)
+  let held = record
   await retryCompareExchange(async () => {
     const head = known ?? (await store.reads.readHead(id))
-    known = undefined
     if (!isOpenIncarnation(head, inc)) return
+    if (known === undefined && held.joins === 0) {
+      // The first join changes the timeout, and one after this read changes the head too.
+      const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+      if (read.kind === 'stale-incarnation') return
+      held = storedHoldRecord(held, read)
+    }
+    known = undefined
+    const ttlMs = heldHeadTtl(unheldTimeout(held))
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
-    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - getRoomPlane().checkInMs) {
+    if (!firstHold && bothLapse && expiresAt >= held.readAt + ttlMs - getRoomPlane().checkInMs) {
       return
     }
     const result = await store.compareExchangeHead(
