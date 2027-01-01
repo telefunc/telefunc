@@ -1,8 +1,9 @@
 export {
-  testRedisRoomCrossInstance,
-  testRedisBroadcastCrossInstance,
+  testRoomCrossInstance,
+  testBroadcastCrossInstance,
   testRedisOutages,
   testRedisAcrossServers,
+  testAcrossServers,
   testServerCrash,
   testRedisClusterReshard,
   testRedisInstallAgain,
@@ -18,6 +19,7 @@ import {
   rewindRedis,
   snapshotRedis,
 } from '../../backendControl'
+import type { LaneView } from '../../lane'
 import { killInstance, restartRedis, startInstance } from '../../docker'
 
 type Instance = 'a' | 'b' | 'c' | 'd'
@@ -30,9 +32,9 @@ type RoomView = {
   events: string[]
 }
 
-function testRedisRoomCrossInstance() {
-  test('room: installRedis alone delivers a publish from instance A to a joined instance B', async () => {
-    const roomId = `redis-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
+function testRoomCrossInstance() {
+  test('room: the installed backend delivers a publish from instance A to a joined instance B', async () => {
+    const roomId = `room-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const message = { kind: 'from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
@@ -78,9 +80,9 @@ function testRedisRoomCrossInstance() {
   })
 }
 
-function testRedisBroadcastCrossInstance() {
-  test('broadcast: Redis Cluster delivers a generic publish from instance A to instance B', async () => {
-    const key = `redis-cluster-broadcast-${Date.now()}-${Math.random().toString(36).slice(2)}`
+function testBroadcastCrossInstance() {
+  test('broadcast: the installed backend delivers a generic publish from instance A to instance B', async () => {
+    const key = `broadcast-cross-instance-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const message = { kind: 'generic-from-a', nonce: Math.random().toString(36).slice(2) }
     try {
       await retry(30_000, async () => {
@@ -142,9 +144,8 @@ function testRedisOutages() {
           expect(present(members.Bob, 'Bob').score).toBe(2)
         }
       })
-      // Each server reports the outage of its subscriber connection, and b that it can't count what 'lost' took with it.
+      // Each server reports the outage of its subscriber connection.
       expectServerLog('Redis subscriber connection closed')
-      expectServerLog('An unknown number of commits')
     } finally {
       await leaveRoom(['a', 'b', 'c', 'd'], roomId)
     }
@@ -216,11 +217,14 @@ function testRedisOutages() {
   })
 }
 
-function testRedisAcrossServers() {
+function testAcrossServers({ redis }: LaneView) {
   test("broadcast: UTF-8 text and binary frames reach another server in order, with the publisher's receipts", async () => {
-    const key = newId('redis-kinds')
+    const key = newId('kinds')
     try {
-      await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
+      await retry(30_000, async () => {
+        const subscribed = await request('b', { path: '/api/broadcast-cross-instance/subscribe', key, method: 'POST' })
+        expect(subscribed).deep.equal({ ok: true, instance: 'B' })
+      })
       const start = performance.now()
       const text = 'Zażółć 😀'
       const receipts = [
@@ -236,43 +240,22 @@ function testRedisAcrossServers() {
           }),
         )
       }
+      for (const receipt of receipts) expect(receipt).deep.include({ ok: true, instance: 'A' })
       await retry(10_000, async () => {
         const result = await request('b', { path: '/api/broadcast-cross-instance/received', key })
+        expect(result).deep.include({ ok: true, instance: 'B' })
         expect(result.received).deep.equal([text, ...[1, 2, 3, 4, 5].map((n) => `binary:${n}`)])
         expect(result.ordering).deep.equal(receipts.map(({ seq, timestamp }) => ({ seq, timestamp })))
       })
-      // A frame held for a missing predecessor waits one second.
-      expect(performance.now() - start).lessThan(800)
+      // Redis waits one second for a missing predecessor.
+      if (redis) expect(performance.now() - start).lessThan(800)
     } finally {
       await request('b', { path: '/api/broadcast-cross-instance/unsubscribe', key, method: 'DELETE' }).catch(() => {})
     }
   })
 
-  test('room: 1,000 members joining at once through four servers all get in, and every server counts them', async () => {
-    const roomId = newId('redis-joins')
-    const instances = ['a', 'b', 'c', 'd'] as const
-    try {
-      for (const instance of instances) await joinRoom(instance, roomId, instance.toUpperCase())
-      const joined = await Promise.all(
-        instances.map((instance) =>
-          request(instance, {
-            path: `/api/room-cross-instance/join-many?count=249&name=${instance}`,
-            roomId,
-            method: 'POST',
-          }),
-        ),
-      )
-      expect(joined.map((result) => result.joined)).deep.equal([249, 249, 249, 249])
-      await retry(30_000, async () => {
-        for (const instance of instances) expect((await view(instance, roomId)).count).toBe(1000)
-      })
-    } finally {
-      await leaveRoom([...instances], roomId)
-    }
-  })
-
   test("room: members on two servers see each other's meta, the room's meta, frames and wants alike", async () => {
-    const roomId = newId('redis-agree')
+    const roomId = newId('agree')
     try {
       await joinRoom('a', roomId, 'Alice')
       await joinRoom('b', roomId, 'Bob')
@@ -317,6 +300,33 @@ function testRedisAcrossServers() {
       })
     } finally {
       await leaveRoom(['a', 'b'], roomId)
+    }
+  })
+}
+
+function testRedisAcrossServers(lane: LaneView) {
+  testAcrossServers(lane)
+
+  test('room: 1,000 members joining at once through four servers all get in, and every server counts them', async () => {
+    const roomId = newId('redis-joins')
+    const instances = ['a', 'b', 'c', 'd'] as const
+    try {
+      for (const instance of instances) await joinRoom(instance, roomId, instance.toUpperCase())
+      const joined = await Promise.all(
+        instances.map((instance) =>
+          request(instance, {
+            path: `/api/room-cross-instance/join-many?count=249&name=${instance}`,
+            roomId,
+            method: 'POST',
+          }),
+        ),
+      )
+      expect(joined.map((result) => result.joined)).deep.equal([249, 249, 249, 249])
+      await retry(30_000, async () => {
+        for (const instance of instances) expect((await view(instance, roomId)).count).toBe(1000)
+      })
+    } finally {
+      await leaveRoom([...instances], roomId)
     }
   })
 
@@ -409,7 +419,7 @@ function testRedisInstallAgain() {
 }
 
 function testServerCrash() {
-  test("room: within three minutes of a server crashing, its member leaves the other servers' view as 'disconnected', and the room it alone held closes", async () => {
+  test("room: within three minutes of a server crashing, its member leaves the other servers' view with a NetworkError, and the room it alone held closes", async () => {
     const roomId = newId('redis-crash')
     try {
       await joinRoom('a', roomId, 'Alice', 1000)
@@ -418,7 +428,7 @@ function testServerCrash() {
       await request('a', { path: '/api/room-cross-instance/member-leave', roomId, method: 'POST' })
       killInstance('b')
       await retry(3 * 60_000 + 10_000, async () => {
-        expect((await view('a', roomId)).events).to.include.members(['leave:Bob:disconnected', 'close'])
+        expect((await view('a', roomId)).events).to.include.members(['leave:Bob:NetworkError', 'close'])
       })
     } finally {
       startInstance('b')
@@ -428,7 +438,7 @@ function testServerCrash() {
     }
   })
 
-  test("room: a server that stopped watching a room while a member left, longer ago than the room keeps why, sees the member gone with cause 'unknown' once it watches again", async () => {
+  test('room: a server that stopped watching a room while a member left, longer ago than the room keeps why, sees the member gone with a RoomError once it watches again', async () => {
     const roomId = newId('redis-resume')
     try {
       await joinRoom('a', roomId, 'Alice')
@@ -445,7 +455,7 @@ function testServerCrash() {
       await request('a', { path: '/api/room-cross-instance/listen?on=true', roomId, method: 'POST' })
       await retry(30_000, async () => {
         const seen = await view('a', roomId)
-        expect(seen.events).to.include('leave:Bob:unknown')
+        expect(seen.events).to.include('leave:Bob:RoomError')
         expect(Object.keys(seen.members)).deep.equal(['Carol0'])
         expect(Object.keys(seen.stored)).deep.equal(['Carol0'])
       })

@@ -1,5 +1,5 @@
 // Room wire envelopes, requests and notices, shared by client and server.
-export { joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
+export { joinOf, joinedMember, inboxMessageFromWire, dmNotice, leaveCauseFromWire, leaveCauseToWire, watchStates }
 export type {
   MemberSnapshot,
   RoomSnapshotMetadata,
@@ -14,6 +14,10 @@ export type {
   TrackWatchState,
   RoomChangeEvent,
   RoomCtrlEnvelope,
+  HostHolder,
+  HostRecord,
+  HostTurn,
+  PartRecord,
   RoomMetaEntry,
   RoomMetaUpdate,
   RoomDataEvent,
@@ -41,10 +45,11 @@ export type {
   WireLeaveCause,
 }
 
-import { ownLeaveCause, removedCause } from './arguments.js'
+import { removedCause } from './leaveCause.js'
 import type { TrackKey } from './binary.js'
 import type { SetChange } from '../utils/sets.js'
-import type { LeaveCause, ParticipantMeta } from '../types.js'
+import type { LeaveCause } from './leaveCause.js'
+import type { ParticipantMeta } from '../types.js'
 import type { RoomErrorCode } from './RoomError.js'
 
 type MemberSnapshot = {
@@ -104,6 +109,8 @@ type RoomChangeEvent =
       joinedAt: number
       identity?: string
       hidden?: boolean
+      /** Who had its identity and left as it joined with `unique: 'replace'`. */
+      replaces?: string[]
     }
   | ({ __r: 'leave'; id: string; hidden?: boolean } & WireLeaveCause)
   | ({ __r: 'p-meta'; id: string; hidden?: boolean } & MemberMetaUpdate)
@@ -121,6 +128,25 @@ type RoomCtrlEnvelope =
   // An instance whose presence lane delivers, from now on or again, asks every
   // other one for its members' presence.
   | { __r: 'presence-ask'; instance: string }
+  // Who runs the room's host changed.
+  | ({ __r: 'host' } & HostRecord)
+  // Who hosts a part of the room changed, or the part was closed.
+  | ({ __r: 'part'; name: string } & PartRecord)
+
+/** Who hosts: the claim of its run, which a write of the room's host requires in the store,
+ *  the lease it runs under, and its server, where the backend names servers
+ *  (`ServerSigns`). */
+type HostHolder = { claim: string; lease: string; server?: string }
+/** What one server at a time hosts, `holder` null while nobody does. `turn` goes up with
+ *  each run: of two records the newer one is known, whichever way each came. */
+type HostTurn = { turn: number; holder: HostHolder | null }
+/** The room's host. */
+type HostRecord = HostTurn & { joinedAt: number }
+/** A part of the room (`RoomPart`). `closes` counts how often it was closed, which counts
+ *  as a turn too; until `closing`, by the authority's clock, its last host may still be
+ *  saving, and nobody opens it. While `asked`, its host is to save before a close, which
+ *  drops it, or says in `refused` why it can't. */
+type PartRecord = HostTurn & { closes: number; closing?: number; asked?: true; refused?: string }
 
 /** A room meta key with its place: the `meta:seq` the write that added it
  *  read, and its index in that write. */
@@ -196,6 +222,8 @@ type RoomDmEnvelope = {
   /** A package's message: for the field of that name
    *  (`defineParticipantField()`), never the app's `listen()`. */
   field?: string
+  /** To the room's host: the claim of the run it is for, where its sender's server knew one. */
+  claim?: string
 } & (SenderStamp | UnstampedDm)
 /** A DM with no stamp: the server's (`Room.send()`), whose `fromMeta` is null, or one
  *  relayed to a client that can already name its sender. */
@@ -358,7 +386,7 @@ function dmNotice(msg: InboxMessage): Extract<ReliableStubNotice, { __r: 'dm' }>
 
 function leaveCauseFromWire(event: WireLeaveCause): LeaveCause {
   if (event.cause === 'removed') return removedCause(event.reason)
-  return ownLeaveCause({ type: event.cause ?? 'left' })
+  return { type: event.cause ?? 'left' }
 }
 
 function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
@@ -368,6 +396,14 @@ function leaveCauseToWire(cause: LeaveCause): WireLeaveCause {
   }
   if (cause.type === 'left') return {}
   return { cause: cause.type }
+}
+
+/** The event of `member`'s join, as it is now. */
+function joinOf({ id, meta, joinedAt, identity, hidden }: MemberSnapshot): Extract<RoomCtrlEnvelope, { __r: 'join' }> {
+  const join: Extract<RoomCtrlEnvelope, { __r: 'join' }> = { __r: 'join', id, meta, joinedAt }
+  if (identity) join.identity = identity
+  if (hidden) join.hidden = true
+  return join
 }
 
 /** The member a `join` event announces, before any meta write or track. */

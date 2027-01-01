@@ -52,6 +52,10 @@
     "./__internal": {
       "types": "./dist/__internal.d.ts",
       "default": "./dist/__internal.js"
+    },
+    "./__internal/server": {
+      "types": "./dist/__internalServer.d.ts",
+      "default": "./dist/__internalServer.js"
     }
   },
   "files": [
@@ -68,8 +72,8 @@
     "telefunc": ">=0.4.3"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261223.1",
-    "@types/node": "^24.0.4",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^26.6.12",
     "telefunc": "workspace:*",
     "typescript": "^7.1.2"
   }

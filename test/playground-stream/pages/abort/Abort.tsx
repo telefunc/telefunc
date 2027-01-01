@@ -2,6 +2,7 @@ export { Abort }
 
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  onServerAbort,
   onSlowAIGenerator,
   onSlowStreamForAbort,
   onSlowNormalTelefunc,
@@ -40,6 +41,17 @@ function Abort() {
     <div>
       {hydrated && <span id="hydrated" />}
       <pre id="abort-result">{result}</pre>
+
+      <button
+        id="test-server-abort"
+        onClick={async () => {
+          const channel = await onServerAbort()
+          const err = await channel.closed
+          if (err instanceof TelefuncAbort) setResult(JSON.stringify({ reason: err.abortValue }))
+        }}
+      >
+        Server: getContext().abort()
+      </button>
 
       <h2>Generator abort tests</h2>
 

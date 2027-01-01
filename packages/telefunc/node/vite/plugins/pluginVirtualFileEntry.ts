@@ -3,10 +3,9 @@ export { pluginVirtualFileEntry }
 import type { Plugin } from 'vite'
 import { assert } from '../../../utils/assert.js'
 import { escapeRegex } from '../../../utils/escapeRegex.js'
+import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { javaScriptFileExtensionPattern } from '../../../utils/isScriptFile.js'
-import { isRunnableDevEnvironment } from '../../../utils/isRunnableDevEnvironment.js'
 import { VIRTUAL_FILE_ENTRY_ID } from './pluginVirtualFileEntry/VIRTUAL_FILE_ENTRY_ID.js'
-import { getTelefuncManifest } from './pluginBuildEntry.js'
 const moduleContent = `export const telefuncFilesGlob = import.meta.glob("/**/*.telefunc.${javaScriptFileExtensionPattern}");`
 const resolvedId = '\0' + VIRTUAL_FILE_ENTRY_ID
 
@@ -14,6 +13,28 @@ function pluginVirtualFileEntry(): Plugin[] {
   return [
     {
       name: 'telefunc:pluginVirtualFileEntry',
+      // Nuxt disables HMR on its SSR server, so Vite skips updates to import.meta.glob().
+      perEnvironmentWatchChangeDuringDev: true,
+      watchChange(id, { event }) {
+        const { environment } = this
+        if (environment.mode !== 'dev' || environment.config.server.hmr !== false) return
+        if (event === 'update' || !isTelefuncFilePath(id)) return
+        const entry = environment.moduleGraph.getModuleById(resolvedId)
+        if (entry) environment.moduleGraph.invalidateModule(entry)
+      },
+      // A compiled chunk called page.telefunc.js would match the glob on the next build.
+      outputOptions: {
+        handler(options) {
+          const { chunkFileNames } = options
+          if (chunkFileNames === undefined) return
+          options.chunkFileNames = (chunk) => {
+            let pattern = chunkFileNames
+            if (typeof pattern === 'function') pattern = pattern(chunk)
+            if (chunk.name.endsWith('.telefunc')) return pattern.replace('[name].', '[name]-chunk.')
+            return pattern
+          }
+        },
+      },
       resolveId: {
         filter: {
           id: new RegExp(`^${escapeRegex(VIRTUAL_FILE_ENTRY_ID)}$`),
@@ -32,9 +53,7 @@ function pluginVirtualFileEntry(): Plugin[] {
         },
         handler(id) {
           if (id !== resolvedId) return undefined
-          if (this.environment.mode !== 'dev' || isRunnableDevEnvironment(this.environment)) return moduleContent
-          // A dev server outside Vite's process (e.g. Cloudflare's workerd) gets Vite's settings from here.
-          return `${moduleContent}\nexport const manifest = ${JSON.stringify(getTelefuncManifest())};`
+          return moduleContent
         },
       },
     },

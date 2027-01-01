@@ -1,0 +1,410 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f3f2ec, #0b0b0c);
+  --panel: light-dark(#fff, #19191b);
+  --text: light-dark(#181819, #f8f8f5);
+  --quiet: light-dark(#61615e, #aaaab0);
+  --line: light-dark(#deded9, #333336);
+  --shade: light-dark(#f2f2ef, #2b2b2e);
+  --ring: light-dark(#315cd5, #91b1ff);
+  --bar: 56px;
+  --control: 36px;
+  --ui: 'Instrument Sans Variable', system-ui, sans-serif;
+  background: var(--paper);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+}
+.room-bar,
+.room-error,
+.room-notice,
+.room-dialog,
+.room-menu {
+  box-sizing: border-box;
+  color: var(--text);
+  font: 500 14px / 1.4 var(--ui);
+  letter-spacing: normal;
+  -webkit-font-smoothing: antialiased;
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--control);
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 600 14px var(--ui);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: transform 150ms ease-out;
+    &:enabled:hover {
+      background: var(--shade);
+    }
+    &:enabled:active {
+      transform: scale(0.96);
+    }
+    &:disabled {
+      cursor: default;
+    }
+    &.room-action {
+      background: #f7e018;
+      color: #141409;
+      box-shadow: inset 0 0 0 1px #0000000c, 0 1px 2px #0001;
+      &:hover {
+        background: #ffe931;
+      }
+    }
+  }
+  & svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  & input {
+    box-sizing: border-box;
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    height: var(--control);
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 0 10px;
+    color: inherit;
+    font: inherit;
+  }
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+input:focus-visible {
+  outline-offset: -1px;
+}
+.room-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  height: var(--bar);
+  padding: 0 20px;
+  /* A line that takes no height, so that what is in the bar stays on whole pixels */
+  box-shadow: inset 0 -1px var(--line);
+  background: var(--panel);
+  & .room-logo {
+    flex: none;
+    margin: 0 calc(13px - var(--control) / 2);
+  }
+  & .room-theme,
+  & .room-dialog > button {
+    width: var(--control);
+    padding: 0;
+    color: var(--quiet);
+  }
+  /* The icon ends where the bar's content ends, not its button */
+  & .room-theme {
+    margin: 0 calc(9px - var(--control) / 2) 0 calc(17px - var(--control) / 2);
+  }
+  & .people-button {
+    anchor-name: --people;
+    padding: 0 8px 0 12px;
+    gap: 0;
+    font-size: 12px;
+    &:disabled {
+      display: none;
+    }
+  }
+  & .people-button span {
+    margin-left: -5px;
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+  & .people-button span:not(.room-face) {
+    border-radius: 20px;
+    background: var(--shade);
+    padding: 6px;
+  }
+}
+.room-logo {
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  border-radius: 9px;
+}
+.room-title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+.room-face {
+  box-sizing: border-box;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font: 650 12px var(--ui);
+  color: white;
+  &[data-away='true'] {
+    opacity: 0.5;
+  }
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .room-theme g {
+    display: none;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .room-theme svg > path {
+    display: none;
+  }
+}
+[data-theme='light'] .room-theme g,
+[data-theme='dark'] .room-theme svg > path {
+  display: none;
+}
+.room-dialog,
+.room-menu {
+  position: fixed;
+  margin: auto;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 12px 48px #0002, 0 2px 6px #0001;
+  max-height: calc(100dvh - 24px);
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+}
+.room-dialog {
+  width: 404px;
+  &::backdrop {
+    background: #0b0b0c66;
+  }
+  /* The cross ends with the fields, on the middle of the heading */
+  & > button {
+    position: absolute;
+    right: calc(25px - var(--control) / 2);
+    top: calc(32px - var(--control) / 2);
+  }
+  & h2 {
+    margin: 0 0 20px;
+    font-size: 18px;
+    line-height: 24px;
+    font-weight: 650;
+    letter-spacing: -.03em;
+  }
+  & label {
+    display: block;
+    margin-bottom: 8px;
+  }
+  & a {
+    display: inline-block;
+    margin-top: 12px;
+    color: var(--quiet);
+    text-decoration: none;
+  }
+  & a:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  & button:not([aria-label]) {
+    min-width: 76px;
+  }
+}
+.room-dialog div,
+.room-error div,
+.room-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.room-menu {
+  inset: calc(var(--bar) + 6px) 140px auto auto;
+  right: anchor(--people right, 140px);
+  margin: 0;
+  width: 300px;
+  padding: 8px;
+  & strong {
+    display: block;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--quiet);
+  }
+  & button {
+    width: 100%;
+    padding: 6px 10px;
+    justify-content: start;
+  }
+  & .room-person {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: calc(var(--control) + 4px);
+    padding: 0 10px;
+  }
+  /* The names start where the one in the field does */
+  & .room-person > span:not(.room-face) {
+    margin-left: 8px;
+  }
+  & input {
+    height: calc(var(--control) - 4px);
+    padding: 0 7px;
+    font-weight: 600;
+  }
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & small {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--quiet);
+    font-weight: 500;
+  }
+}
+.room-notice {
+  min-width: 0;
+  height: 28px;
+  margin-left: 4px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--shade);
+  font-size: 13px;
+  white-space: nowrap;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & button {
+    position: relative;
+    min-height: 28px;
+    margin-right: -10px;
+    padding: 0 10px;
+    border-radius: 14px;
+    font-size: 13px;
+    /* A finger needs more than the pill's height */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -8px 0;
+    }
+  }
+  &::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    background: #e8a12c;
+    border-radius: 50%;
+    flex: none;
+  }
+}
+.room-error,
+.opening {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-height: 100dvh;
+  text-align: center;
+  gap: 20px;
+  background: var(--paper);
+  & h1 {
+    margin: 0;
+    max-width: min(340px, 90vw);
+    font: 600 20px / 1.35 var(--ui);
+    letter-spacing: -.03em;
+    text-wrap: balance;
+  }
+}
+@media (max-width: 640px) {
+  :root {
+    --control: 44px;
+  }
+  .room-bar {
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .room-bar .room-action svg,
+  .people-button .room-face:nth-child(3):not(:last-child) {
+    display: none;
+  }
+  .room-title {
+    margin-left: 4px;
+    font-size: 15px;
+  }
+  .room-title:has(.room-notice) > :not(.room-notice, input) {
+    display: none;
+  }
+  .room-notice {
+    margin-left: 0;
+  }
+  .room-dialog,
+  .room-menu {
+    inset: auto 0 8px;
+    margin: auto;
+    width: calc(100vw - 16px);
+    max-width: none;
+  }
+  .room-dialog a {
+    padding: 10px 0;
+    margin-bottom: -10px;
+  }
+  .room-dialog input,
+  .room-menu input {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .room-dialog,
+  .room-menu {
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 140ms ease-out, transform 140ms ease-out, display 140ms
+      allow-discrete, overlay 140ms allow-discrete;
+  }
+  .room-dialog[open],
+  .room-menu:popover-open {
+    opacity: 1;
+    transform: none;
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  #root > :not(.opening),
+  .room-notice {
+    animation: appear .2s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-bar button,
+  .room-error button,
+  .room-notice button {
+    transition: none;
+  }
+}

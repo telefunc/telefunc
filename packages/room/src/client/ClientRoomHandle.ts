@@ -34,7 +34,8 @@ import { ClientParticipant, reportClientCallbackError, type PageLink } from './C
 import { deliverDm, request, sendFrame } from './stubChannel.js'
 import { addRoom, heldPresenceChanged, holdMember, holdsMember } from './page.js'
 import { toggle } from '../utils/sets.js'
-import type { JoinOptions, LeaveCause, Sender } from '../types.js'
+import { channelEndCause, type LeaveCause } from '../shared/leaveCause.js'
+import type { JoinOptions, Sender, UniqueJoinOptions } from '../types.js'
 
 /** What a room's stub relays to its client on the text lane. */
 type ClientRoomEvent =
@@ -110,14 +111,19 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     end._subscribeLocal('binary', (framed, info) => this.onBinaryFrame(framed, info))
     // Wire death; a server `Room.close()` arrives before it, as the `closed` event.
     const removeRoom = addRoom(this)
-    end.onClose(() => {
+    end.onClose((err) => {
       removeRoom()
-      this.applyClosed({ type: 'disconnected' })
+      this.applyClosed(channelEndCause(err))
     })
+    const { model } = this.mirror
     end.onDisconnect(() => {
+      model.setConnected(false)
+      this.state.disconnected()
       for (const local of this.localParticipants.values()) local._onDisconnected()
     })
     end.onReconnect(() => {
+      model.setConnected(true)
+      this.state.reconnected()
       for (const local of this.localParticipants.values()) local._onReconnected()
     })
     // A page's room runs the package fields until it closes.
@@ -128,7 +134,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     return this.mirror.model.roomId
   }
 
-  async join(options?: JoinOptions): Promise<ClientParticipant> {
+  async join(options?: JoinOptions | UniqueJoinOptions): Promise<ClientParticipant> {
     assertUsage(
       options?.identity === undefined,
       "join() options.identity is server-only: set it in the telefunction's server-side join()",
@@ -170,7 +176,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
 
   /** Applied to the mirror once the server performed it, as the server applies it to its
    *  model: the model hands the participant its accepted meta, as each member meta it
-   *  applies, and its leave ends the participant (the relayed one is absorbed). */
+   *  applies. A leave ends the participant; the room tells it as the relayed one arrives. */
   async request(from: string, req: MemberRequest): Promise<unknown> {
     if (req.__r === 'req-set-meta' || req.__r === 'req-update-meta') {
       const accepted = await request(this.end, { ...req, id: from })
@@ -178,7 +184,7 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
       return accepted
     }
     const value = await request(this.end, { ...req, id: from })
-    if (req.__r === 'req-leave') this.mirror.model.applyLeave(from, { type: 'left' })
+    if (req.__r === 'req-leave') this.mirror.onMemberLeft(from, { type: 'left' })
     return value
   }
 
@@ -213,8 +219,9 @@ class ClientRoomHandle implements RoomStateOwner, PageLink {
     this.end.send(declaration, { lossy: true })
   }
 
+  /** The room's, so its participants here never show another. */
   get isConnected(): boolean {
-    return this.end.isConnected
+    return this.mirror.model.connected
   }
 
   resolveSender(id: string): Sender | null {

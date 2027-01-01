@@ -1,0 +1,30 @@
+.landing-page {
+  --arrow: #17170f;
+  --arrow-alpha: 0.17;
+  /* On yellow light, only black can be seen */
+  --arrow-light: #17170f;
+  --arrow-light-alpha: 0.7;
+  --arrow-glow: rgb(255 208 0 / 65%);
+}
+:root.dark .landing-page,
+.film {
+  --arrow: #fffff5;
+  --arrow-alpha: 0.15;
+  --arrow-light: #fae01a;
+  --arrow-light-alpha: 0.45;
+  --arrow-glow: rgb(255 190 20 / 24%);
+}
+.background {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100lvh;
+  pointer-events: none;
+  animation: background 900ms var(--dp-ease-out) backwards;
+}
+@keyframes background {
+  from {
+    opacity: 0;
+  }
+}

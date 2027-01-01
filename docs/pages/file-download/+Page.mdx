@@ -1,32 +1,15 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
+import { Link } from '@gemstack/docpress'
 
-<TelefuncStreamBeta />
+Return a [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) or [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) from a telefunction to show or save it in the browser.
 
-You can return a [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) or [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) from a telefunction like any other value.
+## Return a file
 
-> A single file, multiple files, or files mixed with other return values — all are supported.
-
-The client receives a standard `File` / `Blob` ready for `URL.createObjectURL`, `<img src>`, `fetch({ body })`, `FormData`, etc.
-
-> There are multiple streaming and reading strategies, see:
-> - <Link href="#streaming-strategies" />
-> - <Link href="#reading-strategies" />
-
-
-## Example: basic
-
-Return a native `File` or `Blob` like any other value.
-
-```ts
+```ts ts-only
 // Invoice.telefunc.ts
 // Environment: server
 
-import { renderPdf } from 'some-pdf-lib'
-
-export async function onRenderInvoice(form: InvoiceForm) {
-  const bytes = await renderPdf(form)
-  return new File([bytes], `invoice-${form.id}.pdf`, { type: 'application/pdf' })
+export async function onCreateInvoice() {
+  return new File(['Coffee, $5'], 'invoice.txt', { type: 'text/plain' })
 }
 ```
 
@@ -34,100 +17,40 @@ export async function onRenderInvoice(form: InvoiceForm) {
 // Invoice.tsx
 // Environment: client
 
-import { onRenderInvoice } from './Invoice.telefunc'
+'use client' // Only in Next.js
 
-const pdf = await onRenderInvoice(form)
-window.open(URL.createObjectURL(pdf))
-```
+import { onCreateInvoice } from './Invoice.telefunc'
 
-
-## Example: progress + cancel
-
-```tsx
-// Download.tsx
-// Environment: client
-
-import { useState } from 'react'
-import { onGetImage } from './Image.telefunc'
-
-function Download({ s3Key }: { s3Key: string }) {
-  const [progress, setProgress] = useState(0)
-  const [src, setSrc] = useState<string | null>(null)
-  const [cancel, setCancel] = useState<(() => void) | null>(null)
-
-  async function handleDownload() {
-    const dl = await onGetImage(s3Key)
-    setCancel(() => () => dl.cancel())
-
-    dl.onProgress((loaded, total) => {
-      setProgress(total ? Math.round((loaded / total) * 100) : 0)
-    })
-
-    try {
-      const file = await dl.saveToMemory()
-      setSrc(URL.createObjectURL(file))
-    } finally {
-      setCancel(null)
-    }
+export function Invoice() {
+  async function save() {
+    const invoice = await onCreateInvoice()
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(invoice)
+    link.download = invoice.name
+    link.click()
+    URL.revokeObjectURL(link.href)
   }
 
-  return (
-    <div>
-      <button onClick={handleDownload}>Download</button>
-      {cancel && <button onClick={cancel}>Cancel</button>}
-      <div style={{ width: `${progress}%`, height: 4, background: '#3b82f6' }} />
-      {src && <img src={src} />}
-    </div>
-  )
+  return <button onClick={save}>Download invoice</button>
 }
 ```
 
-Calling `dl.cancel()` aborts the download — the pending `saveToMemory()` call then rejects.
+Import `{ Invoice }` from `./Invoice` and render `<Invoice />` on your page.
 
+Click **Download invoice** and open `invoice.txt`. It reads `Coffee, $5`.
 
-## Example: multiple concurrent downloads
+## Return a large file{#passthrough}
 
-Return any number of `File`, `Blob`, or `download()` values anywhere in the response — in arrays, in nested objects, or mixed with regular data. Each one exposes its own `onProgress` / `cancel` / `saveTo*` methods on the client, independently of the others.
+Install the AWS client to stream a public video from your S3 bucket:
 
-```ts
-// Document.telefunc.ts
-// Environment: server
-
-import fs from 'node:fs'
-import { Readable } from 'node:stream'
-import { download } from 'telefunc'
-
-export async function onLoadDocuments(id: string) {
-  return {
-    title: 'My Document',
-    pdf: download(Readable.toWeb(fs.createReadStream(`./docs/${id}.pdf`)), {
-      name: 'doc.pdf',
-      type: 'application/pdf'
-    }),
-    thumbnail: new File([await fs.promises.readFile(`./docs/${id}-thumb.png`)], 'thumb.png', {
-      type: 'image/png',
-    }),
-  }
-}
+```bash
+npm install @aws-sdk/client-s3
 ```
 
-```tsx
-// Document.tsx
-// Environment: client
+Wrap the stream in `download()`:
 
-const { title, pdf, thumbnail } = await onLoadDocuments(id)
-
-pdfEl.src = URL.createObjectURL(await pdf.saveToMemory())
-thumbEl.src = URL.createObjectURL(thumbnail)
-```
-
-
-## Example: passthrough with `download()` {#passthrough}
-
-Wrap a `ReadableStream` with `download()` to stream bytes from an upstream source through your server without buffering.
-
-```ts
-// Image.telefunc.ts
+```ts ts-only
+// Video.telefunc.ts
 // Environment: server
 
 import { download } from 'telefunc'
@@ -135,117 +58,111 @@ import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 
 const s3 = new S3Client({})
 
-export async function onGetImage(key: string) {
-  const res = await s3.send(new GetObjectCommand({ Bucket: 'my-bucket', Key: key }))
-  return download(res.Body!.transformToWebStream(), {
-    name: key,
-    size: res.ContentLength,
-    type: res.ContentType
+export async function onDownloadVideo() {
+  const source = { Bucket: 'videos', Key: 'launch.mp4' } // Your bucket and video
+  const video = await s3.send(new GetObjectCommand(source))
+  if (!video.Body) throw new Error('Missing video')
+  return download(video.Body.transformToWebStream(), {
+    name: source.Key,
+    type: video.ContentType,
+    size: video.ContentLength,
   })
 }
 ```
 
 ```tsx
-// ImageView.tsx
+// Video.tsx
 // Environment: client
 
-import { onGetImage } from './Image.telefunc'
+'use client' // Only in Next.js
 
-const dl = await onGetImage(s3Key)
-imgEl.src = URL.createObjectURL(await dl.saveToMemory())
+import { onDownloadVideo } from './Video.telefunc'
+
+export function Video() {
+  async function save() {
+    const video = await onDownloadVideo()
+    await video.saveToDisk()
+  }
+
+  return <button onClick={save}>Save video</button>
+}
 ```
 
-> `dl.name`, `dl.type`, `dl.size`, `dl.lastModified` are available as soon as `await onGetImage(...)` settles — bytes stream in the background.
+Render `<Video />` and click **Save video** to download your file.
 
+## Show the progress, and cancel
 
-## Streaming strategies
-
-**Environment**: server.
-
-You can choose between `download()` and a native `File`/`Blob`:
-- **Bytes already in memory** → return a native `File`/`Blob`.
-- **Large files, bytes streamed from an upstream source, or anything needing progress / cancel / save-to-disk** → wrap them with <code>download()</code>.
-
-| Approach | Server memory | Client memory | Best for |
-|---|---|---|---|
-| Native `File` / `Blob` | Full payload | Full payload | Bytes already in memory |
-| `download(file)` / `download(blob)` | Full payload | Depends on consumer<sup>†</sup> | Same + progress / cancel / save-to-disk |
-| `download(stream, opts)` | Constant (chunk-sized) | Depends on consumer<sup>†</sup> | Bytes streamed from upstream (S3, CDN, …) |
-
-<sup>†</sup> Constant when consumed via `dl.stream()`, `dl.saveToOpfs()`, or `dl.saveToDisk()` (except its `'memory'` fallback); full payload when consumed via `dl.saveToMemory()` / `dl.text()` / `dl.arrayBuffer()`.
-
-### `download()`
-
-A `download()` value exposes progress and cancellation on the client. (Native `File` / `Blob` returns don't — wrap your bytes with <Link href="#passthrough"><code>download()</code></Link> to opt in.)
-
-| Member | Type | Description |
-|---|---|---|
-| `dl.onProgress(cb)` | `(loaded, total) => void` | Register a callback fired as bytes arrive. `loaded` is the bytes received so far; `total` is the full size (from `download()`'s `size` / the upstream `Content-Length`), or `undefined` if unknown. Fires immediately with the current progress if bytes already arrived; can be called more than once to register multiple callbacks. |
-| `dl.loaded` | `number` | Bytes received so far. |
-| `dl.cancel()` | `void` | Abort the download. Any pending read (`saveToMemory()`, `text()`, …) then rejects. |
-
-
-## Reading strategies
-
-**Environment**: client.
-
-The streaming download is a standard [`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) / [`Blob`](https://developer.mozilla.org/en-US/docs/Web/API/Blob) object — `dl.stream()`, `dl.text()`, `dl.arrayBuffer()`, `dl.bytes()`, and `dl.slice()` all work and pull from the streaming source as you read:
-
-| Method | Returns | Memory | Best for |
-|---|---|---|---|
-| `dl.stream()` | `ReadableStream` | Constant (chunk-sized) | Pipe to disk, S3, or any writable stream |
-| `dl.bytes()` | `Uint8Array` | Full file in memory | Process raw binary |
-| `dl.arrayBuffer()` | `ArrayBuffer` | Full file in memory | Process entire file at once |
-| `dl.text()` | `string` | Full file in memory | Read text content |
-| `dl.saveToMemory()` | `File` / `Blob`<sup>‡</sup> | Full file in memory | Use with Web APIs (`URL.createObjectURL`, `<img src>`, ...) |
-| `dl.saveToDisk(opts?)` | `File` (disk-backed) | Constant<sup>§</sup> | Save to user's filesystem (picker or Downloads folder) |
-| `dl.saveToOpfs(path?)` | `File` (disk-backed) | Constant (chunk-sized) | Stash in browser-private storage ([OPFS](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system)) |
-
-<sup>‡</sup> `File` for `FileDownload`, `Blob` for `BlobDownload`.
-
-<sup>§</sup> Constant in `'picker'` / `'opfs'` mode; the `'memory'` fallback (default when `showSaveFilePicker` is unavailable) buffers the full file in RAM.
-
-> For large files, prefer `dl.stream()` / `dl.saveToDisk()` / `dl.saveToOpfs()` — memory stays constant regardless of file size.
+To play the video on the page, replace the **Save video** button with a player:
 
 ```tsx
-// Pass to a Web API:
-const f = await dl.saveToMemory()
-imgEl.src = URL.createObjectURL(f)
+// Video.tsx
+// Environment: client
 
-// Save to user's filesystem — picker if available, else Downloads folder:
-await dl.saveToDisk()
+'use client' // Only in Next.js
 
-// Stash in browser-private storage; URL.createObjectURL on the result has no RAM cost:
-const opfsFile = await dl.saveToOpfs()
-imgEl.src = URL.createObjectURL(opfsFile)
+import { useState } from 'react'
+import { onDownloadVideo } from './Video.telefunc'
+
+export function Video() {
+  const [progress, setProgress] = useState(0)
+  const [src, setSrc] = useState<string>()
+  const [cancel, setCancel] = useState<() => void>()
+
+  async function load() {
+    const video = await onDownloadVideo()
+    let cancelled = false
+    function stop() {
+      cancelled = true
+      video.cancel()
+    }
+    setCancel(() => stop)
+    video.onProgress((loaded, total) => {
+      if (total) setProgress(loaded / total)
+    })
+    try {
+      setSrc(URL.createObjectURL(await video.saveToMemory()))
+    } catch (err) {
+      if (!cancelled) throw err
+      setProgress(0)
+    } finally {
+      setCancel(undefined)
+    }
+  }
+
+  return (
+    <>
+      <button onClick={load} disabled={!!cancel}>Load video</button>
+      <button onClick={cancel} disabled={!cancel}>Cancel</button>
+      <progress value={progress} />
+      <video src={src} controls />
+    </>
+  )
+}
 ```
 
-> Some Web APIs — `URL.createObjectURL`, `<img src>`, `fetch({body})`, `FormData.append` — require a real `File` / `Blob`, so call `await dl.saveToMemory()` / `saveToDisk()` / `saveToOpfs()` first. These APIs check for an internal marker that only real `File` / `Blob` instances have.
+Click **Cancel** while the video loads. The progress bar returns to zero.
 
+## Choose where it goes
 
-### `saveToDisk({ mode })`
+| Method | Where the file goes | Use it for |
+|---|---|---|
+| `saveToMemory()` | The page's memory | Showing it: `<img>`, `<video>`, `FormData` |
+| `saveToDisk()` | The user's disk: they pick the place, or it lands in Downloads | Files they keep |
+| `saveToOpfs(path?)` | [Storage of your site](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) that the user doesn't see | Large files your app uses again |
+| `stream()`, `bytes()`, `arrayBuffer()`, `text()`, `slice()` | Your code | Reading the content yourself |
 
-| `mode` | Behavior |
-|---|---|
-| _(omitted)_ | `'picker'` if [`showSaveFilePicker`](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker) is available, else `'memory'`. |
-| `'picker'` | Opens the save-file picker so the user chooses the location. Throws if not supported. |
-| `'memory'` | Buffers bytes in RAM, then triggers a native browser download to the Downloads folder. Cross-browser. |
-| `'opfs'` | Streams bytes through browser-private storage ([OPFS](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system)), then triggers a native browser download. For large files where in-memory buffering isn't viable. Cross-browser. |
+The three `saveTo…()` methods return the saved file.
 
-
-## Error handling
-
-You handle errors the same way you do for Telefunc streams: <Link href="/stream#error-handling" />.
-
+A browser without a save dialog collects the file in memory first. For very large files, use `saveToDisk({ mode: 'opfs' })`, which collects it on the disk.
 
 {/*
 TODO/after-merge: remove & update TO-DO
 TO-DO/eventually: resurrect this section once we implemented graceful cancelation
 https://github.com/telefunc/telefunc/pull/406#issuecomment-4836969446
 
-### Cancelling
+Cancelling
 
-You can cancel a file download at any time. Stopping the stream you're reading — `break` out of a `for await`, or `reader.cancel()` on `dl.stream()` — ends gracefully.
+You can cancel a file download at any time. Stopping the stream you're reading (`break` out of a `for await`, or `reader.cancel()` on `dl.stream()`) ends it gracefully.
 
 ```tsx
 // Download.tsx
@@ -280,21 +197,9 @@ export async function onDownload(dir: string) {
 }
 ```
 
-> **You don't always need `onClose()`.** When the `download()` source is a plain stream — like a <Link href="#passthrough">S3 passthrough</Link> — the upstream read is automatically cancelled.
+When you pass a plain stream to `download()`, such as an <Link href="#passthrough">S3 passthrough</Link>, it's cancelled for you.
 
 */}
-
-
-## Limitations
-
-The client receives the `File` / `Blob` as a **lazy, streaming** object: its bytes flow straight from the HTTP response as you read them, without being buffered in memory. This keeps downloads memory-efficient — but comes with one trade-off:
-
-### One-shot reads
-
-The streaming download can only be consumed once — calling `.stream()`, `.bytes()`, `.text()`, `.arrayBuffer()`, `.slice()`, or any `saveTo*` method a second time throws.
-
-> If you need the data more than once, materialize it once via `dl.saveToMemory()` (or `saveToOpfs()` for large files) and reuse the returned `File` / `Blob`.
-
 
 ## See also
 

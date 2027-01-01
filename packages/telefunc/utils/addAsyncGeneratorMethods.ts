@@ -1,27 +1,23 @@
 export { addAsyncGeneratorMethods }
 
-import { assertUsage } from './assert.js'
 import { createDeferred } from './createDeferred.js'
 import { isAsyncGenerator } from './isAsyncGenerator.js'
 import { objectAssign } from './objectAssign.js'
 
-/** Gives `promise` the methods of the async generator that `getGenerator()` resolves to, so `for await...of` and
+/** Gives `promise` the methods of the async generator that it resolves to, so `for await...of` and
  *  `.next()` work on it without an intermediate `await`. A `.return()` before `promise` settles ends it at once: it
  *  calls `stop()`, and ends the generator `promise` may still resolve to without pulling it. Returns a close callback
  *  that gracefully stops a pending or generator-settled call and does nothing on a settled scalar. */
 function addAsyncGeneratorMethods(
   promise: Promise<unknown>,
-  {
-    getGenerator = resolveGenerator(promise),
-    stop = () => {},
-  }: { getGenerator?: () => Promise<AsyncGenerator<unknown>>; stop?: () => void } = {},
+  { stop = () => {} }: { stop?: () => void } = {},
 ): () => void {
   let isSettled = false
   let isSettledGenerator = false
   let isStopped = false
   const stopped = createDeferred<AsyncGenerator<unknown>>()
   let acquisition: Promise<AsyncGenerator<unknown>> | undefined
-  const acquire = () => (acquisition ??= Promise.race([getGenerator(), stopped.promise]))
+  const acquire = () => (acquisition ??= Promise.race([promise.then(toAsyncGenerator), stopped.promise]))
   promise.then(
     (value) => {
       isSettled = true
@@ -60,12 +56,11 @@ function addAsyncGeneratorMethods(
   }
 }
 
-// A call may resolve to another value, which is awaited: only a generator method checks it's a generator
-function resolveGenerator(promise: Promise<unknown>): () => Promise<AsyncGenerator<unknown>> {
-  let generator: Promise<AsyncGenerator<unknown>> | undefined
-  return () =>
-    (generator ??= promise.then((value) => {
-      assertUsage(isAsyncGenerator(value), '`for await...of` can only be used for an async generator telefunction')
-      return value
-    }))
+/** What a call resolved to, as an async generator. Any other value is given once: Solid iterates over a call's promise,
+ *  because it has `Symbol.asyncIterator`. */
+function toAsyncGenerator(value: unknown): AsyncGenerator<unknown> {
+  if (isAsyncGenerator(value)) return value
+  return (async function* () {
+    yield value
+  })()
 }

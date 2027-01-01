@@ -4,21 +4,20 @@ import { stringify } from '@brillout/json-serializer/stringify'
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { lowercaseFirstLetter } from '../../../utils/lowercaseFirstLetter.js'
-import { createStreamingReplacer } from '../../../wire-protocol/values/server/response/registry.js'
-import { getAdapterMaxFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
+import {
+  createStreamingDetector,
+  createStreamingReplacer,
+} from '../../../wire-protocol/values/server/response/registry.js'
+import { getMaxMessageFrameBytes, getServerExtensionTypes } from '../serverConfig.js'
 import { isObjectOrFunction } from '../../../utils/isObjectOrFunction.js'
 import { ServerChannel } from '../../../wire-protocol/channel/server/ServerChannel.js'
 import { ServerBroadcast } from '../../../wire-protocol/channel/server/ServerBroadcast.js'
 import { ServerBroadcastEnd } from '../../../wire-protocol/channel/server/ServerBroadcastEnd.js'
 import { getSessionToken } from '../../../wire-protocol/wire/requestKind.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
-import {
-  buildShieldValidators,
-  type ShieldLogConfig,
-  type ShieldValidatorCtx,
-  type ShieldValidators,
-  type ValueShields,
-} from '../shield.js'
+import { ValueShield } from '../shield/ValueShield.js'
+import { findShielded } from '../shield/types/findShielded.js'
+import type { Type } from '../shield/types/Type.js'
 import { buildInlineResponseBody } from '../../../wire-protocol/values/server/response/StreamingResponseBody.js'
 import { pumpProducerToChannel } from '../../../wire-protocol/values/server/response/ChannelResponseBody.js'
 import { STREAM_TRANSPORT, type StreamTransport } from '../../../wire-protocol/constants.js'
@@ -28,27 +27,26 @@ import type {
   StreamingProducer,
   StreamingValueServer,
 } from '../../../wire-protocol/values/types.js'
+import { stringifyValue } from '../../../wire-protocol/channel/channel.js'
 import type { RequestContext } from '../context/requestContext.js'
 import { carryChannel } from './carryChannel.js'
+import type { ValueLifetime } from '../../../wire-protocol/values/ownValue.js'
 import type { AbortError } from '../Abort.js'
 import { restoreContext, type Context } from '../context/context.js'
 import type { Readable } from 'node:stream'
 import { formatTelefuncId, type TelefuncId } from '../../../shared/TelefuncId.js'
 
 function serializeTelefunctionResult(
-  runContext: ResponseValuesRun & { telefunctionReturn: unknown; telefunctionAborted: boolean },
+  runContext: ResponseValuesRun & { telefunctionAborted: boolean },
 ): SerializeResult {
   const bodyValue = runContext.telefunctionAborted
     ? { ret: runContext.telefunctionReturn, abort: true }
     : { ret: runContext.telefunctionReturn }
-  const values = new ResponseValues(runContext, getAdapterMaxFrameBytes())
-  const replacer = createStreamingReplacer(
-    (value) => values.contextFor(value),
-    (replaced) => values.onReplaced(replaced),
-    getServerExtensionTypes().responseTypes,
-  )
+  const values = new ResponseValues(runContext, getMaxMessageFrameBytes())
+  const replacer = createStreamingReplacer(values, getServerExtensionTypes().responseTypes)
   let text: string
   try {
+    values.addTypes()
     text = stringify(bodyValue, { forbidReactElements: true, replacer })
   } catch (err: unknown) {
     runContext.requestContext.responseAbort.abort()
@@ -74,18 +72,24 @@ type SerializeResult =
     }
 
 type ResponseValuesRun = TelefuncId & {
+  telefunctionReturn: unknown
   context: Context
   requestContext: RequestContext
   streamTransport: StreamTransport
   useNodeStream: boolean
-  serverConfig: { log: { shieldErrors: ShieldLogConfig } }
-  valueShields?: ValueShields
+  /** The type of `telefunctionReturn`: it says where the functions and channels in it are. */
+  resultType?: Type
+  /** Whether functions in it take any arguments, as those of the telefunction */
+  isUnchecked?: boolean
 }
 
 /** A channel the response carries, or one a returned stream is pumped through. */
 type Staged =
   | { channel: ServerChannel<any, any>; producer?: undefined }
   | { channel: ServerChannel; producer: StreamingProducer }
+
+/** All that a telefunction returns was made on the server. */
+const OWN = { has: () => true }
 
 /** What one response carries beside its text: the channels and streams its values were replaced with. They're staged
  *  as the response is serialized and started by `finish` once it is sure to go; a response that fails, or whose page
@@ -99,41 +103,47 @@ class ResponseValues {
   private carriesAnEarlierChannel = false
   private readonly states = new Map<symbol, unknown>()
   private page: string | undefined
-  private readonly shieldCtx: ShieldValidatorCtx
+  private readonly shields = new WeakMap<object, ValueShield>()
 
   constructor(
     run: ResponseValuesRun,
-    private readonly maxFrameBytes: number | undefined,
+    private readonly maxFrameBytes: number,
   ) {
     this.run = run
-    const { telefunctionName, telefuncFilePath, serverConfig } = run
-    this.shieldCtx = { telefunctionName, telefuncFilePath, shieldErrors: serverConfig.log.shieldErrors }
+  }
+
+  /** Each function and channel gets the types of the places that it's at. */
+  addTypes(): void {
+    const { resultType, telefunctionReturn } = this.run
+    if (!resultType) return
+    for (const [value, type] of findShielded(resultType, telefunctionReturn, OWN)) this.shieldOf(value).addType(type)
   }
 
   /** The context the replacer of `value` stages what it carries through. */
   contextFor(value: unknown): ServerReplacerContext {
     const values = this
     return {
-      createChannel: this.createChannel,
-      registerChannel: this.registerChannel,
-      createBroadcastChannel: this.createBroadcastChannel,
-      responseState: this.responseState,
+      createChannel: (opts) => this.createChannel(opts),
+      registerChannel: (channel) => this.stage({ channel }),
+      serializeAnswer,
+      createBroadcastChannel: () => this.createBroadcastChannel(),
+      responseState: (key, init) => this.responseState(key, init),
       get page() {
         return (values.page ??= getSessionToken(values.run.requestContext.request) ?? crypto.randomUUID())
       },
-      sendStream: this.sendStream,
-      validators: this.validatorsOf(value),
-      shieldCtx: this.shieldCtx,
+      sendStream: (createProducer, options) => this.sendStream(createProducer, options),
+      shield: this.shieldOf(value),
       maxFrameBytes: this.maxFrameBytes,
+      isRoot: value === this.run.telefunctionReturn,
     }
   }
 
   /** A replaced value's `abort` ends it with the response, but for a channel an earlier response carried: this
    *  response fails, and the channel stays with its page. */
-  onReplaced({ value, abort }: { value: unknown; abort: (abortError: AbortError) => void }): void {
+  onReplaced(lifetime: ValueLifetime, value: unknown): void {
     const channel = getResponseChannel(value)
     if (channel?._wasRegistered) this.carriesAnEarlierChannel = true
-    else this.run.requestContext.responseAbort.onAbort(abort)
+    else this.run.requestContext.responseAbort.track(lifetime)
   }
 
   /** The response, serialized as `text`: what it carries starts, unless it can't go. */
@@ -150,8 +160,8 @@ class ResponseValues {
         ].join(' '),
       )
     }
-    // Its page left while the telefunction ran: nobody gets this response.
-    if (requestContext.abortSignal.aborted) {
+    // The page left or the call already answered with an Abort.
+    if (requestContext.abortSignal.aborted || requestContext.responseAbort.aborted) {
       requestContext.responseAbort.abort()
       return { type: 'text', body: text }
     }
@@ -180,7 +190,7 @@ class ResponseValues {
       void pumpProducerToChannel(channel, producer, this.run, requestContext.trackPending())
       return
     }
-    channel._validators = this.validatorsOf(channel)
+    channel._shield = this.shieldOf(channel)
     carryChannel(channel, requestContext)
   }
 
@@ -189,29 +199,27 @@ class ResponseValues {
     this.staged.push(staged)
   }
 
-  private readonly createChannel = <ClientToServer, ServerToClient>(opts?: { ack?: boolean }) => {
+  private createChannel<ClientToServer, ServerToClient>(opts?: { ack?: boolean }) {
     const channel = new ServerChannel<ClientToServer, ServerToClient>(opts)
     this.stage({ channel })
     return channel
   }
 
-  private readonly registerChannel = (channel: ServerChannel<any, any>): void => {
-    this.stage({ channel })
-  }
-
-  private readonly createBroadcastChannel = (): ServerBroadcastEnd => {
+  private createBroadcastChannel(): ServerBroadcastEnd {
     const channel = new ServerBroadcastEnd()
     this.stage({ channel })
     return channel
   }
 
-  private readonly responseState = <T>(key: symbol, init: () => T): T => getOrCreate(this.states, key, init) as T
+  private responseState<T>(key: symbol, init: () => T): T {
+    return getOrCreate(this.states, key, init) as T
+  }
 
-  private readonly sendStream: ServerReplacerContext['sendStream'] = (createProducer, options) => {
+  private sendStream(createProducer: () => StreamingProducer, options?: { eager: true }) {
     // Taken as it's serialized: a stream that can't be read fails the serialization, which ends what the response carries.
     const producer = producerInContext(createProducer(), this.run.context)
     const stream = {
-      close() {},
+      close: () => producer.cancel(),
       abort: (abortError: AbortError) => {
         if (!this.started) producer.cancel(abortError)
       },
@@ -227,13 +235,18 @@ class ResponseValues {
     return { metadata: { __index: index }, ...stream }
   }
 
-  /** The shields of `value`, as validators that log what they refuse; none where it has none. */
-  private validatorsOf(value: unknown): ShieldValidators {
-    const { valueShields } = this.run
-    const shields = valueShields && isObjectOrFunction(value) ? valueShields.get(value) : undefined
-    if (!shields) return new Map()
-    return buildShieldValidators(shields, this.shieldCtx)
+  private shieldOf(value: unknown): ValueShield {
+    const { telefunctionName, telefuncFilePath, isUnchecked } = this.run
+    const create = () => new ValueShield({ telefunctionName, telefuncFilePath }, isUnchecked)
+    if (!isObjectOrFunction(value)) return create()
+    return getOrCreate(this.shields, value, create)
   }
+}
+
+/** What a returned function answers. It holds nothing that lives longer than the call, such as a channel. */
+function serializeAnswer(answer: unknown): string {
+  const isStreaming = createStreamingDetector(getServerExtensionTypes().responseTypes)
+  return stringifyValue(answer, 'returned', answer, isStreaming)
 }
 
 function getResponseChannel(value: unknown): ServerChannel | undefined {

@@ -1,0 +1,86 @@
+import { Link } from '@gemstack/docpress'
+
+## Write one function for each event{#naming-convention}
+
+Name it after what happened. Here's the **Delete** button's function from <Link href="/realtime" /> with Prisma:
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
+// Keep the other imports and functions
+
+export async function onDeleteTodo(id: number) {
+  const user = getSignedInUser()
+  const mine = db.orm.public.Todo.where({ id, userId: user.id })
+  const deleted = await mine.deleteFirst()
+  if (!deleted) throw Abort()
+}
+```
+
+## Keep it next to its component
+
+```
+pages/index/
+├── TodoList.tsx
+├── TodoList.telefunc.ts
+├── Account.tsx
+├── Account.telefunc.ts
+└── getSignedInUser.ts
+```
+
+## Share code, not telefunctions{#share-code-between-functions-not-functions-between-screens}
+
+Give `Account` its own telefunction. Both files can use <Link href="/authentication">`getSignedInUser()`</Link>:
+
+```ts ts-only
+// Account.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+
+export async function onShowName() {
+  return getSignedInUser().name
+}
+```
+
+```tsx ts-only
+// Account.tsx
+// Environment: client
+
+'use client' // Only in Next.js
+
+import { onShowName } from './Account.telefunc'
+
+export default function Account() {
+  async function showName() {
+    const name = await onShowName()
+    alert(name)
+  }
+
+  return <button onClick={showName}>Who's signed in?</button>
+}
+```
+
+Show both components on your page:
+
+```tsx ts-only
+// pages/index/+Page.tsx
+
+import Account from './Account'
+import TodoList from './TodoList'
+
+export default function Page() {
+  return (
+    <>
+      <Account />
+      <TodoList />
+    </>
+  )
+}
+```
+
+Click **Who's signed in?** to see your name.

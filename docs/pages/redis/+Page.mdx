@@ -1,11 +1,9 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../components'
+import { Link } from '@gemstack/docpress'
+import TryRoom from '../../components/TryRoom.mdx'
 
 **Environment**: server.
 
-<TelefuncStreamBeta />
-
-Use Redis to share <Link href="/channel#broadcast">broadcasts</Link> and <Link href="/room">rooms</Link> across your Telefunc servers.
+Use Redis to share <Link href="/room">rooms</Link>, <Link href="/channel#broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
 
 ## Install
 
@@ -13,9 +11,10 @@ Use Redis to share <Link href="/channel#broadcast">broadcasts</Link> and <Link h
 npm install @telefunc/redis ioredis
 ```
 
-Point every Telefunc server at the same Redis 5 or later:
+In your server entry, connect every server to the same Redis (version 5 or later):
 
 ```ts
+// Your server entry
 // Environment: server
 
 import IORedis from 'ioredis'
@@ -25,46 +24,58 @@ const redis = new IORedis('redis://localhost:6379')
 installRedis(redis)
 ```
 
-Call `installRedis()` in your server entry before using Broadcast or Room. Pass your existing [ioredis](https://github.com/redis/ioredis) client to reuse its TLS or authentication settings. Your app and `@telefunc/redis` should resolve the same major version of `ioredis`. To rotate credentials, call `installRedis()` again with a new client for the same Redis deployment. Use `installRedis(redis, { prefix })` for a dedicated key and channel prefix (default: `tf:`, must not contain `{`). Pass a client without ioredis `keyPrefix`: `prefix` namespaces both keys and channels.
+- **In Redis:** `maxmemory-policy noeviction`, so that Redis never deletes an open room, and `appendonly yes`, so that rooms are still there after a restart.
+- **In your load balancer:** <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
 
-> Use `maxmemory-policy noeviction` when running rooms, whose state is stored in Redis, and configure <Link href="/stream/scale#sticky-sessions">sticky sessions</Link> for browser connections.
+## Share Redis with something else
 
-### Redis Cluster
+Replace the `installRedis()` call to give your app its own prefix. The default is `tf:`.
+
+```ts
+// Your server entry
+// Environment: server
+
+installRedis(redis, { prefix: 'my-app:' })
+```
+
+## Redis Cluster
+
+For a cluster, replace the `redis` client:
 
 ```ts
 // Environment: server
 
 import { Cluster } from 'ioredis'
-import { installRedis } from '@telefunc/redis'
 
-installRedis(new Cluster([{ host: '127.0.0.1', port: 7000 }]))
+const redis = new Cluster([{ host: '127.0.0.1', port: 7000 }])
 ```
 
-### Redis Sentinel
+## Redis Sentinel
+
+For Sentinel, replace the `redis` client:
 
 ```ts
-// /server/index.ts
+// Your server entry
 // Environment: server
 
-import IORedis from 'ioredis'
-import { installRedis } from '@telefunc/redis'
-
-installRedis(new IORedis({ sentinels: [{ host: '127.0.0.1', port: 26379 }], name: 'mymaster' }))
+const redis = new IORedis({
+  sentinels: [{ host: '127.0.0.1', port: 26379 }],
+  name: 'mymaster',
+})
 ```
 
-> Set `name` to the primary group Sentinel monitors. Set `password` for Redis authentication and `sentinelPassword` for Sentinel authentication.
+## A Redis user of its own{#a-redis-user-of-its-own}
 
-### A Redis user of its own
-
-To give Telefunc a Redis user that may do only what it needs, create it on Redis 7 or later with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule, with your prefix in place of `tf:`:
+On Redis 7 or later, create a user with this [ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) rule. Use your prefix in place of `tf:`.
 
 ```bash
-redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +cluster\|slots +cluster\|info +asking
+redis-cli ACL SETUSER telefunc on '>your-password' '~tf:*' resetchannels '&tf:*' +evalsha +eval +get +set +del +unlink +exists +type +incr +pexpireat +time +hget +hmget +hset +hdel +hexists +hlen +hkeys +hscan +rpush +rpushx +lindex +llen +lrange +rename +sadd +srem +scard +smembers +sscan +zadd +zrem +zrangebylex +zrangebyscore +zremrangebyscore +publish +subscribe +unsubscribe +ping +info +client\|setname +client\|id +client\|kill +cluster\|slots +cluster\|info +asking
 ```
 
 Then connect as that user, with the same prefix:
 
 ```ts
+// Your server entry
 // Environment: server
 
 import IORedis from 'ioredis'
@@ -76,7 +87,7 @@ installRedis(redis, { prefix: 'tf:' })
 
 ## Errors
 
-When Redis can't run a publish or Room operation, use <Link href="/error-handling">`BackendError`</Link> to handle the failure:
+While Redis is unreachable or loading its data, room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link>. If Redis stays unavailable, the call rejects with a `BackendError`:
 
 ```ts
 // Environment: server
@@ -87,7 +98,7 @@ try {
   await Broadcast.publish('chat', { text: 'hello' })
 } catch (err) {
   if (!(err instanceof BackendError)) throw err
-  console.error(err.code, err.outcome, err.message)
+  console.error(err.code, err.message)
 }
 ```
 
@@ -98,20 +109,15 @@ try {
 | `denied` | Credentials, permissions, or disabled commands prevent the operation. |
 | `failed` | Redis returned another error. |
 
-Retry a read or a call with `outcome: 'not-run'` after resolving the error. With `'may-have-run'`, check the current state before retrying a write. Repeating a publish or private send can deliver it twice.
+If `err.message` says a write may have gone through, check the current state before trying again. Retrying a publish or a private send can deliver the message twice.
 
-## Subscriptions
+If Redis restarts without persistence, it loses its rooms and `room.onClose()` runs.
 
-For Broadcast, await `subscription.opened` before relying on delivery. A subscription waiting to open during a disconnect can open when Redis comes back. If Redis refuses it, restore access and subscribe again. See <Link href="/channel#delivery" /> for messages missed during a disconnect.
+## Try it
 
-## Limitations
-
-- A message is 28 MiB at most: a larger `publish()` or `publishBinary()` rejects with `ChannelOverflowError`. For a larger payload, publish a reference to it, such as a URL.
-- Redis replicates asynchronously, so a failover can lose a write the old primary acknowledged.
-- Use Sentinel or Cluster for automatic failover.
+<TryRoom />
 
 ## See also
 
 - <Link href="/stream/scale" />
-- <Link href="/channel" />
-- <Link href="/room" />
+- <Link href="/channel#delivery" />

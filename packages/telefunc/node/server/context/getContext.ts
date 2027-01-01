@@ -15,14 +15,14 @@ import type { RequestContext } from './requestContext.js'
 import type { Telefunc } from './TelefuncNamespace.js'
 
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
-/** Set where a server-side callback delivers other users' messages (`withoutContext()`). */
+/** Set where `getContext()` throws: in listeners, and in functions that a telefunction returned. */
 const WITHHELD_CONTEXT: unique symbol = Symbol.for('telefunc.withheldContext')
 
-function getContext<Context extends object = Telefunc.Context>(): Context & TelefuncBuiltins {
+function getContext<Context extends object = Telefunc.Context>(): Context & Omit<TelefuncBuiltins, keyof Context> {
   const raw = getRawContext()
   assertUsage(
     !raw?.[WITHHELD_CONTEXT],
-    "[getContext()] A server-side callback that delivers other users' messages has no context: read the context before you subscribe",
+    '[getContext()] There is no context in a server-side listener, or in a function that your telefunction returned: call getContext() in the telefunction, and keep what you need in a variable, see https://telefunc.com/getContext#access',
   )
   assertUsage(
     raw,
@@ -32,10 +32,20 @@ function getContext<Context extends object = Telefunc.Context>(): Context & Tele
   assert(isObject(providedContext))
 
   const reqCtx = raw[REQUEST_CONTEXT] as RequestContext | undefined
-  if (!reqCtx) return { onClose: () => {}, signal: new AbortController().signal, ...providedContext }
+  if (!reqCtx) {
+    return {
+      abort() {},
+      async close() {},
+      onClose() {},
+      signal: new AbortController().signal,
+      ...providedContext,
+    }
+  }
 
   let signal: AbortSignal | undefined
   return {
+    abort: (value?: unknown) => reqCtx.abort(value),
+    close: () => reqCtx.close(),
     onClose: (cb: () => void) => reqCtx.onClose(() => restoreContext(raw, cb)),
     get signal() {
       return signal ?? reqCtx.signal
@@ -48,6 +58,10 @@ function getContext<Context extends object = Telefunc.Context>(): Context & Tele
 }
 
 type TelefuncBuiltins = {
+  /** End this call with an Abort on the page, see https://telefunc.com/getContext */
+  abort: (value?: unknown) => void
+  /** Gracefully close everything this call returned to the page, see https://telefunc.com/getContext */
+  close: () => Promise<void>
   /** Register a callback that fires when the request lifecycle ends for any reason
    *  (response sent, stream complete, or client disconnect). Fires exactly once. */
   onClose: (cb: () => void) => void
@@ -78,17 +92,14 @@ function composeContext(provided: object | null | undefined): Context {
 }
 
 /** Runs `fn(...args)` where `getContext()` throws: a server-side callback that delivers
- *  other users' messages gets no user's context, whoever's code delivered the message. */
+ *  other users' messages gets no user's context, whoever's code delivered the message. An adapter's
+ *  scope stays: on Cloudflare, the session a publish or subscribe goes through. */
 function withoutContext<Args extends unknown[], R>(fn: (...args: Args) => R, ...args: Args): R {
   const raw = getRawContext()
-  // Outside any context there is none to withhold, and inside a withheld
-  // one it is withheld already.
+  // Nothing to withhold: outside any context, or in a withheld one
   if (!raw || raw[WITHHELD_CONTEXT]) return fn(...args)
-  // An adapter's scope stays: on Cloudflare, the session a publish or
-  // subscribe from `fn` goes through.
   const { [PROVIDED_CONTEXT]: _provided, [REQUEST_CONTEXT]: _request, ...adapterScope } = raw
-  adapterScope[WITHHELD_CONTEXT] = true
-  return restoreContext(adapterScope, () => fn(...args))
+  return restoreContext({ ...adapterScope, [WITHHELD_CONTEXT]: true }, () => fn(...args))
 }
 
 // Keeps getters, which `getContext()` reads on each call.

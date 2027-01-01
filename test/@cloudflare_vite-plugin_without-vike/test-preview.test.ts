@@ -3,9 +3,9 @@ import { upgradeStatus } from '../utils'
 
 run('pnpm run preview')
 
-test("the Worker's first request, a WebSocket handshake, is refused as the build's `config.channel` says", async () => {
+test("the Worker's first request, a WebSocket handshake, is refused as `config.channel` says", async () => {
   // The Worker answers it 400, which the preview server of @cloudflare/vite-plugin, handing upgrades to the Worker,
-  // passes on; without the build's settings, it would open (101).
+  // passes on; with `'ws'` among the transports, it would open (101).
   expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
 })
 

@@ -1,0 +1,64 @@
+```ts ts-only
+// types.ts
+
+import type { Generated } from 'kysely'
+
+export type Database = {
+  todos: { id: Generated<number>; userId: string; text: string }
+}
+```
+
+:::Choice{#Postgres}
+```ts ts-only
+// db.ts
+// Environment: server
+
+import { liveKysely } from '@telefunc/live/kysely/postgres'
+import { Kysely, PostgresDialect } from 'kysely'
+import pg from 'pg'
+import type { Database } from './types'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const kysely = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
+
+export const db = liveKysely(kysely, pool) // [!code highlight]
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// db.ts
+// Environment: server
+
+import { liveKysely } from '@telefunc/live/kysely/sqlite'
+import SQLite from 'better-sqlite3'
+import { Kysely, SqliteDialect } from 'kysely'
+import type { Database } from './types'
+
+const database = new SQLite('app.db')
+const kysely = new Kysely<Database>({ dialect: new SqliteDialect({ database }) })
+
+export const db = liveKysely(kysely, database) // [!code highlight]
+```
+:::
+
+:::Choice{id="Cloudflare D1"}
+```shell
+npm install kysely-d1
+```
+
+```ts ts-only
+// db.ts
+// Environment: server
+
+import { env } from 'cloudflare:workers'
+import { liveKysely } from '@telefunc/live/kysely/sqlite'
+import { Kysely } from 'kysely'
+import { D1Dialect } from 'kysely-d1'
+import type { Database } from './types'
+
+const kysely = new Kysely<Database>({ dialect: new D1Dialect({ database: env.DB }) })
+
+export const db = liveKysely(kysely, env.DB) // [!code highlight]
+```
+:::

@@ -1,0 +1,46 @@
+:::Choice{#Postgres}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { sql } from 'drizzle-orm'
+
+export async function onLoadText(id: number) {
+  const user = getSignedInUser()
+  const query = sql`select text from todos where id = ${id} and user_id = ${user.id}`
+  return await db.execute(query).live()
+}
+```
+:::
+
+:::Choice{#SQLite}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { sql } from 'drizzle-orm'
+
+export async function onLoadText(id: number) {
+  const mine = eq(todos.userId, getSignedInUser().id)
+  return await db.select({ text: sql<string>`text` })
+    .from(todos)
+    .where(and(mine, eq(todos.id, id)))
+    .live()
+}
+```
+:::
+
+:::Choice{id="Cloudflare D1"}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { sql } from 'drizzle-orm'
+
+export async function onLoadText(id: number) {
+  const user = getSignedInUser()
+  const query = sql`select text from todos where id = ${id} and user_id = ${user.id}`
+  return await db.all(query).live()
+}
+```
+:::

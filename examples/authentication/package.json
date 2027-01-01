@@ -8,10 +8,10 @@
   "dependencies": {
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
-    "@types/node": "^24.0.10",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vikejs/express": "^0.4.1",
+    "@vikejs/express": "^0.4.3",
     "@vitejs/plugin-react": "^6.4.0",
     "cookie-parser": "^1.4.7",
     "cross-env": "^10.1.0",

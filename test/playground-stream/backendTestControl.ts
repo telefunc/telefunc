@@ -8,6 +8,7 @@ import { installRedis } from '@telefunc/redis'
 import { Broadcast, BroadcastChannel } from 'telefunc'
 import { Room, type LocalParticipant, type RoomMeta } from '@telefunc/room'
 import { addBackendFault } from './failing-backend'
+import { endOf } from './pages/endOf'
 import { fieldOf, listOf, numberAt, optionalFieldOf, present, textAt, textListOf } from '../checked'
 
 type CrossInstanceRoomFixture = {
@@ -18,7 +19,7 @@ type CrossInstanceRoomFixture = {
   received: unknown[]
   /** Binary frames of the tracks this instance watches: `<track>:<member>:<first byte>`. */
   frames: string[]
-  /** `join:<name>`, `leave:<name>:<cause>` and `close` as this instance's view saw them, `demand:<track>:<wanted>` as
+  /** `join:<name>`, `leave:<name>:<err>` and `close` as this instance's view saw them, `demand:<track>:<wanted>` as
    *  a track of its member starts or stops being received. */
   events: string[]
   /** Latest presence observed via `room.onPresence()`, by member name. */
@@ -182,7 +183,7 @@ function mountBackendControl(
     const events: string[] = []
     const listeners = () => [
       room.onJoin((member) => events.push(`join:${nameOf(member)}`)),
-      room.onLeave((member, cause) => events.push(`leave:${nameOf(member)}:${cause.type}`)),
+      room.onLeave((member, err) => events.push(`leave:${nameOf(member)}:${endOf(err)}`)),
       room.onClose(() => events.push('close')),
     ]
     let removers = listeners()

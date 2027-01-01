@@ -1,0 +1,219 @@
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(56px, 10vh, 128px) 0 clamp(56px, 9vh, 104px);
+  text-align: center;
+}
+.hero h1 {
+  font-size: clamp(34px, min(10.4vw, 11vh), 104px);
+  line-height: 1.04;
+  letter-spacing: -0.05em;
+}
+.landing .hero p {
+  max-width: 36em;
+  margin-top: clamp(20px, 3.2vh, 32px);
+  font-size: clamp(17px, 1.8vw, 26px);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+/*
+ * As high as the hero, and the same again behind the film: its middle is the film's upper edge.
+ * From yellow to gold: a thin yellow turns green on gray.
+ */
+.light {
+  --rim: 255 226 20;
+  --core: 255 208 0;
+  --halo: 255 178 40;
+  position: absolute;
+  z-index: -3;
+  top: 0;
+  left: 50%;
+  width: 100cqw;
+  height: 200%;
+  overflow: clip;
+  translate: -50%;
+  pointer-events: none;
+}
+:root.dark .light {
+  --rim: 255 206 70;
+  --core: 255 184 20;
+  --halo: 224 118 10;
+}
+.light::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+      min(42cqw, 560px) 5%,
+      rgb(var(--rim) / 90%),
+      rgb(var(--rim) / 30%) 50%,
+      transparent
+    ),
+    radial-gradient(
+      max(34cqw, 260px) 24%,
+      rgb(var(--core) / 85%),
+      rgb(var(--core) / 62%) 25%,
+      rgb(var(--core) / 32%) 50%,
+      rgb(var(--core) / 10%) 75%,
+      transparent
+    ),
+    radial-gradient(
+      max(52cqw, 420px) 50%,
+      rgb(var(--halo) / 62%),
+      rgb(var(--halo) / 48%) 22%,
+      rgb(var(--halo) / 27%) 45%,
+      rgb(var(--halo) / 10%) 68%,
+      rgb(var(--halo) / 2.5%) 86%,
+      transparent
+    );
+}
+:root.dark .light::before {
+  opacity: 0.5;
+}
+.landing .action {
+  --face: var(--ink);
+  --label: #fff;
+  --base: #000;
+  --rim: rgb(255 255 255 / 16%);
+  --arrows: var(--brand);
+  position: relative;
+  margin-top: clamp(32px, 5vh, 52px);
+  padding-bottom: 4px;
+  border-radius: 14px;
+  -webkit-tap-highlight-color: transparent;
+}
+:root.dark .landing .action {
+  --face: var(--brand);
+  --label: var(--ink);
+  --base: #a08a00;
+  --rim: rgb(255 255 255 / 60%);
+  --arrows: var(--ink);
+}
+.action::before {
+  content: '';
+  position: absolute;
+  inset: 8px 0 0;
+  border-radius: inherit;
+  background: var(--base);
+}
+.action span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 17px 0 26px;
+  border-radius: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 52px;
+  letter-spacing: -0.01em;
+  color: var(--label);
+  background: var(--face);
+  box-shadow: inset 0 1px 0 var(--rim);
+  transition: transform 260ms var(--dp-ease-out);
+}
+.action svg {
+  width: 18px;
+  height: 14px;
+  fill: none;
+  stroke: var(--arrows);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.action path {
+  transition: transform 320ms var(--dp-ease-out), opacity 200ms;
+}
+.action path:not(:last-child) {
+  opacity: 0;
+}
+/* The arrow becomes the logo */
+@media (hover: hover) {
+  .action:hover span {
+    transform: translateY(-2px);
+  }
+  .action:hover path:nth-child(1) {
+    opacity: 0.35;
+  }
+  .action:hover path:nth-child(2) {
+    opacity: 0.65;
+    transform: translateX(4.5px);
+  }
+  .action:hover path:nth-child(3) {
+    transform: translateX(9px);
+  }
+}
+.action:active span {
+  transform: translateY(3px);
+  transition-duration: 80ms;
+}
+.landing .action:focus-visible {
+  border-radius: 14px;
+  outline: 2.5px solid var(--dp-color-heading);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero :is(h1, p, .action) {
+    animation: arrive 900ms var(--delay, 0ms) var(--dp-ease-out) backwards;
+  }
+  .hero p {
+    --delay: 80ms;
+  }
+  .hero .action {
+    --delay: 160ms;
+  }
+  .light::before {
+    animation: sunrise 1200ms 100ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  /* The browser paints the text first, and what can't be seen yet right after it */
+  .light {
+    animation: wait 1ms 100ms backwards;
+  }
+  .hero + .film {
+    animation: shade 700ms backwards;
+  }
+  .hero + .film::before {
+    animation: appear 700ms backwards;
+  }
+  .hero + .film > * {
+    animation: rise 1100ms 100ms var(--dp-ease-out) backwards;
+  }
+}
+/* The text is there from the first moment, and the light reaches it */
+@keyframes arrive {
+  from {
+    opacity: 0.16;
+    transform: translateY(18px);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes shade {
+  from {
+    box-shadow: none;
+  }
+}
+@keyframes wait {
+  from {
+    visibility: hidden;
+  }
+}
+@keyframes sunrise {
+  from {
+    opacity: 0;
+    transform: scaleY(0.3);
+  }
+}

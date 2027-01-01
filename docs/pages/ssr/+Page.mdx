@@ -1,0 +1,162 @@
+import { Link, Tabs } from '@gemstack/docpress'
+import { OnlyIn } from '../../components/TodoFolder'
+import LiveQuery from './LiveQuery.mdx'
+import RegularQuery from './RegularQuery.mdx'
+
+Call your telefunction while your server renders the page, and the first HTML holds your data.
+
+<Tabs choice={'frameworks'} hide={['Vite']} />
+
+<OnlyIn framework="Vike" fallbackFor="Vite">
+
+Add [`vike-react-query`](https://github.com/vikejs/vike-react/tree/main/packages/vike-react-query) once:
+
+```shell
+npm install vike-react-query @tanstack/react-query
+```
+
+```ts ts-only
+// pages/+config.ts
+
+import vikeReact from 'vike-react/config'
+import vikeReactQuery from 'vike-react-query/config'
+import type { Config } from 'vike/types'
+
+export default {
+  extends: [vikeReact, vikeReactQuery], // [!code highlight]
+} satisfies Config
+```
+
+</OnlyIn>
+
+<OnlyIn framework="TanStack Start">
+
+Connect [TanStack Query](https://tanstack.com/query) to your router once:
+
+```shell
+npm install @tanstack/react-query @tanstack/react-router-ssr-query
+```
+
+```tsx ts-only
+// src/router.tsx
+
+import { QueryClient } from '@tanstack/react-query'
+import { createRouter } from '@tanstack/react-router'
+import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
+import { routeTree } from './routeTree.gen'
+
+export function getRouter() {
+  const router = createRouter({ routeTree })
+  setupRouterSsrQueryIntegration({ router, queryClient: new QueryClient() }) // [!code highlight]
+  return router
+}
+```
+
+</OnlyIn>
+
+<OnlyIn framework="Angular">
+
+Let Angular render your pages on each visit:
+
+```ts ts-only
+// src/app/app.routes.server.ts
+
+import { RenderMode, type ServerRoute } from '@angular/ssr'
+
+export const serverRoutes: ServerRoute[] = [
+  { path: '**', renderMode: RenderMode.Server }, // [!code highlight]
+]
+```
+
+Let your pages call your functions while the server renders:
+
+```ts ts-only
+// src/main.server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node' // [!code ++:3]
+import { api } from './app/api'
+import { telefunctions } from './app/telefunctions'
+// Keep the other imports
+
+new Telefunc({ telefunctions, client: api }) // [!code ++]
+
+// Keep the rest of the file
+```
+
+</OnlyIn>
+
+<OnlyIn framework="Analog">
+
+Let Analog render your pages on each visit:
+
+```ts ts-only
+// vite.config.ts
+
+export default defineConfig({
+  plugins: [
+    telefunc(),
+    analog({ prerender: { routes: [] } }), // [!code highlight]
+    angular(),
+    nitro(),
+  ],
+})
+```
+
+```ts ts-only
+// src/app/pages/index.page.ts
+
+import { Component } from '@angular/core'
+import { TodoList } from '../TodoList'
+
+@Component({
+  imports: [TodoList],
+  template: '<todo-list />', // [!code highlight]
+})
+export default class HomePage {}
+```
+
+Pass the user to your telefunctions while a page renders:
+
+```ts ts-only
+// src/main.server.ts
+// Environment: server
+
+import '@angular/platform-server/init'
+import { render } from '@analogjs/router/server'
+import type { ServerContext } from '@analogjs/router/tokens'
+import { provideTelefuncContext } from 'telefunc'
+import { App } from './app/app'
+import { config } from './app/app.config.server'
+import { getUser } from './app/auth'
+
+const renderPage = render(App, config)
+
+export default async function renderWithUser(url: string, html: string, context: ServerContext) {
+  const headers = new Headers({ cookie: context.req.headers.cookie ?? '' })
+  const user = await getUser(headers)
+  return provideTelefuncContext({ user }, () => renderPage(url, html, context)) // [!code highlight]
+}
+```
+
+</OnlyIn>
+
+## Render the list{#live-queries}
+
+If `onLoad()` ends in `.live()` as in <Link href="/realtime" />, choose **Live query** to keep the list up to date.
+
+<Tabs choice={'queries'} />
+
+:::Choice{id="Live query"}
+<LiveQuery />
+:::
+
+:::Choice{id="Regular query"}
+<RegularQuery />
+:::
+
+View the source of your page. Your to-dos are in the HTML.
+
+## Pre-rendered pages{#pre-rendering}
+
+Pre-render only content that's the same for everyone.

@@ -8,8 +8,8 @@
   },
   "dependencies": {
     "@telefunc/room": "workspace:*",
-    "@vikejs/hono": "^0.4.1",
-    "hono": "^5.0.6",
+    "@vikejs/hono": "^0.4.4",
+    "hono": "^5.0.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "telefunc": "0.4.2",

@@ -1,0 +1,599 @@
+import { Link, Tabs } from '@gemstack/docpress'
+import { DatabaseTabs } from './DatabaseTabs'
+import DrizzleSql from './DrizzleSql.mdx'
+import WorkerPostgres from './WorkerPostgres.mdx'
+import DrizzleSetup from './DrizzleSetup.mdx'
+import KyselySetup from './KyselySetup.mdx'
+import PrismaSetup from './PrismaSetup.mdx'
+import AngularNote from '../start/object/AngularNote.mdx'
+
+End a database query with `.live()` to keep every screen that shows it up to date.
+
+You keep your database and your ORM. There's no hosted service or paid tier.
+
+## 1. Install it
+
+```bash
+npm install @telefunc/live
+```
+
+## 2. Wrap your database
+
+Use the <Link href="/database">to-do table</Link> from Learn or the same columns in your database:
+
+<DatabaseTabs />
+
+:::Choice{#Prisma}
+<PrismaSetup />
+:::
+
+:::Choice{#Drizzle}
+<DrizzleSetup />
+:::
+
+:::Choice{#Kysely}
+<KyselySetup />
+:::
+
+## 3. Return a live query
+
+Set up <Link href="/authentication">the signed-in user</Link> and replace the to-do functions:
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+import { Todo } from './prisma/db'
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await Todo.where({ userId: user.id }).all().live() // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  await Todo.create({ userId: user.id, text })
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './db'
+import { todos } from './schema'
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  await db.insert(todos).values({ userId: user.id, text })
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './db'
+
+export async function onLoad() {
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').selectAll().where('userId', '=', user.id)
+  return await mine.execute().live() // [!code highlight]
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+}
+```
+:::
+
+## 4. Show it{#show-it}
+
+Replace `TodoList` to show the first result and each update:
+
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+'use client' // Only in Next.js
+
+import { useEffect, useState } from 'react'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
+
+  useEffect(() => {
+    const loading = onLoad()
+    loading.then((live) => { // [!code highlight:4]
+      setTodos(live.data)
+      live.onChange(() => setTodos(live.data))
+    })
+    return () => void loading.then((live) => live.close())
+  }, [])
+
+  return (
+    <>
+      <button onClick={() => onNewTodo('Buy coffee')}>Add</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </>
+  )
+}
+```
+:::
+
+:::Choice{#Vue}
+```html
+<!-- TodoList.vue -->
+<!-- Environment: client -->
+
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+const todos = ref<{ id: number; text: string }[]>([])
+let loading: ReturnType<typeof onLoad>
+
+onMounted(async () => {
+  loading = onLoad()
+  const live = await loading
+  todos.value = live.data
+  live.onChange(() => (todos.value = live.data))
+})
+onUnmounted(() => loading.then((live) => live.close()))
+</script>
+
+<template>
+  <button @click="onNewTodo('Buy coffee')">Add</button>
+  <ul>
+    <li v-for="todo in todos" :key="todo.id">{{ todo.text }}</li>
+  </ul>
+</template>
+```
+:::
+
+:::Choice{#Solid}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+import { createSignal, For, onSettled } from 'solid-js'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
+
+  onSettled(() => {
+    const loading = onLoad()
+    loading.then((live) => { // [!code highlight:4]
+      setTodos(live.data)
+      live.onChange(() => setTodos(live.data))
+    })
+    return () => void loading.then((live) => live.close())
+  })
+
+  return (
+    <>
+      <button onClick={() => onNewTodo('Buy coffee')}>Add</button>
+      <ul>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => <li>{todo().text}</li>}
+        </For>
+      </ul>
+    </>
+  )
+}
+```
+:::
+
+:::Choice{#Svelte}
+```html
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onMount } from 'svelte'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+let todos = $state<{ id: number; text: string }[]>([])
+
+onMount(() => {
+  const loading = onLoad()
+  loading.then((live) => {
+    todos = live.data
+    live.onChange(() => (todos = live.data))
+  })
+  return () => void loading.then((live) => live.close())
+})
+</script>
+
+<button onclick={() => onNewTodo('Buy coffee')}>Add</button>
+<ul>
+  {#each todos as todo (todo.id)}
+    <li>{todo.text}</li>
+  {/each}
+</ul>
+```
+:::
+
+:::Choice{#Angular}
+<AngularNote />
+
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { afterNextRender, Component, DestroyRef, inject, signal } from '@angular/core'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <button (click)="add()">Add</button>
+    <ul>
+      @for (todo of todos(); track todo.id) {
+        <li>{{ todo.text }}</li>
+      }
+    </ul>
+  `,
+})
+export class TodoList {
+  todos = signal<{ id: number; text: string }[]>([])
+
+  async add() {
+    await onNewTodo('Buy coffee')
+  }
+
+  constructor() {
+    const destroyRef = inject(DestroyRef)
+    afterNextRender(() => {
+      const loading = onLoad()
+      loading.then((live) => { // [!code highlight:4]
+        this.todos.set(live.data)
+        live.onChange(() => this.todos.set(live.data))
+      })
+      destroyRef.onDestroy(() => loading.then((live) => live.close()))
+    })
+  }
+}
+```
+:::
+
+Open two tabs. Click **Add** in one. Both lists show “Buy coffee”.
+
+If your server renders the list, see <Link href="/ssr#live-queries" />.
+
+### With TanStack Query{#tanstack-query}
+
+In a [TanStack Query](https://tanstack.com/query) app, use `watch()` as the query function:
+
+<Tabs choice={'uiFrameworks'} />
+
+:::Choice{#React}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+'use client' // Only in Next.js
+
+import { useQuery } from '@tanstack/react-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const { data: todos = [] } = useQuery({
+    queryKey: ['todos'],
+    queryFn: watch(onLoad), // [!code highlight]
+  })
+
+  return (
+    <>
+      <button onClick={() => onNewTodo('Buy coffee')}>Add</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </>
+  )
+}
+```
+:::
+
+:::Choice{#Vue}
+```ts ts-only
+import { useQuery } from '@tanstack/vue-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+const { data: todos } = useQuery({
+  queryKey: ['todos'],
+  placeholderData: [],
+  queryFn: watch(onLoad), // [!code highlight]
+})
+```
+:::
+
+:::Choice{#Solid}
+```shell
+npm install @tanstack/solid-query@rc # For Solid 2
+```
+
+```ts ts-only
+import { useQuery } from '@tanstack/solid-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+const query = useQuery(() => ({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+}))
+const todos = () => query.data ?? []
+```
+:::
+
+:::Choice{#Svelte}
+```ts ts-only
+import { createQuery } from '@tanstack/svelte-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+const query = createQuery(() => ({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+}))
+const todos = $derived(query.data ?? [])
+```
+:::
+
+:::Choice{#Angular}
+```ts ts-only
+import { injectQuery } from '@tanstack/angular-query'
+import { watch } from '@telefunc/live/tanstack-query'
+import { onLoad } from './TodoList.telefunc'
+
+query = injectQuery(() => ({
+  queryKey: ['todos'],
+  queryFn: watch(onLoad), // [!code highlight]
+}))
+todos = () => this.query.data() ?? []
+```
+:::
+
+Arguments go after the function: `watch(onLoadProject, projectId)`.
+
+## Rows, counts and raw SQL
+
+Add these functions next to `onLoad()`:
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './prisma/db'
+
+export async function onLoadTodo(id: number) {
+  const mine = Todo.where({ userId: getSignedInUser().id })
+  return await mine.first({ id }).live()
+}
+
+export async function onCountTodos() {
+  const mine = Todo.where({ userId: getSignedInUser().id })
+  return await mine.aggregate((todo) => ({ total: todo.count() })).live()
+}
+
+export async function onLoadText(id: number) {
+  const user = getSignedInUser()
+  const query = db.raw.sql`
+    SELECT text FROM "Todo" WHERE id = ${id} AND "userId" = ${user.id}
+  `.returnsRow({ text: 'pg/text@1' }).build() // SQLite: 'sqlite/text@1'
+  return await db.query(query).live()
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { and } from 'drizzle-orm'
+
+export async function onLoadTodo(id: number) {
+  const mine = eq(todos.userId, getSignedInUser().id)
+  return await db.select().from(todos).where(and(mine, eq(todos.id, id))).live()
+}
+
+export async function onCountTodos() {
+  const mine = eq(todos.userId, getSignedInUser().id)
+  return await db.$count(todos, mine).live()
+}
+```
+
+<DrizzleSql />
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { sql } from 'kysely'
+
+export async function onLoadTodo(id: number) {
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').where('userId', '=', user.id)
+  return await mine.selectAll().where('id', '=', id).executeTakeFirst().live()
+}
+
+export async function onLoadText(id: number) {
+  const user = getSignedInUser()
+  const query = sql`select text from todos where id = ${id} and "userId" = ${user.id}`
+  return await query.execute(db).live()
+}
+```
+:::
+
+## Return several queries as one
+
+Return five to-dos and the total with `derived()`:
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { getSignedInUser } from './getSignedInUser'
+import { Todo } from './prisma/db'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const mine = Todo.where({ userId: user.id })
+  const [items, count] = await Promise.all([
+    mine.limit(5).all().live(),
+    mine.aggregate((todo) => ({ total: todo.count() })).live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { eq } from 'drizzle-orm'
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './db'
+import { todos } from './schema'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const mine = eq(todos.userId, user.id)
+  const [items, count] = await Promise.all([
+    db.select().from(todos).where(mine).limit(5).live(),
+    db.$count(todos, mine).live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data })) // [!code highlight]
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { derived } from '@telefunc/live'
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './db'
+
+export async function onLoadSidebar() {
+  const user = getSignedInUser()
+  const mine = db.selectFrom('todos').where('userId', '=', user.id)
+  const [items, count] = await Promise.all([
+    mine.selectAll().limit(5).execute().live(),
+    mine.select((eb) => eb.fn.countAll().as('total')).executeTakeFirstOrThrow().live(),
+  ])
+  return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
+}
+```
+:::
+
+## How it works
+
+When you write through the wrapped database, Telefunc reruns the functions for live queries the write might affect. Keep `onLoad()` read-only. Its permission check runs each time.
+
+Writes from somewhere else, such as `psql` or another app, don't update the screens.
+
+## Which databases it supports
+
+| Database | Drivers |
+|---|---|
+| Postgres 14 or later | `pg`, `postgres.js`, PGlite |
+| SQLite | `better-sqlite3`, `bun:sqlite`, Cloudflare D1, and `node:sqlite` with Prisma |
+
+## Put it online
+
+With several servers, add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+
+### Cloudflare Workers
+
+Follow <Link href="/stream/cloudflare">Cloudflare Workers setup</Link> and add your database:
+
+<Tabs choice={'databases'} />
+
+:::Choice{#SQLite}
+For SQLite on Workers, choose **Cloudflare D1**.
+:::
+
+:::Choice{#Postgres}
+```ts ts-only
+// cloudflare.config.ts
+
+import { bindings, defineConfig, exports } from 'cf/config'
+// ...
+
+worker: {
+  // ...
+  env: {
+    HYPERDRIVE: bindings.hyperdrive({
+      id: '<your hyperdrive config id>',
+      // Your local database, for `vite dev`
+      dev: { connectionString: 'postgres://user:password@localhost:5432/app' },
+    }),
+  },
+}
+```
+
+Turn off [Hyperdrive](https://developers.cloudflare.com/hyperdrive/)'s [query cache](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/), so that you never read old rows:
+
+```bash
+npx cf hyperdrive edit <your hyperdrive config id> --caching-disabled
+```
+
+In <Link href="#2-wrap-your-database">step 2</Link>, replace everything from `const pool` onward:
+
+<WorkerPostgres />
+:::
+
+:::Choice{id="Cloudflare D1"}
+```ts ts-only
+// cloudflare.config.ts
+
+import { bindings, defineConfig, exports } from 'cf/config'
+// ...
+
+worker: {
+  // ...
+  env: {
+    DB: bindings.d1({ name: 'app' }),
+  },
+}
+```
+
+`env.DB` in <Link href="#2-wrap-your-database">step 2</Link> is this database.
+:::
+
+## See also
+
+- <Link href="/permissions" />
+- <Link href="/room" />

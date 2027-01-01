@@ -1,0 +1,142 @@
+import { Link } from '@gemstack/docpress'
+import { CallSteps } from '../../components/CallSteps/CallSteps'
+import { CopyPrompt, PROMPT } from '../../components/CopyPrompt/CopyPrompt'
+import { WidePicture, WithPicture } from './WithPicture'
+import { checked } from './pictures/checked'
+import { fiveParts } from './pictures/fiveParts'
+import { lessToWrite } from './pictures/lessToWrite'
+import { yourServer } from './pictures/yourServer'
+
+<div className="lead">
+
+Realtime usually means a new backend, with its own database and its own rules. With Telefunc, it's a function in the app you have.
+
+</div>
+
+<div className="prompt">
+  <p>{PROMPT}</p>
+  <CopyPrompt />
+</div>
+
+## One function instead of five parts
+
+<WidePicture picture={fiveParts} />
+
+A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and LiveKit. That's four connections for your agent to build, and four places that check who may come in.
+
+<Link href="/demos/whiteboard">Our whiteboard</Link> opens with one function, `onOpenBoard()`. Open it in two tabs and draw.
+
+## Your server, your database
+
+<WithPicture picture={yourServer}>
+
+Your code writes to Postgres, SQLite or Cloudflare D1, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
+
+There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where it is.
+
+</WithPicture>
+
+## Less for your agent to get wrong
+
+<WithPicture picture={lessToWrite}>
+
+A button that saves a todo takes 14 lines with Telefunc, and 33 with a Next.js route and Zod.
+
+When a phone loses its connection in a tunnel, it gets what it missed once it's back. Your agent doesn't write a line for that.
+
+</WithPicture>
+
+## Safe before anyone thinks of it
+
+<WithPicture picture={checked}>
+
+Anyone can open the browser's console and call your functions with whatever they like. An agent forgets that now and then, and so do people.
+
+Where your code says `text: string`, a `42` never reaches your function. In a room or a document, no page can write until you allow it.
+
+</WithPicture>
+
+## Not only whiteboards
+
+<div className="named">
+
+**<Link href="/demos/kanban">A task board</Link>** Move a card, and it moves on every screen.
+
+**<Link href="/demos/drawing-game">A drawing game</Link>** One of you draws, and the others guess the word.
+
+**<Link href="/demos/pair-programming">Pair programming</Link>** Everyone types in the same code.
+
+**Team chat** Messages, who's online, and who's typing.
+
+**AI for a team** One answer, word by word on every screen.
+
+</div>
+
+## How it compares
+
+<div className="named">
+
+**tRPC** Typed calls, as with Telefunc. With Telefunc, the answer can also stay up to date, and you get rooms and shared documents. See <Link href="/trpc">Coming from tRPC</Link>.
+
+**Convex** Live queries on its own database. Telefunc brings them to your Postgres, SQLite or D1.
+
+**Ably** A service that your code sends each change to. Telefunc runs in your app, and a live query finds the changes itself.
+
+**Socket.IO** It carries messages, and you write what each one does. With Telefunc, you call a function.
+
+**Server Actions** For forms in React. Telefunc's functions load data too, and they work in every framework.
+
+**REST or GraphQL** An API that you keep in step with your pages. With Telefunc, the function is the API.
+
+</div>
+
+## How it works
+
+You write a function on your server, import it in the browser, and call it:
+
+```ts ts-only
+// src/TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser'
+import { db } from './prisma/db'
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser()
+  return await db.orm.public.Todo.create({ userId: user.id, text })
+}
+```
+
+```ts ts-only
+// src/TodoList.ts
+// Environment: client
+
+import { onNewTodo } from './TodoList.telefunc'
+
+const todo = await onNewTodo('Buy milk')
+console.log(todo.text)
+```
+
+<CallSteps />
+
+If someone sends `42` in place of the text, the server replies with HTTP `422`, and `onNewTodo()` doesn't run. You can also <Link href="/validation">check the length of the text</Link> with a schema.
+
+A function can also return something that stays alive, such as a <Link href="/live">live query</Link> or a <Link href="/room">room</Link>. All of them share one connection, which comes back by itself after a short network drop.
+
+### What the browser downloads
+
+The code of `TodoList.telefunc.ts` never leaves your server. When your app is built, Telefunc's plugin gives the browser this file in its place:
+
+```js
+// TodoList.telefunc.ts, as the browser gets it (shortened)
+// Environment: client
+
+import { __remoteTelefunctionCall } from 'telefunc/client'
+
+export const onNewTodo = (...args) =>
+  __remoteTelefunctionCall('/src/TodoList.telefunc.ts', 'onNewTodo', args)
+```
+
+So a password or a database query in that file stays private, and the libraries it imports don't make your page bigger.
+
+With webpack, `telefunc/webpack/loader` makes this change. In Next.js, `withTelefunc()` sets up the loader for you.

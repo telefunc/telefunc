@@ -21,7 +21,7 @@ import {
   unsubscribeOf,
   type AbortReason,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { parse } from '@brillout/json-serializer/parse'
 import { createAbortError, type AbortError } from '../../../shared/Abort.js'
 import {
@@ -38,8 +38,7 @@ import { TAG, countsCredit, isChannelCtrlTag } from '../../wire/tags.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { Listeners } from '../../../utils/Listeners.js'
 import { toError } from '../../../utils/toError.js'
-import { makeAbortError, makeBugError } from '../../../client/remoteTelefunctionCall/errors.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import { makeAbortError, makeBugError, makeShieldError } from '../../../client/remoteTelefunctionCall/errors.js'
 import { ClientConnection } from './ClientConnection.js'
 import { FC_PAGE_YIELD_BYTES, WIRE_MAX_RAW_FRAME_BYTES } from '../../constants.js'
 import { ReceiveCredit } from '../../flowControl/ReceiveCredit.js'
@@ -155,6 +154,11 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.stopped
   }
 
+  /** @internal Throws where `data` is larger than the server accepts, as sending it would. */
+  _assertFits(data: Uint8Array): void {
+    this.connection.assertFits(this, HEADER + data.byteLength)
+  }
+
   /** @internal The connection that carries this channel. */
   get _connection(): MuxConnection {
     return this.connection
@@ -231,7 +235,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
         keep: () => (kept = new Uint8Array(kept)),
       })
     }
-    if (this.lossySends.held !== null) this.connection.assertFits(this, HEADER + data.byteLength)
+    if (this.lossySends.held !== null) this._assertFits(data)
     this.lossySends.flush()
     // Ack-bearing path bypasses credit; see `sendData` for rationale.
     if (opts?.ack === true) {
@@ -264,12 +268,16 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
     return this.lifecycle.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this.lifecycle.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this.lifecycle.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
@@ -480,7 +488,7 @@ class ClientChannel<ClientToServer = unknown, ServerToClient = unknown>
           pending.reject(makeBugError(text || undefined))
           return
         case ACK_STATUS.SHIELD_ERROR:
-          pending.reject(new ShieldValidationError(text))
+          pending.reject(makeShieldError(JSON.parse(text)))
           return
         case ACK_STATUS.OVERFLOW:
           pending.reject(new ChannelOverflowError(text || ACK_REFUSED_TEXT))

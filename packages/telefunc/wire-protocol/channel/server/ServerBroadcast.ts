@@ -13,19 +13,20 @@ import type {
   ChannelCloseResult,
   ChannelPublishInfo,
 } from '../channel.js'
-import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { Outcome, neverOpened, stringifyValue, unsubscribeOf, type Unsubscribe } from '../channel.js'
 import { handleCallbackBug } from '../../../node/server/runTelefunc/validateTelefunctionError.js'
 import { broadcastMessages } from '../channelMessages.js'
 import { EVERY_STREAM, binaryData, binaryPayload, isLossy, textPayload } from '../broadcastPayload.js'
+import { SERVER_BROADCAST_BRAND } from './brands.js'
 import { ServerBroadcastEnd, type BroadcastEndOwner } from './ServerBroadcastEnd.js'
 import { assertFitsPage, passesPage } from './ServerChannel.js'
-import type { ShieldValidator } from '../../../node/server/shield.js'
-import { ShieldValidationError } from '../../../shared/ShieldValidationError.js'
+import type { ValueShield } from '../../../node/server/shield/ValueShield.js'
 import type { AttemptState, BackendListener, BroadcastPayload, BroadcastRoute } from '../../backend/driver.js'
 import { followBroadcastPlane, getBroadcastPlane, unfollowBroadcastPlane } from '../../backend/install.js'
 import type { BackendSubscription } from '../../backend/SharedSubscriptions.js'
 import { parse } from '@brillout/json-serializer/parse'
+import { mayHoldPrototypeKey, parsePeerText } from '../../wire/peerText.js'
 import { hasProp } from '../../../utils/hasProp.js'
 import { assertUsage } from '../../../utils/assert.js'
 import { getGlobalObject } from '../../../utils/getGlobalObject.js'
@@ -42,8 +43,6 @@ import { Abort } from '../../../node/server/Abort.js'
 import { invokeChannelListener, invokeChannelListeners } from '../../../node/server/context/invokeWithoutContext.js'
 assertIsNotBrowser()
 
-const SERVER_BROADCAST_BRAND: unique symbol = Symbol.for('ServerBroadcast')
-
 class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly [SERVER_BROADCAST_BRAND] = true
   /** @see ChannelShield in ../channel/channel.ts — broadcast only validates incoming
@@ -56,9 +55,8 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
   readonly key: string
   /** @internal Its channel to the page it is returned to. */
   readonly _end: ServerBroadcastEnd
-  /** @internal The `data` shield each publish from its page passes; set by
-   *    values/server/response/broadcast.ts. */
-  _publishShield: ShieldValidator | undefined
+  /** @internal Checks what its page publishes (`data`). */
+  _shield: ValueShield | undefined
 
   private readonly subscribers: BroadcastListeners<T> = {
     text: new Listeners(),
@@ -164,12 +162,16 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return this._end.onOpen(callback, options)
   }
 
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onDisconnect(callback, options)
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onDisconnect(callback, options)
   }
 
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void {
-    this._end.onReconnect(callback, options)
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onReconnect(callback, options)
+  }
+
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void {
+    return this._end.onChange(callback, options)
   }
 
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult> {
@@ -223,6 +225,7 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
       route: { key: this.key, kind },
       listener,
       onReady: () => settleAll(this.waiting[kind], true),
+      onGap: () => this._end.endGapped(),
       // It ends once the page's want that may have refused it is applied: whether that want
       // took effect decides what the page reads.
       onFailed: (err) => queueMicrotask(() => this._end.endSubscriptionFailed(err)),
@@ -293,12 +296,13 @@ class ServerBroadcast<T = unknown> implements BroadcastEndOwner {
     return markHandled(this._end.trackAck(Promise.resolve(receipt)))
   }
 
-  /** @internal Without a shield, the page's payload is never parsed here. */
+  /** @internal Without a type, the page's payload is parsed here only if it may hold what no server takes. */
   _onPagePublish(serialized: string): ChannelPublishAck | Promise<ChannelPublishAck> {
-    if (this._publishShield) {
-      const result = this._publishShield(parse(serialized))
-      if (result !== true) throw new ShieldValidationError(result)
-    }
+    if (this._shield?.has('data')) {
+      const data = parsePeerText(serialized)
+      const checked = this._shield.check('data', data)
+      if (checked !== data) serialized = stringifyValue(checked, 'publish')
+    } else if (mayHoldPrototypeKey(serialized)) parsePeerText(serialized)
     return publishOnPlane({ key: this.key, kind: 'text' }, serialized)
   }
 
@@ -368,8 +372,10 @@ type BroadcastChannel<T = unknown> = {
   subscribeBinary(callback: BroadcastBinaryListener, options?: { signal?: AbortSignal }): Unsubscribe
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void
   abort(abortValue: unknown, message?: string): void
@@ -430,8 +436,7 @@ function bodyOf(payload: string | Uint8Array, info: WirePublishInfo, stream: str
 
 type SubscribeOptions = {
   signal?: AbortSignal
-  /** Called each time the subscription takes effect: at first, and again after its backend lost it. What was published
-   *  in between is missing. */
+  /** Called each time the subscription takes effect, including after the server reconnects. */
   onOpen?: () => void
 }
 
@@ -547,6 +552,8 @@ type RouteSubscriptionOptions<Kind extends BroadcastKind> = {
   /** A subscription it opened takes effect: its backend delivers to it what
    *  any server publishes to the route. */
   onReady: () => void
+  /** Messages it missed are gone. */
+  onGap?: () => void
   /** A subscription it opened ended for good with `err`, told as it closes: its owner closes it. */
   onFailed: (err: Error) => void
 }
@@ -625,7 +632,7 @@ class RouteSubscription<Kind extends BroadcastKind> {
   /** On the plane in effect now, which it follows once subscribed there; the
    *  subscription keeps its own handle. */
   private subscribe(): void {
-    const { route, listener, onReady, onFailed } = this.options
+    const { route, listener, onReady, onGap, onFailed } = this.options
     const plane = getBroadcastPlane()
     const starting: RouteStarting = { tag: 'starting', wanted: true }
     this.state = starting
@@ -647,6 +654,8 @@ class RouteSubscription<Kind extends BroadcastKind> {
         this.establishing?.settle(true)
         this.establishing = null
         onReady()
+      } else if (state === 'gapped') {
+        onGap?.()
       } else if (state === 'closed' && subscription.failure !== undefined) {
         // A backend renews a subscription it lost, so one it closed with a failure is
         // over: one its plane or its own close stopped has none.

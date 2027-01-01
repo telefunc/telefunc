@@ -1,0 +1,80 @@
+export { TaskCard }
+
+import { memo } from 'react'
+import { PRIORITY_LABELS, guestColors, initials, linkHost, type Peer, type Task } from './board'
+
+/** A task as the board shows it. */
+const TaskCard = memo(function TaskCard({
+  task,
+  editors,
+}: {
+  task: Task
+  editors?: readonly Peer[]
+}) {
+  let title = `Open ${task.code}`
+  const host = task.url && linkHost(task.url)
+  if (host && host !== 'Link') title += ` on ${host}`
+  return (
+    <>
+      <div className="card__top">
+        {task.url && (
+          <a
+            className="card__code card__code--link"
+            href={task.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={title}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {task.code}
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden>
+              <path
+                d="M4 2.5h5.5V8M9.5 2.5L2.5 9.5"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </a>
+        )}
+        {task.url === '' && <span className="card__code">{task.code}</span>}
+        <div className="card__top-end">
+          {editors && editors.length > 0 && (
+            <div className="card__editors" aria-label={`Editing: ${editors.map((e) => e.name).join(', ')}`}>
+              {editors.slice(0, 3).map(({ id, name, color, ink }) => (
+                <span
+                  key={id}
+                  className="card__editor"
+                  style={{ background: color, color: ink }}
+                  title={`${name} is editing`}
+                >
+                  {initials(name)}
+                </span>
+              ))}
+            </div>
+          )}
+          <span className={`priority priority--${task.priority}`}>{PRIORITY_LABELS[task.priority]}</span>
+        </div>
+      </div>
+      <div className="card__title">{task.title}</div>
+      {task.description && <p className="card__description">{task.description}</p>}
+      <div className="card__footer">
+        <div className="card__tags">
+          {task.tags.map((tag) => (
+            <span key={tag} className="tag" data-tag={tag}>
+              {tag}
+            </span>
+          ))}
+        </div>
+        <span className="assignee">
+          <span className="assignee__initials" style={{ background: guestColors(task.assignee).color }}>
+            {task.assignee[0] ?? '–'}
+          </span>
+          {task.assignee || 'Unassigned'}
+        </span>
+      </div>
+    </>
+  )
+})

@@ -43,7 +43,11 @@ function assert(condition: unknown, debugInfo?: unknown): asserts condition {
   throw internalError
 }
 
-function assertUsage(condition: unknown, errorMessage: string): asserts condition {
+function assertUsage(
+  condition: unknown,
+  errorMessage: string,
+  { hideStackTrace }: { hideStackTrace?: true } = {},
+): asserts condition {
   if (condition) {
     return
   }
@@ -52,6 +56,7 @@ function assertUsage(condition: unknown, errorMessage: string): asserts conditio
     `${usageErrorPrefix}${whiteSpace}${errorMessage}`,
     numberOfStackTraceLinesToRemove,
   )
+  if (hideStackTrace) usageError.stack = String(usageError)
   throw usageError
 }
 

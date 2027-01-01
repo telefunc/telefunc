@@ -6,6 +6,7 @@ import { Telefunc } from 'telefunc/node'
 
 config.disableNamingConvention = true
 config.log = { shieldErrors: false }
+config.channel = { transports: ['sse'] }
 if (process.env.TELEFUNC_MANUAL_FILES === '1') {
   config.root = resolve('../..', 'manual')
   config.telefuncFiles = [resolve(config.root, 'hello.telefunc.ts')]

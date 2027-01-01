@@ -1,4 +1,4 @@
-export { createStreamingReplacer }
+export { createStreamingReplacer, createStreamingDetector }
 
 import { asyncGeneratorReplacer } from './asyncGenerator.js'
 import { readableStreamReplacer } from './readableStream.js'
@@ -11,7 +11,7 @@ import { broadcastReplacer } from './broadcast.js'
 import { channelReplacer } from './channel.js'
 import { functionReplacer } from './function.js'
 import type { ServerReplacerContext, ReplacerType, TypeContract } from '../../types.js'
-import type { AbortError } from '../../../../shared/Abort.js'
+import type { ValueLifetime } from '../../ownValue.js'
 import { assertUsage } from '../../../../utils/assert.js'
 import { isObjectOrFunction } from '../../../../utils/isObjectOrFunction.js'
 import { assertIsNotBrowser } from '../../../../utils/assertIsNotBrowser.js'
@@ -32,9 +32,13 @@ const serverTypes = [
   functionReplacer,
 ]
 
+/** What the replacer tells whoever serializes, and asks it */
+type Serialized = {
+  contextFor(value: unknown): ServerReplacerContext
+  onReplaced(lifetime: ValueLifetime, value: unknown): void
+}
+
 /** Creates a JSON-serializer replacer that delegates to type-specific plugins.
- *  The caller provides `getContext(value)` which returns a per-value ServerReplacerContext —
- *  the registry has no shield logic, it just iterates types and forwards the context.
  *
  *  Duplicated references are deduplicated: `JSON.stringify` visits every occurrence of a shared
  *  reference, so without the cache each occurrence would run `replace()` again — minting another
@@ -42,19 +46,14 @@ const serverTypes = [
  *  re-emit the first occurrence's replacement verbatim (wire format unchanged), and the client's
  *  mirror cache (createStreamingReviver) revives equal wire strings to one object. */
 function createStreamingReplacer(
-  getContext: (value: unknown) => ServerReplacerContext,
-  onReplaced: (replaced: {
-    value: unknown
-    close: () => Promise<void> | void
-    abort: (abortError: AbortError) => void
-  }) => void,
+  serialized: Serialized,
   extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[],
 ) {
-  const allTypes = [...serverTypes, ...extensionTypes]
+  const types: ReplacerType<TypeContract, ServerReplacerContext>[] = [...serverTypes, ...extensionTypes]
   const replaced = new WeakMap<object, string>()
   const replacements = new Set<string>()
-  const replacer = (_key: string, value: unknown, serializer: (v: unknown) => string) => {
-    for (const type of allTypes) {
+  return function replacer(_key: string, value: unknown, serializer: (v: unknown) => string) {
+    for (const type of types) {
       if (!type.detect(value)) continue
       // Primitives have no reference identity — only objects and functions are deduplicated.
       const hasIdentity = isObjectOrFunction(value)
@@ -62,8 +61,8 @@ function createStreamingReplacer(
         const cached = replaced.get(value)
         if (cached !== undefined) return { replacement: cached, resolved: true }
       }
-      const { metadata, close, abort } = type.replace(value as never, getContext(value))
-      onReplaced({ value, close, abort })
+      const { metadata, close, abort } = type.replace(value, serialized.contextFor(value))
+      serialized.onReplaced({ close, abort }, value)
       const replacement = type.prefix + serializer(metadata)
       if (hasIdentity) {
         // The client treats equal wire strings as the same identity, so two distinct values
@@ -79,5 +78,10 @@ function createStreamingReplacer(
     }
     return undefined
   }
-  return replacer
+}
+
+/** Finds what only the result of a telefunction can hold: a channel, a stream, ... */
+function createStreamingDetector(extensionTypes: ReplacerType<TypeContract, ServerReplacerContext>[]) {
+  const types = [...serverTypes, ...extensionTypes]
+  return (value: unknown): boolean => types.some((type) => type.detect(value))
 }

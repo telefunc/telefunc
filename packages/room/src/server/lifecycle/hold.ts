@@ -1,8 +1,19 @@
-export { newHoldConfig, newRoomHold, holdDelta, afterHoldChange, scheduleNewRoomClose, maintainHold, cancelClose }
+export {
+  newHoldConfig,
+  newRoomHold,
+  holdDelta,
+  storedHoldRecord,
+  afterHoldChange,
+  scheduleNewRoomClose,
+  maintainHold,
+  cancelClose,
+}
+export type { HoldDelta }
 
-// An unheld room closes on its own: the server whose write leaves it unheld closes
-// it on a timer, and the head's lapse, which every heartbeat on the room keeps
-// ahead, removes it if no server is left to.
+// An unheld room closes on its own: the backend closes it (`RoomDriver.closesUnheld`), or
+// else, and only then is there anything to do here, the server whose write leaves it unheld
+// does on a timer, and the head's lapse, which every heartbeat on the room keeps ahead,
+// removes it if no server is left to.
 
 import { unrefTimer } from 'telefunc/__internal'
 import { assert } from '../../utils/assert.js'
@@ -10,11 +21,13 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_UNRENEWED_LAPSE_MS } from '../common/constants.js'
 import type { HoldConfig, RoomIncarnation } from '../common/protocol.js'
-import { HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
+import { HOLD_CELL_KEYS, HOLDS_CELL_KEY, JOINS_CELL_KEY } from '../store/cells.js'
+import type { RoomCheck } from '../store/checkIn.js'
 import { closeIncarnation } from './close.js'
 import { EXCHANGE_CONFLICT, retryCompareExchange } from '../store/retryCompareExchange.js'
 import { reportRoomError } from '../common/reportRoomError.js'
@@ -80,15 +93,14 @@ function holdRecord(config: HoldConfig, counters: ReadonlyMap<string, CellCounte
   return record
 }
 
-/** Null once the incarnation is gone, and for a room without hold
- *  timeouts, which counts nothing. */
-async function readHoldRecord({ id, inc, hold }: RoomIncarnation): Promise<HoldRecord | null> {
-  if (hold === null) return null
-  const read = await getRoomPlane().direct.reads.readCells(id, inc, { keys: [HOLDS_CELL_KEY, JOINS_CELL_KEY] })
-  if (read.kind === 'stale-incarnation' || read.cells.size === 0) return null
+/** The record from the counters among the cells read. */
+function storedHoldRecord(hold: HoldConfig, { cells, now }: Pick<RoomCheck, 'cells' | 'now'>): HoldRecord {
   const counters = new Map<string, CellCounter>()
-  for (const [key, raw] of read.cells) counters.set(key, decodeCellCounter(raw))
-  return holdRecord(hold, counters, read.now)
+  for (const key of HOLD_CELL_KEYS) {
+    const raw = cells.get(key)
+    if (raw !== undefined) counters.set(key, decodeCellCounter(raw))
+  }
+  return holdRecord(hold, counters, now)
 }
 
 function unheldTimeout({ joins, emptyTimeout, departureTimeout }: HoldConfig & HoldCounts): number {
@@ -99,11 +111,25 @@ function unheldTimeout({ joins, emptyTimeout, departureTimeout }: HoldConfig & H
 /** After a committed hold change: an unheld room gets its close timer, a
  *  newly held one its lapse pushed out. */
 function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void {
-  if (change === null) return
+  if (change === null || getRoomPlane().closesUnheld) return
   const { before, after } = change
   if (after.closesIn !== undefined) return scheduleClose(room, after.closesIn)
   if (before.holds === 0 || before.joins > 0 !== after.joins > 0) {
-    void extendLapse(room, after, { firstHold: before.holds === 0 }).catch(reportRoomError)
+    void extendLapseUntilDone(room, after, before.holds === 0)
+  }
+}
+
+/** Again while it fails: until it wrote, a held room's head may lapse as an unheld one's. */
+async function extendLapseUntilDone(room: RoomIncarnation, held: HoldRecord, firstHold: boolean): Promise<void> {
+  let delay = 1_000
+  for (;;) {
+    try {
+      return await extendLapse(getRoomPlane().call(), room, held, { firstHold })
+    } catch (error) {
+      reportRoomError(error)
+      await new Promise((resolve) => unrefTimer(setTimeout(resolve, delay)))
+      delay = Math.min(delay * 2, ROOM_HEARTBEAT_INTERVAL_MS)
+    }
   }
 }
 
@@ -112,52 +138,56 @@ function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void
 function newRoomHold(hold: HoldConfig | null): Pick<HeadNext, 'counts' | 'ttlMs'> {
   if (hold === null) return {}
   const { counts } = holdDelta(hold, 0)
-  if (hold.emptyTimeout === Infinity) return { counts }
+  if (hold.emptyTimeout === Infinity || getRoomPlane().closesUnheld) return { counts }
   return { counts, ttlMs: hold.emptyTimeout + ROOM_LAPSE_AFTER_CLOSE_MS }
 }
 
 /** A new room nothing holds yet closes `emptyTimeout` after its creation. */
 function scheduleNewRoomClose(room: RoomIncarnation): void {
-  if (room.hold !== null && room.hold.emptyTimeout !== Infinity) {
-    scheduleClose(room, room.hold.emptyTimeout)
-  }
+  if (room.hold === null || room.hold.emptyTimeout === Infinity || getRoomPlane().closesUnheld) return
+  scheduleClose(room, room.hold.emptyTimeout)
 }
 
-/** Each heartbeat, after it reaped lapsed leases: keeps a held room's lapse
- *  ahead, or arms the close of an unheld one, whose timer's server may be gone.
- *  `head` is the head the heartbeat read. */
-async function maintainHold(room: RoomIncarnation, head: RoomHead): Promise<void> {
-  const record = await readHoldRecord(room)
-  if (record === null) return
+/** Each heartbeat keeps a held room's lapse ahead, or arms the close of an unheld one,
+ *  whose timer's server may be gone. */
+async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<void> {
+  if (room.hold === null || getRoomPlane().closesUnheld) return
+  const record = storedHoldRecord(room.hold, check)
   if (record.closesIn !== undefined) scheduleClose(room, record.closesIn)
-  else await extendLapse(room, record, { head })
+  else await extendLapse(getRoomPlane().direct, room, record, { head: check.head })
 }
 
-/** A held room's head lapses once its holders' leases would have lapsed and its timeout
- *  passed, plus a heartbeat. Each heartbeat pushes it out when less than that is left. A
+/** A held room's head lapses `ROOM_UNRENEWED_LAPSE_MS` and its timeout after a server last
+ *  renewed it, which a heartbeat does once more than its interval of that has passed. A
  *  first hold always writes: the head lapses as a new room's until then. A `head` already
  *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
+  store: RoomStore,
   { id, inc }: RoomIncarnation,
   record: HoldRecord,
   opts: { firstHold?: boolean; head?: RoomHead },
 ): Promise<void> {
   const firstHold = opts.firstHold === true
   let known = opts.head
-  const timeout = unheldTimeout(record)
-  const ttlMs = heldHeadTtl(timeout)
-  const { direct } = getRoomPlane()
+  let held = record
   await retryCompareExchange(async () => {
-    const head = known ?? (await direct.reads.readHead(id))
-    known = undefined
+    const head = known ?? (await store.reads.readHead(id))
     if (!isOpenIncarnation(head, inc)) return
+    if (known === undefined && held.joins === 0) {
+      // The first join changes the timeout. Read after the head, so a later join's renewal wins over this one.
+      const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+      if (read.kind === 'stale-incarnation') return
+      held = storedHoldRecord(held, read)
+    }
+    known = undefined
+    const ttlMs = heldHeadTtl(unheldTimeout(held))
     const { expiresAt } = head
     if (!firstHold && ttlMs === undefined && expiresAt === undefined) return
     const bothLapse = ttlMs !== undefined && expiresAt !== undefined
-    if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - ROOM_HEARTBEAT_INTERVAL_MS) {
+    if (!firstHold && bothLapse && expiresAt >= held.readAt + ttlMs - getRoomPlane().checkInMs) {
       return
     }
-    const result = await direct.compareExchangeHead(
+    const result = await store.compareExchangeHead(
       id,
       { form: 'rev', rev: head.rev },
       {
@@ -173,7 +203,7 @@ async function extendLapse(
 /** The `ttlMs` of a held room's head: none where its timeout never ends. */
 function heldHeadTtl(timeout: number): number | undefined {
   if (timeout === Infinity) return undefined
-  return ROOM_LEASE_TTL_MS + timeout + 2 * ROOM_HEARTBEAT_INTERVAL_MS
+  return ROOM_UNRENEWED_LAPSE_MS + timeout
 }
 
 /** One close timer per room in this process, with the incarnation it closes; it
@@ -210,9 +240,19 @@ function cancelClose(id: string, inc: string): void {
   closeTimers.delete(id)
 }
 
+/** Closes the room if nothing has held it for its timeout, in one step with the counts
+ *  that say so: whoever joins meanwhile keeps it open. */
 async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
-  const record = await readHoldRecord(room)
-  if (record?.closesIn === undefined) return // held again
-  if (record.closesIn > 0) return scheduleClose(room, record.closesIn)
-  await getRoomPlane().call((store) => closeIncarnation(store, room.id, room.inc))
+  const { id, inc, hold } = room
+  if (hold === null) return
+  const store = getRoomPlane().call()
+  for (;;) {
+    const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+    if (read.kind === 'stale-incarnation') return
+    const { closesIn } = storedHoldRecord(hold, read)
+    if (closesIn === undefined) return
+    if (closesIn > 0) return scheduleClose(room, closesIn)
+    const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
+    if ((await closeIncarnation(store, id, { inc, cells })) !== null) return
+  }
 }

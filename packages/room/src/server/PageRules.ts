@@ -1,6 +1,7 @@
-export { pageRule, assertAllowed, warnPresenceNotDeclared, PAGE_ACTIONS }
+export { RuleAbort, pageRule, assertAllowed, warnPresenceNotDeclared, PAGE_ACTIONS }
 export type { Actor, PermissionsOwner }
 
+import { Abort } from 'telefunc'
 import { assertUsage, assertWarning } from '../utils/assert.js'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
@@ -36,8 +37,13 @@ const CALLS: Record<PageAction, string> = {
   join: 'room.join()',
   publish: 'me.publish() or me.publishBinary()',
   send: 'me.send()',
-  meta: 'me.setMeta() or me.updateMeta()',
+  meta: 'room.join() with nonempty meta, me.setMeta() or me.updateMeta()',
   presence: 'me.setPresence() or me.updatePresence()',
+}
+
+/** Only a rule's Abort ends the call. A private message's recipient can also reply with one. */
+class RuleAbort {
+  constructor(readonly error: ReturnType<typeof Abort>) {}
 }
 
 /** What asks the rule of `actor`'s `action` and throws unless it answers `true`, null where the action is allowed
@@ -54,7 +60,14 @@ function pageRule<Action extends PageAction>(
   if (allowed === true) return null
   if (allowed === undefined) throw new RoomError('NOT_ALLOWED', notDeclared(roomId, action))
   if (allowed === false) throw refused(roomId, action)
-  return async (...args) => assertAllowed(owner, action, await allowed(...args))
+  return async (...args) => {
+    try {
+      assertAllowed(owner, action, await allowed(...args))
+    } catch (err) {
+      if (err instanceof Abort) throw new RuleAbort(err)
+      throw err
+    }
+  }
 }
 
 /** Refuses unless `answer`, what the rule of `action` answered, is `true`. */

@@ -1,10 +1,10 @@
 export {
   RoomError,
-  isRoomError,
   roomClosedError,
   participantGoneError,
   participantLeftError,
   messageLostError,
+  messagesDroppedError,
   toRoomFailure,
   ROOM_BUG_MESSAGE,
   CLIENT_ROOM_BUG_MESSAGE,
@@ -43,6 +43,14 @@ function messageLostError(): RoomError {
   return new RoomError(
     'MESSAGE_LOST',
     "Message may not be delivered: its handoff to the recipient failed, and it isn't sent again",
+  )
+}
+
+/** Private messages that waited for the first `listen()` and passed the most that is held of them. */
+function messagesDroppedError(): RoomError {
+  return new RoomError(
+    'DM_INBOX_OVERFLOW',
+    'Private messages were dropped: over 2 MiB arrived before the participant called listen(). Call it right after join()',
   )
 }
 

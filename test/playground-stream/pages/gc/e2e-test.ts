@@ -5,7 +5,8 @@ import { navigate, getResult } from '../../e2e-utils'
 import { callServer, forceServerGc, resetServerState, serverState } from '../../control'
 import { newCDPSession } from '../../../utils'
 import type { LaneView } from '../../lane'
-import type { GcResult } from './Gc'
+import { sleep } from '../../sleep'
+import type { GcResult, GcTicks } from './Gc'
 
 type Case = {
   /** The page's button, `#gc-<name>`, and the server's records, `gc_<name>_<event>`. */
@@ -65,32 +66,72 @@ const cases: Case[] = [
 const inBody = ['generator', 'stream', 'file-download', 'blob-download', 'pending-promise']
 
 function testGc(lane: LaneView) {
-  for (const gcCase of cases) {
-    test(`gc: ${gcCase.title}, which the page lets go of without close(), is collected and cleaned up on both ends`, () =>
-      collectAndCheck(lane, gcCase))
-  }
+  const inBodyCases = cases.filter(({ name }) => inBody.includes(name))
+  const otherCases = cases.filter(({ name }) => !inBody.includes(name))
+  test('gc: every kind of value a page passes or gets is collected and cleaned up on both ends once the page lets go of it, without close()', () =>
+    collectAndCheck(lane, otherCases))
+  // On a page of their own: each holds its response open, and a browser opens six connections at most over HTTP/1.1.
+  test('gc: every kind of value that is still being sent is collected and cleaned up on both ends once the page lets go of it, without close()', () =>
+    collectAndCheck(lane, inBodyCases))
+  test('gc: a channel and Observables that are only listened to stay open until the page stops listening', async () => {
+    await navigate(`${getServerUrl()}/gc`)
+    await resetServerState()
+    await page.click('#gc-listen')
+    await expectTicksAfter({ channel: 0, observable: 0 })
+    const cdp = await newCDPSession()
+    await cdp.send('HeapProfiler.collectGarbage')
+    await forceServerGc(lane)
+    // A value the pass collected closes right after it, or on Cloudflare at the next look, one each 5 s: it would have
+    // closed by now.
+    let untilClosed = 1000
+    if (lane.runtime === 'cloudflare') untilClosed = 6000
+    await sleep(untilClosed)
+    await expectTicksAfter(await getResult<GcTicks>('#gc-ticks'))
+    await page.click('#gc-stop-listening')
+    await autoRetry(
+      async () => {
+        await cdp.send('HeapProfiler.collectGarbage')
+        await forceServerGc(lane)
+        expect((await serverState()).gc_listened_contextOnClose).toBe('fired')
+      },
+      { timeout: 10_000 },
+    )
+    await cdp.detach()
+  })
   if (lane.runtime !== 'cloudflare') return
   // A Durable Object's GcRegistry cleans up on its own timer: one of another object can't do this object's I/O.
-  const functionArg = cases.find(({ name }) => name === 'function-arg')!
-  test(`gc: ${functionArg.title} is cleaned up on both ends while another Durable Object's GcRegistry waits on a live value`, async () => {
+  test("gc: a function argument the server called is cleaned up on both ends while another Durable Object's GcRegistry waits on a live value", async () => {
     await callServer('/api/other-object/gc/hold')
     try {
-      await collectAndCheck(lane, functionArg)
+      await collectAndCheck(
+        lane,
+        cases.filter(({ name }) => name === 'function-arg'),
+      )
     } finally {
       await callServer('/api/other-object/gc/release')
     }
   })
 }
 
-async function collectAndCheck(lane: LaneView, { name, server, page: pageEvents = [], targets = 1 }: Case) {
-  const serverEvents = inBody.includes(name) && !lane.seesStreamCancel ? [] : server
+async function expectTicksAfter(before: GcTicks) {
+  await autoRetry(async () => {
+    const ticks = await getResult<GcTicks>('#gc-ticks')
+    expect(ticks.channel).above(before.channel)
+    expect(ticks.observable).above(before.observable)
+  })
+}
+
+/** Runs the cases on one page, then collects what they let go of, all at once: Cloudflare looks only each 5 s. */
+async function collectAndCheck(lane: LaneView, gcCases: Case[]) {
   await navigate(`${getServerUrl()}/gc`)
   await resetServerState()
   const before = await forceServerGc(lane)
-  await page.click(`#gc-${name}`)
-  await autoRetry(async () => {
-    expect((await getResult<GcResult | null>('#gc-result'))?.ready).toBe(true)
-  })
+  for (const { name } of gcCases) {
+    await page.click(`#gc-${name}`)
+    await autoRetry(async () => {
+      expect(Object.keys((await getResult<GcResult | null>('#gc-result'))?.cases ?? {})).toContain(name)
+    })
+  }
   const cdp = await newCDPSession()
   await autoRetry(
     async () => {
@@ -99,16 +140,20 @@ async function collectAndCheck(lane: LaneView, { name, server, page: pageEvents 
       await cdp.send('HeapProfiler.collectGarbage')
       await page.click('#gc-check')
       const result = await getResult<GcResult>('#gc-result')
-      expect(result.collected).deep.equal(Array(targets).fill(true))
-      expect(result.tracked).toBe(result.baseline)
-      expect(result.pageEvents).deep.equal(pageEvents)
       const state = await serverState()
-      expect(serverEvents.filter((event) => state[`gc_${name}_${event}`] !== 'fired')).deep.equal([])
+      for (const { name, title, server, page: pageEvents = [], targets = 1 } of gcCases) {
+        const onPage = result.cases[name]
+        expect({ title, ...onPage }).deep.equal({ title, collected: Array(targets).fill(true), pageEvents })
+        if (inBody.includes(name) && !lane.seesStreamCancel) continue
+        const missing = server.filter((event) => state[`gc_${name}_${event}`] !== 'fired')
+        expect({ title, missing }).deep.equal({ title, missing: [] })
+      }
+      expect(result.tracked).toBe(result.baseline)
       // Under Docker, the page's sticky cookie takes both samples to its own server of three.
       expect(after.serverId).toBe(before.serverId)
       expect(after.tracked).at.most(before.tracked)
     },
-    { timeout: 10_000 },
+    { timeout: 30_000 },
   )
   await cdp.detach()
 }

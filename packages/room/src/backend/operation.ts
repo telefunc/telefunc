@@ -37,7 +37,7 @@ type OperationWrites = {
  *  operation is no longer wanted: an executor that sends an operation as
  *  soon as it is called runs this first. */
 async function beforeOperation(options?: Partial<JoinOperationOptions>): Promise<void> {
-  if (options?.inbox !== undefined) await options.inbox.ready
+  if (options?.inbox !== undefined) await options.inbox.ready()
   if (options?.wanted?.() === false) {
     throw new Error('A Room operation was not sent: it was no longer wanted')
   }

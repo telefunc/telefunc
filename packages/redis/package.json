@@ -39,8 +39,10 @@
   },
   "devDependencies": {
     "@telefunc/room": "workspace:*",
-    "ioredis": "5.10.1",
+    "@telefunc/yjs": "workspace:*",
+    "ioredis": "6.2.0",
     "telefunc": "workspace:*",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "yjs": "^13.6.33"
   }
 }

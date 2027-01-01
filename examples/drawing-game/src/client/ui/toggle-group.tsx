@@ -1,0 +1,23 @@
+// From shadcn/ui (Base UI), with our own looks.
+export { ToggleGroup, ToggleGroupItem }
+
+import { Toggle } from '@base-ui/react/toggle'
+import { ToggleGroup as Base } from '@base-ui/react/toggle-group'
+import { cn } from 'cn'
+
+function ToggleGroup({ className, ...props }: Base.Props<string>) {
+  return <Base className={cn('flex items-center', className)} {...props} />
+}
+
+function ToggleGroupItem({ className, ...props }: Toggle.Props<string>) {
+  return (
+    <Toggle
+      className={cn(
+        'grid cursor-pointer place-items-center outline-none transition-transform',
+        'duration-150 active:scale-90 [&_svg]:size-5',
+        className,
+      )}
+      {...props}
+    />
+  )
+}

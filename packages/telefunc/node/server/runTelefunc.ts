@@ -6,23 +6,19 @@ import { refusalContentType, type RefusalContentType } from '../../wire-protocol
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
-import type { Context } from './context/context.js'
-import { REQUEST_CONTEXT } from './context/requestContext.js'
-import { applyViteBuildConfig } from './runTelefunc/loadTelefuncFilesUsingVite.js'
-import { getViteDevServer } from './globalContext.js'
+import { REQUEST_CONTEXT, RequestContext } from './context/requestContext.js'
 import { parseHttpRequest } from './runTelefunc/parseHttpRequest.js'
+import { CallTooLargeError } from './runTelefunc/readCallBody.js'
 // import { getEtag } from './runTelefunc/getEtag.js'
 import { executeTelefunction } from './runTelefunc/executeTelefunction.js'
-import { serializeTelefunctionResult } from './runTelefunc/serializeTelefunctionResult.js'
 import { handleTelefunctionBug } from './runTelefunc/validateTelefunctionError.js'
 import { handleError } from './runTelefunc/handleError.js'
-import { applyShield } from './runTelefunc/applyShield.js'
-import { isPromise } from '../../utils/isPromise.js'
+import { restoreContext, type Context } from './context/context.js'
 import { findTelefunction } from './runTelefunc/findTelefunction.js'
 import { textEncoder } from '../../wire-protocol/wire/envelope.js'
-import { resolveReturnShields } from './shield.js'
-import { config, getServerConfig } from './serverConfig.js'
-import { isShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { checkCall } from './shield/checkCall.js'
+import { ShieldRefusal } from './shield/ShieldRefusal.js'
+import { getServerConfig } from './serverConfig.js'
 import type { Readable as StreamReadableNode, Writable as StreamWritableNode } from 'node:stream'
 import { getStreamNodeModule, loadStreamNodeModuleOnce } from '../../utils/loadStreamNodeModule.js'
 import {
@@ -32,11 +28,11 @@ import {
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_BODY_MALFORMED_REQUEST,
   STATUS_CODE_SUCCESS,
 } from '../../shared/constants.js'
 import { STREAM_TRANSPORT } from '../../wire-protocol/constants.js'
-import { createRequestContext, type RequestContext } from './context/requestContext.js'
 import { getChannelMux } from '../../wire-protocol/channel/server/ChannelMux.js'
 import type { GcRegistry } from '../../utils/GcRegistry.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
@@ -47,7 +43,7 @@ type StreamReadableWeb = ReadableStream
 /** The HTTP Response of a telefunction remote call HTTP Request */
 type HttpResponse = {
   /** HTTP Response Status Code */
-  statusCode: 200 | 400 | 403 | 409 | 422 | 500
+  statusCode: 200 | 400 | 403 | 409 | 413 | 422 | 500
   /** HTTP Response Body (only for non-streaming responses, throws for streaming — use `pipe()` or `getReadableWebStream()` instead) */
   body: string
   /** HTTP Response Headers */
@@ -86,6 +82,8 @@ type HttpResponseParts = {
   contentType: ContentType
   headers: [string, string][]
   body: ResponseBody
+  /** Settles once the rest of the upload is read off, where the request closed with the answer. */
+  uploadOver?: Promise<void>
   err?: unknown
 }
 
@@ -270,20 +268,34 @@ async function runTelefunc(httpRequestResolved: Parameters<typeof runTelefunc_>[
   // No-op on subsequent calls and a silent no-op on Workers (load fails,
   // sync access guarded by `useNodeStream`).
   await loadStreamNodeModuleOnce()
-  const requestContext = createRequestContext(httpRequestResolved.request)
+  const requestContext = new RequestContext(httpRequestResolved.request)
   let response: HttpResponseParts | undefined
   try {
     response = await runTelefunc_(httpRequestResolved, requestContext)
   } catch (err: unknown) {
-    handleTelefunctionBug(err)
-    response = { ...serverError, err }
+    response = getErrorResponse(err)
   } finally {
     // A call that answers without a value ends the live values it was passed as arguments.
     if (response?.statusCode !== STATUS_CODE_SUCCESS) requestContext.markCallFailed()
     // However the call ended: what its response still sends, a stream or a channel, holds the request from here on.
     requestContext.markComplete()
   }
-  return response
+  if (!requestContext.uploadOver) return response
+  return { ...response, uploadOver: requestContext.uploadOver }
+}
+
+function getErrorResponse(err: unknown): HttpResponseParts {
+  // Of its arguments, or of what it answered to a call of its function
+  if (err instanceof ShieldRefusal) {
+    if (err.issues.length === 0) return { ...shieldValidationError }
+    const body = JSON.stringify({ error: STATUS_BODY_SHIELD_VALIDATION_ERROR, issues: err.issues })
+    return { ...shieldValidationError, body }
+  }
+  if (err instanceof CallTooLargeError) {
+    return { statusCode: STATUS_CODE_TOO_LARGE, body: err.message, contentType: 'text/plain', headers: [] }
+  }
+  handleTelefunctionBug(err)
+  return { ...serverError, err }
 }
 
 async function runTelefunc_(
@@ -305,11 +317,6 @@ async function runTelefunc_(
   requestContext: RequestContext,
 ): Promise<HttpResponseParts> {
   const runContext = { requestContext }
-
-  // In runnable Vite dev, settings live in this process; with `config.telefuncFiles`, there is no Vite build.
-  if (!getViteDevServer() && !config.telefuncFiles) {
-    await applyViteBuildConfig()
-  }
 
   {
     // TO-DO/eventually: remove? Since `serverConfig` is global I don't think we need to set it to `runContext`, see for example https://github.com/telefunc/telefunc/commit/5e3367d2d463b72e805e75ddfc68ef7f177a35c0
@@ -340,13 +347,8 @@ async function runTelefunc_(
     if (parsed.isChannelRequest) {
       return parsed.channelResponse
     }
-    const { telefuncFilePath, telefunctionName } = parsed
-    objectAssign(runContext, {
-      telefuncFilePath,
-      telefunctionName,
-      resolveRequest: parsed.resolveRequest,
-      wants: parsed.wants,
-    })
+    const { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants } = parsed
+    objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants })
   }
 
   {
@@ -357,85 +359,40 @@ async function runTelefunc_(
     objectAssign(runContext, { telefunction })
   }
 
-  // Transform and revive the preserved envelope only after the target module has registered its
-  // request types. Per-value contexts also carry the telefunction's shield validators.
   {
-    const resolved = runContext.resolveRequest(runContext.telefunction)
-    if (resolved.isMalformedRequest) {
+    const parsed = runContext.parseArguments()
+    if (parsed.isMalformedRequest) {
       return { ...malformedRequest }
     }
-    const { telefunctionArgs, streamTransport, requestExtensions } = resolved
-    objectAssign(runContext, { telefunctionArgs, streamTransport, requestExtensions })
-  }
+    const { telefunctionArgs, shields, requestExtensions } = parsed
+    objectAssign(runContext, { requestExtensions })
 
-  {
-    const shieldedOrPromise = applyShield(runContext)
-    const shielded = isPromise(shieldedOrPromise) ? await shieldedOrPromise : shieldedOrPromise
-    objectAssign(runContext, { isValidRequest: shielded.isValidRequest })
-    if (!shielded.isValidRequest) {
-      objectAssign(runContext, {
-        telefunctionAborted: true,
-        telefunctionReturn: undefined,
-      })
-      return { ...shieldValidationError }
-    }
-    objectAssign(runContext, { telefunctionArgs: shielded.parsedArgs, handler: shielded.handler })
+    const { telefunction, telefunctionName, telefuncFilePath } = runContext
+    const call = { telefunction, args: telefunctionArgs, telefuncId: { telefunctionName, telefuncFilePath }, shields }
+    const accepted = await restoreContext(runContext.context, () => checkCall(call))
+    objectAssign(runContext, accepted)
   }
 
   // Each subscription the page made before this call is in effect, or its broadcast ended, before the telefunction runs.
   if (runContext.wants) await getChannelMux().applyCallWants(request, runContext.wants)
 
-  {
-    assert(runContext.isValidRequest)
-    const { telefunctionReturn, telefunctionAborted, telefunctionHasErrored, telefunctionTopLevelError } =
-      await executeTelefunction(runContext)
-    objectAssign(runContext, {
-      telefunctionReturn,
-      telefunctionHasErrored,
-      telefunctionAborted,
-      telefunctionTopLevelError,
-    })
-  }
+  objectAssign(runContext, { useNodeStream: readable !== undefined })
+  const { result, telefunctionAborted } = await executeTelefunction(runContext)
+  const statusCode = telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS
 
-  // Resolve return shields into per-value bindings; serialization picks them up via the replacer context.
-  if (!runContext.telefunctionHasErrored) {
-    objectAssign(runContext, {
-      valueShields: resolveReturnShields(runContext.telefunctionReturn, runContext.telefunction),
-    })
-  }
-
-  if (runContext.telefunctionHasErrored) {
-    if (isShieldValidationError(runContext.telefunctionTopLevelError)) {
-      return { ...shieldValidationError }
+  if (result.type === 'streaming') {
+    const contentType =
+      result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
+    return {
+      statusCode,
+      contentType,
+      headers: [
+        ['Cache-Control', 'no-cache, no-transform'],
+        ['X-Accel-Buffering', 'no'],
+      ],
+      body: result.body,
     }
-    throw runContext.telefunctionTopLevelError
   }
 
-  {
-    objectAssign(runContext, { useNodeStream: readable !== undefined })
-    const result = serializeTelefunctionResult(runContext)
-
-    if (result.type === 'streaming') {
-      const contentType =
-        result.streamTransport === STREAM_TRANSPORT.SSE_INLINE ? 'text/event-stream' : 'application/octet-stream'
-      return {
-        statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-        contentType,
-        headers: [
-          ['Cache-Control', 'no-cache, no-transform'],
-          ['X-Accel-Buffering', 'no'],
-        ],
-        body: result.body,
-      }
-    }
-
-    objectAssign(runContext, { httpResponseBody: result.body })
-  }
-
-  return {
-    statusCode: runContext.telefunctionAborted ? STATUS_CODE_THROW_ABORT : STATUS_CODE_SUCCESS,
-    contentType: 'text/plain',
-    headers: [],
-    body: runContext.httpResponseBody,
-  }
+  return { statusCode, contentType: 'text/plain', headers: [], body: result.body }
 }

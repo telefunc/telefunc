@@ -1,0 +1,20 @@
+{
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "build": "vite build",
+    "preview": "vite build && vite preview --port 3000"
+  },
+  "dependencies": {
+    "@telefunc/live": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "telefunc": "0.4.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "cf": "^1.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "type": "module"
+}

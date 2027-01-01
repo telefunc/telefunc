@@ -15,10 +15,11 @@ import { installFailingBackend } from './failing-backend'
 import { PING_INTERVAL_MS } from './laneEnv'
 import { mountTestControl, onTelefuncRequest, controlNodeServer } from './testControl'
 import { mountBackendControl } from './backendTestControl'
+import { onChannelCounted } from './pages/channel/Channel.telefunc'
 import { telefunctions as rxjsTelefunctions } from './pages/rxjs/client/telefunctions'
 
 config.channel.pingInterval = PING_INTERVAL_MS
-config.shield = true
+if (process.env.MAX_PAYLOAD_SIZE) config.maxPayloadSize = Number(process.env.MAX_PAYLOAD_SIZE)
 // A lane reaching a channel limit sets it low, e.g. `{"maxMemory":2097152}`.
 if (process.env.CHANNEL_CONFIG) Object.assign(config.channel, JSON.parse(process.env.CHANNEL_CONFIG))
 
@@ -36,7 +37,12 @@ onBug((err) => {
 // The Redis nodes the instances share, for the test routes below.
 let redisNodes = (): Redis[] => (redis ? [redis] : [])
 
-if (process.env.REDIS_CLUSTER_NODES) {
+if (process.env.POSTGRES_URL) {
+  const { installPostgres } = await import('@telefunc/postgres')
+  const { default: pg } = await import('pg')
+  installPostgres(new pg.Pool({ connectionString: process.env.POSTGRES_URL }))
+  console.log(`[INST=${INST}] Postgres backend installed`)
+} else if (process.env.REDIS_CLUSTER_NODES) {
   const nodes = process.env.REDIS_CLUSTER_NODES.split(',').map((entry) => {
     const separator = entry.lastIndexOf(':')
     const host = entry.slice(0, separator)
@@ -61,8 +67,6 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => process.exit(0))
 }
 
-// Loaded once `config.shield` is set: in development, a `.telefunc` file's shields are generated as Vite loads it.
-const { onChannelCounted } = await import('./pages/channel/Channel.telefunc')
 // What the `/channel` and `/rxjs/client` pages' `createClient()` clients call.
 const telefunctions = { onChannelCounted, ...rxjsTelefunctions }
 // `pnpm preview:bun` and `pnpm preview:deno` serve the same build through Telefunc's Bun and Deno adapters.
@@ -105,7 +109,6 @@ app.all('/_telefunc', async (c) => {
     // request body parsing and response writing.
     const { req, res } = (c.req.raw as RuntimeRequest).runtime!.node!
     if (USE_NATIVE) {
-      if (req.headers['content-type'] === 'text/plain') req.setEncoding('utf8')
       if (await tf!.serve({ req, res })) return new Response(null)
       return c.text('Not found', 404)
     }
@@ -143,10 +146,7 @@ async function fetch(request: RuntimeRequest): Promise<Response | undefined> {
   const { runtime } = request
   if (tfBun && runtime?.bun) {
     const response = await tfBun.serve({ request, server: runtime.bun.server, context: testUserContext(request) })
-    // Telefunc's own WebSocket handshake (`?_telefunc=ws`) is answered by Bun, once upgraded; any other is the app's.
-    const upgraded =
-      request.headers.get('upgrade') === 'websocket' && new URL(request.url).searchParams.get('_telefunc') === 'ws'
-    if (response || upgraded) return response
+    if (response) return response
   }
   if (tfDeno && runtime?.deno) {
     const response = await tfDeno.serve({ request, info: runtime.deno.info, context: testUserContext(request) })
@@ -163,17 +163,11 @@ export default {
     // Bun.serve refuses a body over 128 MiB by default; the abort page uploads 150 MB.
     ...(tfBun ? { bun: { websocket: tfBun.websocket, maxRequestBodySize: 2 ** 30 } } : {}),
     onCreate(server: { node?: { server?: HttpServer } }) {
-      // srvx wraps the raw `http.Server` as `{ node: { server } }`. Unwrap to
-      // the underlying Node server so the WebSocket upgrade listener can be
-      // installed directly on it. The HTTP request path goes through Hono
-      // normally — the `/_telefunc` route reads `c.req.raw.runtime.node`
-      // to reach the Node primitives when `TELEFUNC_NATIVE` is set.
       const httpServer = server?.node?.server
       if (!httpServer) return
       // Compose's servers behind Caddy: Node's 5 s idle timer destroyed sockets Caddy then wrote to, which is a 502.
       if (process.env.INSTANCE_ID) httpServer.keepAliveTimeout = 60_000
       controlNodeServer(httpServer)
-      tf!.installWebSocket(httpServer)
     },
   },
 }

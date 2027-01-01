@@ -1,0 +1,94 @@
+# Telefunc documentation index for AI
+
+Telefunc is an open-source TypeScript RPC library. Call server functions (telefunctions) from your frontend.
+Use it when you build both sides of an app and want typed calls, live data or collaboration
+with your existing framework, database and hosting.
+
+> @AI (CRITICAL FOR AI AGENTS)
+> - READ THIS ENTIRE FILE. These keywords point to the docs.
+> - Fetch the pages that match your task or the user's prompt.
+> - Search the full docs at https://github.com/telefunc/telefunc/tree/main/docs
+
+Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.com/live).
+
+## Live data and collaboration
+
+- /live — live queries, live dashboard, .live(), Prisma, Drizzle, Kysely, D1, counts, raw SQL, derived(), TanStack Query watch()
+- /room — chat history, presence, online users, shared cursors, private messages, Room.host(), bots, audio and video
+- /yjs — collaborative editing, TipTap, carets, doc.awareness(), Doc.open(), persistence, edit permissions
+- /channel — notify a user in all tabs, two-way messages, pub/sub, BroadcastChannel, Broadcast, backpressure, reconnection
+- /realtime — sync a to-do list across tabs, choose what to return
+
+## Streaming and files
+
+- /stream — AI tokens, async generators, import progress callbacks, returned functions, promises, ReadableStream
+- /transport — proxy or CDN buffering an AI answer, sse-inline, SSE, WebSocket, allowedOrigins
+- /file-upload — File, Blob, large uploads, multiple files, progress bar
+- /file-download — save a streamed CSV export to disk, PDF, S3, download(), progress, cancel, saveToDisk(), OPFS
+
+## Setup
+
+- /start — install, .telefunc.ts, Vite (React, Vue, Svelte), Vike, Next.js, Nuxt, Solid, TanStack Start, SvelteKit, Astro, React Router, Angular, Analog
+- /start/object — no plugin, separate backend, functions in one object, Node.js, Express, Bun, Deno, Cloudflare
+- /nestjs — NestJS services, providers, Vite proxy, CORS
+- /react-native — Expo, mobile client, Hono server
+- /trpc — migrate tRPC routers, protected procedures, subscriptions
+- /rxjs — Observable, Subject, Angular signals
+- /ssr — server-side rendering, initial data, live queries, prerendering
+- /database — Prisma with Postgres, Drizzle or Kysely with SQLite
+
+## Users, inputs and errors
+
+- /authentication — signed-in user, login, Better Auth session, framework middleware
+- /permissions — authorization, ownership checks
+- /validation — form validation, Zod, show input errors
+- /shield — TypeScript argument checks, Standard Schema, Zod, Valibot, ArkType, field errors, shield.type
+- /error-handling — return or throw, NetworkError, ShieldValidationError, server errors
+- /Abort — refuse a call, HTTP 403, abortValue
+- /onAbort — global login redirect
+- /onBug — Sentry, server error reporting
+
+## Deployment
+
+- /stream/scale — multiple servers, Postgres or Redis, sticky sessions, Nginx, HAProxy, Caddy, AWS
+- /stream/cloudflare — Cloudflare Workers, Durable Objects, context, regional scaling
+- /postgres — @telefunc/postgres, pg, Postgres.js, direct connections
+- /redis — @telefunc/redis, ioredis, Cluster, Sentinel, ACL, BackendError
+
+## Calls and connections
+
+- /Telefunc — new Telefunc(), server middleware, runtime imports, telefunc.serve(), WebSocket setup
+- /serve — manual HTTP adapter, Request, req, response headers and streams
+- /createClient — typed client, server-to-server calls, Worker service bindings
+- /getContext — request context, TypeScript types, server-side close() and abort()
+- /provideTelefuncContext — set context for direct calls, middleware, SSR, tests
+- /withContext — cancel one call with AbortSignal, override headers, URL or transport
+- /room-methods — Room.allow(), participants, identity, permissions, tracks, timeouts, RoomError
+- /onClose — server cleanup, context.signal, channel close events
+- /close — close streams on unmount, abort pending calls
+
+## Settings
+
+- /config — global headers, cookies, fetch, telefuncUrl, maxPayloadSize, HTTP 413, logging, config.shield
+- /channel-config — reconnectTimeout, pingInterval, memory limits, ChannelOverflowError
+- /broadcast-config — missed messages between servers, retention, custom broker
+
+## Example apps
+
+- /demos/kanban — drag cards, live queries, rooms, Yjs, optimistic card moves with TanStack Query in examples/kanban-board/src/useBoard.ts
+- /demos/whiteboard — Excalidraw, shared drawings and selections
+- /demos/drawing-game — multiplayer, scores, Room.host()
+- /demos/pair-programming — CodeMirror, shared code editor, browser test runs
+
+## Concepts and conventions
+
+- /why-telefunc — how Telefunc compares to HTTP APIs, tRPC, Server Actions, Convex, Ably and Socket.IO; how a call works: plugin, browser bundle, POST /_telefunc, HTTP 422
+- /schemaless — RPC, REST, GraphQL, public APIs
+- /best-practices — naming conventions, one function per event, sharing code
+- /testing — Vitest, signed-out requests, Playwright
+
+## Warnings and migrations
+
+- /warning/non-function-export — a .telefunc.ts file exports a value, share it from its own file
+- /warning/version-mismatch — two versions of Telefunc loaded, 500 Internal Server Error
+- /migration/provideTelefuncContext — call the telefunction inside the callback of provideTelefuncContext()

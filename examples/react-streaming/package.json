@@ -1,15 +1,17 @@
 {
   "scripts": {
-    "dev": "vike dev",
+    "dev": "pnpm run server",
+    "prod": "pnpm run build && pnpm run server:prod",
     "build": "vike build",
-    "prod": "vike build && node dist/server/index.mjs"
+    "server": "node ./server",
+    "server:prod": "cross-env NODE_ENV=production node ./server"
   },
   "dependencies": {
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vikejs/hono": "^0.4.1",
     "@vitejs/plugin-react": "^6.4.0",
-    "hono": "^5.0.6",
+    "cross-env": "^10.1.0",
+    "express": "^5.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-streaming": "^0.4.29",
@@ -17,6 +19,5 @@
     "typescript": "^7.1.2",
     "vike": "^0.5.1",
     "vite": "^8.4.6"
-  },
-  "type": "module"
+  }
 }

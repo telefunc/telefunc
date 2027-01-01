@@ -1,0 +1,512 @@
+@import 'tailwindcss';
+
+:root {
+  --turn: #d07a10;
+  --ring: var(--turn);
+  --background: color-mix(in srgb, var(--turn) 5%, var(--paper));
+  --card: var(--panel);
+  --foreground: var(--text);
+  --muted-foreground: var(--quiet);
+  --secondary: var(--shade);
+  --primary: var(--text);
+  --primary-foreground: var(--panel);
+  --urgent: light-dark(#cc1f3a, #ff8a94);
+}
+.room-bar .room-title > button {
+  min-width: 0;
+  padding: 0 6px;
+  margin-left: -6px;
+  font: inherit;
+  letter-spacing: inherit;
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & svg {
+    flex: none;
+    color: var(--quiet);
+  }
+}
+@media (min-width: 641px) {
+  #room-actions {
+    inset-inline: 48px auto;
+  }
+}
+.room-bar .people-button .room-face span {
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.dock input:focus-visible {
+  outline-offset: -2px;
+}
+.qr {
+  justify-content: center;
+  height: 176px;
+  margin-top: 16px;
+}
+.qr img {
+  background: white;
+  border-radius: 12px;
+}
+@media (max-width: 370px) {
+  .room-title {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .room-bar .people-button .room-face:nth-child(n + 2) {
+    display: none;
+  }
+}
+
+@media (width < 360px) {
+  .dock .tool,
+  .dock button:not(.swatch) {
+    width: 40px;
+  }
+  .dock .gap-1 {
+    gap: 2px;
+  }
+}
+
+@theme inline {
+  --font-sans: var(--ui);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-ring: var(--ring);
+  --color-urgent: var(--urgent);
+  --color-good: #7fe0a3;
+  --color-dark: #17171c;
+  --shadow-float: 0 1px 2px rgb(10 12 20 / 0.1), 0 12px 32px -6px
+    rgb(10 12 20 / 0.28);
+  --shadow-paper: 0 1px 2px rgb(10 12 20 / 0.08), 0 20px 48px -20px
+    rgb(10 12 20 / 0.35);
+}
+
+@layer base {
+  body {
+    @apply overflow-hidden overscroll-none bg-background text-foreground text-sm antialiased;
+  }
+  [hidden] {
+    display: none !important;
+  }
+}
+
+@layer components {
+  /* `--height` is what an on-screen keyboard leaves of the page. */
+  .app {
+    container: app / size;
+    height: var(--height, 100dvh);
+  }
+
+  .game-table,
+  .podium {
+    height: calc(100% - var(--bar));
+  }
+  .game-table {
+    --gap: 16px;
+    --sidebar: clamp(15rem, round(24vw, 4px), 22rem);
+    --header: 64px;
+    --tools: 86px;
+    --frame: 6px;
+    --fixed: calc(var(--bar) + var(--header) + var(--tools) + 4 * var(--gap));
+    --available: calc(100cqh - var(--fixed));
+    --paper-height: calc(var(--available) - 2 * var(--frame));
+    --paper-width: min(100% - 2 * var(--frame), var(--paper-height) * 4 / 3);
+    --drawing: calc(round(down, var(--paper-width), 4px) + 2 * var(--frame));
+    @apply mx-auto grid max-w-[96rem] justify-center content-center;
+    padding: var(--gap);
+    gap: var(--gap);
+    grid-template-areas: 'top .' 'stage side' 'dock .';
+    grid-template-columns: minmax(0, var(--drawing)) var(--sidebar);
+    grid-template-rows: var(--header) auto var(--tools);
+  }
+  @media (width < 48rem), (width < 64rem) and (height > 40rem) {
+    .game-table {
+      --gap: 12px;
+      --tools: 146px;
+      grid-template-areas: 'top' 'stage' 'side' 'dock';
+      grid-template-columns: minmax(0, var(--drawing));
+      grid-template-rows: var(--header) auto minmax(0, 1fr) auto;
+    }
+  }
+  @media (48rem <= width < 64rem) and (height > 40rem) {
+    .game-table {
+      --tools: calc(8.5rem + 11rem);
+      grid-template-areas: 'top' 'stage' 'dock' 'side';
+      grid-template-rows: var(--header) auto 8.5rem 10rem;
+    }
+    .game-table .side {
+      @apply flex-row;
+    }
+    .game-table .players {
+      @apply max-h-full w-[45%];
+    }
+  }
+  .top {
+    grid-area: top;
+    @apply self-center;
+  }
+  .side {
+    grid-area: side;
+    contain: size;
+    @apply flex min-h-0 min-w-0 flex-col gap-3;
+  }
+  .stage {
+    grid-area: stage;
+    min-width: 0;
+    padding: var(--frame);
+  }
+  .dock {
+    grid-area: dock;
+    @apply min-w-0 self-start;
+    &:has(.swatch) {
+      @apply md:justify-self-center rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
+    }
+  }
+  .players {
+    @apply flex min-h-0 flex-col gap-1 overflow-y-auto md:max-h-[60%];
+    @apply md:rounded-2xl md:border md:border-(--line) md:bg-card md:p-3;
+  }
+  @media (width < 48rem) {
+    .players {
+      @apply flex-row flex-wrap gap-1.5 max-h-[7rem];
+    }
+    .players > li {
+      @apply min-w-0 min-h-11 flex-auto gap-1.5 rounded-xl bg-card px-2;
+    }
+    .players small,
+    .players svg {
+      display: none;
+    }
+  }
+  .initial {
+    @apply grid size-full place-items-center font-bold text-white;
+  }
+
+  /* The drawing */
+  .paper {
+    width: 100%;
+    @apply relative aspect-4/3 rounded-2xl bg-white shadow-paper;
+    canvas {
+      @apply block size-full rounded-2xl outline-none;
+    }
+    canvas.mine {
+      @apply cursor-crosshair touch-none;
+    }
+  }
+  .time-left {
+    position: absolute;
+    inset: calc(-1 * var(--frame));
+    width: calc(100% + 2 * var(--frame));
+    height: calc(100% + 2 * var(--frame));
+    pointer-events: none;
+    rect {
+      x: 2px;
+      y: 2px;
+      width: calc(100% - 4px);
+      height: calc(100% - 4px);
+      rx: 20px;
+      ry: 20px;
+      fill: none;
+      stroke: var(--turn);
+      stroke-width: 4px;
+      stroke-dasharray: 1 1;
+      stroke-linecap: round;
+      animation: run-out linear both;
+    }
+  }
+  .pencil {
+    @apply pointer-events-none absolute top-0 left-0 -mt-7 text-dark drop-shadow-md;
+    svg {
+      @apply size-7;
+      fill: var(--turn);
+    }
+  }
+  .credit {
+    @apply block mt-2 p-2.5 text-xs leading-5 text-muted-foreground border-t border-(--line);
+    & a {
+      @apply underline underline-offset-2;
+    }
+  }
+  .sheet {
+    overflow: auto;
+    @apply absolute inset-0 grid place-content-center justify-items-center gap-3 rounded-2xl p-4;
+    @apply text-center text-dark md:gap-5;
+  }
+  .choice {
+    @apply min-w-0 cursor-pointer rounded-xl px-2 py-2.5 text-lg font-bold md:py-6 lg:text-2xl;
+    background: color-mix(in srgb, var(--turn) 30%, white);
+    @apply transition-[scale] duration-200 hover:scale-104 active:scale-96;
+    @apply outline-none;
+  }
+  .gains {
+    @apply absolute inset-x-2 bottom-4 flex flex-wrap justify-center gap-2 md:bottom-12;
+  }
+  .gain {
+    @apply flex items-center gap-2 rounded-full bg-good py-1 pr-4 pl-1 shadow-float;
+    @apply text-xl font-extrabold text-dark tabular-nums;
+    &:not(:has(> *)) {
+      @apply bg-white pl-4 font-semibold;
+    }
+  }
+
+  /* The word */
+  .header {
+    @apply grid h-(--header) grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2 text-center md:grid-cols-[4rem_minmax(0,1fr)_4rem];
+  }
+  .header h1 {
+    @apply text-base font-semibold max-[370px]:text-sm;
+  }
+  .header [role='timer'],
+  .word,
+  .podium-title {
+    font-family: 'Gabarito Variable', var(--ui);
+  }
+  .word {
+    font-size: min(2.25rem, 114cqw / var(--letters));
+    @apply flex h-[1.15em] font-extrabold justify-center;
+  }
+  .letter {
+    @apply inline-block w-[0.7em] text-center leading-[1.1];
+  }
+  .word[data-known='false'] {
+    gap: 0.1em;
+  }
+  .word[data-known='true'] .letter {
+    @apply w-auto whitespace-pre;
+  }
+  .hidden-letter {
+    @apply h-[0.9em] rounded-xs border-b-[0.1em] border-current;
+  }
+
+  /* The dock */
+  .note {
+    @apply absolute bottom-full left-1/2 mb-5 w-max -translate-x-1/2 rounded-full bg-good px-5 py-2;
+    @apply max-md:right-0 max-md:left-auto max-md:translate-x-0;
+    @apply text-lg font-bold text-dark shadow-float;
+  }
+  .swatch {
+    @apply h-11 rounded-xl p-0.5 md:size-7 md:rounded-full md:p-0.5;
+    > span {
+      @apply size-full rounded-[inherit] ring-1 ring-black/15 ring-inset;
+    }
+    &[data-pressed] {
+      box-shadow: 0 0 0 2.5px var(--foreground);
+    }
+  }
+  .tool {
+    @apply size-10 max-sm:size-11 rounded-full hover:bg-secondary;
+    &[data-pressed] {
+      @apply bg-primary text-primary-foreground;
+    }
+  }
+
+  /* The end */
+  .podium {
+    background: color-mix(in srgb, var(--turn) 34%, white);
+    color-scheme: light;
+    @apply mx-auto grid max-w-[90rem] content-start gap-5 overflow-y-auto p-4 text-dark;
+    @apply md:grid-cols-[1.15fr_1fr] md:content-stretch md:gap-10 md:overflow-hidden md:p-8;
+  }
+  .podium-title {
+    @apply text-6xl leading-[0.95] font-extrabold tracking-tight break-words;
+    @apply text-balance md:text-7xl xl:text-8xl;
+  }
+  .steps {
+    @apply flex h-80 items-end justify-center gap-2 overflow-hidden md:h-auto md:min-h-0 md:flex-1 md:gap-3;
+  }
+  .step {
+    @apply flex h-full min-w-0 flex-1 flex-col items-center justify-end;
+    &:nth-child(2) {
+      order: -1;
+    }
+    .plinth {
+      @apply flex w-full min-w-0 flex-col items-center gap-1 rounded-t-3xl bg-white/45 px-3 pt-4 text-center;
+    }
+    &[data-place='2'] .plinth {
+      flex-basis: 45%;
+    }
+    &[data-place='3'] .plinth {
+      flex-basis: 34%;
+    }
+    &[data-place='1'] .plinth {
+      flex-basis: 60%;
+      @apply bg-white;
+    }
+  }
+  .gallery {
+    @apply grid grid-cols-2 content-start gap-3 md:min-h-0 md:gap-4 md:overflow-y-auto md:p-3;
+    li:nth-child(odd) .print:not(.rotate-0) {
+      rotate: -1.2deg;
+    }
+    li:nth-child(even) .print:not(.rotate-0) {
+      rotate: 1deg;
+    }
+  }
+  .print {
+    @apply grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 p-2;
+    @apply rounded-xl bg-white text-left shadow-paper transition-[scale,rotate] duration-300;
+    @apply outline-none;
+    canvas {
+      @apply col-span-full mb-1 aspect-4/3 w-full;
+    }
+  }
+
+  .toast {
+    --normal-bg: var(--primary);
+    --normal-text: var(--primary-foreground);
+    --normal-border: transparent;
+    font-family: var(--font-sans);
+    border-radius: 12px;
+  }
+  .beat {
+    animation: beat 1s ease-out;
+  }
+}
+
+@container app (width < 34rem) or (height < 35rem) {
+  .sheet:has(.choice) > div {
+    @apply grid-cols-1 gap-2;
+  }
+  .choice {
+    padding-block: 8px;
+    font-size: 16px;
+  }
+  .sheet:has(.choice) h2 {
+    display: none;
+  }
+}
+
+@container app (height < 35rem) {
+  .game-table {
+    --gap: 8px;
+    --tools: 44px;
+    grid-template-areas: 'top' 'stage' 'dock';
+    grid-template-rows: var(--header) auto var(--tools);
+  }
+  .side {
+    @apply max-sm:hidden;
+  }
+  .dock:has(.swatch) {
+    @apply col-span-full w-full overflow-x-auto border-0 bg-transparent p-0;
+    & > div {
+      @apply mx-auto w-max flex-row items-center px-1;
+    }
+    & :has(> .swatch) {
+      @apply sm:flex;
+    }
+    & .swatch {
+      @apply size-5 sm:size-7 sm:rounded-full;
+    }
+  }
+}
+
+@container app (height < 35rem) and (width >= 40rem) {
+  .game-table {
+    --fixed: calc(var(--bar) + var(--tools) + 3 * var(--gap));
+    --sidebar: min(23rem, round(48%, 4px));
+    grid-template-areas: 'stage top' 'stage side' 'dock .';
+    grid-template-columns: minmax(0, var(--drawing)) var(--sidebar);
+    column-gap: 16px;
+  }
+  .side:has(+ .dock form) {
+    grid-row-end: -1;
+  }
+  .players {
+    @apply md:max-h-[70%] md:p-1.5;
+  }
+  .header {
+    grid-template-columns: 3rem minmax(0, 1fr) 3rem;
+  }
+  .header [role='timer'] {
+    @apply text-4xl;
+  }
+  .gains {
+    @apply bottom-4 max-h-[90%] gap-1 overflow-y-auto;
+  }
+  .gain {
+    @apply gap-1 pr-2 text-sm shadow-none;
+  }
+  .podium {
+    @apply grid-cols-[1.15fr_1fr] gap-4 overflow-y-auto p-4;
+    & > div {
+      @apply min-h-0 gap-3 overflow-y-auto;
+    }
+    & button:not(.print) {
+      @apply h-11 shrink px-3 text-sm whitespace-normal;
+    }
+  }
+  .podium-title {
+    @apply text-4xl;
+  }
+  .steps {
+    @apply h-auto min-h-36 flex-1;
+  }
+  .step > span {
+    @apply size-14;
+  }
+  .step .plinth {
+    @apply gap-0 pt-1;
+    b {
+      @apply text-3xl;
+    }
+    span {
+      @apply text-sm;
+    }
+  }
+  .gallery {
+    @apply min-h-0 overflow-y-auto p-2;
+  }
+}
+
+@container app (height < 18rem) and (width >= 40rem) {
+  .app:has(.dock form:focus-within) {
+    .room-bar,
+    .side {
+      display: none;
+    }
+    .game-table {
+      --bar: 0px;
+      --gap: 4px;
+      --header: min(64px, 100cqh - var(--tools) - 3 * var(--gap));
+      --fixed: calc(2 * var(--gap));
+      grid-template-areas: 'stage top' 'stage dock';
+      grid-template-rows: 1fr 1fr;
+    }
+    .top {
+      align-self: end;
+    }
+  }
+}
+
+@keyframes run-out {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes beat {
+  from {
+    scale: 1.22;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  .choice,
+  .print {
+    transition: none;
+  }
+  .choice {
+    scale: none;
+  }
+  .beat,
+  .time-left rect {
+    animation: none;
+  }
+}

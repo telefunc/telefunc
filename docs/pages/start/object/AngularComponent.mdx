@@ -1,0 +1,31 @@
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { Component, resource } from '@angular/core'
+import { api } from './api' // [!code highlight]
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <ul>
+        @for (todo of todos.value(); track todo.id) {
+          <li>{{ todo.text }}</li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = resource({ loader: () => api.onLoad() })
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    this.todos.set(await api.onNewTodo(text.value)) // [!code highlight]
+    text.value = ''
+  }
+}
+```

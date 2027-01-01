@@ -7,10 +7,10 @@
   "dependencies": {
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@universal-middleware/core": "^0.7.2",
-    "@vikejs/hono": "^0.4.1",
+    "@universal-middleware/core": "^0.7.3",
+    "@vikejs/hono": "^0.4.4",
     "@vitejs/plugin-react": "^6.4.0",
-    "hono": "^5.0.6",
+    "hono": "^5.0.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "telefunc": "0.4.2",

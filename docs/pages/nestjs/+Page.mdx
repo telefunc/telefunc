@@ -1,111 +1,193 @@
-import { Link } from '@brillout/docpress'
+import { Link } from '@gemstack/docpress'
 
-Using Telefunc with [NestJS](https://nestjs.com).
+Call your [NestJS](https://nestjs.com) services from your frontend. Your controllers and routes stay as they are.
 
-Call your NestJS services from the client through telefunctions.
+## 1. Install Telefunc
 
-## 1. Install
+In both the NestJS and frontend folders:
 
 ```bash
 npm install telefunc
 ```
 
-## 2. Telefunctions
+In your NestJS app, install Zod to <Link href="/shield">check the arguments</Link>:
+
+```bash
+npm install zod
+```
+
+## 2. Write your functions
+
+Add a service to keep each user's orders:
 
 ```ts ts-only
-// src/api.ts
+// server/src/orders.service.ts
+// Environment: server
+
+import { Injectable } from '@nestjs/common'
+
+type Order = { userId: string; sku: string; quantity: number }
+
+@Injectable()
+export class OrdersService {
+  private orders: Order[] = []
+
+  list(userId: string) {
+    return this.orders.filter((order) => order.userId === userId)
+  }
+
+  create(userId: string, sku: string, quantity: number) {
+    const order = { userId, sku, quantity }
+    this.orders.push(order)
+    return order
+  }
+}
+```
+
+In `server/src/app.module.ts`, add `OrdersService` to `providers` as a singleton:
+
+```ts ts-only
+import { OrdersService } from './orders.service.js' // [!code ++]
+// Keep the other imports
+
+@Module({
+  // Keep your imports and controllers
+  providers: [AppService, OrdersService], // [!code highlight]
+})
+export class AppModule {}
+```
+
+Copy `auth.ts` and `getSignedInUser.ts` from <Link href="/authentication" /> into `server/src/`. Start with the test user.
+
+```ts ts-only
+// server/src/telefunctions.ts
 // Environment: server
 
 import { shield } from 'telefunc'
-import type { OrdersService } from './orders.service'
+import { z } from 'zod'
+import { getSignedInUser } from './getSignedInUser.js'
+import type { OrdersService } from './orders.service.js'
 
-export function createApi(orders: OrdersService) {
+export function createTelefunctions(orders: OrdersService) {
   return {
-    listOrders: async () => orders.list(),
-    createOrder: shield(shield.type.string, shield.type.number, async (sku, quantity) => orders.create(sku, quantity))
+    onLoadOrders: async () => orders.list(getSignedInUser().id),
+    onNewOrder: shield(z.string(), z.number(), async (sku, quantity) => {
+      return orders.create(getSignedInUser().id, sku, quantity)
+    }),
   }
 }
 
-export type Api = ReturnType<typeof createApi>
+export type Telefunctions = ReturnType<typeof createTelefunctions>
 ```
 
-## 3. Middleware
+## 3. Add them to your server
+
+Add the imports and register the middleware before `app.listen()`:
 
 ```ts ts-only
-// src/main.ts
+// server/src/main.ts
 // Environment: server
 
-import { NestFactory } from '@nestjs/core'
 import type { NextFunction, Request, Response } from 'express'
 import { Telefunc } from 'telefunc/node'
-import { AppModule } from './app.module'
-import { createApi } from './api'
-import { OrdersService } from './orders.service'
+import { getUser } from './auth.js'
+import { OrdersService } from './orders.service.js'
+import { createTelefunctions } from './telefunctions.js'
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule)
-  const telefunc = new Telefunc({ telefunctions: createApi(app.get(OrdersService)) })
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    telefunc.serve({ req, res }).then((handled) => {
-      if (!handled) next()
-    }, next)
-  })
-  await app.listen(3000)
-}
-bootstrap()
+// Inside bootstrap(), after NestFactory.create()
+const telefunctions = createTelefunctions(app.get(OrdersService))
+const telefunc = new Telefunc({ telefunctions })
+
+app.use(async (req: Request, res: Response, next: NextFunction) => {
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' })
+  const context = { user: await getUser(headers) }
+  const isHandled = await telefunc.serve({ req, res, context })
+  if (!isHandled) next()
+})
 ```
 
-> Telefunc answers the client's calls and leaves every other request to your NestJS routes. This middleware is for NestJS's default Express platform (`@nestjs/platform-express`).
+In `server/`, build the app to generate the types in `dist`, then start it:
 
-## 4. Client
+```shell
+npm run build
+node dist/main.js
+```
+
+## 4. Call them from your frontend
+
+Add the proxy to your existing Vite config:
 
 ```ts
-// client/api.ts
+// client/vite.config.ts
+
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  // Keep your other settings
+  server: {
+    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+  },
+})
+```
+
+```ts ts-only
+// client/src/api.ts
 // Environment: client
 
 import { createClient } from 'telefunc/client'
-import type { Api } from '../server/src/api'
+import type { Telefunctions } from '../../server/dist/telefunctions'
 
-export const api = createClient<Api>()
+export const api = createClient<Telefunctions>()
 ```
 
-```ts
-// client/OrderForm.ts
+Add an order when you open the page:
+
+```ts ts-only
+// client/src/main.ts
 // Environment: client
 
 import { api } from './api'
 
-const order = await api.createOrder('product-xyz', 3)
+const order = await api.onNewOrder('product-xyz', 3)
+console.log(order)
+console.table(await api.onLoadOrders())
 ```
 
-> Without `url`, `createClient()` sends its requests to `/_telefunc` on the page's own server. For its other options, see <Link href="/createClient" />.
+In a second terminal, start the frontend from `client/`:
 
-> To pass contextual information (e.g. the logged-in user) to your telefunctions, see <Link href="/getContext" />.
-
-## Different domain
-
-If your NestJS backend runs on another domain than your frontend, pass its URL to <Link href="/createClient">`createClient()`</Link>:
-
-```ts
-// client/api.ts
-// Environment: client
-
-export const api = createClient<Api>({ url: 'https://api.example.com/_telefunc' })
+```shell
+npm run dev
 ```
 
-Then enable CORS for your frontend's origin, before `app.use()`:
+Open the page. Your browser console shows an order for three units of `product-xyz` and the test user's list of orders.
+
+## 5. Say who's signed in
+
+Connect `getUser()` in `server/src/auth.ts` to <Link href="/authentication#sign-people-in">your login</Link>. Rebuild and restart the server, then open the page with two accounts. Each sees only its own orders.
+
+## If your server is on another domain
+
+Give the client its URL:
 
 ```ts ts-only
-// src/main.ts
-// Environment: server
+// client/src/api.ts
+// Environment: client
 
-const app = await NestFactory.create(AppModule)
-app.enableCors({ origin: 'https://app.example.com' })
-app.use(/* ... */)
+export const api = createClient<Telefunctions>({
+  url: 'https://api.example.com/_telefunc',
+  fetch: (url, options) => fetch(url, { ...options, credentials: 'include' }), // Sends the cookie
+})
 ```
 
-## See also
+And let your frontend's domain in, before `app.use()`:
 
-- <Link href="/createClient" />
-- <Link href="/Telefunc" />
-- <Link href="/shield" />
+```ts ts-only
+// server/src/main.ts
+// Environment: server
+
+app.enableCors({ origin: 'https://app.example.com', credentials: true })
+```
+
+### Next
+
+<Link href="/permissions" />

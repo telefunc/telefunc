@@ -1,23 +1,38 @@
 export { testRun }
 
-import { test, expect, run, fetchHtml, partRegex, page, getServerUrl, autoRetry } from '@brillout/test-e2e'
+import { test, expect, run, fetchHtml, page, getServerUrl, autoRetry } from '@brillout/test-e2e'
 
 function testRun(cmd: 'pnpm run dev' | 'pnpm run preview') {
-  run(cmd)
+  run(cmd, {
+    tolerateError({ logSource, logText }) {
+      // Chrome logs this for the landing page's canvas when it has no GPU.
+      return logSource !== 'stderr' && logText.includes('GPU stall due to ReadPixels')
+    },
+  })
 
   test('HTML', async () => {
     const html = await fetchHtml('/')
-    expect(html).toContain('<meta name="description" content="Remote Functions." />')
-    expect(html).toMatch(partRegex`<h2>${/[^\/]+/}Simple</h2>`)
-    expect(html).toMatch(partRegex`<h2>${/[^\/]+/}Rock-solid</h2>`)
-    expect(html).toContain('no known bug')
+    expect(html).toContain('<meta name="description" content="Realtime Functions." />')
+    expect(html).toContain('<h1>Realtime Functions.</h1>')
   })
   test('DOM', async () => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto(getServerUrl() + '/')
+    const film = page.locator('.film').first()
+    await film.getByRole('button', { name: 'Play' }).waitFor()
+    const screens = film.locator('.screen')
+    await screens.first().getByRole('button', { name: 'Pricing page' }).press('ArrowLeft')
     await autoRetry(async () => {
-      const body = await page.textContent('body')
-      expect(body).toContain('Seamless TypeScript support')
-      expect(body).toContain("Telefunc enables programmatically defined permissions. It's both simple and flexible.")
+      for (const screen of [screens.first(), screens.nth(1)]) {
+        const card = await screen.locator('[data-card="pricing"]').evaluate(center)
+        const column = await screen.getByText('Doing', { exact: true }).evaluate(center)
+        expect(card).to.be.closeTo(column, 1)
+      }
     })
   })
+}
+
+function center(element: Element) {
+  const { left, width } = element.getBoundingClientRect()
+  return left + width / 2
 }

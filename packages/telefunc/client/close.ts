@@ -1,82 +1,104 @@
-export { close, setCloseHandlers, getCloseHandlers, addExtraCloseHandlers }
+export { close, closeCall, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable, hasNothingToClose }
+export type { CloseHandler }
 
-import { assertUsage } from '../utils/assert.js'
+import { assert, assertUsage } from '../utils/assert.js'
 import { isObjectOrFunction } from '../utils/isObjectOrFunction.js'
+import { isPlainObject } from '../utils/isPlainObject.js'
 
-const CLOSE_HANDLERS = Symbol.for('telefuncCloseHandlers')
-const EXTRA_CLOSE_HANDLERS = Symbol.for('telefuncExtraCloseHandlers')
+const CLOSE_HANDLERS = Symbol.for('telefuncClose')
 
-export type CloseHandler = () => void | Promise<unknown>
-type CloseHandlers = WeakMap<object, CloseHandler>
-type ExtraCloseHandlers = Array<CloseHandler>
-type WithCloseHandlers = { [CLOSE_HANDLERS]?: CloseHandlers; [EXTRA_CLOSE_HANDLERS]?: ExtraCloseHandlers }
+type CloseHandler = () => void | Promise<unknown>
 
-function setCloseHandlers(value: object, closeHandlers: CloseHandlers): void {
-  const p = value as WithCloseHandlers
-  p[CLOSE_HANDLERS] = closeHandlers
+/** Carries what ends it, which a spread copies and a framework's proxy, such as Vue's, passes on. */
+type Closable = { [CLOSE_HANDLERS]: CloseHandler[] }
+
+function setCloseHandlers(value: object, closeHandlers: CloseHandler[]): void {
+  // Not an assignment, which throws on a frozen object.
+  Reflect.set(value, CLOSE_HANDLERS, closeHandlers)
 }
 
-function addExtraCloseHandlers(value: object, closeHandlers: ExtraCloseHandlers): void {
-  if (closeHandlers.length === 0) return
-  const p = value as WithCloseHandlers
-  p[EXTRA_CLOSE_HANDLERS] = closeHandlers
+/** `close(value)` calls `added` too. */
+function addCloseHandlers(value: object, added: CloseHandler[]): void {
+  if (isClosable(value)) added = [...value[CLOSE_HANDLERS], ...added]
+  setCloseHandlers(value, added)
 }
 
+/** `close(child)` closes `owner`. */
+function shareCloseHandlers(child: object, owner: object): void {
+  assert(isClosable(owner))
+  setCloseHandlers(child, owner[CLOSE_HANDLERS])
+}
+
+function isClosable(value: object): value is Closable {
+  return Object.hasOwn(value, CLOSE_HANDLERS)
+}
+
+/** Gracefully close what a telefunction returned, or one value of it, such as a channel or a room.
+ *
+ *  `await close(call)` waits for the call to settle, then closes what it returned.
+ *  Closes for you only: others stay in the room.
+ *
+ *  ```ts
+ *  import { close } from 'telefunc/client'
+ *  const { room, channel } = await onOpenChat()
+ *  close(channel)
+ *  ```
+ *
+ *  https://telefunc.com/close
+ */
 async function close(value: object): Promise<void> {
-  assertUsage(isObjectOrFunction(value), '`close()`: the argument must be a telefunc return value')
-  const closeHandlers = getCloseHandlers(value)
-  assertUsage(closeHandlers, '`close()`: the argument is not a closable telefunc return value')
-  const extraHandlers = getExtraCloseHandlers(value)
-  await Promise.all([
-    ...(extraHandlers ?? []).map((h) => h()),
-    closeRecursively(value, closeHandlers, new WeakSet<object>()),
-  ])
+  const closables = closablesIn(value)
+  assertUsage(
+    closables.length > 0 || isData(value),
+    '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
+  )
+  await closeAll(closables)
 }
 
-async function closeRecursively(value: object, closeHandlers: CloseHandlers, seen: WeakSet<object>): Promise<boolean> {
-  if (seen.has(value)) return false
-  seen.add(value)
-
-  let closedAny = false
-  const pending: Promise<void>[] = []
-  const closeHandler = closeHandlers.get(value)
-  if (closeHandler) {
-    pending.push(Promise.resolve(closeHandler()).then(() => undefined))
-    closedAny = true
-  }
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (!isObjectOrFunction(item)) continue
-      pending.push(
-        closeRecursively(item, closeHandlers, seen).then((didClose) => {
-          if (didClose) closedAny = true
-        }),
-      )
-    }
-    await Promise.all(pending)
-    return closedAny
-  }
-
-  for (const item of Object.values(value)) {
-    if (!isObjectOrFunction(item)) continue
-    pending.push(
-      closeRecursively(item, closeHandlers, seen).then((didClose) => {
-        if (didClose) closedAny = true
-      }),
-    )
-  }
-
-  await Promise.all(pending)
-  return closedAny
+async function closeCall(call: Promise<unknown>): Promise<void> {
+  // Awaiting the call reports its error.
+  const value = await call.catch(() => {})
+  await closeAll(closablesIn(value))
 }
 
-function getCloseHandlers(value: object): CloseHandlers | undefined {
-  const p = value as WithCloseHandlers
-  return p[CLOSE_HANDLERS]
+async function closeAll(closables: Closable[]): Promise<void> {
+  const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
+  await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
 
-function getExtraCloseHandlers(value: object): ExtraCloseHandlers | undefined {
-  const p = value as WithCloseHandlers
-  return p[EXTRA_CLOSE_HANDLERS]
+/** Whether `value` is data alone, such as a result with no stream in it. */
+function hasNothingToClose(value: unknown): boolean {
+  return isData(value) && closablesIn(value).length === 0
+}
+
+/** What `close(value)` ends: `value`, and what is in it, looking only into plain objects and arrays. */
+function closablesIn(value: unknown): Closable[] {
+  const closables: Closable[] = []
+  collectClosables(value, new Set(), closables)
+  return closables
+}
+
+function collectClosables(value: unknown, reached: Set<object>, closables: Closable[]): void {
+  if (!isObjectOrFunction(value) || reached.has(value)) return
+  reached.add(value)
+  if (isClosable(value)) closables.push(value)
+  if (!isContainer(value)) return
+  for (const item of Object.values(value)) collectClosables(item, reached, closables)
+}
+
+function isContainer(value: unknown): value is object {
+  return Array.isArray(value) || isPlainObject(value)
+}
+
+/** The objects @brillout/json-serializer returns, and blobs (including files). */
+function isData(value: unknown): boolean {
+  return (
+    isContainer(value) ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Uint8Array ||
+    value instanceof Blob
+  )
 }

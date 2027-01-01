@@ -10,6 +10,7 @@ import { channelMemory, type PublishBody } from './channelMemory.js'
 import { LossyStream } from '../LossyStream.js'
 import { EVERY_STREAM } from '../broadcastPayload.js'
 import { ChannelClosedError, ChannelOverflowError } from '../channelErrors.js'
+import { END_CAUSE } from '../endCause.js'
 import { isShieldValidationError } from '../../../shared/ShieldValidationError.js'
 import { ACK_STATUS, type AckResultStatus } from '../../wire/frame.js'
 import { TAG, WIRE_ERROR_CODE, type WireErrorCode } from '../../wire/tags.js'
@@ -149,6 +150,12 @@ class ServerBroadcastEnd extends ServerChannel {
     const tookEffect = this.pageWantVersion > 0 && this.pageWantInEffect
     if (tookEffect) this.endWithError(WIRE_ERROR_CODE.ENDED, err)
     else this.endWithError(WIRE_ERROR_CODE.NOT_IN_EFFECT, err)
+  }
+
+  /** @internal Messages its page can't miss are gone: it ends as after a drop of the page's own
+   *    that lasted too long. */
+  endGapped(): void {
+    this.endWithError(END_CAUSE.gapped.code, END_CAUSE.gapped.error())
   }
 
   private forward(body: PublishBody): void {
@@ -542,7 +549,7 @@ class ServerBroadcastEnd extends ServerChannel {
       return this.sendAckRes(seq, err.message, ACK_STATUS.OVERFLOW)
     }
     if (isShieldValidationError(err)) {
-      return this.sendAckRes(seq, err.message, ACK_STATUS.SHIELD_ERROR)
+      return this.sendShieldError(seq, err.issues)
     }
     super.answerFailed(seq, err)
   }

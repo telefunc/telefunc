@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
-export { CloudflareBroadcast, BROADCAST_LEASE_EXTENSION }
+export { CloudflareBroadcast, SERVER_HELLO_HEADER, OPENED_HEADER, SCOPE_REFUSED_STATUS }
+export type { AnsweredSocket, CloudflareNamespace }
 
 import {
   relayCount,
@@ -8,7 +9,8 @@ import {
   type CloudflareScale,
   type LocationBucket,
 } from './routing.js'
-import { Links, viewedInvoke, type CallOptions, type Invoke, type LinkTarget } from './Links.js'
+import { Links, type LinkTarget } from './Links.js'
+import type { MessageId } from '../../backend/HeardSenders.js'
 import {
   broadcastRouteKey,
   type BackendReceiver,
@@ -23,10 +25,14 @@ import { isLossy, ownBinaryPayload } from '../../channel/broadcastPayload.js'
 import { assert } from '../../../utils/assert.js'
 import { getOrCreate } from '../../../utils/getOrCreate.js'
 import { currentBroadcastMember } from './session.js'
-import { carriedError, restoredError, type CarriedError } from './transientRetry.js'
+import type { ConnectedServers, ServerHello } from './ConnectedServers.js'
+import type { KeptMessages, Place } from './KeptMessages.js'
+import { ScopeRefused, serverMethodsOf, type OpenedSocket, type WebSocketEnd } from './ServerConnection.js'
+import { sessionOf } from './serverNames.js'
+import type { SequenceBlocks } from './SequenceBlocks.js'
+import { TransientRetry, carriedError, restoredError, type CarriedError } from './transientRetry.js'
 import {
   currentCloudflareHostKey,
-  extensionStub,
   getCloudflareExtensionPlanes,
   type CloudflareRegions,
   type MemberPlacement,
@@ -40,29 +46,50 @@ import type {
   ForwardLoss,
   DeliveryLoss,
   Frame,
-  PublishAnswer,
   TelefuncBroadcastStub,
-  TelefuncExtensionStub,
 } from './linkProtocol.js'
-import type { BroadcastLeaseMethods, BroadcastNamespace } from './broadcastRpc.js'
 import { CloudflareBroadcastMember } from './CloudflareBroadcastMember.js'
-import type { CloudflareBroadcastAuthorityState } from './CloudflareBroadcastAuthorityState.js'
 
-const BROADCAST_LEASE_EXTENSION = 'telefunc:broadcast'
-const LEASE_METHODS = [
-  'telefuncBroadcastGrant',
-  'telefuncBroadcastHold',
-  'telefuncBroadcastRenew',
-  'telefuncBroadcastRelease',
-] as const satisfies readonly (keyof BroadcastLeaseMethods)[]
+/** Holds the `ServerHello` of a request that opens a server's connection. A page's request
+ *  never carries it: `serve()` takes it off. */
+const SERVER_HELLO_HEADER = 'x-telefunc-server-hello'
+/** Holds when the connection opened, and the `Place` of the object's last message then. */
+const OPENED_HEADER = 'x-telefunc-opened'
+/** The answer to a connection whose first scope the object refuses. */
+const SCOPE_REFUSED_STATUS = 409
 
-/** A call through `links` to the key's authority `name`, opened in `locationHint`'s bucket. */
-type AuthorityCall<T> = {
-  links: Links
-  name: string
-  locationHint: LocationBucket | null
-  invoke: Invoke<BroadcastLeaseMethods, T> | Promise<Invoke<BroadcastLeaseMethods, T>>
-  options?: CallOptions
+/** How long a server that answers no delivery holds up the answer to a publish: then its connection is given up,
+ *  and it gets what it missed as it connects again. */
+const SERVER_ANSWERS_MS = 2_000
+
+/** A stub of the Telefunc Durable Object, which servers also open their connections through. */
+type CloudflareStub = TelefuncBroadcastStub & {
+  fetch(
+    url: string,
+    init: { headers: Record<string, string> },
+  ): Promise<{
+    status: number
+    headers: { get(name: string): string | null }
+    webSocket: AnsweredSocket | null
+  }>
+}
+
+type AnsweredSocket = WebSocketEnd & {
+  accept(): void
+  addEventListener(type: 'close' | 'error', listener: () => void): void
+}
+
+type ServerOpening = {
+  /** Where the server's pages reach Telefunc. */
+  url: string
+  hello: ServerHello
+  onEnd: () => void
+}
+
+type BroadcastNamespace = {
+  idFromName(name: string): unknown
+  idFromString(id: string): unknown
+  get(id: unknown, options?: { locationHint: LocationBucket }): CloudflareStub
 }
 
 /** The Telefunc Durable Object's namespace, as Broadcast and the extensions' planes call it. */
@@ -76,6 +103,17 @@ type Forwarding = {
   delivery: BroadcastDelivery
   members: Iterable<MemberPlacement>
   mode: 'settled' | 'intake' | 'lossy-publish'
+}
+
+/** Gives up the connections of `members`, which didn't take a delivery, kept at `place` if it is. */
+type GiveUp = (members: string[], place: Place | undefined) => void
+
+/** A key's authority: its `seq`, the servers connected to it and the messages it keeps. */
+type BroadcastAuthority = {
+  sequences: SequenceBlocks
+  servers: ConnectedServers
+  kept: KeptMessages
+  giveUp: GiveUp
 }
 
 type CloudflareBroadcastOptions = {
@@ -107,7 +145,8 @@ class CloudflareBroadcast implements BroadcastDriver {
 
   /** The planes of the Cloudflare extensions registered so far. */
   get planes(): PlaneServer[] {
-    return getCloudflareExtensionPlanes({ getNamespace: this.getNamespace, locationFallback: this.locationFallback })
+    const { getNamespace, locationFallback } = this
+    return getCloudflareExtensionPlanes({ getNamespace, locationFallback, openLinks: () => this.links() })
   }
 
   hostKey(): string {
@@ -126,62 +165,93 @@ class CloudflareBroadcast implements BroadcastDriver {
     const links = member?.links ?? this.links()
     let owned: BroadcastPayload = payload
     if (typeof payload !== 'string') owned = ownBinaryPayload(payload)
-    const request = { key: route.key, kind: route.kind, payload: owned }
+    const lossy = isLossy(payload)
+    let id: MessageId | undefined
+    if (!lossy) id = links.nextMessageId()
+    const request = { key: route.key, kind: route.kind, payload: owned, id }
     const authority = { name: this.authorityName(route.key), hint: member?.bucket ?? undefined }
     const frame = { kind: 'publish', request } as const
     const barrier = route.key
     try {
-      if (isLossy(payload)) {
+      if (lossy) {
         const slot = broadcastRouteKey(route)
         const outcome = await links.send(authority, frame, { slot, barrier })
         if (outcome.kind === 'dropped') {
           throw new Error(`Cloudflare dropped a queued lossy publish for '${route.key}'.`)
         }
-        // The authority answers a lossy publish as it takes it.
-        assert(outcome.answer.kind === 'published')
-        return outcome.answer.info
+        return outcome.answer
       }
-      const answer = await links.send(authority, frame, { barrier })
-      if (answer.kind === 'lost') throw lostDeliveryError(route.key, answer)
-      return answer.info
+      return await links.send(authority, frame, { barrier, outlastsOutage: true })
     } finally {
       if (member === undefined) links.close()
     }
   }
 
-  callAuthority<T>({ links, name, locationHint, invoke, options }: AuthorityCall<T>): Promise<T> {
-    const view = (peer: TelefuncExtensionStub) =>
-      extensionStub<BroadcastLeaseMethods>(peer, BROADCAST_LEASE_EXTENSION, LEASE_METHODS)
-    const target = { name, hint: locationHint ?? undefined }
-    return links.call(target, viewedInvoke(view, invoke), options)
+  /** Opens a server's connection to `target`, by a request to where its pages reach
+   *  Telefunc: a class with a `fetch()` of its own hands such a request to Telefunc's. */
+  async connect({ name, hint }: LinkTarget, { url, hello, onEnd }: ServerOpening): Promise<OpenedSocket> {
+    const headers = { Upgrade: 'websocket', [SERVER_HELLO_HEADER]: encodeURIComponent(JSON.stringify(hello)) }
+    const response = await this.stubByName(name, hint ?? null).fetch(url, { headers })
+    const socket = response.webSocket
+    if (response.status === SCOPE_REFUSED_STATUS) throw new ScopeRefused()
+    const opened = response.headers.get(OPENED_HEADER)
+    if (!socket || opened === null) {
+      throw new Error(`The Durable Object '${name}' refused a connection with status ${response.status}`)
+    }
+    socket.addEventListener('close', onEnd)
+    socket.addEventListener('error', onEnd)
+    socket.accept()
+    return { socket, ...JSON.parse(opened) }
   }
 
-  /** At the key's authority: sequences the publish, reads its presence and forwards it,
-   *  all in one synchronous turn, so forwards leave through this DO's links in `seq`
-   *  order. */
+  /** Whether `server`'s session DO still is that run. */
+  async isHere(links: Links, server: string): Promise<boolean> {
+    const target = { name: sessionOf(server), byId: true } as const
+    const retry = new TransientRetry()
+    for (;;) {
+      try {
+        const options = { deadline: retry.deadline }
+        return await links.call(target, (peer) => serverMethodsOf(peer).isHere(server), options)
+      } catch (error) {
+        const delay = retry.delayAfter(error)
+        if (delay === null) throw error
+        await new Promise((resolve) => setTimeout(resolve, delay))
+      }
+    }
+  }
+
+  /** At the key's authority: sequences the publish, keeps it and forwards it to the servers
+   *  that take its kind, all in one synchronous turn, so forwards leave through this DO's
+   *  links in `seq` order. `giveUp` gets the member DOs that didn't take it: each connects
+   *  again and gets it then, so it isn't lost. */
   async publishToSubscribers(
-    authorityState: CloudflareBroadcastAuthorityState,
+    { sequences, servers, kept, giveUp }: BroadcastAuthority,
     links: Links,
     request: BroadcastPublishRequest,
-  ): Promise<PublishAnswer> {
-    const { key, kind, payload } = request
+  ): Promise<PublishResult> {
+    const { key, kind, payload, id } = request
     const route = { key, kind }
-    const { info, presence } = authorityState.sequencedPresence(route, Date.now())
+    const info = sequences.next(key, Date.now(), { lastAwake: servers.last })
+    servers.remember(info)
     const lossy = isLossy(payload)
-    const delivery: BroadcastDelivery = { routes: [route], payload, info }
+    const delivery: BroadcastDelivery = { routes: [route], payload, info, id }
     let mode: Forwarding['mode'] = 'settled'
     if (lossy) {
       delivery.lossy = true
       mode = 'lossy-publish'
+    } else {
+      const scopes = [kind]
+      delivery.place = kept.keep(kind, { scopes, payload, info, id })
+      delivery.before = servers.follow(scopes, delivery.place.at)
     }
-    const forwarding = this.forward(links, { key, delivery, members: presence, mode })
+    const forwarding = this.forward(links, { key, delivery, members: servers.takersOf([kind]), mode })
     if (lossy) {
       links.track(reportLostPublish(key, forwarding))
-      return { kind: 'published', info }
+      return info
     }
     const loss = await forwarding
-    if (loss === null) return { kind: 'published', info }
-    return { kind: 'lost', ...loss }
+    if (loss !== null) giveUp(loss.failed, delivery.place)
+    return info
   }
 
   /** Copies a delivery once across each bucket, directly or through its relay. */
@@ -193,17 +263,19 @@ class CloudflareBroadcast implements BroadcastDriver {
       total++
     }
     let lost = 0
+    const failed: string[] = []
     let reason: CarriedError | undefined
     // Counted as each bucket answers, so `reason` is the first loss heard of.
     const count = async ([name, members]: [string, string[]]) => {
       const loss = await this.forwardInBucket(links, { forwarding, name, members })
       if (loss === null) return
       lost += loss.lost
+      failed.push(...loss.failed)
       reason ??= loss.reason
     }
     await Promise.all(Array.from(membersByBucket, count))
     if (reason === undefined) return null
-    return { lost, total, reason }
+    return { lost, total, reason, failed }
   }
 
   /** Copies a delivery to `members`, of the bucket `name`, directly or through its relay:
@@ -221,23 +293,28 @@ class CloudflareBroadcast implements BroadcastDriver {
         if (mode === 'lossy-publish') return null
         return loss
       }
-      const relay = { name: this.relayName(key, bucket, count), hint: bucket }
+      const relay = { name: this.relayName(key, bucket, count), hint: bucket, answersWithin: 2 * SERVER_ANSWERS_MS }
       let settled: true | undefined
       if (mode === 'settled') settled = true
       const frame = { kind: 'forward', delivery, members, settled } as const
       return await sendDelivery(links, { target: relay, frame, order: deliveryOrder(delivery) })
     } catch (error) {
-      return { lost: members.length, reason: carriedError(error) }
+      return { lost: members.length, reason: carriedError(error), failed: members }
     }
   }
 
-  regions(links: Links): CloudflareRegions {
+  /** `giveUp` gets the member DOs that didn't take an owed delivery, or a kept one, which
+   *  isn't lost: each connects again and gets it then. */
+  regions(links: Links, giveUp: GiveUp): CloudflareRegions {
     return {
       forward: async (key, delivery, members) => {
+        const kept = delivery.place !== undefined
         let mode: Forwarding['mode'] = 'intake'
-        if (delivery.owed === true) mode = 'settled'
+        if (delivery.owed === true || kept) mode = 'settled'
         const loss = await this.forward(links, { key, delivery, members, mode })
-        if (loss !== null) throw lostDeliveryError(key, loss)
+        if (loss === null) return
+        if (delivery.owed === true || kept) giveUp(loss.failed, delivery.place)
+        if (delivery.owed === true || !kept) throw lostDeliveryError(key, loss)
       },
     }
   }
@@ -274,7 +351,7 @@ class CloudflareBroadcast implements BroadcastDriver {
 
   /** Hinted with `locationFallback` outside a session: Cloudflare places a DO on its
    *  first `get()`, for good. */
-  private stubByName(name: string, locationHint: string | null): TelefuncBroadcastStub {
+  private stubByName(name: string, locationHint: string | null): CloudflareStub {
     const namespace = this.getNamespace()
     return namespace.get(namespace.idFromName(name), {
       locationHint: readLocationBucket(locationHint ?? this.locationFallback),
@@ -295,9 +372,12 @@ async function deliverToMembers(
   const order = deliveryOrder(delivery)
   const frame = { kind: 'deliver', delivery } as const
   const outcomes = await Promise.allSettled(
-    members.map((name) => sendDelivery(links, { target: { name, byId: true }, frame, order })),
+    members.map((name) => {
+      const target = { name, byId: true, answersWithin: SERVER_ANSWERS_MS } as const
+      return sendDelivery(links, { target, frame, order })
+    }),
   )
-  return reportLostDeliveries(delivery.routes, outcomes)
+  return reportLostDeliveries(delivery.routes, members, outcomes)
 }
 
 /** A delivery's order on the links, by its first route: a lossy one replaces an older one
@@ -346,29 +426,26 @@ async function reportLostPublish(key: string, forwarding: Promise<DeliveryLoss |
 /** Prefer the first failed call's cause over the count of missing receivers. */
 function reportLostDeliveries(
   routes: BroadcastRoute[],
+  members: string[],
   outcomes: PromiseSettledResult<number | null>[],
 ): ForwardLoss | null {
-  let failed = 0
+  const failed = members.filter((_, i) => outcomes[i]?.status === 'rejected')
   let missing = 0
   let reason: unknown
   for (const outcome of outcomes) {
-    if (outcome.status === 'fulfilled') {
-      missing += outcome.value ?? 0
-    } else {
-      if (failed === 0) reason = outcome.reason
-      failed++
-    }
+    if (outcome.status === 'fulfilled') missing += outcome.value ?? 0
+    else reason ??= outcome.reason
   }
-  const lost = failed + missing
+  const lost = failed.length + missing
   if (lost === 0) return null
   const keys = routes.map((route) => route.key).join("', '")
   const delivery = `Cloudflare Broadcast delivery of '${keys}'`
-  if (failed > 0) {
-    console.error(`${delivery} lost to ${failed}/${outcomes.length} Durable Objects: ${reason}`)
-    return { lost, reason: carriedError(reason) }
+  if (failed.length > 0) {
+    console.error(`${delivery} lost to ${failed.length}/${outcomes.length} Durable Objects: ${reason}`)
+    return { lost, reason: carriedError(reason), failed }
   }
   const noReceiver = new Error(`${delivery} had no receiver for ${missing} of its owed routes`)
-  return { lost, reason: carriedError(noReceiver) }
+  return { lost, reason: carriedError(noReceiver), failed }
 }
 
 /** The rejection of a delivery of `key` that lost `loss`, with why as its cause: the error as

@@ -1,161 +1,320 @@
-import { Link } from '@brillout/docpress'
+import { Link, Tabs } from '@gemstack/docpress'
+import AngularNote from '../start/object/AngularNote.mdx'
 
-> This page is about handling: bugs, expected errors, and network errors.
->
-> - To block unauthorized access, see: <Link href="/permissions" />
-> - To handle invalid `<form>` values, see: <Link href="/form-validation" />
-> - To install error tracking, see: <Link href="/onBug" />
+Tell people when their to-do couldn't be saved.
 
+## 1. Catch the error{#the-connection-fails-try-again}
 
-## Bugs
+<Tabs choice={'uiFrameworks'} />
 
-If a telefunction has a bug:
+:::Choice{#React}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
 
-```ts
-// hello.telefunc.ts
-// Environment: server
+'use client' // Only in Next.js
 
-export { hello }
+import { useEffect, useState } from 'react'
+import { NetworkError } from 'telefunc/client' // [!code ++]
+import { Text } from './Todo'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
 
-async function hello(name: string) {
-  // Typo => syntax error => it should be `name` instead of `namee`
-  return 'Hello ' + namee
-}
-```
+export default function TodoList() {
+  const [todos, setTodos] = useState<{ id: number; text: string }[]>([])
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    onLoad().then(setTodos)
+  }, [])
 
-Then a telefunction call throws an error:
-
-```html
-<!-- index.html -->
-<!-- Environment: client -->
-
-<html>
-  <body>
-    <script type="module">
-      import { hello } from './hello.telefunc.js'
-
-      try {
-        await hello('Eva')
-        console.log("I'm never printed")
-      } catch(err) {
-        console.log(err.message) // Prints 'Internal Server Error'
-        // E.g. show a popup "Something went wrong. Try again (later)."
-        // ...
-      }
-    </script>
-  </body>
-</html>
-```
-
-> To avoid leaking sensitive information, Telefunc doesn't send the original `Error` object to the frontend.
-
-
-## Expected Errors
-
-An error thrown by a telefunction doesn't have to be a bug — it can be expected.
-
-For example:
- - An authentication library throwing an error if the user isn't logged in.
- - A validation library throwing an error upon invalid data.
-
-In this situation, you can:
- 1. Propagate the error to the frontend, or
- 2. handle the error on the server-side.
-
-<br/>
-
-**1. Propagate the error to the frontend.**
-
-You can propagate error information to the frontend like this:
-
-```ts
-import { validate } from 'some-library'
-
-function onFormSubmit(data) {
-  try {
-    validate(data)
-  } catch (err) {
-    return {
-      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
+  async function add(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const text = Text.safeParse(new FormData(form).get('text'))
+    if (!text.success) {
+      setMessage(text.error.issues[0].message)
+      return
+    }
+    try { // [!code ++]
+      setTodos(await onNewTodo(text.data))
+      form.reset()
+      setMessage('')
+    } catch (err) { // [!code ++:4]
+      if (err instanceof NetworkError) setMessage('No connection. Try again.')
+      else setMessage('Something went wrong.')
     }
   }
+
+  async function remove(id: number) {
+    setTodos(await onDeleteTodo(id))
+  }
+
+  return (
+    <form onSubmit={add}>
+      <input name="text" placeholder="What needs doing?" />
+      <button>Add</button>
+      <p role="status">{message}</p>
+      <ul>
+        {todos.map((todo) => (
+          <li key={todo.id}>
+            {todo.text}{' '}
+            <button type="button" onClick={() => remove(todo.id)}>Delete</button>
+          </li>
+        ))}
+      </ul>
+    </form>
+  )
 }
 ```
+:::
 
-You can also use `throw Abort(someValue)`:
+:::Choice{#Vue}
+```html
+<!-- TodoList.vue -->
+<!-- Environment: client -->
 
-```ts
-import { validate } from 'some-library'
-import { Abort } from 'telefunc'
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { NetworkError } from 'telefunc/client' // [!code ++]
+import { Text } from './Todo'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
 
-function onFormSubmit(data) {
-  try {
-    validate(data)
-  } catch (err) {
-    throw Abort({
-      errorMessage: `Data is invalid: ${err.message}. Please enter valid data.`
-    })
+const text = ref('')
+const message = ref('')
+const todos = ref<{ id: number; text: string }[]>([])
+
+onMounted(async () => {
+  todos.value = await onLoad()
+})
+
+async function add() {
+  const result = Text.safeParse(text.value)
+  if (!result.success) {
+    message.value = result.error.issues[0]?.message ?? ''
+    return
+  }
+  try { // [!code ++]
+    todos.value = await onNewTodo(result.data)
+    text.value = ''
+    message.value = ''
+  } catch (err) { // [!code ++:4]
+    if (err instanceof NetworkError) message.value = 'No connection. Try again.'
+    else message.value = 'Something went wrong.'
+  }
+}
+
+async function remove(id: number) {
+  todos.value = await onDeleteTodo(id)
+}
+</script>
+
+<template>
+  <form @submit.prevent="add">
+    <input v-model="text" placeholder="What needs doing?" />
+    <button>Add</button>
+    <p role="status">{{ message }}</p>
+    <ul>
+      <li v-for="todo in todos" :key="todo.id">
+        {{ todo.text }}
+        <button type="button" @click="remove(todo.id)">Delete</button>
+      </li>
+    </ul>
+  </form>
+</template>
+```
+:::
+
+:::Choice{#Solid}
+```tsx ts-only
+// TodoList.tsx
+// Environment: client
+
+import { createSignal, For, onSettled } from 'solid-js'
+import { NetworkError } from 'telefunc/client' // [!code ++]
+import { Text } from './Todo'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
+
+export default function TodoList() {
+  const [text, setText] = createSignal('')
+  const [message, setMessage] = createSignal('')
+  const [todos, setTodos] = createSignal<{ id: number; text: string }[]>([])
+
+  onSettled(() => {
+    onLoad().then((loaded) => setTodos(loaded))
+  })
+
+  async function add(event: SubmitEvent) {
+    event.preventDefault()
+    const result = Text.safeParse(text())
+    if (!result.success) {
+      setMessage(result.error.issues[0].message)
+      return
+    }
+    try { // [!code ++]
+      setTodos(await onNewTodo(result.data))
+      setText('')
+      setMessage('')
+    } catch (err) { // [!code ++:4]
+      if (err instanceof NetworkError) setMessage('No connection. Try again.')
+      else setMessage('Something went wrong.')
+    }
+  }
+
+  async function remove(id: number) {
+    setTodos(await onDeleteTodo(id))
+  }
+
+  return (
+    <form onSubmit={add}>
+      <input
+        value={text()}
+        onInput={(e) => setText(e.target.value)}
+        placeholder="What needs doing?"
+      />
+      <button>Add</button>
+      <p role="status">{message()}</p>
+      <ul>
+        <For each={todos()} keyed={(todo) => todo.id}>
+          {(todo) => (
+            <li>
+              {todo().text}{' '}
+              <button type="button" onClick={() => remove(todo().id)}>Delete</button>
+            </li>
+          )}
+        </For>
+      </ul>
+    </form>
+  )
+}
+```
+:::
+
+:::Choice{#Svelte}
+```html
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onMount } from 'svelte'
+import { NetworkError } from 'telefunc/client' // [!code ++]
+import { Text } from './Todo'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
+
+let text = $state('')
+let message = $state('')
+let todos = $state<{ id: number; text: string }[]>([])
+
+onMount(async () => {
+  todos = await onLoad()
+})
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  const result = Text.safeParse(text)
+  if (!result.success) {
+    message = result.error.issues[0].message
+    return
+  }
+  try { // [!code ++]
+    todos = await onNewTodo(result.data)
+    text = ''
+    message = ''
+  } catch (err) { // [!code ++:4]
+    if (err instanceof NetworkError) message = 'No connection. Try again.'
+    else message = 'Something went wrong.'
+  }
+}
+
+async function remove(id: number) {
+  todos = await onDeleteTodo(id)
+}
+</script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <p role="status">{message}</p>
+  <ul>
+    {#each todos as todo (todo.id)}
+      <li>
+        {todo.text}
+        <button type="button" onclick={() => remove(todo.id)}>Delete</button>
+      </li>
+    {/each}
+  </ul>
+</form>
+```
+:::
+
+:::Choice{#Angular}
+<AngularNote />
+
+```ts ts-only
+// src/app/TodoList.ts
+// Environment: client
+
+import { Component, resource, signal } from '@angular/core'
+import { NetworkError } from 'telefunc/client' // [!code ++]
+import { Text } from './Todo'
+import { onDeleteTodo, onLoad, onNewTodo } from './TodoList.telefunc'
+
+@Component({
+  selector: 'todo-list',
+  template: `
+    <form (submit)="add($event, text)">
+      <input #text placeholder="What needs doing?" />
+      <button>Add</button>
+      <p role="status">{{ message() }}</p>
+      <ul>
+        @for (todo of todos.value(); track todo.id) {
+          <li>
+            {{ todo.text }}
+            <button type="button" (click)="remove(todo.id)">Delete</button>
+          </li>
+        }
+      </ul>
+    </form>
+  `,
+})
+export class TodoList {
+  todos = resource({ loader: () => onLoad() })
+  message = signal('')
+
+  async add(event: SubmitEvent, text: HTMLInputElement) {
+    event.preventDefault()
+    const result = Text.safeParse(text.value)
+    if (!result.success) {
+      this.message.set(result.error.issues[0].message)
+      return
+    }
+    try { // [!code ++]
+      this.todos.set(await onNewTodo(result.data))
+      text.value = ''
+      this.message.set('')
+    } catch (err) { // [!code ++:4]
+      if (err instanceof NetworkError) this.message.set('No connection. Try again.')
+      else this.message.set('Something went wrong.')
+    }
+  }
+
+  async remove(id: number) {
+    this.todos.set(await onDeleteTodo(id))
   }
 }
 ```
+:::
 
-In general, we recommend using `return { someValue }` instead of `throw Abort(someValue)`, see explanation at <Link href="/form-validation#throw-abort-somevalue" doNotInferSectionTitle={true} />.
+## 2. Try it
 
-> You must catch the error and use `throw Abort(someValue)` because Telefunc doesn't send the original `Error` object to the frontend (in order to avoid leaking sensitive information).
+Stop your server and add a to-do. You see "No connection. Try again." Start your server, reload the page, and add it again.
 
-See also: <Link href="/permissions#getcontext-wrapping" doNotInferSectionTitle={true} />.
+## Which error you get{#error-flows}
 
-<br/>
+| On your server | In the browser | Use it for |
+|---|---|---|
+| `return { error: 'This name is taken.' }` | The object you returned | What the user can fix |
+| <Link href="/Abort">`throw Abort(value)`</Link> | An `Abort`, with your value in `err.abortValue` | What the user may not do |
+| An argument <Link href="/shield">doesn't fit</Link> | A `ShieldValidationError` | Show the messages in `err.issues` if a schema rejected the argument |
+| Any other error | An `Error` without details. Your server logs it, and <Link href="/onBug">`onBug()`</Link> gets it | Bugs |
+| Your server can't be reached | A `NetworkError` | Offer a retry |
 
-**2. Handle the error on the server-side.**
-
-Register an <Link href="/onBug"><code>onBug()</code></Link> hook — it's called whenever a telefunction throws a bug (any error that isn't `Abort()`):
-
-```ts
-// server.ts
-// Environment: server
-
-import { onBug } from 'telefunc'
-
-onBug((err) => {
-  // Error handling (e.g. report to Sentry, Bugsnag, ...)
-})
-```
-
-> With the low-level <Link href="/serve">`serve()`</Link>, the error is also exposed at `httpResponse.err`.
-
-
-## Network Errors
-
-If the user's browser can't connect to your server:
-
-```html
-<!-- index.html -->
-<!-- Environment: client -->
-
-<html>
-  <body>
-    <script type="module">
-      import { hello } from './hello.telefunc.js'
-      import { NetworkError } from 'telefunc/client'
-
-      try {
-        await hello('Eva')
-      } catch(err) {
-        if (err instanceof NetworkError) {
-          // There is a network problem:
-          //  - the user isn't connected to the internet, or
-          //  - your server is down.
-          console.log(err.message) // Prints 'No Server Connection'
-        }
-      }
-    </script>
-  </body>
-</html>
-```
-
-
-## See also
-
-- <Link href="/onBug" />
-- <Link href="/abort-vs-error" />
+Next, <Link href="/realtime">keep the list in sync across tabs</Link>.

@@ -4,7 +4,7 @@ import { runPreview } from './previewTest'
 
 runPreview('pnpm run preview')
 
-test("the server's first request, a WebSocket handshake, is refused as the build's `config.channel` says", async () => {
+test("the server's first request, a WebSocket handshake, is refused as `config.channel` says", async () => {
   expect(await upgradeStatus(new URL(getServerUrl()).origin, '/api/tf')).toBe(400)
 })
 

@@ -1,0 +1,29 @@
+@media (max-width: 390px) {
+  .doc-page:has(.client-options) .page-header h1 > code {
+    font-size: min(0.92em, 8vw);
+  }
+}
+
+@media (max-width: 550px) {
+  .client-options thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .client-options tbody {
+    display: block;
+  }
+  .client-options tbody tr {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .client-options td {
+    padding: 0;
+    border: 0;
+  }
+  .client-options td:last-child {
+    grid-column: 1 / -1;
+  }
+}

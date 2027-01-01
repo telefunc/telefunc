@@ -33,11 +33,14 @@ class TailHold {
   private readonly account = new MemoryAccount({ shed: (toBytes) => this.shed(toBytes) })
   private entries = new Fifo<HeldEntry>()
   private dropReported = false
-  private readonly lease: ReturnType<typeof setTimeout>
+  private lease?: ReturnType<typeof setTimeout>
 
   constructor({ owner, seed = [] }: TailHoldOptions) {
     this.owner = owner
     for (const entry of seed) this.push(entry)
+  }
+
+  startLease(): void {
     this.lease = unrefTimer(
       setTimeout(() => {
         const held = this.entries.length
@@ -51,7 +54,7 @@ class TailHold {
           )
         }
         this.end()
-        owner.tailExpired()
+        this.owner.tailExpired()
       }, ROOM_TAIL_ATTACH_TIMEOUT_MS),
     )
   }

@@ -30,7 +30,7 @@ import {
   type RoomPlane,
   type RoomSubscriptionSource,
 } from '@telefunc/room/backend'
-import { fieldOf, listOf, optionalFieldOf, present, textAt, textListOf, textOf } from '../checked'
+import { fieldOf, listOf, optionalFieldOf, present, textAt, textListOf } from '../checked'
 
 /** `op` is a driver method (its next matching call rejects; with `after`, once it ran, as a store whose reply is lost),
  *  'subscribe' (the next matching subscribe throws, a refusal), 'deliver' (the next message a matching subscription
@@ -51,9 +51,8 @@ type FailingBackendState = {
   faults: (BackendFault & { times: number })[]
   subscriptions: Set<FailingAttempt>
   holds: CellPagesHold[]
-  holding: WeakSet<RoomPlane['direct']['reads']>
+  holding: WeakSet<RoomPlane>
   retainedHolds: RetainedReadsHold[]
-  holdingRetained: WeakSet<RoomPlane['direct']['reads']>
 }
 
 declare global {
@@ -61,15 +60,13 @@ declare global {
   var playgroundFailingBackend: FailingBackendState | undefined
 }
 
-const { faults, subscriptions, holds, holding, retainedHolds, holdingRetained } =
-  (globalThis.playgroundFailingBackend ??= {
-    faults: [],
-    subscriptions: new Set(),
-    holds: [],
-    holding: new WeakSet(),
-    retainedHolds: [],
-    holdingRetained: new WeakSet(),
-  })
+const { faults, subscriptions, holds, holding, retainedHolds } = (globalThis.playgroundFailingBackend ??= {
+  faults: [],
+  subscriptions: new Set(),
+  holds: [],
+  holding: new WeakSet(),
+  retainedHolds: [],
+})
 
 type FailingAttemptOptions = {
   source: Source
@@ -97,8 +94,7 @@ class FailingAttempt extends DriverAttempt implements BackendReceiver {
   follow(inner: DriverAttempt): void {
     this.inner = inner
     this.unobserve = inner.onStateChange((state, reason) => this.innerChanged(state, reason))
-    const state = inner.state()
-    if (state !== 'establishing') this.innerChanged(state, undefined)
+    this.innerChanged(inner.state(), undefined)
   }
 
   deliver(payload: BackendPayload, ordering: OrderingInfo): void {
@@ -124,11 +120,11 @@ class FailingAttempt extends DriverAttempt implements BackendReceiver {
     this.transition('ready')
   }
 
-  private innerChanged(state: 'ready' | 'lost' | 'closed', reason: unknown): void {
+  private innerChanged(state: ReturnType<DriverAttempt['state']>, reason: unknown): void {
+    if (state === 'establishing') return
     if (state === 'ready') return this.ready()
-    if (state === 'lost') return this.transition('lost')
-    this.stop()
-    this.transition('closed', reason)
+    if (state === 'closed') this.stop()
+    this.transition(state, reason)
   }
 
   private ready(): void {
@@ -222,14 +218,7 @@ function holdCellPages(roomId: string, key: string, pages: number): { reached: P
     return released.promise
   }
   holds.push({ roomId, key, pages, wait })
-  // Room reads cell pages through the plane's reads, which every store of the plane shares.
-  const { reads } = getRoomPlane().direct
-  if (!holding.has(reads)) {
-    holding.add(reads)
-    const read = reads.readCellPages.bind(reads)
-    reads.readCellPages = (roomId, inc, prefix, beside) =>
-      heldCellPages(read(roomId, inc, prefix, beside), takeHold(roomId, prefix))
-  }
+  holdReads()
   return { reached: reached.promise, release: released.resolve }
 }
 
@@ -239,26 +228,42 @@ function holdRetainedReads(roomId: string): { held: () => number; release: () =>
   const released = createDeferred()
   const hold: RetainedReadsHold = { roomId, waiting: 0, released: released.promise }
   retainedHolds.push(hold)
-  // Room reads retained frames through the plane's reads, which every store of the plane shares.
-  const { reads } = getRoomPlane().direct
-  if (!holdingRetained.has(reads)) {
-    holdingRetained.add(reads)
-    const read = reads.readRetained.bind(reads)
-    reads.readRetained = async (roomId, inc, lane) => {
-      const hold = lane.kind === 'binary' ? retainedHolds.find((hold) => hold.roomId === roomId) : undefined
-      if (hold !== undefined) {
-        hold.waiting++
-        await hold.released
-      }
-      return read(roomId, inc, lane)
-    }
-  }
+  holdReads()
   return {
     held: () => hold.waiting,
     release: () => {
       retainedHolds.splice(retainedHolds.indexOf(hold), 1)
       released.resolve()
     },
+  }
+}
+
+/** Puts the holds in front of the plane's reads: its direct store's, and those of the store each call gets. */
+function holdReads(): void {
+  const plane = getRoomPlane()
+  if (holding.has(plane)) return
+  holding.add(plane)
+  holdReadsOf(plane.direct)
+  const call = plane.call.bind(plane)
+  plane.call = () => {
+    const store = call()
+    holdReadsOf(store)
+    return store
+  }
+}
+
+function holdReadsOf({ reads }: RoomPlane['direct']): void {
+  const { readCellPages, readRetained } = reads
+  reads.readCellPages = (roomId, inc, prefix, beside) =>
+    heldCellPages(readCellPages(roomId, inc, prefix, beside), takeHold(roomId, prefix))
+  reads.readRetained = async (roomId, inc, lane) => {
+    let hold: RetainedReadsHold | undefined
+    if (lane.kind === 'binary') hold = retainedHolds.find((entry) => entry.roomId === roomId)
+    if (hold !== undefined) {
+      hold.waiting++
+      await hold.released
+    }
+    return readRetained(roomId, inc, lane)
   }
 }
 
@@ -304,9 +309,9 @@ function callOfArgs(op: string, args: unknown[]): Call {
       keys: [textAt(fieldOf(first, 'lane'), 'kind'), ...(required === undefined ? [] : textListOf(required))],
     }
   }
+  if (op === 'readCellPages') return { roomId: textAt(first, 'roomId'), keys: [textAt(first, 'prefix')] }
   const roomId = typeof first === 'string' ? first : undefined
   if (op === 'runOperation') return { roomId, keys: [textAt(selector, 'name')] }
-  if (op === 'readCellPages') return { roomId, keys: [textOf(selector)] }
   if (op === 'readCells') {
     const keys = optionalFieldOf(selector, 'keys')
     return { roomId, keys: keys === undefined ? [textAt(selector, 'prefix')] : textListOf(keys) }

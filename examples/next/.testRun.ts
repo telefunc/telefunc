@@ -1,15 +1,31 @@
-import { page, test, expect, run, getServerUrl, autoRetry, fetchHtml } from '@brillout/test-e2e'
+import { page, test, expect, run, getServerUrl, autoRetry, fetch, fetchHtml } from '@brillout/test-e2e'
 
 export { testRun }
 
-function testRun(cmd: 'pnpm run dev' | 'pnpm run prod') {
+function testRun(cmd: `pnpm run ${'dev' | 'prod'}${'' | ':webpack'}`) {
   run(cmd, {
     serverIsReadyMessage: 'Ready in',
+    // `next dev` warns when the CI machine's disk is busy.
+    tolerateError: (log) => log.logText.includes('Slow filesystem detected'),
     /* Debug Next.js in GitHub Actions:
     debug: true,
     additionalTimeout: 240 * 1000,
     serverIsReadyDelay: 20 * 1000,
     //*/
+  })
+
+  // The first request: no page has loaded the telefunction's file yet
+  test('Telefunction call before any page', async () => {
+    const response = await fetch(`${getServerUrl()}/_telefunc`, {
+      method: 'POST',
+      headers: { 'x-telefunc-request': 'txt' },
+      body: JSON.stringify({
+        file: '/components/TodoList.telefunc.ts',
+        name: 'onNewTodo',
+        args: [{ text: 'Buy tea' }],
+      }),
+    })
+    expect(response.status).toBe(200)
   })
 
   test('To-do list and context', async () => {

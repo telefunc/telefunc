@@ -51,7 +51,8 @@ type WireState = {
   /** close: what the page's close() resolved to, once the channel opened and the server's messages arrived. */
   release: { channelId: string; close: string } | null
   upload: { channelId: string; sent: number } | null
-  /** What the page's end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close', each with isConnected. */
+  /** What the page's end saw: 'start' (before open), 'open', 'disconnect', 'reconnect', 'close', each with isConnected,
+   *  and 'change', with isClosed and isConnected. */
   connection: { channelId: string; events: string[] } | null
   /** What the page's end saw: 'open', 'check' ('closing' once a close started), 'disconnect', 'reconnect', 'close', each with isConnected. */
   chat: { channelId: string; events: string[] } | null
@@ -84,7 +85,7 @@ const burstSizes = (sends: number) => [2048 * KiB - KiB, ...Array.from({ length:
 /** On a server whose `maxMemory` is 2 MiB: one held, one that waits for the page to confirm it, and one that would carry
  *  what is held and what waits past `maxMemory`. */
 const PAST_MEMORY_SIZES = [1200 * KiB, 700 * KiB, 200 * KiB]
-const SLOW_LINK_LARGE_BYTES = 4_000_000
+const SLOW_LINK_LARGE_BYTES = 2_000_000
 /** Past the 4,096 channels a connection holds at once. */
 const MANY_CHANNELS = 4_200
 const RELEASE_COUNT = 3
@@ -131,6 +132,7 @@ function WireDemo() {
     channel.onDisconnect(() => report('disconnect'))
     channel.onReconnect(() => report('reconnect'))
     channel.onClose(() => report('close'))
+    channel.onChange(() => report(`change:${channel.isClosed}`))
   }, [])
 
   const closeOnDisconnect = useCallback(async () => {

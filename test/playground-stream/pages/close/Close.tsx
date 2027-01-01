@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Abort, close } from 'telefunc/client'
 import type { ClientChannel } from 'telefunc'
 import {
+  onServerClose,
   onMixedForClose,
   onCloseGen,
   onIdleGen,
@@ -33,6 +34,17 @@ function Close() {
     <div>
       {hydrated && <span id="hydrated" />}
       <pre id="close-result">{result}</pre>
+
+      <button
+        id="test-server-close"
+        onClick={async () => {
+          const values = []
+          for await (const value of onServerClose()) values.push(value)
+          setResult(JSON.stringify({ values }))
+        }}
+      >
+        Server: getContext().close()
+      </button>
 
       <IdleGenerator />
 
@@ -334,10 +346,14 @@ function Close() {
           const firstChunk = await reader.read()
           if (!firstChunk.done) chunks.push(decoder.decode(firstChunk.value, { stream: true }))
 
+          // close(channel) — closes it alone, though the call returned it within an object
+          await close(channel)
+          const channelClosedAlone = channel.isClosed
+
           // Call the returned fn once (and await the ack) — proves it's callable before close
           await retFn()
 
-          // close(result) — closes generator, stream, channel, AND fn's backing channel
+          // close(result) — closes generator, stream AND fn's backing channel
           close(result)
 
           let genNextDone: boolean | null = null
@@ -378,6 +394,7 @@ function Close() {
               chunks,
               streamReadDone,
               streamReadError,
+              channelClosedAlone,
               channelCloseClean,
               retFnAfterCloseError,
             }),

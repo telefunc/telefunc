@@ -56,6 +56,12 @@ function getCiJobs() {
       setups: [ubuntu],
     },
 
+    {
+      name: 'Postgres stores',
+      command: 'pnpm run test:postgres-stores',
+      setups: [ubuntu],
+    },
+
     // @brillout/test-e2e
     {
       name: 'Vite',
@@ -65,61 +71,49 @@ function getCiJobs() {
       name: 'Playground Stream',
       // Tests use bash-only syntax (`fuser`, `rm -rf`, `2>/dev/null`) and the docker test needs Linux containers => Ubuntu-only
       setups: setupModern,
-      // One CI job per group, its files one after another, each with its own server
+      // One CI job per group, its files one after another, each with its own server. A job should stay under 10 minutes.
       groups: {
-        'dev, SSE': [
-          '.test-dev.binary-inline.sse.test.ts',
-          '.test-dev.channel.sse.test.ts',
-          '.test-dev.sse-inline.sse.test.ts',
-        ],
-        'dev, WebSocket': [
-          '.test-dev.binary-inline.upgrade.test.ts',
-          '.test-dev.channel.ws.test.ts',
-          '.test-dev.sse-inline.ws.test.ts',
-        ],
-        'binary-inline, SSE and Node adapters': [
-          '.test-preview.binary-inline.sse.test.ts',
+        'dev, binary-inline': ['.test-dev.binary-inline.upgrade.test.ts'],
+        'dev, sse-inline': ['.test-dev.sse-inline.sse.test.ts'],
+        'dev, channel': ['.test-dev.channel.ws.test.ts'],
+        'binary-inline': ['.test-preview.binary-inline.upgrade.test.ts'],
+        'sse-inline': ['.test-preview.sse-inline.sse.test.ts'],
+        channel: ['.test-preview.channel.ws.test.ts'],
+        'channel over SSE': ['.test-dev.channel.sse.test.ts', '.test-preview.channel.sse.test.ts'],
+        'channel settings and Node adapters': [
+          '.test-preview.channel-max-memory.sse.test.ts',
+          '.test-preview.channel-max-memory.ws.test.ts',
+          '.test-preview.channel-short-reconnect.sse.test.ts',
+          '.test-preview.channel-short-reconnect.ws.test.ts',
+          '.test-preview.channel-slow-ping.ws.test.ts',
+          '.test-preview.channel-slow-post.sse.test.ts',
           '.test-preview.binary-inline.node.test.ts',
           '.test-preview.binary-inline.readable.test.ts',
         ],
-        'binary-inline, upgrade': ['.test-preview.binary-inline.upgrade.test.ts'],
-        'sse-inline, SSE': ['.test-preview.sse-inline.sse.test.ts'],
-        'sse-inline, WebSocket': ['.test-preview.sse-inline.ws.test.ts'],
-        'channel, SSE': [
-          '.test-preview.channel.sse.test.ts',
-          '.test-preview.channel-short-reconnect.sse.test.ts',
-          '.test-preview.channel-slow-post.sse.test.ts',
-          '.test-preview.channel-max-memory.sse.test.ts',
-        ],
-        'channel, WebSocket': [
-          '.test-preview.channel.ws.test.ts',
-          '.test-preview.channel-short-reconnect.ws.test.ts',
-          '.test-preview.channel-slow-ping.ws.test.ts',
-          '.test-preview.channel-max-memory.ws.test.ts',
-        ],
-        'Bun and Deno': [
-          '.test-preview.channel.bun.test.ts',
-          '.test-preview.channel.deno.test.ts',
-          '.test-preview.room.bun.test.ts',
-          '.test-preview.room.deno.test.ts',
-        ],
-        'Room and publish': [
+        Room: ['.test-preview.room.sse.test.ts', '.test-preview.room.upgrade.test.ts', '.test-preview.room.ws.test.ts'],
+        'Room settings and Redis': [
           '.test-preview.room-redis.ws.test.ts',
           '.test-preview.room-timeouts.ws.test.ts',
           '.test-preview.publish.ws.test.ts',
         ],
-        'Cloudflare, SSE': [
-          '.test-preview.binary-inline.sse.cloudflare.test.ts',
+        Bun: ['.test-preview.channel.bun.test.ts', '.test-preview.room.bun.test.ts'],
+        Deno: ['.test-preview.channel.deno.test.ts', '.test-preview.room.deno.test.ts'],
+        'Cloudflare, binary-inline': ['.test-preview.binary-inline.upgrade.cloudflare.test.ts'],
+        'Cloudflare, sse-inline': ['.test-preview.sse-inline.sse.cloudflare.test.ts'],
+        'Cloudflare, channel': ['.test-preview.channel.ws.cloudflare.test.ts'],
+        'Cloudflare, channel over SSE and Room': [
           '.test-preview.channel.sse.cloudflare.test.ts',
+          '.test-preview.room.cloudflare.test.ts',
         ],
-        'Cloudflare, WebSocket': [
-          '.test-preview.binary-inline.upgrade.cloudflare.test.ts',
-          '.test-preview.sse-inline.ws.cloudflare.test.ts',
-          '.test-preview.channel.ws.cloudflare.test.ts',
-        ],
-        Docker: ['.test-docker.binary-inline.sse.test.ts', '.test-docker.binary-inline.ws.test.ts'],
+        'Docker, SSE': ['.test-docker.binary-inline.sse.test.ts'],
+        'Docker, WebSocket': ['.test-docker.binary-inline.ws.test.ts'],
+        'Docker, Postgres': ['.test-docker.postgres.test.ts'],
         'Docker, Redis': ['.test-docker.redis-room.test.ts', '.test-docker.redis-cluster.test.ts'],
       },
+    },
+    {
+      name: 'Live ORM',
+      setups: setupModern,
     },
     {
       name: 'React Native',
@@ -161,12 +155,6 @@ function tolerateError({ logSource, logText }) {
 
       // [05:16:40.038][/examples/next][pnpm run dev][stderr] (node:2650) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
       'localStorage is not available because --localstorage-file was not provided',
-
-      // [11:03:16.814][/docs/.test-dev.test.ts][pnpm run dev][stderr] Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient, present in 'optimizeDeps.include'
-      'Cannot optimize dependency: @brillout/docpress/renderer/onRenderClient',
-
-      // [21:29:57.330][/docs/.test-dev.test.ts][pnpm run dev][stderr] Cannot optimize dependency: @brillout/docpress/Layout, present in 'optimizeDeps.include'
-      'Cannot optimize dependency: @brillout/docpress/Layout',
     ].some((t) => logText.includes(t)) ||
     isRollupEmptyChunkWarning() ||
     isSveltekitTypesGenWarning() ||

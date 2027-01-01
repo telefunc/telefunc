@@ -16,6 +16,7 @@ type GossipOutboxOptions = {
   room: RoomIncarnation
   /** This process's instance id, which its demand pages carry. */
   instance: string
+  onFailed: () => void
 }
 
 /** Commits a room's demand on its demand lane in order, the entries told in one turn
@@ -25,6 +26,7 @@ type GossipOutboxOptions = {
 class GossipOutbox {
   private readonly room: RoomIncarnation
   private readonly instance: string
+  private readonly onFailed: () => void
   private waiting = new Fifo<Want>()
   private pages = 0
   /** A page is due even with no entry waiting: each page renews this process's demand elsewhere. */
@@ -36,9 +38,10 @@ class GossipOutbox {
   private slice: Slice | null = null
   private yielding = false
 
-  constructor({ room, instance }: GossipOutboxOptions) {
+  constructor({ room, instance, onFailed }: GossipOutboxOptions) {
     this.room = room
     this.instance = instance
+    this.onFailed = onFailed
   }
 
   push(want: Want): void {
@@ -109,6 +112,7 @@ class GossipOutbox {
       await getRoomPlane().direct.commitLane(lane, encodeDemandPage(page))
     } catch (error) {
       reportRoomError(error)
+      this.onFailed()
     }
     this.inFlight--
     this.send()

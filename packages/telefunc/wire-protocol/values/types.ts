@@ -46,7 +46,7 @@ import type { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js
 import type { ClientChannel } from '../channel/client/ClientChannel.js'
 import type { ClientBroadcast } from '../channel/client/ClientBroadcast.js'
 import type { AbortError } from '../../shared/Abort.js'
-import type { ShieldValidatorCtx, ShieldValidators } from '../../node/server/shield.js'
+import type { ValueShield } from '../../node/server/shield/ValueShield.js'
 import type { FileDownload, BlobDownload } from './client/response/DownloadClasses.js'
 import type { PendingValue } from './client/response/PendingValue.js'
 
@@ -84,7 +84,7 @@ type StreamingReplacerType<C extends TypeContract = TypeContract, Context = unkn
 
 /** Reviver: reconstruct a live value from prefix+metadata during deserialization.
  *  `revive` is the primary verb of the Reviver API — it runs once per deserialized value and may
- *  perform side effects (create channels, start readers, attach validators). Mirrors `replace`
+ *  perform side effects (create channels, start readers). Mirrors `replace`
  *  on the Replacer side.
  *
  *  Duplicated references (equal wire strings) run `revive` once and resolve to the object the
@@ -96,8 +96,9 @@ type ReviverType<C extends TypeContract = TypeContract, Context = unknown> = {
     context: Context,
   ): {
     value: C['result']
-    /** Gives the page `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
-     *  `close` runs once the page dropped `value`, so `close`, `abort` and a channel's listeners must not hold it. */
+    /** Gives the app `value` itself, not a wrapper around it, for a library that compares its objects with `===`.
+     *  `close` runs once the app dropped `value`: `close` and `abort` must never hold it, and a channel's listeners
+     *  only while the app uses it. */
     unwrapped?: true
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
@@ -157,6 +158,9 @@ type ClientReviverContext = {
   receiveStream(metadata: StreamingMetadata): StreamSource
   /** Gives a derived value its owner's explicit-close lifetime without changing its identity. */
   shareLifecycle(child: object, owner: object): void
+  /** Calls the telefunction again with the arguments as the call sent them, and its call options except `signal`: it
+   *  gets the one passed. */
+  callAgain: (opts?: { signal?: AbortSignal }) => Promise<unknown>
 }
 
 /** Context for all server-side request revivers (File/Blob + Function + ReadableStream). */
@@ -168,10 +172,8 @@ type ServerReviverContext = {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
   receiveStream(metadata: { channelId: string }): StreamSource
-  /** Shield validators for the value being revived, keyed by the name declared in `[TELEFUNC_SHIELDS]`.
-   *  Populated per-value based on the telefunction's argument shield metadata. Revivers pick the names
-   *  relevant to their data flow and call them inline at the point where client data enters. */
-  validators: ShieldValidators
+  /** Use the value returned by `shield.check(name, value)`: it omits undeclared fields and throws on a mismatch. */
+  shield: ValueShield
 }
 
 /** Context for all server-side response replacers (streaming + placeholder). */
@@ -179,9 +181,11 @@ type ServerReplacerContext = {
   createChannel<ClientToServer = unknown, ServerToClient = unknown>(opts?: {
     ack?: boolean
   }): ServerChannel<ClientToServer, ServerToClient>
-  /** Registers a channel with the response lifecycle: the response carries it, with its shield validators, once
-   *  serialized. */
+  /** Registers a channel with the response lifecycle: the response carries it once serialized, and `shield`
+   *  checks its messages. */
   registerChannel(channel: ServerChannel<any, any>): void
+  /** Serializes the answer of a function that the response holds: plain data. Throws if a channel, a stream, ... is in it. */
+  serializeAnswer(answer: unknown): string
   /** Creates and registers the server end of a page's `ClientBroadcast`. */
   createBroadcastChannel(): ServerBroadcastEnd
   sendStream(
@@ -192,12 +196,8 @@ type ServerReplacerContext = {
     close: () => Promise<void> | void
     abort: (abortError: AbortError) => void
   }
-  /** Shield validators for the value being serialized, keyed by the name declared in `[TELEFUNC_SHIELDS]`.
-   *  Replacers pick the names relevant to their data flow. Each returns `true` on success or an error
-   *  string — call sites decide the action (throw, drop, ...). */
-  validators: ShieldValidators
-  /** What the log says of data that `validators` or a user's `shield()` refuses. */
-  shieldCtx: ShieldValidatorCtx
+  /** Use the value returned by `shield.check(name, value)`: it omits undeclared fields and throws on a mismatch. */
+  shield: ValueShield
   /** One store per response, shared by every replacer in it; `init` runs
    *  on the first call for `key`. */
   responseState<T>(key: symbol, init: () => T): T
@@ -205,9 +205,11 @@ type ServerReplacerContext = {
    *  tab and `telefuncUrl`. A request that names no session is a page of its own.
    *  Opaque: compare it, and nothing else. */
   readonly page: string
-  /** The largest WebSocket message the runtime accepts, where it caps them (Cloudflare);
-   *  a channel's metadata tells the page. */
-  maxFrameBytes: number | undefined
+  /** The largest message frame the server accepts from the page: `config.maxPayloadSize`, or the runtime's limit where
+   *  it is less. A channel's metadata tells the page. */
+  maxFrameBytes: number
+  /** Whether the value is the one the telefunction returned, not a value inside it. */
+  readonly isRoot: boolean
 }
 
 /** Context for all client-side request replacers (File/Blob + Function + ReadableStream). */

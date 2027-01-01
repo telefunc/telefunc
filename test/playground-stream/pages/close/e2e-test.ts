@@ -18,6 +18,14 @@ function carriesCommitted(message: Buffer): boolean {
 }
 
 function testClose(lane: LaneView) {
+  test('close: the server ends an idle generator normally', async () => {
+    await navigate(`${getServerUrl()}/close`)
+    await page.click('#test-server-close')
+    await autoRetry(async () => {
+      expect((await getResult('#close-result')).values).deep.equal(['snapshot'])
+    })
+  })
+
   const { inDocker } = lane
   for (const wakeOn of ['onClose', 'signal', 'channel'] as const) {
     // Only a channel wakes a generator the server never learns the page left.
@@ -395,7 +403,7 @@ function testClose(lane: LaneView) {
 
   // ── Mixed close: { generator, stream, channel, fn } ──────────────────
 
-  test('close: mixed { generator, stream, channel, fn } — close(result) terminates all value types cleanly; passed and returned functions work', async () => {
+  test('close: mixed { generator, stream, channel, fn } — close(channel) closes it alone, close(result) terminates all value types cleanly; passed and returned functions work', async () => {
     await navigate(`${getServerUrl()}/close`)
     await resetServerState()
 
@@ -419,7 +427,8 @@ function testClose(lane: LaneView) {
       expect(result.streamReadDone).toBe(true)
       expect(result.streamReadError).toBe(null)
 
-      // Channel: closed cleanly with no error
+      // Channel: closed cleanly with no error, before the rest
+      expect(result.channelClosedAlone).toBe(true)
       expect(result.channelCloseClean).toBe(true)
 
       // Calling the returned fn after close must throw

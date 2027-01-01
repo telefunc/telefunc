@@ -7,22 +7,26 @@ import { DurableObject, exports as workerExports } from 'cloudflare:workers'
 import crossws from 'crossws/adapters/cloudflare'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import type { ChannelMux } from '../wire-protocol/channel/server/ChannelMux.js'
-import { setAdapterLimits } from '../node/server/serverConfig.js'
+import { getBroadcastConfig, setAdapterLimits } from '../node/server/serverConfig.js'
 import { serveDurableObject } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { GcRegistry } from '../utils/GcRegistry.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
+import { acceptsWebSocket, isTelefuncRequest, isWebSocketUpgrade, toResponse } from './shared.js'
 import { preloadBundledEntry } from '../node/server/runTelefunc/loadTelefuncFilesUsingVite.js'
 import { installBackend } from '../wire-protocol/backend/install.js'
-import { CloudflareBroadcastAuthorityState } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcastAuthorityState.js'
 import {
   CloudflareBroadcast,
-  BROADCAST_LEASE_EXTENSION,
+  OPENED_HEADER,
+  SCOPE_REFUSED_STATUS,
+  SERVER_HELLO_HEADER,
 } from '../wire-protocol/adapter/cloudflare/CloudflareBroadcast.js'
+import { ConnectedServers, SERVER_TAG, type ServerHello } from '../wire-protocol/adapter/cloudflare/ConnectedServers.js'
+import { SERVERS_EXTENSION, type ServerMethods } from '../wire-protocol/adapter/cloudflare/ServerConnection.js'
+import { KeptMessages, type Place } from '../wire-protocol/adapter/cloudflare/KeptMessages.js'
+import { SequenceBlocks } from '../wire-protocol/adapter/cloudflare/SequenceBlocks.js'
 import { LinkEnd } from '../wire-protocol/adapter/cloudflare/LinkEnd.js'
 import type { TelefuncBroadcastStub } from '../wire-protocol/adapter/cloudflare/linkProtocol.js'
-import type { BroadcastLeaseMethods } from '../wire-protocol/adapter/cloudflare/broadcastRpc.js'
 import {
   TELEFUNC_BROADCAST_BUCKET_HEADER,
   TELEFUNC_SHARD_HEADER,
@@ -37,6 +41,7 @@ import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/
 import {
   getCloudflareExtension,
   type CloudflareExtensionDurableObject,
+  type ServerEnd,
 } from '../wire-protocol/adapter/cloudflare/extensions.js'
 import { cloudflareSession } from '../wire-protocol/adapter/cloudflare/session.js'
 import {
@@ -49,8 +54,8 @@ import { STATUS_CODE_MALFORMED_REQUEST } from '../shared/constants.js'
 import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL, refusalContentType } from '../wire-protocol/refusal.js'
 import { closeOnDurableError, echoClientClose } from '../workarounds/crosswsCloudflare.js'
 
-// At Worker start, so that the server entry (the build's config, the
-// extensions' server entries) runs before the first request and before a
+// At Worker start, so that the server entry (the extensions'
+// server entries) runs before the first request and before a
 // Durable Object's first call, which may be an alarm()
 await preloadBundledEntry()
 
@@ -63,6 +68,9 @@ const DURABLE_OBJECT_MAX_RECEIVED_MESSAGE_BYTES = 32 * 1024 * 1024
 /** An isolate has 128 MB, heap included, and is replaced past it, with the channels it holds. A channel holds this and its
  *  credit window, as much again: half an isolate at most, where the usual default would pass it with one channel. */
 const DURABLE_OBJECT_MAX_MEMORY = 64 * 1024 * 1024
+
+/** How often an object looks whether a server it waits for is back. */
+const SERVER_BACK_CHECK_MS = 1_000
 
 type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   className?: string
@@ -145,13 +153,17 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
   // One class for every role; an instance's name decides which: a session shard, a
   // Broadcast key authority or relay, or an extension's `durableObject`.
   const TelefuncDurableObject = class extends DurableObject<Cloudflare.Env> {
-    private authorityState: CloudflareBroadcastAuthorityState | undefined
+    /** Where servers take messages from this object: those with a connection open to it. */
+    private connectedServers: ConnectedServers | undefined
+    /** Where it is a Broadcast key's authority: the key's `seq`. */
+    private keySequences: SequenceBlocks | undefined
+    /** Its last messages, for the servers that miss them. */
+    private readonly kept = new KeptMessages()
     private readonly links = broadcast.links((task) => this.ctx.waitUntil(task))
-    private readonly leases: BroadcastLeaseMethods = {
-      telefuncBroadcastGrant: (member) => this.authority().grant(member),
-      telefuncBroadcastHold: (request) => this.authority().hold(request),
-      telefuncBroadcastRenew: async (request) => this.authority().renew(request),
-      telefuncBroadcastRelease: (request) => this.authority().release(request),
+    private readonly serverMethods: ServerMethods = {
+      take: async (connection, scopes, after) => this.servers().takeWithMissed(connection, scopes, after, this.kept),
+      release: async (connection, scopes) => this.servers().release(connection, scopes),
+      isHere: async (server) => server === this.member.hostKey,
     }
     private readonly member = broadcast.member(this.ctx.id.toString(), this.links)
     private session: ChannelMux | undefined
@@ -170,8 +182,16 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return this.session
     }
 
-    private authority = (): CloudflareBroadcastAuthorityState =>
-      (this.authorityState ??= new CloudflareBroadcastAuthorityState(this.ctx))
+    private servers = (): ConnectedServers =>
+      (this.connectedServers ??= new ConnectedServers(this.ctx, {
+        hasScope: (scope) => this.ownExtension()?.hasScope?.(scope) !== false,
+        serverEnded: (server, end) => {
+          if (end === 'broke') this.ctx.waitUntil(this.connectionBroke(server))
+          else this.ctx.waitUntil(this.tellEnd(server, end))
+        },
+      }))
+
+    private sequences = (): SequenceBlocks => (this.keySequences ??= new SequenceBlocks(this.ctx.storage.sql))
 
     private getStoredExtension = (): string | undefined =>
       (this.storedExtension ??= this.ctx.storage.kv.get<string>(EXTENSION_STORAGE_KEY))
@@ -186,19 +206,93 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
           `Telefunc's Vite plugin?`,
       )
       const { links } = this
-      const durableObject = extension.durableObject(this.ctx, { regions: broadcast.regions(links), links })
+      const durableObject = extension.durableObject(this.ctx, {
+        servers: this.servers(),
+        kept: this.kept,
+        isHere: (server) => broadcast.isHere(links, server),
+        regions: broadcast.regions(links, this.giveUpConnections),
+        links,
+      })
       this.extension = { name, durableObject }
       return durableObject
     }
 
+    /** That of the extension this Durable Object belongs to, if it belongs to one. */
+    private ownExtension = (): CloudflareExtensionDurableObject | undefined => {
+      const name = this.getStoredExtension()
+      if (name === undefined) return undefined
+      return this.getExtensionDurableObject(name)
+    }
+
+    /** As `getExtensionDurableObject()`, for the extension this Durable Object belongs to from then on. */
+    private claimedBy = (name: string): CloudflareExtensionDurableObject => {
+      const storedName = this.getStoredExtension()
+      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
+      const durableObject = this.getExtensionDurableObject(name)
+      if (storedName === undefined) {
+        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
+        this.storedExtension = name
+      }
+      return durableObject
+    }
+
+    /** A server opens its connection. */
+    private connectServer = (hello: ServerHello): Response => {
+      if (hello.extension !== null) this.claimedBy(hello.extension)
+      const { 0: theirs, 1: ours } = new WebSocketPair()
+      const opened = this.servers().open(ours, hello, this.kept.place.at)
+      if (!opened) return new Response(null, { status: SCOPE_REFUSED_STATUS })
+      const headers = { [OPENED_HEADER]: JSON.stringify({ place: this.kept.place, openedAt: Date.now() }) }
+      return new Response(null, { status: 101, headers, webSocket: theirs })
+    }
+
+    private giveUpConnections = (sessions: string[], place: Place | undefined): void => {
+      this.servers().reconnect(sessions, place)
+    }
+
+    /** A broken connection doesn't tell that its server is gone, so the server's object is
+     *  asked. One that is there connects again by itself, for what it misses meanwhile. This
+     *  object would forget that as it falls asleep, so it stays awake until then. */
+    private connectionBroke = async (server: string): Promise<void> => {
+      const until = Date.now() + getBroadcastConfig().reconnectTimeout
+      if (await this.isGone(server)) return this.tellEnd(server, 'gone')
+      while (!this.servers().hasServer(server) && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, SERVER_BACK_CHECK_MS))
+      }
+      if (this.servers().hasServer(server)) this.servers().settled(server)
+      else await this.tellEnd(server, 'broke')
+    }
+
+    /** A server whose object can't be asked may still be there. */
+    private isGone = async (server: string): Promise<boolean> => {
+      try {
+        return !(await broadcast.isHere(this.links, server))
+      } catch (error) {
+        console.error(error)
+        return false
+      }
+    }
+
+    private tellEnd = async (server: string, end: ServerEnd): Promise<void> => {
+      this.servers().settled(server)
+      await this.ownExtension()?.serverEnded?.(server, end)
+    }
+
+    private isServerSocket = (ws: WebSocket): boolean => this.ctx.getTags(ws).includes(SERVER_TAG)
+
     async fetch(request: Request) {
+      const hello = request.headers.get(SERVER_HELLO_HEADER)
+      if (hello !== null) return this.connectServer(JSON.parse(decodeURIComponent(hello)))
       return this.getSession().runInHost(async () => {
         const target = readForwardedTarget(request)
-        if (target) this.member.bucket = target.locationBucket
+        if (target) {
+          const { origin, pathname } = new URL(request.url)
+          this.member.url = origin + pathname
+          this.member.bucket = target.locationBucket
+        }
         if (isWebSocketUpgrade(request)) {
           // This object may run in another isolate than the Worker that forwarded the request.
-          const refusal = await prepareWebSocketUpgrade()
-          if (refusal !== null) return new Response(null, { status: refusal })
+          if (!acceptsWebSocket()) return new Response(null, { status: 400 })
           // crossws accepts it for hibernation, yet this object never hibernates while one is open, and is billed for
           // that time: its channels live in memory, and each wire's ping deadline is a timer (`armPingDeadline`).
           return crosswsAdapter.handleDurableUpgrade(this, request)
@@ -217,10 +311,12 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
       echoClientClose(ws, code, reason, wasClean)
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, code)
       return this.getSession().runInHost(() => crosswsAdapter.handleDurableClose(this, ws, code, reason, wasClean))
     }
 
     webSocketError(ws: WebSocket) {
+      if (this.isServerSocket(ws)) return this.servers().closed(ws, 1006)
       return this.getSession().runInHost(() => closeOnDurableError(crosswsAdapter, this, ws))
     }
 
@@ -228,7 +324,16 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       return new LinkEnd((frame) => {
         switch (frame.kind) {
           case 'publish':
-            return broadcast.publishToSubscribers(this.authority(), this.links, frame.request)
+            return broadcast.publishToSubscribers(
+              {
+                sequences: this.sequences(),
+                servers: this.servers(),
+                kept: this.kept,
+                giveUp: this.giveUpConnections,
+              },
+              this.links,
+              frame.request,
+            )
           case 'forward':
             return broadcast.forwardToBucket(this.links, frame)
           case 'deliver':
@@ -241,25 +346,13 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
     /** The RPC method every extension's `durableObject` is called through. */
     async telefuncDurableObjectCall(name: string, method: string, args: unknown[]): Promise<unknown> {
-      if (name === BROADCAST_LEASE_EXTENSION) {
-        return durableObjectMethod(this.leases, name, method)(args)
-      }
-      const storedName = this.getStoredExtension()
-      assertUsage(storedName === undefined || storedName === name, `This Durable Object belongs to ${storedName}`)
-      const call = durableObjectMethod(this.getExtensionDurableObject(name).methods, name, method)
-      if (storedName === undefined) {
-        this.ctx.storage.kv.put(EXTENSION_STORAGE_KEY, name)
-        this.storedExtension = name
-      }
-      return call(args)
+      if (name === SERVERS_EXTENSION) return durableObjectMethod(this.serverMethods, name, method)(args)
+      return durableObjectMethod(this.claimedBy(name).methods, name, method)(args)
     }
 
-    /** An extension's `durableObject` schedules its alarms; a Broadcast key's authority,
-     *  which belongs to no extension, its sweep. */
+    /** An extension's `durableObject` schedules its alarms. */
     async alarm(): Promise<void> {
-      const name = this.getStoredExtension()
-      if (name === undefined) return this.authority().alarm()
-      await this.getExtensionDurableObject(name).alarm?.()
+      await this.ownExtension()?.alarm?.()
     }
   }
 
@@ -273,8 +366,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
 
       const isWebSocketRequest = isWebSocketUpgrade(request)
       if (isWebSocketRequest) {
-        const refusal = await prepareWebSocketUpgrade()
-        if (refusal !== null) return new Response(null, { status: refusal })
+        if (!acceptsWebSocket()) return new Response(null, { status: 400 })
       }
       // Reject before forwarding: a Durable Object that answers without reading the forwarded body fails the request.
       const requestKind = isWebSocketRequest ? null : getRequestKind(request)
@@ -304,6 +396,7 @@ function telefunc<T extends Telefunctions<T>>(options?: CloudflareOptions<T>): T
       const forwardedHeaders = new Headers(request.headers)
       forwardedHeaders.set(TELEFUNC_SHARD_HEADER, sessionInstanceName)
       forwardedHeaders.set(TELEFUNC_BROADCAST_BUCKET_HEADER, locationBucket)
+      forwardedHeaders.delete(SERVER_HELLO_HEADER)
       const forwardedRequest = new Request(request, { headers: forwardedHeaders })
 
       return namespace

@@ -2,10 +2,10 @@ export default BabelPluginTelefunc
 
 import { parse } from '@babel/parser'
 import { transformTelefuncFileClientSideSync } from '../shared/transformer/transformTelefuncFileClientSideSync.js'
-import { getExtensions, getMissingExtensionImports, type Extensions } from '../shared/extensionImports.js'
+import { getExtensions, getExtensionImports, type Extensions } from '../shared/extensionImports.js'
 import { toPosixPath } from '../../utils/path.js'
 import { assertWarning } from '../../utils/assert.js'
-import type { NodePath, PluginPass } from '@babel/core'
+import type { PluginObject, NodePath } from '@babel/core'
 import type { types as BabelTypes } from '@babel/core'
 
 function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, types: typeof BabelTypes) {
@@ -63,7 +63,7 @@ function getExportsFromBabelAST(programNodePath: NodePath<BabelTypes.Program>, t
 const extensionsByRoot = new Map<string, Extensions>()
 
 /** @deprecated `telefunc/babel` is deprecated, use `createClient()` with `new Telefunc({ telefunctions })` instead, see https://telefunc.com/install#without-transformer */
-function BabelPluginTelefunc(babel: { types: typeof BabelTypes }) {
+function BabelPluginTelefunc(babel: { types: typeof BabelTypes }): PluginObject {
   // TO-DO/next-major-release: remove
   assertWarning(
     false,
@@ -72,7 +72,7 @@ function BabelPluginTelefunc(babel: { types: typeof BabelTypes }) {
   )
   return {
     visitor: {
-      Program(path: NodePath<BabelTypes.Program>, context: PluginPass) {
+      Program(path, context) {
         const filename: string = context.filename!
         const root: string = context.file.opts.root!
 
@@ -111,11 +111,11 @@ function addExtensionImports(
       ? node.source?.value
       : undefined,
   )
-  const missing = getMissingExtensionImports(id, imported, extensions, false)
-  if (missing.length === 0) return
-  path.unshiftContainer(
+  const extensionImports = getExtensionImports(id, imported, extensions, false)
+  if (extensionImports.length === 0) return
+  path.pushContainer(
     'body',
-    missing.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
+    extensionImports.map((specifier) => types.importDeclaration([], types.stringLiteral(specifier))),
   )
 }
 

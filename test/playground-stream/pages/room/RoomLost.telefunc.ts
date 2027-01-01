@@ -1,4 +1,4 @@
-export { onRoomToLoseFrom, onLoseLeave, onLoseMeta, onLoseClose }
+export { onRoomToLoseFrom, onLoseLeave, onLoseLastLeave, onLoseMeta, onLoseClose }
 
 import { Room, type LocalParticipant } from '@telefunc/room'
 import { allowAll } from '../../allow-all'
@@ -11,7 +11,7 @@ const members = new Map<string, LocalParticipant[]>()
 async function onRoomToLoseFrom(roomId: string) {
   await Room.create(roomId)
   members.set(roomId, [await Room.join(roomId, { meta: { name: 'Stays' } })])
-  return allowAll(await Room.get(roomId))
+  return allowAll(present(await Room.get(roomId), 'the room'))
 }
 
 /** The store drops the next message on the room's lanes. */
@@ -19,11 +19,15 @@ function loseNext(roomId: string) {
   addBackendFault({ op: 'deliver', roomId })
 }
 
-async function onLoseLeave(roomId: string) {
+async function onLoseLastLeave(roomId: string) {
   const [stays] = entryOf(members, roomId)
   loseNext(roomId)
   // A removal, unlike the member's own leave(), reaches this server's view only through the control lane.
   await Room.removeParticipant(roomId, { id: present(stays, 'the member that stays').id })
+}
+
+async function onLoseLeave(roomId: string) {
+  await onLoseLastLeave(roomId)
   entryOf(members, roomId).push(await Room.join(roomId, { meta: { name: 'Next' } }))
 }
 

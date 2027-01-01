@@ -43,6 +43,10 @@ export {
   onJoinHiddenAndHand,
   onReturnDeparted,
   onHiddenSetMeta,
+  onJoinUniqueReject,
+  onJoinUniqueReplace,
+  onOpenGame,
+  onHandOverGame,
   onHiddenLeave,
   onHiddenAfterPlayers,
   onGetHiddenAfterPlayers,
@@ -104,6 +108,7 @@ export {
   onGetSlowJoinRoom,
   onCloseWhenEmpty,
   onCreateRoomWith,
+  onCreateRoomForever,
   onCreateRoomHeld,
   onJoinAndLeaveAsServer,
   onIsOpen,
@@ -138,10 +143,11 @@ export {
 import { Buffer } from 'node:buffer'
 import { Abort, Broadcast, BroadcastChannel, config, getContext, getRawContext, onBug } from 'telefunc'
 import { createDeferred, handleCallbackBug } from 'telefunc/__internal'
-import { Room, type LeaveCause, type LocalParticipant } from '@telefunc/room'
+import { Room, type LocalParticipant } from '@telefunc/room'
 import { sendPrivate } from '@telefunc/room/__internal'
 import { allowAll } from '../../allow-all'
 import { sleep } from '../../sleep'
+import { endOf } from '../endOf'
 import { redis, whileRedisSubscribersDown } from '../../redis'
 import { cleanupState } from '../../cleanup-state'
 import { byteAt, entryOf, messageOf, numberOf, present, textOf } from '../../../checked'
@@ -261,12 +267,12 @@ async function onPublishAsOtherUser(id: string) {
 }
 
 async function onGetRoom(roomId: string) {
-  return allowAll(await Room.get(roomId))
+  return allowAll(present(await Room.get(roomId), 'the room'))
 }
 
 /** Tail starts at serialization, covering the gap before the client's first subscribe. */
 async function onGetRoomTail(roomId: string) {
-  return allowAll(await Room.get(roomId, { tail: true }))
+  return allowAll(present(await Room.get(roomId, { tail: true }), 'the room'))
 }
 
 async function onGetOrCreateRoom(roomId: string) {
@@ -280,33 +286,31 @@ async function onGetOrCreateRoomTail(roomId: string) {
 type ChatMsg = { kind: 'chat'; text: string }
 
 async function onCreateTypedRoom(roomId: string) {
-  return allowAll(
-    await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
-      meta: { topic: 'typed' },
-    }),
-  )
+  const room = await Room.create<{ topic: string }, { name: string }, ChatMsg, { x: number }>(roomId, {
+    meta: { topic: 'typed' },
+  })
+  allowAll(room)
+  // As TypeScript allows, it has a field that the type doesn't declare
+  const user = { name: 'Guest', id: 'u1' }
+  return { room, guest: await room.join({ meta: user }) }
 }
 
-/** Each rule refuses with an `Abort()` what is forbidden, and `publish` answers `false` for what is off topic. */
+/** A ban ends the call. Other refusals leave the room open. */
 async function onOpenGuardedRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   Room.allow(room, {
     join: (member) => {
       if (member.meta.name === 'Banned') throw Abort(`blocked join of ${member.meta.name}`)
       return true
     },
-    publish: (from, data) => {
-      if (data === 'forbidden') throw Abort(`blocked publish from ${from.meta.name}`)
-      return data !== 'off topic'
-    },
+    publish: (_from, data) => data !== 'forbidden',
     // @ts-expect-error A JavaScript rule may forget to answer.
-    send: (from, _to, data) => {
-      if (data === 'forbidden') throw Abort(`blocked send from ${from.meta.name}`)
-      if (data !== 'unanswered') return true
+    send: (_from, _to, data) => {
+      if (data !== 'unanswered') return data !== 'forbidden'
     },
     meta: async (from, meta) => {
-      if (meta.status === 'forbidden') throw Abort(`blocked meta of ${meta.name}, ${from.meta.status}`)
-      return true
+      if (from.meta === null) return meta.name !== 'Eve'
+      return from.meta.status !== 'here' || meta.status !== 'forbidden'
     },
     presence: (_from, presence) => presence.status !== 'forbidden',
   })
@@ -315,7 +319,7 @@ async function onOpenGuardedRoom(roomId: string) {
 
 /** A room returned without `Room.allow()`, with a participant that server code acts as first. */
 async function onJoinRoomAllowingNothing(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const me = await room.join({ meta: { name: 'Viewer' } })
   await me.updateMeta({ status: 'set by the server' })
   await me.publish('from the server')
@@ -337,11 +341,12 @@ function audit(roomId: string, entry: AuditEntry) {
 }
 
 async function onOpenAuditedRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   Room.allow(room, {
     join: true,
     publish: true,
     send: true,
+    meta: true,
     onAfterJoin: (member, info) => {
       audit(roomId, { kind: 'join', name: member.meta.name, joinedAt: info.joinedAt })
     },
@@ -366,7 +371,7 @@ async function onJoinAsServer(roomId: string, name: string) {
 
 /** `me` alone, whose page may act as it. */
 async function onJoinAsServerAllowed(roomId: string, name: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   return await room.join({ meta: { name }, identity: `user:${name}` })
 }
 
@@ -385,20 +390,20 @@ async function onJoinWithEveryKindOfMeta(roomId: string) {
 
 /** The room and `me`, joined in the same call. */
 async function onJoinRoomAsServer(roomId: string, name: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   return { room, me: await room.join({ meta: { name } }) }
 }
 
 /** Co-returned `{ room, me }` suppresses `me`'s echo while preserving other-member delivery. */
 async function onJoinRoomAsServerSelf(roomId: string, name: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const me = await room.join({ meta: { name }, selfDelivery: false })
   return { room, me }
 }
 
 /** `me` alone, joined with `selfDelivery: false`. */
 async function onJoinAsServerSelf(roomId: string, name: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   return await room.join({ meta: { name }, selfDelivery: false })
 }
 
@@ -411,21 +416,21 @@ async function onJoinAsServerSelfPublishing(roomId: string, name: string) {
 
 /** The room with its tail and `me`, joined with `selfDelivery: false`, which greets the room before it is returned. */
 async function onJoinTailAsServerSelfGreeting(roomId: string, name: string) {
-  const room = allowAll(await Room.get(roomId, { tail: true }))
+  const room = allowAll(present(await Room.get(roomId, { tail: true }), 'the room'))
   const me = await room.join({ meta: { name }, selfDelivery: false })
   await me.publish('greeting')
   return { room, me }
 }
 
 async function onGetRoomWithMember(roomId: string, memberId: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const member = room.getParticipant(memberId)
   return { room, member }
 }
 
 /** The room with one of its participants as `room.snapshot()` lists it. */
 async function onGetRoomWithSnapshotMember(roomId: string, memberId: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const member = room.snapshot().participants.find((participant) => participant.id === memberId) ?? null
   return { room, member }
 }
@@ -447,7 +452,7 @@ async function onWatchRoomAsSelf(roomId: string) {
 }
 
 async function watchRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const list: unknown[] = []
   watched.set(roomId, list)
   watchedRooms.set(roomId, room)
@@ -464,7 +469,7 @@ const presenceActors = new Map<string, Map<string, LocalParticipant>>()
 /** A server-side view watching a room's presence, kept like `onWatchRoom()`'s:
  *  `onGetWatched('presence:<roomId>')`. */
 async function onWatchRoomPresence(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const key = `presence:${roomId}`
   watchedRooms.set(key, room)
   room.onPresence((list) => {
@@ -478,7 +483,7 @@ async function onWatchRoomPresence(roomId: string) {
 /** Joins named server-side participants (outside any browser tab's
  *  page) and returns their ids. */
 async function onJoinPresenceActors(roomId: string, names: string[]) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const map = new Map<string, LocalParticipant>()
   presenceActors.set(roomId, map)
   const ids: Record<string, string> = {}
@@ -505,7 +510,7 @@ const watchedTracks = new Map<string, { frames: number[]; lossy: number[] }>()
 
 /** A server-side view's subscribers, text, one binary track and the lossy track `cursor`, kept like `onWatchRoom()`'s. */
 async function onWatchRoomTrack(roomId: string, track: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const list: unknown[] = []
   const frames: number[] = []
   const lossy: number[] = []
@@ -541,7 +546,7 @@ const everyFrame = new Map<string, Array<[number, unknown]>>()
 
 /** A server-side view's subscriber of every member's every track: each frame's first byte and its sender's name. */
 async function onWatchEveryFrame(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const frames: Array<[number, unknown]> = []
   everyFrame.set(roomId, frames)
   watchedRooms.set(roomId, room)
@@ -556,7 +561,7 @@ const iterated = new Map<string, string[]>()
 
 /** A server's `for await` loop over the room's messages: each message's type, sender and data. */
 async function onIterateMessages(roomId: string) {
-  const room = await Room.get<{}, { name: string }, string>(roomId)
+  const room = present(await Room.get<{}, { name: string }, string>(roomId), 'the room')
   const received: string[] = []
   iterated.set(roomId, received)
   void iterateMessages(room, received)
@@ -576,7 +581,7 @@ const keptRooms = new Map<string, Room>()
 
 async function onKeepRoom(roomId: string) {
   await Room.create(roomId)
-  keptRooms.set(roomId, await Room.get(roomId))
+  keptRooms.set(roomId, present(await Room.get(roomId), 'the room'))
 }
 
 async function onCountKeptRoom(roomId: string) {
@@ -584,14 +589,14 @@ async function onCountKeptRoom(roomId: string) {
 }
 
 async function onCountRoom(roomId: string) {
-  return (await Room.get(roomId)).count
+  return present(await Room.get(roomId), 'the room').count
 }
 
 const hiddenBots = new Map<string, LocalParticipant>()
 
 /** A hidden member, handed to this call's page only. */
 async function onJoinHiddenAndHand(roomId: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const bot = await room.join({ hidden: true, meta: { name: 'Bot' } })
   hiddenBots.set(roomId, bot)
   return { room, member: room.getParticipant(bot.id) }
@@ -600,7 +605,7 @@ async function onJoinHiddenAndHand(roomId: string) {
 /** Members read, then gone before the response: one held across an await, one from an older snapshot, and a hidden one
  *  handed to the page. */
 async function onReturnDeparted(roomId: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const held = await room.join({ meta: { name: 'Held' } })
   const old = await room.join({ meta: { name: 'Old' } })
   const hidden = await room.join({ hidden: true, meta: { name: 'Hidden' } })
@@ -614,6 +619,76 @@ async function onReturnDeparted(roomId: string) {
   return { room, members }
 }
 
+/** Two joins at once with one identity that only one can have, then one more, and one after the first left. */
+async function onJoinUniqueReject(roomId: string) {
+  const rooms = await Promise.all([Room.getOrCreate(roomId), Room.getOrCreate(roomId)])
+  const options = { identity: 'host', hidden: true, unique: 'reject' } as const
+  const atOnce = await Promise.all(rooms.map((room) => room.join(options)))
+  const [host, ...others] = atOnce.filter((each) => each !== null)
+  const listed = rooms.map((room) => room.getParticipants({ hidden: true }).map(({ id }) => id === host?.id))
+  const beside = await Room.join(roomId, options)
+  await host?.leave()
+  const after = await Room.join(roomId, options)
+  return { others: others.length, listed, beside, isFreeAgain: after !== null }
+}
+
+/** Two joins at once with one identity that the newest has, beside one that has it already. */
+async function onJoinUniqueReplace(roomId: string) {
+  const options = { identity: 'ann', unique: 'replace' } as const
+  const told: string[] = []
+  const room = present(await Room.get(roomId), 'the room')
+  room.onJoin(() => told.push('join'))
+  room.onLeave(() => told.push('leave'))
+  room.onEmpty(() => told.push('empty'))
+  const tabs = [await Room.join(roomId, options)]
+  tabs.push(...(await Promise.all([Room.join(roomId, options), Room.join(roomId, options)])))
+  const causes: string[] = []
+  for (const tab of tabs) tab.onLeave((err) => causes.push(endOf(err)))
+  const listed = await Room.getParticipants(roomId, { identity: 'ann' })
+  return { listed: listed.length, isATab: tabs.some(({ id }) => id === listed[0]?.id), causes, told }
+}
+
+type Score = { score?: number }
+type Game = { runs: number; cleanups: number; hosts: LocalParticipant<Score>[] }
+const games = new Map<string, Game>()
+
+/** Scores the moves it gets, with a bot beside it; the third run fails as it starts. */
+async function runGame(room: Room, host: LocalParticipant<Score>) {
+  const game = entryOf(games, room.id)
+  const run = ++game.runs
+  if (run === 3) throw new Error('game-bug: a run that fails')
+  game.hosts.push(host)
+  await room.join({ identity: `bot-${run}` })
+  host.listen(async () => {
+    const score = (host.meta.score ?? 0) + 1
+    await host.setMeta({ score })
+    return { run, score }
+  })
+  return () => void game.cleanups++
+}
+
+/** The room and its host, as two page loads at once get them. */
+async function onOpenGame(roomId: string) {
+  if (!games.has(roomId)) games.set(roomId, { runs: 0, cleanups: 0, hosts: [] })
+  const [room, other] = await Promise.all([Room.getOrCreate(roomId), Room.getOrCreate(roomId)])
+  const [host, same] = await Promise.all([Room.host(room, runGame), Room.host(other, runGame)])
+  Room.allow(room, { join: true, send: (_from, to) => to.id === host.id })
+  return { room, host, isSame: host.id === same.id }
+}
+
+/** The host leaves, and what the room is then. */
+async function onHandOverGame(roomId: string) {
+  const game = entryOf(games, roomId)
+  const former = game.hosts.at(-1)
+  await former?.leave()
+  const refused = await former?.setMeta({ score: 0 }).then(
+    () => false,
+    () => true,
+  )
+  const bots = (await Room.getParticipants(roomId)).filter(({ identity }) => identity !== null)
+  return { runs: game.runs, cleanups: game.cleanups, refused, bots: bots.length }
+}
+
 async function onHiddenSetMeta(roomId: string, name: string) {
   await entryOf(hiddenBots, roomId).setMeta({ name })
 }
@@ -622,19 +697,19 @@ async function onHiddenLeave(roomId: string) {
   await entryOf(hiddenBots, roomId).leave()
 }
 
-const hiddenAfterPlayers = new Map<string, { cause: LeaveCause | null; closed: boolean; refs: unknown[] }>()
+const hiddenAfterPlayers = new Map<string, { cause: string | null; closed: boolean; refs: unknown[] }>()
 
 /** A hidden member stays after the room's only player left; nothing else holds the room. */
 async function onHiddenAfterPlayers(roomId: string) {
   const room = await Room.create(roomId, { departureTimeout: 500 })
   const bot = await room.join({ hidden: true, meta: { name: 'Bot' } })
-  const state: { cause: LeaveCause | null; closed: boolean; refs: unknown[] } = {
+  const state: { cause: string | null; closed: boolean; refs: unknown[] } = {
     cause: null,
     closed: false,
     refs: [room, bot],
   }
   hiddenAfterPlayers.set(roomId, state)
-  bot.onLeave((cause) => (state.cause = cause))
+  bot.onLeave((err) => (state.cause = endOf(err)))
   room.onClose(() => (state.closed = true))
   const player = await room.join({ meta: { name: 'P' } })
   await player.leave()
@@ -649,7 +724,7 @@ async function onGetHiddenAfterPlayers(roomId: string) {
 async function onCloseRoomWithMember(roomId: string) {
   const room = allowAll(await Room.create(roomId))
   const member = room.getParticipant((await room.join({ meta: { name: 'Gone' } })).id)
-  const { promise: closed, resolve } = Promise.withResolvers<LeaveCause>()
+  const { promise: closed, resolve } = Promise.withResolvers<Error | null>()
   room.onClose(resolve)
   await Room.close(roomId)
   await closed
@@ -681,6 +756,8 @@ async function onBackgroundErrors(roomId: string) {
       (err: Error) => err,
     )
     error.message = `room-listener-bug: ${error.message}`
+    // On Cloudflare, a stack keeps the message its error was made with.
+    error.stack = String(error)
     throw error
   })
   const sender = await room.join()
@@ -693,6 +770,8 @@ async function onBackgroundErrors(roomId: string) {
   authority.publish('after-close')
   authority.publishBinary(new Uint8Array([1]))
   authority.send(member.id, 'after-close')
+  authority.setMeta({ name: 'after-close' })
+  authority.updateMeta({ name: 'after-close' })
   const awaited = await authority.publish('after-close').then(
     () => null,
     (err: Error) => err.message,
@@ -712,8 +791,8 @@ async function onCloseWhileSubscribing() {
   const closed = await Promise.all(
     Array.from({ length: 10 }, async (_, i) => {
       await Room.create(prefix + i)
-      const room = await Room.get(prefix + i)
-      const { promise, resolve } = Promise.withResolvers<LeaveCause>()
+      const room = present(await Room.get(prefix + i), 'the room')
+      const { promise, resolve } = Promise.withResolvers<Error | null>()
       room.onClose(resolve)
       room.subscribe(() => {})
       room.subscribeBinary(() => {}, { track: 'cam' })
@@ -730,7 +809,7 @@ const awayMembers = new Map<string, LocalParticipant[]>()
 
 /** What the room does while the page is away, run by the test with `runServerAction()`. */
 async function onRoomWhileAway(roomId: string, memberId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const srv = await room.join({ meta: { name: 'Srv' } })
   const gone = await room.join({ meta: { name: 'Gone' } })
   awayMembers.set(roomId, [srv, gone])
@@ -748,7 +827,7 @@ async function onRoomWhileAway(roomId: string, memberId: string) {
  *  member's meta changes. */
 async function onRoomMetaWhileAway(roomId: string) {
   const key = `roomMetaAway_${roomId}`
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const srv = await room.join({ meta: { name: 'Srv' } })
   awayMembers.set(roomId, [srv])
   let absence = 0
@@ -767,7 +846,7 @@ async function onRoomMetaWhileAway(roomId: string) {
 
 /** A member the test removes, with `runServerAction()`, while the page is away. */
 async function onRoomLeaveWhileJoining(roomId: string) {
-  const other = await (await Room.get(roomId)).join({ meta: { name: 'Other' } })
+  const other = await present(await Room.get(roomId), 'the room').join({ meta: { name: 'Other' } })
   awayMembers.set(roomId, [other])
   onServerAction(`roomLeaveWhileJoining_${roomId}`, async () => {
     await Room.removeParticipant(roomId, { id: other.id, reason: 'while-joining' })
@@ -780,10 +859,10 @@ const overflows = new Map<string, { leaves: string[]; refs: unknown[] }>()
 /** A speaker says 'before', then, run by the test while the page is offline, 2 MiB: more than its lane's `maxMemory` lets
  *  the server hold. */
 async function onRoomOverflow(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   const leaves: string[] = []
-  room.onLeave((member, cause) => leaves.push(`${member.meta.name}:${cause.type}`))
+  room.onLeave((member, err) => leaves.push(`${member.meta.name}:${endOf(err)}`))
   overflows.set(roomId, { leaves, refs: [room, speaker] })
   onServerAction(`roomOverflow_${roomId}`, async () => {
     for (let n = 0; n < 16; n++) await speaker.publish(String(n).padEnd(128 * 1024))
@@ -795,7 +874,7 @@ async function onRoomOverflow(roomId: string) {
 /** A sender DMs 'before' to the page's server-joined participant `memberId`, then, run by the test while the page is
  *  offline, 2 MiB: more than its lane's `maxMemory` lets the server hold. */
 async function onParticipantOverflow(roomId: string, memberId: string) {
-  const sender = await (await Room.get(roomId)).join({ meta: { name: 'Sender' } })
+  const sender = await present(await Room.get(roomId), 'the room').join({ meta: { name: 'Sender' } })
   awayMembers.set(roomId, [sender])
   onServerAction(`participantOverflow_${roomId}`, async () => {
     // Sent at once: the DMs after the one that closes its channel reach the participant before it leaves.
@@ -813,7 +892,7 @@ async function onGetRoomOverflow(roomId: string) {
 
 /** A speaker publishes `count` numbered messages of `size` bytes in one go, faster than a wire takes them. */
 async function onRoomFlood(roomId: string, count: number, size: number) {
-  const speaker = await (await Room.get(roomId)).join({ meta: { name: 'Speaker' } })
+  const speaker = await present(await Room.get(roomId), 'the room').join({ meta: { name: 'Speaker' } })
   awayMembers.set(roomId, [speaker])
   await Promise.all(Array.from({ length: count }, (_, n) => speaker.publish(String(n).padEnd(size))))
 }
@@ -821,7 +900,7 @@ async function onRoomFlood(roomId: string, count: number, size: number) {
 /** 16 members each set a 256 KiB meta at once: more events than the page's wire takes, and than its lane's `maxMemory`
  *  holds. */
 async function onRoomMetaFlood(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const members = await Promise.all(Array.from({ length: 16 }, (_, n) => room.join({ meta: { name: `M${n}` } })))
   awayMembers.set(roomId, members)
   await Promise.all(members.map((member, n) => member.setMeta({ name: `M${n}`, filler: ''.padEnd(256 * 1024) })))
@@ -831,7 +910,7 @@ async function onRoomMetaFlood(roomId: string) {
  *  and goes quiet on that track, then 16 rounds of a lossy `cursor` frame, a reliable `drawing` frame, and a message. The `heavy` track's frames are 256 KiB each, 4 MiB in all: twice what its
  *  lane's `maxMemory` lets the server hold. */
 async function onRoomTracks(roomId: string, heavy: 'cursor' | 'drawing') {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   awayMembers.set(roomId, [speaker])
   const frame = (track: string) => new Uint8Array(track === heavy ? 256 * 1024 : 1024)
@@ -852,10 +931,11 @@ async function onRoomTracks(roomId: string, heavy: 'cursor' | 'drawing') {
  *  reliable messages of 132 KiB: past 7/8 of the lane's 2 MiB, so the server frees what it holds for the page, and
  *  within it. */
 async function onOpenReliableGapRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const released = createDeferred()
   Room.allow(room, {
     join: true,
+    meta: true,
     publish: async (_from, data) => {
       if (data === 'held') await released.promise
       return true
@@ -875,7 +955,7 @@ async function onOpenReliableGapRoom(roomId: string) {
 /** A speaker sends, run by the test while the page is offline, 16 positions of 256 KiB on a lossy text track: 4 MiB.
  *  Halfway, a publish on the track without `lossy`, whose outcome the test reads. */
 async function onRoomTextCursor(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   awayMembers.set(roomId, [speaker])
   onServerAction(`roomTextCursor_${roomId}`, async () => {
@@ -903,8 +983,8 @@ async function publishPlain(speaker: LocalParticipant, message: unknown): Promis
  *  frame on each of three tracks: past 7/8 of its lane's 2 MiB, so the server frees what it holds for the page, and
  *  within it, so it lets go of the second room and needn't let go of the first. */
 async function onRoomLossyNearBudget(roomId: string, backlogRoomId: string) {
-  const speaker = await (await Room.get(roomId)).join({ meta: { name: 'Speaker' } })
-  const backlogSpeaker = await (await Room.get(backlogRoomId)).join({ meta: { name: 'Speaker' } })
+  const speaker = await present(await Room.get(roomId), 'the room').join({ meta: { name: 'Speaker' } })
+  const backlogSpeaker = await present(await Room.get(backlogRoomId), 'the room').join({ meta: { name: 'Speaker' } })
   awayMembers.set(roomId, [speaker, backlogSpeaker])
   onServerAction(`roomLossyNearBudget_${roomId}`, async () => {
     await backlogSpeaker.publish('x'.repeat(400 * 1024))
@@ -918,7 +998,7 @@ async function onRoomLossyNearBudget(roomId: string, backlogRoomId: string) {
 
 /** A server member publishes `count` messages of `size` bytes, each awaited. */
 async function onRoomBurst(roomId: string, count: number, size: number) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const speaker = await room.join({ meta: { name: 'Speaker' } })
   for (let n = 0; n < count; n++) await speaker.publish(String(n).padEnd(size))
   await speaker.leave()
@@ -963,7 +1043,7 @@ async function releaseRefs(roomId: string) {
   left.listen(() => {})
   left.onLeave(() => {})
   left.onChange(() => {})
-  const view = await Room.get(roomId)
+  const view = present(await Room.get(roomId), 'the room')
   const departed = present(view.getParticipant(left.id), 'the member that leaves')
   departed.onChange(() => {})
   await left.leave()
@@ -995,7 +1075,7 @@ async function onDropBackendSubscriptions(roomId: string) {
 }
 
 async function onListParticipantNames(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   return room
     .getParticipants()
     .map((member) => member.meta.name)
@@ -1026,7 +1106,7 @@ async function onSeedRoom(roomId: string, count: number) {
 /** One member joins and the first seeded one leaves. */
 async function onSeedChurn(roomId: string) {
   const members = entryOf(seeded, roomId)
-  members.push(await (await Room.get(roomId)).join({ meta: { name: 'late' } }))
+  members.push(await present(await Room.get(roomId), 'the room').join({ meta: { name: 'late' } }))
   await present(members[0], 'the first seeded member').leave()
 }
 
@@ -1106,7 +1186,7 @@ async function onCloseAfterSeries() {
 const watchedBinary = new Map<string, number[][]>()
 
 async function onWatchRoomBinary(roomId: string) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const seen: number[][] = []
   watchedBinary.set(roomId, seen)
   watchedRooms.set(roomId, room)
@@ -1161,7 +1241,7 @@ async function onSendPackageMessage(roomId: string, memberId: string) {
 async function onPublishRightAfterSubscribe(roomId: string) {
   const busy = await Room.join(roomId, { meta: { name: 'Busy' } })
   const me = await Room.join(roomId, { meta: { name: 'Me' } })
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const seen: unknown[] = []
   watched.set(roomId, seen)
   watchedRooms.set(roomId, room)
@@ -1180,7 +1260,7 @@ async function onPublishRightAfterSubscribe(roomId: string) {
 
 /** The rule takes longer for an earlier publish: 50 ms less the number the message or frame carries. */
 async function onOpenSlowGuardRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   Room.allow(room, {
     join: true,
     meta: true,
@@ -1199,14 +1279,14 @@ async function onConcurrentMetaWrites(roomId: string) {
   const me = await Room.join(roomId, { meta: { name: 'Writer', round: -1 } })
   const keys = Array.from({ length: 200 }, (_, i) => i)
   await Promise.all(keys.map((i) => Room.updateMeta(roomId, { [`k${i}`]: i })))
-  const afterAttributes = Object.keys((await Room.get(roomId)).meta)
+  const afterAttributes = Object.keys(present(await Room.get(roomId), 'the room').meta)
   await Promise.all(keys.slice(0, 20).map((i) => Room.setMeta(roomId, { winner: i, [`w${i}`]: true })))
   await Promise.all(
     keys
       .slice(0, 100)
       .map((i) => (i % 10 === 0 ? me.setMeta({ name: 'Writer', round: i }) : me.updateMeta({ [`a${i}`]: i }))),
   )
-  const view = await Room.get(roomId)
+  const view = present(await Room.get(roomId), 'the room')
   const member = view.getParticipant(me.id)
   return {
     afterAttributes,
@@ -1303,10 +1383,11 @@ const guardCalls = new Map<string, Array<{ hook: string; name: unknown; frozen: 
 /** Rules that record what they were handed: a `slow` publish waits 100 ms, a binary one is refused, and
  *  `onAfterPublish` throws for an `after` publish. */
 async function onOpenRecordingGuardRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const calls: Array<{ hook: string; name: unknown; frozen: boolean; track?: string | null }> = []
   guardCalls.set(roomId, calls)
   Room.allow(room, {
+    meta: true,
     join: (member) => {
       calls.push({ hook: 'join', name: member.meta.name, frozen: Object.isFrozen(member.meta) })
       return true
@@ -1319,7 +1400,7 @@ async function onOpenRecordingGuardRoom(roomId: string) {
         track,
       })
       if (data === 'slow') await new Promise((resolve) => setTimeout(resolve, 100))
-      if (data instanceof Uint8Array) throw Abort('no frames')
+      if (data instanceof Uint8Array) return false
       return true
     },
     send: (from, to) => {
@@ -1345,15 +1426,16 @@ async function onGetGuardCalls(roomId: string) {
 
 const slowJoins = new Map<string, { entered: string[]; done: string[] }>()
 /** The view `onOpenSlowJoinRoom()` returned, by room. */
-const slowJoinRooms = new Map<string, Awaited<ReturnType<typeof Room.get>>>()
+const slowJoinRooms = new Map<string, Room>()
 
 /** A join whose meta has `slow` waits 1 s in its rule; the names that entered the wait and that ended it are kept. */
 async function onOpenSlowJoinRoom(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const joins: { entered: string[]; done: string[] } = { entered: [], done: [] }
   slowJoins.set(roomId, joins)
   slowJoinRooms.set(roomId, room)
   Room.allow(room, {
+    meta: true,
     join: async (member) => {
       if (!member.meta.slow) return true
       joins.entered.push(textOf(member.meta.name))
@@ -1370,6 +1452,7 @@ async function onRoomForDeferredJoin(id: string) {
   const action = `finishJoin_${id}`
   Room.allow(room, {
     publish: true,
+    meta: true,
     async join() {
       const joining = createDeferred<void>()
       onServerAction(action, async () => joining.resolve())
@@ -1393,7 +1476,7 @@ async function onGetSlowJoins(roomId: string) {
 
 /** A server view closes the room once it is empty, the cleanup the Room docs show. */
 async function onCloseWhenEmpty(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   watchedRooms.set(roomId, room)
   room.onEmpty(() => {
     void Room.close(roomId)
@@ -1402,6 +1485,10 @@ async function onCloseWhenEmpty(roomId: string) {
 
 async function onCreateRoomWith(roomId: string, options: { emptyTimeout?: number; departureTimeout?: number }) {
   await Room.create(roomId, options)
+}
+
+async function onCreateRoomForever(roomId: string) {
+  await Room.create(roomId, { emptyTimeout: Infinity, departureTimeout: Infinity })
 }
 
 /** The page this returns the room to holds it open. */
@@ -1442,7 +1529,7 @@ async function onRecreate(roomId: string) {
   await Room.join(roomId, { meta: { name: 'Earlier' } })
   await Room.close(roomId)
   await Room.create(roomId, { meta: { incarnation: 2 }, emptyTimeout: 1000 })
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   return { meta: room.meta, count: room.count }
 }
 
@@ -1458,42 +1545,31 @@ async function onJoinAnswering(roomId: string) {
 }
 
 /** Publishes while this server's subscriber connection is up, then while it is dropped and kept down, then once it may
- *  come back: each arrives or is reported, and each one made while the connection was down is reported. */
+ *  come back. */
 async function onSubscriberDropped(roomId: string) {
-  const room = allowAll(await Room.get(roomId))
-  let received = 0
-  room.subscribe(() => received++)
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
+  const received: unknown[] = []
+  room.subscribe((data) => received.push(data))
   const me = await room.join({ meta: { name: 'Publisher' } })
-  let reported = 0
-  const stopReporting = reportOf(roomId, (reason) => (reported += Number.parseInt(reason)))
   let published = 0
-  let publishedWhileDown = 0
-  const publish = async (count: number, whileDown: boolean) => {
+  const publish = async (count: number) => {
     const sent: Promise<unknown>[] = []
     for (let i = 0; i < count; i++) sent.push(me.publish(published + i))
     published += count
-    if (whileDown) publishedWhileDown += count
     await Promise.all(sent)
   }
-  try {
-    await publish(200, false)
-    await whileRedisSubscribersDown(() => publish(200, true))
-    await publish(200, false)
-    // Until each publish arrived or was reported: the subscription is back and has read each lane's start.
-    for (let tries = 1; received + reported < published && tries <= 200; tries++) await sleep(50)
-  } finally {
-    stopReporting()
-  }
-  if (reported === 0)
-    console.log(`subscriber-dropped: the room reported nothing lost: ${JSON.stringify({ published, received })}`)
-  return { published, publishedWhileDown, received, reported }
+  await publish(200)
+  await whileRedisSubscribersDown(() => publish(200))
+  await publish(200)
+  for (let tries = 1; received.length < published && tries <= 200; tries++) await sleep(50)
+  return { received: received.length, inOrder: received.every((data, i) => data === i) }
 }
 
 /** The largest message Telefunc's Redis backend takes from a member, binary and text, and a binary one past it by a
  *  byte: the ceiling counts the member's data, not what Room sends beside it. */
 async function onPublishOverRedisLimit(roomId: string) {
   const largest = 28 * 1024 * 1024
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const me = await allowAll(room).join({ meta: { name: 'Publisher' } })
   const received: number[] = []
   room.subscribeBinary((data) => received.push(data.byteLength))
@@ -1563,10 +1639,10 @@ async function keepAtRest(roomId: string, setUp: (signal: AbortSignal) => Promis
  *  Redis. */
 async function onBusyLanes(roomId: string) {
   await keepAtRest(roomId, async (signal) => {
-    const room = allowAll(await Room.get(roomId))
+    const room = allowAll(present(await Room.get(roomId), 'the room'))
     const alice = await room.join({ meta: { name: 'Alice' } })
     const bob = await room.join({ meta: { name: 'Bob' } })
-    const view = await Room.get(roomId)
+    const view = present(await Room.get(roomId), 'the room')
     let arrived = 0
     const arrives = () => arrived++
     room.subscribe(arrives)
@@ -1615,7 +1691,7 @@ async function onLanesAfterDrop(roomId: string) {
  *  a key that have a commit on the replica, and the room's lane and a key that don't. */
 async function onLanesBeforeRewind(roomId: string) {
   await keepAtRest(roomId, async (signal) => {
-    const room = allowAll(await Room.get(roomId))
+    const room = allowAll(present(await Room.get(roomId), 'the room'))
     const alice = await room.join({ meta: { name: 'Alice' } })
     let arrived = 0
     const arrives = () => arrived++
@@ -1645,7 +1721,7 @@ async function onLanesPastRewind(roomId: string) {
     Broadcast.subscribe(onlyHere, () => {}, { signal: entry.signal })
     await Broadcast.publish(onlyHere, 'not on the replica')
     await entry.send()
-    // The rewind takes its record: what it delivered is lost only once a publish of the new history reaches it.
+    // The rewind takes its record.
     atRest.set(roomId, {
       ...entry,
       send: async () => {
@@ -1662,7 +1738,7 @@ async function onLanesPastRewind(roomId: string) {
 
 /** A loop of awaited publishes: other work still gets its turns. */
 async function onPublishLoop(roomId: string) {
-  const me = await allowAll(await Room.get(roomId)).join({ meta: { name: 'Loop' } })
+  const me = await allowAll(present(await Room.get(roomId), 'the room')).join({ meta: { name: 'Loop' } })
   let turns = 0
   const timer = setInterval(() => turns++, 0)
   for (let i = 0; i < 5_000; i++) await me.publish('loop')
@@ -1672,7 +1748,7 @@ async function onPublishLoop(roomId: string) {
 
 /** A server listener that throws, ahead of a healthy one on the same room: both hear every message. */
 async function onThrowingListener(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   let thrower = 0
   let healthy = 0
   const offs = [
@@ -1693,9 +1769,9 @@ async function onThrowingListener(roomId: string) {
  *  the other to every member's 't'. `startOver`: Redis loses her member order record after m40, so her frames start at
  *  place 1 again. */
 async function onTwoRoutes(roomId: string, startOver: boolean) {
-  const room = allowAll(await Room.get(roomId))
+  const room = allowAll(present(await Room.get(roomId), 'the room'))
   const alice = await room.join({ meta: { name: 'Alice' } })
-  const view = await Room.get(roomId)
+  const view = present(await Room.get(roomId), 'the room')
   const aliceHere = view.getParticipant(alice.id)
   if (aliceHere === null) throw new Error(`${roomId}'s view has no Alice`)
   const heard: Record<'everyTrack' | 'everyMember', string[]> = { everyTrack: [], everyMember: [] }
@@ -1744,6 +1820,7 @@ async function onJoinClosed(roomId: string) {
 async function onOpenRoomClosedByJoin(roomId: string) {
   const room = await Room.create(roomId)
   Room.allow(room, {
+    meta: true,
     join: async () => {
       await Room.close(roomId)
       return true
@@ -1785,7 +1862,7 @@ async function onSeedAndChurn(roomId: string) {
     // A write still in flight lands after the count, or once the page has closed the room, otherwise.
     await Promise.all(churn)
     await Promise.all(passing.map((member) => member.leave()))
-    return (await Room.get(roomId)).count
+    return present(await Room.get(roomId), 'the room').count
   })
 }
 
@@ -1797,7 +1874,7 @@ async function onStopChurn(roomId: string) {
  *  trip keeps the view's new subscription short of ready, so the commits wait until it is. */
 async function onPublishWhileEstablishing(roomId: string, count: number, bytes: number) {
   const me = await Room.join(roomId, { meta: { name: 'Me' } })
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const seen: string[] = []
   watched.set(roomId, seen)
   watchedRooms.set(roomId, room)
@@ -1817,7 +1894,7 @@ const serverPublishers = new Map<string, { refs: unknown[]; reads: NamedDemand[]
 
 /** A participant on the server, `Pub`, and its `demand` as each of its `onChange` calls read it. */
 async function onPublishOnServer(roomId: string) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   const pub = await room.join({ meta: { name: 'Pub' } })
   const reads: NamedDemand[][] = []
   pub.onChange(() => reads.push(demandNames(pub)))
@@ -1831,7 +1908,7 @@ async function onServerPublisherReads(roomId: string) {
 
 /** A hidden participant the page holds. */
 async function onJoinHiddenHeld(roomId: string) {
-  return await (await Room.get(roomId)).join({ hidden: true, meta: { name: 'Ghost' } })
+  return await present(await Room.get(roomId), 'the room').join({ hidden: true, meta: { name: 'Ghost' } })
 }
 
 const serverWatchers = new Map<string, LocalParticipant>()
@@ -1839,7 +1916,7 @@ const serverWatchers = new Map<string, LocalParticipant>()
 /** A server-side room, `names` joined through it one after the other, that receives `tracks` of every member, all in
  *  one task. */
 async function onWatchAsServer(roomId: string, names: string[], tracks: string[]) {
-  const room = await Room.get(roomId)
+  const room = present(await Room.get(roomId), 'the room')
   for (const name of names) serverWatchers.set(`${roomId} ${name}`, await room.join({ meta: { name } }))
   for (const track of tracks) room.subscribeBinary(() => {}, { track })
   watchedRooms.set(`${roomId} ${names.join()} ${tracks.join()}`, room)

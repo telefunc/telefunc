@@ -10,7 +10,8 @@ import type { DirectoryEntry, RoomHead } from '../../backend/contract.js'
 import type { RoomPlane } from '../../backend/RoomPlane.js'
 import type { RoomStore } from '../../backend/RoomStore.js'
 import { Slice } from '../../shared/Slice.js'
-import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LEASE_TTL_MS } from '../common/constants.js'
+import { ROOM_HEARTBEAT_INTERVAL_MS } from '../common/constants.js'
+import { leaseTtlMs } from '../common/liveness.js'
 import type { RoomIncarnation } from '../common/protocol.js'
 import { configFromHead, openConfig } from '../lanes/lanes.js'
 import { takeOverClose } from '../lifecycle/close.js'
@@ -24,15 +25,14 @@ import { getGlobalObject } from '../../utils/getGlobalObject.js'
 async function listRoom(store: RoomStore, room: RoomIncarnation, expiresAt: number | undefined): Promise<void> {
   const { id, inc, hold } = room
   if (hold === null) return await store.directoryPut(id, inc, Infinity, 0)
-  if (expiresAt === undefined) return await store.directoryPut(id, inc, 0, ROOM_LEASE_TTL_MS)
+  if (expiresAt === undefined) return await store.directoryPut(id, inc, 0, leaseTtlMs())
   await store.directoryPut(id, inc, expiresAt, ROOM_HEARTBEAT_INTERVAL_MS)
 }
 
 /** A listed incarnation no head names as current has no owner left (its close finished,
  *  or was interrupted and its tombstone lapsed), so it is dropped with its listing, at
  *  the version read with it: a create whose head exchange came after `head` was read
- *  lists its room again, which that delete leaves. Its writes are steps of the call
- *  `store` is of, which a listing that needs no repair doesn't mark as having written. */
+ *  lists its room again, which that delete leaves. */
 async function repairRoomIndex(store: RoomStore, listed: DirectoryEntry, head: RoomHead | null): Promise<void> {
   const { roomId: id, incTag, version } = listed
   if (head?.currentInc === incTag) return
@@ -82,7 +82,7 @@ async function sweepDueRoom(plane: RoomPlane, due: DirectoryEntry): Promise<void
   const { roomId, incTag } = due
   const head = await plane.direct.reads.readHead(roomId)
   if (head?.currentInc !== incTag) {
-    return await plane.call((store) => repairRoomIndex(store, due, head))
+    return await repairRoomIndex(plane.direct, due, head)
   }
   if (head.state !== 'closing') {
     return await listRoom(
@@ -97,7 +97,7 @@ async function sweepDueRoom(plane: RoomPlane, due: DirectoryEntry): Promise<void
   }
   const lease = head.closeLease
   assert(lease !== undefined) // a closing head carries its close lease
-  if (await plane.call((store) => takeOverClose(store, roomId, head))) return
+  if (await takeOverClose(plane.direct, roomId, head)) return
   // Its lease holds by the store's clock, or a closer took it over since: due at
   // the lease's end, and not in this sweep.
   await plane.direct.directoryPut(roomId, incTag, lease.until, ROOM_HEARTBEAT_INTERVAL_MS)

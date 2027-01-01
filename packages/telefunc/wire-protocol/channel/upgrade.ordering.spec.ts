@@ -12,14 +12,10 @@ import {
   type DecodedFrame,
 } from '../wire/frame.js'
 import { TAG } from '../wire/tags.js'
-import {
-  CHANNEL_TRANSPORT,
-  UPGRADE_EARLY_BYTES,
-  UPGRADE_EARLY_POOL_BYTES,
-  WIRE_MAX_RAW_FRAME_BYTES,
-} from '../constants.js'
+import { CHANNEL_TRANSPORT, UPGRADE_EARLY_BYTES, UPGRADE_EARLY_POOL_BYTES } from '../constants.js'
 import { PREPARE_MAX_FRAME_BYTES, WIRE_MAX_CTRL_FRAME_BYTES, type ReconcileOpenEntry } from '../wire/payloads.js'
 import { concat } from '../wire/envelope.js'
+import { config } from '../../node/server/serverConfig.js'
 import { PathEstimate } from '../flowControl/PathEstimate.js'
 
 /** A mux and its wires: SSE ones, whose frames go one by one, and WebSockets, whose frames go in messages. */
@@ -239,8 +235,8 @@ test('a control frame is bounded by what the protocol can describe, a data frame
   expect(wire.terminated()).toBe(true)
   expect(wire.sent.filter((frame) => frame.tag === TAG.RECONCILED)).toHaveLength(0)
 
-  // The same byte count on the data plane is ordinary traffic: user payloads are why that limit
-  // is 64 MiB, and applying it to control frames is what let a peer make the server parse one.
+  // The same byte count on the data plane is what `config.maxPayloadSize` lets a page send, whatever the control cap.
+  config.maxPayloadSize = '4m'
   const data = h.wire()
   await data.deliver(
     encode.reconcile({
@@ -251,7 +247,6 @@ test('a control frame is bounded by what the protocol can describe, a data frame
   )
   const big = encode.text(0, `"${'x'.repeat(oversize.byteLength)}"`, 1)
   expect(big.byteLength).toBeGreaterThan(WIRE_MAX_CTRL_FRAME_BYTES)
-  expect(big.byteLength).toBeLessThan(WIRE_MAX_RAW_FRAME_BYTES)
   await data.deliver(big)
   expect(data.terminated()).toBe(false)
 })

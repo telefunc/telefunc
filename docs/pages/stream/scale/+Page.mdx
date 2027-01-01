@@ -1,22 +1,17 @@
-import { Link } from '@brillout/docpress'
-import { TelefuncStreamBeta } from '../../../components'
+import { Link } from '@gemstack/docpress'
 
-**Environment**: server.
+One server is enough to start with. When you add a second one, set up two things. Your functions stay as they are.
 
-<TelefuncStreamBeta />
+1. <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>, so people on different servers share the same rooms, documents, broadcasts and live queries. If your app already has a Postgres database, use that. For voice, video or very many messages, use Redis.
+2. <Link href="#sticky-sessions">Sticky sessions</Link>, so each browser comes back to the server that holds its connection.
 
-To run <Link href="/stream">Telefunc Stream</Link> behind a load balancer:
-
-- Use <Link href="#sticky-sessions">sticky sessions</Link> for browser channels, rooms, and callbacks.
-- Install <Link href="/redis">`@telefunc/redis`</Link> to share broadcasts and rooms across servers.
+Plain calls and `async function*` need neither. On <Link href="/stream/cloudflare">Cloudflare</Link>, both are done for you.
 
 ## Sticky sessions
 
-Route every `/_telefunc` request from a given client to the same server so channels can reconnect. A stream that completes in one HTTP response, such as a returned `AsyncGenerator`, works on any server.
+Tell your load balancer to send the `/_telefunc` requests of one browser to the same server.
 
-Behind a reverse proxy, set Node.js's [`server.keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout) above your proxy's idle timeout to avoid 502 responses.
-
-### Nginx — `ip_hash`
+### Nginx
 
 ```nginx
 # Inside the http block, e.g. /etc/nginx/conf.d/my-app.conf
@@ -51,52 +46,44 @@ server {
 }
 ```
 
-### HAProxy — cookie
+### HAProxy
 
 ```
-frontend web
+defaults
   mode http
+  timeout connect 5s
+  timeout client 30s
+  timeout server 30s
+
+frontend web
   bind :80
   default_backend telefunc
 
 backend telefunc
-  mode http
   timeout tunnel 1h
   cookie SERVERID insert indirect nocache
   server app1 app1:3000 check cookie app1
   server app2 app2:3000 check cookie app2
 ```
 
-### Caddy — `lb_policy cookie`
+### Caddy
 
 ```
 # Caddyfile
 
 example.com {
-  reverse_proxy app1:3000 app2:3000 {
-    lb_policy cookie
-  }
+	reverse_proxy app1:3000 app2:3000 {
+		lb_policy cookie
+	}
 }
 ```
 
-### Check it
+### AWS
 
-Add a response header with the server's name. In the browser's network tab, check that `/_telefunc` requests reach the same server, including after going offline briefly and reconnecting.
-
-### AWS ALB — target-group stickiness
-
-In the target group's attributes, enable **Stickiness** with type **Load balancer generated cookie**.
-
-## Broadcast
-
-To use your own broker for Broadcast across servers, set <Link href="/broadcast-config#custom-transports">`config.broadcast.transport`</Link>. Rooms need Redis or the Cloudflare adapter.
-
-## Cloudflare
-
-The <Link href="/stream/cloudflare">Cloudflare adapter</Link> handles session routing and delivers broadcasts and room messages across regions. Increase capacity with <Link href="/stream/cloudflare#scaling">`scale`</Link>.
+In the settings of your Application Load Balancer's target group, turn on **Stickiness** with the type **Load balancer generated cookie**.
 
 ## See also
 
-- <Link href="/stream" />
+- <Link href="/postgres" />
 - <Link href="/redis" />
-- <Link href="/stream/cloudflare" />
+- <Link href="/broadcast-config" />

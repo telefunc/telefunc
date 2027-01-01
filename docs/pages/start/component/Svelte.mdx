@@ -1,0 +1,32 @@
+```html
+<!-- TodoList.svelte -->
+<!-- Environment: client -->
+
+<script lang="ts">
+import { onMount } from 'svelte'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
+
+let text = $state('')
+let todos = $state<{ id: number; text: string }[]>([])
+
+onMount(async () => {
+  todos = await onLoad()
+})
+
+async function add(event: SubmitEvent) {
+  event.preventDefault()
+  todos = await onNewTodo(text)
+  text = ''
+}
+</script>
+
+<form onsubmit={add}>
+  <input bind:value={text} placeholder="What needs doing?" />
+  <button>Add</button>
+  <ul>
+    {#each todos as todo (todo.id)}
+      <li>{todo.text}</li>
+    {/each}
+  </ul>
+</form>
+```

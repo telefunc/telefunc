@@ -11,13 +11,15 @@ import { assertUsage } from '../utils/assert.js'
 import { isBrowser } from '../utils/isBrowser.js'
 import { isReactNative } from '../utils/isReactNative.js'
 import { setAbortController } from './abort.js'
-import { getPendingContext, type ClientCallContext } from './withContext.js'
-import { addAsyncGeneratorInterface } from './remoteTelefunctionCall/asyncGeneratorInterface.js'
-import type { TelefuncId } from '../shared/TelefuncId.js'
+import { getPendingContext, withContext, type ClientCallContext } from './withContext.js'
+import { closeCall, setCloseHandlers } from './close.js'
+import { addAsyncGeneratorMethods } from '../utils/addAsyncGeneratorMethods.js'
+import { formatTelefuncId, type TelefuncId } from '../shared/TelefuncId.js'
+import type { ClientReviverContext } from '../wire-protocol/values/types.js'
 
-type Call = {
+type Call<Args = unknown[]> = {
   id: TelefuncId
-  args: unknown[]
+  args: Args
   abort: CallAbort
   /** What `withContext()` gave the call. */
   options: ClientCallContext | null
@@ -47,8 +49,9 @@ function assertStubCallable(): void {
   )
 }
 
-/** Every call: a stub's, or a `createClient()` client's. */
-function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState | null): Promise<unknown> {
+/** Every call: a stub's, or a `createClient()` client's. Or an HTTP call made again, whose `args` are its
+ *  `serializedCall`. */
+function callTelefunction(id: TelefuncId, args: unknown[] | string, client: ClientState | null): Promise<unknown> {
   const options = getPendingContext()
   const abort = new CallAbort(id, options?.signal)
   let result: Promise<unknown>
@@ -59,18 +62,19 @@ function callTelefunction(id: TelefuncId, args: unknown[], client: ClientState |
     result = startCall({ id, args, abort, options }, client)
   }
   setAbortController(result, abort.controller)
-  addAsyncGeneratorInterface(result, abort.controller)
+  setCloseHandlers(result, [() => closeCall(result)])
+  addAsyncGeneratorMethods(result)
   return result
 }
 
-function startCall(call: Call, client: ClientState | null): Promise<unknown> {
+function startCall(call: Call<unknown[] | string>, client: ClientState | null): Promise<unknown> {
   const { id, args, abort, options } = call
-  if (client?.invoke && options?.telefuncUrl === undefined) {
+  if (client?.invoke && options?.telefuncUrl === undefined && typeof args !== 'string') {
     assertUsage(
       !options?.headers,
       'Cannot send HTTP `headers` on an in-process call of a client bound by `new Telefunc({ telefunctions, client })`: pass `withContext()` a `telefuncUrl` to call the server over HTTP.',
     )
-    return client.invoke(call)
+    return client.invoke({ id, args, abort, options })
   }
   const callContext = {
     ...id,
@@ -81,6 +85,25 @@ function startCall(call: Call, client: ClientState | null): Promise<unknown> {
     extensions: options?.extensions,
     abort,
   }
-  const serialized = serializeTelefunctionArguments(callContext, args)
-  return makeHttpRequest({ ...callContext, ...serialized })
+  const { serializedCall, ...serialized } = serializeTelefunctionArguments(callContext, args)
+  const callAgain = callAgainOf(id, client, options, serializedCall)
+  return makeHttpRequest({ ...callContext, ...serialized, callAgain })
+}
+
+/** Calls the telefunction again, as a live query does to refetch. It sends what the first call sent (`serializedCall`):
+ *  if the app changed an object that it passed, the change isn't sent. Each call takes its own `signal`. */
+function callAgainOf(
+  id: TelefuncId,
+  client: ClientState | null,
+  options: ClientCallContext | null,
+  serializedCall: string | undefined,
+): ClientReviverContext['callAgain'] {
+  const { signal: _, ...callOptions } = options ?? {}
+  return ({ signal } = {}) => {
+    assertUsage(
+      serializedCall !== undefined,
+      `Cannot call the telefunction ${formatTelefuncId(id)} again: a file, a stream, a function or another value sent alongside its arguments is sent once. Pass it only values that serialize, such as strings, numbers and plain objects.`,
+    )
+    return withContext(() => callTelefunction(id, serializedCall, client), { ...callOptions, signal })()
+  }
 }

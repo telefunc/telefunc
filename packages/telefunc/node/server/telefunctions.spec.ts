@@ -2,17 +2,22 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { serve } from './telefunc.js'
 import { shield } from './shield.js'
+import { config as serverConfig } from './serverConfig.js'
 import type { Telefunctions } from './runTelefunc/telefunctions.js'
+import { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 import { Telefunc } from '../../serve/node.js'
 import { getContext, provideTelefuncContext } from './context/getContext.js'
 import { createClient } from '../../client/createClient.js'
+import { config as clientConfig } from '../../client/clientConfig.js'
+import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
-import type { StandardSchemaV1 } from './shield/standardSchema.js'
+import type { StandardSchemaV1 } from './shield/schema/StandardSchema.js'
 import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import { assert } from '../../utils/assert.js'
 
 // After an e2e build, `node_modules` points to that app's server entry, whose `.telefunc.js` files would replace these.
 vi.mock('@brillout/vite-plugin-server-entry/runtime', () => ({ importServerProductionEntry: async () => false }))
@@ -100,6 +105,83 @@ describe('createClient()', () => {
     expect(requests.map((request) => request.headers.get('authorization'))).toEqual(['alice', null, 'admin'])
   })
 
+  it('rejects a call as one that lost its connection when a proxy answers 502, 503 or 504', async () => {
+    for (const status of [502, 503, 504]) {
+      const fetch = async () => new Response('Bad Gateway', { status })
+      const client = createClient<{ load: () => Promise<unknown> }>({ fetch })
+      await expect(client.load()).rejects.toBeInstanceOf(ConnectionError)
+    }
+  })
+
+  it('calls a telefunction again with its arguments as the call sent them, which the caller changed since', async () => {
+    const again = registerAgain()
+    const users: number[] = []
+    const load = shield({ user: shield.type.number }, async ({ user }) => {
+      users.push(user)
+      return again
+    })
+    const server = new Telefunc({ telefunctions: { load } })
+    const client = createClient<{ load: (filter: { user: number }) => Promise<() => Promise<unknown>> }>({
+      fetch: async (input, init) => {
+        const response = await server.serve({ request: new Request(new URL(String(input), 'http://a'), init) })
+        assert(response)
+        return response
+      },
+    })
+    const filter = { user: 1 }
+    const callAgain = await client.load(filter)
+    filter.user = 3
+    await callAgain()
+    expect(users).toEqual([1, 1])
+  })
+
+  it('lets a returned function answer with plain data, and with nothing that a telefunction itself returns', async () => {
+    const again = registerAgain()
+    const answers = {
+      data: async () => new Map([['at', new Date(0)]]),
+      channel: async () => ({ rows: [new Channel().client] }),
+      generator: async () => (async function* () {})(),
+      promise: async () => ({ name: Promise.resolve('a') }),
+      stream: async () => new ReadableStream(),
+      fn: async () => ({ next: () => 1 }),
+      extension: async () => ({ again }),
+    }
+    const client = createClient<{ load: () => Promise<typeof answers> }>({
+      fetch: async (input, init) => {
+        const request = new Request(new URL(String(input), 'http://a'), init)
+        const response = await serve({ request, telefunctions: { load: async () => answers } })
+        return new Response(response.getReadableWebStream(), { status: response.statusCode, headers: response.headers })
+      },
+    })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const loaded = await client.load()
+    const { data, ...refused } = loaded
+    expect(await data()).toEqual(new Map([['at', new Date(0)]]))
+    for (const load of Object.values(refused)) await expect(load()).rejects.toThrow()
+    await close(loaded)
+  })
+
+  const { gc } = globalThis as { gc?: () => void }
+  it.skipIf(!gc)('leaves the arguments of a call collectable while its response is pending', async () => {
+    assert(gc)
+    const response = Promise.withResolvers<Response>()
+    const client = createClient<{ save: (batch: object) => Promise<number> }>({ fetch: () => response.promise })
+    // In a function of its own: the test's frame doesn't hold the argument.
+    const send = () => {
+      const batch = { rows: [1, 2, 3] }
+      return { batch: new WeakRef(batch), saved: client.save(batch) }
+    }
+    const { batch, saved } = send()
+    for (let i = 0; i < 8; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      gc()
+    }
+    expect(batch.deref()).toBeUndefined()
+    response.resolve(new Response('{"ret":3}'))
+    expect(await saved).toBe(3)
+  })
+
   it("keys a telefunction by its client's URL and header names, in any case, never by their values", () => {
     const key = (client: object) => (client as { greet: { _key: string } }).greet._key
     const a = createClient({ headers: { Authorization: 'alice' } })
@@ -128,6 +210,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const telefunctions = {
       user: async () => getContext<{ user: string }>().user,
       plain: async () => ({ ok: true }),
+      report: async () => new File(['report'], 'report.txt'),
       frozen: async () => Object.freeze({ ok: true }),
       bytes: async () => bytes,
       async *ticks() {
@@ -144,7 +227,12 @@ describe('new Telefunc({ telefunctions, client })', () => {
     new Telefunc({ telefunctions: { user: async () => 'other' }, client: other })
     expect(await provideTelefuncContext({ user: 'alice' }, () => client.user())).toBe('alice')
     expect(await other.user()).toBe('other')
-    await close(await client.plain())
+    const plain = await client.plain()
+    expect(plain).toEqual({ ok: true })
+    await close(plain)
+    const report = await client.report()
+    await close(report)
+    abort(report)
     expect(await client.frozen()).toEqual({ ok: true })
     expect(await client.bytes()).toBeInstanceOf(ReadableStream)
     const ticks: string[] = []
@@ -370,8 +458,9 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const signalled = await withContext(client.numbers, { signal: controller.signal })('signalled')
     controller.abort()
     await expect(signalled.getReader().read()).rejects.toThrow('Aborted telefunction call numbers()')
-    const nested = await client.nested()
-    await close(nested)
+    const opening = client.nested()
+    await close(opening)
+    const nested = await opening
     expect(await nested.numbers.getReader().read()).toEqual({ done: true, value: undefined })
     expect(cancelled).toEqual(['closed', 'aborted', 'signalled', 'nested'])
   })
@@ -457,3 +546,24 @@ describe('new Telefunc({ telefunctions, client })', () => {
     expect(await client.constructorKey()).toMatchObject({ constructor: null, ok: true })
   })
 })
+
+/** Registers a value that a telefunction can return and that is revived as what calls the telefunction again, as
+ *  `@telefunc/live` revives a `Live`. */
+function registerAgain(): object {
+  const again = {}
+  const prefix = '!TelefuncAgain:'
+  const replace = () => ({ metadata: {}, close() {}, abort() {} })
+  serverConfig.extensions.push({
+    name: 'again',
+    responseTypes: [{ prefix, detect: (v): v is object => v === again, replace }],
+  })
+  clientConfig.extensions.push({
+    name: 'again',
+    responseTypes: [{ prefix, revive: (_, context) => ({ value: context.callAgain, close() {}, abort() {} }) }],
+  })
+  onTestFinished(() => {
+    serverConfig.extensions.pop()
+    clientConfig.extensions.pop()
+  })
+  return again
+}

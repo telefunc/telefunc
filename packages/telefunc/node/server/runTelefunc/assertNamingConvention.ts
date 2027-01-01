@@ -5,18 +5,19 @@ import { assertWarning } from '../../../utils/assert.js'
 import { isCloudflareWorkers } from '../../../utils/isCloudflareWorkers.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { assertPosixPath } from '../../../utils/path.js'
+import type { Telefunction } from '../types.js'
 import type * as fsType from 'node:fs'
 import type * as pathType from 'node:path'
 
 async function assertNamingConvention(
-  exportValue: unknown,
+  telefunction: Telefunction,
   exportName: string,
   telefuncFilePath: string,
   appRootDir: null | string,
 ): Promise<void> {
   if (isProduction()) return
   assertStartsWithOn(exportName, telefuncFilePath)
-  await assertCollocation(telefuncFilePath, appRootDir, exportValue)
+  await assertCollocation(telefuncFilePath, telefunction._appRootDir ?? appRootDir)
 }
 
 function assertStartsWithOn(exportName: string, telefuncFilePath: string) {
@@ -24,21 +25,20 @@ function assertStartsWithOn(exportName: string, telefuncFilePath: string) {
   if (!/on/.test(exportName)) {
     assertWarning(
       false,
-      `We recommend the name of your telefunction ${exportName}() (${telefuncFilePath}) to start with "on", see https://telefunc.com/event-based#naming-convention'`,
+      `We recommend the name of your telefunction ${exportName}() (${telefuncFilePath}) to start with "on", see https://telefunc.com/best-practices#naming-convention`,
       { onlyOnce: true },
     )
   } else {
     assertWarning(
       /on[A-Z]/.test(exportName),
-      `The name of your telefunction ${exportName}() (${telefuncFilePath}) starts with "on" but isn't followed by a capital letter, see https://telefunc.com/event-based#naming-convention'`,
+      `The name of your telefunction ${exportName}() (${telefuncFilePath}) starts with "on" but isn't followed by a capital letter, see https://telefunc.com/best-practices#naming-convention`,
       { onlyOnce: true },
     )
   }
 }
 
 // TO-DO/eventually: run it at build-time instead of runtime. We didn't do this yet because `config.disableNamingConvention` is a server-side runtime config — it'd need to be defined at build-time instead.
-async function assertCollocation(telefuncFilePath: string, appRootDir: string | null, exportValue: unknown) {
-  appRootDir = appRootDir || ((exportValue as any)._appRootDir as undefined | string) || null
+async function assertCollocation(telefuncFilePath: string, appRootDir: string | null) {
   if (!appRootDir) return
   if (isCloudflareWorkers()) return // Even though the modules 'node:fs' and 'node:path' are available inside Cloudflare Workers with 'nodejs_compat', the filesystem still isn't available and `Error: no such file or directory` is thrown (even if the file/directory does exist)
 
@@ -83,7 +83,7 @@ async function assertCollocation(telefuncFilePath: string, appRootDir: string | 
   assertWarning(
     collocatedFilesMatchYes.length >= 2,
     [
-      `We recommend to collocate ${telefuncFilePath} with a UI component file, see https://telefunc.com/event-based#naming-convention`,
+      `We recommend to collocate ${telefuncFilePath} with a UI component file, see https://telefunc.com/best-practices#naming-convention`,
       '    Your telefunction:',
       `      ${telefuncFilePath} (base name: '${telefuncFileBasename}')`,
       '    Its collocated files:',

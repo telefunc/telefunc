@@ -31,9 +31,10 @@ export type {
   Unsubscribe,
 }
 
-import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/generateShield/shieldKey.js'
+import type { TELEFUNC_SHIELDS } from '../../node/shared/transformer/shields/compiler/shieldKey.js'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { isObject } from '../../utils/isObject.js'
+import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { toError } from '../../utils/toError.js'
 import { assertUsage } from '../../utils/assert.js'
 import { isPromise } from '../../utils/isPromise.js'
@@ -46,7 +47,7 @@ type ChannelAck<T> = [T] extends [never] ? never : T extends (data: any) => infe
 /** Metadata delivered to broadcast subscribers alongside each message. */
 type ChannelPublishInfo = {
   key: string
-  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump means
+  /** Per-key counter: 1 more per publish while the key has a subscriber. A jump can mean
    *  missed messages. Orders text and binary publishes together for a key. The initial
    *  value depends on the backend. Redis failover can rewind it. */
   seq: number
@@ -113,8 +114,9 @@ function invokeChannelListeners<L, A>(
 const LOSSY_WITH_ACK_TEXT =
   "`lossy` can't be combined with `ack: true`: a newer send may take this one's place, so it gets no answer. Send it without `lossy` to get its answer."
 
-/** What `stringifyValue()` serializes: `send()` and `publish()`'s data, a listener's answer, an abort reason. */
-type ValueBy = 'send' | 'publish' | 'answer' | 'abort'
+/** What `stringifyValue()` serializes: `send()` and `publish()`'s data, the answer of a listener or of a function that a
+ *  telefunction returned, an abort reason. */
+type ValueBy = 'send' | 'publish' | 'answer' | 'returned' | 'abort'
 const REFUSED: Record<ValueBy, (which: string) => string> = {
   send: (which) =>
     `\`send()\` serializes its data as JSON, which turns ${which} into a plain object. Bytes go through \`sendBinary()\`, which takes a \`Uint8Array\`.`,
@@ -122,21 +124,29 @@ const REFUSED: Record<ValueBy, (which: string) => string> = {
     `\`publish()\` serializes its data as JSON, which turns ${which} into a plain object. Bytes go through \`publishBinary()\`, which takes a \`Uint8Array\`.`,
   answer: (which) =>
     `A listener's answer is serialized as JSON, which turns ${which} into a plain object. Answer with a value JSON holds, or send the bytes with \`sendBinary()\` and answer with a reference to them.`,
+  returned: (which) =>
+    `A function that a telefunction returned can only answer with plain data, not with ${which}. A telefunction itself can return channels, streams, files, live results, and the like.`,
   abort: (which) =>
     `An abort reason is serialized as JSON, which turns ${which} into a plain object. Abort with a plain value, such as a string or a code.`,
 }
 
-/** Serializes channel data as JSON, inside `frame` when given, and rejects nested binary values during the same pass. */
-function stringifyValue(value: unknown, by: ValueBy, frame: unknown = value): string {
+/** Serializes channel data as JSON, inside `frame` when given, and refuses nested binary values during the same pass, and
+ *  those that `isRefused` finds. */
+function stringifyValue(
+  value: unknown,
+  by: ValueBy,
+  frame: unknown = value,
+  isRefused: (value: unknown) => boolean = () => false,
+): string {
   return stringify(frame, {
     replacer(key, slot) {
-      if (!isObject(slot)) return undefined
-      if (!ArrayBuffer.isView(slot) && !isBytes(slot)) return undefined
+      if (!isObjectOrFunction(slot)) return undefined
+      if (!ArrayBuffer.isView(slot) && !isBytes(slot) && !isRefused(slot)) return undefined
       let name = toTag.call(slot).slice('[object '.length, -1)
       let at: string | null = null
       // Report the invalid bytes even if identifying their type or path throws.
       try {
-        name = slot.constructor.name
+        name = slot.constructor.name || name
         if (slot !== value) at = pathOf(value, this, key)
       } catch {}
       const refuse = REFUSED[by]
@@ -279,10 +289,15 @@ type ChannelBase<TOut = unknown, TIn = unknown, TDefault extends boolean = false
   onClose(callback: ChannelCloseCallback, options?: { signal?: AbortSignal }): () => void
   /** Called when the channel opens. Returns a function that removes the callback. */
   onOpen(callback: () => void, options?: { signal?: AbortSignal }): () => void
-  /** The other side became unreachable: the channel stays open, and what it sends waits. */
-  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): void
-  /** The other side is back, and what waited is sent. */
-  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): void
+  /** The other side became unreachable: the channel stays open, and what it sends waits.
+   *  Returns a function that removes the callback. */
+  onDisconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** The other side is back, and what waited is sent. Returns a function that removes the callback. */
+  onReconnect(callback: () => void, options?: { signal?: AbortSignal }): () => void
+  /** `isConnected` or `isClosed` changed. Returns a function that removes the callback.
+   * https://telefunc.com/channel#reconnection
+   */
+  onChange(callback: () => void, options?: { signal?: AbortSignal }): () => void
   /** Closes gracefully, within `timeout` (5 s by default), and resolves with how the channel ended, as `closed` does. */
   close(opts?: ChannelCloseOptions): Promise<ChannelCloseResult>
   abort(): void

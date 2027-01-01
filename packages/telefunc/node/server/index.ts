@@ -12,7 +12,8 @@ export { download } from '../../wire-protocol/values/download.js'
 export type { FileDownload, BlobDownload, DownloadProgress } from '../../wire-protocol/values/types.js'
 export { ShieldValidationError, isShieldValidationError } from '../../shared/ShieldValidationError.js'
 export { shield } from './shield.js'
-export type { ShieldValidator, ShieldValidators, BuiltinShield } from './shield.js'
+export type { BuiltinShield } from './shield/builtin.js'
+export type { ValueShield } from './shield/ValueShield.js'
 export { onBug } from './runTelefunc/onBug.js'
 export { Channel } from '../../wire-protocol/channel/server/ServerChannel.js'
 export { Broadcast, BroadcastChannel } from '../../wire-protocol/channel/server/ServerBroadcast.js'
@@ -25,7 +26,7 @@ export {
 } from '../../wire-protocol/channel/channelErrors.js'
 export { NetworkError } from '../../shared/NetworkError.js'
 export { BackendError } from '../../wire-protocol/backend/BackendError.js'
-export type { BackendErrorCode, BackendCallOutcome } from '../../wire-protocol/backend/BackendError.js'
+export type { BackendErrorCode } from '../../wire-protocol/backend/BackendError.js'
 export type { ChannelBase, ClientChannel, Unsubscribe } from '../../wire-protocol/channel/channel.js'
 export type { TelefuncServerExtension } from './extensions.js'
 export type {
@@ -41,7 +42,6 @@ export type {
 export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
-export { __applyShield, __applyReturnShields, __applyArgumentShields } from './shield.js'
 
 import { assertUsage } from '../../utils/assert.js'
 import { hasProp } from '../../utils/hasProp.js'

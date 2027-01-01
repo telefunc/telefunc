@@ -1,0 +1,381 @@
+import { Link, Tabs } from '@gemstack/docpress'
+
+Find the user of each request once, and all your functions know who's calling.
+
+## 1. Find the user
+
+Create `auth.ts` next to your `TodoList`, with a test user:
+
+```ts ts-only
+// auth.ts
+// Environment: server
+
+type User = { id: string; name: string }
+
+export async function getUser(_headers: Headers): Promise<User | null> {
+  return { id: '1', name: 'Test user' }
+}
+
+// Tells TypeScript what your functions get
+declare global {
+  namespace Telefunc {
+    interface Context {
+      user: User | null
+    }
+  }
+}
+```
+
+## 2. Pass it to your functions{#2-hand-it-to-your-functions}
+
+<Tabs choice={'frameworks'} />
+
+:::Choice{id="Next.js"}
+```ts ts-only
+// app/api/telefunc/route.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from '../../auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+async function handler(request: Request) {
+  const context = { user: await getUser(request.headers) } // [!code ++]
+  const response = await telefunc.serve({ request, context }) // [!code highlight]
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```ts
+// src/start.ts
+// Environment: server
+
+import { createMiddleware, createStart } from '@tanstack/react-start'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
+  const user = await getUser(request.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+})
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [telefuncMiddleware],
+}))
+```
+:::
+
+:::Choice{id="React Router"}
+```ts
+// app/root.tsx
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc' // [!code ++:2]
+import { getUser } from './auth'
+// Keep the other imports
+
+export const middleware: Route.MiddlewareFunction[] = [ // [!code ++:6]
+  async ({ request }, next) => {
+    const user = await getUser(request.headers)
+    return provideTelefuncContext({ user }, next)
+  },
+]
+
+// Keep the rest of the file
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```ts
+// src/hooks.server.ts
+// Environment: server
+
+import type { Handle } from '@sveltejs/kit/hooks'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const user = await getUser(event.request.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request: event.request })
+    return response ?? resolve(event)
+  }) // [!code ++]
+}
+```
+:::
+
+:::Choice{id="Nuxt"}
+```ts
+// server/plugins/telefunc.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from '../../app/auth'
+
+export default defineNitroPlugin(({ h3App }) => {
+  const { handler } = h3App
+  h3App.handler = async (event) => {
+    const user = await getUser(event.headers)
+    return provideTelefuncContext({ user }, () => handler(event)) // [!code highlight]
+  }
+})
+```
+:::
+
+:::Choice{id="Solid"}
+```ts
+// src/middleware.ts
+// Environment: server
+
+import type { StartMiddleware } from '@solidjs/vite-plugin'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
+  const user = await getUser(request.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+}
+
+export default [telefuncMiddleware]
+```
+:::
+
+:::Choice{id="Astro"}
+```ts
+// src/middleware.ts
+// Environment: server
+
+import { defineMiddleware } from 'astro:middleware'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export const onRequest = defineMiddleware(async ({ request }, next) => {
+  const user = await getUser(request.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code ++]
+    const response = await telefunc.serve({ request })
+    return response ?? next()
+  }) // [!code ++]
+})
+```
+:::
+
+:::Choice{id="Vike"}
+Add this before your `/_telefunc` route:
+
+```ts
+// +server.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc'
+import { getUser } from './pages/index/auth'
+
+app.use('*', async (c, next) => {
+  const user = await getUser(c.req.raw.headers)
+  return provideTelefuncContext({ user }, next) // [!code highlight]
+})
+```
+:::
+
+:::Choice{id="Angular"}
+Replace the `app.use()` that you added:
+
+```ts ts-only
+// src/server.ts
+// Environment: server
+
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
+import { getUser } from './app/auth' // [!code ++]
+
+app.use(async (req, res, next) => {
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++]
+  const user = await getUser(headers) // [!code ++]
+  await provideTelefuncContext({ user }, async () => { // [!code ++]
+    const isHandled = await telefunc.serve({ req, res })
+    if (!isHandled) next()
+  }) // [!code ++]
+})
+```
+:::
+
+:::Choice{id="Analog"}
+```ts ts-only
+// src/server/middleware/telefunc.ts
+// Environment: server
+
+import { defineEventHandler } from 'h3'
+import { Telefunc } from 'telefunc/node'
+import { getUser } from '../../app/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler(async ({ node: { req, res } }) => {
+  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++:2]
+  const context = { user: await getUser(headers) }
+  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
+  return isHandled || undefined
+})
+```
+:::
+
+:::Choice{id="Vite"}
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { getUser } from './src/auth' // [!code ++]
+
+const telefunc = new Telefunc()
+
+export default {
+  async fetch(request: Request) {
+    const context = { user: await getUser(request.headers) } // [!code ++]
+    return telefunc.serve({ request, context }) // [!code highlight]
+  },
+}
+```
+:::
+
+## 3. Use it in your functions
+
+If nobody is signed in, <Link href="/Abort">`throw Abort()`</Link> stops the call:
+
+```ts ts-only
+// getSignedInUser.ts
+// Environment: server
+
+import { Abort, getContext } from 'telefunc'
+
+export function getSignedInUser() {
+  const { user } = getContext()
+  if (!user) throw Abort('signed-out')
+  return user
+}
+```
+
+<Tabs choice={'orms'} />
+
+:::Choice{#Prisma}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
+import { db } from './prisma/db'
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code ++:2]
+  return await db.orm.public.Todo.where({ userId: user.id }).all()
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code ++:2]
+  await db.orm.public.Todo.create({ userId: user.id, text })
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Drizzle}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
+import { todos } from './schema'
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code ++:2]
+  return await db.select().from(todos).where(eq(todos.userId, user.id))
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code ++:2]
+  await db.insert(todos).values({ userId: user.id, text })
+  return onLoad()
+}
+```
+:::
+
+:::Choice{#Kysely}
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+import { db } from './db'
+import { getSignedInUser } from './getSignedInUser' // [!code ++]
+
+export async function onLoad() {
+  const user = getSignedInUser() // [!code ++:2]
+  return await db.selectFrom('todos').selectAll().where('userId', '=', user.id).execute()
+}
+
+export async function onNewTodo(text: string) {
+  const user = getSignedInUser() // [!code ++:2]
+  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  return onLoad()
+}
+```
+:::
+
+Reload your page: your list is still there, because it belongs to user `1`. Change the `id` in `auth.ts` to `'2'` and reload: this user has no to-dos yet. Change it back.
+
+## 4. Sign people in{#sign-people-in}
+
+If you use [Better Auth](https://better-auth.com/docs/installation), add the import and replace `getUser()` in `auth.ts`:
+
+```ts ts-only
+// auth.ts
+// Environment: server
+
+import { auth } from './better-auth' // Your Better Auth setup
+
+export async function getUser(headers: Headers): Promise<User | null> {
+  const session = await auth.api.getSession({ headers }) // [!code ++:2]
+  return session?.user ?? null
+}
+
+// Keep the rest of the file
+```
+
+Redirect to your login page when a browser call fails with `Abort('signed-out')`:
+
+```ts ts-only
+// signedOut.ts
+// Environment: client
+
+import { onAbort } from 'telefunc/client'
+
+onAbort((err) => {
+  if (err.abortValue === 'signed-out') window.location.href = '/login'
+})
+```
+
+Add `import './signedOut'` to your `TodoList` component. Sign out and reload the list. You land on your login page.
+
+Next, <Link href="/permissions">let people delete only their own to-dos</Link>.

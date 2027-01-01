@@ -1,22 +1,25 @@
-export { PendingDmReplies, roomResult, receiveFromPage, assertPublishShield, admitsPresence, closeAfterReconnectWindow }
+export { PendingDmReplies, roomResult, receiveFromPage, readPagePresence, closeAfterReconnectWindow }
 export type { StubEndpoint }
 
+import { stringify } from '@brillout/json-serializer/stringify'
 import { assertIsNotBrowser } from '../utils/assertIsNotBrowser.js'
 import { ROOM_DM_ACK_TIMEOUT_MS } from './common/constants.js'
 import { ProtocolViolationError, parsePeerText, reconnectWindow, type ServerBroadcastEnd } from 'telefunc/__internal'
-import { ShieldValidationError, type ShieldValidator } from 'telefunc'
+import type { ValueShield } from 'telefunc'
 import { reportRoomError } from './common/reportRoomError.js'
 import { isRecord } from '../shared/arguments.js'
 import { DM_FAILURE, ROOM_BUG_MESSAGE, toRoomFailure } from '../shared/errors.js'
 import type { RoomFailure, RoomResult, RoomStubRequest } from '../shared/protocol.js'
-import type { RoomWrites } from './RoomWrites.js'
+import { RuleAbort } from './PageRules.js'
+import type { RoomStub } from './RoomStub.js'
+import type { RoomParticipantStub } from './RoomParticipantStub.js'
 assertIsNotBrowser()
 
-/** A stub's channel to its page, and the shields of what the page sends on it. */
+/** A stub's channel to its page, and what checks what the page sends on it. */
 type StubEndpoint = {
   end: ServerBroadcastEnd
-  publishShield?: ShieldValidator
-  presenceShield?: ShieldValidator
+  /** By the names of `RoomShield` */
+  shield: ValueShield
 }
 
 type DmReply = Extract<RoomStubRequest, { __r: 'dm-reply' }>
@@ -70,6 +73,7 @@ async function roomResult(work: Promise<unknown>): Promise<RoomResult> {
   try {
     return { ok: true, value: await work }
   } catch (err) {
+    if (err instanceof RuleAbort) throw err.error
     return toRoomFailure(err, reportRoomError, ROOM_BUG_MESSAGE)
   }
 }
@@ -92,22 +96,20 @@ function closeAfterReconnectWindow(end: ServerBroadcastEnd): void {
   void end.close({ timeout: reconnectWindow() }).catch(() => {})
 }
 
-/** The publish shield validates a page's Room data at ingress only. */
-function assertPublishShield(validate: ShieldValidator | undefined, data: unknown): void {
-  if (!validate) return
-  const result = validate(data)
-  if (result !== true) throw new ShieldValidationError(result)
+/** The presence a page sent for its member `id`, `null` for none. */
+type PagePresence = {
+  stub: RoomStub | RoomParticipantStub
+  id: string
+  presence: string | null
+  shield: ValueShield
 }
 
-/** The presence a page sent for its member `id`, `null` for none. */
-type PagePresence = { writes: RoomWrites; id: string; presence: string | null; shield: ShieldValidator | undefined }
-
-/** Whether the presence shield and then the app's rule admit a page's presence; one no
- *  client library sends ends the page's wire. */
-function admitsPresence({ writes, id, presence, shield }: PagePresence): boolean {
-  if (presence === null) return true
+function readPagePresence({ stub, id, presence, shield }: PagePresence): string | null | undefined {
+  if (presence === null) return null
   const state = parsePeerText(presence)
   if (!isRecord(state)) throw new ProtocolViolationError('malformed Room presence')
-  if (shield !== undefined && shield(state) !== true) return false
-  return writes.allowsPresence(id, state)
+  const read = shield.read('presence', state)
+  if (!read || !stub.allowsPresence(id, read.value)) return undefined
+  if (read.value === state) return presence
+  return stringify(read.value)
 }

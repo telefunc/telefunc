@@ -7,9 +7,10 @@ import { parseResponse } from '../../wire-protocol/values/client/response/parse.
 import type { ReviverType, TypeContract, ClientReviverContext } from '../../wire-protocol/values/types.js'
 import type { LazyResponseTypes } from '../extensions.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER } from '../../wire-protocol/wire/requestKind.js'
-import { throwAbortError, throwBugError } from './errors.js'
+import { makeShieldError, throwAbortError, throwBugError } from './errors.js'
 import { getConnectionOptions } from './getConnectionOptions.js'
-import { ShieldValidationError } from '../../shared/ShieldValidationError.js'
+import type { ShieldIssue } from '../../shared/ShieldValidationError.js'
+import { formatTelefuncId } from '../../shared/TelefuncId.js'
 import type { CloseHandler } from '../close.js'
 import type { CallAbort } from './CallAbort.js'
 import { ConnectionError } from '../ConnectionError.js'
@@ -20,14 +21,19 @@ import {
   STATUS_CODE_SUCCESS,
   STATUS_CODE_THROW_ABORT,
   STATUS_CODE_MALFORMED_REQUEST,
+  STATUS_CODE_TOO_LARGE,
   STATUS_CODE_INTERNAL_SERVER_ERROR,
   STATUS_CODE_SHIELD_VALIDATION_ERROR,
   STATUS_BODY_MALFORMED_REQUEST,
+  STATUS_BODY_TOO_LARGE,
   STATUS_BODY_INTERNAL_SERVER_ERROR,
   STATUS_BODY_SHIELD_VALIDATION_ERROR,
 } from '../../shared/constants.js'
 
 const method = 'POST'
+
+/** What a proxy answers while it can't reach the server, such as during a restart. */
+const STATUS_CODES_SERVER_AWAY = new Set([502, 503, 504])
 
 async function makeHttpRequest(callContext: {
   telefuncUrl: string
@@ -43,6 +49,7 @@ async function makeHttpRequest(callContext: {
   usesChannels: boolean
   extensionResponseTypes: ReviverType<TypeContract, ClientReviverContext>[]
   extensionLazyResponseTypes: LazyResponseTypes[]
+  callAgain: ClientReviverContext['callAgain']
   connectionKey?: string
   channelIdleTimeout?: number
 }): Promise<unknown> {
@@ -92,16 +99,15 @@ async function makeHttpRequest(callContext: {
     assert('abort' in parsed)
     throwAbortError(callContext.telefunctionName, callContext.telefuncFilePath, (parsed as { ret: unknown }).ret)
   } else if (statusCode === STATUS_CODE_INTERNAL_SERVER_ERROR) {
-    const errMsg = await getErrMsg(STATUS_BODY_INTERNAL_SERVER_ERROR, response, callContext)
-    throwBugError(errMsg)
+    const body = await response.text()
+    assertUsage(body === STATUS_BODY_INTERNAL_SERVER_ERROR, wrongInstallation({ method, callContext }))
+    throwBugError()
   } else if (statusCode === STATUS_CODE_SHIELD_VALIDATION_ERROR) {
-    const errMsg = await getErrMsg(
-      STATUS_BODY_SHIELD_VALIDATION_ERROR,
-      response,
-      callContext,
-      ' (if enabled: https://telefunc.com/log)',
-    )
-    throw new ShieldValidationError(errMsg)
+    const issues = parseShieldIssues(await response.text())
+    assertUsage(issues, wrongInstallation({ method, callContext }))
+    throw makeShieldError(issues)
+  } else if (STATUS_CODES_SERVER_AWAY.has(statusCode)) {
+    throw new ConnectionError()
   } else if (statusCode === STATUS_CODE_MALFORMED_REQUEST) {
     const responseBody = await response.text()
     assertUsage(responseBody === STATUS_BODY_MALFORMED_REQUEST, wrongInstallation({ method, callContext }))
@@ -110,6 +116,19 @@ async function makeHttpRequest(callContext: {
     assert(false)
     */
     assertUsage(false, 'Try again. You may need to reload the page. (The client and server are out of sync.)')
+  } else if (statusCode === STATUS_CODE_TOO_LARGE) {
+    const responseBody = await response.text().catch(() => '')
+    // The server never runs the call, so nothing would read the streams it was passed.
+    callContext.abort.controller.abort()
+    const call = formatTelefuncId(callContext)
+    assertUsage(
+      responseBody.startsWith(STATUS_BODY_TOO_LARGE),
+      `Send less data to ${call}, or raise the limit of what is in front of Telefunc: it answered 413`,
+    )
+    assertUsage(
+      false,
+      `Send less data to ${call}, or raise config.maxPayloadSize (${responseBody}), see https://telefunc.com/maxPayloadSize`,
+    )
   } else {
     assertUsage(
       statusCode !== 404,
@@ -152,13 +171,11 @@ function wrongInstallation({
   return msg.join('')
 }
 
-async function getErrMsg(
-  errMsg: typeof STATUS_BODY_INTERNAL_SERVER_ERROR | typeof STATUS_BODY_SHIELD_VALIDATION_ERROR,
-  response: Response,
-  callContext: { telefuncUrl: string },
-  errMsgAddendum: ' (if enabled: https://telefunc.com/log)' | '' = '',
-) {
-  const responseBody = await response.text()
-  assertUsage(responseBody === errMsg, wrongInstallation({ method, callContext }))
-  return `${errMsg} — see server logs${errMsgAddendum}` as const
+function parseShieldIssues(body: string): ShieldIssue[] | null {
+  if (body === STATUS_BODY_SHIELD_VALIDATION_ERROR) return []
+  try {
+    const { error, issues }: { error: string; issues: ShieldIssue[] } = JSON.parse(body)
+    if (error === STATUS_BODY_SHIELD_VALIDATION_ERROR) return issues
+  } catch {}
+  return null
 }

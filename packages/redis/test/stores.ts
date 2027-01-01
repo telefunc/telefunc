@@ -28,7 +28,7 @@ import { BackendError } from 'telefunc'
 import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import { installRedis } from '../src/index.js'
-import { RedisConnection } from '../src/RedisConnection.js'
+import { RedisConnection } from '../src/connection/RedisConnection.js'
 import { docker, RUN_LABEL, removeInBackground, runs, STORES, type Store } from './docker.js'
 import { forwarder, pointNowhere, type Forwarder } from './forwarder.js'
 
@@ -254,6 +254,5 @@ async function oversizeJoin({ room, admin, subscribers }: OversizeJoinRow) {
 
 function told(error: unknown) {
   if (!(error instanceof Error)) return { value: typeof error }
-  if (!('outcome' in error)) return { name: error.name, outcome: 'none' }
-  return { name: error.name, outcome: String(error.outcome) }
+  return { name: error.name }
 }

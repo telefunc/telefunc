@@ -1,9 +1,11 @@
 export { getOrCreate }
 
-function getOrCreate<Key, Value>(map: Map<Key, Value>, key: Key, create: () => Value): Value {
-  const existing = map.get(key)
+type Store<Key, Value> = { get(key: Key): Value | undefined; set(key: Key, value: Value): unknown }
+
+function getOrCreate<Key, Value>(store: Store<Key, Value>, key: Key, create: () => Value): Value {
+  const existing = store.get(key)
   if (existing !== undefined) return existing
   const value = create()
-  map.set(key, value)
+  store.set(key, value)
   return value
 }

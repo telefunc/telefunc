@@ -1,24 +1,29 @@
 export { Telefunc }
 
-import crossws from 'crossws/adapters/node'
+// The default export throws on Bun and Deno, whose `node:http` it works with too.
+import { _nodeAdapter, type NodeAdapter } from 'crossws/adapters/node'
+import { subscribe } from 'node:diagnostics_channel'
 import { TLSSocket } from 'node:tls'
-import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
+import { nodeAdapter, serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
+import { getMaxFrameBytes } from '../node/server/serverConfig.js'
 import { getTelefuncChannelOptions } from '../wire-protocol/channel/server/ws.js'
 import { getGlobalObject } from '../utils/getGlobalObject.js'
 import { readRequestUrl } from '../utils/readRequestUrl.js'
-import { isTelefuncWebSocketUrl } from '../wire-protocol/wire/requestKind.js'
+import {
+  REQUEST_KIND_HEADER,
+  isTelefuncHttpRequest,
+  isTelefuncWebSocketUrl,
+} from '../wire-protocol/wire/requestKind.js'
 import { normalizeHeaders } from '../utils/createNodeHttpRequest.js'
 import { assert, assertUsage } from '../utils/assert.js'
-import {
-  rejectUnclaimedUpgrade,
-  upgradeOthersOnlyForTheirListeners,
-  type HttpServer,
-} from '../workarounds/nodeShouldUpgradeCallback.js'
+import { handleTelefuncUpgrades, type HttpServer } from '../workarounds/nodeShouldUpgradeCallback.js'
 import { normalizeCrosswsUpgradeUrl } from '../workarounds/crosswsNode.js'
-import { prepareWebSocketUpgrade, isTelefuncRequest, toResponse } from './shared.js'
-import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http'
+import { refuseUpgrade } from './refuseUpgrade.js'
+import { acceptsWebSocket, isTelefuncRequest, toResponse } from './shared.js'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { Duplex } from 'node:stream'
 import type { Peer } from 'crossws'
 
@@ -57,10 +62,14 @@ type TelefuncOptions<T extends Telefunctions<T>> = {
   client?: Client<NoInfer<T>>
 }
 
-const globalObject = getGlobalObject('serve/node.ts', {
-  registeredServers: new WeakSet<HttpServer>(),
-  sockets: new WeakMap<Request, Duplex>(),
-  ws: undefined as ReturnType<typeof crossws> | undefined,
+const globalObject = getGlobalObject<{
+  registeredServers: WeakSet<HttpServer>
+  candidates: Set<HttpServer>
+  sockets: WeakMap<Request, Duplex>
+  ws?: { adapter: NodeAdapter; maxPayload: number }
+}>('serve/node.ts', () => {
+  installWebSocketOnFirstCall()
+  return { registeredServers: new WeakSet(), candidates: new Set(), sockets: new WeakMap() }
 })
 
 interface Telefunc<
@@ -94,12 +103,47 @@ function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends
     }
 
     const { req, res, context } = input
-    const server = (req.socket as NodeRequest['socket'] & { server?: HttpServer }).server
-    if (server) installWebSocket(server)
     return serveNode(req, res, { context, telefunctions })
   }
 
   return { installWebSocket, serve }
+}
+
+// A framework creates the server without handing it to the app, so the first call shows which server it is.
+function installWebSocketOnFirstCall(): void {
+  // A proxy sees the same calls, but never answers one.
+  nodeAdapter.onFirstCall = () => {
+    nodeAdapter.onFirstCall = undefined
+    globalObject.candidates.forEach(installWebSocket)
+    globalObject.candidates.clear()
+  }
+  const onHttp1 = (message: unknown) => {
+    const { request, server } = message as { request: IncomingMessage; server: HttpServer }
+    installWebSocketOnCall(server, request.method, request.url, request.headers)
+  }
+  subscribe('http.server.request.start', onHttp1)
+  // Next.js loads this module only once the first call has started.
+  subscribe('http.server.response.finish', onHttp1)
+  subscribe('http2.server.stream.start', (message) => {
+    const { stream, headers } = message as { stream: ServerHttp2Stream; headers: IncomingHttpHeaders }
+    const { server } = stream.session as ServerHttp2Session
+    installWebSocketOnCall(server, headers[':method'], headers[':path'], headers)
+  })
+}
+
+function installWebSocketOnCall(server: HttpServer, method = '', url = '', headers: IncomingHttpHeaders): void {
+  if (globalObject.registeredServers.has(server)) return
+  if (method !== 'POST' && !url.includes('?')) return
+  const isCall = isTelefuncHttpRequest(url, REQUEST_KIND_HEADER in headers)
+  if (isCall && nodeAdapter.onFirstCall) {
+    const { candidates } = globalObject
+    if (candidates.has(server)) return
+    candidates.add(server)
+    server.once('close', () => candidates.delete(server))
+    return
+  }
+  // A page can reconnect after a restart before the first call.
+  if (isCall || isTelefuncWebSocketUrl(url)) installWebSocket(server)
 }
 
 function installWebSocket(server: HttpServerOrWrapper): void {
@@ -109,37 +153,32 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     'installWebSocket() received an unsupported server object. Pass a Node.js `http.Server` or a srvx-compatible wrapper.',
   )
   if (globalObject.registeredServers.has(httpServer)) return
-  const ws = (globalObject.ws ??= crossws(
-    getTelefuncChannelOptions({
-      upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),
-      send: sendInTaskWrite,
-    }),
-  ))
-  const onUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const channelOptions = getTelefuncChannelOptions({
+    upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),
+    send: sendInTaskWrite,
+  })
+  handleTelefuncUpgrades(httpServer, (req, socket, head) => {
     const url = readRequestUrl(req.url ?? '')
-    if (!url || !isTelefuncWebSocketUrl(url.href)) {
-      rejectUnclaimedUpgrade(httpServer, socket)
-      return
-    }
-    // Node removed its own 'error' listener before emitting 'upgrade': a client reset during the wait would crash.
-    const onError = () => socket.destroy()
-    socket.on('error', onError)
-    const refusal = await prepareWebSocketUpgrade()
-    if (refusal !== null) {
-      socket.once('finish', socket.destroy)
-      socket.end(`HTTP/1.1 ${refusal} ${STATUS_CODES[refusal]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
-      return
-    }
-    socket.off('error', onError)
+    assert(url)
+    if (!acceptsWebSocket()) return refuseUpgrade(socket, '400 Bad Request')
     if (req.socket instanceof TLSSocket) url.protocol = 'https:'
     const request = new Request(url, { headers: normalizeHeaders(req.headers) })
     globalObject.sockets.set(request, socket)
     normalizeCrosswsUpgradeUrl(req, url)
-    void ws.handleUpgrade(req, socket, head, request)
-  }
-  httpServer.on('upgrade', onUpgrade)
-  upgradeOthersOnlyForTheirListeners(httpServer, onUpgrade, (req) => isTelefuncWebSocketUrl(req.url ?? ''))
+    void getWebSocketAdapter(channelOptions).handleUpgrade(req, socket, head, request)
+  })
   globalObject.registeredServers.add(httpServer)
+}
+
+/** The adapter whose `ws` server closes a socket on a message over `config.maxPayloadSize` before reading it. Got at each
+ *  upgrade, as the app may set the config after its server started. */
+function getWebSocketAdapter(channelOptions: ReturnType<typeof getTelefuncChannelOptions>) {
+  const maxPayload = getMaxFrameBytes()
+  if (globalObject.ws?.maxPayload !== maxPayload) {
+    const adapter = _nodeAdapter({ ...channelOptions, serverOptions: { maxPayload } })
+    globalObject.ws = { adapter, maxPayload }
+  }
+  return globalObject.ws.adapter
 }
 
 /** Sends `frame` in one write with the task's other frames, up to the socket's mark: written alone, each frame costs a

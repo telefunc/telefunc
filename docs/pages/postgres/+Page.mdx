@@ -1,0 +1,78 @@
+import { Link, Tabs } from '@gemstack/docpress'
+import TryRoom from '../../components/TryRoom.mdx'
+
+**Environment**: server.
+
+Use Postgres to share <Link href="/room">rooms</Link>, <Link href="/channel#broadcast">broadcasts</Link>, <Link href="/live">live queries</Link> and <Link href="/yjs">Yjs documents</Link> across servers.
+
+For voice, video or very many messages, use <Link href="/redis">Redis</Link>.
+
+## Install
+
+<Tabs choice={'postgresDrivers'} />
+
+:::Choice{#pg}
+```bash
+npm install @telefunc/postgres pg
+```
+:::
+
+:::Choice{id="Postgres.js"}
+```bash
+npm install @telefunc/postgres postgres
+```
+:::
+
+## Connect to Postgres{#use-postgres-js}
+
+Set `DATABASE_URL` on every server to the same direct address for Postgres 14 or later. Bypass transaction poolers such as Supabase's port 6543 or Neon's `-pooler` address.
+
+Add this to your server entry:
+
+:::Choice{#pg}
+```ts
+// Your server entry
+// Environment: server
+
+import pg from 'pg'
+import { installPostgres } from '@telefunc/postgres'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+installPostgres(pool)
+```
+:::
+
+:::Choice{id="Postgres.js"}
+```ts
+// Your server entry
+// Environment: server
+
+import postgres from 'postgres'
+import { installPostgres } from '@telefunc/postgres'
+
+const url = process.env.DATABASE_URL
+if (!url) throw new Error('Set DATABASE_URL')
+const sql = postgres(url)
+installPostgres(sql)
+```
+:::
+
+Telefunc creates its tables in the `telefunc` schema.
+
+- **In Postgres:** allow up to five more connections per server, in addition to your pool.
+- **In your load balancer:** enable <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>.
+
+## Errors
+
+Room calls and reliable broadcasts wait up to <Link href="/broadcast-config">`reconnectTimeout`</Link> for Postgres to come back. Then they reject with a `BackendError`, with the <Link href="/redis#errors">same codes as with Redis</Link>.
+
+If Postgres crashes, up to about 0.6 seconds of the latest messages and room changes can be lost. Your own tables stay as durable as before.
+
+## Try it
+
+<TryRoom />
+
+## See also
+
+- <Link href="/stream/scale" />
+- <Link href="/channel#delivery" />

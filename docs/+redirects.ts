@@ -1,17 +1,45 @@
 export { redirects }
 
-import type { Config } from 'vike/types'
 import type { HeadingsURL } from './headings'
-import { checkType } from './utils/checkType'
 
-// Use TypeScript to check whether redirect targets point to an existing page
-type RemoveHash<T extends string> = T extends `${infer Path}#${string}` ? Path : T
-type RedirectsURL = RemoveHash<(typeof redirects)[keyof typeof redirects]>
-checkType<HeadingsURL>(0 as any as RedirectsURL)
+// A redirect's target must be an existing page
+type Target = HeadingsURL | `${HeadingsURL}#${string}` | `${HeadingsURL}?${string}`
 
 const redirects = {
-  '/remix': '/react-router',
-  '/httpHeaders': '/headers',
+  '/remix': '/start?frameworks=React%20Router',
+  '/next': '/start?frameworks=Next.js',
+  '/angular': '/start?frameworks=Angular',
+  '/server-integration': '/authentication',
+  '/httpHeaders': '/config#headers',
   '/telefunc': '/serve',
   '/server': '/Telefunc',
-} as const satisfies Config['redirects']
+  '/initial-page-data': '/ssr',
+  '/transformer': '/why-telefunc#how-it-works',
+  '/how-it-works': '/why-telefunc#how-it-works',
+  '/RPC': '/schemaless#rpc',
+  '/RPC-vs-GraphQL-REST': '/schemaless',
+  '/event-based': '/best-practices',
+  '/abort-vs-error': '/error-handling#error-flows',
+  '/form-validation': '/validation',
+  '/multiple-clients': '/createClient',
+  '/tanstack-query': '/live#tanstack-query',
+  '/room-config': '/room-methods#timeouts',
+  '/telefuncUrl': '/config#telefuncurl',
+  '/headers': '/config#headers',
+  '/fetch': '/config#fetch',
+  '/maxPayloadSize': '/config#maxpayloadsize',
+  '/shield-config': '/config#shield',
+  '/log': '/config#log',
+  '/disableNamingConvention': '/config#disablenamingconvention',
+  '/root': '/config#on-your-server',
+  '/telefuncFiles': '/start/object',
+  '/vite-plugin': '/start?frameworks=Vite',
+  '/webpack-plugin': '/why-telefunc#what-the-browser-downloads',
+  '/babel-plugin': '/start/object',
+  '/nuxt': '/start?frameworks=Nuxt',
+  '/svelte-kit': '/start?frameworks=SvelteKit',
+  '/react-router': '/start?frameworks=React%20Router',
+  '/vike': '/start?frameworks=Vike',
+  '/install': '/start/object',
+  '/initial-data': '/ssr',
+} satisfies Record<string, Target>

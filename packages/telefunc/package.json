@@ -14,11 +14,11 @@
     "@brillout/import": "^0.2.7",
     "@brillout/json-serializer": "^0.5.27",
     "@brillout/picocolors": "^1.0.31",
-    "@brillout/vite-plugin-server-entry": "^0.7.25",
-    "crossws": "^0.4.17",
-    "es-module-lexer": "^3.0.6",
-    "magic-string": "^1.5.3",
-    "ts-morph": "^29.1.1"
+    "@brillout/vite-plugin-server-entry": "^0.7.26",
+    "crossws": "0.4.17",
+    "magic-string": "^1.5.4",
+    "oxc-parser": "^0.165.1",
+    "typescript": "^7.1.2"
   },
   "modules": "./dist/node/server/index.js",
   "types": "./dist/node/server/index.d.ts",
@@ -114,21 +114,25 @@
     }
   },
   "type": "module",
+  "sideEffects": [
+    "./dist/node/server/index.js",
+    "./dist/client/server.js",
+    "./dist/client/poisen-pills/**"
+  ],
   "devDependencies": {
     "@babel/core": "8.1.9",
     "@babel/parser": "8.1.9",
     "@babel/types": "8.1.8",
-    "@cloudflare/workers-types": "^5.20261223.1",
+    "@cloudflare/workers-types": "^5.20261229.1",
     "@hono/node-server": "^2.2.0",
     "@nuxt/types": "^2.18.1",
     "@types/express": "^5.0.6",
-    "@types/node": "^24.0.4",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
-    "hono": "^5.0.6",
-    "next": "^15.3.4",
+    "hono": "^5.0.7",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-streaming": "^0.4.29",
-    "typescript": "^7.1.2",
     "vite": "^8.4.6"
   },
   "peerDependencies": {

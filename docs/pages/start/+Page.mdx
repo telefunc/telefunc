@@ -1,0 +1,723 @@
+import { Link, Tabs } from '@gemstack/docpress'
+import { NotIn, TodoFolder } from '../../components/TodoFolder'
+import AngularComponent from './component/Angular.mdx'
+import ReactComponent from './component/React.mdx'
+import SolidComponent from './component/Solid.mdx'
+import SvelteComponent from './component/Svelte.mdx'
+import VueComponent from './component/Vue.mdx'
+import AstroComponent from './AstroComponent.mdx'
+import AstroPage from './AstroPage.mdx'
+import NuxtCreate from './NuxtCreate.mdx'
+import AngularObjectComponent from './object/AngularComponent.mdx'
+import AngularRoutes from './object/AngularRoutes.mdx'
+import AngularServer from './object/AngularServer.mdx'
+import ObjectClient from './object/Client.mdx'
+import ObjectFunctions from './object/Functions.mdx'
+import VikeComponent from './VikeComponent.mdx'
+import VikeConfig from './VikeConfig.mdx'
+import VikeCreate from './VikeCreate.mdx'
+import VikePage from './VikePage.mdx'
+import ViteComponent from './ViteComponent.mdx'
+import ViteConfig from './ViteConfig.mdx'
+import ViteCreate from './ViteCreate.mdx'
+import VitePage from './VitePage.mdx'
+
+Write a function for your server, and call it from your component.
+
+Using a separate backend or working without a plugin? See <Link href="/start/object" />.
+
+<Tabs choice={'frameworks'} />
+
+## 1. Create an app{#create-an-app}
+
+Already have one? Go to <Link href="#set-it-up">step 2</Link>.
+
+:::Choice{id="Vike"}
+<VikeCreate />
+:::
+
+:::Choice{id="Nuxt"}
+<NuxtCreate />
+:::
+
+:::Choice{id="Solid"}
+```shell
+npm create solid@latest my-app -- --solid --template basic --ssr --ts --no-devtools
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```shell
+npx @tanstack/cli@latest create my-app --blank -y
+cd my-app
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```shell
+npx sv@latest create my-app --template minimal --types ts --no-add-ons --no-install
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="Astro"}
+```shell
+npm create astro@latest my-app -- --template minimal --yes
+cd my-app
+```
+:::
+
+:::Choice{id="React Router"}
+```shell
+npx create-react-router@latest my-app --yes
+cd my-app
+```
+:::
+
+:::Choice{id="Next.js"}
+```shell
+npx create-next-app@latest my-app --yes
+cd my-app
+```
+:::
+
+:::Choice{id="Angular"}
+```shell
+npx @angular/cli@latest new my-app --ssr --defaults
+cd my-app
+```
+:::
+
+:::Choice{id="Analog"}
+```shell
+npm create analog@latest my-app -- --template latest --skipTailwind true
+cd my-app
+npm install
+```
+:::
+
+:::Choice{id="Vite"}
+<ViteCreate />
+:::
+
+## 2. Add Telefunc{#set-it-up}
+
+:::Choice{id="Next.js"}
+```shell
+npm install telefunc
+```
+
+```ts ts-only
+// next.config.ts
+
+import type { NextConfig } from 'next'
+import withTelefunc from 'telefunc/next' // [!code ++]
+
+const nextConfig: NextConfig = {
+  // Your settings stay here
+}
+
+export default withTelefunc(nextConfig) // [!code ++]
+```
+
+```ts ts-only
+// app/api/telefunc/route.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+async function handler(request: Request) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as GET, handler as POST }
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```shell
+npm install telefunc
+```
+
+```ts
+// vite.config.ts
+
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import react from '@vitejs/plugin-react'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [tanstackStart(), react(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// src/start.ts
+// Environment: server
+
+import { createMiddleware, createStart } from '@tanstack/react-start'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware = createMiddleware().server(async ({ request, next }) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+})
+
+export const startInstance = createStart(() => ({
+  requestMiddleware: [telefuncMiddleware],
+}))
+```
+:::
+
+:::Choice{id="React Router"}
+```shell
+npm install telefunc
+```
+
+```ts
+// vite.config.ts
+
+import { reactRouter } from '@react-router/dev/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [reactRouter(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// app/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import type { Route } from './+types/_telefunc'
+
+const telefunc = new Telefunc()
+
+async function handler({ request }: Route.LoaderArgs | Route.ActionArgs) {
+  const response = await telefunc.serve({ request })
+  return response ?? new Response('Not found', { status: 404 })
+}
+
+export { handler as loader, handler as action }
+```
+
+```ts
+// app/routes.ts
+
+import { type RouteConfig, index, route } from '@react-router/dev/routes'
+
+export default [
+  index('routes/home.tsx'),
+  route('_telefunc', 'routes/_telefunc.ts'), // [!code ++]
+] satisfies RouteConfig
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```shell
+npm install telefunc
+```
+
+```ts
+// vite.config.ts
+
+import { sveltekit } from '@sveltejs/kit/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [sveltekit(), telefunc()], // [!code highlight]
+})
+```
+
+```ts
+// src/hooks.server.ts
+// Environment: server
+
+import type { Handle } from '@sveltejs/kit/hooks'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const response = await telefunc.serve({ request: event.request })
+  return response ?? resolve(event)
+}
+```
+:::
+
+:::Choice{id="Nuxt"}
+```shell
+npm install telefunc
+```
+
+```ts
+// nuxt.config.ts
+
+import { telefunc } from 'telefunc/vite' // [!code ++]
+
+export default defineNuxtConfig({
+  vite: {
+    plugins: [telefunc()], // [!code ++]
+  },
+})
+```
+
+```ts
+// server/routes/_telefunc.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler((event) => {
+  return telefunc.serve({ request: toWebRequest(event) })
+})
+```
+:::
+
+:::Choice{id="Solid"}
+```shell
+npm install telefunc
+```
+
+```ts
+// vite.config.ts
+
+import solid from '@solidjs/vite-plugin'
+import { fileRoutes } from 'filesystem-routing/vite'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [
+    solid({
+      ssr: true,
+      start: { nodeServer: true, middleware: './src/middleware.ts' }, // [!code highlight]
+      extensions: ['.jsx', '.tsx'],
+    }),
+    fileRoutes({ types: true }),
+    telefunc(), // [!code ++]
+  ],
+})
+```
+
+```ts
+// src/middleware.ts
+// Environment: server
+
+import type { StartMiddleware } from '@solidjs/vite-plugin'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+const telefuncMiddleware: StartMiddleware = async ({ request }, next) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+}
+
+export default [telefuncMiddleware]
+```
+:::
+
+:::Choice{id="Astro"}
+```shell
+npm install telefunc @astrojs/node
+```
+
+```js
+// astro.config.mjs
+
+import node from '@astrojs/node'
+import { defineConfig } from 'astro/config'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+
+export default defineConfig({
+  output: 'server',
+  adapter: node({ mode: 'standalone' }),
+  vite: { plugins: [telefunc()] }, // [!code ++]
+})
+```
+
+```ts
+// src/middleware.ts
+// Environment: server
+
+import { defineMiddleware } from 'astro:middleware'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export const onRequest = defineMiddleware(async ({ request }, next) => {
+  const response = await telefunc.serve({ request })
+  return response ?? next()
+})
+```
+:::
+
+:::Choice{id="Vike"}
+```shell
+npm install telefunc hono @vikejs/hono
+```
+
+<VikeConfig />
+
+```ts
+// +server.ts
+// Environment: server
+
+import vike from '@vikejs/hono'
+import { Hono } from 'hono'
+import { Telefunc } from 'telefunc/node'
+
+const app = new Hono()
+const telefunc = new Telefunc()
+
+app.all('/_telefunc', async (c) => {
+  const response = await telefunc.serve({ request: c.req.raw })
+  return response ?? c.notFound()
+})
+vike(app)
+
+export default { fetch: app.fetch }
+```
+:::
+
+:::Choice{id="Angular"}
+```shell
+npm install telefunc zod
+```
+
+No server yet? Run `ng add @angular/ssr` first. Render your pages in the browser:
+
+<AngularRoutes />
+:::
+
+:::Choice{id="Analog"}
+```shell
+npm install telefunc
+```
+
+```ts ts-only
+// vite.config.ts
+
+import analog from '@analogjs/platform'
+import angular from '@analogjs/vite-plugin-angular'
+import nitro from '@analogjs/vite-plugin-nitro'
+import { telefunc } from 'telefunc/vite' // [!code ++]
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [telefunc(), analog(), angular(), nitro()], // [!code highlight]
+})
+```
+
+```ts ts-only
+// src/server/middleware/telefunc.ts
+// Environment: server
+
+import { defineEventHandler } from 'h3'
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default defineEventHandler(async ({ node: { req, res } }) => {
+  const isHandled = await telefunc.serve({ req, res })
+  return isHandled || undefined
+})
+```
+:::
+
+:::Choice{id="Vite"}
+Add Telefunc, and [Nitro](https://nitro.build) to run your server:
+
+```shell
+npm install telefunc nitro
+```
+
+<ViteConfig />
+
+```ts
+// server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+
+const telefunc = new Telefunc()
+
+export default {
+  fetch: (request: Request) => telefunc.serve({ request }),
+}
+```
+:::
+
+## 3. Write a function for your server{#your-first-function}
+
+Create it in <TodoFolder />.
+
+<NotIn framework="Angular">
+
+```ts ts-only
+// TodoList.telefunc.ts
+// Environment: server
+
+const todos = [{ id: 1, text: 'Buy milk' }]
+
+export async function onLoad() {
+  return todos
+}
+
+export async function onNewTodo(text: string) {
+  todos.push({ id: todos.length + 1, text })
+  return todos
+}
+```
+
+</NotIn>
+
+:::Choice{id="Angular"}
+<ObjectFunctions />
+
+<AngularServer />
+:::
+
+## 4. Call it from your component{#3-call-it-from-your-component}
+
+:::Choice{id="Angular"}
+Create a client next to your functions:
+
+<ObjectClient />
+:::
+
+Create the component next to it:
+
+:::Choice{id="Vike"}
+<VikeComponent />
+:::
+
+:::Choice{id="Nuxt"}
+<VueComponent />
+:::
+
+:::Choice{id="Solid"}
+<SolidComponent />
+:::
+
+:::Choice{id="TanStack Start"}
+<ReactComponent />
+:::
+
+:::Choice{id="SvelteKit"}
+<SvelteComponent />
+:::
+
+:::Choice{id="Astro"}
+<AstroComponent />
+:::
+
+:::Choice{id="React Router"}
+<ReactComponent />
+:::
+
+:::Choice{id="Next.js"}
+<ReactComponent />
+:::
+
+:::Choice{id="Vite"}
+<ViteComponent />
+:::
+
+:::Choice{id="Angular"}
+<AngularObjectComponent />
+:::
+
+:::Choice{id="Analog"}
+<AngularComponent />
+:::
+
+Both functions run on your server. They're called *telefunctions*.
+
+## 5. Try it{#4-try-it}
+
+Replace the starter page with your list:
+
+:::Choice{id="Vike"}
+<VikePage />
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Nuxt"}
+```html
+<!-- app/app.vue -->
+
+<script setup>
+import TodoList from './TodoList.vue'
+</script>
+
+<template>
+  <TodoList />
+</template>
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Solid"}
+```tsx
+// src/routes/index.tsx
+
+import TodoList from '../TodoList'
+
+export default function Home() {
+  return <TodoList />
+}
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="TanStack Start"}
+```tsx
+// src/routes/index.tsx
+
+import { createFileRoute } from '@tanstack/react-router'
+import TodoList from '../TodoList'
+
+export const Route = createFileRoute('/')({ component: TodoList })
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="SvelteKit"}
+```html
+<!-- src/routes/+page.svelte -->
+
+<script>
+import TodoList from '../TodoList.svelte'
+</script>
+
+<TodoList />
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Astro"}
+<AstroPage />
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="React Router"}
+```tsx
+// app/routes/home.tsx
+
+import TodoList from '../TodoList'
+
+export default function Home() {
+  return <TodoList />
+}
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Next.js"}
+```tsx
+// app/page.tsx
+
+import TodoList from './TodoList'
+
+export default function Page() {
+  return <TodoList />
+}
+```
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Vite"}
+<VitePage />
+
+```shell
+npm run dev
+```
+:::
+
+:::Choice{id="Angular"}
+```ts ts-only
+// src/app/app.ts
+
+import { Component } from '@angular/core'
+import { TodoList } from './TodoList'
+
+@Component({
+  selector: 'app-root',
+  imports: [TodoList],
+  template: '<todo-list />',
+})
+export class App {}
+```
+
+```shell
+npm start
+```
+:::
+
+:::Choice{id="Analog"}
+```ts ts-only
+// src/app/pages/index.page.ts
+
+import { Component } from '@angular/core'
+import { TodoList } from '../TodoList'
+
+@Component({
+  imports: [TodoList],
+  // Loads the list in the browser
+  template: '@defer { <todo-list /> }',
+})
+export default class HomePage {}
+```
+
+```shell
+npm run dev
+```
+:::
+
+Open your app, add a to-do and reload the page. It's still there.
+
+:::Choice{id="Angular"}
+The next guides write functions in `.telefunc.ts` files. Yours go into `telefunctions`, and you <Link href="/start/object#guides">call them with `api`</Link>.
+:::
+
+Next, <Link href="/database">keep the to-dos in a database</Link>.

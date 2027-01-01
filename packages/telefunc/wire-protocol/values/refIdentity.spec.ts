@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import { stringify } from '@brillout/json-serializer/stringify'
 import { parse } from '@brillout/json-serializer/parse'
+import { ValueShield } from '../../node/server/shield/ValueShield.js'
 import { createStreamingReplacer } from './server/response/registry.js'
 import { createStreamingReviver } from './client/response/registry.js'
 import { ServerChannel } from '../channel/server/ServerChannel.js'
@@ -10,7 +11,7 @@ import { ServerBroadcastEnd } from '../channel/server/ServerBroadcastEnd.js'
 import { wrapProxy } from '../../utils/wrapProxy.js'
 import { serializeTelefunctionResult } from '../../node/server/runTelefunc/serializeTelefunctionResult.js'
 import { parseHttpRequest } from '../../node/server/runTelefunc/parseHttpRequest.js'
-import { createRequestContext } from '../../node/server/context/requestContext.js'
+import { RequestContext } from '../../node/server/context/requestContext.js'
 import { parseResponse } from './client/response/parse.js'
 import { Session } from '../channel/client/Session.js'
 import { CallAbort } from '../../client/remoteTelefunctionCall/CallAbort.js'
@@ -55,6 +56,9 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
     registerChannel(channel) {
       registeredChannels.push(channel)
     },
+    serializeAnswer() {
+      throw new Error('Unexpected answer')
+    },
     createBroadcastChannel() {
       const end = new ServerBroadcastEnd()
       context.registerChannel(end)
@@ -65,21 +69,17 @@ function createServerHarness(extensionTypes: ReplacerType<TypeContract, ServerRe
       producers.push({ createProducer, index })
       return { metadata: { __index: index }, close() {}, abort() {} }
     },
-    validators: new Map(),
-    shieldCtx: {
-      telefunctionName: 'onLoad',
-      telefuncFilePath: '/load.telefunc.ts',
-      shieldErrors: { dev: false, prod: false },
-    },
+    shield: new ValueShield({ telefunctionName: 'onLoad', telefuncFilePath: '/load.telefunc.ts' }),
     responseState: (_key, init) => init(),
     page: 'page',
-    maxFrameBytes: undefined,
+    maxFrameBytes: 1024 * 1024,
+    isRoot: false,
   }
-  const replacer = createStreamingReplacer(
-    () => context,
-    (replaced) => lifecycles.push(replaced),
-    extensionTypes,
-  )
+  const serialized = {
+    contextFor: () => context,
+    onReplaced: (replaced: Lifecycle) => void lifecycles.push(replaced),
+  }
+  const replacer = createStreamingReplacer(serialized, extensionTypes)
   function serialize(value: unknown): string {
     return stringify(value, { forbidReactElements: true, replacer })
   }
@@ -104,6 +104,7 @@ function createClientHarness(extensionTypes: ReviverType<TypeContract, ClientRev
     receiveStream() {
       throw new Error('registry-level harness does not stream')
     },
+    callAgain: () => Promise.reject(new Error('Unexpected call again')),
   }
   const reviver = createStreamingReviver(
     context,
@@ -443,7 +444,7 @@ async function roundTrip(
     config.extensions.push({ name: extensionName, responseTypes: opts.serverExtensions })
   }
   try {
-    const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+    const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
     const result = serializeTelefunctionResult({
       telefunctionReturn,
       telefunctionName: 'testFn',
@@ -453,9 +454,6 @@ async function roundTrip(
       requestContext,
       streamTransport: STREAM_TRANSPORT.BINARY_INLINE,
       useNodeStream: false,
-      serverConfig: {
-        log: { shieldErrors: { dev: false, prod: false } },
-      },
     })
     const response =
       result.type === 'text'
@@ -471,8 +469,10 @@ async function roundTrip(
         ...id,
         abort,
         requestCloseHandlers: [],
+        usesChannels: false,
         extensionResponseTypes: opts.clientExtensions ?? [],
         extensionLazyResponseTypes: [],
+        callAgain: () => Promise.reject(new Error('Unexpected call again')),
       },
       {
         transports: ['sse'],
@@ -662,7 +662,7 @@ describe('extension wire types registered while a telefunc module loads', () => 
       body,
       headers: { 'x-telefunc-request': 'txt' },
     })
-    const requestContext = createRequestContext(request)
+    const requestContext = new RequestContext(request)
 
     const parsed = await parseHttpRequest({
       request,
@@ -677,9 +677,9 @@ describe('extension wire types registered while a telefunc module loads', () => 
     // Registration happens after routing/parse — exactly the window the target module loads in.
     registerExtension()
     try {
-      const resolved = parsed.resolveRequest((() => undefined) as never)
+      const resolved = parsed.parseArguments()
       expect(resolved.isMalformedRequest).toBe(false)
-      if (resolved.isMalformedRequest) throw new Error('expected a resolved request')
+      if (resolved.isMalformedRequest) throw new Error('expected a parsed call')
 
       expect(resolved.telefunctionArgs[0]).toEqual({ revived: 'request-mark' })
       expect(resolved.telefunctionArgs[1]).toBe(ordinaryPrefixedString)
@@ -689,11 +689,10 @@ describe('extension wire types registered while a telefunc module loads', () => 
     }
   })
 
-  test('serializes response values with responseTypes registered after the request config snapshot', () => {
-    const requestStartConfig = getServerConfig()
+  test('serializes response values with responseTypes registered after the request started', () => {
     registerExtension()
     try {
-      const requestContext = createRequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
+      const requestContext = new RequestContext(new Request('http://localhost/_telefunc', { method: 'POST' }))
 
       const result = serializeTelefunctionResult({
         telefunctionReturn: { __lateResponse: true, mark: 'response-mark' },
@@ -704,7 +703,6 @@ describe('extension wire types registered while a telefunc module loads', () => 
         requestContext,
         streamTransport: STREAM_TRANSPORT.BINARY_INLINE,
         useNodeStream: false,
-        serverConfig: requestStartConfig,
       })
 
       expect(result.type).toBe('text')
