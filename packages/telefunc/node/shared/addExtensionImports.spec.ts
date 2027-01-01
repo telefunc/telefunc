@@ -3,6 +3,7 @@ import { expect, describe, it } from 'vitest'
 
 const id = '/root/pages/index.js'
 const extensions = {
+  names: ['@telefunc/a', '@telefunc/b'],
   client: ['@telefunc/a/client', '@telefunc/b/client'],
   server: ['@telefunc/a/server'],
   packageDirs: ['/root/node_modules/@telefunc/a', '/repo/packages/b'],

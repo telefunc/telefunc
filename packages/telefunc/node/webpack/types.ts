@@ -14,6 +14,7 @@ type Loader = (Webpack | Turbopack) & {
   getOptions: () => { isServerSide?: boolean; shield?: typeof config.shield }
   async: () => (err: Error | null, content?: string, sourceMap?: SourceMap) => void
   addDependency: (file: string) => void
+  getResolve: (options: { dependencyType: 'esm' }) => (directory: string, request: string) => Promise<string>
 }
 
 type SourceMap = { mappings: string }

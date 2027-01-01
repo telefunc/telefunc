@@ -39,6 +39,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rxjs": "^7.8.2",
+    "srvx": "^1.0.10",
     "tailwindcss": "^4.3.5",
     "telefunc": "0.4.2",
     "typescript": "^7.1.2",
