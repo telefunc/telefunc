@@ -125,6 +125,10 @@ const config: Config = {
       choices: ['Postgres', 'SQLite', 'Cloudflare D1'],
       default: 'Postgres',
     },
+    queries: {
+      choices: ['Live query', 'Regular query'],
+      default: 'Live query',
+    },
     schemas: {
       choices: ['Zod', 'Valibot', 'ArkType'],
       default: 'Zod',
