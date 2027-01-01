@@ -4,7 +4,7 @@ import { Link } from '@gemstack/docpress'
 
 To open your first room, follow the <Link href="/room">Rooms guide</Link>.
 
-## `Room.*`
+## `Room.*`{#room-static}
 
 Server-side. As `room`, pass a room or its ID. `Room.allow()` and `Room.host()` need the room itself.
 
@@ -24,19 +24,19 @@ If your server loses its connection to the store, room calls wait up to <Link hr
 | `Room.publish(room, message)` | Send to everyone: `room.subscribe()` gets it with `info.from` `null`. Resolves to `{ seq, timestamp }`. |
 | `Room.send(room, target, message)` | Send to one participant (`{ id }`) or all participants with that identity (`{ identity }`). |
 | `Room.removeParticipant(room, target)` | Remove one participant (`{ id, reason? }`) or all participants with that identity (`{ identity, reason? }`). |
-| `Room.close(room)` | Close a room. |
+| `Room.close(room)` | Save its <Link href="/yjs#close-a-document">documents</Link> and close the room for everyone. |
 
 `options` holds the room's `meta` and its <Link href="#timeouts">timeouts</Link>.
 
 When you send to one participant, you get a `{ seq, timestamp }` receipt. Sending to an identity returns a list of receipts, one per participant reached.
 
-## `room`
+## `room`{#room}
 
 | Method | Description |
 |---|---|
-| `join({ meta?, selfDelivery? }?)` | Join; returns your participant. |
+| `join({ meta?, selfDelivery? }?)` | Returns your participant. Set `selfDelivery: false` to skip your own publishes. |
 | `join({ meta?, selfDelivery?, identity?, hidden?, unique? })` | Server-side: join with a user id, or as a hidden participant. If a participant already has the `identity`, `unique: 'reject'` returns `null`, and `unique: 'replace'` removes them. |
-| `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`; `cb` gets the new snapshot. |
+| `snapshot()` / `onChange(cb)` | Read or follow `{ id, meta, count, isClosed, isConnected, participants }`. The callback gets the new snapshot. |
 | `onPresence(cb)` | Receive the current list of `{ participant, state }` and its changes while the room is open. |
 | `getParticipants()` | The participants. |
 | `getParticipant(id)` | One participant, or `null`. |
@@ -48,6 +48,8 @@ When you send to one participant, you get a `{ seq, timestamp }` receipt. Sendin
 | `onEmpty(cb)` | Call `cb()` when the last participant leaves. |
 | `onClose(cb)` | Call `cb(err)` when the room closes or the page's view ends. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | The page lost its connection or got it back. |
+
+To stop listening, call the function you get back. To remove several listeners together, pass `{ signal: controller.signal }` after each callback and call `controller.abort()`.
 
 Both subscription callbacks receive `(data, info)`. The `info` includes `seq`, `timestamp`, `from`, and, on a track, `track` and `meta`. A message from `Room.publish()` has `from: null`.
 
@@ -66,13 +68,15 @@ The room stays current in the browser while connected. On the server, it stays c
 | `publish(message, { track?, lossy?, retain? }?)` | Send to everyone. With `lossy: true`, name a track. |
 | `publishBinary(data, { track?, meta?, retain?, lossy? }?)` | Send binary to everyone. Without `track`, on the track `'main'`. |
 | `send(to, message, { ack? }?)` | Send to a participant or its ID. Resolves to `{ seq, timestamp }` or, with `ack: true`, its reply. |
-| `listen(cb)` | Receive private messages: `cb(message, { from })`; return a value to reply. |
+| `listen(cb)` | Receive private messages with `cb(message, { from })`. Return a value to reply or `undefined` to listen without replying. |
 | `setMeta(meta)` / `updateMeta(meta)` | Replace / update your `meta`. |
-| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second; `setPresence(null)` clears it. |
+| `setPresence(state)` / `updatePresence(state)` | Replace / update your presence, sent up to about 30 times per second. Use `setPresence(null)` to clear it. |
 | `onChange(cb)` | Your `meta`, `isConnected` or `demand` changed. Synchronous changes are reported together. |
 | `leave()` | Wait for messages already on their way, then leave. To check that your last message went through, await `publish()` first. |
 | `onLeave(cb)` | Call `cb(err)` when you leave. See <Link href="#room">the room callbacks</Link>. |
 | `onDisconnect(cb)` / `onReconnect(cb)` | Your connection to the room dropped / is back. |
+
+Use `undefined` in `updateMeta()` or `updatePresence()` to remove an optional field.
 
 Properties: `id`, `meta`, `identity`, `selfDelivery`, `presence`, `isConnected` and `demand`.
 
@@ -90,7 +94,9 @@ Properties: `id`, `meta`, `identity`, `joinedAt` (Unix epoch milliseconds), `isC
 
 ## `Room.allow()` permissions
 
-Each permission is `true`, or the function below, which returns `true` to allow the call. If it returns `false`, that one call rejects with `RoomError` code `NOT_ALLOWED`. If it throws <Link href="/Abort#close-everything">`Abort(value)`</Link>, the call rejects with that `Abort` and everything the telefunction returned to that page closes.
+Permissions apply to the page. Your server can act without them. Allow an action with `true` or a function that returns `true`.
+
+Returning `false` rejects that call with `RoomError` code `NOT_ALLOWED`, except for presence. Throwing <Link href="/Abort#close-everything">`Abort(value)`</Link> closes everything the telefunction returned to that page.
 
 | Permission | Description |
 |---|---|
@@ -100,9 +106,11 @@ Each permission is `true`, or the function below, which returns `true` to allow 
 | `meta(from, meta)` | A join with nonempty `meta`, `me.setMeta()` or `me.updateMeta()`. You get the whole new value. The old one is `from.meta`, or `null` on join. |
 | `presence(from, presence)` | `me.setPresence()` and `me.updatePresence()`. Can't be async. A refused presence doesn't throw: others keep seeing the last one. |
 
-A page needs `join` and `meta` to join with metadata. Include every required field. Use `undefined` with `updateMeta()` to remove an optional field.
+A page needs `join` and `meta` to join with metadata. Include every required field. Use the server-set `identity` for permission checks.
 
 Listening, replying to a private message, clearing your presence and leaving need no permission.
+
+> In a listener on the server, use the values you got from <Link href="/getContext">`getContext()`</Link> in your telefunction.
 
 The hooks run for your server's participants too:
 
@@ -119,8 +127,8 @@ These work with `me.publish()` and `me.publishBinary()`:
 | Option | What it does |
 |---|---|
 | `track: 'ship'` | Sends on a named track. People get it by subscribing with the same `{ track }`. |
-| `lossy: true` | Someone who falls behind skips to the newest message. Needs a `track`. |
-| `retain: true` | Also sends the message to people who subscribe later. The room keeps the last one without a track, and the last one of each participant on each track, for as long as they're in the room. |
+| `lossy: true` | Someone who falls behind skips to the newest message. Name a track for `publish()`. When a message is skipped, `info.seq` jumps. |
+| `retain: true` | Also sends the message to people who subscribe later. The room keeps the last retained message without a track, and one per participant per track while they stay in the room. |
 
 To record or encode something only while someone is watching, read `me.demand`:
 
@@ -133,15 +141,20 @@ updateCamera()
 me.onChange(updateCamera)
 ```
 
-Each entry has the `track`, its `watchers`, and a `watcherCount` that includes people who watch without having joined.
+Each entry has the `track`, its `watchers`, and a `watcherCount` that includes people who watch without having joined. The array stays the same until its contents change.
 
 ## Load messages without a gap{#tail}
 
-A message can arrive while your telefunction is still loading the history. With `tail: true`, the room keeps it until the page subscribes, for up to a minute and within <Link href="/channel-config">`maxMemory`</Link>, unless it was sent on a named track:
+With `tail: true`, the room holds messages sent without a track while your telefunction <Link href="/room#keep-the-chat-history">loads the history</Link>.
 
 ```ts
-const room = await Room.getOrCreate('lobby', { tail: true })
+// Chat.telefunc.ts
+// Environment: server
+
+const room = await Room.getOrCreate('general', { tail: true })
 ```
+
+Return the room within 60 seconds. The page then has another 60 seconds to call `room.subscribe()`. If the <Link href="/channel-config">channel memory limits</Link> (`maxMemory` and `maxChannelMemory`) are reached, the room drops the oldest messages first and logs it.
 
 ## Timeouts
 
@@ -159,7 +172,7 @@ roomConfig.departureTimeout = 20_000 // After the last participant left (ms, def
 
 To change it for one room, pass `emptyTimeout` or `departureTimeout` to `Room.create()` or `Room.getOrCreate()`. With both set to `Infinity`, the room stays open until you call `Room.close()`.
 
-## `RoomError`
+## `RoomError`{#roomerror}
 
 Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the server or `@telefunc/room/client` in the browser.
 
@@ -176,7 +189,7 @@ Catch `RoomError` and check its `code`. Import it from `@telefunc/room` on the s
 | `BACKEND_TIMEOUT` | A backend subscription or message handoff timed out. |
 | `MALFORMED` / `INTERNAL` | Invalid data from the page / an error reported in the logs. |
 | `DM_NO_LISTENER` | The recipient stopped listening. |
-| `DM_INBOX_OVERFLOW` | The recipient's inbox filled up before the first `listen()`. |
+| `DM_INBOX_OVERFLOW` | The recipient's pending messages exceeded the inbox limit. |
 | `DM_TIMEOUT` | The recipient didn't answer in time. |
 | `DM_TWO_REPLIES` | Two listeners returned a reply. |
 | `DM_HANDLER_THREW` | The recipient's listener threw. |

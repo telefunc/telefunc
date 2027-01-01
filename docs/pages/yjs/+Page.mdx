@@ -1,7 +1,6 @@
 import { Link } from '@gemstack/docpress'
-import RunInBrowser from '../../components/RunInBrowser.mdx'
 
-Return a [Yjs](https://yjs.dev) document from a telefunction, and people edit it together.
+Return a [Yjs](https://yjs.dev) document from a telefunction and let people edit it together.
 
 ## 1. Install it{#install}
 
@@ -9,9 +8,11 @@ Return a [Yjs](https://yjs.dev) document from a telefunction, and people edit it
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
+> Telefunc's plugin finds `@telefunc/yjs` in your app's `package.json`. If you build without the plugin, import `'@telefunc/yjs/server'` in your server entry and `'@telefunc/yjs/client'` in your client entry.
+
 ## 2. Open a document on your server{#open-a-document-together}
 
-Set up <Link href="/authentication">the signed-in user</Link> and create this file next to `TodoList`:
+Everyone who opens the same `name` in the same <Link href="/room">room</Link> gets the same document. Check <Link href="/permissions">who can open it</Link> before you return it:
 
 ```ts ts-only
 // Editor.telefunc.ts
@@ -19,11 +20,12 @@ Set up <Link href="/authentication">the signed-in user</Link> and create this fi
 
 import { Room } from '@telefunc/room'
 import { Doc } from '@telefunc/yjs'
-import { getSignedInUser } from './getSignedInUser'
+import { Abort, getContext } from 'telefunc'
 
-export async function onOpenDoc() {
-  const user = getSignedInUser()
-  const room = await Room.getOrCreate(`draft:${user.id}`)
+export async function onOpenDoc(docId: string) {
+  const { user } = getContext()
+  if (!user || !(await canOpen(user, docId))) throw Abort()
+  const room = await Room.getOrCreate(`doc:${docId}`)
   const doc = await Doc.open({ room, name: 'text' })
   Doc.allow(doc, { edit: true })
   return { doc }
@@ -32,50 +34,66 @@ export async function onOpenDoc() {
 
 ## 3. Edit it on your page
 
+You get a Yjs `Y.Doc`. For example, to edit its text with CodeMirror:
+
+```bash
+npm install @codemirror/view y-codemirror.next
+```
+
 ```ts
 // Editor.ts
 // Environment: client
 
+import { EditorView } from '@codemirror/view'
+import { yCollab } from 'y-codemirror.next'
 import { onOpenDoc } from './Editor.telefunc'
 
-const { doc } = await onOpenDoc()
+const { doc } = await onOpenDoc(docId)
 const text = doc.getText('content')
-
-text.observe(() => console.log(text.toString()))
-text.insert(0, 'Hello ')
+const editor = new EditorView({
+  parent: editorArea,
+  doc: text.toString(),
+  extensions: [yCollab(text, null)],
+})
 ```
 
-<RunInBrowser file="Editor" />
+✅ People see each other's edits as they type.<br />
+✅ They can keep writing while Telefunc reconnects.<br />
+✅ You don't need a separate WebSocket server or a custom Yjs provider.
 
-Open the page in a second tab. The first tab's console prints `Hello Hello`.
+When you close the editor, call `editor.destroy()` and `await doc.leave()` to send your last edits.
 
 ## Save the document
 
-In `onOpenDoc()`, replace the `Doc.open()` call to save the draft in your database:
+Without storage, the document can disappear once everyone leaves. To keep it, pass `load` and `save` to `Doc.open()`:
 
-```ts ts-only
+```ts
 // Editor.telefunc.ts
 // Environment: server
 
 const doc = await Doc.open({
   room,
   name: 'text',
-  load: () => db.docs.getBytes(user.id), // Uint8Array or null
-  save: (bytes) => db.docs.updateBytes(user.id, bytes),
+  load: () => db.docs.getBytes(docId), // Uint8Array or null before the first save
+  save: (bytes) => db.docs.updateBytes(docId, bytes),
 })
 ```
 
+Your server saves the whole document about two seconds after an edit and when the last page leaves. Create one row per document before the first save.
+
+The server calls `load` when it opens the document and before each save. Read the latest bytes from your primary database.
+
+> The same `load` and `save` run for everyone. Use the `docId` from your telefunction. `getContext()` isn't available in either callback.
+
 ## Choose your rooms and documents
 
-One room can hold many documents:
+Put people who should see each other in the same room. Give each item you save or protect separately its own document. Always open it in the same room.
 
 ```text
 Room board:7         Ana, Ben, chat
 ├─ Document card:41  open by Ana
 └─ Document card:42  open by both
 ```
-
-Put people who should see each other in the same room. Give each item you save or protect separately its own document.
 
 | You build | Room | Documents in it |
 |---|---|---|
@@ -85,115 +103,51 @@ Put people who should see each other in the same room. Give each item you save o
 
 ## Add a chat and mouse pointers
 
-Replace the server file with one that uses your app's permissions and document table:
+At the end of `onOpenDoc()`, join the room and return it with the document:
 
 ```ts ts-only
 // Editor.telefunc.ts
 // Environment: server
 
-import { Room, type RoomMeta } from '@telefunc/room'
-import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-type MemberMeta = { name: string; color: string } // [!code ++]
-type Message = { text: string } // [!code ++]
-type Presence = { pointer?: { x: number; y: number } } // [!code ++]
-
 export async function onOpenDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, docId))) throw Abort() // Your access check
-
-  const room = await Room.getOrCreate<
-    RoomMeta, MemberMeta, Message, Presence // [!code ++]
-  >(`doc:${docId}`)
-  Room.allow(room, { publish: true, presence: true }) // [!code ++]
-  const me = await room.join({ // [!code ++]
-    identity: user.id, // [!code ++]
-    meta: { name: user.name, color: '#2563eb' }, // Your user's color // [!code ++]
-  }) // [!code ++]
-
-  const doc = await Doc.open({
-    room,
-    name: 'text',
-    load: () => db.docs.getBytes(docId),
-    save: (bytes) => db.docs.updateBytes(docId, bytes),
+  // ... open the document as above
+  Room.allow(room, { publish: true, presence: true })
+  const me = await room.join({
+    identity: user.id,
+    meta: { name: user.name, color: user.color },
   })
-  Doc.allow(doc, { edit: await canEdit(user, docId) })
-  return { room, me, doc } // [!code ++]
+  return { room, me, doc }
 }
 ```
-
-Replace the browser file to connect your chat form and editor:
 
 ```ts
 // Editor.ts
 // Environment: client
 
-import { close } from 'telefunc/client'
-import { onOpenDoc } from './Editor.telefunc'
+const { room, me, doc } = await onOpenDoc(docId)
+room.subscribe((message, { from }) => showMessage(from?.meta.name, message))
+onChatMessage((message) => me.publish(message))
 
-const { room, me, doc } = await onOpenDoc('42')
-
-// Your chat form and message list
-room.subscribe(({ text }, { from }) => showMessage(from?.meta.name, text))
-chatForm.onsubmit = (event) => {
-  event.preventDefault()
-  void me.publish({ text: chatInput.value })
-  chatForm.reset()
-}
-
-// Your editor and its pointers
-editorArea.onpointermove = ({ clientX, clientY }) => {
-  const { left, top } = editorArea.getBoundingClientRect()
-  me.updatePresence({ pointer: { x: clientX - left, y: clientY - top } })
-}
-room.onPresence((people) => {
-  const others = people.filter(({ participant }) => participant.id !== me.id)
-  drawPointers(others.map(({ participant, state }) => ({
-    name: participant.meta.name,
-    ...state.pointer,
-  })))
-})
-
-editorDialog.onclose = () => close({ room, me, doc }) // Your editor dialog
+room.onPresence(drawPointers)
+onPointerMove((x, y) => me.updatePresence({ pointer: { x, y } }))
 ```
+
+When the editor closes, call <Link href="/close">`close({ room, me, doc })`</Link>.
 
 ## Give each card its own document
 
-Join the board's room when the board opens, and open a document when the user opens a card:
+Join the board's room once. When someone opens a card, check their access to its board and open the card in that same room:
 
 ```ts ts-only
 // Board.telefunc.ts
 // Environment: server
 
-import { Room } from '@telefunc/room'
-import { Doc } from '@telefunc/yjs'
-import { Abort, getContext } from 'telefunc'
-
-export async function onOpenBoard(boardId: string) {
-  const { user } = getContext()
-  if (!user || !(await canOpen(user, boardId))) throw Abort()
-
-  const room = await Room.getOrCreate(`board:${boardId}`)
-  Room.allow(room, { presence: true })
-  const me = await room.join({
-    identity: user.id,
-    meta: { name: user.name, color: '#2563eb' }, // Your user's color
-  })
-  return { room, me }
-}
-
 export async function onOpenCard(cardId: string) {
   const { user } = getContext()
   const { boardId } = await db.cards.get(cardId)
   if (!user || !(await canOpen(user, boardId))) throw Abort()
-
-  const doc = await Doc.open({
-    room: await Room.getOrCreate(`board:${boardId}`),
-    name: `card:${cardId}`,
-    load: () => db.cards.getBytes(cardId),
-    save: (bytes) => db.cards.updateBytes(cardId, bytes),
-  })
+  const room = await Room.getOrCreate(`board:${boardId}`)
+  const doc = await Doc.open({ room, name: `card:${cardId}` })
   Doc.allow(doc, { edit: await canEdit(user, boardId) })
   return { doc }
 }
@@ -203,26 +157,16 @@ export async function onOpenCard(cardId: string) {
 // Board.ts
 // Environment: client
 
-import { onOpenBoard, onOpenCard } from './Board.telefunc'
-
-// The user opens the board
-const { room, me } = await onOpenBoard('7')
-showPeople(room)
-
-// The user opens a card
 const { doc } = await onOpenCard('42')
-const editor = showEditor(doc, me)
-
-// Close your card dialog without leaving the board
-cardDialog.onclose = async () => {
-  editor.destroy()
-  await doc.leave()
-}
+showEditor(doc, me)
+onCloseCard(() => doc.leave()) // Stay on the board
 ```
+
+Pass <Link href="#save-the-document">`load` and `save`</Link> for each card to keep its text.
 
 ## Keep several files in one document
 
-Open one document for the project, and give each file a text of its own in it:
+Give each file its own text:
 
 ```ts
 // Project.ts
@@ -236,106 +180,53 @@ For a drawing, see the <Link href="/demos/whiteboard">whiteboard demo</Link>.
 
 ## Show who's writing{#show-whos-writing}
 
-Pass `doc.awareness(me)` to your editor's caret extension.
+Pass `doc.awareness(me)` to your editor to show carets, for example `yCollab(text, doc.awareness(me))`. Only people with that document open see them. The name and color come from <Link href="#add-a-chat-and-mouse-pointers">`me.meta`</Link>.
 
 ## Use it with TipTap{#use-it-with-tiptap}
 
-Keep the `onOpenDoc()` that <Link href="#add-a-chat-and-mouse-pointers">joins the room</Link> and install [TipTap](https://tiptap.dev):
+For rich text, pass these extensions to [TipTap](https://tiptap.dev):
 
-```bash
-npm install @tiptap/react @tiptap/pm @tiptap/starter-kit @tiptap/extension-collaboration @tiptap/extension-collaboration-caret @tiptap/y-tiptap
-```
-
-Replace the browser file with this React component and remove the `import('./Editor')` effect:
-
-```tsx ts-only
-// Editor.tsx
+```ts
+// Editor.ts
 // Environment: client
 
-'use client' // Only in Next.js
-
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
-import { close, NetworkError } from 'telefunc/client'
-import { onOpenDoc } from './Editor.telefunc'
 
-type Session = Awaited<ReturnType<typeof onOpenDoc>>
-
-export function RichEditor({ docId }: { docId: string }) {
-  const [session, setSession] = useState<Session | null>(null)
-  const opening = useRef<Promise<Session>>(undefined)
-
-  async function open() {
-    const call = onOpenDoc(docId)
-    opening.current = call
-    const result = await call
-    if (opening.current === call) setSession(result)
-  }
-
-  useEffect(() => {
-    void open()
-    return () => {
-      void opening.current?.then(close)
-      opening.current = undefined
-    }
-  }, [docId])
-
-  if (!session) return <p>Opening…</p>
-  return <Editor {...session} onReconnect={open} />
-}
-
-function Editor({ doc, me, onReconnect }: Session & { onReconnect: () => void }) {
-  const isClosed = useSyncExternalStore(doc.onChange, () => doc.isClosed)
-  const [reason, setReason] = useState<Error | null>(null)
-  useEffect(() => doc.onClose(setReason), [doc])
-
-  const awareness = doc.awareness(me)
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({ undoRedo: false }), // Yjs brings its own
-      Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({ provider: { awareness }, user: me.meta }),
-    ],
-  }, [awareness])
-
-  if (isClosed && !(reason instanceof NetworkError)) return <p>This document was closed.</p>
-  return (
-    <>
-      {isClosed && <button onClick={onReconnect}>Reconnect</button>}
-      <EditorContent editor={editor} />
-    </>
-  )
-}
+const awareness = doc.awareness(me)
+const extensions = [
+  StarterKit.configure({ undoRedo: false }), // Yjs handles undo
+  Collaboration.configure({ document: doc }),
+  CollaborationCaret.configure({ provider: { awareness }, user: me.meta }),
+]
 ```
 
-Render the editor below your list:
+## Reconnect
 
-```tsx
-// pages/index/+Page.tsx
-
-import { RichEditor } from './Editor'
-import TodoList from './TodoList'
-
-export default function Page() {
-  return (
-    <>
-      <TodoList />
-      <RichEditor key="42" docId="42" />
-    </>
-  )
-}
-```
-
-Open two tabs. Type in one to see the text and caret in the other.
-
-## Decide who may read and edit
-
-Replace the `Doc.allow()` call in the shared editor to check permissions while the document is open:
+Telefunc reconnects automatically. If the connection is lost for good, for example after <Link href="/channel-config">`reconnectTimeout`</Link> or a server restart, `doc.onClose()` gets a `NetworkError`. Open the document again on the same page to sync what you wrote offline:
 
 ```ts
+// Editor.ts
+// Environment: client
+
+import { NetworkError } from 'telefunc/client'
+
+doc.onClose((err) => {
+  if (!(err instanceof NetworkError)) return
+  showReconnectButton(async () => {
+    const { doc } = await onOpenDoc(docId)
+    showEditor(doc)
+  })
+})
+```
+
+## Decide who may read and edit{#control-who-can-edit}
+
+A page can read what you return. It can edit only if you allow it. To check access while the document is open, pass functions:
+
+```ts
+// Editor.telefunc.ts
 // Environment: server
 
 Doc.allow(doc, {
@@ -344,70 +235,55 @@ Doc.allow(doc, {
 })
 ```
 
-Returning `false` from `read` closes the document on that page. Throwing <Link href="/Abort#close-everything">`Abort(reason)`</Link> in either rule closes everything the telefunction returned to that page.
+Your server checks `read` before sending changes and `edit` before applying them. If `read` returns `false`, the document closes on that page. Throwing <Link href="/Abort#close-everything">`Abort(reason)`</Link> in either rule closes everything the telefunction returned to that page.
 
-If `edit` returns `false`, the page undoes the change. In `Editor`, tell the user:
+If `edit` refuses a change or it's <Link href="/config#maxpayloadsize">too large to send</Link>, the page undoes it:
 
 ```ts
+// Editor.ts
 // Environment: client
 
-useEffect(() => {
-  return doc.onError(() => toast('Your last changes were undone')) // Your notification
-}, [doc])
+doc.onError(() => toast('Your last changes were undone'))
 ```
 
 ### Moderate what people write
 
-To check TipTap edits, replace the same `Doc.allow()` call with both checks:
+Read `after` to see what the document would look like with the edit. For example, check TipTap's XML in your `edit` rule:
 
 ```ts
+// Editor.telefunc.ts
 // Environment: server
 
 Doc.allow(doc, {
   read: () => canOpen(user, docId),
   edit: async ({ after }) => {
     if (!(await canEdit(user, docId))) return false
-    const content = after.getXmlFragment('default')
-    return !isSpam(content.toString()) // Your filter for TipTap's XML
+    return !isSpam(after.getXmlFragment('default').toString())
   },
 })
 ```
 
+Other people can keep editing while your check runs.
+
 ## Close a document
 
-Close it for everyone before you delete its row:
+Close a card for everyone before you delete its row:
 
-```ts ts-only
-// Editor.telefunc.ts
-// Environment: server
-
-export async function onDeleteDoc(docId: string) {
-  const { user } = getContext()
-  if (!user || !(await canDelete(user, docId))) throw Abort()
-
-  await Room.close(`doc:${docId}`)
-  await db.docs.delete(docId)
-}
-```
-
-```ts ts-only
+```ts
 // Board.telefunc.ts
 // Environment: server
 
-export async function onDeleteCard(cardId: string) {
-  const { user } = getContext()
-  const { boardId } = await db.cards.get(cardId)
-  if (!user || !(await canEdit(user, boardId))) throw Abort()
-
-  await Doc.close({ room: `board:${boardId}`, name: `card:${cardId}` })
-  await db.cards.delete(cardId)
-}
+await Doc.close({ room: `board:${boardId}`, name: `card:${cardId}` })
+await db.cards.delete(cardId)
 ```
 
-## Put it online
+To close the board and all its documents, call `await Room.close(room)`. Both calls wait for the last save. If it fails, they throw and leave the document open.
 
-- **Several servers:** add <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link>.
-- **Cloudflare:** follow <Link href="/stream/cloudflare" />.
+> To restore an older version, replace the contents of the open document. A page that was offline can bring back its edits when it opens the same name again.
+
+## Run on multiple servers
+
+Use <Link href="/postgres">Postgres</Link> or <Link href="/redis">Redis</Link> with <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare, follow the <Link href="/stream/cloudflare">Workers setup</Link>.
 
 ## Methods
 
@@ -416,11 +292,12 @@ Opening or closing a document can wait up to <Link href="/broadcast-config">`rec
 | Method | What it does |
 |---|---|
 | `Doc.open({ room, name, load?, save? })` | Opens a document. Telefunc groups nearby edits into one `save`. |
-| `Doc.allow(doc, { read?, edit? })` | Lets the page edit. It can read what you return. |
+| `Doc.allow(doc, { read?, edit? })` | Sets the rules for reading and editing. By default, the page can only read. |
 | `Doc.close({ room, name })` | Saves the document and closes it for everyone. If the save fails, it throws and leaves the document open. |
 | `doc.leave()` | Sends the last edits, and closes the document on this page only. On your server, it waits until `save` has stored your edits. |
 | `doc.awareness(me?)` | The Yjs `Awareness` of this document. Without `me`, you only watch. |
 | `doc.onChange(cb)` | Called when the content, `isConnected` or `isClosed` changes. |
+| `doc.onDisconnect(cb)` / `doc.onReconnect(cb)` | The page lost its connection or got it back. |
 | `doc.isConnected` | Whether your changes reach the server right now. |
 | `doc.isClosed` | `true` once the document closed. |
 | `doc.onError(cb)` | Called when an edit was undone. |
@@ -429,4 +306,5 @@ Opening or closing a document can wait up to <Link href="/broadcast-config">`rec
 ## See also
 
 - <Link href="/room" />
+- <Link href="/channel#delivery">Delivery guarantees</Link>
 - <Link href="/demos/kanban" />

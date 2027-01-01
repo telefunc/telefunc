@@ -1,13 +1,3 @@
 import { Link } from '@gemstack/docpress'
 
-Run two copies of the <Link href="/room#install">room example</Link>, each in its own project folder:
-
-```shell
-npm run dev -- --port 3000
-```
-
-```shell
-npm run dev -- --port 3001
-```
-
-Open the room on port 3000, then on port 3001. The first tab's console prints `Alice hello` again.
+Open the <Link href="/room#install">lobby</Link> on two servers that share the same database. When Alice publishes `hello` on one server, everyone in the lobby on the other server sees it too.
