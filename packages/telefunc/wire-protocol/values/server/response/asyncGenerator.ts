@@ -3,6 +3,7 @@ export { asyncGeneratorReplacer, createAsyncGeneratorProducer }
 import type { ReplacerType, AsyncGeneratorContract, ServerReplacerContext, StreamingProducer } from '../../types.js'
 import { formatTelefuncId, type TelefuncId } from '../../../../shared/TelefuncId.js'
 import { assertWarning } from '../../../../utils/assert.js'
+import pc from '@brillout/picocolors'
 import { stringify } from '@brillout/json-serializer/stringify'
 import { createDeferred } from '../../../../utils/createDeferred.js'
 import { createStopRace } from '../../../../utils/createStopRace.js'
@@ -32,7 +33,7 @@ function createAsyncGeneratorProducer({
         const source = formatTelefuncId(telefuncId)
         assertWarning(
           false,
-          `A generator from ${source} returned a value. Only values sent with \`yield\` reach the page.`,
+          `A generator from ${source} returned a value. Only values sent with ${pc.code('yield')} reach the page.`,
           { onlyOnce: true },
         )
       }
