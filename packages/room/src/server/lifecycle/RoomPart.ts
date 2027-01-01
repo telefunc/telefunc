@@ -13,7 +13,7 @@ import { acceptedOrThrow, commitLane } from '../lanes/lanes.js'
 import { PART_SAVE_MS } from '../common/constants.js'
 import { reportRoomError } from '../common/reportRoomError.js'
 import { partCellKey } from '../store/cells.js'
-import { answerPart, closePart, readPart, releasePart, takePart } from '../store/part.js'
+import { answerPart, closePart, confirmSave, readPart, releasePart, takePart } from '../store/part.js'
 import { HostSlot, type HostSlotOptions } from './HostSlot.js'
 assertIsNotBrowser()
 
@@ -32,8 +32,10 @@ interface PartOwner {
   onParticipantLeft(id: string): void
   /** A call on this server closes the part: resolves once its host has what was made here. */
   handIn(): Promise<void>
-  /** This server hosts the part, which is to close: resolves once it is saved, and throws where it can't be. */
+  /** Saves the part on its host. Throws if it cannot be saved. */
   save(): Promise<void>
+  /** As this server hosts the part no more: whether all that it got is saved. */
+  isSaved(): boolean
   onEnd(cause: PartEnd): void
 }
 
@@ -69,6 +71,16 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   /** Closes it on every server, without what this one didn't hand in. */
   async close(): Promise<void> {
     await closePart(getRoomPlane().call(), this.replica.incarnation, this.name)
+  }
+
+  async requestSave(): Promise<void> {
+    try {
+      const isSaved = await confirmSave(getRoomPlane().call(), this.replica.incarnation, this.name, this.closes)
+      if (!isSaved) throw new Error(`The host didn't confirm that it saved "${this.name}"`)
+    } catch (error) {
+      // Room.close() waits for the parts before it closes the room.
+      if (!isRoomError(error) || error.code !== 'ROOM_CLOSED') throw error
+    }
   }
 
   async handIn(): Promise<void> {
@@ -168,7 +180,7 @@ class RoomPart extends HostSlot<PartRecord, PartRun> implements LaneSubscription
   }
 
   protected releaseClaim(store: RoomStore, claim: string): Promise<PartRecord | null> {
-    const release = { name: this.name, claim, isGone: false }
+    const release = { name: this.name, claim, isGone: false, isSaved: this.owner.isSaved() }
     return releasePart(store, this.replica.incarnation, release)
   }
 

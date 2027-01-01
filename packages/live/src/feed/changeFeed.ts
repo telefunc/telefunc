@@ -25,7 +25,7 @@ type Listening = {
   stopFollowing(): void
 }
 
-/** A message not through by then counts as lost: it's sent again (a duplicate only refetches twice). */
+/** Once the deadline passes, the other servers need to check the whole table. */
 const PUBLISH_DEADLINE_MS = 10_000
 
 /** Sends this host's committed changes to the other hosts, and hands theirs to `onRemote`, one key per table. A host
@@ -38,8 +38,7 @@ class ChangeFeed {
   private readonly origin = crypto.randomUUID()
   /** By table. */
   private readonly listening = new Map<string, Listening>()
-  /** Per table, while a message is on the way: the changes committed since, sent together once it's through, or
-   *  with its own if it was lost. */
+  /** Changes committed while the previous message for their table is on the way. */
   private readonly waiting = new Map<string, Change[]>()
   /** The tables whose last message was lost. */
   private readonly failing = new Set<string>()
@@ -86,13 +85,12 @@ class ChangeFeed {
   private async send(table: string, changes: Change[]): Promise<void> {
     const waiting = [...changes]
     this.waiting.set(table, waiting)
-    for (let lost = 0; waiting.length > 0; ) {
-      const next = waiting.splice(0)
-      if (await this.sent(table, next)) lost = 0
-      else {
-        // Before those committed since, in the order they committed.
-        enqueue(waiting, [...next, ...waiting.splice(0)])
-        await backoff(++lost)
+    while (waiting.length > 0) {
+      if (await this.sent(table, waiting.splice(0))) continue
+      // The row changes may be too large for one message.
+      for (let failures = 1; ; failures++) {
+        await backoff(failures)
+        if (await this.sent(table, [lost(table)])) break
       }
     }
     this.waiting.delete(table)
