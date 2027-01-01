@@ -9,7 +9,7 @@ import { Broadcast, BroadcastChannel } from 'telefunc'
 import { Room, type LocalParticipant, type RoomMeta } from '@telefunc/room'
 import { addBackendFault } from './failing-backend'
 import { endOf } from './pages/endOf'
-import { fieldOf, listOf, numberAt, optionalFieldOf, present, textAt, textListOf } from '../checked'
+import { fieldOf, listOf, numberAt, numberOf, optionalFieldOf, present, textAt, textListOf } from '../checked'
 
 type CrossInstanceRoomFixture = {
   room: Room
@@ -420,11 +420,11 @@ function mountBackendControl(
   app.post('/api/broadcast-cross-instance/publish', async (c) => {
     const key = c.req.query('key')
     if (!key) return c.json({ ok: false, reason: 'missing key' }, 400)
-    const body = await c.req.json<number>()
+    const body = await c.req.json()
     // `kind=binary`: a one-byte frame, the body's number.
     const receipt =
       c.req.query('kind') === 'binary'
-        ? await Broadcast.publishBinary(key, new Uint8Array([body]))
+        ? await Broadcast.publishBinary(key, new Uint8Array([numberOf(body)]))
         : await Broadcast.publish(key, body)
     return c.json({ ok: true, instance: INST, seq: receipt.seq, timestamp: receipt.timestamp })
   })
