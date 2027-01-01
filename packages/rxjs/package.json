@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/rxjs",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "RxJS Observable and Subject support for Telefunc — pass rxjs primitives transparently between client and server.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/rxjs#readme",
   "repository": {

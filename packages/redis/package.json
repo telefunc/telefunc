@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/redis",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Redis backend for Telefunc Broadcast and Room state across multiple server instances.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/redis#readme",
   "repository": {
