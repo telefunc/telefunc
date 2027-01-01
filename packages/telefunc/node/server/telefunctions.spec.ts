@@ -13,6 +13,7 @@ import { ConnectionError } from '../../client/ConnectionError.js'
 import { withContext } from '../../client/withContext.js'
 import { close } from '../../client/close.js'
 import { abort } from '../../client/abort.js'
+import { Abort } from '../../shared/Abort.js'
 import { Session } from '../../wire-protocol/channel/client/Session.js'
 import type { CloudflareOptions } from '../../serve/cloudflare.js'
 import type { StandardSchemaV1 } from './shield/schema/StandardSchema.js'
@@ -430,7 +431,7 @@ describe('new Telefunc({ telefunctions, client })', () => {
     const controller = new AbortController()
     const slow = withContext(client.slow, { signal: controller.signal })()
     controller.abort()
-    await expect(slow).rejects.toMatchObject({ isAbort: true })
+    await expect(slow).rejects.toBeInstanceOf(Abort)
   })
 
   it("ends a returned stream, a nested one too, on close(), abort() and the call's signal", async () => {

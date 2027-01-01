@@ -8,11 +8,6 @@ import { markErrorClass } from '../shared/markErrorClass.js'
  * @deprecated Catch `NetworkError` instead — `ConnectionError` is a `NetworkError` with `isChannel: false`.
  */
 class ConnectionError extends NetworkError {
-  /**
-   * @deprecated Use `instanceof NetworkError` (or `instanceof ConnectionError`) instead.
-   */
-  readonly isConnectionError = true as const
-
   constructor(message = 'No Server Connection') {
     super(message, false)
     this.name = 'ConnectionError'

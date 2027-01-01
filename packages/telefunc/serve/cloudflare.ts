@@ -35,7 +35,7 @@ import {
   resolveSessionRoutingTarget,
 } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { assertUsage } from '../utils/assert.js'
-import type { Telefunc as TelefuncNamespace } from '../node/server/context/getContext.js'
+import '../node/server/context/TelefuncNamespace.js'
 import type { CloudflareScale, LocationBucket } from '../wire-protocol/adapter/cloudflare/routing.js'
 import { SESSION_HOME_HEADER, STATUS_CODE_WIRE_VERSION } from '../wire-protocol/constants.js'
 import {
@@ -75,7 +75,10 @@ const SERVER_BACK_CHECK_MS = 1_000
 type CloudflareOptions<T extends Telefunctions<T> = Telefunctions> = {
   className?: string
   instanceName?: string
-  context?: (request: Request, env: Cloudflare.Env) => TelefuncNamespace.Context | Promise<TelefuncNamespace.Context>
+  context?: (
+    request: Request,
+    env: Cloudflare.Env,
+  ) => globalThis.Telefunc.Context | Promise<globalThis.Telefunc.Context>
   scale?: CloudflareScale
   locationFallback?: LocationBucket
   jurisdiction?: DurableObjectJurisdiction

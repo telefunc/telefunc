@@ -1,7 +1,5 @@
-export { serve, telefunc } from './telefunc.js'
-import { config } from './serverConfig.js'
-export { config }
-export { config as telefuncConfig }
+export { serve } from './telefunc.js'
+export { config } from './serverConfig.js'
 export { getContext, provideTelefuncContext } from './context/getContext.js'
 export { getRawContext } from './context/context.js'
 export { PROVIDED_CONTEXT } from './context/getContext.js'
@@ -37,9 +35,6 @@ export type {
   ServerReplacerContext,
   ServerReviverContext,
 } from '../../wire-protocol/values/types.js'
-
-// TO-DO/next-major-release: remove
-export type { Telefunc } from './context/TelefuncNamespace.js'
 
 export { decorateTelefunction as __decorateTelefunction } from './runTelefunc/decorateTelefunction.js'
 

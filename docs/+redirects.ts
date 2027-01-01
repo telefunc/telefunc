@@ -10,8 +10,6 @@ const redirects = {
   '/next': '/start?frameworks=Next.js',
   '/angular': '/start?frameworks=Angular',
   '/server-integration': '/authentication',
-  '/httpHeaders': '/config#headers',
-  '/telefunc': '/serve',
   '/server': '/Telefunc',
   '/initial-page-data': '/ssr',
   '/transformer': '/why-telefunc#how-it-works',

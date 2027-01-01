@@ -3,7 +3,6 @@ export { provideTelefuncContext }
 export { PROVIDED_CONTEXT }
 export { composeContext }
 export { withoutContext }
-export type { Telefunc }
 
 import { assert, assertUsage } from '../../../utils/assert.js'
 import { isCallable } from '../../../utils/isCallable.js'
@@ -12,7 +11,7 @@ import { getRawContext, restoreContext } from './context.js'
 import type { Context } from './context.js'
 import { REQUEST_CONTEXT } from './requestContext.js'
 import type { RequestContext } from './requestContext.js'
-import type { Telefunc } from './TelefuncNamespace.js'
+import './TelefuncNamespace.js'
 
 const PROVIDED_CONTEXT: unique symbol = Symbol.for('telefunc.providedContext')
 /** Set where `getContext()` throws: in listeners, and in functions that a telefunction returned. */
