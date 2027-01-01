@@ -12,7 +12,7 @@ const useCases = [
     text: 'A row changes in the database, and every screen shows it.',
     packageName: '@telefunc/live',
     href: '/live',
-    clip: clips.board,
+    picture: 'board' as const,
     alt: 'A kanban board',
   },
   {
@@ -20,7 +20,7 @@ const useCases = [
     text: 'Everyone in the room sees a line while it’s drawn.',
     packageName: '@telefunc/room',
     href: '/room',
-    clip: clips.drawing,
+    picture: 'drawing' as const,
     alt: 'A drawing game',
   },
   {
@@ -28,7 +28,7 @@ const useCases = [
     text: 'Words appear on every screen as they’re typed.',
     packageName: '@telefunc/yjs',
     href: '/yjs',
-    clip: clips.editor,
+    picture: 'editor' as const,
     alt: 'A text editor',
   },
 ]
@@ -42,7 +42,7 @@ function UseCases() {
 
   return (
     <div ref={ref} className="v2-cases">
-      {useCases.map(({ name, text, packageName, href, clip, alt }) => (
+      {useCases.map(({ name, text, packageName, href, picture, alt }) => (
         <article key={name}>
           <header className="v2-caption">
             <h3>{name}</h3>
@@ -54,11 +54,11 @@ function UseCases() {
               </a>
             </small>
           </header>
-          <div className="v2-clip">
+          <div className={`v2-clip v2-${picture}`}>
             {themes.map((theme) => (
               <div key={theme} className={`${theme}-only`}>
-                <img src={clip[theme].image} alt={alt} loading="lazy" />
-                <video src={clip[theme].video} preload="none" muted playsInline loop />
+                <img src={clips[picture][theme].image} alt={alt} loading="lazy" />
+                <video src={clips[picture][theme].video} preload="none" muted playsInline loop />
               </div>
             ))}
           </div>

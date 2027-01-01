@@ -113,6 +113,24 @@
   height: 100%;
   object-fit: cover;
 }
+/* The board ends above the lower edge of its clip */
+.v2-board {
+  aspect-ratio: 16 / 6;
+}
+.v2-board :is(img, video) {
+  height: auto;
+}
+/* Its two middle columns, between which the card moves */
+@media (max-width: 640px) {
+  .v2-board {
+    aspect-ratio: 4 / 3;
+  }
+  .v2-board :is(img, video) {
+    left: -50%;
+    width: 200%;
+    max-width: none;
+  }
+}
 .v2-clip video {
   opacity: 0;
   transition: opacity 600ms ease-in-out;
