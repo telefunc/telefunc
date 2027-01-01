@@ -27,6 +27,7 @@ function useBoard(boardId: string) {
 
   const {
     data: confirmed,
+    dataUpdatedAt,
     isLoadingError,
     isRefetchError,
     refetch,
@@ -61,6 +62,7 @@ function useBoard(boardId: string) {
   return {
     name: name.data?.[0]?.name ?? 'Board',
     rename: (name: string) => api.renameBoard({ id: boardId, name }),
+    tasksUpdatedAt: dataUpdatedAt,
     isLoaded: confirmed !== undefined,
     isLoadError: isLoadingError,
     isRefetchError,

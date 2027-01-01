@@ -8,8 +8,9 @@ import type { Joined } from '../Presence'
 import { api } from '../useBoard'
 
 /** Opens a task's `@telefunc/yjs` document, shows this tab in it, and sets the board's editing badge. */
-function useTaskSession(taskId: string | undefined, joined: Joined | undefined) {
+function useTaskSession(taskId: string | undefined, joined: Joined | undefined, listedAt: number | undefined) {
   const me = joined?.me
+  const open = taskId && listedAt && (() => api.openTask(taskId))
   // `main.tsx` closes the document once the query cache drops it.
   const {
     data: doc,
@@ -18,7 +19,7 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
     refetch,
   } = useQuery({
     queryKey: ['task-doc', taskId],
-    queryFn: taskId ? () => api.openTask(taskId) : skipToken,
+    queryFn: open || skipToken,
     staleTime: 'static',
     gcTime: 0,
     retry: false,
@@ -28,6 +29,11 @@ function useTaskSession(taskId: string | undefined, joined: Joined | undefined) 
   const isClosed = useSyncExternalStore(onChange, () => doc?.isClosed ?? false)
   const [closedWith, setClosedWith] = useState<Error | null>(null)
   useEffect(() => doc?.onClose(setClosedWith), [doc])
+
+  // Undo can put the task back in the list even while this tab is offline.
+  useEffect(() => {
+    if (listedAt && doc?.isClosed && !closedWith && !error) void refetch({ cancelRefetch: false })
+  }, [listedAt, doc, closedWith, error, refetch])
 
   // The task opens before the board's room is joined, or without it.
   const awareness = useMemo(() => doc?.awareness(me), [doc, me])

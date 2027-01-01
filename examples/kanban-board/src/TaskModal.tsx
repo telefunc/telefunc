@@ -29,6 +29,7 @@ type EditedFields = { status?: Status; priority?: Priority; assignee?: string; u
 /** Dialog to create a task (`task` undefined) or edit one collaboratively via `@telefunc/yjs` + TipTap. */
 function TaskModal({
   task,
+  listedAt,
   status,
   joined,
   editors = [],
@@ -38,6 +39,7 @@ function TaskModal({
   onClose,
 }: {
   task: Task | undefined
+  listedAt: number | undefined
   status: Status
   joined: Joined | undefined
   /** The others who have this task open. */
@@ -50,7 +52,7 @@ function TaskModal({
   const { dialog, dismiss } = useDialog(onClose)
   const formRef = useRef<HTMLFormElement>(null)
   const taskId = task?.id
-  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined)
+  const { doc, awareness, isClosed, problem, retry, isOpening } = useTaskSession(taskId, joined, listedAt)
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [edited, setEdited] = useState<EditedFields>({})

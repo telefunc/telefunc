@@ -26,7 +26,7 @@ import { useFlipCards } from './utils/useFlipCards'
 import { useOthersDrags } from './utils/useOthersDrags'
 
 type Filter = 'board' | Status
-type Editing = { taskId: string | undefined; status: Status; fallbackTask?: Task }
+type Editing = { status: Status; task?: Task }
 type Notice = { message: string; undo?: () => void }
 
 const boardStyle: React.CSSProperties & { '--card-gap': string } = { '--card-gap': `${cardGap}px` }
@@ -77,9 +77,9 @@ function Board({ boardId }: { boardId: string }) {
     boardClass = 'board board--single'
   }
   const shownCount = dnd.displayedTasks.filter((task) => columns.includes(task.status)).length
-  const editingTask = editing?.taskId
-    ? (board.tasks.find((t) => t.id === editing.taskId) ?? editing.fallbackTask)
-    : undefined
+  const original = editing?.task
+  const current = original && board.tasks.find((task) => task.id === original.id)
+  const editingTask = current ?? original
 
   const closeNotice = useCallback(() => setNotice(undefined), [])
 
@@ -145,7 +145,7 @@ function Board({ boardId }: { boardId: string }) {
           type="button"
           aria-label="New task"
           className="button button--primary"
-          onClick={() => setEditing({ taskId: undefined, status: columns[0] })}
+          onClick={() => setEditing({ status: columns[0] })}
         >
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
             <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -193,8 +193,8 @@ function Board({ boardId }: { boardId: string }) {
                   tasks={dnd.displayedTasks.filter((task) => task.status === status)}
                   isLoaded={board.isLoaded}
                   isEmptyBoard={board.isLoaded && dnd.displayedTasks.length === 0 && status === columns[0]}
-                  onNewTask={() => setEditing({ taskId: undefined, status })}
-                  onEdit={(task) => setEditing({ taskId: task.id, status: task.status, fallbackTask: task })}
+                  onNewTask={() => setEditing({ status })}
+                  onEdit={(task) => setEditing({ task, status: task.status })}
                   editingByTask={editingByTask}
                   othersDrags={othersDrags}
                 />
@@ -215,6 +215,7 @@ function Board({ boardId }: { boardId: string }) {
       {editing && (
         <TaskModal
           task={editingTask}
+          listedAt={current && board.tasksUpdatedAt}
           status={editing.status}
           joined={joined}
           editors={editingTask && editingByTask.get(editingTask.id)}
