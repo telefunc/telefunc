@@ -307,25 +307,46 @@ No server yet? Run `ng add @angular/ssr`, and keep rendering your pages in the b
 :::
 
 :::Choice{id="Analog"}
+Install Nitro 3:
+
+```shell
+npm install nitro
+```
+
+Replace the starter's `@analogjs/vite-plugin-nitro` import:
+
+```ts ts-only
+// vite.config.ts
+
+import { nitro } from 'nitro/vite' // [!code highlight]
+```
+
+Serve the functions in your middleware:
+
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineEventHandler } from 'h3'
+import { defineMiddleware } from 'nitro'
 import { Telefunc } from 'telefunc/node'
-import { api } from '../../app/api' // [!code highlight:2]
-import { telefunctions } from '../../app/telefunctions'
+import { telefunctions } from '../../app/telefunctions' // [!code highlight]
 
-const telefunc = new Telefunc({
-  telefunctions,
-  // On the server, api.onLoad() runs onLoad() without a request
-  client: api, // [!code highlight]
-})
+const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
 
-export default defineEventHandler(async ({ node: { req, res } }) => {
-  const isHandled = await telefunc.serve({ req, res })
-  return isHandled || undefined
-})
+export default defineMiddleware(({ req }) => telefunc.serve({ request: req }))
+```
+
+Add these lines to `src/main.server.ts` so your pages can call the functions while they render:
+
+```ts ts-only
+// src/main.server.ts
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { api } from './app/api'
+import { telefunctions } from './app/telefunctions'
+
+new Telefunc({ telefunctions, client: api }) // [!code highlight]
 ```
 :::
 

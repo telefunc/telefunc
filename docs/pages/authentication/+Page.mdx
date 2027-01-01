@@ -221,21 +221,25 @@ app.use(async (req, res, next) => {
 :::
 
 :::Choice{id="Analog"}
+Pass the user to your telefunctions and to the page as it renders:
+
 ```ts ts-only
 // src/server/middleware/telefunc.ts
 // Environment: server
 
-import { defineEventHandler } from 'h3'
+import { defineMiddleware } from 'nitro'
+import { provideTelefuncContext } from 'telefunc' // [!code ++]
 import { Telefunc } from 'telefunc/node'
 import { getUser } from '../../app/auth' // [!code ++]
 
 const telefunc = new Telefunc()
 
-export default defineEventHandler(async ({ node: { req, res } }) => {
-  const headers = new Headers({ cookie: req.headers.cookie ?? '' }) // [!code ++:2]
-  const context = { user: await getUser(headers) }
-  const isHandled = await telefunc.serve({ req, res, context }) // [!code highlight]
-  return isHandled || undefined
+export default defineMiddleware(async ({ req }, next) => {
+  const user = await getUser(req.headers) // [!code ++]
+  return provideTelefuncContext({ user }, async () => { // [!code highlight]
+    const response = await telefunc.serve({ request: req })
+    return response ?? next()
+  })
 })
 ```
 :::

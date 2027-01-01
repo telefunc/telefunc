@@ -194,12 +194,14 @@ Let your server load SQLite from `node_modules`:
 
 <OnlyIn framework="Analog">
 
-Let your server files use `await` at the top level:
+Set Vite's build target to `es2022` so your server files can use `await` at the top level:
 
 ```ts ts-only
 // vite.config.ts
 
-nitro({ esbuild: { options: { target: 'es2022' } } }), // [!code highlight]
+build: {
+  target: ['es2022'], // [!code highlight]
+},
 ```
 
 </OnlyIn>
