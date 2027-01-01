@@ -86,3 +86,9 @@ Paths are relative to https://telefunc.com (e.g. `/live` → https://telefunc.co
 - /schemaless — RPC, REST, GraphQL, public APIs
 - /best-practices — naming conventions, one function per event, sharing code
 - /testing — Vitest, signed-out requests, Playwright
+
+## Warnings and migrations
+
+- /warning/non-function-export — a .telefunc.ts file exports a value, share it from its own file
+- /warning/version-mismatch — two versions of Telefunc loaded, 500 Internal Server Error
+- /migration/provideTelefuncContext — call the telefunction inside the callback of provideTelefuncContext()

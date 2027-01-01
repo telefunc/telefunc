@@ -30,6 +30,8 @@ export async function onUpload(file: File) {
 // FileUpload.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { useState } from 'react'
 import { onUpload } from './FileUpload.telefunc'
 
@@ -86,6 +88,8 @@ export async function onUpload(file: File, onProgress: (percent: number) => void
 ```tsx
 // Upload.tsx
 // Environment: client
+
+'use client' // Only in Next.js
 
 import { useState } from 'react'
 import { onUpload } from './Upload.telefunc'

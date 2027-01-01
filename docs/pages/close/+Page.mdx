@@ -8,6 +8,8 @@ A stream closes by itself when it's done, and when the visitor leaves. To close 
 // Chat.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { useEffect, useState } from 'react'
 import { close } from 'telefunc/client'
 import { onChat } from './Chat.telefunc'

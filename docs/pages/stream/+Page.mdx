@@ -71,6 +71,8 @@ Call `return()` when the user clicks **Stop**:
 // AiChat.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { useState } from 'react'
 import { onAsk } from './AiChat.telefunc'
 
@@ -123,6 +125,8 @@ export async function onImport(file: File, onProgress: (rowCount: number) => voi
 ```tsx
 // Import.tsx
 // Environment: client
+
+'use client' // Only in Next.js
 
 import { useState } from 'react'
 import { onImport } from './Import.telefunc'

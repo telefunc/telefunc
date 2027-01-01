@@ -252,6 +252,8 @@ Replace the browser file with this React component and remove the `import('./Edi
 // Editor.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'

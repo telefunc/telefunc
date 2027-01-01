@@ -17,6 +17,8 @@ export async function onCreateInvoice() {
 // Invoice.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { onCreateInvoice } from './Invoice.telefunc'
 
 export function Invoice() {
@@ -72,6 +74,8 @@ export async function onDownloadVideo() {
 // Video.tsx
 // Environment: client
 
+'use client' // Only in Next.js
+
 import { onDownloadVideo } from './Video.telefunc'
 
 export function Video() {
@@ -93,6 +97,8 @@ To play the video on the page, replace the **Save video** button with a player:
 ```tsx
 // Video.tsx
 // Environment: client
+
+'use client' // Only in Next.js
 
 import { useState } from 'react'
 import { onDownloadVideo } from './Video.telefunc'
