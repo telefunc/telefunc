@@ -11,6 +11,7 @@ const readableStreamReviver: ReviverType<ReadableStreamRequestContract, ServerRe
     const { stream, cancel, abort } = context.receiveStream(metadata)
     return {
       value: stream(),
+      unwrapped: true,
       close: cancel,
       abort,
     }

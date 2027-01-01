@@ -9,6 +9,8 @@ const readableStreamReviver: ReviverType<ReadableStreamContract, ClientReviverCo
     const { stream, cancel, abort, onEnd } = context.receiveStream(metadata)
     return {
       value: stream({ cancelBehavior: 'close' }),
+      // Chrome's `new Response()` and `fetch()` take a stream, and not a wrapper around one
+      unwrapped: true,
       close: cancel,
       onEnd,
       abort,

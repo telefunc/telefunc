@@ -33,6 +33,11 @@ function testStreaming(lane: LaneView) {
     })
   })
 
+  test('streaming: a returned ReadableStream as the body of a Response', async () => {
+    await page.click('#test-stream-in-response')
+    await autoRetry(async () => expect(await getResult('#streaming-result')).toBe('hello stream'))
+  })
+
   test('streaming: AsyncGenerator return', async () => {
     await page.click('#test-async-generator')
     await autoRetry(async () => {
