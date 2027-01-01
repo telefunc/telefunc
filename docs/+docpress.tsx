@@ -117,14 +117,6 @@ const config: Config = {
       choices: ['React', 'Vue', 'Solid', 'Svelte', 'Angular'],
       default: 'React',
     },
-    orms: {
-      choices: ['Prisma', 'Drizzle', 'Kysely'],
-      default: 'Prisma',
-    },
-    databases: {
-      choices: ['Postgres', 'SQLite', 'Cloudflare D1'],
-      default: 'Postgres',
-    },
     queries: {
       choices: ['Live query', 'Regular query'],
       default: 'Live query',
@@ -132,10 +124,6 @@ const config: Config = {
     postgresDrivers: {
       choices: ['pg', 'Postgres.js'],
       default: 'pg',
-    },
-    schemas: {
-      choices: ['Zod', 'Valibot', 'ArkType'],
-      default: 'Zod',
     },
   },
 

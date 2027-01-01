@@ -1,7 +1,4 @@
-export { databaseKey, ormKey, select }
-
-const databaseKey = 'docpress:choice:databases'
-const ormKey = 'docpress:choice:orms'
+export { select }
 
 function select(key: string, value: string) {
   localStorage.setItem(key, value)
