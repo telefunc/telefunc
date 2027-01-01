@@ -6,11 +6,11 @@ import { ChangeFeed, Watching } from './changeFeed.js'
 
 type Listener = (payload: string, info: { seq: number; timestamp: number }) => void
 
-/** Two servers' transport, whose first `send()` fails before the message is sequenced, as a connection that broke. */
-function failingOnce(failure: 'throws' | 'never settles') {
+/** The connection stays down through the first retry, or the first send never settles. */
+function failingTransport(failure: 'throws' | 'never settles') {
   const listeners = new Map<string, Set<Listener>>()
   let seq = 0
-  let failed = false
+  let attempts = 0
   const transport: BroadcastTransport = {
     listen(key, listener) {
       const keyed = listeners.get(key) ?? new Set()
@@ -18,11 +18,9 @@ function failingOnce(failure: 'throws' | 'never settles') {
       return () => keyed.delete(listener)
     },
     send(key, payload) {
-      if (!failed) {
-        failed = true
-        if (failure === 'throws') throw new Error('connection lost')
-        return new Promise(() => {})
-      }
+      attempts++
+      if (failure === 'throws' && attempts <= 2) throw new Error('connection lost')
+      if (failure === 'never settles' && attempts === 1) return new Promise(() => {})
       const info = { seq: ++seq, timestamp: Date.now() }
       for (const listener of listeners.get(key) ?? []) listener(payload, info)
       return info
@@ -180,7 +178,7 @@ describe('ChangeFeed', () => {
 
   for (const failure of ['throws', 'never settles'] as const) {
     it(`tells the other server the table changed when a publish ${failure}`, { timeout: 20_000 }, async () => {
-      const transport = failingOnce(failure)
+      const transport = failingTransport(failure)
       const received: Change[] = []
       const writer = new ChangeFeed(transport, 'app', () => {})
       const reader = new ChangeFeed(transport, 'app', (changes) => received.push(...changes))
