@@ -1,4 +1,5 @@
 export { watch }
+export type { WatchFn }
 
 // The `Live`s `watch()` takes arrive through the client half of the wire, which an app without Telefunc's bundler
 // plugin (`createClient()`) doesn't register otherwise.
