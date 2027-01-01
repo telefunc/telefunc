@@ -8,7 +8,7 @@ Follow https://telefunc.com/migration`}</Prompt>
 npm install telefunc@0.5
 ```
 
-You need Node.js 22.12, and Vite 8 or Next.js 16.5.
+If you use them, update Node.js to 22.12, Vite to 8, Next.js to 16.5 and React to 19.
 
 ## Names{#names}
 
@@ -41,4 +41,4 @@ export const onRename = shield(t.number, t.string, async (id, text) => { // [!co
 }) // [!code ++]
 ```
 
-In `.telefunc.ts` files, remove it: <Link href="/shield">your types are enough</Link>.
+In `.telefunc.ts` files, remove it and give each argument a type: <Link href="/shield">your types are enough</Link>.
