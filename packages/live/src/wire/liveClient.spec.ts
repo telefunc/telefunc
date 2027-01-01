@@ -10,7 +10,7 @@ import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { config as serverConfig } from 'telefunc'
 import type { BroadcastTransport, ServerReplacerContext } from 'telefunc'
 import { Abort, ConnectionError, config as clientConfig } from 'telefunc/client'
@@ -398,6 +398,10 @@ describe('a Live in the browser', () => {
   })
 
   it("makes the call waiting to be made again, and no other, when writes come while the server can't be reached", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const { state, call } = app()
     const live = call()
     live.onChange(() => {})
@@ -416,12 +420,12 @@ describe('a Live in the browser', () => {
     state.write()
     const failedAt = performance.now()
     failing.resolve()
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)
     state.write()
     await vi.waitFor(() => expect(live.data).toBe(3))
     expect(calledAt).toHaveLength(2)
     expect(at(calledAt, 1) - failedAt).toBeGreaterThanOrEqual(atLeast(500))
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(2 * REFETCH_WINDOW)
     expect(calledAt).toHaveLength(2)
   })
 
