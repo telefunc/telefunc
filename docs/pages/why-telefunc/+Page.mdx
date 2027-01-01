@@ -7,7 +7,7 @@ import { fiveParts } from './pictures/fiveParts'
 import { lessToWrite } from './pictures/lessToWrite'
 import { yourServer } from './pictures/yourServer'
 
-Ask your agent for a <Link href="/demos/whiteboard">whiteboard</Link> where people draw together and talk. It needs an API, live pointers, shapes that stay in sync, voice, and a check of who may come in. That's five parts to connect, or one function.
+Ask your agent for a whiteboard where people draw together and talk. It needs an API, live pointers, shapes that stay in sync, voice, and a check of who may come in. That's five parts to connect, or one function.
 
 <div className="prompt">
   <p>{PROMPT}</p>
@@ -20,7 +20,7 @@ Ask your agent for a <Link href="/demos/whiteboard">whiteboard</Link> where peop
 
 Without Telefunc, an API opens and saves the boards. Pointers go over a library such as Socket.IO. Shapes that two people move at once need one such as Hocuspocus. Voice needs a service such as LiveKit. And each of them has to know who you are, and which board you may open.
 
-With Telefunc, the page calls one function. It checks who you are and returns the board: the shapes, the people, their pointers and their voices.
+With Telefunc, the page calls one function. It checks who you are and returns <Link href="/demos/whiteboard">the board</Link>: the shapes, the people and their pointers. In a small group, voice goes through the same room: your page records it, and the other pages play it.
 
 <div className="answers">
 
@@ -67,13 +67,13 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 <div className="why-not">
 
-**Team chat** Messages from your database, <Link href="/demos/kanban">who's online</Link>, and who's typing.
+**Team chat** Messages from your database, who's online, and who's typing.
 
 **<Link href="/demos/drawing-game">A game</Link>** A player on a slow connection skips old positions, and still sees the game as it is.
 
 **AI for a team** An answer appears word by word for everyone, and anyone can stop it.
 
-**Tutoring** A <Link href="/demos/pair-programming">shared text</Link>, two pointers, files and voice, in one room.
+**Tutoring** A <Link href="/demos/pair-programming">shared text</Link>, two pointers and voice, in one room.
 
 </div>
 
@@ -91,7 +91,7 @@ An agent forgets a check now and then, and so do people. What a page sends is ch
 
 **Socket.IO?** It carries messages between your pages and your server. What each message means, who may send it, and how a page catches up after a drop is your code. Choose it when you want to write that part yourself.
 
-**LiveKit?** It runs voice and video calls on a media server, which you host or rent. Choose it for video calls with many people.
+**LiveKit?** It runs voice and video calls on a media server, which you host or rent. Choose it for video, or when many people talk. The board can still use Telefunc.
 
 **REST or GraphQL?** Choose one of them when <Link href="/schemaless">people you don't know</Link> build on your API. Telefunc is for your own pages.
 
