@@ -1,6 +1,7 @@
 /* All there is above the code: which example it is, and which side is where */
 .tour-top {
   position: relative;
+  z-index: 1;
   display: flex;
   gap: 4px;
   align-items: center;
