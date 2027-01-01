@@ -31,7 +31,6 @@ const redirects = {
   '/disableNamingConvention': '/config#disablenamingconvention',
   '/root': '/config#on-your-server',
   '/vite-plugin': '/start?frameworks=Vite',
-  '/webpack-plugin': '/why-telefunc#what-the-browser-downloads',
   '/nuxt': '/start?frameworks=Nuxt',
   '/svelte-kit': '/start?frameworks=SvelteKit',
   '/react-router': '/start?frameworks=React%20Router',

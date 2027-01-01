@@ -56,11 +56,6 @@
       "types": "./dist/node/vite/index.d.ts",
       "default": "./dist/node/vite/index.js"
     },
-    "./webpack/loader": {
-      "browser": "./dist/client/poisen-pills/webpack/loader.js",
-      "types": "./dist/node/webpack/loader.d.ts",
-      "default": "./dist/node/webpack/loader.js"
-    },
     "./next": {
       "browser": "./dist/client/poisen-pills/next.js",
       "types": "./dist/node/next/index.d.ts",

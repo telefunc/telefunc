@@ -8,7 +8,7 @@ Yjs support for Telefunc — return a Yjs document from a telefunction and sync 
 npm install @telefunc/yjs @telefunc/room yjs y-protocols
 ```
 
-The Telefunc bundler plugin (Vite, webpack, Next.js) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (for example a NestJS server), add the corresponding import: `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
+The Telefunc bundler plugin (Vite or Next.js) detects `@telefunc/yjs` in your dependencies and registers it automatically. On each side the plugin doesn't compile (for example a NestJS server), add the corresponding import: `import '@telefunc/yjs/server'` in your server entry and `import '@telefunc/yjs/client'` in your client entry.
 
 ## Usage
 

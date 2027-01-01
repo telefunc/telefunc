@@ -10,7 +10,7 @@ import type { Loader } from './types.js'
 const extensionsByRoot = new Map<string, Extensions>()
 
 function getInfo(loader: Loader) {
-  const { isServerSide, shield } = loader.getOptions?.() ?? {}
+  const { isServerSide, shield } = loader.getOptions()
   if ('_compiler' in loader) {
     const { name, context } = loader._compiler
     assert(typeof context === 'string')
