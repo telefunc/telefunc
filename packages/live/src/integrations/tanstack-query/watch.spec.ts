@@ -268,6 +268,22 @@ describe('watch()', () => {
     stop()
   })
 
+  it('stops listening to the old value when a manual refetch asks the page to reload', async () => {
+    client = new QueryClient()
+    const live = new StandInLive(1)
+    const error = new NetworkError('Reload the page.', false, { needsReload: true })
+    const call = vi.fn<() => Promise<Live<number>>>().mockResolvedValueOnce(live).mockRejectedValue(error)
+    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), retry: false })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    expect((await observer.refetch()).error).toBe(error)
+    expect(live.isClosed).toBe(true)
+    live.goStale()
+    await afterRefetchWindow()
+    expect(call).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
   it('rejects watch() inside another queryFn, in the browser and on the server, before calling the telefunction', async () => {
     const { call, values } = telefunction()
     for (const window of [globalThis, undefined]) {

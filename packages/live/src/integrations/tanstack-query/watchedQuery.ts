@@ -2,7 +2,7 @@ export { WatchedQuery }
 export type { Fetching }
 
 import type { Mutation, Query, QueryCacheNotifyEvent, QueryClient } from '@tanstack/query-core'
-import { isUnreachable } from '../../live/firstAnswer.js'
+import { NetworkError } from 'telefunc/client'
 import type { Live } from '../../live/live.js'
 import { REFETCH_WINDOW, retryDelayAfter } from '../../live/refetcher.js'
 import { addsPage, isRejected, isSetByApp, isStored, ONLY_PAGE, refetch, storedPages, type Page } from './queries.js'
@@ -145,7 +145,9 @@ class WatchedQuery {
     const ended = action.type === 'error'
     // A retry goes on after the pages it got.
     if (ended || this.candidate?.lives.has(ONLY_PAGE)) this.releaseCandidate()
-    if (ended && isUnreachable(action.error)) this.unreachable()
+    if (!ended || !(action.error instanceof NetworkError)) return
+    if (action.error.needsReload) this.releaseOwner()
+    else this.unreachable()
   }
 
   private unreachable(): void {
