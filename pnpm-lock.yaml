@@ -614,6 +614,9 @@ importers:
       '@tanstack/query-core':
         specifier: ^5.109.0
         version: 5.109.0
+      '@types/better-sqlite3':
+        specifier: ^9.6.0
+        version: 9.6.0
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -623,6 +626,9 @@ importers:
       '@types/pg-cursor':
         specifier: 2.7.2
         version: 2.7.2
+      better-sqlite3:
+        specifier: 13.2.0
+        version: 13.2.0
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261229.1)(@electric-sql/pglite@0.6.4)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.4.0)
@@ -1169,6 +1175,9 @@ importers:
       hono:
         specifier: ^5.0.7
         version: 5.0.7
+      ioredis:
+        specifier: ^6.2.0
+        version: 6.2.0(supports-color@10.2.0)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -1239,6 +1248,9 @@ importers:
         specifier: link:../../packages/telefunc
         version: link:../../packages/telefunc
     devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
       cross-env:
         specifier: ^10.1.0
         version: 10.1.0

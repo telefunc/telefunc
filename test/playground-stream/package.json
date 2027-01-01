@@ -34,6 +34,7 @@
     "@vikejs/hono": "^0.4.4",
     "@vitejs/plugin-react": "^6.4.0",
     "hono": "^5.0.7",
+    "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
