@@ -64,6 +64,7 @@ class Servers implements PartOwner {
   /** False where the doc is being closed. */
   async open(room: unknown, name: string): Promise<boolean> {
     this.part = await openPart(room, name, this)
+    this.wasHost = this.isHost
     return this.part !== null
   }
 
@@ -160,9 +161,10 @@ class Servers implements PartOwner {
     await this.send({ kind, snapshot: Y.snapshot(this.doc), carets: this.carets.ofPagesHere })
   }
 
-  /** After a failover: Redis may have lost a message that some servers have, and may name a host of before. */
+  /** After a failover: Redis may have lost a message that some servers have, and may name a host of before. While the
+   *  doc is still opening, its first `agree()` is to come. */
   private async agreeAgain(): Promise<void> {
-    if (this.agreeing) return
+    if (!this.part || this.agreeing) return
     try {
       await this.agree()
     } catch {

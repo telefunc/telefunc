@@ -1,9 +1,10 @@
 export { Telefunc }
 
-import crossws from 'crossws/adapters/node'
+// The default export throws on Bun and Deno, whose `node:http` it works with too.
+import { _nodeAdapter, type NodeAdapter } from 'crossws/adapters/node'
 import { subscribe } from 'node:diagnostics_channel'
 import { TLSSocket } from 'node:tls'
-import { serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
+import { nodeAdapter, serve as serveTelefunc, serveNode, type ServeContext } from '../node/server/telefunc.js'
 import { bindTelefunctions, type Telefunctions } from '../node/server/runTelefunc/telefunctions.js'
 import type { Client } from '../client/createClient.js'
 import { getMaxFrameBytes } from '../node/server/serverConfig.js'
@@ -63,11 +64,12 @@ type TelefuncOptions<T extends Telefunctions<T>> = {
 
 const globalObject = getGlobalObject<{
   registeredServers: WeakSet<HttpServer>
+  candidates: Set<HttpServer>
   sockets: WeakMap<Request, Duplex>
-  ws?: { adapter: ReturnType<typeof crossws>; maxPayload: number }
+  ws?: { adapter: NodeAdapter; maxPayload: number }
 }>('serve/node.ts', () => {
   installWebSocketOnFirstCall()
-  return { registeredServers: new WeakSet(), sockets: new WeakMap() }
+  return { registeredServers: new WeakSet(), candidates: new Set(), sockets: new WeakMap() }
 })
 
 interface Telefunc<
@@ -109,6 +111,12 @@ function telefunc<Req extends NodeRequest, Res extends ServerResponse, T extends
 
 // A framework creates the server without handing it to the app, so the first call shows which server it is.
 function installWebSocketOnFirstCall(): void {
+  // A proxy sees the same calls, but never answers one.
+  nodeAdapter.onFirstCall = () => {
+    nodeAdapter.onFirstCall = undefined
+    globalObject.candidates.forEach(installWebSocket)
+    globalObject.candidates.clear()
+  }
   const onHttp1 = (message: unknown) => {
     const { request, server } = message as { request: IncomingMessage; server: HttpServer }
     installWebSocketOnCall(server, request.method, request.url, request.headers)
@@ -127,6 +135,14 @@ function installWebSocketOnCall(server: HttpServer, method = '', url = '', heade
   if (globalObject.registeredServers.has(server)) return
   if (method !== 'POST' && !url.includes('?')) return
   const isCall = isTelefuncHttpRequest(url, REQUEST_KIND_HEADER in headers)
+  if (isCall && nodeAdapter.onFirstCall) {
+    const { candidates } = globalObject
+    if (candidates.has(server)) return
+    candidates.add(server)
+    server.once('close', () => candidates.delete(server))
+    return
+  }
+  // A page can reconnect after a restart before the first call.
   if (isCall || isTelefuncWebSocketUrl(url)) installWebSocket(server)
 }
 
@@ -136,8 +152,6 @@ function installWebSocket(server: HttpServerOrWrapper): void {
     typeof httpServer?.on === 'function',
     'installWebSocket() received an unsupported server object. Pass a Node.js `http.Server` or a srvx-compatible wrapper.',
   )
-  // crossws refuses a Node.js server there: pages use SSE.
-  if ('Bun' in globalThis || 'Deno' in globalThis) return
   if (globalObject.registeredServers.has(httpServer)) return
   const channelOptions = getTelefuncChannelOptions({
     upgrade: (request) => ({ context: { socket: globalObject.sockets.get(request) } }),
@@ -161,7 +175,7 @@ function installWebSocket(server: HttpServerOrWrapper): void {
 function getWebSocketAdapter(channelOptions: ReturnType<typeof getTelefuncChannelOptions>) {
   const maxPayload = getMaxFrameBytes()
   if (globalObject.ws?.maxPayload !== maxPayload) {
-    const adapter = crossws({ ...channelOptions, serverOptions: { maxPayload } })
+    const adapter = _nodeAdapter({ ...channelOptions, serverOptions: { maxPayload } })
     globalObject.ws = { adapter, maxPayload }
   }
   return globalObject.ws.adapter

@@ -31,10 +31,7 @@ async function fetch(request: RuntimeRequest): Promise<Response | undefined> {
   const { runtime } = request
   if (tfBun && runtime?.bun) {
     const response = await tfBun.serve({ request, server: runtime.bun.server })
-    // Telefunc's own WebSocket handshake (`?_telefunc=ws`) is answered by Bun, once upgraded.
-    const upgraded =
-      request.headers.get('upgrade') === 'websocket' && new URL(request.url).searchParams.get('_telefunc') === 'ws'
-    if (response || upgraded) return response
+    if (response) return response
   }
   if (tfDeno && runtime?.deno) {
     const response = await tfDeno.serve({ request, info: runtime.deno.info })

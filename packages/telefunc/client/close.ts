@@ -1,4 +1,4 @@
-export { close, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable, hasNothingToClose }
+export { close, closeCall, setCloseHandlers, addCloseHandlers, shareCloseHandlers, isClosable, hasNothingToClose }
 export type { CloseHandler }
 
 import { assert, assertUsage } from '../utils/assert.js'
@@ -35,6 +35,7 @@ function isClosable(value: object): value is Closable {
 
 /** Gracefully close what a telefunction returned, or one value of it, such as a channel or a room.
  *
+ *  `await close(call)` waits for the call to settle, then closes what it returned.
  *  Closes for you only: others stay in the room.
  *
  *  ```ts
@@ -51,6 +52,16 @@ async function close(value: object): Promise<void> {
     closables.length > 0 || isData(value),
     '`close()`: the argument should be what a telefunction returned, or a stream, channel, function or room of it',
   )
+  await closeAll(closables)
+}
+
+async function closeCall(call: Promise<unknown>): Promise<void> {
+  // Awaiting the call reports its error.
+  const value = await call.catch(() => {})
+  await closeAll(closablesIn(value))
+}
+
+async function closeAll(closables: Closable[]): Promise<void> {
   const handlers = closables.flatMap((closable) => closable[CLOSE_HANDLERS])
   await Promise.all(handlers.map(async (closeHandler) => closeHandler()))
 }
