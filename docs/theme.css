@@ -123,6 +123,7 @@ body #menu-modal-wrapper .nav-item-level-1 img {
 .doc-page h2:not(.docs-overview-heading) {
   line-height: 1.2;
   letter-spacing: -0.032em;
+  text-wrap: balance;
 }
 .doc-page h3 {
   letter-spacing: -0.02em;
