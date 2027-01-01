@@ -148,6 +148,20 @@ describe('SSE batch POSTs behind a size cap', () => {
   const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
     encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
 
+  test('a page in reply to a POST counts as a refusal', async () => {
+    const onTransportRefused = vi.fn(() => true)
+    const { transport, opened, refuseNext } = cappedTransport(limit, { onTransportRefused })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 200, headers: { 'Content-Type': 'text/html' } })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(onTransportRefused).toHaveBeenCalledOnce())
+    } finally {
+      transport.dispose()
+    }
+  })
+
   test('a grant that rode a POST refused for its size rides the next one, and causes none', async () => {
     const { transport, opened, posts, postBytes } = cappedTransport(limit, { learned: Infinity })
     try {
