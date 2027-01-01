@@ -32,7 +32,7 @@ A whiteboard where people draw and talk can take tRPC, Socket.IO, Hocuspocus and
 
 Your code writes to Postgres or SQLite, through Prisma, Drizzle or Kysely. Every page with a live query on that row updates.
 
-Telefunc is a library in your app, under the MIT license. There's no account and no second database.
+There's no lock-in. Telefunc is an MIT-licensed library in your app, and your data stays where it is.
 
 </WithPicture>
 
@@ -72,23 +72,21 @@ Where your code says `text: string`, a `42` never reaches your function. In a ro
 
 </div>
 
-## When something else fits better
+## How it compares
 
 <div className="named">
 
-**tRPC** When your app only needs typed calls. See <Link href="/trpc">Coming from tRPC</Link>.
+**tRPC** Typed calls, as with Telefunc. With Telefunc, the answer can also stay up to date, and you get rooms and shared documents. See <Link href="/trpc">Coming from tRPC</Link>.
 
-**Convex** When you'd rather start on a new backend. It brings its own database, and can host both for you.
+**Convex** Live queries on its own database. Telefunc brings them to your Postgres or SQLite.
 
-**Ably** When you don't want to run the realtime part yourself. Your code sends each change to their service.
+**Ably** A service that your code sends each change to. Telefunc runs in your app, and a live query finds the changes itself.
 
-**Socket.IO** When you want to define each message yourself.
+**Socket.IO** It carries messages, and you write what each one does. With Telefunc, you call a function.
 
-**LiveKit** For video, or when many people talk. The board can still use Telefunc.
+**Server Actions** For forms in React. Telefunc's functions load data too, and they work in every framework.
 
-**Server Actions** For forms in React. Next.js sends them one after another, so they aren't for loading data.
-
-**REST or GraphQL** When <Link href="/schemaless">people you don't know</Link> build on your API.
+**REST or GraphQL** An API that you keep in step with your pages. With Telefunc, the function is the API.
 
 </div>
 
