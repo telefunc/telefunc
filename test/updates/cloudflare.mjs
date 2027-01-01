@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
 
-async function cloudflare(old, next) {
-  const released = await bundle(old)
-  const candidate = await bundle(next)
+async function cloudflare(old, next, roomVersion) {
+  const [released, candidate] = await Promise.all([bundle(old), bundle(next)])
   const rooms = new Map()
   for (const [stage, worker] of [
     ['published', released],
@@ -28,7 +27,8 @@ async function cloudflare(old, next) {
       for (const [id, expected] of rooms) {
         const response = await mf.dispatchFetch('http://app/', { method: 'POST', body: JSON.stringify({ id, stage }) })
         assert.equal(response.status, 200)
-        const { meta, schema } = await response.json()
+        const { meta, schema, version } = await response.json()
+        if (stage === 'updated-again') assert.equal(version, roomVersion)
         assert.deepEqual(meta, expected)
         expected.last = stage
         schemas.set(id, schema)

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { cloudflare } from './cloudflare.mjs'
 
+const STABLE_05 = /^0\.5\.\d+$/
 const packs = process.env.TELEFUNC_RELEASE_PACKS
 const releases = await published()
 if (releases.length === 0) {
@@ -28,9 +29,12 @@ try {
     if (packs) specs = tarballs(release)
     else specs = packages.map((name) => `${name}@${release}`)
     const old = install('published-' + index, specs)
-    await migrations(old, next)
-    stores(old, next)
-    await cloudflare(old, next)
+    const [postgres, room] = await Promise.all([
+      migrations(old, next, 'postgres/dist'),
+      migrations(old, next, 'room/dist/cloudflare'),
+    ])
+    stores(old, next, postgres.migrations)
+    await cloudflare(old, next, room.roomMigrations.length)
   }
 } finally {
   rmSync(root, { recursive: true, force: true })
@@ -41,7 +45,7 @@ async function published() {
   const response = await fetch('https://registry.npmjs.org/telefunc')
   assert(response.ok, response.statusText)
   const { versions } = await response.json()
-  const stable = Object.keys(versions).filter((v) => /^0\.5\.\d+$/.test(v))
+  const stable = Object.keys(versions).filter((v) => STABLE_05.test(v))
   stable.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
   if (stable.length < 2) return stable
   return [stable[0], stable.at(-1)]
@@ -60,22 +64,18 @@ function install(folder, specs) {
   return cwd
 }
 
-async function migrations(old, next) {
-  for (const dir of ['postgres/dist', 'room/dist/cloudflare']) {
-    const path = `node_modules/@telefunc/${dir}/migrations/index.js`
-    // The local tarballs from before 0.5.0 have no migrations.
-    if (packs && existsSync(join(old, path)) === false) continue
-    const released = await import(join(old, path))
-    const message = `${dir}: restore the released migrations and add a new one.`
-    assert(existsSync(join(next, path)), message)
-    const candidate = await import(join(next, path))
-    for (const [name, sql] of Object.entries(released)) {
-      assert.deepEqual(candidate[name]?.slice(0, sql.length), sql, `${name}: ${message}`)
-    }
+async function migrations(old, next, dir) {
+  const path = `node_modules/@telefunc/${dir}/migrations/index.js`
+  const message = `${dir}: restore the released migrations and add a new one.`
+  assert(existsSync(join(next, path)), message)
+  const [released, candidate] = await Promise.all([import(join(old, path)), import(join(next, path))])
+  for (const [name, sql] of Object.entries(released)) {
+    assert.deepEqual(candidate[name]?.slice(0, sql.length), sql, `${name}: ${message}`)
   }
+  return candidate
 }
 
-function stores(old, next) {
+function stores(old, next, migrations) {
   const project = 'updates-' + crypto.randomUUID()
   const compose = (...args) => run('docker', ['compose', '-p', project, ...args], { cwd: import.meta.dirname })
   const address = (service) =>
@@ -100,6 +100,12 @@ function stores(old, next) {
         timeout: 45_000,
       })
     }
+    const query = 'select id from telefunc.migrations order by id'
+    const ids = compose('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-Atc', query)
+    assert.deepEqual(
+      ids.split('\n').map(Number),
+      migrations.map((_, i) => i + 1),
+    )
   } finally {
     compose('down', '-v')
   }

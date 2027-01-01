@@ -5,9 +5,10 @@ import { Room } from '@telefunc/room'
 const app = new Telefunc()
 export class TelefuncDurableObject extends app.TelefuncDurableObject {
   schema() {
-    return this.ctx.storage.sql
+    const schema = this.ctx.storage.sql
       .exec("SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name")
       .toArray()
+    return { schema, version: this.ctx.storage.kv.get('telefunc:extension').schema }
   }
 }
 
@@ -19,6 +20,6 @@ export default {
     const meta = room.meta
     await Room.updateMeta(id, { last: stage })
     const object = exports.TelefuncDurableObject.getByName('__telefunc_room__:' + id)
-    return Response.json({ meta, schema: await object.schema() })
+    return Response.json({ meta, ...(await object.schema()) })
   },
 }
