@@ -587,7 +587,7 @@ class WireLifecycle implements SseTransportOwner, LivenessOwner, UpgradeOwner, A
     }
     // No reconnect reaches a server that speaks another wire version.
     if (end.kind === 'wrong-wire-version') {
-      const err = new NetworkError(WIRE_VERSION_REFUSAL.reason, true)
+      const err = new NetworkError(WIRE_VERSION_REFUSAL.reason, true, { needsReload: true })
       for (const { channel } of this.channels.values()) channel._onConnectionLost(err)
       this.dispose()
       return

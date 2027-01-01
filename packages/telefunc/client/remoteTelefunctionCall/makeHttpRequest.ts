@@ -103,7 +103,9 @@ async function makeHttpRequest(callContext: {
     if (status === STATUS_CODE_TOO_LARGE) proxyLimit(call)
     assertUsage(!used, `The fetch hook already read or locked the answer to ${call}. Return the unread response.`)
     if (status === STATUS_CODE_WIRE_VERSION && mime?.essence === REFUSAL_MEDIA_TYPE) {
-      if (parseRefusal(mime.value).kind === 'reload') throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false)
+      if (parseRefusal(mime.value).kind === 'reload') {
+        throw new NetworkError(WIRE_VERSION_REFUSAL.reason, false, { needsReload: true })
+      }
     }
     if (status === STATUS_CODE_MALFORMED_REQUEST && type === REFUSAL_MEDIA_TYPE) {
       assertUsage(
