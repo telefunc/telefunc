@@ -160,7 +160,7 @@ if (other) {
 }
 ```
 
-Private messages arrive at most once. Without `ack: true` you get a receipt. For an unanswered message, check <Link href="/room-methods#roomerror">`RoomError.code`</Link>.
+Without `ack: true` you get a receipt. If nobody answers, `send()` throws: see <Link href="/room-methods#roomerror">`RoomError`</Link>.
 
 ## Send from the server
 
