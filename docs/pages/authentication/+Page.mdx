@@ -367,6 +367,8 @@ export async function getUser(headers: Headers): Promise<User | null> {
 // Keep the rest of the file
 ```
 
+Better Auth signs people in through a route of its own, which also sets the cookie.
+
 Redirect to your login page when a browser call fails with `Abort('signed-out')`:
 
 ```ts ts-only

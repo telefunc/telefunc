@@ -31,6 +31,37 @@ npm exec -- vitest run TodoList.telefunc.test.ts
 
 Vitest reports one passing test.
 
+## Test a component{#component}
+
+Give the component your own functions in place of the telefunctions. In React:
+
+```shell
+npm install --save-dev jsdom @testing-library/react
+```
+
+```tsx ts-only
+// TodoList.test.tsx
+// @vitest-environment jsdom
+
+import { render, screen } from '@testing-library/react'
+import { expect, test, vi } from 'vitest'
+import TodoList from './TodoList'
+
+vi.mock('./TodoList.telefunc', () => ({
+  onLoad: async () => [{ id: 1, text: 'Buy milk' }],
+  onNewTodo: async () => [],
+}))
+
+test('shows the to-dos', async () => {
+  render(<TodoList />)
+  expect(await screen.findByText('Buy milk')).toBeTruthy()
+})
+```
+
+```shell
+npm exec -- vitest run TodoList.test.tsx
+```
+
 ## Test what needs a connection
 
 Run your app with the <Link href="/realtime#3-watch-it-in-the-browser">live form</Link> and at least one to-do.
