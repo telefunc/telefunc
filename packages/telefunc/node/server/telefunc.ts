@@ -164,6 +164,10 @@ async function serveNode(
   const httpRequest = { url, method: req.method || 'GET', readable: req, headers: req.headers, context, telefunctions }
   assertHttpRequest(httpRequest, 1)
   const httpResponse = await runRequest(httpRequest, { response: res })
+  if (res.headersSent) {
+    httpResponse.getReadableNodeStream().destroy()
+    return true
+  }
   httpResponse.headers.forEach(([name, value]) => res.setHeader(name, value))
   res.statusCode = httpResponse.statusCode
   res.socket?.setNoDelay(true)
