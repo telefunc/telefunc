@@ -7,6 +7,7 @@ export type {
   GetOrCreateOptions,
   OptionsArgument,
   StateUpdate,
+  MetaUpdate,
   JoinOptions,
   Unique,
   UniqueJoinOptions,
@@ -76,6 +77,8 @@ type ReadonlyMeta<T> = T extends Map<infer K, infer V>
 type StateUpdate<T> = {
   readonly [K in keyof T]: ReadonlyMeta<T[K]> | Extract<undefined, T[K]>
 }
+/** A generic function can pass on a `Partial` of the metadata it was given or reads. */
+type MetaUpdate<T> = Partial<T | ReadonlyMeta<T> | StateUpdate<T>>
 
 /** A verified sender: a plain `{ id, meta, identity }`, or a live
  *  `RemoteParticipant`, which has the same fields. */
@@ -459,7 +462,7 @@ interface LocalParticipant<
    *  new object, or one built from the read-only meta Room handed you. */
   setMeta(meta: ReadonlyMeta<P>): Promise<void>
   /** Merge metadata per key; `undefined` deletes an optional key. */
-  updateMeta(meta: Partial<StateUpdate<P>>): Promise<void>
+  updateMeta(meta: MetaUpdate<P>): Promise<void>
 
   /** Your presence as you last set it, or `null`. */
   readonly presence: ReadonlyMeta<Pres> | null
