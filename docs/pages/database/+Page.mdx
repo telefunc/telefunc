@@ -1,6 +1,6 @@
 import { Link, Tabs } from '@gemstack/docpress'
 
-Read and write your database directly in a telefunction:
+Load the to-dos from your database, and save new ones. Use your ORM or SQL library directly in a telefunction:
 
 <Tabs choice={'orms'} />
 
@@ -11,9 +11,13 @@ Read and write your database directly in a telefunction:
 
 import { Todo } from './prisma/db'
 
+export async function onLoad() {
+  return await Todo.all()
+}
+
 export async function onNewTodo(text: string) {
   await Todo.create({ text })
-  return await Todo.all()
+  return await onLoad()
 }
 ```
 :::
@@ -26,9 +30,13 @@ export async function onNewTodo(text: string) {
 import { db } from './db'
 import { todos } from './schema'
 
+export async function onLoad() {
+  return await db.select().from(todos)
+}
+
 export async function onNewTodo(text: string) {
   await db.insert(todos).values({ text })
-  return await db.select().from(todos)
+  return await onLoad()
 }
 ```
 :::
@@ -40,27 +48,33 @@ export async function onNewTodo(text: string) {
 
 import { db } from './db'
 
+export async function onLoad() {
+  return await db.selectFrom('todos').selectAll().execute()
+}
+
 export async function onNewTodo(text: string) {
   await db.insertInto('todos').values({ text }).execute()
-  return await db.selectFrom('todos').selectAll().execute()
+  return await onLoad()
 }
 ```
 :::
 
-```ts
+No database yet? Set one up with [Prisma](https://www.prisma.io/docs/getting-started), [Drizzle](https://orm.drizzle.team/docs/get-started) or [Kysely](https://www.kysely.dev/docs/getting-started). Its password stays on your server, because the browser never gets the code of a `.telefunc.ts` file.
+
+## On your page
+
+```ts ts-only
 // TodoList.ts
 // Environment: client
 
-import { onNewTodo } from './TodoList.telefunc'
+import { onLoad, onNewTodo } from './TodoList.telefunc'
 
-const todos = await onNewTodo('Buy milk')
-render(todos) // Includes the new to-do
+render(await onLoad())
+addButton.onclick = async () => {
+  render(await onNewTodo(input.value)) // The list with the new to-do
+}
 ```
 
-Your database credentials stay on the server because Telefunc never sends the code in `.telefunc.ts` files to the browser.
+To have the to-dos in your page's HTML already, call `onLoad()` while your server <Link href="/ssr">renders the page</Link>.
 
-For setup, see [Prisma](https://www.prisma.io/docs/getting-started), [Drizzle](https://orm.drizzle.team/docs/get-started) or [Kysely](https://www.kysely.dev/docs/getting-started).
-
-To keep the list up to date across tabs, see <Link href="/live" />.
-
-Next, <Link href="/authentication">tell your functions who's signed in</Link>.
+Next, <Link href="/live">keep the list up to date on every screen</Link>.

@@ -21,35 +21,11 @@ export async function onDeleteTodo(id: number) {
 
 The response has the status code `403`. Refusing a call isn't a bug, so Telefunc doesn't log it or call <Link href="/onBug">`onBug()`</Link>.
 
-For something the user can fix, such as "This name is taken", <Link href="/error-handling#expected-errors">return it</Link>.
+For something the user can fix, such as "This name is taken", <Link href="/validation#your-own-rules">return it</Link>.
 
 ## Pass a value
 
-```ts ts-only
-// getSignedInUser.ts
-// Environment: server
-
-import { Abort, getContext } from 'telefunc'
-
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  return user
-}
-```
-
-In the browser, it's `err.abortValue`, in <Link href="/onAbort">`onAbort()`</Link> for all calls, or where you catch the error of one call:
-
-```ts
-// main.ts
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  if (err.abortValue === 'signed-out') window.location.href = '/login'
-})
-```
+`throw Abort('signed-out')` sends the value to the browser. There it's `err.abortValue`, in <Link href="/onAbort">`onAbort()`</Link> for all calls, or where you catch the error of one call. See <Link href="/authentication#sign-people-in">how to open the login page</Link>.
 
 ## Close what a page has open{#close-everything}
 

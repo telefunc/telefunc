@@ -21,21 +21,18 @@ export async function onTextChange(id: number, text: string) {
 
 <Link href="/Abort">`throw Abort()`</Link> is the "403 Forbidden" of a REST API. The call fails in the browser, which learns no details.
 
+If the user can do something about it, such as upgrade their plan, <Link href="/validation#your-own-rules">return the reason</Link>.
+
 ## Share a check across functions{#getcontext-wrapping}
 
-Write a check that many functions need once, in a helper:
+Write it once, in a helper like <Link href="/authentication#3-use-it-in-your-functions">`getSignedInUser()`</Link>:
 
 ```ts ts-only
-// getSignedInUser.ts
+// getAdmin.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
-
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  return user
-}
+import { Abort } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
 export function getAdmin() {
   const user = getSignedInUser()
@@ -44,13 +41,11 @@ export function getAdmin() {
 }
 ```
 
-`user` comes from <Link href="/authentication">your app's session</Link>. Call the helper first in each telefunction:
-
 ```ts ts-only
 // Comments.telefunc.ts
 // Environment: server
 
-import { getAdmin } from './getSignedInUser'
+import { getAdmin } from './getAdmin'
 
 export async function onDeleteComment(id: number) {
   getAdmin()
@@ -58,48 +53,9 @@ export async function onDeleteComment(id: number) {
 }
 ```
 
-On the page, <Link href="/onAbort">`onAbort()`</Link> gets the value from `Abort('signed-out')`, whichever function was called:
+## Rooms, documents and live queries{#streams-rooms-and-documents}
 
-```ts
-// main.ts
-// Environment: client
-
-import { onAbort } from 'telefunc/client'
-
-onAbort((err) => {
-  if (err.abortValue === 'signed-out') window.location.href = '/login'
-})
-```
-
-## Tell the user why{#tell-the-page-why}
-
-If the user can do something about it, return the reason. TypeScript then knows its type:
-
-```ts ts-only
-// TodoList.telefunc.ts
-// Environment: server
-
-export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  const count = await db.todos.count({ userId: user.id })
-  if (count >= 100 && !user.isPro) {
-    return { error: 'Upgrade to add more than 100 to-dos.' }
-  }
-  await db.todos.insert({ text, userId: user.id })
-}
-```
-
-```ts ts-only
-// TodoList.ts
-// Environment: client
-
-const res = await onNewTodo(text)
-if (res?.error) showError(res.error)
-```
-
-## Rooms, documents and streams{#streams-rooms-and-documents}
-
-Check before you return one. For a room, also say what the page can do in it:
+Check before you return one. In a room or a document, also say what the page can do:
 
 ```ts ts-only
 // Chat.telefunc.ts
@@ -119,7 +75,7 @@ export async function onJoinChat(roomId: string) {
 }
 ```
 
-See <Link href="/room#decide-what-people-can-do">all you can allow in a room</Link>, and <Link href="/yjs#control-who-can-edit">who can edit a document</Link>.
+A <Link href="/live">live query</Link> runs your telefunction again for each update, and its checks with it. See all that you can allow in <Link href="/room#decide-what-people-can-do">a room</Link> and in <Link href="/yjs#control-who-can-edit">a document</Link>.
 
 ## Take access away{#take-access-away}
 

@@ -34,7 +34,7 @@ Only a value of type `any` goes unchecked.
 
 ## Your own rules
 
-An empty text is still a `string`. Check it in your function, and return what the user should do:
+An empty text is still a `string`. Check it in your function, and return what the user should do. TypeScript knows the type of what you return, but not of what you throw:
 
 ```ts ts-only
 // TodoList.telefunc.ts
@@ -88,8 +88,6 @@ const res = await onSignUp({ name: 'Alice', email: 'alice' })
 if (res?.errors) showErrors(res.errors)
 // { email: ['Enter a valid email address.'] }
 ```
-
-What only your database knows, such as a name that's already taken, goes back <Link href="/error-handling#expected-errors">the same way</Link>.
 
 ## Show it while they type
 

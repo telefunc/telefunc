@@ -1,11 +1,10 @@
 import { Link, Tabs } from '@gemstack/docpress'
-import { Checks } from '../../components/Checks/Checks'
 import { DatabaseTabs } from './DatabaseTabs'
 import DrizzleSetup from './DrizzleSetup.mdx'
 import KyselySetup from './KyselySetup.mdx'
 import PrismaSetup from './PrismaSetup.mdx'
 
-End a database query with `.live()` to keep it up to date across all your tabs and devices.
+With `.live()`, the list updates by itself when somebody adds a to-do, in every tab and on every device:
 
 <DatabaseTabs />
 
@@ -14,17 +13,14 @@ End a database query with `.live()` to keep it up to date across all your tabs a
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getSignedInUser } from './getSignedInUser'
 import { Todo } from './prisma/db'
 
 export async function onLoad() {
-  const user = getSignedInUser()
-  return await Todo.where({ userId: user.id }).all().live() // [!code highlight]
+  return await Todo.all().live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  await Todo.create({ userId: user.id, text })
+  await Todo.create({ text })
 }
 ```
 :::
@@ -34,19 +30,15 @@ export async function onNewTodo(text: string) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { eq } from 'drizzle-orm'
-import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 import { todos } from './schema'
 
 export async function onLoad() {
-  const user = getSignedInUser()
-  return await db.select().from(todos).where(eq(todos.userId, user.id)).live() // [!code highlight]
+  return await db.select().from(todos).live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  await db.insert(todos).values({ userId: user.id, text })
+  await db.insert(todos).values({ text })
 }
 ```
 :::
@@ -56,48 +48,19 @@ export async function onNewTodo(text: string) {
 // TodoList.telefunc.ts
 // Environment: server
 
-import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 
 export async function onLoad() {
-  const user = getSignedInUser()
-  const mine = db.selectFrom('todos').selectAll().where('userId', '=', user.id)
-  return await mine.execute().live() // [!code highlight]
+  return await db.selectFrom('todos').selectAll().execute().live() // [!code highlight]
 }
 
 export async function onNewTodo(text: string) {
-  const user = getSignedInUser()
-  await db.insertInto('todos').values({ userId: user.id, text }).execute()
+  await db.insertInto('todos').values({ text }).execute()
 }
 ```
 :::
 
-You can add `.live()` to any query: a list, one row, a count or a join.
-
-## In the browser{#show-it}
-
-```ts
-// TodoList.ts
-// Environment: client
-
-import { onLoad } from './TodoList.telefunc'
-
-const todos = await onLoad()
-render(todos.data) // The first result
-todos.onChange(() => render(todos.data)) // And each update
-```
-
-When the component goes away, call `todos.close()`.
-
-That's it! When you call `onNewTodo('Buy milk')`:
-
-<Checks>
-
-- The new to-do appears in all your tabs.
-- Other users' lists stay as they are.
-- Each refetch runs your <Link href="/permissions#getcontext-wrapping">permission check</Link> again.
-
-</Checks>
+Add `.live()` to any query: a list, one row, a count or a join. Only pages whose result may have changed load again.
 
 ## Set it up{#wrap-your-database}
 
@@ -121,6 +84,21 @@ Wrap your database where you create it:
 
 It works with Postgres 14 or later (`pg`, Postgres.js 4.3 or later, PGlite) and SQLite (`better-sqlite3`, `bun:sqlite`, `node:sqlite`, Cloudflare D1).
 
+## On your page{#show-it}
+
+```ts
+// TodoList.ts
+// Environment: client
+
+import { onLoad } from './TodoList.telefunc'
+
+const todos = await onLoad()
+render(todos.data) // The first result
+todos.onChange(() => render(todos.data)) // And each update
+```
+
+Call `todos.close()` when the component goes away.
+
 ## With TanStack Query{#tanstack-query}
 
 Pass `watch()` as `queryFn`:
@@ -134,7 +112,7 @@ import { watch } from '@telefunc/live/tanstack-query'
 import { onLoad } from './TodoList.telefunc'
 
 const { data: todos } = useQuery({
-  queryKey: ['todos', userId],
+  queryKey: ['todos'],
   queryFn: watch(onLoad), // [!code highlight]
 })
 ```
@@ -155,15 +133,13 @@ Return several live queries as one with `derived()`:
 // Environment: server
 
 import { derived } from '@telefunc/live'
-import { getSignedInUser } from './getSignedInUser'
 import { Todo } from './prisma/db'
 
 export async function onLoadSidebar() {
-  const user = getSignedInUser()
-  const mine = Todo.where({ userId: user.id })
+  const open = Todo.where({ isDone: false })
   const [items, count] = await Promise.all([
-    mine.limit(5).all().live(),
-    mine.aggregate((todo) => ({ total: todo.count() })).live(),
+    open.limit(5).all().live(),
+    open.aggregate((todo) => ({ total: todo.count() })).live(),
   ])
   return derived(() => ({ items: items.data, total: count.data.total })) // [!code highlight]
 }
@@ -177,16 +153,14 @@ export async function onLoadSidebar() {
 
 import { derived } from '@telefunc/live'
 import { eq } from 'drizzle-orm'
-import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 import { todos } from './schema'
 
 export async function onLoadSidebar() {
-  const user = getSignedInUser()
-  const mine = eq(todos.userId, user.id)
+  const isOpen = eq(todos.isDone, false)
   const [items, count] = await Promise.all([
-    db.select().from(todos).where(mine).limit(5).live(),
-    db.$count(todos, mine).live(),
+    db.select().from(todos).where(isOpen).limit(5).live(),
+    db.$count(todos, isOpen).live(),
   ])
   return derived(() => ({ items: items.data, total: count.data })) // [!code highlight]
 }
@@ -199,15 +173,13 @@ export async function onLoadSidebar() {
 // Environment: server
 
 import { derived } from '@telefunc/live'
-import { getSignedInUser } from './getSignedInUser'
 import { db } from './db'
 
 export async function onLoadSidebar() {
-  const user = getSignedInUser()
-  const mine = db.selectFrom('todos').where('userId', '=', user.id)
+  const open = db.selectFrom('todos').where('isDone', '=', false)
   const [items, count] = await Promise.all([
-    mine.selectAll().limit(5).execute().live(),
-    mine
+    open.selectAll().limit(5).execute().live(),
+    open
       .select((eb) => eb.fn.countAll().as('total'))
       .executeTakeFirstOrThrow()
       .live(),
@@ -227,8 +199,6 @@ Writes from elsewhere, such as `psql` or another app, don't update the screen.
 
 On Node.js, add <Link href="/redis">Redis</Link> or <Link href="/postgres">Postgres</Link>, and <Link href="/stream/scale#sticky-sessions">sticky sessions</Link>. On Cloudflare Workers, you need <Link href="/stream/cloudflare#live-queries">neither</Link>.
 
-## See also
+See <Link href="/live-methods">all methods of a live query</Link>.
 
-- <Link href="/live-methods" />
-- <Link href="/delivery" />
-- <Link href="/permissions" />
+Next, <Link href="/authentication">give everyone a list of their own</Link>.

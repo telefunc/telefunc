@@ -30,8 +30,6 @@ channel.listen((time) => showTime(time))
 
 The channel stays open after the telefunction returned, until either side calls `channel.close()` or the visitor leaves the page.
 
-To reach everyone who follows a topic, use a <Link href="/broadcast">broadcast</Link>. To see who's there, use a <Link href="/room">room</Link>.
-
 ## Send both ways{#typescript}
 
 Give the channel two types: what the page sends, and what your server sends. What a listener returns is the answer:

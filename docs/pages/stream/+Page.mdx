@@ -1,9 +1,20 @@
 import { Link } from '@gemstack/docpress'
 import { Checks } from '../../components/Checks/Checks'
 
-*Telefunc Stream* lets you stream an answer as it's written, or keep a page up to date for as long as it's open.
+Return something that stays alive, and your page gets the updates:
 
-Return any of these from a telefunction:
+| You build | You return |
+|---|---|
+| A list that stays up to date | <Link href="/live">A query with `.live()`</Link> |
+| An AI answer, word by word | <Link href="#async-generator">An `async function*`</Link> |
+| The progress of an upload or a job | <Link href="#callback">Call a function of the page</Link> |
+| A chat, cursors, who's online | <Link href="/room">A `Room`</Link> |
+| A text or a drawing that people edit together | <Link href="/yjs">A `Doc`</Link> |
+| A game or a bot that runs on your server | <Link href="/room-host">`Room.host()`</Link> |
+| A notification for one user, or news for everyone | <Link href="/broadcast">A `BroadcastChannel`</Link> |
+| Messages between one page and your server | <Link href="/channel">A `Channel`</Link> |
+
+You can mix them in one answer, such as a chat room and a promise for its history.
 
 ## `async function*`{#async-generator}
 
@@ -147,17 +158,6 @@ const blob = await new Response(compressed).blob()
 ```
 
 To send and receive files, see <Link href="/file-upload" /> and <Link href="/file-download" />.
-
-## And more
-
-- <Link href="/channel">`Channel`</Link> — messages between one page and your server.
-- <Link href="/broadcast">`BroadcastChannel`</Link> — messages to everyone who follows a topic.
-- <Link href="/room">`Room`</Link> — a chat, a game or a board where people see each other.
-- <Link href="/yjs">`Doc`</Link> — a text that several people edit at once.
-- <Link href="/live">`.live()`</Link> — a database query that stays up to date.
-- <Link href="/rxjs">`Observable`</Link> — RxJS streams.
-
-> You can mix these in one answer. For example, return a chat room and a promise for its history. People can join while the history loads.
 
 ## Seamless DX
 

@@ -41,9 +41,8 @@ const headings = [
     url: '/',
   },
   {
-    level: 2,
-    title: 'Why Telefunc?',
-    url: '/why-telefunc',
+    level: 4,
+    title: 'Your first app',
   },
   {
     level: 2,
@@ -52,42 +51,13 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Functions in one object',
-    url: '/start/object',
-    sectionTitles: ['On a server of your own', 'Add-on packages'],
-  },
-  {
-    level: 2,
-    title: 'Coming from tRPC',
-    url: '/trpc',
-  },
-  {
-    level: 2,
-    title: 'Migrate from 0.4',
-    url: '/migration',
-  },
-  {
-    level: 2,
-    title: 'RPC, REST or GraphQL?',
-    url: '/schemaless',
-  },
-  // #endregion
-
-  // #region Guides
-  {
-    level: 1,
-    title: 'Guides',
-    titleIcon: iconGuides,
-    color: '#ffd511',
-  },
-  {
-    level: 4,
-    title: 'Basics',
-  },
-  {
-    level: 2,
     title: 'Database',
     url: '/database',
+  },
+  {
+    level: 2,
+    title: 'Live queries',
+    url: '/live',
   },
   {
     level: 2,
@@ -110,19 +80,41 @@ const headings = [
     url: '/error-handling',
   },
   {
-    level: 2,
-    title: 'Server rendering',
-    url: '/ssr',
+    level: 4,
+    title: 'Switch to Telefunc',
   },
   {
     level: 2,
-    title: 'Testing',
-    url: '/testing',
+    title: 'Coming from tRPC',
+    url: '/trpc',
   },
   {
     level: 2,
-    title: 'Best practices',
-    url: '/best-practices',
+    title: 'Migrate from 0.4',
+    url: '/migration',
+  },
+  {
+    level: 4,
+    title: 'Background',
+  },
+  {
+    level: 2,
+    title: 'Why Telefunc?',
+    url: '/why-telefunc',
+  },
+  {
+    level: 2,
+    title: 'RPC, REST or GraphQL?',
+    url: '/schemaless',
+  },
+  // #endregion
+
+  // #region Guides
+  {
+    level: 1,
+    title: 'Guides',
+    titleIcon: iconGuides,
+    color: '#ffd511',
   },
   {
     level: 4,
@@ -130,13 +122,9 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Streams',
+    titleInNav: 'Overview',
+    title: 'Realtime',
     url: '/stream',
-  },
-  {
-    level: 2,
-    title: 'Live queries',
-    url: '/live',
   },
   {
     level: 2,
@@ -146,18 +134,13 @@ const headings = [
   },
   {
     level: 2,
-    title: 'Games and bots',
-    url: '/room-host',
-  },
-  {
-    level: 2,
     title: 'Shared documents',
     url: '/yjs',
   },
   {
     level: 2,
-    title: 'Channels',
-    url: '/channel',
+    title: 'Games and bots',
+    url: '/room-host',
   },
   {
     level: 2,
@@ -166,8 +149,32 @@ const headings = [
   },
   {
     level: 2,
+    title: 'Channels',
+    url: '/channel',
+  },
+  {
+    level: 2,
     title: 'Delivery guarantees',
     url: '/delivery',
+  },
+  {
+    level: 4,
+    title: 'Your app',
+  },
+  {
+    level: 2,
+    title: 'Server rendering',
+    url: '/ssr',
+  },
+  {
+    level: 2,
+    title: 'Best practices',
+    url: '/best-practices',
+  },
+  {
+    level: 2,
+    title: 'Testing',
+    url: '/testing',
   },
   {
     level: 4,
@@ -210,6 +217,12 @@ const headings = [
   {
     level: 4,
     title: 'Works with',
+  },
+  {
+    level: 2,
+    title: 'Without the plugin',
+    url: '/start/object',
+    sectionTitles: ['On a server of your own', 'Add-on packages'],
   },
   {
     level: 2,

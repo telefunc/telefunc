@@ -1,32 +1,8 @@
 import { Link } from '@gemstack/docpress'
 
-## Return what the user can fix{#expected-errors}
+## What the user can fix{#expected-errors}
 
-TypeScript knows the type of what you return, but not of what you throw:
-
-```ts ts-only
-// SignUp.telefunc.ts
-// Environment: server
-
-export async function onSignUp(email: string) {
-  if (await db.users.has(email)) {
-    return { error: 'This email is already taken.' }
-  }
-  await db.users.insert({ email })
-}
-```
-
-```ts ts-only
-// SignUp.ts
-// Environment: client
-
-import { onSignUp } from './SignUp.telefunc'
-
-const res = await onSignUp(email)
-if (res?.error) showError(res.error)
-```
-
-If a library throws for something the user can fix, catch it:
+Return it, as you do with <Link href="/validation#your-own-rules">your own rules</Link>. If a library throws it, catch it first:
 
 ```ts ts-only
 // Import.telefunc.ts
@@ -41,7 +17,16 @@ export async function onImport(file: File) {
 }
 ```
 
-For what the user may not do, use <Link href="/permissions">`throw Abort()`</Link>.
+```ts ts-only
+// Import.ts
+// Environment: client
+
+import { onImport } from './Import.telefunc'
+
+const res = await onImport(file)
+if (res.todos) render(res.todos)
+else showError(res.error)
+```
 
 ## Bugs
 
@@ -103,4 +88,4 @@ try {
 
 See <Link href="/errors">all errors</Link> that a call can throw.
 
-Next, <Link href="/live">keep the list in sync on every screen</Link>.
+Your app now has all it needs. Next, <Link href="/stream">build something realtime</Link>.
