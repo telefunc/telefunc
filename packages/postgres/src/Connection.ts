@@ -127,6 +127,8 @@ class Connection {
       },
       closed: () => {
         ended = true
+        // Nothing arrives any more.
+        heard.resolve()
         if (session && this.listener === session) this.disconnect()
       },
     })
