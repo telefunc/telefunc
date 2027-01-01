@@ -82,7 +82,6 @@ import {
   compareExchangeHead,
   dropCellPrefix,
   dropIncarnationRows,
-  initSchema,
   deleteLapsedHead,
   listOrphanIncarnations,
   nextMaintenanceDeadline,
@@ -233,7 +232,6 @@ class RoomAuthority {
 
   constructor(ctx: RoomAuthority['ctx'], { servers, kept, isHere, regions, links }: CloudflareExtensionKit) {
     this.ctx = ctx
-    initSchema(ctx.storage.sql)
     this.sequences = new SequenceBlocks(ctx.storage.sql)
     this.links = links
     this.regions = regions

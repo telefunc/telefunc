@@ -1,0 +1,8 @@
+{
+  "name": "updates",
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1"
+  }
+}

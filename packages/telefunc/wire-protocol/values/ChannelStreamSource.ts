@@ -45,6 +45,10 @@ class ChannelStreamSource implements StreamSource {
   private end: { tag: 'open' } | { tag: 'ended' } | { tag: 'closed'; error: Error | null } = { tag: 'open' }
   /** The reader cancelled, whether or not the stream ended. */
   private cancelled = false
+  private ended?: () => void
+  readonly onEnd = (callback: () => void) => {
+    this.ended = callback
+  }
   private readonly channel: ChannelBase
   private readonly throwError: StreamSourceOptions['throwError']
   private readonly memory: StreamSourceOptions['memory']
@@ -77,7 +81,13 @@ class ChannelStreamSource implements StreamSource {
     return frame.subarray(1)
   }
 
-  readonly bytes = (opts?: StreamReadOptions) => readChunksToBytes(this.readNextChunk, () => this.cancelled, opts)
+  readonly bytes = (opts?: StreamReadOptions) =>
+    readChunksToBytes({
+      readNextChunk: this.readNextChunk,
+      cancel: this.cancel,
+      isCancelled: () => this.cancelled,
+      readOptions: opts,
+    })
 
   /** Pulls only as the consumer reads, so the channel's credit reflects what the app took, not what a stream's queue
    *  holds. */
@@ -93,6 +103,7 @@ class ChannelStreamSource implements StreamSource {
   /** Lets go of what the queue holds, so the channel's memory and credit return now rather than at its close. */
   readonly cancel = (): void => {
     this.cancelled = true
+    this.ended?.()
     for (let entry = this.queue.shift(); entry !== undefined; entry = this.queue.shift()) entry.onConsumed()
     this.channel.close()
     this.wakeReader()
@@ -136,6 +147,7 @@ class ChannelStreamSource implements StreamSource {
     const tag = entry.frame[0]
     if (tag === PUMP_TAG.END) {
       this.end = { tag: 'ended' }
+      this.ended?.()
       return null
     }
     if (tag === PUMP_TAG.ERROR) {

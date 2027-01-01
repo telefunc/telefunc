@@ -17,7 +17,8 @@ import { leaseHosting, runHosted, type LeaseState, type RoomLease } from './Room
 /** Who runs the host, as its cell tells; null before its first run. */
 function hostRecordIn(raw: Uint8Array | undefined): HostRecord | null {
   if (raw === undefined) return null
-  return hostRecordOf(fieldsOf(decodeRoomRecord(raw), "The host's record"))
+  const fields = fieldsOf(decodeRoomRecord(raw), "The host's record")
+  return { ...fields, ...hostRecordOf(fields) }
 }
 
 type TakeHostArgs = {
@@ -53,23 +54,23 @@ const TAKE_HOST: RoomOperation<'takeHost', TakeHostArgs, HostRecord | 'lease-los
     tx.write({ key: hostClaimCellKey(claim), bytes: new Uint8Array() })
     const taker: HostHolder = { claim, lease: lease.id }
     if (server !== null) taker.server = server
-    return hostChanged(tx, { turn: turn + 1, joinedAt, holder: taker })
+    return hostChanged(tx, { ...record, turn: turn + 1, holder: taker })
   },
 }
 
 function hostChanged(tx: OperationTx, record: HostRecord): HostRecord {
   tx.write({ key: HOST_CELL_KEY, bytes: encodeRoomRecord(record) })
-  tx.commit(encodeRoomRecord({ __r: 'host', ...record }))
+  tx.commit(encodeRoomRecord({ __r: 'host', ...hostRecordOf(record) }))
   return record
 }
 
 /** Ends the run that holds the host `id`: nobody runs it from here on. */
 function endHolder(tx: OperationTx, id: string, record: HostRecord): HostRecord {
-  const { turn, joinedAt, holder } = record
+  const { holder } = record
   if (holder === null) return record
   tx.write({ key: hostClaimCellKey(holder.claim), bytes: null })
   tx.write({ key: memberLeaseCellKey(id), bytes: null })
-  return hostChanged(tx, { turn, joinedAt, holder: null })
+  return hostChanged(tx, { ...record, holder: null })
 }
 
 /** The host's record once the run of `claim` holds it no longer. */

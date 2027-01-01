@@ -61,7 +61,7 @@ function cappedTransport(
 ) {
   const posts: { bytes: number; status: number; frames: Uint8Array[]; tags: number[] }[] = []
   const opened = Promise.withResolvers<void>()
-  let refusal: ResponseInit | null = null
+  let refusal: Response | null = null
   const fetchImpl: typeof fetch = async (_input, init) => {
     if (new Headers(init?.headers).get('Accept') === 'text/event-stream')
       return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
@@ -78,11 +78,12 @@ function cappedTransport(
       frames.push(frame)
       tags.push(tag)
     }
-    const answerInit = refusal ?? { status: body.length <= limit ? 200 : 413 }
+    let status = 200
+    if (body.length > limit) status = 413
+    const answer = refusal ?? new Response('', { status })
     refusal = null
-    const status = answerInit.status ?? 200
-    if (!init.keepalive) posts.push({ bytes: body.length, status, frames, tags })
-    return new Response('ok', answerInit)
+    if (!init.keepalive) posts.push({ bytes: body.length, status: answer.status, frames, tags })
+    return answer
   }
   const connId = crypto.randomUUID()
   const owner: SseTransportOwner = {
@@ -118,7 +119,7 @@ function cappedTransport(
   /** The size of a POST that carries `frames` alone. */
   const postBytes = (frames: Uint8Array<ArrayBuffer>[]) => encodeSseRequest({ connId }, frames).size
   const refuseNext = (answerInit: ResponseInit) => {
-    refusal = answerInit
+    refusal = new Response('offline', answerInit)
   }
   return { transport, opened: opened.promise, posts, postBytes, refuseNext }
 }
@@ -148,6 +149,20 @@ describe('SSE batch POSTs behind a size cap', () => {
   const fillingPost = (postBytes: (frames: Uint8Array<ArrayBuffer>[]) => number) =>
     encode.binary(2, new Uint8Array(limit - postBytes([encode.binary(2, new Uint8Array(0), 1)])), 1)
 
+  test.each(['text/html', 'text/plain'])('a nonempty %s reply to a POST counts as a refusal', async (type) => {
+    const onTransportRefused = vi.fn(() => true)
+    const { transport, opened, refuseNext } = cappedTransport(limit, { onTransportRefused })
+    try {
+      transport.start()
+      await opened
+      refuseNext({ status: 200, headers: { 'Content-Type': type } })
+      transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
+      await vi.waitFor(() => expect(onTransportRefused).toHaveBeenCalledOnce())
+    } finally {
+      transport.dispose()
+    }
+  })
+
   test('a grant that rode a POST refused for its size rides the next one, and causes none', async () => {
     const { transport, opened, posts, postBytes } = cappedTransport(limit, { learned: Infinity })
     try {
@@ -171,24 +186,28 @@ describe('SSE batch POSTs behind a size cap', () => {
   })
 
   test('a grant that rode a POST of stalled data refused for later rides its retry, and causes none', async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
     const { transport, opened, posts, refuseNext } = cappedTransport(Infinity, { isStalled: (ix) => ix === 2 })
     try {
       transport.start()
+      await vi.advanceTimersByTimeAsync(100)
       await opened
       refuseNext({ status: 503, headers: { 'Retry-After': '1' } })
       grant(transport)
       transport.sendFrame({ kind: 'data', frame: encode.binary(2, new Uint8Array(1), 1) })
-      await vi.waitFor(() => expect(posts).toHaveLength(1))
-      // Past the throttle and the idle delay, within the second the answer asked to wait.
-      await new Promise((resolve) => setTimeout(resolve, 450))
+      await vi.advanceTimersByTimeAsync(100)
       expect(posts).toHaveLength(1)
-      await vi.waitFor(() => expect(posts).toHaveLength(2), { timeout: 2000 })
+      // Past the throttle and the idle delay, within the second the answer asked to wait.
+      await vi.advanceTimersByTimeAsync(450)
+      expect(posts).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(550)
       expect(posts.map(({ status, frames }) => [status, frames.map(nameOf)])).toEqual([
         [503, ['binary 2', 'grant']],
         [200, ['binary 2', 'grant']],
       ])
     } finally {
       transport.dispose()
+      vi.useRealTimers()
     }
   })
 

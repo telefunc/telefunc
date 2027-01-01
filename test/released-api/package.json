@@ -9,7 +9,7 @@
     "@telefunc/room": "workspace:*",
     "@telefunc/yjs": "workspace:*",
     "telefunc": "workspace:*",
-    "typescript": "^6.0.2",
+    "typescript": "^7.1.2",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   }

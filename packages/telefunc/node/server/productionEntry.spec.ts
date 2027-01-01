@@ -1,3 +1,4 @@
+import { WIRE_VERSION } from '../../wire-protocol/constants.js'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { serve } from './telefunc.js'
 import { registerTelefunction } from './runTelefunc/loadTelefuncFilesUsingRegistration.js'
@@ -42,7 +43,7 @@ function useBuild(build: Build): void {
 
 function callHello() {
   return serve({
-    url: '/_telefunc',
+    url: `/_telefunc?wire=${WIRE_VERSION}`,
     method: 'POST',
     headers: { 'content-type': 'text/plain', 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'hello', args: [] }),

@@ -13,13 +13,12 @@ import { getConnectionOptions } from './getConnectionOptions.js'
 import { isObjectOrFunction } from '../../utils/isObjectOrFunction.js'
 import { makeAbortError } from './errors.js'
 import type { CallAbort } from './CallAbort.js'
-import { ownValue } from '../../wire-protocol/values/ownValue.js'
+import { ownValue, type ValueLifetime } from '../../wire-protocol/values/ownValue.js'
 import type { ChannelTransports, StreamTransport } from '../../wire-protocol/constants.js'
 import type { ReplacerType, TypeContract, ClientReplacerContext } from '../../wire-protocol/values/types.js'
 import type { CloseHandler } from '../close.js'
 import type { Session } from '../../wire-protocol/channel/client/Session.js'
 import { randomUuid } from '../../utils/randomUuid.js'
-import type { AbortError } from '../../shared/Abort.js'
 
 type CallContext = {
   telefuncFilePath?: string
@@ -36,7 +35,7 @@ type CallContext = {
   session: Session
 }
 
-type Replaced = { value: unknown; close: () => Promise<void> | void; abort: (abortError: AbortError) => void }
+type Replaced = { value: unknown } & ValueLifetime
 
 type SerializeResult = {
   httpRequestBody: string | Blob
@@ -104,17 +103,18 @@ function serializeTelefunctionArguments(
     for (const { abort } of replacedValues) abort(makeAbortError(undefined, callContext))
     throw err
   }
-  for (const { value, close, abort } of replacedValues) {
+  for (const { value, close, abort, onEnd } of replacedValues) {
     // Track the user's actual value — when they drop all references to it, close.
     // (Unlike the response side, we don't create a value here; the user already
     //  holds the original, so it serves as its own GC anchor.)
     assert(isObjectOrFunction(value))
-    ownValue(value, { close, abort }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
+    ownValue(value, { close, abort, onEnd }, { abort: callContext.abort, gcRegistry: callContext.session.gcRegistry })
     requestCloseHandlers.push(close)
   }
   const text = withRequestFields(dataMainSerialized, callContext)
   const httpRequestBody = files.length > 0 ? encodeRequestEnvelope(text, files) : text
-  const serializedCall = replacedValues.length === 0 ? dataMainSerialized : undefined
+  let serializedCall
+  if (files.length === 0 && replacedValues.length === 0) serializedCall = dataMainSerialized
   return { httpRequestBody, requestCloseHandlers, usesChannels, serializedCall }
 }
 

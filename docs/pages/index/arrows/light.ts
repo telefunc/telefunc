@@ -1,7 +1,7 @@
 export { getBeam, getLook, SLOPE, WAVE_SECONDS }
 export type { Beam, Wave }
 
-import { lerp, smooth } from '../film/time'
+import { lerp, smooth } from '../time'
 
 /** The light of a change on its way from one screen to the other */
 type Wave = {
@@ -14,7 +14,6 @@ type Wave = {
   dy: number
   /** From one screen to the other */
   length: number
-  strength: number
   /** How far to both sides of its tip it is seen */
   reach: number
   /** Whether it has an arrowhead in front, or only glows */
@@ -44,7 +43,7 @@ function getBeam(x: number, y: number, waves: Wave[]): Beam {
     { dx: 1, dy: 0 },
   ]
   for (const wave of waves) {
-    const { from, dx, dy, length, reach, strength, isHead, seconds } = wave
+    const { from, dx, dy, length, reach, isHead, seconds } = wave
     ways[from] = wave
     const [right, down] = [x - wave.x, y - wave.y]
     const along = right * dx + down * dy
@@ -53,7 +52,7 @@ function getBeam(x: number, y: number, waves: Wave[]): Beam {
     // It isn't here yet, or too far away to be seen.
     if (behind < 0 || side > 2.7 * reach) continue
     const inside = smooth(-40, -8, along) * (1 - smooth(length + 8, length + 40, along))
-    const near = Math.exp(-((side / reach) ** 2)) * inside * strength
+    const near = Math.exp(-((side / reach) ** 2)) * inside
     glow[from] = Math.max(glow[from], getGlow(behind) * near)
     if (isHead) heads[from] = Math.max(heads[from], getHead(behind) * near)
   }

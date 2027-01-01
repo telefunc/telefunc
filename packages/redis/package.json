@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/redis",
-  "version": "0.1.0",
+  "version": "0.4.2",
   "description": "Redis backend for Telefunc Broadcast and Room state across multiple server instances.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/redis#readme",
   "repository": {
@@ -28,9 +28,9 @@
     "dev": "tsc --watch"
   },
   "peerDependencies": {
-    "@telefunc/room": "0.1.0",
+    "@telefunc/room": "workspace:*",
     "ioredis": "^6.2.0",
-    "telefunc": ">=0.4.3"
+    "telefunc": "workspace:*"
   },
   "peerDependenciesMeta": {
     "@telefunc/room": {
@@ -42,7 +42,7 @@
     "@telefunc/yjs": "workspace:*",
     "ioredis": "6.2.0",
     "telefunc": "workspace:*",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "yjs": "^13.6.33"
   }
 }

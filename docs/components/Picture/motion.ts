@@ -1,7 +1,7 @@
 export { translate, pulse, signal, appear, returns, moves }
 export type { Motion }
 
-import { glide } from '../../pages/index/film/time'
+import { glide } from '../../pages/index/time'
 
 type Motion = (time: number) => { transform?: string; opacity?: number }
 

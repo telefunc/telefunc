@@ -1,5 +1,4 @@
 export {
-  initSchema,
   listWithHead,
   readListedEntry,
   readUnsentListing,
@@ -91,39 +90,6 @@ type HeadExchangeOutcome =
  *  memory where it throws. */
 type Transaction = { sql: SqlStore; sequences: SequenceBlocks; undo: (() => void)[] }
 
-function initSchema(sql: SqlStore): void {
-  sql.exec(`
-    CREATE TABLE IF NOT EXISTS head
-      (id INTEGER PRIMARY KEY CHECK (id = 1), rev TEXT NOT NULL, inc TEXT, state TEXT NOT NULL, config BLOB NOT NULL,
-       lease_id TEXT, lease_until INTEGER, expires_at INTEGER);
-    CREATE TABLE IF NOT EXISTS gen (inc TEXT PRIMARY KEY) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS cell
-      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, version INTEGER NOT NULL,
-       lapses_at INTEGER, PRIMARY KEY (inc, key)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS expiring_cell
-      (inc TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (inc, key))
-      WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS expiring_cell_expires_at ON expiring_cell(expires_at);
-    CREATE TABLE IF NOT EXISTS rt_manifest
-      (inc TEXT NOT NULL, lane_key TEXT NOT NULL, track TEXT, size INTEGER NOT NULL, seq INTEGER NOT NULL,
-       ts INTEGER NOT NULL, owner TEXT, PRIMARY KEY (inc, lane_key)) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS rt_manifest_track ON rt_manifest(inc, track, lane_key);
-    CREATE TABLE IF NOT EXISTS rt_chunk
-      (inc TEXT NOT NULL, lane_key TEXT NOT NULL, i INTEGER NOT NULL, bytes BLOB NOT NULL,
-       PRIMARY KEY (inc, lane_key, i));
-    CREATE TABLE IF NOT EXISTS handoff
-      (inc TEXT NOT NULL, seq INTEGER NOT NULL, lane_key TEXT NOT NULL, ts INTEGER NOT NULL, payload BLOB NOT NULL,
-       resume_at INTEGER NOT NULL, PRIMARY KEY (inc, lane_key, seq)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS join_answer
-      (scope TEXT PRIMARY KEY, inc TEXT NOT NULL, commit_seq INTEGER, answer BLOB NOT NULL, lost TEXT,
-       kept_until INTEGER NOT NULL) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS join_answer_kept_until ON join_answer(kept_until);
-    CREATE TABLE IF NOT EXISTS listing
-      (id INTEGER PRIMARY KEY CHECK (id = 1), room_id TEXT NOT NULL, inc_tag TEXT, bucket TEXT NOT NULL,
-       version INTEGER NOT NULL, due_at INTEGER);
-  `)
-}
-
 /** The room's listing, as its region's directory is to show it: the incarnation its head
  *  lists, or none. `version` counts its changes; `dueAt` is when the alarm sends it, null
  *  once the directory has this version. */
@@ -162,7 +128,8 @@ function listWithHead(sql: SqlStore, head: StoredHead | null, now: number, place
   // A room never listed has nothing to unlist; one listed has its place.
   if (at === undefined) return
   sql.exec(
-    'INSERT OR REPLACE INTO listing (id, room_id, inc_tag, bucket, version, due_at) VALUES (1, ?, ?, ?, ?, ?)',
+    'INSERT INTO listing (id, room_id, inc_tag, bucket, version, due_at) VALUES (1, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (id) DO UPDATE SET inc_tag = excluded.inc_tag, version = excluded.version, due_at = excluded.due_at',
     at.roomId,
     incTag,
     at.bucket,
@@ -331,8 +298,10 @@ function storeHead(tx: Transaction, { next, now }: { next: HeadNext; now: number
   const { sql } = tx
   const head = materializeHead(next, now)
   sql.exec(
-    'INSERT OR REPLACE INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) ' +
-      'VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO head (id, rev, inc, state, config, lease_id, lease_until, expires_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT (id) DO UPDATE SET rev = excluded.rev, inc = excluded.inc, state = excluded.state, ' +
+      'config = excluded.config, lease_id = excluded.lease_id, lease_until = excluded.lease_until, ' +
+      'expires_at = excluded.expires_at',
     head.rev,
     head.currentInc,
     head.state,
@@ -490,7 +459,8 @@ function writeExpiringCell(
 ): void {
   const { key, bytes, ttlMs } = cell
   sql.exec(
-    'INSERT OR REPLACE INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?)',
+    'INSERT INTO expiring_cell (inc, key, bytes, expires_at) VALUES (?, ?, ?, ?) ' +
+      'ON CONFLICT (inc, key) DO UPDATE SET bytes = excluded.bytes, expires_at = excluded.expires_at',
     inc,
     key,
     bytes,

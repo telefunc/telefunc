@@ -2,7 +2,7 @@ export { createHttpResponse, runTelefunc }
 export type { HttpResponse }
 
 import { assert, assertUsage } from '../../utils/assert.js'
-import { refusalContentType, type RefusalContentType } from '../../wire-protocol/refusal.js'
+import type { RefusalContentType } from '../../wire-protocol/refusal.js'
 import { isProduction } from '../../utils/isProduction.js'
 import { objectAssign } from '../../utils/objectAssign.js'
 import { hasProp } from '../../utils/hasProp.js'
@@ -319,13 +319,8 @@ async function runTelefunc_(
   objectAssign(runContext, { context: { ...context, [REQUEST_CONTEXT]: requestContext } })
   {
     const parsed = await parseHttpRequest(runContext)
-    if (parsed.isMalformedRequest) {
-      const contentType = parsed.refusal ? refusalContentType(parsed.refusal) : malformedRequest.contentType
-      return { ...malformedRequest, contentType }
-    }
-    if (parsed.isChannelRequest) {
-      return parsed.channelResponse
-    }
+    if (parsed.isMalformedRequest) return { ...malformedRequest }
+    if (parsed.response) return parsed.response
     const { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants } = parsed
     objectAssign(runContext, { telefuncFilePath, telefunctionName, streamTransport, parseArguments, wants })
   }

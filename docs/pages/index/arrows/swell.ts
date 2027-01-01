@@ -1,7 +1,7 @@
 export { createSwell }
 export type { Swell }
 
-import { clamp, smooth } from '../film/time'
+import { clamp, smooth } from '../time'
 import { type Beam, SLOPE } from './light'
 
 /** A sweep of light behind the headline, and in it the logo's three arrowheads, to both sides */
@@ -23,7 +23,7 @@ const FRONT = 130
 /** How many pixels of the page one of the light's has */
 const GLOW_SIZE = 8
 
-/** It starts at the middle of the hero's lower edge, where the film hides it. */
+/** It starts at the middle of the hero's lower edge, where the picture hides it. */
 function createSwell(hero: Element): Swell {
   const start = performance.now()
   const { left, width, bottom, height } = hero.getBoundingClientRect()

@@ -1,5 +1,4 @@
 export { REQUEST_KIND, REQUEST_KIND_HEADER, REQUEST_KIND_PARAM, getRequestKind, namesWireVersion, getSessionToken }
-export { isChannelRequestKind }
 export type { RequestKind }
 export { isTelefuncHttpRequest, isTelefuncWebSocketUrl }
 
@@ -16,9 +15,10 @@ const REQUEST_KIND = {
   WS: 'ws',
   LEAVE: 'leave',
   INVALID: 'invalid',
+  WRONG_VERSION: 'wrong-version',
 } as const
 
-type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'invalid'>
+type RequestKind = Exclude<(typeof REQUEST_KIND)[keyof typeof REQUEST_KIND], 'invalid' | 'wrong-version'>
 type HttpRequestKind = Exclude<RequestKind, 'ws'>
 
 function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
@@ -28,11 +28,6 @@ function isHttpRequestKind(kind: string | null): kind is HttpRequestKind {
     kind === REQUEST_KIND.BINARY ||
     kind === REQUEST_KIND.LEAVE
   )
-}
-
-/** Whether a request of `kind` belongs to the channel wire, so that it names the wire's version. */
-function isChannelRequestKind(kind: RequestKind): boolean {
-  return kind === REQUEST_KIND.SSE || kind === REQUEST_KIND.WS || kind === REQUEST_KIND.LEAVE
 }
 
 /** Whether an HTTP request is Telefunc's, on any path: it carries the `x-telefunc-request` header or an HTTP
@@ -49,7 +44,7 @@ function isTelefuncWebSocketUrl(url: string): boolean {
   return readRequestUrl(url)?.searchParams.get(REQUEST_KIND_PARAM) === REQUEST_KIND.WS
 }
 
-function getRequestKind(request: Pick<Request, 'url' | 'headers'>): HttpRequestKind | typeof REQUEST_KIND.INVALID {
+function getRequestKind(request: Pick<Request, 'url' | 'headers'>) {
   const url = readRequestUrl(request.url)
   if (url === null) return REQUEST_KIND.INVALID
 
@@ -58,12 +53,12 @@ function getRequestKind(request: Pick<Request, 'url' | 'headers'>): HttpRequestK
   if (!isHttpRequestKind(headerKind)) return REQUEST_KIND.INVALID
   const urlKind = url.searchParams.get(REQUEST_KIND_PARAM)
   if (urlKind !== null && urlKind !== headerKind) return REQUEST_KIND.INVALID
+  if (!namesWireVersion(url)) return REQUEST_KIND.WRONG_VERSION
   return headerKind
 }
 
-/** Whether a channel request names this server's `WIRE_VERSION`, as the client's `Session` does. */
-function namesWireVersion(request: Pick<Request, 'url'>): boolean {
-  return readRequestUrl(request.url)?.searchParams.get('wire') === String(WIRE_VERSION)
+function namesWireVersion(url: URL | null): boolean {
+  return url?.searchParams.get('wire') === String(WIRE_VERSION)
 }
 
 /** The session token the client's `Session` names on its calls and its wire. */

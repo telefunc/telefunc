@@ -3,7 +3,7 @@ export { yourServer }
 import React from 'react'
 import { Arrows, type SceneProps } from '../../../components/Picture/Parts'
 import { pulse, returns, translate } from '../../../components/Picture/motion'
-import { glide } from '../../index/film/time'
+import { glide } from '../../index/time'
 import { Page } from './Parts'
 
 const WRITE = 1.1

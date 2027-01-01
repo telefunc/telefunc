@@ -45,6 +45,7 @@ type Attachment = { connection: string; bucket: string; scopes: string[]; last?:
 type AttachedScopes = { names: string[]; characters: number }
 
 type Connected = {
+  attachment?: Attachment
   connection: string
   bucket: string
   socket: ServerSocket
@@ -89,7 +90,8 @@ class ConnectedServers {
     for (const socket of host.getWebSockets(SERVER_TAG)) {
       const attached = attachmentOf(socket)
       if (attached === null) continue
-      const connected = this.add({ ...attached, socket, scopes: new Map(), openedAt: 0 })
+      const { connection, bucket } = attached
+      const connected = this.add({ connection, bucket, attachment: attached, socket, scopes: new Map(), openedAt: 0 })
       if (attached.last !== undefined) {
         this.last = attached.last
         this.holder = connected
@@ -312,7 +314,7 @@ class ConnectedServers {
 
   private attach(connected: Connected, scopes: string[]): void {
     const { socket, connection, bucket } = connected
-    const attachment: Attachment = { connection, bucket, scopes }
+    const attachment: Attachment = { ...connected.attachment, connection, bucket, scopes }
     this.holder ??= connected
     if (this.holder === connected) attachment.last = this.last
     socket.serializeAttachment(attachment)

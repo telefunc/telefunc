@@ -4,7 +4,7 @@ import { runPreview } from './previewTest'
 runPreview()
 
 test("the server's first request, a telefunction call, runs a telefunction of the build", async () => {
-  const response = await fetch(getServerUrl() + '/api/_telefunc', {
+  const response = await fetch(`${getServerUrl()}/api/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({ file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }),

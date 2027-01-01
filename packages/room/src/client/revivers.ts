@@ -79,6 +79,9 @@ function channelReviver<Contract extends TypeContract<never, unknown, ChannelMet
         abort(abortError) {
           end.abort(abortError.abortValue, abortError.message)
         },
+        onEnd(callback) {
+          end.onClose(callback)
+        },
       }
     },
   }

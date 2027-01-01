@@ -82,7 +82,7 @@ const END_LEASE: RoomOperation<'endLease', { id: string; host: string }, boolean
     if (raw === undefined) return true
     if (!tx.lapsed(key)) return false
     if (!isLastCall(raw)) {
-      tx.write(lastCallMutation(id))
+      tx.write(lastCallMutation(id, raw))
       return false
     }
     tx.write({ key, bytes: null })

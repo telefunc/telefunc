@@ -49,7 +49,8 @@ function definitionOf(sql: string | null): Definition | undefined {
     }
   }
   const descendingKey = wordsAfter(words, 'key').includes('desc')
-  return { kind: 'ordinary', collations, conflictReplace, conflictFail, descendingKey, strict: table.strict === true }
+  const strict = table.sqlite_table_options.options.includes('Strict')
+  return { kind: 'ordinary', collations, conflictReplace, conflictFail, descendingKey, strict }
 }
 
 /** The words of `sql`, in lower case. */

@@ -47,7 +47,8 @@ function checkArguments({ args, schemas, type, isUnchecked, shielded }: Argument
   if (!type) {
     if (args.length === 0 || isUnchecked || !isShieldEnabled()) return { value: args }
     const message =
-      'Expected none, as the function has neither TypeScript types nor a shield(), see https://telefunc.com/shield'
+      'Expected none because Telefunc found no generated check or shield(). ' +
+      'Define the arguments with shield(), see https://telefunc.com/shield'
     return { issues: [{ message }] }
   }
   const value = readValue(type, args, shielded)

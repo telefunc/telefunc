@@ -5,7 +5,7 @@ import { handleError } from '../../../node/server/runTelefunc/handleError.js'
 import { enableWebSocket } from '../../../node/server/serverConfig.js'
 import { readRequestUrl } from '../../../utils/readRequestUrl.js'
 import { CHANNEL_TRANSPORT, WS_CLOSE_PAGE_LEFT, WS_CLOSE_REFUSED, WS_CLOSE_WIRE_VERSION } from '../../constants.js'
-import { wireEnd } from '../../refusal.js'
+import { WIRE_VERSION_REFUSAL, wireEnd } from '../../refusal.js'
 import { namesWireVersion } from '../../wire/requestKind.js'
 import { getChannelMux } from './ChannelMux.js'
 import type { ServerTransport } from './ChannelMux.js'
@@ -67,8 +67,8 @@ function getTelefuncChannelOptions({
       (peer) => {
         // A page on another version reloads: none of its frames could be read. Told after the 101, as a close code: a page
         // learns nothing from a refused handshake.
-        if (!namesWireVersion(peer.request)) {
-          return peer.close(WS_CLOSE_WIRE_VERSION, 'reload the page')
+        if (!namesWireVersion(readRequestUrl(peer.request.url))) {
+          return peer.close(WS_CLOSE_WIRE_VERSION, WIRE_VERSION_REFUSAL.reason)
         }
         getChannelMux().onWireOpen(peer, transport)
       },

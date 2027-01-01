@@ -1,5 +1,5 @@
 export { createPicture, play, useReducedMotion }
-export type { Picture, MotionPreference }
+export type { Picture }
 
 import { useEffect, useState } from 'react'
 import type { Motion } from './motion'
@@ -10,7 +10,6 @@ const STAGGER = 0.45
 const REST = 0.8
 
 type Picture = ReturnType<typeof createPicture>
-type MotionPreference = { reducedMotion: boolean | undefined }
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState<boolean>()

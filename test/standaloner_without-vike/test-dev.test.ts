@@ -5,7 +5,7 @@ run('pnpm run dev', { serverIsReadyMessage: (log) => log.includes('Local:') && l
 const call = { file: '/hello.telefunc.ts', name: 'onHello', args: ['world'] }
 
 test('`vite dev` serves telefunction calls at a URL of the app', async () => {
-  for (const path of ['/api/_telefunc', '/api/_telefunc?client=1']) {
+  for (const path of ['/api/_telefunc?wire=9', '/api/_telefunc?client=1&wire=9']) {
     const response = await fetch(getServerUrl() + path, {
       method: 'POST',
       headers: { 'x-telefunc-request': 'txt' },

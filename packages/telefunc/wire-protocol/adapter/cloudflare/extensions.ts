@@ -137,6 +137,7 @@ function extensionStub<Methods extends CloudflareExtensionMethods>(
 
 type CloudflareExtension = {
   name: string
+  migrations: readonly string[]
   /** Builds the extension's part of a Durable Object, once, on its first
    *  `telefuncDurableObjectCall()`; `ctx` holds the Durable Object's storage. Its
    *  `alarm()` gets the Durable Object's alarms. */

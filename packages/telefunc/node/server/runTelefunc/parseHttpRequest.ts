@@ -10,14 +10,14 @@ import { isTelefuncFilePath } from '../../../utils/isTelefuncFilePath.js'
 import { isProduction } from '../../../utils/isProduction.js'
 import { REQUEST_KIND, REQUEST_KIND_HEADER, getRequestKind } from '../../../wire-protocol/wire/requestKind.js'
 import type { RequestContext } from '../context/requestContext.js'
-import { isStreamTransport, type StreamTransport } from '../../../wire-protocol/constants.js'
+import { STATUS_CODE_WIRE_VERSION, isStreamTransport, type StreamTransport } from '../../../wire-protocol/constants.js'
 import { assertNoPrototypeKey, mayHoldPrototypeKey } from '../../../wire-protocol/wire/peerText.js'
 import { isCallWant, type CallWant } from '../../../wire-protocol/wire/payloads.js'
 import { ProtocolViolationError, assertProtocol } from '../../../wire-protocol/wire/protocolViolation.js'
 import { handleSseChannelRequest } from '../../../wire-protocol/channel/server/sse.js'
 import { handleChannelLeaveRequest } from '../../../wire-protocol/channel/server/leave.js'
-import type { ChannelHttpResponse } from '../../../wire-protocol/channel/server/channelHttpResponse.js'
-import { REQUEST_KIND_REFUSAL, type Refusal } from '../../../wire-protocol/refusal.js'
+import { refuse, type ChannelHttpResponse } from '../../../wire-protocol/channel/server/channelHttpResponse.js'
+import { REQUEST_KIND_REFUSAL, WIRE_VERSION_REFUSAL } from '../../../wire-protocol/refusal.js'
 import { parseArguments, type ParsedArguments } from './parseArguments.js'
 import { readCallBody, type CallKind } from './readCallBody.js'
 
@@ -51,12 +51,11 @@ type ParseResult =
       wants: CallWant[] | undefined
       streamTransport: StreamTransport
       parseArguments: () => ParsedCall
-      isChannelRequest: false
+      response: null
       isMalformedRequest: false
     }
-  | { isMalformedRequest: false; isChannelRequest: true; channelResponse: ChannelHttpResponse }
-  /** `refusal`: Telefunc's own, which the answer marks. */
-  | { isMalformedRequest: true; refusal?: Refusal }
+  | { isMalformedRequest: false; response: ChannelHttpResponse }
+  | { isMalformedRequest: true }
 
 async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
   if (isWrongMethod(runContext)) return { isMalformedRequest: true }
@@ -69,15 +68,16 @@ async function parseHttpRequest(runContext: RunContext): Promise<ParseResult> {
       `The \`${REQUEST_KIND_HEADER}\` header of the HTTP request is missing, invalid, or contradicts the \`_telefunc\` URL parameter.`,
       runContext,
     )
-    return { isMalformedRequest: true, refusal: REQUEST_KIND_REFUSAL }
+    return { isMalformedRequest: false, response: refuse(REQUEST_KIND_REFUSAL) }
+  }
+  if (requestKind === REQUEST_KIND.WRONG_VERSION) {
+    return { isMalformedRequest: false, response: refuse(WIRE_VERSION_REFUSAL, STATUS_CODE_WIRE_VERSION) }
   }
   if (requestKind === REQUEST_KIND.SSE) {
-    const channelResponse = await handleSseChannelRequest(request, readable)
-    return { isMalformedRequest: false, isChannelRequest: true, channelResponse }
+    return { isMalformedRequest: false, response: await handleSseChannelRequest(request, readable) }
   }
   if (requestKind === REQUEST_KIND.LEAVE) {
-    const channelResponse = await handleChannelLeaveRequest(request, readable)
-    return { isMalformedRequest: false, isChannelRequest: true, channelResponse }
+    return { isMalformedRequest: false, response: await handleChannelLeaveRequest(request, readable) }
   }
 
   try {
@@ -103,7 +103,7 @@ async function parseCall(kind: CallKind, runContext: RunContext): Promise<ParseR
     ...telefuncId,
     wants: parseWants(envelope),
     streamTransport: parseStreamTransport(envelope) ?? serverConfig.stream.transport,
-    isChannelRequest: false,
+    response: null,
     isMalformedRequest: false,
     parseArguments() {
       try {
