@@ -240,15 +240,15 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
+    const store = getRoomPlane().call()
+    await this.writes.waitForWrites(id)
+    if (this.model.closed) return
     // The host stays in the room: leaving it is handing it over, and whoever its run joined leaves.
     if (id === this.replica.incarnation.inc) {
       await this.replica.host.handOver(this.claim)
       await this.joinedLeft
       return
     }
-    const store = getRoomPlane().call()
-    await this.writes.waitForWrites(id)
-    if (this.model.closed) return
     const member = this.departing(id)
     await evictMember(store, this.replica.incarnation, member, cause)
     this.tellLeave(id, cause)
