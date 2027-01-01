@@ -1,7 +1,7 @@
 export { getBoxes, getLines, getNear, getRoom, getRow }
 export type { Box }
 
-import { smooth } from '../film/time'
+import { smooth } from '../time'
 
 type Box = { left: number; top: number; right: number; bottom: number }
 

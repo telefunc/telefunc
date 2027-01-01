@@ -6,7 +6,7 @@ function PauseButton({ isPaused, onClick }: { isPaused: boolean; onClick: () => 
   let action = 'Pause'
   if (isPaused) action = 'Play'
   return (
-    <button type="button" className="film-pause" data-paused={isPaused} aria-label={action} onClick={onClick}>
+    <button type="button" className="pause" data-paused={isPaused} aria-label={action} onClick={onClick}>
       <i />
     </button>
   )

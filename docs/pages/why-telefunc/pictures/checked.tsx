@@ -3,7 +3,7 @@ export { checked }
 import React, { type ReactNode } from 'react'
 import { Check, type SceneProps } from '../../../components/Picture/Parts'
 import { appear, pulse, translate } from '../../../components/Picture/motion'
-import { glide } from '../../index/film/time'
+import { glide } from '../../index/time'
 import { FunctionSign, Page } from './Parts'
 
 const RIGHT = 1.1

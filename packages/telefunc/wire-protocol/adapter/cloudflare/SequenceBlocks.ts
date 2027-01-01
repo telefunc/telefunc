@@ -31,7 +31,8 @@ class SequenceBlocks {
     if (block === undefined || mark.seq > block.end) {
       const end = mark.seq + blockSize - 1
       this.sql.exec(
-        'INSERT OR REPLACE INTO telefunc_sequence (key, seq, ts) VALUES (?, ?, ?)',
+        'INSERT INTO telefunc_sequence (key, seq, ts) VALUES (?, ?, ?) ' +
+          'ON CONFLICT (key) DO UPDATE SET seq = excluded.seq, ts = excluded.ts',
         key,
         end,
         mark.timestamp,

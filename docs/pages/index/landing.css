@@ -46,7 +46,7 @@
   outline: 2px solid var(--dp-color-heading);
   outline-offset: 3px;
 }
-.landing > section:not(.film) {
+.landing > section {
   margin-top: var(--section-gap);
 }
 .landing section > h2 {
@@ -65,27 +65,27 @@
   color: var(--dp-color-text);
 }
 
-.landing :is(.comparison, .screencasts a) {
+.landing :is(.comparison, .use-cases a) {
   background: var(--surface);
   border-radius: 16px;
   box-shadow: 0 0 0 1px var(--edge);
 }
-.landing :is(.screencasts, .stack, .next, .llms-txt, footer) a {
+.landing :is(.use-cases, .stack, .next, .llms-txt, footer) a {
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
-.landing .screencasts a:active {
+.landing .use-cases a:active {
   transform: scale(0.98);
 }
 .landing :is(.stack, .next, .llms-txt, footer) a:active {
   transform: translateY(2px);
 }
-.landing .screencasts {
+.landing .use-cases {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space);
   margin-top: var(--space);
 }
-.landing .screencasts a {
+.landing .use-cases a {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: baseline;
@@ -120,24 +120,37 @@
 :root:not(.dark) .dark-only {
   display: none;
 }
-.screencasts strong {
-  margin: 16px 0 16px 20px;
+.use-cases strong {
+  margin: 16px 0 2px 20px;
   font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
-.screencasts span {
+.use-cases span {
   margin-right: 20px;
   font-size: 15px;
   font-weight: 500;
 }
-.screencasts svg {
+.use-cases small {
+  grid-column: 1 / -1;
+  margin: 0 20px 16px;
+  font-size: 14px;
+  color: var(--dp-color-text);
+}
+.landing .use-cases .package {
+  padding: 0;
+  font-family: var(--dp-font-mono);
+  font-size: 0.92em;
+  color: inherit;
+  background: none;
+}
+.use-cases svg {
   width: 1em;
   margin-left: 8px;
   vertical-align: -0.12em;
   transition: transform var(--motion, 180ms) var(--dp-ease-out);
 }
-.landing .screencasts svg {
+.landing .use-cases svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -260,11 +273,14 @@
   mask: center / contain no-repeat;
 }
 @media (hover: hover) {
-  .landing .screencasts a:hover {
+  .landing .use-cases a:hover {
     color: var(--ink);
     background: var(--brand);
   }
-  .screencasts a:hover svg {
+  .use-cases a:hover small {
+    color: inherit;
+  }
+  .use-cases a:hover svg {
     transform: translate(2px, -2px);
   }
   .landing :is(.stack, .next, footer, .llms-txt) a:hover {
@@ -326,17 +342,20 @@
   .landing .comparison thead th {
     font-size: 16px;
   }
-  .screencasts strong {
-    margin: 14px 0 14px 16px;
+  .use-cases strong {
+    margin: 14px 0 2px 16px;
     font-size: 17px;
   }
-  .screencasts span {
+  .use-cases span {
     margin-right: 16px;
     font-size: 14px;
   }
+  .use-cases small {
+    margin: 0 16px 14px;
+  }
 }
 @media (max-width: 700px) {
-  .landing .screencasts {
+  .landing .use-cases {
     grid-template-columns: minmax(0, 1fr);
   }
   .stack dd {
@@ -414,7 +433,7 @@
     padding-inline: 0;
     gap: 6px;
   }
-  .screencasts strong {
+  .use-cases strong {
     font-size: 16px;
   }
 }

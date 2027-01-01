@@ -42,6 +42,10 @@ markErrorClass(CallTooLargeError, 'CallTooLargeError')
 /** A text call is its metadata. A binary one has files too, after its metadata: they are read as the telefunction
  *  reads them, and don't count toward `config.maxPayloadSize`. */
 async function readCallBody(kind: CallKind, call: CallRequest): Promise<CallBody> {
+  assertUsage(
+    !call.readable?.readableDidRead && !call.request.bodyUsed && !call.request.body?.locked,
+    'The request body was already read or locked. Call telefunc.serve() before body parsers such as express.text().',
+  )
   if (kind === REQUEST_KIND.BINARY) return await readBinaryCall(call)
   return await readTextCall(call)
 }

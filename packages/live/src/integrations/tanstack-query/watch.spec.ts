@@ -13,7 +13,7 @@ import {
   QueryObserver,
   skipToken,
 } from '@tanstack/query-core'
-import { Abort, ConnectionError } from 'telefunc/client'
+import { Abort, NetworkError } from 'telefunc/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Live, LiveCloseCallback } from '../../live/live.js'
 import { REFETCH_WINDOW } from '../../live/refetcher.js'
@@ -194,27 +194,33 @@ describe('watch()', () => {
   })
 
   it('marks a query no observer shows for the next mount once its Live went stale, and closes it, fetching nothing', async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     client = new QueryClient()
     const { call, values } = telefunction()
     const options = { queryKey: ['todos'], queryFn: watch(call), staleTime: Infinity }
     const observer = new QueryObserver(client, options)
     const stop = observer.subscribe(() => {})
-    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(observer.getCurrentResult().data).toBe(1)
     // A refetch waits for REFETCH_WINDOW as its last observer leaves.
     at(values, 0).goStale()
     stop()
     expect(at(values, 0).isClosed).toBe(true)
     expect(client.getQueryState(['todos'])).toMatchObject({ data: 1, isInvalidated: true, fetchStatus: 'idle' })
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(REFETCH_WINDOW)
     expect(values).toHaveLength(1)
     const remounted = new QueryObserver(client, options)
     const stopRemounted = remounted.subscribe(() => {})
-    await vi.waitFor(() => expect(remounted.getCurrentResult().data).toBe(2))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(remounted.getCurrentResult().data).toBe(2)
     // Unmounted, before it went stale: closed once it does.
     stopRemounted()
     at(values, 1).goStale()
     expect(at(values, 1).isClosed).toBe(true)
-    await afterRefetchWindow()
+    await vi.advanceTimersByTimeAsync(REFETCH_WINDOW)
     expect(values).toHaveLength(2)
   })
 
@@ -265,6 +271,22 @@ describe('watch()', () => {
     expect(at(values, 0).isClosed).toBe(true)
     await afterRefetchWindow()
     expect(calls).toBe(2)
+    stop()
+  })
+
+  it('stops listening to the old value when a manual refetch asks the page to reload', async () => {
+    client = new QueryClient()
+    const live = new StandInLive(1)
+    const error = new NetworkError('Reload the page.', false, { needsReload: true })
+    const call = vi.fn<() => Promise<Live<number>>>().mockResolvedValueOnce(live).mockRejectedValue(error)
+    const observer = new QueryObserver(client, { queryKey: ['todos'], queryFn: watch(call), retry: false })
+    const stop = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(1))
+    expect((await observer.refetch()).error).toBe(error)
+    expect(live.isClosed).toBe(true)
+    live.goStale()
+    await afterRefetchWindow()
+    expect(call).toHaveBeenCalledTimes(2)
     stop()
   })
 
@@ -884,7 +906,7 @@ describe('watch()', () => {
       queryFn: watch(async () => {
         if (away > 0) {
           away--
-          throw new ConnectionError()
+          throw new NetworkError('No Server Connection', false)
         }
         return call()
       }),

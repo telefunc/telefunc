@@ -6,7 +6,7 @@ import { throwAbortError } from '../../../../client/remoteTelefunctionCall/error
 import { throwStreamError } from '../../streamError.js'
 import { SseEvents } from '../../../wire/SseEvents.js'
 import { assert } from '../../../../utils/assert.js'
-import { ConnectionError } from '../../../../client/ConnectionError.js'
+import { NetworkError } from '../../../../shared/NetworkError.js'
 import type { CallAbort } from '../../../../client/remoteTelefunctionCall/CallAbort.js'
 
 const EMPTY = new Uint8Array(0)
@@ -115,6 +115,6 @@ class InlineStreamReader {
       throwAbortError(this.callContext.telefunctionName, this.callContext.telefuncFilePath, undefined)
     }
     if (this.cancelled) return CANCELLED
-    throw new ConnectionError('Connection lost before all data was received.')
+    throw new NetworkError('Connection lost before all data was received.', false)
   }
 }

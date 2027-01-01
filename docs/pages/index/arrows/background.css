@@ -7,7 +7,7 @@
   --arrow-glow: rgb(255 208 0 / 65%);
 }
 :root.dark .landing-page,
-.film {
+.tour {
   --arrow: #fffff5;
   --arrow-alpha: 0.15;
   --arrow-light: #fae01a;

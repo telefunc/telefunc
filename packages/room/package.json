@@ -1,6 +1,6 @@
 {
   "name": "@telefunc/room",
-  "version": "0.1.0",
+  "version": "0.4.2",
   "description": "Rooms for Telefunc: members, presence, meta, messages and media tracks, on one server or across many.",
   "homepage": "https://github.com/telefunc/telefunc/tree/main/packages/room#readme",
   "repository": {
@@ -69,7 +69,7 @@
     "@brillout/json-serializer": "^0.5.28"
   },
   "peerDependencies": {
-    "telefunc": ">=0.4.3"
+    "telefunc": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261229.1",

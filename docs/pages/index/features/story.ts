@@ -1,7 +1,7 @@
 export { duration, orders, rooms, typing, answer, transfer }
 
 import { appear, translate, pulse } from '../../../components/Picture/motion'
-import { glide } from '../film/time'
+import { glide } from '../time'
 
 const duration = 3.2
 

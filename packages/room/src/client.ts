@@ -2,6 +2,7 @@ export type {
   Room,
   RoomInfo,
   RoomMeta,
+  MetaUpdate,
   JoinOptions,
   UniqueJoinOptions,
   PublishOptions,

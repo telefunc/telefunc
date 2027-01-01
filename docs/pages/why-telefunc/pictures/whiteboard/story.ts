@@ -2,7 +2,7 @@ export { LOAD, POINT, SHARE, TALK, MERGE, MERGED, DRAW, CONNECT, duration, lit, 
 export type { Part, Stop }
 
 import { moves, pulse, translate } from '../../../../components/Picture/motion'
-import { glide } from '../../../index/film/time'
+import { glide } from '../../../index/time'
 
 /** The board opens */
 const LOAD = 1

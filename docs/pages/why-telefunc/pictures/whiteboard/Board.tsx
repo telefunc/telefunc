@@ -3,7 +3,7 @@ export { Board }
 import React, { type ReactNode } from 'react'
 import type { SceneProps } from '../../../../components/Picture/Parts'
 import { appear, type Motion, moves, pulse, returns } from '../../../../components/Picture/motion'
-import { glide } from '../../../index/film/time'
+import { glide } from '../../../index/time'
 import { Page } from '../Parts'
 import { CONNECT, DRAW, LOAD, POINT, SHARE, type Stop, TALK, talking, travel } from './story'
 

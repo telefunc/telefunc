@@ -53,7 +53,7 @@ function testRun(
 }
 
 async function makeTelefuncHttpRequest(name: string | number) {
-  const resp = await fetch(`${getServerUrl()}/_telefunc`, {
+  const resp = await fetch(`${getServerUrl()}/_telefunc?wire=9`, {
     method: 'POST',
     headers: { 'x-telefunc-request': 'txt' },
     body: JSON.stringify({

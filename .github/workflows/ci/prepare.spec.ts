@@ -72,6 +72,18 @@ describe('prepare()', () => {
         },
         {
           "groups": null,
+          "jobCmd": "pnpm run test:updates",
+          "jobName": "Updates",
+          "jobSetups": [
+            {
+              "node_version": "26",
+              "os": "ubuntu-latest",
+            },
+          ],
+          "jobTests": null,
+        },
+        {
+          "groups": null,
           "jobCmd": "pnpm exec test-e2e",
           "jobName": "Vite",
           "jobSetups": [
