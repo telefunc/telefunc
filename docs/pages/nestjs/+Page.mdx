@@ -120,9 +120,14 @@ Add the proxy to your existing Vite config:
 ```ts
 // client/vite.config.ts
 
-server: { // [!code ++:3]
-  proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
-},
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  // Your other settings
+  server: { // [!code ++:3]
+    proxy: { '/_telefunc': { target: 'http://localhost:3000', ws: true } },
+  },
+})
 ```
 
 ```ts ts-only
