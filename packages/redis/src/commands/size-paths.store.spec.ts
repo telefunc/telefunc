@@ -9,7 +9,6 @@ import { raceTimeout } from 'telefunc/__internal'
 import { Room } from '@telefunc/room'
 import {
   cellSelection,
-  getRoomPlane,
   type CommitResult,
   type OperationResult,
   type OperationArgs,
@@ -196,12 +195,11 @@ async function acknowledgedThroughGap(admin: Redis, id: string, answer: (data: u
     if (isReply) return { kind: 'stale-cell', key: 'the row lost the frame' }
     return commitLane.call(this, ...args)
   })
-  const { reads } = getRoomPlane().direct
-  const pages = reads.readCellPages.bind(reads)
+  const { readCellPages } = RedisRoomDriver.prototype
   let repliesRead = false
-  vi.spyOn(reads, 'readCellPages').mockImplementation((roomId, inc, prefix, beside) => {
-    if (prefix.startsWith(`ack:${bob.id}:`)) repliesRead = true
-    return pages(roomId, inc, prefix, beside)
+  vi.spyOn(RedisRoomDriver.prototype, 'readCellPages').mockImplementation(function (this: RedisRoomDriver, ...args) {
+    if (args[0].prefix.startsWith(`ack:${bob.id}:`)) repliesRead = true
+    return readCellPages.apply(this, args)
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let sender: unknown = 'pending'
