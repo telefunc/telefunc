@@ -9,6 +9,6 @@ const config = {
   // DocPress restores saved choices before hydration. Apply the link after the tabs mount.
   onHydrationEnd: selectStack,
   onPageTransitionEnd: selectStack,
-  // /start holds the setup of every framework: 650 kB, or 64 kB compressed
-  vite: { build: { chunkSizeWarningLimit: 700 } },
+  // The /start page includes the setup guides for every framework.
+  vite: { build: { chunkSizeWarningLimit: 1400 } },
 } satisfies Config
