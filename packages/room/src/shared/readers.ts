@@ -209,6 +209,7 @@ function partRecordOf(fields: Record<string | symbol, unknown>): PartRecord {
   const record: PartRecord = { turn, closes, holder: hostHolderOf(fields.holder) }
   if (fields.closing !== undefined) record.closing = numberOf(fields.closing, "A part's closing time")
   if (fields.asked !== undefined) record.asked = true
+  if (fields.saved !== undefined) record.saved = numberOf(fields.saved, "A part's last confirmed save")
   const refused = optionalText(fields.refused, "Why a part can't be saved")
   if (refused !== undefined) record.refused = refused
   return record

@@ -172,8 +172,14 @@ class Servers implements PartOwner {
     }
   }
 
-  requestSave(): Promise<void> {
-    return this.opened.requestSave()
+  async requestSave(): Promise<void> {
+    try {
+      await this.opened.requestSave()
+    } catch (error) {
+      // The host that received our edits may have left. Check again on retry.
+      this.confirmed = 0
+      throw error
+    }
   }
 
   /** Closes the doc on every server. */

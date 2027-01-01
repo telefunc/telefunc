@@ -77,10 +77,7 @@ const TAKE_PART: RoomOperation<'takePart', TakePartArgs, PartRecord | 'lease-los
     // A failover may have lost closes that the taker knows of
     const closed = Math.max(record.closes, closes ?? 0)
     const turn = Math.max(record.turn, closed) + 1
-    const taken: PartRecord = { ...rest, turn, closes: closed, holder: taker }
-    // The new host may still be waiting for the edits the old one was asked to save.
-    if (asked) taken.refused = 'The previous host did not confirm the save'
-    return partChanged(tx, name, taken)
+    return partChanged(tx, name, { ...rest, turn, closes: closed, holder: taker })
   },
 }
 
@@ -99,7 +96,6 @@ const RELEASE_PART: RoomOperation<'releasePart', ReleasePartArgs, PartRecord | n
     if (record?.holder?.claim !== claim) return record
     const { closing, asked, refused, ...rest } = record
     const released: PartRecord = { ...rest, holder: null }
-    if (isGone && asked) released.asked = true
     if (isGone && closing !== undefined) released.closing = closing
     return partChanged(tx, name, released)
   },
@@ -132,6 +128,7 @@ const ANSWER_PART: RoomOperation<'answerPart', AnswerPartArgs, PartRecord | null
     const { asked, ...rest } = record
     const answered: PartRecord = { ...rest, turn: record.turn + 1 }
     if (refused !== null) answered.refused = refused
+    else answered.saved = record.turn
     return partChanged(tx, name, answered)
   },
 }
@@ -234,49 +231,50 @@ async function readPart(store: RoomStore, room: RoomIncarnationId, name: string)
 
 const ASK_AGAIN_MS = 100
 
-/** A server leaving needs a confirmed save or a completed close of the part it opened. */
+/** A server leaving needs a confirmed save of the part it opened. */
 async function savePart(
   store: RoomStore,
   room: RoomIncarnationId,
   name: string,
   closes: number | null = null,
 ): Promise<boolean> {
-  const { value, commit } = await runOperation(store, room, ASK_PART, { name })
   const until = Date.now() + PART_ANSWER_MS
-  let record = value
-  // A server leaving can reach the store between two hosts.
-  while (record && (record.asked || (!record.holder && record.closes === closes)) && Date.now() < until) {
-    await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
-    const read = await readPart(store, room, name)
-    record = read.record
-  }
-  if (record && closes !== null && record.closes > closes) return await waitForClose(store, room, name, record)
-  if (record?.refused !== undefined) {
-    // If the caller took over, it already has its own edits.
-    const { holder } = record
-    if (holder?.server && holder.claim !== value?.holder?.claim && holder.server === getRoomPlane().signs?.server) {
-      return await savePart(store, room, name, closes)
+  const { value, commit } = await runOperation(store, room, ASK_PART, { name })
+  if (value === null) return false
+  // A request already in progress may predate our edits. Any later one covers them.
+  let needed = value.turn
+  if (commit === undefined) needed++
+  let request = value
+  let record: PartRecord | null = value
+  while (record && Date.now() < until) {
+    if ((record.saved ?? 0) >= needed) return true
+    const { holder, refused } = record
+    if (refused !== undefined) throw new Error(`"${name}" can't be saved, so it stays open: ${refused}`)
+    if (record.closing !== undefined || (closes !== null && record.closes > closes)) return false
+    if (holder === null && closes === null) return false
+    if (holder === null || record.asked) {
+      await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
+      record = (await readPart(store, room, name)).record
+      continue
     }
-    throw new Error(`"${name}" can't be saved, so it stays open: ${record.refused}`)
+    if (request.holder?.claim === holder.claim) {
+      if (request.turn >= needed) break
+    } else if (request.holder && (holder.server === undefined || holder.server !== getRoomPlane().signs?.server)) {
+      break
+    }
+    record = (await runOperation(store, room, ASK_PART, { name })).value
+    if (record) request = record
   }
-  if (record?.holder == null || record.asked || record.closing !== undefined) return false
-  // Our request found no host or joined a save that may predate our edits.
-  if (commit === undefined) return await savePart(store, room, name, closes)
-  return true
+  throw new Error(`The host didn't confirm that it saved "${name}"`)
 }
 
 /** Closes the part, and resolves once its host has left it, or `PART_CLOSING_MS` later. */
 async function closePart(store: RoomStore, room: RoomIncarnationId, name: string): Promise<void> {
-  const { value } = await runOperation(store, room, CLOSE_PART, { name })
-  await waitForClose(store, room, name, value)
-}
-
-async function waitForClose(store: RoomStore, room: RoomIncarnationId, name: string, part: PartRecord | null) {
-  while (part?.closing !== undefined) {
+  let { value } = await runOperation(store, room, CLOSE_PART, { name })
+  while (value?.closing !== undefined) {
     await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS))
     const { record, now } = await readPart(store, room, name)
-    if (record?.closing !== undefined && record.closing <= now) return false
-    part = record
+    if (record?.closing !== undefined && record.closing <= now) return
+    value = record
   }
-  return true
 }
