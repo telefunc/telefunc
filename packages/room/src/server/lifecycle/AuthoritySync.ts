@@ -93,8 +93,9 @@ class AuthoritySync {
   }
 
   async reconcileAuthority(): Promise<void> {
-    if (this.model.closed || !(await this.reconcileMeta(getRoomPlane().direct))) return
-    await this.refreshMembers()
+    const store = getRoomPlane().call()
+    if (this.model.closed || !(await this.reconcileMeta(store))) return
+    await this.refreshMembers(store)
   }
 
   /** The control seq this view covers, which a check takes before it reads the authority's. */
@@ -114,26 +115,26 @@ class AuthoritySync {
   }
 
   /** A refused unique join's check, which reads the control lane's mark itself. */
-  async catchUpMembers(): Promise<void> {
+  async catchUpMembers(store: RoomStore): Promise<void> {
     const before = this.covered
-    await this.checkCoverage(await this.controlMark(getRoomPlane().direct), before)
+    await this.checkCoverage(await this.controlMark(store), before, store)
   }
 
   /** The control lane was found at `mark`, once this view covered `before`: the roster is
    *  read again only where that is past what the view covers, or the lane doesn't deliver
    *  to it. One that nothing here needs or is reading stays unread: once needed, it is read
    *  anew. What the lanes missed goes out, after a roster read where there is one. */
-  async checkCoverage(mark: number, before: number): Promise<void> {
+  async checkCoverage(mark: number, before: number, store = getRoomPlane().call()): Promise<void> {
     if (this.model.closed) return
     // The authority's seq never goes below what a view covered, unless a failover rewound it.
     if (mark < before) {
       this.controlRewound()
-      if (!(await this.reconcileMeta(getRoomPlane().direct))) return
+      if (!(await this.reconcileMeta(store))) return
     }
     this.baseline ??= mark
     // A read already running may predate the mark.
     if (!this.covers(mark)) await this.pendingRefresh?.catch(() => {})
-    if (!this.covers(mark)) return await this.refreshMembers()
+    if (!this.covers(mark)) return await this.refreshMembers(store)
     this.cover(mark)
     this.owner.deliverMissed()
   }
@@ -217,7 +218,7 @@ class AuthoritySync {
     this.repairSoon('meta', () => {
       const model = this.model
       if (model.metaWaiting && !model.closed) {
-        void this.reconcileMeta(getRoomPlane().direct).catch(reportRoomError)
+        void this.reconcileMeta(getRoomPlane().call()).catch(reportRoomError)
       }
     })
   }
@@ -231,7 +232,7 @@ class AuthoritySync {
     })
   }
 
-  refreshMembers(store = getRoomPlane().direct): Promise<void> {
+  refreshMembers(store = getRoomPlane().call()): Promise<void> {
     return (this.pendingRefresh ??= this.refreshOnce(store))
   }
 

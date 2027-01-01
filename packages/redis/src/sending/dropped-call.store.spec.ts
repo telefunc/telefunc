@@ -1,11 +1,14 @@
 import type { Redis } from 'ioredis'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Broadcast } from 'telefunc'
+import { close } from 'telefunc/client'
 import { Room } from '@telefunc/room'
 import { getRoomPlane } from '@telefunc/room/backend'
+import { atPage } from '../../test/page.js'
 import { changedKeys, endReached, reached, runs, snapshot, STORES } from '../../test/stores.js'
-import type { RedisCommand } from '../commands/commands.js'
+import { REDIS_COMMANDS, type RedisCommand } from '../commands/commands.js'
 import { RedisConnection } from '../connection/RedisConnection.js'
+import { RedisRoomDriver } from '../RedisRoomDriver.js'
 
 afterAll(() => endReached())
 afterEach(() => {
@@ -186,5 +189,64 @@ describe.runIf(runs)('a publish whose connection to the store drops', () => {
         }, 60_000)
       }
     }
+  }
+})
+
+describe.runIf(runs)("work that nobody waits for, when the server's connection to the store drops", () => {
+  for (const [i, store] of STORES.entries()) {
+    it(`${store.name}: a new subscriber still gets the message that was kept for it`, async () => {
+      const admin = await reached(store)
+      const id = `dropped-kept-${i}`
+      const room = await Room.create(id)
+      const me = await room.join()
+      await me.publish('kept', { retain: true })
+      const received: unknown[] = []
+      const { readRetained } = RedisRoomDriver.prototype
+      const reads = vi.spyOn(RedisRoomDriver.prototype, 'readRetained')
+      reads.mockImplementationOnce(async function (this: RedisRoomDriver, ...args) {
+        await admin.call('CLIENT', 'KILL', 'USER', 'telefunc')
+        return await readRetained.apply(this, args)
+      })
+      room.subscribe((text) => received.push(text))
+      await vi.waitFor(() => expect(received).toEqual(['kept']), { timeout: 10_000 })
+      await Room.close(id)
+      admin.disconnect()
+    }, 20_000)
+
+    it(`${store.name}: someone who closes the page leaves the room at once`, async () => {
+      const admin = await reached(store)
+      const id = `dropped-page-${i}`
+      const room = await Room.create(id)
+      const me = await atPage(await room.join())
+      droppingAt(
+        (command) => Object.is(command, REDIS_COMMANDS.operation),
+        async (connection) => connection.client.disconnect(true),
+      )
+      await close(me)
+      await vi.waitFor(async () => expect(await Room.getParticipants(id)).toEqual([]), { timeout: 10_000 })
+      await Room.close(id)
+      admin.disconnect()
+    }, 20_000)
+
+    it(`${store.name}: a reply arrives although the store never said that it was kept`, async () => {
+      const admin = await reached(store)
+      const id = `dropped-reply-${i}`
+      const room = await Room.create(id)
+      const [ana, bob] = [await room.join(), await room.join()]
+      bob.listen((question) => `${question}!`)
+      droppingAt(
+        (command) => command.writes === 'call',
+        async () => {
+          await admin.call('CLIENT', 'PAUSE', '30000', 'WRITE')
+        },
+      )
+      const reply = ana.send(bob.id, 'hello', { ack: true })
+      await vi.waitFor(async () => expect(await holdsACommand(admin)).toBe(true), { timeout: 10_000 })
+      await admin.call('CLIENT', 'KILL', 'USER', 'telefunc')
+      await admin.call('CLIENT', 'UNPAUSE')
+      expect(await reply).toBe('hello!')
+      await Room.close(id)
+      admin.disconnect()
+    }, 20_000)
   }
 })

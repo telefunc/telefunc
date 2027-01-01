@@ -146,7 +146,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
     const normalized = normalizeJoinOptions(options)
     const store = getRoomPlane().call()
     const participant = await this.admitParticipant(store, normalized)
-    if (participant === null) await store.run('write', () => this.replica.catchUpMembers())
+    if (participant === null) await store.run('write', () => this.replica.catchUpMembers(store))
     return participant
   }
 
@@ -240,15 +240,15 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
 
   async removeMember(id: string, cause: LeaveCause): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
-    // The host stays in the room: leaving it is handing it over, and whoever its run joined leaves.
-    if (id === this.replica.incarnation.inc) {
-      await this.replica.host.handOver(this.claim)
-      await this.joinedLeft
-      return
-    }
     const store = getRoomPlane().call()
     await this.writes.waitForWrites(id)
     if (this.model.closed) return
+    // The host stays in the room: leaving it is handing it over, and whoever its run joined leaves.
+    if (id === this.replica.incarnation.inc) {
+      await this.replica.host.handOver(this.claim, store)
+      await this.joinedLeft
+      return
+    }
     const member = this.departing(id)
     await evictMember(store, this.replica.incarnation, member, cause)
     this.tellLeave(id, cause)
@@ -259,7 +259,7 @@ class RoomHandle implements TailHoldOwner, MemberLink, RoomStateOwner, Admission
   async removeDepartedMember(id: string): Promise<void> {
     if (this.model.closed) return // close() already removed everyone
     const cause = { type: 'disconnected' } as const
-    await this.admissions.evictOrLater(this.departing(id), cause)
+    await this.admissions.evictOrLater(getRoomPlane().call(), this.departing(id), cause)
     this.tellLeave(id, cause)
   }
 

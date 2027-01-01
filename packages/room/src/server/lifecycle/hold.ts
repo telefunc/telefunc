@@ -21,6 +21,7 @@ import { assertIsNotBrowser } from '../../utils/assertIsNotBrowser.js'
 import { getGlobalObject } from '../../utils/getGlobalObject.js'
 import { getRoomPlane } from '../../backend/plane.js'
 import type { CellCount, CellCounter, HeadNext, RoomHead } from '../../backend/contract.js'
+import type { RoomStore } from '../../backend/RoomStore.js'
 import { decodeCellCounter, isOpenIncarnation } from '../../backend/semantics.js'
 import { TIMER_DELAY_MAX_MS } from '../../shared/constants.js'
 import { ROOM_HEARTBEAT_INTERVAL_MS, ROOM_LAPSE_AFTER_CLOSE_MS, ROOM_UNRENEWED_LAPSE_MS } from '../common/constants.js'
@@ -120,12 +121,14 @@ function afterHoldChange(room: RoomIncarnation, change: HoldChange | null): void
 
 /** Again while it fails: until it wrote, a held room's head may lapse as an unheld one's. */
 async function extendLapseUntilDone(room: RoomIncarnation, held: HoldRecord, firstHold: boolean): Promise<void> {
+  let delay = 1_000
   for (;;) {
     try {
-      return await extendLapse(room, held, { firstHold })
+      return await extendLapse(getRoomPlane().call(), room, held, { firstHold })
     } catch (error) {
       reportRoomError(error)
-      await new Promise((resolve) => unrefTimer(setTimeout(resolve, ROOM_HEARTBEAT_INTERVAL_MS)))
+      await new Promise((resolve) => unrefTimer(setTimeout(resolve, delay)))
+      delay = Math.min(delay * 2, ROOM_HEARTBEAT_INTERVAL_MS)
     }
   }
 }
@@ -151,7 +154,7 @@ async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<vo
   if (room.hold === null || getRoomPlane().closesUnheld) return
   const record = storedHoldRecord(room.hold, check)
   if (record.closesIn !== undefined) scheduleClose(room, record.closesIn)
-  else await extendLapse(room, record, { head: check.head })
+  else await extendLapse(getRoomPlane().direct, room, record, { head: check.head })
 }
 
 /** A held room's head lapses `ROOM_UNRENEWED_LAPSE_MS` and its timeout after a server last
@@ -159,6 +162,7 @@ async function maintainHold(room: RoomIncarnation, check: RoomCheck): Promise<vo
  *  first hold always writes: the head lapses as a new room's until then. A `head` already
  *  read saves the first read; if it changed since, the exchange reads it again. */
 async function extendLapse(
+  store: RoomStore,
   { id, inc }: RoomIncarnation,
   record: HoldRecord,
   opts: { firstHold?: boolean; head?: RoomHead },
@@ -167,9 +171,8 @@ async function extendLapse(
   let known = opts.head
   const timeout = unheldTimeout(record)
   const ttlMs = heldHeadTtl(timeout)
-  const { direct } = getRoomPlane()
   await retryCompareExchange(async () => {
-    const head = known ?? (await direct.reads.readHead(id))
+    const head = known ?? (await store.reads.readHead(id))
     known = undefined
     if (!isOpenIncarnation(head, inc)) return
     const { expiresAt } = head
@@ -178,7 +181,7 @@ async function extendLapse(
     if (!firstHold && bothLapse && expiresAt >= record.readAt + ttlMs - getRoomPlane().checkInMs) {
       return
     }
-    const result = await direct.compareExchangeHead(
+    const result = await store.compareExchangeHead(
       id,
       { form: 'rev', rev: head.rev },
       {
@@ -236,14 +239,14 @@ function cancelClose(id: string, inc: string): void {
 async function closeIfUnheld(room: RoomIncarnation): Promise<void> {
   const { id, inc, hold } = room
   if (hold === null) return
-  const plane = getRoomPlane()
+  const store = getRoomPlane().call()
   for (;;) {
-    const read = await plane.direct.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
+    const read = await store.reads.readCells(id, inc, { keys: HOLD_CELL_KEYS })
     if (read.kind === 'stale-incarnation') return
     const { closesIn } = storedHoldRecord(hold, read)
     if (closesIn === undefined) return
     if (closesIn > 0) return scheduleClose(room, closesIn)
     const cells = HOLD_CELL_KEYS.map((key) => ({ key, version: read.versions.get(key) ?? null }))
-    if ((await closeIncarnation(plane.direct, id, { inc, cells })) !== null) return
+    if ((await closeIncarnation(store, id, { inc, cells })) !== null) return
   }
 }
