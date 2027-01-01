@@ -136,8 +136,7 @@
     "node": ">=22.12.0"
   },
   "files": [
-    "dist/",
-    "*.d.ts"
+    "dist/"
   ],
   "keywords": [
     "rpc",
