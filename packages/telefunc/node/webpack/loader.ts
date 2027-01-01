@@ -2,8 +2,8 @@ import path from 'node:path'
 import { assert } from '../../utils/assert.js'
 import { isTelefuncFilePath } from '../../utils/isTelefuncFilePath.js'
 import { toPosixPath } from '../../utils/path.js'
-import { addExtensionImports } from '../shared/addExtensionImports.js'
-import type { Extensions } from '../shared/extensionImports.js'
+import { findExtensionImports } from '../shared/addExtensionImports.js'
+import { findNearestFile } from '../shared/findNearestFile.js'
 import { transformTelefuncFileClientSide } from '../shared/transformer/transformTelefuncFileClientSide.js'
 import { transformTelefuncFileServerSide } from '../shared/transformer/transformTelefuncFileServerSide.js'
 import { getInfo } from './getInfo.js'
@@ -37,20 +37,18 @@ async function transform(loader: Loader, code: string, map?: SourceMap) {
     map = undefined
   }
   // The extension imports go after the code, so the source map stays valid
-  const importable = await getImportable(extensions, id, root, loader)
-  const withExtensions = addExtensionImports(code, id, importable, isServerSide)
-  return { code: withExtensions?.code ?? code, map }
+  for (const specifier of findExtensionImports(code, id, extensions, isServerSide)) {
+    code += `\nimport '${await getImportPath(specifier, root, loader)}';`
+  }
+  return { code, map }
 }
 
-/** A file of another workspace package imports the app's extensions by path: its own package may not have them. */
-async function getImportable(extensions: Extensions, id: string, root: string, loader: Loader): Promise<Extensions> {
-  if (id.startsWith(`${root}/`)) return extensions
-  const resolve = loader.getResolve({ dependencyType: 'esm' })
-  const toPath = async (specifier: string) => {
-    const file = await resolve(root, specifier)
-    return `./${toPosixPath(path.relative(path.dirname(loader.resource), file))}`
-  }
-  const client = await Promise.all(extensions.client.map(toPath))
-  const server = await Promise.all(extensions.server.map(toPath))
-  return { ...extensions, client, server }
+/** A file of another workspace package gets the app's extension by path: its own package may not have it, or have another
+ *  version. */
+async function getImportPath(specifier: string, root: string, loader: Loader): Promise<string> {
+  const directory = path.dirname(loader.resource)
+  const packageJson = findNearestFile(toPosixPath(directory), 'package.json')
+  if (packageJson === findNearestFile(root, 'package.json')) return specifier
+  const file = await loader.getResolve({ dependencyType: 'esm' })(root, specifier)
+  return `./${toPosixPath(path.relative(directory, file))}`
 }
