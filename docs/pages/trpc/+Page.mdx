@@ -1,6 +1,5 @@
 import { Link } from '@gemstack/docpress'
-
-In tRPC, you call functions on your server with their types, and you write no API. Telefunc has the same idea with less around it:
+import Client from '../start/object/Client.mdx'
 
 | In tRPC | In Telefunc |
 |---|---|
@@ -17,6 +16,10 @@ In tRPC, you call functions on your server with their types, and you write no AP
 ```ts ts-only
 // server/appRouter.ts with tRPC
 
+import { z } from 'zod'
+import { publicProcedure, router } from './trpc' // Your tRPC setup
+import { createUser, findUser } from './users' // Your database functions
+
 export const appRouter = router({
   userById: publicProcedure
     .input(z.string())
@@ -29,9 +32,15 @@ export const appRouter = router({
 export type AppRouter = typeof appRouter
 ```
 
+Keep your schemas and put your <Link href="/start/object">functions in one object</Link>:
+
 ```ts ts-only
-// telefunctions.ts with Telefunc
+// telefunctions.ts
 // Environment: server
+
+import { shield } from 'telefunc'
+import { z } from 'zod'
+import { createUser, findUser } from './server/users'
 
 export const telefunctions = {
   onLoadUser: shield(z.string(), async (id) => await findUser(id)),
@@ -43,33 +52,60 @@ export const telefunctions = {
 export type Telefunctions = typeof telefunctions
 ```
 
-Your Zod schemas stay as they are, and a function can take several arguments: `shield(z.string(), z.number(), async (id, count) => …)`.
+Pass it to `Telefunc` in <Link href="/start/object#serve">your server entry</Link>:
+
+```ts ts-only
+// +server.ts in Vike
+// Environment: server
+
+import { Telefunc } from 'telefunc/node'
+import { telefunctions } from './telefunctions' // [!code ++]
+
+const telefunc = new Telefunc({ telefunctions }) // [!code highlight]
+// Keep your /_telefunc route
+```
 
 ## Your calls{#calls}
 
 ```ts ts-only
 // With tRPC
+// Environment: client
+
+import { createTRPCClient, httpBatchLink, routerType } from '@trpc/client'
+import type { AppRouter } from './server/appRouter'
 
 const trpc = createTRPCClient({
   router: routerType<AppRouter>(),
   links: [httpBatchLink({ url: '/trpc' })],
 })
 const user = await trpc.userById.query('42')
-await trpc.userCreate.mutate({ name: 'Alice' })
+const created = await trpc.userCreate.mutate({ name: 'Alice' })
 ```
 
+Create the Telefunc client next to `telefunctions.ts`:
+
+<Client />
+
+Call it from your page:
+
 ```ts ts-only
-// With Telefunc
 // Environment: client
 
-const api = createClient<Telefunctions>()
+import { api } from './api'
+
 const user = await api.onLoadUser('42')
-await api.onCreateUser({ name: 'Alice' })
+const created = await api.onCreateUser({ name: 'Alice' })
+console.log(user, created)
 ```
 
-If you use tRPC's TanStack Query integration, use your function as the `queryFn`:
+In your browser console, look for user `42` and the new user Alice.
+
+With TanStack Query, use your function as the `queryFn`:
 
 ```ts ts-only
+import { useQuery } from '@tanstack/react-query'
+import { api } from './api'
+
 useQuery(trpc.userById.queryOptions('42')) // [!code --]
 useQuery({ queryKey: ['user', '42'], queryFn: () => api.onLoadUser('42') }) // [!code ++]
 ```
@@ -77,7 +113,10 @@ useQuery({ queryKey: ['user', '42'], queryFn: () => api.onLoadUser('42') }) // [
 ## Who's allowed{#permissions}
 
 ```ts ts-only
-// With tRPC
+// server/appRouter.ts with tRPC
+
+import { TRPCError } from '@trpc/server'
+import { t } from './trpc'
 
 const protectedProcedure = t.procedure.use(({ ctx, next }) => {
   if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' })
@@ -85,54 +124,77 @@ const protectedProcedure = t.procedure.use(({ ctx, next }) => {
 })
 ```
 
+Follow <Link href="/authentication" /> to declare `Context.user`, pass the user to Telefunc and put `getSignedInUser.ts` next to `telefunctions.ts`.
+
+Call `getSignedInUser()` first in each protected function:
+
 ```ts ts-only
-// With Telefunc
+// telefunctions.ts
 // Environment: server
 
-import { Abort, getContext } from 'telefunc'
+import { getSignedInUser } from './getSignedInUser'
 
-export function getSignedInUser() {
-  const { user } = getContext()
-  if (!user) throw Abort('signed-out')
-  return user
-}
+// In telefunctions
+onCreateUser: shield(z.object({ name: z.string() }), async (user) => {
+  getSignedInUser() // [!code ++]
+  return await createUser(user.name)
+}),
 ```
 
-Call it first in each function that needs a user. See <Link href="/authentication" /> and <Link href="/permissions" />.
+Sign out and try to create a user. The call fails with `Abort('signed-out')`.
 
 ## Your subscriptions{#subscriptions}
 
-Your generator stays the same:
-
 ```ts ts-only
-// With tRPC, and an httpSubscriptionLink()
+// server/appRouter.ts with tRPC
 
+import { on } from 'node:events'
+import { events } from './events' // Your event emitter
+
+// In appRouter
 onPostAdd: publicProcedure.subscription(async function* ({ signal }) {
   for await (const [post] of on(events, 'add', { signal })) yield post
-})
-
-for await (const post of trpc.onPostAdd.subscribe()) show(post)
+}),
 ```
 
 ```ts ts-only
-// With Telefunc
+// With tRPC and httpSubscriptionLink()
+// Environment: client
 
+for await (const post of trpc.onPostAdd.subscribe()) console.log(post)
+```
+
+Add the generator to your Telefunc object:
+
+```ts ts-only
+// telefunctions.ts
+// Environment: server
+
+import { on } from 'node:events'
+import { getContext, shield } from 'telefunc' // [!code highlight]
+import { events } from './server/events'
+
+// In telefunctions
 async *onPostAdd() {
   const { signal } = getContext()
   for await (const [post] of on(events, 'add', { signal })) yield post
-}
-
-for await (const post of api.onPostAdd()) show(post)
+},
 ```
 
-If the subscription only tells your page to load something again, you don't need it. End the query with <Link href="/live">`.live()`</Link>, and the page stays up to date:
+Read each post on your page:
 
 ```ts ts-only
-onLoadPosts: async () => await db.select().from(posts).live()
+// Environment: client
+
+import { api } from './api'
+
+for await (const post of api.onPostAdd()) console.log(post)
 ```
+
+Add a post in another tab. It appears in the first tab's console.
+
+To keep a list up to date, use a <Link href="/live">live query</Link> with <Link href="/live#tanstack-query">`watch()`</Link>.
 
 ## Move one function at a time
 
-tRPC and Telefunc run side by side, because each has a URL of its own. So start with one function, and move the others when you touch them:
-
-<Link href="/start/object" />
+Keep `/trpc` and `/_telefunc` side by side. Switch one call and check its URL in your browser's Network tab.
